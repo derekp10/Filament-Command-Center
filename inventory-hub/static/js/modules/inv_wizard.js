@@ -226,7 +226,8 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
             if (wizardState.lockedAfterSuccess) {
                 wizardState.lockedAfterSuccess = false;
                 const submitBtn = document.getElementById('btn-wiz-submit');
-                if (submitBtn) submitBtn.disabled = false;
+                // Still off while this form's Save is on its way (Group 66.9 review round 6, R6W2).
+                if (submitBtn) submitBtn.disabled = _wizSaveHeld();
                 const msg = document.getElementById('wiz-status-msg');
                 if (msg) msg.innerHTML = '';
             }
@@ -1306,6 +1307,13 @@ const wizardReset = () => {
     // answer that comes after the wizard was opened again (for another spool, or the
     // same one read afresh) leaves the new form alone.
     wizardState.session = (wizardState.session || 0) + 1;
+    // Group 66.9 review round 6 (R6W1, older than 66.9): a Save's 3 s step belongs to the
+    // session that armed it. Left armed, an edit's fired into the next open: it wiped the
+    // opener's "Loading spool data for edit…" and freed Save on a form still loading (a press
+    // created an "Unknown" filament and spool, Group 64's VP5 by another way), or wiped a
+    // Clone's "Location left blank" note.
+    clearTimeout(_wizLockNoteTimer);
+    _wizLockNoteTimer = null;
     // Group 64 fix review 5 (VP5): set when Edit Spool couldn't load its spool, so this
     // session's form (still a create form) offers no Save until the wizard is opened again.
     wizardState.editLoadFailed = false;
@@ -1870,8 +1878,9 @@ window.wizardSelectType = (mode, skipSearch = false) => {
     if (mode === 'manual') {
         dynamicArea.style.display = 'none';
         filConfig.style.display = 'block';
-        // Group 64 fix review 5 (VP5): never on an Edit Spool form that didn't load.
-        document.getElementById('btn-wiz-submit').disabled = !!wizardState.editLoadFailed;
+        // Group 64 fix review 5 (VP5): never on an Edit Spool form that didn't load; nor while its
+        // Save is on its way (Group 66.9 review round 6, R6W2: a type switch turned Create on).
+        document.getElementById('btn-wiz-submit').disabled = !!wizardState.editLoadFailed || _wizSaveHeld();
     } else {
         dynamicArea.style.display = 'block';
         areaExt.style.display = (mode === 'existing') ? 'block' : 'none';
@@ -1894,6 +1903,15 @@ window.wizardSelectType = (mode, skipSearch = false) => {
 window.wizardValidateSubmit = () => {
     const btn = document.getElementById('btn-wiz-submit');
     if (wizardState.lockedAfterSuccess || wizardState.editLoadFailed) {
+        btn.disabled = true;
+        return;
+    }
+    // Never while this form's Save is on its way (Group 66.9 review round 6, R6W2, orange, older
+    // than 66.9): a filament picked, a Spool row checked or the quantity changed while a create was
+    // out turned Create back on, and a second press created the first batch's spools again
+    // (its rows, a Prusament QR's override included, are reset only by a create that lands).
+    // wizardSubmit decides again once the Save is over (_wizSaveHeld).
+    if (_wizSaveHeld()) {
         btn.disabled = true;
         return;
     }
@@ -2836,11 +2854,15 @@ window.wizardVendorMerged = (detail) => {
         if (at >= 0) list[at] = rec; else list.push(rec);
     }
     wizardState.vendors = list;
+    // A merge told with no record (a stale tell, or a settle read that failed) is named from
+    // the list the wizard holds (Group 66.9 review round 6, R6P2): the box kept the merged
+    // one's name over the kept one's id, and a filament record the merged one's fields.
+    const keptRec = rec || list.find(x => x && String(x.id) === kept) || null;
     [wizardState.existingFilaments, wizardState.allFilaments].forEach((fl) => {
         if (!Array.isArray(fl)) return;
         fl.forEach((f) => {
             if (f && f.vendor && String(f.vendor.id) === gone) {
-                f.vendor = rec ? Object.assign({}, rec) : Object.assign({}, f.vendor, { id: Number(kept) });
+                f.vendor = keptRec ? Object.assign({}, keptRec) : Object.assign({}, f.vendor, { id: Number(kept) });
             }
         });
     });
@@ -2857,7 +2879,7 @@ window.wizardVendorMerged = (detail) => {
     if (hidden && hidden.value === gone) {
         const search = document.getElementById('wiz-fil-vendor-search');
         window.wizardComboboxSet('wiz-fil-vendor-search', 'wiz-fil-vendor-sel', kept,
-            rec && rec.name ? rec.name : (search ? search.value : ''));
+            keptRec && keptRec.name ? keptRec.name : (search ? search.value : ''));
     }
     wizardFetchVendors().catch(() => false);
 };
@@ -5277,16 +5299,37 @@ function wizardSavedLinks(sent) {
 // one a dashboard scan had saved meanwhile).
 const WIZ_LINK_UNSURE = '\u0000unsure';
 
-// The "Make a change to add more" note a create that landed writes 3 s later belongs to
-// that Save (Group 66.9 review round 5, R5W1): each Save clears it as it starts, and the
-// catch clears it before its own words. A create that landed, then a change and a second
-// create whose answer was lost within those 3 s: since round 4 the catch locks Create,
-// the lock the timer checks, so the first create's note replaced the second's "search
-// for them before creating them again", as if it had landed. The same handle keeps an
-// edit's own 3 s "clear the status, free Save" step (its success, and an answered move's):
-// it fired into a second Save still on its way, freed Save under it and wiped its
-// "Processing…" (round 5, older than 66.9: a second press could send while one was out).
+// A Save's own 3 s step: a create's "Make a change to add more" note, and an edit's "clear
+// the status, free Save" (its success, and an answered move's). It acts only for its own
+// Save in its own session: each Save takes the next number (_wizSaveNo), each step checks
+// that number and the session, and the handle is cleared as each Save starts, in a Save's
+// catch and in wizardReset. Group 66.9 review round 5 (R5W1): a create that landed, a change,
+// then a second create whose answer was lost within those 3 s, and the first create's note
+// replaced the second's "search for them before creating them again", as if it had landed.
+// Round 6 (R6W1, older than 66.9): an edit's step fired into the next wizard session (it
+// wiped the opener's "Loading…" and freed Save on a form still loading), and an answered
+// move's, armed when its question was answered, under a Save sent after the first.
 let _wizLockNoteTimer = null;
+let _wizSaveNo = 0;
+
+// One Save at a time in a form (Group 66.9 review round 6, R6W2, orange, older than 66.9). A
+// filament picked, a Spool row checked, the quantity changed, a type switched or a lock lifted
+// while a create was out turned CREATE INVENTORY (and SAVE CHANGES) back on, and a second
+// press sent a second create with the first batch's rows (a Prusament QR's override included:
+// two records held one QR, one under the wrong filament). wizardSubmit counts the Saves on
+// their way (`_wizSavesOut`, any session: `saving` is cleared only once none is) and starts no
+// second one in a session that has one out (`_wizSavingIn`); while it is out the validators
+// keep that form's Save off and note it, and once it is over wizardSubmit lets them decide the
+// button again, in its own session only. A form opened since is a session of its own (Group
+// 64's UP5): its Save is its own, whatever an older Save is doing.
+let _wizSavesOut = 0;
+const _wizSavingIn = new Set();
+let _wizHeldForSave = false;
+const _wizSaveHeld = () => {
+    if (!_wizSavingIn.has(wizardState.session)) return false;
+    _wizHeldForSave = true;
+    return true;
+};
 
 const _wizardSubmitInner = async () => {
     // Fix review 4 (UP5) and 5 (VP4): the session this Save belongs to, and its spool,
@@ -5295,6 +5338,7 @@ const _wizardSubmitInner = async () => {
     const session = wizardState.session;
     const editAtSave = wizardState.mode === 'edit_spool';
     const sidAtSave = wizardState.editSpoolId;
+    const saveNo = ++_wizSaveNo;          // R6W1: this Save's number, which its 3 s step checks
     document.getElementById('btn-wiz-submit').disabled = true;
     clearTimeout(_wizLockNoteTimer);      // R5W1: an earlier Save's note says nothing of this one
     _wizLockNoteTimer = null;
@@ -5620,7 +5664,7 @@ const _wizardSubmitInner = async () => {
                 msg.innerHTML = wizardState.mode === 'edit_spool'
                     ? '<span class="text-danger fw-bold">⚠ The Prusament QR is still being checked. Save again in a moment.</span>'
                     : '<span class="text-danger fw-bold">⚠ One or more spool scans failed or are still loading. Fix or clear them before creating.</span>';
-                document.getElementById('btn-wiz-submit').disabled = false;
+                window.wizardUpdateSubmitGate();      // R6W2: the validators decide (off while a row blocks)
                 return;
             }
             const anyOk = wizardState.spoolRows.some(r => r.status === 'ok');
@@ -5646,7 +5690,7 @@ const _wizardSubmitInner = async () => {
             if (!out || out.outcome !== 'moved') {
                 msg.innerHTML = `<span class="text-warning fw-bold">Nothing was saved: pick a ${what} in `
                     + `${_wizEsc(place)} (or another Location), then Save again.</span>`;
-                document.getElementById('btn-wiz-submit').disabled = false;
+                window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                 return;
             }
             // A head the Printer picker chose is the Location now ("XL-3 (via XL)").
@@ -5682,7 +5726,7 @@ const _wizardSubmitInner = async () => {
         // variant a Prusament page names) joins Spoolman's list before the
         // filament that uses it; if that fails, nothing is saved.
         if (!(await window.wizardCommitSuggestedChoices(f_payload))) {
-            document.getElementById('btn-wiz-submit').disabled = false;
+            window.wizardUpdateSubmitGate();      // R6W2: the validators decide
             return;
         }
 
@@ -5872,9 +5916,9 @@ const _wizardSubmitInner = async () => {
                     const qtyEl = document.getElementById('wiz-spool-qty');
                     if (qtyEl) qtyEl.value = 1;
                     if (window.wizardResetSpoolRows) window.wizardResetSpoolRows();
-                    _wizLockNoteTimer = setTimeout(() => {      // R5W1: this Save's own, in its session
+                    _wizLockNoteTimer = setTimeout(() => {      // R5W1 / R6W1: this Save's own, in its session
                         _wizLockNoteTimer = null;
-                        if (wizardState.lockedAfterSuccess && wizardState.session === session) {
+                        if (wizardState.lockedAfterSuccess && _wizSaveNo === saveNo && wizardState.session === session) {
                             msg.innerHTML = `<span class="text-info">Make a change to add more — submit is locked until you scan, edit, or pick a new filament.</span>`;
                         }
                     }, 3000);
@@ -5923,34 +5967,43 @@ const _wizardSubmitInner = async () => {
             } else if (partial) {
                 // Group 40.7: the other edits are saved; the Location needs an answer,
                 // or was refused (7 s error). Submit stays usable to try again.
-                const btn = document.getElementById('btn-wiz-submit');
                 window.wizardEditLocationNotMoved(data, {
                     spoolId: editSid, location: savedLoc, fields: editFields, host: wizModal,
                     placement: Object.keys(editFields).length ? placement : null,
                     noStore: !!(placement && placement.noStore),
                     onDone: (outcome, res, info) => {
+                        // Group 66.9 review round 6 (R6W1): the form's fields only in the session
+                        // this Save belongs to (#57's move, answered after #58 was opened, wrote
+                        // its place into #58's Location), and its words, the button and its 3 s
+                        // step only while it is the newest Save there.
+                        const here = wizardState.session === session;
+                        const newest = here && _wizSaveNo === saveNo;
                         if (outcome === 'moved') {
-                            // Saved, unless the person changed something since the Save was
-                            // built, or the link row still waits (review round 4, R4W4).
-                            const row0 = (wizardState.spoolRows || [])[0];
-                            wizardState.isDirty = (wizardState.changeSeq || 0) !== seqAtSave
-                                || !!(row0 && row0.status === 'linked-new');
-                            wizardState.pendingPlacement = null;
-                            // Group 40.7 review (wizard-resave-unloads-head): where
-                            // the answered move put it (the head its slot loaded, or
-                            // the place itself), so a second Save moves nothing.
-                            const now = savedLoc ? ((res && res.auto_deployed_to) || savedLoc) : '';
-                            window.wizardShowLocation(now);
-                            wizardState.editSpoolLocation = _wizLocKey(now);
-                            msg.innerHTML = `<span class="text-success fw-bold">Success! Spool Updated.</span>`;
+                            if (here) {
+                                // Saved, unless the person changed something since the Save was
+                                // built, or the link row still waits (review round 4, R4W4).
+                                const row0 = (wizardState.spoolRows || [])[0];
+                                wizardState.isDirty = (wizardState.changeSeq || 0) !== seqAtSave
+                                    || !!(row0 && row0.status === 'linked-new');
+                                wizardState.pendingPlacement = null;
+                                // Group 40.7 review (wizard-resave-unloads-head): where
+                                // the answered move put it (the head its slot loaded, or
+                                // the place itself), so a second Save moves nothing.
+                                const now = savedLoc ? ((res && res.auto_deployed_to) || savedLoc) : '';
+                                window.wizardShowLocation(now);
+                                wizardState.editSpoolLocation = _wizLocKey(now);
+                            }
+                            if (newest) msg.innerHTML = `<span class="text-success fw-bold">Success! Spool Updated.</span>`;
                             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
+                            if (!newest) return;
                             clearTimeout(_wizLockNoteTimer);
                             _wizLockNoteTimer = setTimeout(() => {      // this Save's own (see _wizLockNoteTimer)
                                 _wizLockNoteTimer = null;
+                                if (_wizSaveNo !== saveNo || wizardState.session !== session) return;
                                 msg.innerHTML = "";
-                                if (btn) btn.disabled = false;
+                                window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                             }, 3000);
-                        } else {
+                        } else if (newest) {
                             const why = outcome === 'refused'
                                 ? ((res && res.msg) || data.msg || `Saved your other changes, but #${editSid} was not moved.`)
                                     + ((info && info.tail) || '')
@@ -5958,22 +6011,23 @@ const _wizardSubmitInner = async () => {
                                     ? `Saved your other changes. #${editSid} was not moved: Save again to move it.`
                                     : `Saved your other changes, but #${editSid} was not moved (see the error). Save again to retry.`;
                             msg.innerHTML = `<span class="text-${outcome === 'cancelled' ? 'warning' : 'danger'}">${_wizEsc(why)}</span>`;
-                            if (btn) btn.disabled = false;
+                            window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                         }
                     },
                 });
             } else if (sameForm) {
                 _wizLockNoteTimer = setTimeout(() => {      // this Save's own (see _wizLockNoteTimer)
                     _wizLockNoteTimer = null;
+                    if (_wizSaveNo !== saveNo || wizardState.session !== session) return;      // R6W1
                     msg.innerHTML = "";
-                    document.getElementById('btn-wiz-submit').disabled = false;
+                    window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                 }, 3000);
             }
 
         } else {
             if (sameForm) {
                 msg.innerHTML = `<span class="text-danger">Error: ${_wizEsc(data.msg)}</span>`;
-                document.getElementById('btn-wiz-submit').disabled = false;
+                window.wizardUpdateSubmitGate();      // R6W2: the validators decide
             } else if (typeof showToast === 'function') {
                 // Fix review 4 (UP5): the form shows another spool now. Fix review 5 (VP3): an
                 // answer whose spool write landed (the filament's refused) says the server's
@@ -6053,7 +6107,7 @@ const _wizardSubmitInner = async () => {
         _wizLockNoteTimer = null;
         msg.innerHTML = `<span class="text-danger">${said}</span>`;
         if (createSent) wizardState.lockedAfterSuccess = true;
-        document.getElementById('btn-wiz-submit').disabled = createSent;
+        window.wizardUpdateSubmitGate();      // R6W2: the validators decide (a locked create stays off)
         // Group 66.9 review rounds 2-3: a Save that went out and got no answer FCC could
         // read may have landed, so what it sent (and only that) goes out at the next Save
         // whatever the boxes show: its manufacturer (vendorUnsure) and its link boxes.
@@ -6069,15 +6123,29 @@ const _wizardSubmitInner = async () => {
 };
 
 // Group 66.2: a Save on its way, by its session, for the opener's guard (openWizardModal
-// says "the wizard is saving" and starts nothing over under it). Cleared when the Save
-// is answered (or fails), whatever the form shows by then.
+// says "the wizard is saving" and starts nothing over under it). Cleared once no Save is
+// on its way, whatever the form shows by then (Group 66.9 review round 6, R6W2: the first of
+// two Saves to end cleared it under the other). One Save at a time in a form: a press that
+// reaches here while this form's Save is out does nothing (its Save is off then: only a
+// script or a race gets here), and once that Save is over the validators decide the button
+// they kept off meanwhile (_wizSaveHeld), in its own session only.
 window.wizardSubmit = async () => {
     const session = wizardState.session;
+    if (_wizSavingIn.has(session)) return undefined;
+    _wizSavingIn.add(session);
+    _wizSavesOut += 1;
+    _wizHeldForSave = false;
     wizardState.saving = session;
     try {
         return await _wizardSubmitInner();
     } finally {
-        if (wizardState.saving === session) wizardState.saving = null;
+        _wizSavingIn.delete(session);
+        _wizSavesOut = Math.max(0, _wizSavesOut - 1);
+        if (_wizSavesOut === 0) wizardState.saving = null;
+        if (_wizHeldForSave && wizardState.session === session) {
+            _wizHeldForSave = false;
+            window.wizardUpdateSubmitGate();
+        }
     }
 };
 
@@ -6888,6 +6956,7 @@ window.wizardRenderSpoolRows = () => {
             <input type="url" class="form-control form-control-sm bg-dark text-white border-secondary"
                 placeholder="📷 Scan/paste Prusament URL — optional"
                 ${valAttr}
+                oninput="window.wizardSpoolRowTyped(${row.idx}, this.value)"
                 onblur="window.wizardScanSpoolRow(${row.idx}, this.value)"
                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">
             ${_spoolRowClearBtnHtml(row)}
@@ -7129,6 +7198,14 @@ const _wizLinkMismatch = (temp, sid) => {
     return '';
 };
 
+// The words of a row whose saved 📄 Product Link doesn't hold its QR (round 5, R5W4).
+const _wizNotLinkedNote = (productSaved) => {
+    const sid = wizardState.editSpoolId;
+    return String(productSaved || '').trim()
+        ? `Saved with the 📄 Product Link you typed, so #${sid} isn't linked to this QR.`
+        : `Saved with 📄 Product Link empty, so #${sid} isn't linked to this QR.`;
+};
+
 // Review round 1 of Group 66 (R4-02): once an Edit Spool Save lands, its link is the
 // spool's: the row says so, and its ✕ (or another scan) no longer puts back what the
 // boxes held before the link (that cleared the saved link at the next Save).
@@ -7145,11 +7222,16 @@ const _wizLinkMismatch = (temp, sid) => {
 // (`productSaved`) holds the QR (round 5, R5W4: a link typed over it by hand, or emptied,
 // was saved, and the row said the spool was linked, though a scan of that QR finds it by
 // its Product Link); otherwise it says so, and its ✕ keeps every box. Called with
-// nothing, it settles a waiting link as before.
+// nothing, it settles a waiting link as before. A row settled already says again what the
+// Product Link this Save sent makes of its QR (round 6, R6W3: _wizRedecideSettledRow).
 window.wizardSettleLinkRow = (carried, productSaved) => {
     if (wizardState.mode !== 'edit_spool') return;
     const row = (wizardState.spoolRows || [])[0];
-    if (!row || !row.linkValue) return;
+    if (!row) return;
+    if (!row.linkValue) {
+        if (productSaved !== undefined) _wizRedecideSettledRow(row, productSaved);
+        return;
+    }
     if (carried !== undefined && String(carried || '') !== String(row.linkValue)) return;
     if (row.status === 'refused' || row.status === 'pending') {
         row.linkFills = [];
@@ -7176,17 +7258,53 @@ window.wizardSettleLinkRow = (carried, productSaved) => {
         row.errorMsg = 'Linked to this QR';
         row.linkNote = '';
     } else {
-        const sid = wizardState.editSpoolId;
         row.status = 'refused';
         row.errorMsg = 'Not linked';
-        row.linkNote = String(productSaved || '').trim()
-            ? `Saved with the 📄 Product Link you typed, so #${sid} isn't linked to this QR.`
-            : `Saved with 📄 Product Link empty, so #${sid} isn't linked to this QR.`;
+        row.linkNote = _wizNotLinkedNote(productSaved);
         row.unlinked = true;      // its text, unchanged, isn't checked again (wizardLinkPrusament)
     }
     window.wizardRenderSpoolRowBadge(0);
     window.wizardRenderLinkNote();
     window.wizardUpdateSubmitGate();
+};
+
+// Group 66.9 review round 6 (R6W3): a row a landed Save settled ("🔗 Linked to this QR", or
+// "✗ Not linked"), or one the spool's own link holds ("Already linked to this QR"), says again
+// at each later landed Save what the 📄 Product Link that Save sent makes of its QR. "Not
+// linked" stayed after the QR's own link was typed back and saved (round 5's R5W4), and
+// (older, 66.3) "Linked to this QR" stayed after a later Save wrote another Product Link.
+// A check's own refusal (no `unlinked`) stays as it is.
+const _wizRedecideSettledRow = (row, productSaved) => {
+    if (!(row.status === 'linked' || (row.status === 'refused' && row.unlinked))) return;
+    const qr = _wizPrusamentLink(row.url);
+    if (!qr || !qr[2]) return;
+    if (_wizLinkHolds(productSaved, qr[1], String(qr[2]).toLowerCase())) {
+        if (row.status === 'linked') return;          // still linked: its words stand
+        row.status = 'linked';
+        row.errorMsg = 'Linked to this QR';
+        row.linkNote = '';
+        row.unlinked = false;
+    } else {
+        row.status = 'refused';
+        row.errorMsg = 'Not linked';
+        row.linkNote = _wizNotLinkedNote(productSaved);
+        row.unlinked = true;
+    }
+    window.wizardRenderSpoolRowBadge(0);
+    window.wizardRenderLinkNote();
+    window.wizardUpdateSubmitGate();
+};
+
+// Group 66.9 review round 6 (R6W4): a row settled as "✗ Not linked" checks its unchanged
+// text no more (a Tab through it filled an emptied Product Link again: round 5's R5W4), but
+// its QR typed back into the box (a scan of it over the selected text, a paste, the scanned-
+// QR question's Link it) is the person's, and is checked again: it was a hidden stop, and
+// only ✕ then a new scan linked it. Only an `input` that leaves the box holding the row's
+// own QR again counts: a Tab types nothing, and a label's keys never leave it so (the
+// journal puts the box back with no `input`).
+window.wizardSpoolRowTyped = (idx, value) => {
+    const row = (wizardState.spoolRows || [])[idx];
+    if (row && row.unlinked && String(value == null ? '' : value).trim() === row.url) row.unlinked = false;
 };
 
 window.wizardLinkPrusament = async (idx, rawUrl) => {
@@ -7198,7 +7316,8 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     // refusal then emptied the boxes the link filled; R4-03: two checks of one link raced).
     // So is a row a landed Save settled as not linked (round 5, R5W4): checked again on a Tab
     // through it, a Product Link emptied by hand was filled again, "Links at Save". Any
-    // other check, a ✕ included, ends that.
+    // other check, a ✕ included, ends that, and so does its QR typed back into the box
+    // (round 6, R6W4: window.wizardSpoolRowTyped).
     if (url && row.url === url && (['linked', 'linked-new', 'pending'].includes(row.status)
         || (row.status === 'refused' && row.unlinked))) return;
     row.unlinked = false;
@@ -7363,10 +7482,15 @@ window.wizardTakePrusamentLink = (url) => {
     const wizEl = document.getElementById('wizardModal');
     if (!link || !wizEl || !wizEl.classList.contains('show')) return false;
     const key = _wizQrKey(link);
+    // Edit Spool's row a Save settled as "✗ Not linked" holds the QR no more (Group 66.9
+    // review round 6, R6W4): a scan of it on the dashboard was told "That QR is in the link
+    // box already: Save links Spool #57 to it.", and a Save links nothing. It goes on to the
+    // scanned-QR question (wizardAskQrInEdit), whose Link it checks it again.
+    const notLinked = (row) => wizardState.mode === 'edit_spool' && row.status === 'refused' && !!row.unlinked;
     for (const row of (wizardState.spoolRows || [])) {
         const input = document.querySelector(`[data-spool-row-idx="${row.idx}"] input[type='url']`);
         const held = ((input && input.value) || row.url || '').trim();
-        if (held && row.status !== 'empty' && _wizQrKey(held) === key) return { already: row.idx };
+        if (held && row.status !== 'empty' && !notLinked(row) && _wizQrKey(held) === key) return { already: row.idx };
     }
     if (!['manual', 'existing', 'external'].includes(wizardState.mode)) return false;
     if (wizardState.prefilling || wizardState.saving != null || wizardState.editLoadFailed) return false;
