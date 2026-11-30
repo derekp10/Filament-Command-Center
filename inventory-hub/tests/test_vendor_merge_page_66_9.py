@@ -2497,7 +2497,7 @@ def _merge_1_into_4_meanwhile(page, answer):
     _yes_by_keyboard(page)
 
 
-def test_a_settle_read_a_newer_merge_overtook_tells_the_merge_but_no_record(vm):
+def test_a_settle_read_a_newer_merge_overtook_tells_the_merge_with_the_newest_record(vm):
     """R5P2: S, sent before 1 -> 4 merged (its carry gave #4 External ID OVT), lands with
     #4 from before that carry: the merge of #35 is told (the deleted id goes) with no record,
     and the editor keeps OVT; its Save sends it."""
@@ -2512,7 +2512,8 @@ def test_a_settle_read_a_newer_merge_overtook_tells_the_merge_but_no_record(vm):
     assert (st["ext"], st["saveOff"], st["banner"]) == ("OVT", False, "")
     ev = _merged_events(vm)
     assert len(ev) == 2 and (ev[1][1]["from"], ev[1][1]["into"]) == ("35", "4")
-    assert ev[1][1]["vendor"] is None and ev[1][1].get("stale") is True
+    # Round 6 (R6P2): a stale merge carries the newest record told of #4, never S's older one.
+    assert ev[1][1]["vendor"]["external_id"] == "OVT" and ev[1][1].get("stale") is True
     vm.keyboard.press("Escape")
     vm.wait_for_timeout(750)
     sent = _save_editor_with_a_note(vm, 4, SUNLU4_OVT)
@@ -2544,9 +2545,11 @@ def test_a_settle_read_never_silences_a_read_sent_after_it(vm):
     assert _editor_state(vm)["ext"] == "OVT"
 
 
-def test_a_stale_merge_tells_an_editor_on_the_one_merged_away_to_open_the_kept_one(vm):
+@pytest.mark.parametrize("newer", ["a record", "couldn't read it"])
+def test_a_stale_merge_tells_an_editor_on_the_one_merged_away_to_open_the_kept_one(vm, newer):
     """R5P2: the editor on #35; S is overtaken by a newer word of #4: the editor can't stay on
-    a deleted manufacturer, and says to open #4."""
+    a deleted manufacturer. Round 6 (R6P2): with a record told, it shows #4 as told; with
+    none, it says to open #4."""
     _answer_merge(vm, merge="__reject__")
     vm.evaluate("(a) => { window.__goneNow = false; window.__answers['POST /api/vendors/35/merge_into/4'] = (req) =>"
                 " (req.body && req.body.dry_run) ? (window.__goneNow ? a.gone : a.plan) : '__reject__'; }",
@@ -2557,12 +2560,18 @@ def test_a_stale_merge_tells_an_editor_on_the_one_merged_away_to_open_the_kept_o
     vm.locator('#fcc-vendor-merge-confirm [data-vmq="yes"]').click()
     _grab_held(vm, "__S")
     vm.wait_for_timeout(100)
-    vm.evaluate("(v) => document.dispatchEvent(new CustomEvent('vendor:updated', { detail: { id: '4', vendor: v } }))",
-                SUNLU4_OVT)
+    if newer == "a record":
+        vm.evaluate("(v) => document.dispatchEvent(new CustomEvent('vendor:updated', { detail: { id: '4', vendor: v } }))",
+                    SUNLU4_OVT)
+    else:
+        vm.evaluate("() => document.dispatchEvent(new CustomEvent('vendor:unread', { detail: { id: '4' } }))")
     vm.evaluate("(v) => window.__S(v)", {"success": True, "vendors": [SUNLU4, OVERTURE, ACME]})
     vm.wait_for_timeout(250)
     st = _editor_state(vm)
-    assert st["saveOff"] and st["banner"] == "Manufacturer #35 was merged into #4: close this window and open #4 to edit it."
+    if newer == "a record":
+        assert (st["id"], st["ext"], st["saveOff"]) == ("4", "OVT", False)
+    else:
+        assert st["saveOff"] and st["banner"] == "Manufacturer #35 was merged into #4: close this window and open #4 to edit it."
 
 
 def test_target_kept_ends_an_unaccounted_press_of_the_kept_one(vm):
@@ -2604,8 +2613,8 @@ def test_the_editors_save_waits_while_a_settle_read_is_out(vm):
     vm.locator("#vendoredit-save").click()
     vm.wait_for_timeout(150)
     assert [x for x in vm.evaluate("window.__posts") if x["url"].endswith("/api/vendors/4")] == []
-    assert _editor_state(vm)["banner"] == ("FCC is still reading manufacturer #4 after the merge, so nothing was saved: "
-                                           "press Save again in a moment.")
+    assert _editor_state(vm)["banner"] == ("FCC is still reading manufacturer #4 after a merge was tried, so nothing "
+                                           "was saved: press Save again in a moment.")
     vm.evaluate("(v) => window.__S(v)", AFTER)
     vm.wait_for_timeout(250)
     st = _editor_state(vm)
@@ -2631,6 +2640,8 @@ def test_the_editors_save_waits_while_a_read_after_a_refusal_is_out(vm):
     assert [x for x in vm.evaluate("window.__posts") if x["url"].endswith("/api/vendors/4")] == []
     vm.evaluate("(v) => window.__T(v)", VENDORS)
     vm.wait_for_timeout(200)
+    # Round 6 (R6P3): the read is over, so the words that said it was still out are gone.
+    assert _editor_state(vm)["banner"] == ""
     vm.locator("#vendoredit-save").click()
     vm.wait_for_timeout(150)
     assert len([x for x in vm.evaluate("window.__posts") if x["url"].endswith("/api/vendors/4")]) == 1
@@ -2694,7 +2705,7 @@ def test_a_change_told_during_the_editors_own_save_is_weighed_when_it_fails(ef):
     assert ef.locator("#vendoredit-comment").input_value() == "a note"
 
 
-def test_a_check_read_a_newer_word_overtook_tells_the_merge_but_no_record(vm):
+def test_a_check_read_a_newer_word_overtook_tells_the_merge_with_the_newest_record(vm):
     """R5P2 (the check's landed path): a press with no answer; while its check read is out,
     a newer word of #4 is told (OVT); the read finds #35 gone with #4 from before: the merge
     is told with no record, and the editor keeps OVT."""
@@ -2709,7 +2720,7 @@ def test_a_check_read_a_newer_word_overtook_tells_the_merge_but_no_record(vm):
     vm.evaluate("(v) => window.__C(v)", {"success": True, "vendors": [SUNLU4, OVERTURE, ACME]})
     vm.wait_for_timeout(250)
     ev = _merged_events(vm)
-    assert len(ev) == 1 and ev[0][1]["vendor"] is None and ev[0][1].get("stale") is True
+    assert len(ev) == 1 and ev[0][1]["vendor"]["external_id"] == "OVT" and ev[0][1].get("stale") is True
     st = _editor_state(vm)
     assert (st["ext"], st["saveOff"]) == ("OVT", False)
 
@@ -2853,3 +2864,224 @@ def test_a_weightless_manufacturer_shown_as_it_was_lifts_the_hold(ef):
     ef.wait_for_timeout(30)
     st = _editor_state(ef)
     assert (st["saveOff"], st["banner"]) == (False, "")
+
+
+# --- review round 6 (2026-11-26): the page, editor, Edit Filament and weigh-out findings ---
+
+GONE1 = {"__status": 404, "__body": {"success": False, "gone": 1,
+                                     "msg": "Manufacturer #1 isn't in Spoolman any more: it was merged or deleted already."}}
+
+
+def _updated_records(page):
+    return [(e[1] or {}).get("vendor") for e in page.evaluate("window.__ev") if e[0] == "vendor:updated"]
+
+
+def _ef_vendor(page):
+    return page.evaluate("""() => ({
+        vid: document.getElementById('editfil-vendor-id').value,
+        name: document.getElementById('editfil-vendor-name').value,
+        badge: document.getElementById('editfil-vendor-new-badge').style.display })""")
+
+
+def test_a_read_sent_after_the_word_that_made_a_merge_stale_is_still_heard(vm):
+    """R6P1: S (a settle read of #4) is overtaken by W (1 -> 4 merged); then Acme #50 -> #4
+    answers 409 busy, so T reads #4 after W. S lands (stale, with its read's number), then T
+    with a newer record of #4: T is told."""
+    _press_then_gone_with_the_read_held(vm)
+    _merge_1_into_4_meanwhile(vm, MERGED_1_4)
+    vm.wait_for_function("() => window.__ev.filter((e) => e[0] === 'vendor:merged').length === 1")
+    vm.wait_for_timeout(200)
+    plan50 = dict(PLAN, default_keep=4, plan=dict(PLAN["plan"], source=ROWS[50], target=ROWS[4],
+                                                  carry={}, carry_words=[], filaments=[]))
+    vm.evaluate("(a) => { window.__answers['POST /api/vendors/50/merge_into/4'] = (req) =>"
+                " (req.body && req.body.dry_run) ? a.plan : a.busy; }", {"plan": plan50, "busy": BUSY})
+    vm.locator('#fcc-vendor-merge button.fcc-vm-row[data-vm-src="50"][data-vm-dst="4"]').first.click()
+    _plan_painted(vm)
+    _yes_by_keyboard(vm)
+    _grab_held(vm, "__T")
+    vm.wait_for_timeout(150)
+    n0 = len(_updated_records(vm))
+    vm.evaluate("(v) => window.__S(v)", {"success": True, "vendors": [SUNLU4, OVERTURE, ACME]})
+    vm.wait_for_timeout(250)
+    newest = dict(SUNLU4_OVT, comment="written after W")
+    vm.evaluate("(v) => window.__T(v)", {"success": True, "vendors": [newest, ACME]})
+    vm.wait_for_timeout(250)
+    assert any((u or {}).get("comment") == "written after W" for u in _updated_records(vm)[n0:])
+
+
+@pytest.mark.parametrize("then", ["nothing", "a bare Save"])
+def test_edit_filament_names_the_kept_one_after_a_merge_with_no_record(vm, then):
+    """R6P2: Edit Filament on a filament of Overture #1; 1 -> 4 pressed with no answer, its
+    plan asked again answers gone 1, and the settle read fails: the merge is told with no
+    record. The box names Sunlu #4 (from its own list), with no '+ NEW', and its Save makes
+    no manufacturer."""
+    from edit_filament_harness import filament, open_form, posts_to
+    open_form(vm, filament(vendor=dict(OVERTURE)))
+    vm.evaluate("""(a) => { window.__goneNow = false; window.__listHas1 = true; window.__failNext = false;
+        window.__answers['POST /api/vendors/1/merge_into/4'] = (req) => {
+            if (!(req.body && req.body.dry_run)) return '__reject__';
+            if (!window.__goneNow) return a.plan;
+            window.__listHas1 = false; window.__failNext = true;
+            return a.gone; }; }""", {"plan": OVT_PLAN_1_4, "gone": GONE1})
+    _open_window(vm, 4)
+    vm.locator('#fcc-vendor-merge button.fcc-vm-row[data-vm-src="1"][data-vm-dst="4"]').first.click()
+    _plan_painted(vm)
+    vm.evaluate("""(a) => { window.__goneNow = true;
+        window.__answers['/api/vendors'] = () => {
+            if (window.__failNext) { window.__failNext = false; return a.blip; }
+            return window.__listHas1 ? a.v : a.after; }; }""",
+                {"v": VENDORS, "blip": VENDORS_502, "after": {"success": True, "vendors": [SUNLU4, SUNLU35, ACME]}})
+    _yes_by_keyboard(vm)
+    vm.wait_for_function("() => window.__ev.some((e) => e[0] === 'vendor:merged')")
+    vm.wait_for_timeout(400)
+    assert _merged_events(vm)[0][1]["vendor"] is None
+    assert _ef_vendor(vm) == {"vid": "4", "name": "Sunlu", "badge": "none"}
+    if then == "a bare Save":
+        vm.evaluate("""() => { if (window.closeVendorMerge) window.closeVendorMerge();
+            const m = document.getElementById('vendorEditModal'); const i = bootstrap.Modal.getInstance(m); if (i) i.hide(); }""")
+        vm.wait_for_timeout(700)
+        vm.evaluate("() => document.getElementById('editfil-save').click()")
+        vm.wait_for_timeout(500)
+        assert posts_to(vm, "/api/vendors") == []
+        assert all("vendor_id" not in ((u["body"] or {}).get("data") or {}) for u in posts_to(vm, "/api/update_filament"))
+
+
+def test_edit_filament_holds_a_kept_one_it_doesnt_know_until_its_list_names_it(ef):
+    """R6P2: a merge with no record into a manufacturer Edit Filament's list doesn't hold yet:
+    the box keeps its id under the name it shows (no '+ NEW'), and the list read that follows
+    names it."""
+    from edit_filament_harness import filament, open_form
+    open_form(ef, filament(vendor=dict(OVERTURE)))
+    ef.evaluate("() => { window.__answers['/api/vendors'] = '__hold__'; }")
+    ef.evaluate("""() => document.dispatchEvent(new CustomEvent('vendor:merged', { detail:
+        { from: '1', into: '77', vendor: null, moved: [] } }))""")
+    ef.wait_for_timeout(60)
+    assert _ef_vendor(ef) == {"vid": "77", "name": "Overture", "badge": "none"}
+    ef.evaluate("""() => window.__held['/api/vendors']({ success: true, vendors: [
+        { id: 77, name: 'Newco', empty_spool_weight: null, external_id: '', extra: {} },
+        { id: 4, name: 'Sunlu', empty_spool_weight: 167, external_id: '', extra: {} }] })""")
+    ef.wait_for_timeout(150)
+    assert _ef_vendor(ef) == {"vid": "77", "name": "Newco", "badge": "none"}
+
+
+def test_edit_filament_holds_a_picked_kept_one_it_doesnt_know_for_another_brands_filament(ef):
+    """R6P2: the filament is Prusament's; the person picked Overture #1 in the box; #1 is
+    merged into a manufacturer the list doesn't hold yet, with no record: the box keeps that
+    id under the name it shows, never '+ NEW' (its Save would make Overture again)."""
+    from edit_filament_harness import filament, open_form
+    p9 = {"id": 9, "name": "Prusament", "empty_spool_weight": None, "external_id": "", "extra": {}}
+    ef.evaluate("(v) => { window.__answers['/api/vendors'] = { success: true, vendors: [v.p9, v.o] }; }",
+                {"p9": p9, "o": OVERTURE})
+    open_form(ef, filament(vendor=dict(p9)))
+    ef.fill("#editfil-vendor-name", "Overture")
+    ef.evaluate("() => document.getElementById('editfil-vendor-name').dispatchEvent(new Event('input', { bubbles: true }))")
+    ef.wait_for_timeout(60)
+    assert _ef_vendor(ef)["vid"] == "1"
+    ef.evaluate("() => { window.__answers['/api/vendors'] = '__hold__'; }")
+    ef.evaluate("""() => document.dispatchEvent(new CustomEvent('vendor:merged', { detail:
+        { from: '1', into: '77', vendor: null, moved: [] } }))""")
+    ef.wait_for_timeout(60)
+    assert _ef_vendor(ef) == {"vid": "77", "name": "Overture", "badge": "none"}
+
+
+def test_the_weigh_out_list_follows_a_merge_with_no_record(wo):
+    """R6P2: the cached spools of the one merged away name the kept one, so its next record
+    reaches them."""
+    from test_quick_weigh_scan_js import press
+    from test_weigh_out_scan_focus_js import _saved, _updates
+    page, open_ = wo
+    page.evaluate(r"""() => {
+        window.__spools[11] = { id: 11, initial_weight: 1000, used_weight: 0,
+            filament: { id: 6, name: 'Grey Two', material: 'PLA', vendor: { id: 35, name: 'Sunlu' } } };
+        window.__rows[11] = { id: 11, display: 'Sunlu - PLA - Grey Two', color: '888888', remaining_weight: 1000 };
+    }""")
+    open_(held=(11,), mode="gross")
+    page.evaluate("""() => { document.dispatchEvent(new CustomEvent('vendor:merged', { detail: {
+            from: '35', into: '4', vendor: null, moved: [6] } }));
+        document.dispatchEvent(new CustomEvent('vendor:updated', { detail: {
+            id: '4', vendor: { id: 4, name: 'Sunlu', empty_spool_weight: 167 } } })); }""")
+    page.focus('.weigh-input[data-id="11"]')
+    press(page, "1167", 150)            # 1167 g less the kept Sunlu's 167 g: 1000 g left
+    _saved(page)
+    ups = _updates(page)
+    assert [u["id"] for u in ups] == [11] and ups[0]["updates"]["used_weight"] == 0, ups
+
+
+def test_a_hold_with_no_record_on_the_merged_away_id_outlasts_the_editors_save(ef):
+    """R6P4 (M4): the editor on #35, its own Save out; 35 -> 4 told with no record; the Save
+    then fails: Save stays off and the hold's words come first."""
+    _open_editor(ef, 35)
+    ef.fill("#vendoredit-comment", "a note")
+    ef.evaluate("() => { window.__answers['PATCH /api/vendors/35'] = '__hold__'; }")
+    ef.locator("#vendoredit-save").click()
+    ef.wait_for_timeout(60)
+    ef.evaluate("""() => document.dispatchEvent(new CustomEvent('vendor:merged', { detail:
+        { from: '35', into: '4', vendor: null, moved: [] } }))""")
+    ef.wait_for_timeout(60)
+    ef.evaluate("() => window.__held['/api/vendors/35']({ success: false, msg: 'Spoolman refused it: database is locked' }, 502)")
+    ef.wait_for_timeout(150)
+    st = _editor_state(ef)
+    assert st["saveOff"] and st["banner"].startswith("Manufacturer #35 was merged into #4, and FCC couldn't read #4")
+
+
+def test_a_lifted_hold_gives_save_back_after_a_failed_save(ef):
+    """R6P4 (M5): a hold lifted by the record the editor showed; a Save that fails then gives
+    Save back."""
+    _open_editor(ef, 4)
+    ef.fill("#vendoredit-comment", "a note")
+    ef.evaluate("() => document.dispatchEvent(new CustomEvent('vendor:unread', { detail: { id: '4' } }))")
+    ef.wait_for_timeout(40)
+    ef.evaluate("(v) => document.dispatchEvent(new CustomEvent('vendor:updated', { detail: { id: '4', vendor: v } }))", SUNLU4)
+    ef.wait_for_timeout(40)
+    ef.evaluate("() => { window.__answers['PATCH /api/vendors/4'] = { __status: 502, __body: { success: false, msg: 'Spoolman refused it: database is locked' } }; }")
+    ef.locator("#vendoredit-save").click()
+    ef.wait_for_timeout(200)
+    assert not _editor_state(ef)["saveOff"]
+
+
+def test_a_hold_ended_by_a_merges_fill_gives_save_back_after_a_failed_save(ef):
+    """R6P4 (M6)."""
+    _open_editor(ef, 4)
+    ef.evaluate("() => document.dispatchEvent(new CustomEvent('vendor:unread', { detail: { id: '4' } }))")
+    ef.wait_for_timeout(40)
+    ef.evaluate("""(v) => { document.dispatchEvent(new CustomEvent('vendor:merged', { detail:
+        { from: '35', into: '4', vendor: v, moved: [] } }));
+        document.dispatchEvent(new CustomEvent('vendor:updated', { detail: { id: '4', vendor: v } })); }""", SUNLU4_AFTER)
+    ef.wait_for_timeout(60)
+    ef.evaluate("() => { window.__answers['PATCH /api/vendors/4'] = { __status: 502, __body: { success: false, msg: 'Spoolman refused it: database is locked' } }; }")
+    ef.fill("#vendoredit-comment", "a note")
+    ef.locator("#vendoredit-save").click()
+    ef.wait_for_timeout(200)
+    assert not _editor_state(ef)["saveOff"]
+
+
+@pytest.mark.parametrize("where", ["the plan", "the window's read"])
+def test_a_gone_that_names_its_merge_is_told_as_that_merge(vm, where):
+    """R6S1 (the page): the server remembers a DELETE whose answer it lost and names its merge
+    (`merged_into`): a page that never pressed it tells the merge all the same."""
+    gone = {"__status": 404, "__body": dict(GONE35["__body"], merged_into=4)}
+    if where == "the plan":
+        _open_window(vm, 4)
+        _answer_merge(vm, plan=gone)
+        _merge_finished(vm)
+        vm.locator('#fcc-vendor-merge button.fcc-vm-row[data-vm-src="35"][data-vm-dst="4"]').first.click()
+    else:
+        _open_editor(vm, 35)
+        vm.evaluate("(g) => { window.__answers['/api/vendors/35/merge_options'] = g; }", gone)
+        _merge_finished(vm)
+        vm.locator("#vendoredit-merge").click()
+    vm.wait_for_function("() => window.__ev.some((e) => e[0] === 'vendor:merged')")
+    ev = _merged_events(vm)
+    assert len(ev) == 1 and (ev[0][1]["from"], ev[0][1]["into"]) == ("35", "4")
+
+
+def test_the_press_names_the_manufacturers_its_plan_showed(vm):
+    """R6S3 (the page)."""
+    _answer_merge(vm)
+    _ask_pair(vm, 35)
+    vm.locator('#fcc-vendor-merge-confirm [data-vmq="yes"]').click()
+    vm.wait_for_function("() => window.__ev.some((e) => e[0] === 'vendor:merged')")
+    body = _merge_posts(vm)[0]["body"]
+    assert body["merge"] is True
+    assert body["expected"] == {"source": {"id": 35, "registered": SUNLU35["registered"]},
+                                "target": {"id": 4, "registered": SUNLU4["registered"]}}

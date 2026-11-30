@@ -27,6 +27,7 @@ from flask import request, jsonify  # type: ignore
 import html
 import json
 import threading
+import time
 import requests  # type: ignore
 
 import state  # type: ignore
@@ -1096,6 +1097,56 @@ def api_merge_filament(src_fid, dst_fid):
 # lock: a second one is refused, never queued. A dry run reads only and never takes it.
 _VENDOR_MERGE_LOCK = threading.Lock()
 
+# Deletes whose answer was lost (review round 6, R6S1): Spoolman may apply such a DELETE
+# up to about a minute after FCC gave up on it (its database waits up to 60 s for a busy
+# lock; FCC waits 10 s). While one may still land: no answer says that manufacturer is
+# there for sure (`source_kept` / `target_kept`, which make the page forget a merge it
+# couldn't account for), a merge INTO it is refused (its filaments would lose their
+# manufacturer when the DELETE lands), and a "gone" for it names the merge it belongs to
+# (`merged_into`, for a page that doesn't remember the press). {vid: (kept id, when)}.
+_LOST_DELETE_TTL_S = 75
+_LOST_VENDOR_DELETES = {}
+
+
+def _note_lost_delete(vid, into):
+    _LOST_VENDOR_DELETES[int(vid)] = (int(into), time.monotonic())
+
+
+def _lost_delete(vid):
+    """The kept one's id of a merge whose DELETE of `vid` may still land, else None."""
+    try:
+        key = int(vid)
+    except (TypeError, ValueError):
+        return None
+    rec = _LOST_VENDOR_DELETES.get(key)
+    if rec is None:
+        return None
+    if time.monotonic() - rec[1] > _LOST_DELETE_TTL_S:
+        _LOST_VENDOR_DELETES.pop(key, None)
+        return None
+    return rec[0]
+
+
+def _kept_flags(src_vid, dst_vid, target=True):
+    """`source_kept` (and with `target`, `target_kept`) for an answer made inside the lock
+    after those ends were read: each left out for a manufacturer whose DELETE may still
+    land (R6S1)."""
+    out = {}
+    if _lost_delete(src_vid) is None:
+        out["source_kept"] = True
+    if target and _lost_delete(dst_vid) is None:
+        out["target_kept"] = True
+    return out
+
+
+def _and_words(items):
+    """"A", "A and B", "A, B and C" (review round 6, R6S4: a carry of several fields read as a
+    run-on list)."""
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
 # What the kept manufacturer takes from the merged one where its own is blank.
 _VENDOR_CARRY_FIELDS = ("external_id", "comment", "empty_spool_weight")
 _VENDOR_FIELD_WORDS = {"external_id": "External ID", "comment": "notes",
@@ -1206,13 +1257,14 @@ def _merge_vendor_end(vid, also=None):
     if answered and isinstance(rec, dict) and rec.get("id") is None:
         # Spoolman's own "no such vendor" ({"message": "No vendor with ID 35 found."}).
         # Never "so nothing was merged" (review round 1, P1): read after a merge whose
-        # answer was lost, it is the merge that finished.
-        return None, (jsonify(dict({
-            "success": False,
-            "gone": vid,
-            "nothing_written": True,
-            "msg": f"Manufacturer #{vid} isn't in Spoolman any more: it was merged or deleted already.",
-        }, **also)), 404)
+        # answer was lost, it is the merge that finished. A DELETE FCC lost the answer to
+        # names that merge (R6S1).
+        gone = {"success": False, "gone": vid, "nothing_written": True,
+                "msg": f"Manufacturer #{vid} isn't in Spoolman any more: it was merged or deleted already."}
+        into = _lost_delete(vid)
+        if into is not None:
+            gone["merged_into"] = into
+        return None, (jsonify(dict(gone, **also)), 404)
     return None, (jsonify(dict({
         "success": False,
         "nothing_written": True,
@@ -1397,13 +1449,15 @@ def _vendor_merge_reads(src_vid, dst_vid, target_filaments=False, in_lock=False)
     checked), the kept one's when `target_filaments` (the plan's counts), and the
     carry. (reads, None) or (None, answer). `in_lock` (the merge): a refusal made after
     the merged one was read says so (`source_kept`): no earlier merge of it was running,
-    and it was there, so none can delete it now (review round 4, R4P1: the page kept
+    and it was there, so none can delete it now, unless FCC lost the answer to a DELETE of
+    it less than a minute ago (review round 6, R6S1: `_kept_flags` leaves the key out then;
+    review round 4, R4P1: the page kept
     such a merge as one it couldn't account for, and called a manufacturer deleted
     another way later "the merge into X finished")."""
     src, refused = _merge_vendor_end(src_vid)
     if refused:
         return None, refused
-    kept = {"source_kept": True} if in_lock else {}
+    kept = _kept_flags(src_vid, dst_vid, target=False) if in_lock else {}
     dst, refused = _merge_vendor_end(dst_vid, kept)
     if refused:
         return None, refused
@@ -1411,7 +1465,7 @@ def _vendor_merge_reads(src_vid, dst_vid, target_filaments=False, in_lock=False)
     # either, so the page forgets an earlier press of it it couldn't account for too
     # (review round 5, R5P4: only the merged one's were forgotten, and a ⇄'d press of the
     # kept one later read as "the merge into X finished").
-    kept = dict(kept, target_kept=True) if in_lock else kept
+    kept = _kept_flags(src_vid, dst_vid) if in_lock else kept
     src_label, dst_label = _vendor_label(src), _vendor_label(dst)
     fils, unread = _vendor_filaments(src_vid, src_label)
     if unread:
@@ -1693,9 +1747,36 @@ def api_merge_vendor(src_vid, dst_vid):
             "msg": "Another manufacturer merge is running. Try again once it has finished.",
         }), 409
     try:
+        if _lost_delete(dst_vid) is not None:
+            return jsonify({
+                "success": False,
+                "nothing_written": True,
+                "msg": (f"FCC asked Spoolman to delete manufacturer #{dst_vid} a moment ago and can't tell yet "
+                        "whether it will, so nothing was merged into it: try again in a minute."),
+            }), 409
         reads, refused = _vendor_merge_reads(src_vid, dst_vid, in_lock=True)
         if refused:
             return refused
+        # The manufacturers the question showed (review round 6, R6S3: Spoolman on SQLite
+        # gives a deleted highest id to the next manufacturer made, so a press after one
+        # was deleted could merge a newcomer under its number). A page from before sends
+        # none: no check.
+        expected = body.get("expected")
+        if isinstance(expected, dict):
+            for end, rec, vid in (("source", reads["src"], src_vid), ("target", reads["dst"], dst_vid)):
+                want = expected.get(end)
+                if (isinstance(want, dict) and "registered" in want
+                        and str(want.get("registered") or "") != str(rec.get("registered") or "")):
+                    state.logger.warning(
+                        f"Manufacturer merge {src_vid} -> {dst_vid}: #{vid} isn't the manufacturer the question showed "
+                        f"(registered {rec.get('registered')!r}, shown {want.get('registered')!r}): nothing merged")
+                    return jsonify({
+                        "success": False,
+                        "nothing_written": True,
+                        "changed": vid,
+                        "msg": (f"Manufacturer #{vid} isn't the one this question was about any more (another "
+                                "manufacturer has its number now), so nothing was merged: check the plan again."),
+                    }), 409
         src_label, dst_label = reads["src_label"], reads["dst_label"]
         src_html, dst_html = html.escape(src_label, quote=False), html.escape(dst_label, quote=False)
         listed = reads["filaments"]
@@ -1711,8 +1792,10 @@ def api_merge_vendor(src_vid, dst_vid):
         # 2. The carry, before anything moves.
         carried = []
         if reads["carry"]:
-            fields = ", ".join(_carry_words(reads["carry"]))
+            carry_words = _carry_words(reads["carry"])
+            fields = _and_words(carry_words)
             fields_html = html.escape(fields, quote=False)
+            was = "was" if len(carry_words) == 1 else "were"
             try:
                 out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
             except spoolman_api.SpoolmanRejection as e:
@@ -1724,19 +1807,22 @@ def api_merge_vendor(src_vid, dst_vid):
                     state.logger.warning(
                         f"Manufacturer merge: copying onto vendor {dst_vid} reported a failure ({err}), but it landed")
                     out = rec
-                elif spoolman_api.is_vendor_record(rec, dst_vid) and not spoolman_api.write_may_have_landed(err):
+                elif not spoolman_api.write_may_have_landed(err):
+                    # Refused by Spoolman, FCC's own refusal before sending, or never sent: it
+                    # wrote nothing, whatever the read-back says (review round 6, R6S2: a
+                    # read-back that failed turned it into "couldn't tell").
                     state.add_log_entry(
                         f"❌ Manufacturer merge {src_html} → {dst_html}: couldn't copy {fields_html} onto "
                         f"{dst_html}: {html.escape(err, quote=False)}",
                         "ERROR", "ff4444")
-                    return jsonify({
+                    refusal = dict({
                         "success": False,
-                        "source_kept": True,
-                        "target_kept": True,
-                        "vendor": rec,
                         "msg": (f"Couldn't copy {src_label}'s {fields} onto {dst_label}: "
                                 f"{_sentence(spoolman_api.refusal_words(err))} Nothing was moved; try again in a moment."),
-                    }), 502
+                    }, **_kept_flags(src_vid, dst_vid))
+                    if spoolman_api.is_vendor_record(rec, dst_vid):
+                        refusal["vendor"] = rec
+                    return jsonify(refusal), 502
                 else:
                     # No answer FCC could read back, or a lost answer whose read-back doesn't show
                     # the carry yet: its PATCH may still be waiting in Spoolman (review round 5,
@@ -1748,22 +1834,20 @@ def api_merge_vendor(src_vid, dst_vid):
                         said = said.rstrip(". ") + ", and it may still land."
                     state.add_log_entry(
                         f"⚠️ Manufacturer merge {src_html} → {dst_html}: FCC couldn't tell whether {fields_html} "
-                        f"was copied onto {dst_html}: {html.escape(err, quote=False)}",
+                        f"{was} copied onto {dst_html}: {html.escape(err, quote=False)}",
                         "WARNING", "ffaa00")
-                    return jsonify({
+                    return jsonify(dict({
                         "success": False,
-                        "source_kept": True,
-                        "target_kept": True,
                         "carry_unsure": True,
-                        "msg": (f"FCC couldn't tell whether {src_label}'s {fields} was copied onto {dst_label}: "
+                        "msg": (f"FCC couldn't tell whether {src_label}'s {fields} {was} copied onto {dst_label}: "
                                 f"{_sentence(said)} Nothing was moved; try again in a moment."),
-                    }), 502
+                    }, **_kept_flags(src_vid, dst_vid))), 502
             if isinstance(out, dict):
                 vendor_after = out
             carried = sorted(f for f in reads["carry"] if f != "extra") + \
                 sorted(f"extra.{k}" for k in (reads["carry"].get("extra") or {}))
             state.add_log_entry(
-                f"🔗 {dst_html} took {src_html}'s {fields_html} (manufacturer merge; its own was blank)",
+                f"🔗 {dst_html} took {src_html}'s {fields_html} (manufacturer merge; its own {was} blank)",
                 "INFO", "00ccff")
 
         # 3. Move each filament, after one last look at it (review round 1, S6: the list
@@ -1891,17 +1975,15 @@ def api_merge_vendor(src_vid, dst_vid):
                 f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
                 + html.escape(f"{said}." + "".join(" " + n for n in notes) + meanwhile_words(gone_by), quote=False),
                 "WARNING", "ffaa00")
-            return jsonify({
+            return jsonify(dict({
                 "success": False,
-                "source_kept": True,
-                "target_kept": True,
                 "moved_filament_ids": moved,
                 "left_meanwhile": gone_by,
                 "unknown": unknown,
                 "labels_flagged": mark_labels(),
                 "vendor": vendor_after,
                 "msg": f"{said}: {reason}{meanwhile_words(gone_by)} Press Merge again to finish.",
-            }), 502
+            }, **_kept_flags(src_vid, dst_vid))), 502
         left_ids = {f["id"] for f in left}
         # A lost answer the read-back found on the merged one, which the re-list lists
         # still, may yet land (Spoolman waits up to 60 s on its database while reads go
@@ -1962,10 +2044,8 @@ def api_merge_vendor(src_vid, dst_vid):
                               f"{mw_words}", quote=False),
                 "WARNING", "ffaa00")
             moves = f"Moved {len(moved_now)} of {_n_filaments(len(listed))} onto {dst_label}. " if listed else ""
-            return jsonify({
+            return jsonify(dict({
                 "success": False,
-                "source_kept": True,
-                "target_kept": True,
                 "moved_filament_ids": moved_now,
                 "filament_errors": filament_errors,
                 "still_on_source": still,
@@ -1975,48 +2055,51 @@ def api_merge_vendor(src_vid, dst_vid):
                 "vendor": vendor_after,
                 "msg": (f"{moves}{src_label} still holds {_ids_words(still)}, so it was kept.{back_words}{refused_words}"
                         f"{late_words}{mw_words}{unk_words} Press Merge again to finish."),
-            }), 502
+            }, **_kept_flags(src_vid, dst_vid))), 502
 
         # 6. Delete the merged one, now that it holds no filament.
         if not spoolman_api.delete_vendor(src_vid):
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman refused it"
             why = _sentence(spoolman_api.refusal_words(err))
             rec, answered = spoolman_api.get_vendor_answer(src_vid)
-            if answered and isinstance(rec, dict) and rec.get("id") is None:
+            # Spoolman's 404 to the DELETE itself: it is gone, whatever the read-back says
+            # (review round 6, R6S2).
+            delete_404 = str(err).startswith("HTTP 404")
+            if delete_404 or (answered and isinstance(rec, dict) and rec.get("id") is None):
                 state.logger.warning(
                     f"Manufacturer merge: deleting vendor {src_vid} reported a failure ({err}), but it is gone")
-            elif spoolman_api.is_vendor_record(rec, src_vid) and not spoolman_api.write_may_have_landed(err):
-                # Only a refusal Spoolman answered (or one never sent) leaves it for sure: a
-                # lost answer's DELETE may still be waiting in Spoolman's database while reads
-                # go on (review round 5, R5S1 / R5P5: answered source_kept, the page forgot
-                # the press, and when the delete landed no window heard the merge).
+            elif not spoolman_api.write_may_have_landed(err):
+                # Only a refusal Spoolman answered (or one never sent) leaves it for sure,
+                # whatever the read-back says (review round 6, R6S2): a lost answer's DELETE
+                # may still be waiting in Spoolman's database while reads go on (review round
+                # 5, R5S1 / R5P5: answered source_kept, the page forgot the press, and when
+                # the delete landed no window heard the merge).
                 said = lead(f"{src_label} couldn't be deleted", f"{src_label} held no filaments, but couldn't be deleted")
                 state.add_log_entry(
                     f"❌ Manufacturer merge {src_html} → {dst_html}: "
                     + html.escape(f"{said}: {_sentence(err)}{mw_words}", quote=False),
                     "ERROR", "ff4444")
-                return jsonify({
+                return jsonify(dict({
                     "success": False,
-                    "source_kept": True,
-                    "target_kept": True,
                     "moved_filament_ids": moved,
                     "left_meanwhile": left_meanwhile,
                     "unknown": unknown,
                     "labels_flagged": mark_labels(),
                     "vendor": vendor_after,
                     "msg": f"{said}: {why}{mw_words}{unk_words} Press Merge again to finish.",
-                }), 502
+                }, **_kept_flags(src_vid, dst_vid))), 502
             else:
+                # Its DELETE may still land (R6S1): remembered for about a minute.
+                _note_lost_delete(src_vid, dst_vid)
                 said = lead(f"FCC couldn't tell whether {src_label} was deleted",
                             f"{src_label} held no filaments, but FCC couldn't tell whether it was deleted")
                 state.add_log_entry(
                     f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
                     + html.escape(f"{said}: {_sentence(err)}{mw_words}", quote=False),
                     "WARNING", "ffaa00")
-                return jsonify({
+                return jsonify(dict({
                     "success": False,
                     "may_have_deleted": True,
-                    "target_kept": True,
                     "moved_filament_ids": moved,
                     "left_meanwhile": left_meanwhile,
                     "unknown": unknown,
@@ -2024,7 +2107,7 @@ def api_merge_vendor(src_vid, dst_vid):
                     "vendor": vendor_after,
                     "msg": (f"{said}: {why}{mw_words}{unk_words} Press Merge again: it finishes the merge, "
                             f"or says {src_label} is gone."),
-                }), 502
+                }, **_kept_flags(src_vid, dst_vid))), 502
 
         # 7. The labels, now that the merged one is gone.
         labels_flagged = mark_labels()

@@ -2844,6 +2844,9 @@ const _editfilOpenModal = (fil) => {
     // read sent before the merge: a list from a read sent by then still holds it, and it is
     // dropped from that list (it is deleted, and a Save must never send its id).
     const vendorMergedAway = new Map();  // id -> seq
+    // A merge told with no record that this window's list didn't know the kept one for:
+    // {kept, shown}, until a list read brings its name (review round 6, R6P2).
+    let pendingKeptName = null;
     const vendorKey = (s) => String(s == null ? '' : s).split(/\s+/).filter(Boolean).join(' ').toLowerCase();
     const vendorNameEl = document.getElementById('editfil-vendor-name');
     const vendorIdEl = document.getElementById('editfil-vendor-id');
@@ -2981,6 +2984,15 @@ const _editfilOpenModal = (fil) => {
                 });
                 vendorsRead = true;
                 vendorReadFailed = false;
+                if (pendingKeptName && vendorIdEl.value === pendingKeptName.kept
+                        && vendorNameEl.value === pendingKeptName.shown) {
+                    const k = vendorCache.find((x) => x && String(x.id) === pendingKeptName.kept);
+                    if (k) {
+                        if (k.name) vendorNameEl.value = k.name;
+                        if (fil.vendor && String(fil.vendor.id) === pendingKeptName.kept) fil.vendor = Object.assign({}, k);
+                        pendingKeptName = null;
+                    }
+                }
                 refreshVendorBadge();
             });
         }).catch(() => failed());
@@ -3018,6 +3030,11 @@ const _editfilOpenModal = (fil) => {
         vendorSavedOver.delete(gone);
         const rec = vendor && vendor.id != null ? vendor : null;
         if (rec) vendorSavedOver.set(kept, { record: rec, seq: vendorReadSeq });
+        // With no record (FCC couldn't read the kept one: review round 6, R6P2), the kept one as
+        // this window's list knows it; else the id held under the name the box shows until the
+        // list read below brings its own (the box kept the merged one's name, showed "+ NEW",
+        // and Save made that manufacturer again).
+        const known = rec || vendorCache.find((x) => x && String(x.id) === kept) || null;
         session.codeSet(() => {
             vendorCache = vendorCache.filter((x) => !x || String(x.id) !== gone);
             if (rec) {
@@ -3025,11 +3042,17 @@ const _editfilOpenModal = (fil) => {
                 if (i >= 0) vendorCache[i] = rec; else vendorCache.push(rec);
             }
             if (fil.vendor && String(fil.vendor.id) === gone) {
-                fil.vendor = rec ? Object.assign({}, rec) : Object.assign({}, fil.vendor, { id: Number(kept) });
+                fil.vendor = known ? Object.assign({}, known) : Object.assign({}, fil.vendor, { id: Number(kept) });
             }
             if (vendorIdEl.value === gone) {
                 vendorIdEl.value = kept;
-                if (rec && rec.name) vendorNameEl.value = rec.name;
+                if (known && known.name) {
+                    vendorNameEl.value = known.name;
+                } else {
+                    const shown = vendorNameEl.value;
+                    if (!vendorCache.some((x) => x && String(x.id) === kept)) vendorCache.push({ id: Number(kept), name: shown });
+                    pendingKeptName = { kept, shown };
+                }
             }
             refreshVendorBadge();
         });
@@ -4502,6 +4525,7 @@ const _vendorEditFill = (v) => {
     _vendorEditHeldOn = null;
     _vendorEditHeld = false;
 };
+// (An open and a fill keep _vendorEditWaitFor: its words go when the reads are over.)
 
 window.openVendorEditModal = (vendorId) => {
     const vid = vendorId == null ? '' : String(vendorId).trim();
@@ -4586,6 +4610,9 @@ let _vendorEditHeld = false;
 // The last word of the shown manufacturer that came while the editor's own Save was out,
 // {vid, v}: weighed once a Save that failed ends (R5P1: it was dropped).
 let _vendorDroppedWord = null;
+// The manufacturer the editor's Save said FCC was still reading (review round 6, R6P3):
+// its words go once those reads are over.
+let _vendorEditWaitFor = null;
 // The boxes as a fill from record `v` would leave them: each value set on a copy of its box
 // and read back, so what a box changes on the way in (a website's spaces, a CR LF in the
 // notes) compares as the box shows it (review round 5, R5P7: a record the editor showed
@@ -4752,6 +4779,7 @@ const _vendorEditHold = (vid, why, onRecord) => {
     const save = document.getElementById('vendoredit-save');
     if (save) save.disabled = true;
     _vendorEditHeld = true;
+    _vendorEditWaitFor = null;
     _vendorMergeUi(null);
     _vendorEditHeldOn = onRecord ? _vendorBoxesFor(onRecord) : null;
     const errEl = document.getElementById('vendoredit-error');
@@ -4803,6 +4831,20 @@ const _vendorEditRelease = (vid) => {
     if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
     _vendorMergeUi(vid, _vendorEditLastFill);
 };
+// The editor's Save refused while a merge's read of the manufacturer was out (review round
+// 5, R5P1), in words that claim no merge (round 6, R6P3: "after the merge" of a refusal that
+// merged nothing).
+const _vendorWaitWords = (vid) => `FCC is still reading manufacturer #${vid} after a merge was tried, `
+    + 'so nothing was saved: press Save again in a moment.';
+// Those reads are over: the words go, unless a hold has said something since.
+document.addEventListener('vendor:reads-done', (e) => {
+    const vid = e && e.detail && e.detail.id != null ? String(e.detail.id) : '';
+    if (!vid || _vendorEditWaitFor !== vid) return;
+    _vendorEditWaitFor = null;
+    const errEl = document.getElementById('vendoredit-error');
+    if (errEl && errEl.innerText === _vendorWaitWords(vid)) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+});
+
 // A write FCC couldn't read back (inv_vendor_merge.js: a merge with no answer, or one
 // that couldn't say whether it copied fields onto the kept one).
 document.addEventListener('vendor:unread', (e) => {
@@ -4830,9 +4872,9 @@ window.vendorEditSave = () => {
     // FCC is still reading what a merge did to this manufacturer: the boxes may be from
     // before it, and a Save now would undo it (review round 5, R5P1).
     if (vid && typeof window.vendorMergeReading === 'function' && window.vendorMergeReading(vid)) {
-        const wait = `FCC is still reading manufacturer #${vid} after the merge, so nothing was saved: `
-            + 'press Save again in a moment.';
+        const wait = _vendorWaitWords(vid);
         if (errEl) { errEl.classList.remove('d-none'); errEl.innerText = wait; }
+        _vendorEditWaitFor = vid;
         showToast(wait, 'warning', 7000);
         return;
     }

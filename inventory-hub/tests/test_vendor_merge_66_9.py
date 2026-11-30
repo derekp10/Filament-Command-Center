@@ -65,6 +65,15 @@ def client():
         yield c
 
 
+@pytest.fixture(autouse=True)
+def _no_lost_deletes():
+    """The route remembers a DELETE whose answer was lost for about a minute (review round
+    6, R6S1); each test starts and ends with none."""
+    getattr(routes_locations, "_LOST_VENDOR_DELETES", {}).clear()
+    yield
+    getattr(routes_locations, "_LOST_VENDOR_DELETES", {}).clear()
+
+
 class _Raw:
     """An answer whose body isn't JSON."""
 
@@ -1508,6 +1517,9 @@ class TestReviewRound4:
         # Review round 5: target_kept (R5P4) and carry_unsure (R5S2) join it; still no record.
         assert set(body) == {"success", "source_kept", "target_kept", "carry_unsure", "msg"}
         assert body["source_kept"] is True and body["carry_unsure"] is True
+        # Round 6 (R6S5): no record read, so no "may still land".
+        assert "may still land" not in body["msg"]
+        assert body["msg"].startswith("FCC couldn't tell whether Sunlu #35's External ID “Sunlu” was copied onto Sunlu #4: ")
 
 
 class TestWizardFilamentAnswerWords:
@@ -1555,6 +1567,9 @@ class TestWizardFilamentAnswerWords:
         assert body["msg"].endswith("#77 was not moved to SHELF-2 either: save again to move it.")
 
 
+READ_TIMEOUT_TEXT = "HTTPConnectionPool(host='spoolman.test', port=7913): Read timed out. (read timeout=2)"
+
+
 class TestReviewRound5:
     """Review round 5: a lost answer of the delete (R5S1 / R5P5) or the carry (R5S2) that
     hasn't landed yet is never called refused; target_kept on every refusal made after both
@@ -1586,13 +1601,15 @@ class TestReviewRound5:
 
     def test_a_carry_whose_answer_was_lost_is_never_called_refused(self, client):
         fake = _stocked()
-        fake.canned[("PATCH", "/api/v1/vendor/4")] = requests.exceptions.ReadTimeout("read timed out")
+        fake.canned[("PATCH", "/api/v1/vendor/4")] = requests.exceptions.ReadTimeout(READ_TIMEOUT_TEXT)
         r, logged = _merge(client, fake, 35, 4)
         body = r.get_json()
         assert r.status_code == 502 and "vendor" not in body
         assert body["carry_unsure"] is True and body["source_kept"] is True and body["target_kept"] is True
-        assert body["msg"].startswith("FCC couldn't tell whether Sunlu #35's External ID “Sunlu” was copied onto Sunlu #4: ")
-        assert "it may still land. Nothing was moved; try again in a moment." in body["msg"]
+        # Review round 6 (R6S5): the sentence a person reads, whole.
+        assert body["msg"] == ("FCC couldn't tell whether Sunlu #35's External ID “Sunlu” was copied onto Sunlu #4: "
+                               "Spoolman didn't answer in time, and it may still land. Nothing was moved; "
+                               "try again in a moment.")
         assert "Couldn't copy" not in body["msg"]
         assert not any("couldn't copy" in m for m in _lines(logged, "ERROR"))
         assert any("FCC couldn't tell whether" in m for m in _lines(logged, "WARNING"))
@@ -1608,3 +1625,116 @@ class TestReviewRound5:
         r, _ = _merge(client, fake, 35, 4)
         body = r.get_json()
         assert r.status_code == 502 and body["source_kept"] is True and body["target_kept"] is True
+
+
+class TestReviewRound6:
+    """Review round 6: a DELETE whose answer was lost is remembered while it may still land
+    (R6S1); a write FCC knows wrote nothing is never "couldn't tell" (R6S2); the press names
+    the manufacturers its question showed (R6S3); several carried fields read as a list
+    (R6S4)."""
+
+    def _lost_delete(self, client, fake):
+        fake.canned[("DELETE", "/api/v1/vendor/35")] = requests.exceptions.ReadTimeout(READ_TIMEOUT_TEXT)
+        r, _ = _merge(client, fake, 35, 4)
+        assert r.get_json()["may_have_deleted"] is True and 35 in fake.records["vendor"]
+
+    def test_a_press_while_a_lost_delete_may_land_never_says_the_merged_one_is_there(self, client):
+        fake = _stocked()
+        self._lost_delete(client, fake)
+        # Press 2 lists the merged one (nothing left on it), then re-lists: that read fails.
+        fake.canned[("LIST", fake.list_reads + 2)] = _Resp(503, {"message": "database is locked"})
+        r, _ = _merge(client, fake, 35, 4)
+        body = r.get_json()
+        assert r.status_code == 502 and "source_kept" not in body and body["target_kept"] is True
+
+    def test_no_merge_into_a_manufacturer_whose_delete_may_still_land(self, client):
+        fake = _stocked()
+        self._lost_delete(client, fake)
+        before = len(fake.patches)
+        r, _ = _merge(client, fake, 1, 35)
+        body = r.get_json()
+        assert r.status_code == 409 and body["nothing_written"] is True and len(fake.patches) == before
+        assert body["msg"] == ("FCC asked Spoolman to delete manufacturer #35 a moment ago and can't tell yet "
+                               "whether it will, so nothing was merged into it: try again in a minute.")
+
+    def test_its_gone_names_the_merge_while_remembered(self, client):
+        fake = _stocked()
+        self._lost_delete(client, fake)
+        del fake.records["vendor"][35]                                                  # the DELETE lands
+        r, _ = _merge(client, fake, 35, 4, body={"dry_run": True})
+        body = r.get_json()
+        assert r.status_code == 404 and body["gone"] == 35 and body["merged_into"] == 4
+
+    def test_the_memory_ends(self, client, monkeypatch):
+        fake = _stocked()
+        self._lost_delete(client, fake)
+        monkeypatch.setattr(routes_locations, "_LOST_DELETE_TTL_S", -1)
+        fake.canned[("LIST", fake.list_reads + 2)] = _Resp(503, {"message": "database is locked"})
+        r, _ = _merge(client, fake, 35, 4)
+        assert r.get_json()["source_kept"] is True
+
+    def test_a_refused_carry_whose_read_back_fails_is_still_refused(self, client):
+        fake = _stocked()
+        fake.canned[("PATCH", "/api/v1/vendor/4")] = _Resp(500, {"message": "database is locked"})
+        fake.get_hooks["/api/v1/vendor/4"] = (
+            lambda n: requests.exceptions.ConnectionError("down (test)") if n >= 2 else None)
+        r, logged = _merge(client, fake, 35, 4)
+        body = r.get_json()
+        assert r.status_code == 502 and "carry_unsure" not in body and "vendor" not in body
+        assert body["msg"] == ("Couldn't copy Sunlu #35's External ID “Sunlu” onto Sunlu #4: Spoolman refused it: "
+                               "database is locked. Nothing was moved; try again in a moment.")
+        assert body["source_kept"] is True and body["target_kept"] is True
+        assert any("couldn't copy" in m for m in _lines(logged, "ERROR"))
+
+    def test_a_refused_delete_whose_read_back_fails_is_still_refused(self, client):
+        fake = _stocked()
+        fake.canned[("DELETE", "/api/v1/vendor/35")] = _Resp(500, {"message": "database is locked"})
+        fake.reads_fail_after_delete = True
+        r, logged = _merge(client, fake, 35, 4)
+        body = r.get_json()
+        assert r.status_code == 502 and "may_have_deleted" not in body and body["source_kept"] is True
+        assert "couldn't be deleted" in body["msg"]
+        assert routes_locations._lost_delete(35) is None
+
+    def test_a_delete_spoolman_answered_404_is_gone(self, client):
+        fake = _stocked()
+        fake.canned[("DELETE", "/api/v1/vendor/35")] = _Resp(404, {"message": "No vendor with ID 35 found."})
+        fake.reads_fail_after_delete = True
+        r, _ = _merge(client, fake, 35, 4)
+        assert r.status_code == 200 and r.get_json()["success"] is True
+
+    def test_a_press_for_a_manufacturer_its_question_didnt_show_merges_nothing(self, client):
+        fake = _stocked()
+        body = {"merge": True, "expected": {"source": {"id": 35, "registered": "2026-11-26T09:00:00Z"},
+                                            "target": {"id": 4, "registered": "2026-02-11T10:00:00Z"}}}
+        r, _ = _merge(client, fake, 35, 4, body=body)
+        answer = r.get_json()
+        assert r.status_code == 409 and answer["nothing_written"] is True and answer["changed"] == 35
+        assert fake.patches == [] and fake.deletes == []
+        assert answer["msg"] == ("Manufacturer #35 isn't the one this question was about any more (another "
+                                 "manufacturer has its number now), so nothing was merged: check the plan again.")
+        body["expected"]["source"]["registered"] = "2026-02-25T10:00:00Z"
+        r, _ = _merge(client, fake, 35, 4, body=body)
+        assert r.status_code == 200 and 35 not in fake.records["vendor"]
+
+    def test_several_carried_fields_read_as_a_list(self, client):
+        fake = _stocked()
+        fake.records["vendor"][35]["comment"] = "old notes"
+        r, logged = _merge(client, fake, 35, 4)
+        assert r.status_code == 200
+        assert any("took Sunlu #35's External ID “Sunlu” and notes “old notes” (manufacturer merge; its own were blank)"
+                   in m for m in _lines(logged))
+        fake = _stocked()
+        fake.records["vendor"][35]["comment"] = "old notes"
+        fake.canned[("PATCH", "/api/v1/vendor/4")] = requests.exceptions.ReadTimeout(READ_TIMEOUT_TEXT)
+        r, _ = _merge(client, fake, 35, 4)
+        assert ("FCC couldn't tell whether Sunlu #35's External ID “Sunlu” and notes “old notes” were copied onto "
+                "Sunlu #4: ") in r.get_json()["msg"]
+
+    def test_neither_kept_flag_names_a_manufacturer_whose_delete_may_still_land(self):
+        """R6S1, the second guard: a merge into such a manufacturer is refused first, so this
+        holds for any later code path too."""
+        routes_locations._note_lost_delete(35, 4)
+        assert routes_locations._kept_flags(35, 4) == {"target_kept": True}
+        assert routes_locations._kept_flags(1, 35) == {"source_kept": True}
+        assert routes_locations._kept_flags(1, 4) == {"source_kept": True, "target_kept": True}

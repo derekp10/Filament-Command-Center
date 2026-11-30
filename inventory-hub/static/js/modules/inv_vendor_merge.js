@@ -99,7 +99,10 @@ console.log("🚀 Loaded Module: VENDOR MERGE");
     const _readsOut = {};
     const _readOut = (id, d) => {
         const k = String(id);
-        _readsOut[k] = Math.max(0, (_readsOut[k] || 0) + d);
+        const was = _readsOut[k] || 0;
+        _readsOut[k] = Math.max(0, was + d);
+        // The last one in: the editor's "still reading" words are over (review round 6, R6P3).
+        if (was > 0 && _readsOut[k] === 0) document.dispatchEvent(new CustomEvent('vendor:reads-done', { detail: { id: k } }));
     };
     window.vendorMergeReading = (id) => (_readsOut[String(id)] || 0) > 0;
     const _noteTold = (id, n) => {
@@ -109,13 +112,28 @@ console.log("🚀 Loaded Module: VENDOR MERGE");
     };
     const _toldNewer = (id, n) => (_toldSeq[String(id)] || 0) > n;
     const _wordSeq = (e) => (e && e.detail && typeof e.detail.fccSeq === 'number' ? e.detail.fccSeq : ++_seq);
-    document.addEventListener('vendor:updated', (e) => { if (e && e.detail) _noteTold(e.detail.id, _wordSeq(e)); });
-    document.addEventListener('vendor:unread', (e) => { if (e && e.detail) _noteTold(e.detail.id, _wordSeq(e)); });
+    // The newest record told of each manufacturer (none once FCC couldn't read it): what a
+    // merge told stale carries, so every window can still name the kept one (review round 6,
+    // R6P2: told with no record, Edit Filament showed "+ NEW" and its Save made the merged
+    // one again).
+    const _lastRecord = {};
+    document.addEventListener('vendor:updated', (e) => {
+        if (!e || !e.detail) return;
+        _noteTold(e.detail.id, _wordSeq(e));
+        if (e.detail.vendor) _lastRecord[String(e.detail.id)] = e.detail.vendor;
+    });
+    document.addEventListener('vendor:unread', (e) => {
+        if (!e || !e.detail) return;
+        _noteTold(e.detail.id, _wordSeq(e));
+        delete _lastRecord[String(e.detail.id)];
+    });
     document.addEventListener('vendor:merged', (e) => {
         const d = (e && e.detail) || {};
         const n = _wordSeq(e);
         _noteTold(d.from, n);
         _noteTold(d.into, n);
+        if (d.from != null) delete _lastRecord[String(d.from)];
+        if (d.into != null && d.vendor) _lastRecord[String(d.into)] = d.vendor;
     });
 
     const esc = (v) => (typeof window.escHtml === 'function'
@@ -418,7 +436,8 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
                     // The manufacturer open is gone: the merge an earlier press sent of it,
                     // finished, is told as one (review round 3, R3P4); else said for good.
                     if (data.gone != null) {
-                        const pair = _unsureGone(data.gone, null);
+                        const pair = _unsureGone(data.gone, null)
+                            || (data.merged_into != null ? { src: String(data.gone), dst: String(data.merged_into) } : null);
                         if (pair) _settleUnsure(h, null, pair, why); else _fail(h, why, true);
                         return;
                     }
@@ -727,7 +746,7 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
                 if (!data || typeof data !== 'object') { _qPlanFailed(q, `FCC's answer couldn't be read (HTTP ${res.status}).`); return; }
                 if (data.success !== true || !data.plan) {
                     const why = String(data.msg || `FCC answered with an error (HTTP ${res.status}).`);
-                    if (data.gone != null) { _qSettleGone(q, why, data.gone); return; }
+                    if (data.gone != null) { _qSettleGone(q, why, data.gone, data.merged_into); return; }
                     _qPlanFailed(q, why);
                     return;
                 }
@@ -768,14 +787,17 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         const into = String(pair ? pair.dst : q.dst);
         const fromRead = typeof at === 'number';
         const stale = fromRead && _toldNewer(into, at);
-        const vendor = stale ? null : (data.vendor || null);
-        const numbered = (detail) => (fromRead && !stale ? Object.assign(detail, { fccSeq: at }) : detail);
+        // Stale: the newest record told of the kept one, which the windows show already
+        // (R6P2), and the read's own number, so the word that made it stale keeps its own and
+        // a read sent after that word is still heard (review round 6, R6P1).
+        const vendor = stale ? (_lastRecord[into] || null) : (data.vendor || null);
+        const numbered = (detail) => (fromRead ? Object.assign(detail, { fccSeq: at }) : detail);
         _forgetUnsure(from);
         _forgetUnsure(into);
         const merged = { from, into, vendor, moved: Array.isArray(data.moved_filament_ids) ? data.moved_filament_ids : [] };
         if (stale) merged.stale = true;
         document.dispatchEvent(new CustomEvent('vendor:merged', { detail: numbered(merged) }));
-        if (vendor) document.dispatchEvent(new CustomEvent('vendor:updated', { detail: numbered({ id: into, vendor }) }));
+        if (vendor && !stale) document.dispatchEvent(new CustomEvent('vendor:updated', { detail: numbered({ id: into, vendor }) }));
         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
         const msg = String(data.msg || `Merged ${from} into ${into}.`) + _labelTroubleWords(data);
         const trouble = !!_labelTroubleWords(data);
@@ -907,8 +929,11 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
     // another way (another window's merge, Spoolman's own page), which the page can't name,
     // or it is the one to keep: the question says what the server said and offers nothing
     // to ask again.
-    function _qSettleGone(q, why, gone) {
-        const pair = _unsureGone(gone, q);
+    // `mergedInto`: the server's own word that a DELETE of `gone` it lost the answer to
+    // belonged to a merge into that manufacturer (review round 6, R6S1).
+    function _qSettleGone(q, why, gone, mergedInto) {
+        const pair = _unsureGone(gone, q)
+            || (mergedInto != null ? { src: String(gone), dst: String(mergedInto) } : null);
         if (!pair) {
             q.inFlight = false;
             if (_alive(q.win)) { _notice(q.win, why, 'warn'); _read(q.win); }
@@ -970,6 +995,20 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         try { _qBtn(q, 'cancel').focus({ preventScroll: true }); } catch (_) { /* noop */ }
     }
 
+    // The two manufacturers the plan showed, by when each was made: the server merges
+    // nothing when one of the numbers now names another manufacturer (review round 6, R6S3).
+    function _qExpected(q) {
+        const end = (row) => (row && row.id != null && typeof row.registered === 'string'
+            ? { id: row.id, registered: row.registered } : null);
+        const p = q.plan || {};
+        const out = {};
+        const source = end(p.source);
+        const target = end(p.target);
+        if (source && String(source.id) === String(q.src)) out.source = source;
+        if (target && String(target.id) === String(q.dst)) out.target = target;
+        return out;
+    }
+
     function _qYes(q, e) {
         if (!_qAlive(q) || q.inFlight || !q.plan) return;
         q.inFlight = true;
@@ -982,7 +1021,7 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         window.fetchT(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ merge: true }),
+            body: JSON.stringify({ merge: true, expected: _qExpected(q) }),
         }, MERGE_TIMEOUT_MS)
             .then((res) => res.json().then((data) => ({ res, data }), () => ({ res, data: null })))
             .then(({ res, data }) => {
@@ -995,7 +1034,7 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
                 // ...and so does the kept one's, read after it inside the lock (review round 5,
                 // R5P4: a ⇄'d press of it stayed, and a later gone of it read as that merge).
                 if (data && data.target_kept) _forgetUnsure(pair.dst);
-                if (data && data.gone != null) { _qSettleGone(q, msg, data.gone); return; }
+                if (data && data.gone != null) { _qSettleGone(q, msg, data.gone, data.merged_into); return; }
                 // An answer FCC couldn't read, or a delete it couldn't confirm: this pair's
                 // merge may have run, or be running still (review round 2, R2S8).
                 if (!data || data.may_have_deleted) {
