@@ -1572,6 +1572,60 @@ def test_edit_spools_prusament_link_words_are_readable(page: Page, base_url: str
     conftest.close_wizard(page)
 
 
+def test_edit_spools_list_of_prusaments_values_is_readable(page: Page, base_url: str):
+    """Group 66.10: the list under Edit Spool's link box of the values on Prusament's page
+    that differ from the filament's (a ticked fill, an unticked overwrite with its colour
+    swatches), its buttons, and after Put ticked values in the form its "✓ in the form" rows
+    and the words line, on the wizard's dark ground. The spool, the owner check and the
+    QR's page are stubs; Apply writes nothing, every write is answered in the browser, and
+    nothing is saved. Scored from the rows box (the guard scores descendants only), the
+    words proved scored."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only
+    qr = "https://prusament.com/spool/17705/abc123def0"
+    spool = {"id": 9101, "archived": False, "extra": {}, "initial_weight": 1000.0, "used_weight": 100.0,
+             "remaining_weight": 900.0, "spool_weight": 0.0, "location": "", "registered": "2026-02-11T04:07:24Z",
+             "filament": {"id": 9102, "name": "Black (Galaxy Black)", "material": "PLA", "color_hex": "292929",
+                          "weight": 1000.0, "spool_weight": 193.0, "settings_extruder_temp": 215,
+                          "settings_bed_temp": 60, "extra": {},
+                          "vendor": {"id": 9, "name": "Prusament", "extra": {}}}}
+    template = {"name": "Prusament PLA Prusa Galaxy Black", "material": "PLA", "vendor": {"name": "Prusament"},
+                "color_name": "Prusa Galaxy Black", "color_hex": "4b4545", "weight": 1012.0,
+                "weight_is_default": False, "spool_weight": 193.0, "settings_extruder_temp": 205,
+                "settings_bed_temp": 60, "external_link": qr + "/", "purchase_link": "",
+                "extra": {"prusament_manufacturing_date": "2026-03-01", "prusament_length_m": "336",
+                          "nozzle_temp_max": "225", "bed_temp_max": "65"}}
+    _read_only(page, extra_get={
+        "/api/spool_details": spool,
+        "/api/prusament/linked_spools": {"success": True, "spool_id": "17705", "spool_hash": "abc123def0", "spools": []},
+        "/api/external/search": {"success": True, "results": [template]},
+    })
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openEditWizard === 'function'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=45_000)
+    page.evaluate("() => { window.openEditWizard(9101); }")
+    page.wait_for_function("() => wizardState.mode === 'edit_spool'"
+                           " && !document.getElementById('btn-wiz-submit').disabled", timeout=15_000)
+    conftest.wait_modal_settled(page, "wizardModal")
+    row = page.locator("[data-spool-row-idx='0'] input")
+    box = page.locator("#wiz-spool-rows-box")
+    row.fill(qr)
+    row.press("Tab")
+    page.wait_for_function("() => wizardState.spoolRows[0].status === 'linked-new'"
+                           " && !!document.getElementById('wiz-prusa-offer-apply')", timeout=10_000)
+    assert conftest.contrast_offenders(box) == []
+    scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
+    for words in ("fill", "overwrite", "#4B4545", "Nozzle Max", "Put ticked values in the form", "Not now"):
+        assert words in scored, (words, scored)
+    page.locator("#wiz-prusa-offer-apply").click()
+    page.wait_for_function("() => !!document.querySelector('#wiz-spool-prusa-offer [data-offer-applied]')", timeout=5_000)
+    assert conftest.contrast_offenders(box) == []
+    scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
+    assert "in the form" in scored and "Put in the form" in scored, scored
+    page.evaluate("() => { wizardState.isDirty = false; }")
+    conftest.close_wizard(page)
+
+
 def test_the_missing_tare_questions_offer_is_readable(page: Page, base_url: str):
     """Group 63.9(a), Derek's option 2 (2026-11-19, the Group 63 review's round 4): a
     new spool's offered empty weight is a "Use about 245 g" button beside its words,

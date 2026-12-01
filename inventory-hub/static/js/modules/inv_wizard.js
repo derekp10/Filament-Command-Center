@@ -7754,11 +7754,17 @@ window.wizardSettlePrusaOffer = (carried) => {
     if (!row) return;
     const saved = new Set(carried || []);
     row.offerFills = (row.offerFills || []).filter((f) => !saved.has(f));
-    if (row.offer && row.offer.state === 'ready') {
-        row.offer.words = '';
-        _wizOfferRecompute(row);
-    }
-    window.wizardRenderPrusaOffer();
+    // The list is worked out again from the boxes: never while a label is arriving in one
+    // (Group 66.4), and only for the row still on screen.
+    const redo = () => {
+        if (_wizOfferRow() !== row) return;
+        if (row.offer && row.offer.state === 'ready') {
+            row.offer.words = '';
+            _wizOfferRecompute(row);
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
 };
 
 const _wizOfferEsc = (s) => _wizEscape(String(s == null ? '' : s));
@@ -7790,9 +7796,11 @@ const _wizOfferHtml = (offer) => {
     if (!rows.length) return `<div class="fcc-wiz-offer-line">✓ Prusament's values match this filament's.</div>${words}`;
     const open = rows.filter((r) => !r.applied);
     if (offer.hidden) {
-        return `<div class="fcc-wiz-offer-line">📥 Prusament's page has ${rows.length} value${rows.length === 1 ? '' : 's'}
-            for this filament. <button type="button" id="wiz-prusa-offer-show" data-offer-focus="show"
-            class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
+        const what = open.length
+            ? `${open.length} of Prusament's values differ from this filament's.`
+            : "Prusament's values are in the form.";
+        return `<div class="fcc-wiz-offer-line">📥 ${what} <button type="button" id="wiz-prusa-offer-show"
+            data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
     }
     const lines = rows.map((r) => {
         const fill = r.kind === 'fill';
@@ -7835,6 +7843,8 @@ const _wizOfferBind = (host) => {
             if (window.fccShieldNextPress) window.fccShieldNextPress();
         } else if (b.id === 'wiz-prusa-offer-retry') {
             _wizLoadOffer(row, offer.url, row.linkToken);
+            // A quick answer draws ticks where the button was.
+            if (window.fccShieldNextPress) window.fccShieldNextPress();
         }
     });
     host.addEventListener('change', (e) => {
