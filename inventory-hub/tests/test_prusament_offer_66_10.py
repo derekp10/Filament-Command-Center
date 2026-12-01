@@ -106,6 +106,22 @@ HOLD = r"""(path) => {
 }"""
 
 
+QUEUE = r"""(path) => {
+    window.__answers[path] = '__queue__';
+    if (window.__queueing) return;
+    window.__queueing = true;
+    window.__queue = [];
+    const orig = window.fetch;
+    window.fetch = function (url, opts) {
+        const p = String(url).split('?')[0];
+        if (window.__answers[p] !== '__queue__') return orig(url, opts);
+        return new Promise((resolve) => { window.__queue.push((b) => {
+            const t = JSON.stringify(b);
+            resolve({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(t)) }); }); });
+    };
+}"""
+
+
 def _open(page, spool_extra=None, filament_extra=None, template=TEMPLATE, **fil):
     page.evaluate(COUNT_GETS)
     page.evaluate("""(a) => Object.assign(window.__answers, a)""", {
@@ -221,6 +237,15 @@ def test_original_color_matching_prusaments_name_isnt_listed(wizard):  # noqa: F
     _scan(wizard)
     keys = _keys(wizard)
     assert "color_hex" in keys and "extra.original_color" not in keys, keys
+
+
+def test_a_filament_with_no_colour_gets_its_hex_as_a_ticked_fill(wizard):  # noqa: F811
+    """The hex box shows #FFFFFF for a filament with no colour: no value of its own."""
+    _open(wizard, color_hex=None)
+    _scan(wizard)
+    row = next(r for r in _offer(wizard)["rows"] if r["key"] == "color_hex")
+    assert (row["kind"], row["checked"]) == ("fill", True), row
+    assert "(empty)" in row["text"] and "#FFFFFF" not in row["text"], row
 
 
 def test_a_multi_colour_filament_gets_no_hex_row(wizard):  # noqa: F811
@@ -446,6 +471,8 @@ def test_values_put_in_after_a_save_was_built_are_still_taken_back(wizard):  # n
     assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "225"
     wizard.evaluate("() => window.__held['/api/edit_spool_wizard']({ success: true, spool_id: 57 })")
     wizard.wait_for_function("() => wizardState.spoolRows[0].status === 'linked'")
+    # Still listed as in the form: no Save has carried it yet.
+    assert ("extra.nozzle_temp_max", True) in [(r["key"], r["applied"]) for r in _offer(wizard)["rows"]]
     _clear_row(wizard)
     assert _value(wizard, "#wiz-fil-nozzle_temp_max") == ""          # Apply's after the Save was built
     assert _value(wizard, "#wiz_fil_ef_original_color") == "Prusa Galaxy Black"   # carried, saved
@@ -466,6 +493,27 @@ def test_a_page_read_answered_after_the_wizard_moved_on_draws_nothing(wizard):  
     wizard.wait_for_timeout(100)
     o = _offer(wizard)
     assert not o["shown"] and o["rows"] == [], o
+    assert wizard.evaluate("() => window.__errors") == []
+
+
+def test_an_older_page_read_never_replaces_a_newer_qrs_list(wizard):  # noqa: F811
+    """A spool linked already: its page read is out when the person clears its Product Link
+    and scans another QR. The newer QR's list stands when the older read lands."""
+    _open(wizard, spool_extra={"product_url": CANONICAL})
+    wizard.evaluate(QUEUE, "/api/external/search")
+    _scan(wizard)                                            # its own QR: its read waits
+    wizard.wait_for_function("() => window.__queue.length === 1")
+    wizard.locator("#wiz-spool-product_url").fill("")
+    wizard.locator(ROW).fill(OTHER_QR)
+    wizard.locator(ROW).press("Tab")
+    wizard.wait_for_function("() => window.__queue.length === 2")
+    wizard.evaluate("(t) => window.__queue[1]({ success: true, results: [t] })", TEMPLATE)
+    wizard.wait_for_function("() => wizardState.spoolRows[0].status === 'linked-new'")
+    assert _offer(wizard)["shown"]
+    wizard.evaluate("(t) => window.__queue[0]({ success: true, results: [t] })", TEMPLATE)
+    wizard.wait_for_timeout(150)
+    assert _offer(wizard)["shown"] and _keys(wizard), _offer(wizard)
+    assert wizard.evaluate("() => wizardState.spoolRows[0].offer.key") == "17705/fff000aaa1"
     assert wizard.evaluate("() => window.__errors") == []
 
 
