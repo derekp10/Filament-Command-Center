@@ -5745,8 +5745,12 @@ const _wizardSubmitInner = async () => {
             && (row0AtSave.status === 'linked-new' || row0AtSave.status === 'refused') ? row0AtSave.linkValue : null;
         // Group 66.10: the values the row's list put in that this Save carries (the whole
         // filament form goes out): once it lands they are the filament's, and the row's ✕
-        // no longer takes them back. One put in while it is out stays the row's.
+        // no longer takes them back. One put in while it is out stays the row's. Each one
+        // carried is marked `sent`: a take-back before that Save lands, or after its answer
+        // was lost, keeps its mark, so the next Save clears what this one may have written
+        // (review of Group 66.10, F2).
         offerAtSave = row0AtSave && Array.isArray(row0AtSave.offerFills) ? row0AtSave.offerFills.slice() : [];
+        offerAtSave.forEach((f) => { f.sent = true; });
         seqAtSave = wizardState.changeSeq || 0;
         posted = true;
         const res = await fetch(endpoint, {
@@ -6895,6 +6899,10 @@ window.wizardClearSpoolRow = (idx) => {
         window.wizardRenderSpoolRowBadge(idx);
         window.wizardRenderLinkNote();
         window.wizardUpdateSubmitGate();
+        // The ✕ (or the refused badge's own ✗) stays under the pointer: a double click's
+        // second press cleared the waiting link too, and with it every value its list put in
+        // (review of Group 66.10, KB3).
+        if (window.fccShieldNextPress) window.fccShieldNextPress();
     } else {
         if (input) input.value = '';
         window.wizardScanSpoolRow(idx, '');
@@ -7344,11 +7352,16 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     // An earlier link's fills are put back only once this one is decided (R5-01): a ✕ (no
     // text) now; a new link right before its own fills; a refusal leaves them as they were.
     if (!url) {
+        // The list belongs to the link it was read for: a link waiting for Save that this
+        // empty check takes back (a refusal over it, or a newer check on its way, then the box
+        // emptied by hand) takes its list's values back too, as ✕ then ✕ does (review of
+        // Group 66.10, F3: they stayed in the form with no list to say so).
+        const waitingOffer = !!(row.linkValue && row.offer && row.offer.key === _wizQrKey(row.linkValue));
         _wizUndoLink(row);
         // Group 66.10: ✕ on the row's link takes back what its list put in, too. ✕ on a
         // refused scan clears only that scan: what an earlier QR's list put in stays the
         // person's (no longer the row's to take back), and the list goes.
-        if (row.status === 'linked' || row.status === 'linked-new') _wizUndoOffer(row);
+        if (row.status === 'linked' || row.status === 'linked-new' || waitingOffer) _wizUndoOffer(row);
         _wizDropOffer(row);
     }
     row.url = url;
@@ -7492,7 +7505,9 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
 // so an older filament kept the colour another site gave it. Now, once the box links the QR
 // (or finds the spool linked to it already), it lists the values on Prusament's page that
 // differ from what the filament's boxes show: the colour hex, the four temperatures, the
-// filament's product link (the Add wizard's matcher finds the filament by it), and
+// filament's product link when it has none (computeFilamentBackfillDiff never offers one over
+// another link, which may be another spool's QR of the same product; the Add wizard's
+// matcher finds the filament by it), and
 // Prusament's colour name for Original Color (Derek, 2026-11-30: "the Galaxy black goes into
 // the original color name"; never the Color Name, which holds his own "Black (Galaxy
 // Black)": the colour family first, so Spoolman's list sorts and filters by it). A blank
@@ -7500,12 +7515,15 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
 // (Original Color too: "Ticked when empty is fine"). Put ticked values in the form puts each
 // in its box as typing would (an `input` event: the form is changed, the box counts as the
 // person's, the hex's picker follows), so SAVE CHANGES writes them with the rest of the
-// filament; nothing is written before Save. Not offered (Claude's calls, offered for veto):
-// this spool's own weights (on the note line; the dashboard scan applies them, checked
-// against the live spool), the material (the link checks it), the diameter and density FCC's
-// reader makes up (1.75, and a density by material name), the purchase link (the wizard has
-// no filament box for it), the attributes (Edit Filament's import offers none either).
-// A box changed since the list was drawn keeps what it shows, and Apply says so. The row's ✕
+// filament; nothing is written before Save. Not offered (Claude's calls, under Derek's review
+// since 2026-12-01): this spool's own weights (on the note line; the dashboard scan applies
+// them, checked against the live spool), the material (the link checks it, by its words), the
+// diameter and density FCC's reader makes up (1.75, and a density by material name), the
+// purchase link (the wizard shows no filament Purchase Link: the link fills the spool's own
+// when blank), the tags Prusament's material words imply ("PETG Carbon Fiber"; the Add
+// wizard makes them chips). The list is worked out again when the person changes one of its
+// boxes, so a row says what the box holds; a box changed unseen since the list was drawn
+// keeps what it shows, and Apply says so. The row's ✕
 // takes back what Apply put in (each box only while it still shows it), and so does a link
 // of another QR; a landed Save keeps what it carried (the filament's now). A tick, Not now
 // and Show are no edit of the form (the wizard's listeners skip the list: `_inDialog`).
@@ -7590,8 +7608,9 @@ window.wizardPrusamentOffer = (tpl) => {
             }
             if (!value) continue;
             // A number box empties itself for anything but a number, and an emptied box the
-            // person "changed" is a clear at Save: a page's "225-235" would have wiped the
-            // filament's own temperature. FCC's reader passes Prusament's text through as it is.
+            // person "changed" is a clear at Save: a "225-235" would have wiped the filament's
+            // own temperature. FCC's reader gives whole numbers (external_parsers.temp_pair
+            // splits a "Min-Max" text); this guards a value from anywhere else.
             if (el.type === 'number' && !/^-?\d+(\.\d+)?$/.test(value)) continue;
             kind = fill ? 'fill' : 'overwrite';
         }
@@ -7693,18 +7712,62 @@ const _wizDropOffer = (row) => {
     row.offer = null;
 };
 
+// Apply's and the take-back's own `input` events: the list's redraw on a person's edit
+// (below, after wizardRenderPrusaOffer) skips them, or it would work the list out halfway
+// through Apply's loop.
+let _wizOfferQuiet = 0;
+
+// The spool boxes a filament box mirrors into (its 🔗 twins: Original Color on dev's fields).
+const _wizOfferTwins = (el) => {
+    const key = el && el.classList && el.classList.contains('sync-source-fil') ? el.getAttribute('data-key') : '';
+    if (!key) return [];
+    return Array.from(document.querySelectorAll('.wizard-sync-btn.active-sync'))
+        .filter((b) => b.getAttribute('data-linked-fil-key') === key)
+        .map((b) => document.getElementById(`wiz_spool_ef_${b.getAttribute('data-sync-target')}`))
+        .filter(Boolean);
+};
+
+// A number box that showed blank over a stored value it couldn't show (an older text such as
+// "225-235" in a max temperature): a clear sent for it would wipe that value (Group 66's
+// R3-03), so a take-back never keeps its mark.
+const _wizOfferHidesStored = (f) => {
+    const el = document.getElementById(f.id);
+    if (!el || el.type !== 'number' || String(f.before == null ? '' : f.before).trim() !== '') return false;
+    const key = f.touch ? String(f.touch.key || '').replace(/^fil:/, '') : '';
+    const raw = key ? ((wizardState.editFilamentOriginal || {}).extra || {})[key] : null;
+    return String(raw == null ? '' : raw).replace(/^"+|"+$/g, '').trim() !== '';
+};
+
 // Take back what the list put in, last first, each box only while it still shows the value
-// put there (a box the person changed since stays theirs), with the mark Apply added: the
-// box is as it was (a person's change, so the form is changed: `input`, as Apply's).
+// put there (a box the person changed since stays theirs): the box is as it was (a person's
+// change, so the form is changed: `input`, as Apply's), and so is each 🔗 twin Apply's value
+// reached (its mirror would copy the filament's old value over the spool's own: review of
+// Group 66.10, F1). Apply's mark goes, except for a value a Save carried (`sent`: still on
+// its way, or its answer lost): that Save may have written it, so the next Save must clear
+// it, as _wizUndoLink keeps the link's (Group 66.9's R5W2; review of 66.10, F2).
 const _wizUndoOffer = (row) => {
     const fills = (row.offerFills || []).slice().reverse();
     row.offerFills = [];
-    for (const f of fills) {
-        const el = document.getElementById(f.id);
-        if (!el || el.value !== f.value) continue;
-        el.value = f.before;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        if (f.touch && wizardState[f.touch.set] instanceof Set) wizardState[f.touch.set].delete(f.touch.key);
+    _wizOfferQuiet++;
+    try {
+        for (const f of fills) {
+            const el = document.getElementById(f.id);
+            if (!el || el.value !== f.value) continue;
+            const twins = (f.twins || []).filter((t) => {
+                const n = document.getElementById(t.id);
+                return n && n.value === t.value;
+            });
+            el.value = f.before;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            for (const t of twins) {
+                const n = document.getElementById(t.id);
+                if (n) n.value = t.before;
+            }
+            const keep = f.sent && !_wizOfferHidesStored(f);
+            if (f.touch && !keep && wizardState[f.touch.set] instanceof Set) wizardState[f.touch.set].delete(f.touch.key);
+        }
+    } finally {
+        _wizOfferQuiet--;
     }
 };
 
@@ -7736,25 +7799,36 @@ window.wizardApplyPrusaOffer = () => {
     const put = [];
     const kept = [];
     const refused = [];
-    for (const r of ticked) {
-        const el = document.getElementById(r.boxId);
-        if (!el || el.value !== r.shown) { kept.push(r.label); continue; }      // the person's edit wins
-        const t = _wizOfferTouchOf(r.boxId);
-        const set = t ? wizardState[t.set] : null;
-        const touch = t && set instanceof Set && !set.has(t.key) ? t : null;
-        const before = el.value;
-        el.value = r.value;
-        // A box that didn't take the value (a number box empties itself) is put back, with
-        // no event: counted as the person's, an emptied box is a clear at Save.
-        if (el.value !== String(r.value)) {
-            el.value = before;
-            refused.push(r.label);
-            continue;
+    _wizOfferQuiet++;
+    try {
+        for (const r of ticked) {
+            const el = document.getElementById(r.boxId);
+            if (!el || el.value !== r.shown) { kept.push(r.label); continue; }      // the person's edit wins
+            const t = _wizOfferTouchOf(r.boxId);
+            const set = t ? wizardState[t.set] : null;
+            const touch = t && set instanceof Set && !set.has(t.key) ? t : null;
+            const before = el.value;
+            const twins = _wizOfferTwins(el).map((n) => ({ id: n.id, before: n.value }));
+            el.value = r.value;
+            // A box that didn't take the value (a number box empties itself) is put back, with
+            // no event: counted as the person's, an emptied box is a clear at Save.
+            if (el.value !== String(r.value)) {
+                el.value = before;
+                refused.push(r.label);
+                continue;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            // What the 🔗 mirror put in each twin, so a take-back knows the twin is still Apply's.
+            for (const tw of twins) {
+                const n = document.getElementById(tw.id);
+                tw.value = n ? n.value : tw.before;
+            }
+            row.offerFills.push({ id: r.boxId, before, value: el.value, touch, twins });
+            r.applied = true;
+            put.push(r.label);
         }
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        row.offerFills.push({ id: r.boxId, before, value: el.value, touch });
-        r.applied = true;
-        put.push(r.label);
+    } finally {
+        _wizOfferQuiet--;
     }
     const words = [];
     if (put.length) {
@@ -7762,7 +7836,11 @@ window.wizardApplyPrusaOffer = () => {
             + ' to the filament, for every spool of it.');
     }
     if (kept.length) words.push(`Left as you changed ${kept.length === 1 ? 'it' : 'them'}: ${kept.join(', ')}.`);
-    if (refused.length) words.push(`FCC couldn't put in Prusament's value for ${refused.join(', ')}: left as it was.`);
+    if (refused.length) {
+        words.push(refused.length === 1
+            ? `FCC couldn't put in Prusament's value for ${refused[0]}: left as it was.`
+            : `FCC couldn't put in Prusament's values for ${refused.join(', ')}: left as they were.`);
+    }
     offer.words = words.join(' ');
     window.wizardRenderPrusaOffer();
     // The list shrank under the pointer: a double click's second press reaches nothing.
@@ -7826,7 +7904,7 @@ const _wizOfferHtml = (offer) => {
     const open = rows.filter((r) => !r.applied);
     if (offer.hidden) {
         const what = open.length
-            ? `${open.length} of Prusament's values differ from this filament's.`
+            ? `${open.length} of Prusament's values ${open.length === 1 ? 'differs' : 'differ'} from this filament's.`
             : "Prusament's values are in the form.";
         return `<div class="fcc-wiz-offer-line">📥 ${what} <button type="button" id="wiz-prusa-offer-show"
             data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
@@ -7843,7 +7921,13 @@ const _wizOfferHtml = (offer) => {
                 <span class="fcc-wiz-offer-vals">${_wizOfferValueHtml(r, was, true)} → ${_wizOfferValueHtml(r, r.value, false)}</span>
             </div>`;
     }).join('');
-    return `<div class="fcc-wiz-offer-head">📥 Prusament's page differs from this filament's. What you tick goes into the form, and SAVE CHANGES writes it to the filament, for every spool of it.</div>
+    // The heading names the step that puts a value in: a ticked row alone is not in the form,
+    // and SAVE CHANGES pressed after "what you tick goes in" saved none of them (review of
+    // Group 66.10, R-66.10-2).
+    const head = open.length
+        ? "📥 Prusament's page differs from this filament's. Tick the ones you want and press Put ticked values in the form: SAVE CHANGES then writes them to the filament, for every spool of it."
+        : "📥 Prusament's values are in the form: SAVE CHANGES writes them to the filament, for every spool of it.";
+    return `<div class="fcc-wiz-offer-head">${head}</div>
         <div class="fcc-wiz-offer-rows">${lines}</div>
         <div class="fcc-wiz-offer-buttons">
             ${open.length ? '<button type="button" id="wiz-prusa-offer-apply" data-offer-focus="apply" class="btn btn-sm btn-info">Put ticked values in the form</button>' : ''}
@@ -7851,17 +7935,34 @@ const _wizOfferHtml = (offer) => {
         </div>${words}`;
 };
 
+// A key's press of a list button hands the keyboard on, or redraws under it.
+const WIZ_OFFER_KEY_PRESS_MS = 700;
+
 // Its clicks and ticks, bound once on the list's own box.
 const _wizOfferBind = (host) => {
     if (host._fccOfferBound || typeof host.addEventListener !== 'function') return;
     host._fccOfferBound = true;
     const focusOn = (sel) => { const n = host.querySelector(sel); if (n && typeof n.focus === 'function') n.focus(); };
+    // Review of Group 66.10 (KB1): a list button pressed from the keyboard hands the keyboard
+    // to another control (Show to the first tick, Not now to Show, Apply to Not now), so a
+    // double Enter or Space pressed that one too: it ticked an overwrite row, or opened and
+    // hid the list again. The mouse's double click has fccShieldNextPress; a key's click
+    // (detail 0) on the list does nothing for 700 ms after a button press there.
+    let handedAt = 0;
+    host.addEventListener('click', (e) => {
+        if (e.detail !== 0 || !handedAt || Date.now() - handedAt >= WIZ_OFFER_KEY_PRESS_MS) return;
+        const t = e.target && e.target.closest ? e.target.closest('button, .fcc-wiz-offer-tick') : null;
+        if (!t || !host.contains(t)) return;
+        e.preventDefault();               // a tick's toggle too
+        e.stopImmediatePropagation();
+    }, true);
     host.addEventListener('click', (e) => {
         const b = e.target && e.target.closest ? e.target.closest('button') : null;
         if (!b || !host.contains(b)) return;
         const row = _wizOfferRow();
         const offer = row && row.offer;
         if (!offer) return;
+        handedAt = Date.now();
         if (b.id === 'wiz-prusa-offer-apply') {
             window.wizardApplyPrusaOffer();
             if (!host.contains(document.activeElement)) focusOn('#wiz-prusa-offer-apply, #wiz-prusa-offer-hide');
@@ -7900,16 +8001,52 @@ window.wizardRenderPrusaOffer = () => {
         host.style.display = 'none';
         return;
     }
+    // The keyboard in the list (on one of its controls, or on the list itself while a page
+    // read redraws it with none: Read it again) stays in it: on the same control when it is
+    // drawn again, else the list's first, else the list (review of Group 66.10, KB2: after
+    // Read it again it went to the page, and the wizard's keys did nothing).
     const act = document.activeElement;
-    const kept = act && host.contains(act) ? act.getAttribute('data-offer-focus') : null;
+    const inList = !!act && (act === host || host.contains(act));
+    const kept = inList && act !== host ? act.getAttribute('data-offer-focus') : null;
     host.innerHTML = _wizOfferHtml(offer);
     host.style.display = '';
-    if (kept) {
-        const again = Array.from(host.querySelectorAll('[data-offer-focus]'))
-            .find((n) => n.getAttribute('data-offer-focus') === kept);
-        if (again) again.focus();
+    if (inList) {
+        const all = Array.from(host.querySelectorAll('[data-offer-focus]'));
+        const again = kept ? all.find((n) => n.getAttribute('data-offer-focus') === kept) : null;
+        const to = again || all[0] || host;
+        if (to !== document.activeElement && typeof to.focus === 'function') to.focus();
     }
 };
+
+// Review of Group 66.10 (F4, R-W3): the list is worked out again when the person changes one
+// of its boxes (or the hex's picker), so a row says what the box holds: a value Apply put in
+// that the person then changed is no longer "✓ in the form" (an emptied one said Prusament's
+// value was going in while Save cleared it), and a box changed before Apply turns its row
+// into an unticked overwrite. Never while a label may be arriving (its keys are put back:
+// Group 66.4), never for Apply's or a take-back's own events, and once per pause in typing.
+let _wizOfferRedoQueued = false;
+document.addEventListener('input', (e) => {
+    if (_wizOfferQuiet) return;
+    const t = e.target;
+    if (!t) return;
+    const id = t.type === 'color' && t.nextElementSibling ? t.nextElementSibling.id : t.id;
+    if (!id || !WIZ_PRUSA_OFFER.some(([, boxId]) => boxId === id)) return;
+    const row = _wizOfferRow();
+    if (!row || !row.offer || row.offer.state !== 'ready' || _wizOfferRedoQueued) return;
+    _wizOfferRedoQueued = true;
+    const redo = () => {
+        _wizOfferRedoQueued = false;
+        if (_wizOfferRow() !== row || !row.offer || row.offer.state !== 'ready') return;
+        try {
+            _wizOfferRecompute(row);
+        } catch (err) {
+            console.error('Prusament values list', err);
+            return;
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
+});
 
 // --- A NEW PRUSAMENT SPOOL'S QR WHILE THE WIZARD IS OPEN (Group 66.2) ---
 // The dashboard's prusament_new answer used to call openWizardModal unasked, which reset an

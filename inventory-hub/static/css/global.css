@@ -1536,19 +1536,24 @@ body {
 }
 .fcc-wiz-offer-head { color: #a8e4ff; margin-bottom: 0.35rem; }
 .fcc-wiz-offer-line { color: #e8e8e8; }
+/* Its rows are list rows (the standing order's 14.4 px), and a row's label shrinks to the
+   list's width: at a phone's width with Large or Extra Large text, 15rem ran past the
+   list's border (review of Group 66.10, R-66.10-4 and -10). */
 .fcc-wiz-offer-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.2rem 0.75rem;
     padding: 0.15rem 0;
+    font-size: var(--fcc-fs-row);
 }
 .fcc-wiz-offer-pick {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
     margin: 0;
-    min-width: 15rem;
+    min-width: min(15rem, 100%);
+    max-width: 100%;
     cursor: pointer;
 }
 .fcc-wiz-offer-pick .form-check-input { margin: 0; flex-shrink: 0; }
@@ -1559,7 +1564,7 @@ body {
 .fcc-wiz-offer-tag { font-size: var(--fcc-fs-label); font-weight: normal; }
 .fcc-wiz-offer-tag-fill { background: #5fd49a; color: #06180e; }
 .fcc-wiz-offer-tag-over { background: #ffc107; color: #1a1300; }
-.fcc-wiz-offer-done { color: #7ee2a8; font-size: var(--fcc-fs-label); white-space: nowrap; }
+.fcc-wiz-offer-done { color: #7ee2a8; font-size: var(--fcc-fs-label); }
 .fcc-wiz-offer-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.45rem; }
 .fcc-wiz-offer-inline { margin-left: 0.35rem; }
 .fcc-wiz-offer-words { color: #ffe08a; margin-top: 0.35rem; }

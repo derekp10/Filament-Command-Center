@@ -27,8 +27,12 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
+
 from test_prusament_link_page_66_3 import _fields as _fields_663
 from test_prusament_link_page_66_3 import _row, _value
+from test_review5_wizard_66_9 import SENTINEL, _hold_save, _release_save
+from test_vendor_merge_page_66_9 import LOST_ANSWER, SAVE_STUB, _save_n
 from test_wizard_label_status_58_5 import _save, wizard  # noqa: F401  (the fixture)
 
 EDIT = "/api/edit_spool_wizard"
@@ -331,10 +335,27 @@ def test_put_ticked_values_in_the_form_then_save_sends_them(wizard):  # noqa: F8
     assert f["name"] == FILAMENT_NAME
 
 
-def test_a_box_changed_after_the_list_was_drawn_keeps_the_persons_value(wizard):  # noqa: F811
+def test_a_box_the_person_changes_redraws_its_row(wizard):  # noqa: F811
+    """Review of 66.10 (F4): the list re-reads the boxes when the person changes one, so a
+    box typed in before Apply is an unticked overwrite, never filled over."""
     _open(wizard)
     _scan(wizard)
     wizard.locator("#wiz-fil-nozzle_temp_max").fill("230")
+    wizard.wait_for_function("() => ((wizardState.spoolRows[0].offer || {}).rows || [])"
+                             ".some((r) => r.key === 'extra.nozzle_temp_max' && r.kind === 'overwrite')")
+    row = next(r for r in _offer(wizard)["rows"] if r["key"] == "extra.nozzle_temp_max")
+    assert (row["kind"], row["checked"]) == ("overwrite", False) and "230" in row["text"], row
+    _apply(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "230"
+    assert _value(wizard, "#wiz-fil-bed_temp_max") == "65"
+
+
+def test_a_box_changed_unseen_keeps_its_value_and_apply_says_so(wizard):  # noqa: F811
+    """A box changed with no event since the list was drawn (by code, not the person) keeps
+    what it shows."""
+    _open(wizard)
+    _scan(wizard)
+    wizard.evaluate("() => { document.getElementById('wiz-fil-nozzle_temp_max').value = '230'; }")
     _apply(wizard)
     assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "230"
     assert _value(wizard, "#wiz-fil-bed_temp_max") == "65"
@@ -343,8 +364,9 @@ def test_a_box_changed_after_the_list_was_drawn_keeps_the_persons_value(wizard):
 
 
 def test_a_temperature_its_box_cant_take_isnt_listed(wizard):  # noqa: F811
-    """FCC's reader passes Prusament's text through as it is. "225-235" put in a number box
-    empties it, and an emptied box the person changed is a clear at Save."""
+    """FCC's reader gives whole numbers (external_parsers.temp_pair); this guards a value from
+    anywhere else. "225-235" put in a number box empties it, and an emptied box the person
+    changed is a clear at Save."""
     odd = copy.deepcopy(TEMPLATE)
     odd["extra"]["nozzle_temp_max"] = "225-235"
     _open(wizard, template=odd)
@@ -529,6 +551,7 @@ def test_a_page_read_answered_after_the_wizard_moved_on_draws_nothing(wizard):  
     wizard.evaluate(HOLD, "/api/external/search")
     _scan(wizard)
     wizard.wait_for_function("() => !!(window.__held && window.__held['/api/external/search'])")
+    wizard.evaluate("() => { window.__oldRow = wizardState.spoolRows[0]; }")
     # The scanned link is an unsaved change: since Group 66.2 the open asks first, and its
     # Discard starts the form over (never awaited here: it waits on that answer).
     wizard.evaluate("() => { window.openWizardModal(); }")
@@ -539,6 +562,9 @@ def test_a_page_read_answered_after_the_wizard_moved_on_draws_nothing(wizard):  
     wizard.wait_for_timeout(100)
     o = _offer(wizard)
     assert not o["shown"] and o["rows"] == [], o
+    # The late answer worked nothing out on the old row either (review of 66.10, R-66.10-7:
+    # the page outside Edit Spool draws no list whatever the row holds, so only the row tells).
+    assert wizard.evaluate("() => window.__oldRow.offer && window.__oldRow.offer.state") == "loading"
     assert wizard.evaluate("() => window.__errors") == []
 
 
@@ -585,3 +611,270 @@ def test_a_label_scanned_after_apply_leaves_the_values_put_in(wizard):  # noqa: 
 def test_the_wizards_help_names_the_list():
     text = HELP.read_text(encoding="utf-8")
     assert "Put ticked values in the form" in text
+    # Review of 66.10 (R-66.10-3): with the wizard still open, the dashboard scan holds the
+    # weights ("close it first"), as the box's own note line says.
+    assert "Save and close, then scan the QR on the dashboard" in text
+
+
+# --- the review of Group 66.10 (2026-12-01) --------------------------------------------------------
+
+TWIN = "#wiz_spool_ef_original_color"
+OWNED = ("() => { window.__answers['/api/prusament/linked_spools'] ="
+         " { success: true, spools: [{ id: 60, display: '#60', archived: false }] }; }")
+
+
+def _tick(page, key):
+    page.locator(f"{HOST} [data-offer-row='{key}'] input[type=checkbox]").check()
+
+
+def _refused_over_the_waiting_link(page):
+    """The QR linked (Links at Save) and its values put in, then another QR refused."""
+    _open(page)
+    _scan(page)
+    _apply(page)
+    page.evaluate(OWNED)
+    _scan(page, OTHER_QR)
+    assert _row(page)["status"] == "refused"
+
+
+def _cleared(v):
+    return str(v or "").strip('"') == SENTINEL
+
+
+def test_taking_the_list_back_puts_the_spools_own_original_color_back(wizard):  # noqa: F811
+    """F1 (orange). RED: the take-back's `input` made the 🔗 twin copy the filament's old
+    name, and Save wrote it over the spool's own Original Color."""
+    _open(wizard, spool_extra={"original_color": "Spool Own"}, filament_extra={"original_color": "Old Name"})
+    _scan(wizard)
+    assert _value(wizard, TWIN) == "Spool Own"
+    _tick(wizard, "extra.original_color")
+    _apply(wizard)
+    assert _value(wizard, TWIN) == "Prusa Galaxy Black"         # the 🔗 follows, as typing would
+    _clear_row(wizard)
+    assert _value(wizard, "#wiz_fil_ef_original_color") == "Old Name"
+    assert _value(wizard, TWIN) == "Spool Own"
+    extra = _save(wizard, EDIT)["spool_data"].get("extra") or {}
+    assert extra.get("original_color") in (None, "Spool Own"), extra
+
+
+@pytest.mark.parametrize("how", ["while it is out", "after a lost answer", "after no answer"])
+def test_a_take_back_after_a_save_carried_the_values_clears_them_at_the_next_save(wizard, how):  # noqa: F811
+    """F2 / R-W1 / R-66.10-1 (Group 66.9's R5W2 class). RED: the take-back dropped the marks
+    Apply added, so the next Save sent nothing for the emptied boxes, and what the first Save
+    wrote stayed in Spoolman under them."""
+    _open(wizard)
+    _scan(wizard)
+    _apply(wizard)                         # Original Color, both max temps, the product link
+    wizard.evaluate(SAVE_STUB)
+    if how == "after no answer":
+        wizard.evaluate("() => { window.__saveMode = 'reject'; window.wizardSubmit(); }")
+        wizard.wait_for_function("() => window.__posts.some((p) => p.url === '/api/edit_spool_wizard')")
+        wizard.wait_for_function("() => wizardState.saving == null")
+    else:
+        _hold_save(wizard)
+        if how == "after a lost answer":
+            _release_save(wizard, LOST_ANSWER)
+    _clear_row(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == ""
+    if how == "while it is out":
+        _release_save(wizard)
+    extra = _save_n(wizard, 2)["filament_data"]["extra"]
+    for k in ("original_color", "nozzle_temp_max", "bed_temp_max", "product_url"):
+        assert _cleared(extra.get(k)), (k, extra)
+    assert wizard.evaluate("() => window.__errors") == []
+
+
+def test_a_take_back_never_clears_a_stored_value_its_box_couldnt_show(wizard):  # noqa: F811
+    """Group 66's R3-03 kept: a max temperature stored as text a number box can't show
+    ("225-235") reads blank. A clear sent for it after a Save that never landed would wipe it."""
+    _open(wizard, filament_extra={"nozzle_temp_max": "225-235"})
+    _scan(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == ""
+    _apply(wizard)
+    wizard.evaluate(SAVE_STUB)
+    _hold_save(wizard)
+    _clear_row(wizard)
+    _release_save(wizard, {"success": False, "spool_saved": True, "error": "HTTP 500", "msg": "refused"})
+    extra = _save_n(wizard, 2)["filament_data"]["extra"]
+    assert "nozzle_temp_max" not in extra, extra
+    assert _cleared(extra.get("bed_temp_max")), extra
+
+
+@pytest.mark.parametrize("b", ["refused", "still being checked"])
+def test_emptying_the_box_by_hand_takes_the_waiting_links_values_back(wizard, b):  # noqa: F811
+    """F3. RED: the empty check dropped the waiting link but kept its list's values, with no
+    list left to say so; ✕ then ✕ took them back."""
+    _open(wizard)
+    _scan(wizard)
+    _apply(wizard)
+    if b == "refused":
+        wizard.evaluate(OWNED)
+        _scan(wizard, OTHER_QR)
+        assert _row(wizard)["status"] == "refused"
+    else:
+        wizard.evaluate(HOLD, "/api/prusament/linked_spools")
+        wizard.locator(ROW).fill(OTHER_QR)
+        wizard.locator(ROW).press("Tab")
+        wizard.wait_for_function("() => wizardState.spoolRows[0].status === 'pending'")
+    wizard.locator(ROW).fill("")
+    wizard.locator(ROW).press("Tab")
+    wizard.wait_for_function("() => wizardState.spoolRows[0].status === 'empty'")
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == ""
+    assert _value(wizard, "#wiz_fil_ef_original_color") == ""
+    assert _value(wizard, "#wiz_fil_ef_product_url") == ""
+
+
+def test_a_double_click_on_the_x_over_a_refused_qr_keeps_the_waiting_link(wizard):  # noqa: F811
+    """KB3. RED: the first press went back to the waiting link, the second, on the same ✕,
+    cleared it, and every value its list put in."""
+    _refused_over_the_waiting_link(wizard)
+    wizard.locator("[data-spool-row-idx='0'] .wiz-row-clear-btn").dblclick()
+    wizard.wait_for_timeout(100)
+    assert _row(wizard)["status"] == "linked-new"
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "225"
+    assert _value(wizard, "#wiz_fil_ef_original_color") == "Prusa Galaxy Black"
+
+
+def test_a_value_put_in_then_changed_is_no_longer_in_the_form(wizard):  # noqa: F811
+    """F4 / R-W3. RED: the rows still read "✓ in the form" with Prusament's value, and an
+    emptied Nozzle Min said 205 was going in while Save cleared it."""
+    _open(wizard)
+    _scan(wizard)
+    _tick(wizard, "settings_extruder_temp")
+    _apply(wizard)
+    _tick(wizard, "color_hex")
+    wizard.locator("#wiz-fil-nozzle_temp_max").fill("230")
+    wizard.locator("#wiz-fil-settings_extruder_temp").fill("")
+    wizard.wait_for_function("() => ((wizardState.spoolRows[0].offer || {}).rows || [])"
+                             ".some((r) => r.key === 'settings_extruder_temp' && !r.applied)")
+    rows = {r["key"]: r for r in _offer(wizard)["rows"]}
+    assert not rows["extra.nozzle_temp_max"]["applied"] and "230" in rows["extra.nozzle_temp_max"]["text"], rows
+    assert not rows["settings_extruder_temp"]["applied"] and rows["settings_extruder_temp"]["kind"] == "fill", rows
+    assert rows["extra.bed_temp_max"]["applied"], rows            # untouched: still in the form
+    assert rows["color_hex"]["checked"], rows                    # a tick kept through the re-read
+
+
+def test_a_keyboard_double_press_on_the_lists_buttons_acts_once(wizard):  # noqa: F811
+    """KB1. RED: Enter, Enter on Not now hid and showed the list again; Space, Space on Show
+    ticked the first row (an overwrite that opens unticked)."""
+    _open(wizard)
+    _scan(wizard)
+    wizard.locator("#wiz-prusa-offer-hide").focus()
+    wizard.keyboard.press("Enter")
+    wizard.wait_for_timeout(120)
+    wizard.keyboard.press("Enter")
+    wizard.wait_for_timeout(100)
+    o = _offer(wizard)
+    assert o["rows"] == [] and "Show" in o["text"], o
+    wizard.wait_for_timeout(750)
+    wizard.locator("#wiz-prusa-offer-show").focus()
+    wizard.keyboard.press("Space")
+    wizard.wait_for_timeout(120)
+    wizard.keyboard.press("Space")
+    wizard.wait_for_timeout(100)
+    row = next(r for r in _offer(wizard)["rows"] if r["key"] == "color_hex")
+    assert row["checked"] is False, row
+    # A press meant as one, after the 700 ms, still acts.
+    wizard.wait_for_timeout(750)
+    wizard.keyboard.press("Space")
+    wizard.wait_for_timeout(60)
+    assert next(r for r in _offer(wizard)["rows"] if r["key"] == "color_hex")["checked"] is True
+
+
+def test_read_it_again_keeps_the_keyboard_in_the_list(wizard):  # noqa: F811
+    """KB2. RED: the list's redraw left the keyboard on the page."""
+    _open(wizard, spool_extra={"product_url": CANONICAL}, template=None)
+    _scan(wizard)
+    _settled(wizard)
+    wizard.evaluate("(t) => { window.__answers['/api/external/search'] = { success: true, results: [t] }; }",
+                    TEMPLATE)
+    wizard.locator("#wiz-prusa-offer-retry").focus()
+    wizard.keyboard.press("Enter")
+    _settled(wizard)
+    wizard.wait_for_timeout(60)
+    assert wizard.evaluate("() => { const a = document.activeElement;"
+                           " return !!a && a.classList.contains('fcc-wiz-offer-tick'); }")
+
+
+def test_the_lists_words_name_the_step_and_count_right(wizard):  # noqa: F811
+    """R-66.10-2: the heading named no step, and SAVE CHANGES pressed after it saved none of
+    the ticked rows. R-66.10-8: "1 … differ", one plural for every refusal, and the tick
+    words over a list with nothing left to tick."""
+    _open(wizard)
+    _scan(wizard)
+    assert "press Put ticked values in the form" in _offer(wizard)["text"]
+    _tick(wizard, "color_hex")
+    _apply(wizard)                                           # all but Nozzle Min
+    wizard.wait_for_timeout(750)
+    wizard.locator("#wiz-prusa-offer-hide").click()
+    assert "1 of Prusament's values differs from this filament's." in _offer(wizard)["text"]
+    wizard.wait_for_timeout(750)
+    wizard.locator("#wiz-prusa-offer-show").click()
+    _tick(wizard, "settings_extruder_temp")
+    _apply(wizard)
+    text = _offer(wizard)["text"]
+    assert "Prusament's values are in the form" in text and "Tick the ones" not in text, text
+
+
+def test_two_values_their_boxes_wont_take_are_said_in_the_plural(wizard):  # noqa: F811
+    _open(wizard)
+    _scan(wizard)
+    wizard.evaluate("() => { for (const r of wizardState.spoolRows[0].offer.rows)"
+                    " if (r.key === 'extra.nozzle_temp_max' || r.key === 'extra.bed_temp_max') r.value = 'about'; }")
+    _apply(wizard)
+    words = _offer(wizard)["words"]
+    assert "Prusament's values for Nozzle Max (°C), Bed Max (°C): left as they were." in words, words
+
+
+def test_the_same_qr_linked_again_keeps_the_values_its_list_put_in(wizard):  # noqa: F811
+    """R-66.10-6 (a): no case held the same-QR exception at a new link."""
+    _refused_over_the_waiting_link(wizard)
+    wizard.evaluate("() => { window.__answers['/api/prusament/linked_spools'] = { success: true, spools: [] }; }")
+    _scan(wizard, QR)
+    assert _row(wizard)["status"] == "linked-new"
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "225"
+    assert _value(wizard, "#wiz_fil_ef_original_color") == "Prusa Galaxy Black"
+    assert any(r["applied"] for r in _offer(wizard)["rows"])
+
+
+def test_a_persons_clear_survives_apply_then_the_clear(wizard):  # noqa: F811
+    """R-66.10-6 (b): Apply records the mark only when it added it, so a box the person
+    emptied before the scan is still a clear at Save after Apply and ✕."""
+    _open(wizard, filament_extra={"nozzle_temp_max": "220"})
+    wizard.locator("#wiz-fil-nozzle_temp_max").fill("")
+    _scan(wizard)
+    _apply(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "225"
+    _clear_row(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == ""
+    f = _save(wizard, EDIT)["filament_data"]
+    assert _cleared(f["extra"].get("nozzle_temp_max")), f["extra"]
+
+
+def test_a_save_that_leaves_the_spool_unlinked_hides_the_list(wizard):  # noqa: F811
+    """R-66.10-6 (c): a landed Save with a hand-typed Product Link reads "✗ Not linked", and
+    the list (its values for this QR) goes."""
+    _open(wizard)
+    _scan(wizard)
+    wizard.locator("#wiz-spool-product_url").fill("https://example.com/another-page")
+    _save(wizard, EDIT)
+    wizard.wait_for_function("() => wizardState.spoolRows[0].status === 'refused'")
+    assert not _offer(wizard)["shown"]
+
+
+def test_not_now_show_and_read_it_again_each_shield_a_double_click(wizard):  # noqa: F811
+    """R-66.10-6: no case counted these shields."""
+    _open(wizard, spool_extra={"product_url": CANONICAL}, template=None)
+    _scan(wizard)
+    _settled(wizard)
+    wizard.evaluate("() => { window.__shields = 0; const s = window.fccShieldNextPress;"
+                    " window.fccShieldNextPress = (...a) => { window.__shields++; return s && s(...a); }; }")
+    wizard.evaluate("(t) => { window.__answers['/api/external/search'] = { success: true, results: [t] }; }",
+                    TEMPLATE)
+    wizard.locator("#wiz-prusa-offer-retry").click()
+    _settled(wizard)
+    wizard.wait_for_timeout(750)
+    wizard.locator("#wiz-prusa-offer-hide").click()
+    wizard.wait_for_timeout(750)
+    wizard.locator("#wiz-prusa-offer-show").click()
+    assert wizard.evaluate("() => window.__shields") == 3

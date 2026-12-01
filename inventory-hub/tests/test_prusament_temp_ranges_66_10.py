@@ -50,6 +50,8 @@ def _read(**fil):
     (215.0, (215, 215, False)),
     (215.4, (215, 215, False)),
     (215.5, (216, 216, False)),
+    (214.5, (215, 215, False)),                     # half up, never to even (round() gives 214)
+    (999, (999, 999, False)),
     ("215", (215, 215, False)),
     (" 215 °C ", (215, 215, False)),
     ("215C", (215, 215, False)),
@@ -76,6 +78,9 @@ def test_a_temperature_is_read_as_one_figure_or_a_range(raw, want):
     None, "", "   ", 0, "0", -5, "-5", True, False, [205, 225], {"min": 205},
     "hot", "<70", "<70 C", "?", "450°F", "200-450°F", "215,5", "~215", "215-", "-225",
     "5 ± 10", "0-60", float("nan"), float("inf"),
+    # Review of 66.10 (R-P1): checked before rounding, 0.4 became 0 and reached the
+    # dashboard scan's fill; nothing stopped a figure Spoolman's whole-number field refuses.
+    0.4, "0.4", "0.4-1.2", "5 ± 4.6", 1000, "1000", "99999999999999999999",
 ])
 def test_anything_else_is_no_figure(raw):
     assert external_parsers._temp_span(raw) is None

@@ -144,15 +144,22 @@ _TEMP_PLUS_MINUS_RE = re.compile(r"^\s*" + _TEMP_FIG + _TEMP_UNIT + r"\s*(?:±|\
                                  + _TEMP_FIG + _TEMP_UNIT + r"\s*$", re.I)
 
 
+# No filament prints at 1000 °C: a figure that high is a misread, and Spoolman's
+# whole-number field would refuse the whole write over it.
+_TEMP_CEILING = 1000
+
+
 def _whole_degrees(fig):
-    """A figure as whole degrees, rounded half up; None for one that isn't above 0."""
+    """A figure as whole degrees, rounded half up; None for one that isn't above 0 once
+    rounded (0.4 is no figure) or isn't under _TEMP_CEILING."""
     try:
         v = float(fig)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(v) or v <= 0:
+    if not math.isfinite(v):
         return None
-    return int(math.floor(v + 0.5))
+    r = int(math.floor(v + 0.5))
+    return r if 0 < r < _TEMP_CEILING else None
 
 
 def _temp_span(raw):
@@ -161,7 +168,8 @@ def _temp_span(raw):
     A number, or a text holding one figure ("215", "215 °C") or a range
     ("205-225", "205 – 225 °C", "205 to 225", "215 ± 10"): whole degrees
     Celsius, rounded half up, a range's ends in order. Anything else is no
-    figure: words, Fahrenheit, 0 or below, true / false, a list or a dict."""
+    figure: words, Fahrenheit, under 0.5 or 1000 and up, true / false, a
+    list or a dict."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):

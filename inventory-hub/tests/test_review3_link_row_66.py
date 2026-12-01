@@ -57,6 +57,9 @@ def test_its_x_goes_back_to_the_link_and_a_second_x_clears_it(wizard):  # noqa: 
     assert (row["status"], _value(wizard, ROW).lower()) == ("linked-new", "https://prusament.com/spool/17705/abc123def0"), row
     assert "Links at Save" in row["badge"] and "1012 g of filament" in row["note"], row
     assert _value(wizard, PRODUCT) == CANONICAL
+    # A second ✕ meant as one, not a double click's second press: since the review of Group
+    # 66.10 (KB3) the first press shields the next one at its spot for 700 ms.
+    wizard.wait_for_timeout(750)
     wizard.locator(CLEAR).click()
     wizard.wait_for_timeout(60)
     assert _row(wizard)["status"] == "empty"
