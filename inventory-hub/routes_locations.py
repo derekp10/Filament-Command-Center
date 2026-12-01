@@ -25,6 +25,9 @@ Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
 import html
+import json
+import threading
+import time
 import requests  # type: ignore
 
 import state  # type: ignore
@@ -32,6 +35,7 @@ import config_loader  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import logic  # type: ignore
+import stock_report  # type: ignore  # Group 66.9: the merge question's filament rows
 
 from app_core import app
 
@@ -1077,6 +1081,1074 @@ def api_merge_filament(src_fid, dst_fid):
         "target_filament_id": dst_fid,
         "reparented_spool_ids": reparented_spool_ids,
     })
+
+
+# --- Group 66.9: Merge manufacturer ---------------------------------------------
+#
+# Derek's D1 pick (c), 2026-11-24: a button that moves every filament of one
+# manufacturer (Spoolman's vendor) onto another and deletes the emptied one,
+# modelled on Merge Filament above. Its one difference matters: Spoolman refuses to
+# delete a filament that still has spools, but it DELETES a vendor that still has
+# filaments and clears their vendor (0.27.1's API text and model, and a dev probe on
+# 2026-11-26). So nothing but FCC's own strict re-list stands between a failed move
+# and filaments left with no manufacturer: the merge deletes only after a read shows
+# the merged manufacturer holds none.
+
+# One merge at a time (two tabs, or a double press), as the audit's end takes its
+# lock: a second one is refused, never queued. A dry run reads only and never takes it.
+_VENDOR_MERGE_LOCK = threading.Lock()
+
+# Deletes whose answer was lost (review round 6, R6S1): Spoolman may apply such a DELETE
+# up to about a minute after FCC gave up on it (its database waits up to 60 s for a busy
+# lock; FCC waits 10 s). While one may still land: no answer says that manufacturer is
+# there for sure (`source_kept` / `target_kept`, which make the page forget a merge it
+# couldn't account for), a merge INTO it is refused (its filaments would lose their
+# manufacturer when the DELETE lands), and a "gone" for it names the merge it belongs to
+# (`merged_into`, for a page that doesn't remember the press). {vid: (kept id, when)}.
+_LOST_DELETE_TTL_S = 75
+_LOST_VENDOR_DELETES = {}
+
+
+def _note_lost_delete(vid, into):
+    _LOST_VENDOR_DELETES[int(vid)] = (int(into), time.monotonic())
+
+
+def _lost_delete(vid):
+    """The kept one's id of a merge whose DELETE of `vid` may still land, else None."""
+    try:
+        key = int(vid)
+    except (TypeError, ValueError):
+        return None
+    rec = _LOST_VENDOR_DELETES.get(key)
+    if rec is None:
+        return None
+    if time.monotonic() - rec[1] > _LOST_DELETE_TTL_S:
+        _LOST_VENDOR_DELETES.pop(key, None)
+        return None
+    return rec[0]
+
+
+def _kept_flags(src_vid, dst_vid, target=True):
+    """`source_kept` (and with `target`, `target_kept`) for an answer made inside the lock
+    after those ends were read: each left out for a manufacturer whose DELETE may still
+    land (R6S1)."""
+    out = {}
+    if _lost_delete(src_vid) is None:
+        out["source_kept"] = True
+    if target and _lost_delete(dst_vid) is None:
+        out["target_kept"] = True
+    return out
+
+
+def _and_words(items):
+    """"A", "A and B", "A, B and C" (review round 6, R6S4: a carry of several fields read as a
+    run-on list)."""
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+# What the kept manufacturer takes from the merged one where its own is blank.
+_VENDOR_CARRY_FIELDS = ("external_id", "comment", "empty_spool_weight")
+_VENDOR_FIELD_WORDS = {"external_id": "External ID", "comment": "notes",
+                       "empty_spool_weight": "empty spool weight"}
+
+
+def _vendor_label(v, vid=None):
+    """A manufacturer in words a person reads: "Sunlu #35". Its name is Spoolman's
+    free text: escape it before it goes into HTML."""
+    v = v if isinstance(v, dict) else {}
+    name = " ".join(str(v.get("name") or "").split())
+    vid = v.get("id", vid)
+    return f"{name} #{vid}" if name else f"Manufacturer #{vid}"
+
+
+def _ids_words(ids, most=5):
+    """#162, "#162 and #164", "#162, #164 and #170", past `most` "… and 3 more"."""
+    ids = [f"#{i}" for i in ids]
+    if len(ids) > most:
+        return ", ".join(ids[:most]) + f" and {len(ids) - most} more"
+    if len(ids) <= 1:
+        return "".join(ids)
+    return ", ".join(ids[:-1]) + " and " + ids[-1]
+
+
+def _n_filaments(n):
+    return f"{n} filament{'' if n == 1 else 's'}"
+
+
+def _unwire(value):
+    """A text extra as a person reads it: Spoolman's '"https://x"' is https://x."""
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            return value
+        return decoded if isinstance(decoded, str) else value
+    return value
+
+
+def _grams_words(value):
+    try:
+        g = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"{g:g} g"
+
+
+def _vendor_field_name(field):
+    """A manufacturer field's name in words: External ID, notes, website."""
+    if field.startswith("extra."):
+        return field[len("extra."):]
+    return _VENDOR_FIELD_WORDS.get(field, field)
+
+
+def _vendor_value_words(field, value):
+    """A manufacturer field's value in words: 167 g, “Sunlu”."""
+    if field == "empty_spool_weight":
+        return _grams_words(value)
+    return f"“{' '.join(str(_unwire(value)).split())}”"
+
+
+def _vendor_field_words(field, value):
+    """A carried or kept field in words: External ID “Sunlu”, empty spool weight 167 g."""
+    return f"{_vendor_field_name(field)} {_vendor_value_words(field, value)}"
+
+
+def _vendor_weight(v):
+    """A manufacturer's empty spool weight, or None for none: FCC's empty-weight
+    cascade reads a weight that isn't above 0 as none."""
+    w = (v or {}).get("empty_spool_weight")
+    if isinstance(w, bool) or not isinstance(w, (int, float)):
+        return None
+    return w if w > 0 else None
+
+
+def _vendor_row(v, count):
+    """A manufacturer as the merge window and question draw it."""
+    return {
+        "id": v.get("id"),
+        "name": v.get("name") or "",
+        "filaments": int(count or 0),
+        "empty_spool_weight": _vendor_weight(v),
+        "external_id": v.get("external_id") or "",
+        "registered": v.get("registered") or "",
+    }
+
+
+def _plan_filament(f):
+    """A filament the merge moves, as the question lists it: a row of the Low stock
+    list (Derek's pick at the 66.9 walk, 2026-11-30: one row per filament with its
+    colour, not a line of names). `display` is that list's words less the brand,
+    which every filament of the list shares (the merged manufacturer's: the title
+    names it); `name` and `material` are the record's own, as before."""
+    _brand, material, colour = stock_report.filament_names(f)
+    hexes, direction = stock_report.filament_colours(f)
+    return {"id": f["id"], "name": f.get("name") or "", "material": f.get("material") or "",
+            "display": f"{material} - {colour}", "color": hexes, "color_direction": direction,
+            "attributes": spoolman_api.filament_attribute_list(f)}
+
+
+def _keep_order(row):
+    """Which manufacturer a merge keeps by default (Derek, 2026-11-24): the one with
+    more filaments, then the one with an empty weight, then the older (registered,
+    then the lower id). Sorts the one to keep first."""
+    rid = row.get("id")
+    return (-int(row.get("filaments") or 0),
+            0 if row.get("empty_spool_weight") else 1,
+            str(row.get("registered") or "~"),
+            rid if _int_id(rid) else 0)
+
+
+def _merge_vendor_end(vid, also=None):
+    """One end of a manufacturer merge, read through get_vendor_answer: (the vendor,
+    None), or (None, (answer, status)). A read that gives no vendor has its hub.log
+    line from get_vendor_answer. `also`: keys every refusal carries (`source_kept`)."""
+    also = also or {}
+    rec, answered = spoolman_api.get_vendor_answer(vid)
+    if spoolman_api.is_vendor_record(rec, vid):
+        return rec, None
+    if answered and isinstance(rec, dict) and rec.get("id") is None:
+        # Spoolman's own "no such vendor" ({"message": "No vendor with ID 35 found."}).
+        # Never "so nothing was merged" (review round 1, P1): read after a merge whose
+        # answer was lost, it is the merge that finished. A DELETE FCC lost the answer to
+        # names that merge (R6S1).
+        gone = {"success": False, "gone": vid, "nothing_written": True,
+                "msg": f"Manufacturer #{vid} isn't in Spoolman any more: it was merged or deleted already."}
+        into = _lost_delete(vid)
+        if into is not None:
+            gone["merged_into"] = into
+        return None, (jsonify(dict(gone, **also)), 404)
+    return None, (jsonify(dict({
+        "success": False,
+        "nothing_written": True,
+        "msg": f"Couldn't read manufacturer #{vid} from Spoolman, so nothing was merged. Try again in a moment.",
+    }, **also)), 502)
+
+
+def _vendor_filaments(vid, label):
+    """Every filament Spoolman files under manufacturer `vid`, as (filaments, None),
+    or (None, (detail for hub.log, the answer's words, the bare reason)) when the
+    merge must not go on. Merge Filament's rules (_merge_source_spools): a refusal in
+    Spoolman's words, "try again" only for a 5xx; an answer FCC can't read; and an
+    entry that isn't one of this manufacturer's filaments, because Spoolman answers
+    EVERY filament to a query parameter it doesn't know (on dev, ?vendor.id= is
+    honoured and ?nonsense_param= answers all 191). The words are for a read before
+    anything was written ("Nothing was merged"); the reason alone is for one after
+    (the merge's re-list). The records are raw, as Spoolman sent them."""
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/filament?vendor.id={vid}"
+    lead = f"Couldn't list {label}'s filaments: "
+    unread_reason = "Spoolman's answer couldn't be read."
+    try:
+        r = requests.get(url, timeout=5)
+    except Exception as e:
+        # Spoolman's words, never requests' (they name its address): hub.log keeps them.
+        reason = _sentence(spoolman_api.refusal_words(str(e)))
+        return None, (f"no answer from {url}: {e}", lead + reason + _MERGE_RETRY, reason)
+    if not r.ok:
+        status = r.status_code
+        detail = f"HTTP {status}: {(r.text or '')[:400]}"
+        reason = _sentence(spoolman_api.refusal_words(detail))
+        retry = _MERGE_RETRY if isinstance(status, int) and status >= 500 else " Nothing was merged."
+        return None, (detail, lead + reason + retry, reason)
+    try:
+        listed = r.json()
+    except ValueError as e:
+        return None, (f"its answer isn't JSON ({e}): HTTP {r.status_code}: {(r.text or '')[:400]}",
+                      lead + unread_reason + _MERGE_RETRY, unread_reason)
+    if not isinstance(listed, list):
+        return None, (f"its answer isn't a list of filaments: {str(listed)[:200]}",
+                      lead + unread_reason + _MERGE_RETRY, unread_reason)
+    foreign = []
+    for f in listed:
+        if not (isinstance(f, dict) and _int_id(f.get("id"))):
+            return None, (f"its answer holds an entry that isn't a filament record: {str(f)[:200]}",
+                          lead + unread_reason + _MERGE_RETRY, unread_reason)
+        ven = f.get("vendor")
+        owner = ven.get("id") if isinstance(ven, dict) and _int_id(ven.get("id")) else None
+        if owner != vid:
+            foreign.append((f["id"], owner))
+    if foreign:
+        (fid, owner), more = foreign[0], len(foreign) - 1
+        whose = f"it belongs to manufacturer #{owner}" if owner is not None else "it has no manufacturer"
+        others = (f" (and {more} more that aren't its own either)") if more else ""
+        reason = f"Spoolman listed filament #{fid} under {label}, but {whose}{others}."
+        return None, (
+            "its answer holds filaments of other manufacturers: "
+            + ", ".join(f"#{x} (manufacturer {o})" for x, o in foreign[:20])
+            + (" …" if len(foreign) > 20 else ""),
+            reason + " Nothing was merged.", reason)
+    return listed, None
+
+
+def _vendor_value_blank(field, value):
+    """A manufacturer field counts as blank for the carry: nothing, blank text, or an
+    empty weight that isn't above 0."""
+    if value is None:
+        return True
+    if field == "empty_spool_weight":
+        if isinstance(value, bool):
+            return True
+        try:
+            return float(value) <= 0
+        except (TypeError, ValueError):
+            return True
+    if isinstance(value, str):
+        return not value.strip()
+    return False
+
+
+def _vendor_values_differ(field, a, b):
+    if field == "empty_spool_weight":
+        try:
+            return abs(float(a) - float(b)) > 1e-9
+        except (TypeError, ValueError):
+            return True
+    return " ".join(str(_unwire(a)).split()) != " ".join(str(_unwire(b)).split())
+
+
+def _vendor_carry(src, dst):
+    """What the kept manufacturer (`dst`) takes from the merged one (`src`): each field
+    the kept one has blank and the merged one doesn't (its External ID, notes, empty
+    spool weight, and each extra: its website). Never the name. A field both hold,
+    differently, stays the kept one's and is named in `kept_own` ({field: {kept,
+    other}}), so the question and the log say so. (carry, kept_own); extras stay in
+    Spoolman's wire form, which update_vendor keeps.
+
+    The External ID matters (the grounding, 2026-11-26): Spoolman's own import from
+    its external database finds a manufacturer by External ID, and its older page
+    makes a new one when none has it, which is how Sunlu #35 and Prusament #34 came
+    to exist; carried, the kept one is the one found next time."""
+    carry, kept_own = {}, {}
+    for field in _VENDOR_CARRY_FIELDS:
+        sv, dv = src.get(field), dst.get(field)
+        if _vendor_value_blank(field, sv):
+            continue
+        if _vendor_value_blank(field, dv):
+            carry[field] = sv
+        elif _vendor_values_differ(field, sv, dv):
+            kept_own[field] = {"kept": dv, "other": sv}
+    sx = src.get("extra") if isinstance(src.get("extra"), dict) else {}
+    dx = dst.get("extra") if isinstance(dst.get("extra"), dict) else {}
+    extra = {}
+    for key in sorted(sx):
+        sv, dv = sx.get(key), dx.get(key)
+        if spoolman_api._extra_is_blank(sv):
+            continue
+        if spoolman_api._extra_is_blank(dv):
+            extra[key] = sv
+        elif _vendor_values_differ(key, sv, dv):
+            kept_own[f"extra.{key}"] = {"kept": dv, "other": sv}
+    if extra:
+        carry["extra"] = extra
+    return carry, kept_own
+
+
+def _carry_landed(rec, carry):
+    """Does the kept manufacturer's record (`rec`, raw) hold every value the carry sent?
+    Read back after a carry that reported a failure (its PATCH waits 2 s, so a write can
+    land and still say it didn't). A field the record holds blank never counts as
+    landed, an extra too (review round 2, S7: a website holding the text "None" read
+    as landed on a record with none, as str(None) is "None")."""
+    for field, sent in carry.items():
+        if field == "extra":
+            have = rec.get("extra") if isinstance(rec.get("extra"), dict) else {}
+            if any(spoolman_api._extra_is_blank(have.get(k)) or _vendor_values_differ(k, v, have.get(k))
+                   for k, v in (sent or {}).items()):
+                return False
+        elif _vendor_value_blank(field, rec.get(field)) or _vendor_values_differ(field, sent, rec.get(field)):
+            return False
+    return True
+
+
+def _carry_words(carry):
+    """Each carried field in words, extras included."""
+    out = [_vendor_field_words(f, v) for f, v in carry.items() if f != "extra"]
+    out += [_vendor_field_words(f"extra.{k}", v) for k, v in (carry.get("extra") or {}).items()]
+    return out
+
+
+def _kept_own_words(kept_own, src_label, dst_label):
+    """One sentence per field both held, differently: "Sunlu #35's notes “old” isn't
+    kept: Sunlu #4 has its own (“new”).". The fields are carried with the field first
+    (the question names them as it does the carry)."""
+    return [f"{src_label}'s {_vendor_field_words(f, v['other'])} isn't kept: {dst_label} has its own "
+            f"({_vendor_value_words(f, v['kept'])})."
+            for f, v in kept_own.items()]
+
+
+def _brand_changes(src, dst):
+    """A merge changes what the moved filaments' labels print as Brand when the two
+    names aren't the same text (a label prints the name as written)."""
+    return " ".join(str(src.get("name") or "").split()) != " ".join(str(dst.get("name") or "").split())
+
+
+def _own_weight_blank(fil):
+    w = (fil or {}).get("spool_weight")
+    if isinstance(w, bool) or not isinstance(w, (int, float)):
+        return True
+    return w <= 0
+
+
+def _sample_printed(extra):
+    """A filament's swatch was printed, read as the filament window's badge reads it."""
+    v = extra.get("sample_printed") if isinstance(extra, dict) else None
+    return str(v).strip().strip('"').strip().lower() in ("true", "1")
+
+
+def _vendor_merge_reads(src_vid, dst_vid, target_filaments=False, in_lock=False):
+    """Everything a manufacturer merge reads before it writes, shared by the dry run
+    and the merge: both ends (strict), the merged one's filaments (strict, each
+    checked), the kept one's when `target_filaments` (the plan's counts), and the
+    carry. (reads, None) or (None, answer). `in_lock` (the merge): a refusal made after
+    the merged one was read says so (`source_kept`): no earlier merge of it was running,
+    and it was there, so none can delete it now, unless FCC lost the answer to a DELETE of
+    it less than a minute ago (review round 6, R6S1: `_kept_flags` leaves the key out then;
+    review round 4, R4P1: the page kept
+    such a merge as one it couldn't account for, and called a manufacturer deleted
+    another way later "the merge into X finished")."""
+    src, refused = _merge_vendor_end(src_vid)
+    if refused:
+        return None, refused
+    kept = _kept_flags(src_vid, dst_vid, target=False) if in_lock else {}
+    dst, refused = _merge_vendor_end(dst_vid, kept)
+    if refused:
+        return None, refused
+    # Both ends read inside the lock: the kept one was there with no merge of it running
+    # either, so the page forgets an earlier press of it it couldn't account for too
+    # (review round 5, R5P4: only the merged one's were forgotten, and a ⇄'d press of the
+    # kept one later read as "the merge into X finished").
+    kept = _kept_flags(src_vid, dst_vid) if in_lock else kept
+    src_label, dst_label = _vendor_label(src), _vendor_label(dst)
+    fils, unread = _vendor_filaments(src_vid, src_label)
+    if unread:
+        detail, words, _reason = unread
+        state.logger.error(f"Manufacturer merge: couldn't list vendor {src_vid}'s filaments: {detail}")
+        return None, (jsonify(dict({"success": False, "nothing_written": True, "msg": words}, **kept)), 502)
+    dst_fils = None
+    if target_filaments:
+        dst_fils, unread = _vendor_filaments(dst_vid, dst_label)
+        if unread:
+            detail, words, _reason = unread
+            state.logger.error(f"Manufacturer merge: couldn't list vendor {dst_vid}'s filaments: {detail}")
+            return None, (jsonify(dict({"success": False, "nothing_written": True, "msg": words}, **kept)), 502)
+    carry, kept_own = _vendor_carry(src, dst)
+    return {
+        "src": src, "dst": dst, "src_label": src_label, "dst_label": dst_label,
+        "filaments": fils, "dst_filaments": dst_fils,
+        "carry": carry, "kept_own": kept_own, "label_change": _brand_changes(src, dst),
+    }, None
+
+
+def _weight_note(reads):
+    """What the merge does to the empty weight FCC reads for a filament with none of
+    its own (the cascade: spool, filament, manufacturer), or None for nothing: the
+    moved filaments with no weight of their own read the kept manufacturer's from now
+    on, and when the kept one takes the merged one's weight, its own filaments with
+    none of their own read it too. A Gross weighing subtracts it."""
+    src, dst = reads["src"], reads["dst"]
+    carried_w = reads["carry"].get("empty_spool_weight")
+    from_g = _vendor_weight(src)
+    to_g = _vendor_weight(dst) if _vendor_weight(dst) is not None else (
+        carried_w if _vendor_weight({"empty_spool_weight": carried_w}) is not None else None)
+    moved = [f["id"] for f in reads["filaments"] if _own_weight_blank(f)]
+    kept = [f["id"] for f in (reads["dst_filaments"] or []) if _own_weight_blank(f)] if carried_w is not None else []
+    moved_changes = bool(moved) and from_g != to_g
+    if not moved_changes and not kept:
+        return None
+    return {"moved_without_own": moved if moved_changes else [], "from_g": from_g, "to_g": to_g,
+            "kept_without_own": kept}
+
+
+def _flag_merged_labels(moved, src_label, dst_label):
+    """A merge whose two names differ changes what the moved filaments' labels print
+    as Brand (Group 23.3's rule for a filament whose manufacturer was changed: its
+    spools' labels go on the 🏷️ Backlog with no question, and a swatch already printed
+    is out of date too; Derek's default (a), offered 2026-11-26). So each in-stock spool
+    of a moved filament, and each moved filament whose swatch label was printed (its
+    label confirmed, or a sample printed), is marked as needing a label; one already
+    marked is left alone. `moved` holds the moved filaments' records as the merge
+    listed them. It never fails the merge and logs its own outcome: one INFO line
+    counting what it marked, one WARNING naming each write refused or the spool list
+    it couldn't read. Answers {spools, filaments, errors}."""
+    out = {"spools": [], "filaments": [], "errors": []}
+    if not moved:
+        return out
+    moved_ids = {f.get("id") for f in moved}
+    failed = []
+    spools, why = spoolman_api.read_spool_list()
+    if spools is None:
+        failed.append(f"the spool list couldn't be read ({why})")
+        out["errors"].append({"error": f"FCC couldn't read the spool list: {spoolman_api.refusal_words(why or '')}"})
+    else:
+        for s in spools:
+            if not isinstance(s, dict) or s.get("archived"):
+                continue
+            if (s.get("filament") or {}).get("id") not in moved_ids:
+                continue
+            if spoolman_api.label_flag(s.get("extra")) is True:
+                continue
+            sid = s.get("id")
+            if spoolman_api.update_spool(sid, {"extra": {"needs_label_print": True}}):
+                out["spools"].append(sid)
+            else:
+                err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman refused it"
+                failed.append(f"spool #{sid} ({err})")
+                out["errors"].append({"spool_id": sid, "error": spoolman_api.refusal_words(err)})
+    for f in moved:
+        extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+        flag = spoolman_api.label_flag(extra)
+        if flag is True or not (flag is False or _sample_printed(extra)):
+            continue
+        fid = f.get("id")
+        if spoolman_api.update_filament(fid, {"extra": {"needs_label_print": True}}):
+            out["filaments"].append(fid)
+        else:
+            err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman refused it"
+            failed.append(f"filament #{fid} ({err})")
+            out["errors"].append({"filament_id": fid, "error": spoolman_api.refusal_words(err)})
+    if out["spools"] or out["filaments"]:
+        ns, nf = len(out["spools"]), len(out["filaments"])
+        parts = ([f"{ns} spool label{'' if ns == 1 else 's'}"] if ns else []) + \
+                ([f"{nf} filament swatch label{'' if nf == 1 else 's'}"] if nf else [])
+        state.add_log_entry(
+            f"🏷️ {' and '.join(parts)} marked as needing a reprint: their Brand changed from "
+            f"{html.escape(src_label, quote=False)} to {html.escape(dst_label, quote=False)} (manufacturer merge)",
+            "INFO", "ffaa00")
+    if failed:
+        # "Confirm": a write that reported a failure may have landed with its answer lost
+        # (review round 1, S4); the Backlog shows which labels are marked.
+        state.add_log_entry(
+            f"⚠️ Manufacturer merge {html.escape(src_label, quote=False)} → {html.escape(dst_label, quote=False)}: "
+            f"FCC couldn't confirm that every label whose Brand changed is marked for a reprint: "
+            f"{html.escape('; '.join(failed), quote=False)}",
+            "WARNING", "ffaa00")
+    return out
+
+
+def _merge_group(kind, members, vid):
+    """A set of possible duplicates: its ids, the one kept by default first."""
+    ordered = sorted(members, key=_keep_order)
+    return {"kind": kind, "ids": [m["id"] for m in ordered], "keep": ordered[0]["id"],
+            "mine": any(m["id"] == vid for m in members)}
+
+
+@app.route('/api/vendors/<int:vid>/merge_options', methods=['GET'])
+def api_vendor_merge_options(vid):
+    """Group 66.9: what the Merge manufacturers window draws for the manufacturer open
+    in the editor (`vid`). Read only: one strict read of the vendors and one of the
+    filaments (for their counts). Either one FCC couldn't read answers 502 in words,
+    never an empty list, so a Spoolman blip never reads as "no duplicates".
+      vendor   `vid`'s row; twins: the other manufacturers sharing its name (the
+               editor's note under the name), the one kept by default first;
+      groups   every set of possible duplicates in the data, {kind, ids (the one
+               kept by default first), keep, mine}: `same_name`, equal once case,
+               spaces and punctuation are dropped (spoolman_api.vendor_dup_key), then
+               `look_alike` (spoolman_api.vendor_names_look_alike), the ones holding
+               `vid` first;
+      vendors  every manufacturer, by name, then id.
+    A row: {id, name, filaments, empty_spool_weight, external_id, registered}."""
+    vendors, why = spoolman_api.read_vendor_list()
+    if vendors is None:
+        state.logger.warning(f"Merge manufacturer: couldn't read the vendor list: {why}")
+        return jsonify({
+            "success": False,
+            "msg": "Couldn't read the manufacturers from Spoolman, so the list can't be shown. Try again in a moment.",
+        }), 502
+    fils, why = spoolman_api.read_filament_list()
+    counts, bad = {}, None
+    if fils is None:
+        bad = why or "no answer"
+    else:
+        for f in fils:
+            ven = f.get("vendor") if isinstance(f, dict) else None
+            if not (isinstance(f, dict) and _int_id(f.get("id"))) or not (
+                    ven is None or (isinstance(ven, dict) and _int_id(ven.get("id")))):
+                bad = f"an entry that isn't a filament record: {str(f)[:200]}"
+                break
+            if isinstance(ven, dict):
+                counts[ven["id"]] = counts.get(ven["id"], 0) + 1
+    if bad is not None:
+        state.logger.warning(f"Merge manufacturer: couldn't count the filaments: {bad}")
+        words = (_sentence(spoolman_api.refusal_words(bad)) if fils is None
+                 else "Spoolman's answer couldn't be read.")
+        return jsonify({
+            "success": False,
+            "msg": f"Couldn't count the manufacturers' filaments: {words} Try again in a moment.",
+        }), 502
+    rows = {v["id"]: _vendor_row(v, counts.get(v["id"], 0)) for v in vendors}
+    if vid not in rows:
+        return jsonify({
+            "success": False,
+            "gone": vid,
+            "msg": f"Manufacturer #{vid} isn't in Spoolman any more (merged or deleted?).",
+        }), 404
+    by_key = {}
+    for row in rows.values():
+        key = spoolman_api.vendor_dup_key(row["name"])
+        if key:
+            by_key.setdefault(key, []).append(row)
+    groups = [_merge_group("same_name", members, vid) for members in by_key.values() if len(members) > 1]
+    keys = sorted(by_key)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            if not spoolman_api.vendor_names_look_alike(a, b):
+                continue
+            # Only pairs across the two names (review round 1, S7 / P2): a twin of the
+            # one kept under its own name is its same_name group's pair already, and was
+            # listed twice, once as "similar".
+            group = _merge_group("look_alike", by_key[a] + by_key[b], vid)
+            keep_key = spoolman_api.vendor_dup_key(rows[group["keep"]]["name"])
+            ids = [group["keep"]] + [m for m in group["ids"][1:]
+                                     if spoolman_api.vendor_dup_key(rows[m]["name"]) != keep_key]
+            if len(ids) > 1:
+                group["ids"] = ids
+                group["mine"] = vid in ids
+                groups.append(group)
+    groups.sort(key=lambda g: (not g["mine"], g["kind"] != "same_name",
+                               str(rows[g["keep"]]["name"]).lower(), g["keep"]))
+    own_key = spoolman_api.vendor_dup_key(rows[vid]["name"])
+    twins = sorted((r for r in by_key.get(own_key, []) if r["id"] != vid), key=_keep_order) if own_key else []
+    listing = sorted(rows.values(), key=lambda r: (str(r["name"]).lower(), r["id"]))
+    return jsonify({"success": True, "vendor": rows[vid], "twins": twins, "groups": groups, "vendors": listing})
+
+
+@app.route('/api/vendors/<int:src_vid>/merge_into/<int:dst_vid>', methods=['POST'])
+def api_merge_vendor(src_vid, dst_vid):
+    """Group 66.9: merge manufacturer `src_vid` into `dst_vid`: move every filament of
+    the one merged onto the one kept, then delete the one merged.
+
+    `{"dry_run": true}` reads and writes nothing: the plan the question shows, with
+    the manufacturer kept by default (`default_keep`: more filaments, then an empty
+    weight, then the older); the page asks again with the ids swapped when that isn't
+    `dst_vid`. The merge itself must ask for itself, `{"merge": true}`, one at a time
+    (a second answers 409); any other request writes nothing and answers 400 (review
+    round 1, S5: a dry run sent as a form, which Flask reads as no JSON, merged).
+
+    Every step reads before it writes, so a press after any partial failure carries
+    on where the last stopped:
+      1. both ends, read strictly (404: not in Spoolman; 502: couldn't read), and the
+         merged one's filaments, by ?vendor.id=, every entry checked (_vendor_filaments);
+      2. the kept one takes each field it has blank and the merged one doesn't
+         (_vendor_carry: External ID, notes, empty spool weight, website), in ONE
+         update_vendor_or_raise, before anything moves: a refusal moves nothing, and a
+         failure is read back before it is called one (its PATCH waits 2 s);
+      3. each filament read once more right before its write (one filed under another
+         manufacturer meanwhile is left where it is; one FCC can't read isn't written)
+         and moved with update_filament_or_raise({"vendor_id": dst}), one Activity Log
+         line each;
+      4. a write whose answer was lost (update_filament's 2 s READ timeout; a refusal
+         Spoolman answered wrote nothing) read back, and counted when it landed, BEFORE
+         the re-list (review round 2, S3);
+      5. the merged one listed again, strictly, the last read before the delete: one
+         still on it, or one put on it meanwhile, keeps it (502, nothing deleted); a lost
+         answer FCC can't place is said as such, never as moved elsewhere;
+      6. the merged one deleted, only once it holds no filament; a delete reported
+         failed is read back before it is called failed;
+      7. when the names differ, the moved filaments' labels are marked for a reprint
+         (_flag_merged_labels): what they print as Brand changed. After the delete
+         (review round 1, S1: between the re-list and the delete it widened the gap below
+         to the whole pass), and on every return that stops before it.
+    A filament put on the merged manufacturer between step 5's read and the delete (one
+    request) would lose its manufacturer, as Spoolman clears it: a person in Spoolman's
+    own page, or in another FCC window that sends a manufacturer it didn't change, could
+    do it. Edit Filament and Edit Spool send a filament's manufacturer only when the
+    person changed it.
+
+    Every answer is in words under `msg` (the vendor routes' key), Spoolman's through
+    refusal_words; the Activity Log lines escape names and Spoolman's text."""
+    if src_vid == dst_vid:
+        return jsonify({"success": False, "nothing_written": True,
+                        "msg": "A manufacturer can't be merged into itself."}), 400
+    body = request.get_json(silent=True)
+    if not (isinstance(body, dict) and (body.get("dry_run") is True or body.get("merge") is True)):
+        return jsonify({
+            "success": False,
+            "nothing_written": True,
+            "msg": ("FCC can't tell whether to merge or only to plan, so nothing was merged "
+                    "(send {\"merge\": true} to merge, or {\"dry_run\": true} for the plan, as JSON)."),
+        }), 400
+    if body.get("dry_run") is True:
+        reads, refused = _vendor_merge_reads(src_vid, dst_vid, target_filaments=True)
+        if refused:
+            return refused
+        src_row = _vendor_row(reads["src"], len(reads["filaments"]))
+        dst_row = _vendor_row(reads["dst"], len(reads["dst_filaments"]))
+        keep = min((src_row, dst_row), key=_keep_order)
+        return jsonify({
+            "success": True,
+            "dry_run": True,
+            "default_keep": keep["id"],
+            "plan": {
+                "source": src_row,
+                "target": dst_row,
+                "filaments": [_plan_filament(f) for f in reads["filaments"]],
+                "carry": reads["carry"],
+                "carry_words": _carry_words(reads["carry"]),
+                "kept_own": reads["kept_own"],
+                "kept_own_words": _kept_own_words(reads["kept_own"], reads["src_label"], reads["dst_label"]),
+                "label_change": reads["label_change"],
+                "weight_note": _weight_note(reads),
+            },
+        })
+
+    if not _VENDOR_MERGE_LOCK.acquire(False):
+        return jsonify({
+            "success": False,
+            "busy": True,
+            "msg": "Another manufacturer merge is running. Try again once it has finished.",
+        }), 409
+    try:
+        if _lost_delete(dst_vid) is not None:
+            return jsonify({
+                "success": False,
+                "nothing_written": True,
+                "msg": (f"FCC asked Spoolman to delete manufacturer #{dst_vid} a moment ago and can't tell yet "
+                        "whether it will, so nothing was merged into it: try again in a minute."),
+            }), 409
+        reads, refused = _vendor_merge_reads(src_vid, dst_vid, in_lock=True)
+        if refused:
+            return refused
+        # The manufacturers the question showed (review round 6, R6S3: Spoolman on SQLite
+        # gives a deleted highest id to the next manufacturer made, so a press after one
+        # was deleted could merge a newcomer under its number). A page from before sends
+        # none: no check.
+        expected = body.get("expected")
+        if isinstance(expected, dict):
+            for end, rec, vid in (("source", reads["src"], src_vid), ("target", reads["dst"], dst_vid)):
+                want = expected.get(end)
+                if (isinstance(want, dict) and "registered" in want
+                        and str(want.get("registered") or "") != str(rec.get("registered") or "")):
+                    state.logger.warning(
+                        f"Manufacturer merge {src_vid} -> {dst_vid}: #{vid} isn't the manufacturer the question showed "
+                        f"(registered {rec.get('registered')!r}, shown {want.get('registered')!r}): nothing merged")
+                    return jsonify({
+                        "success": False,
+                        "nothing_written": True,
+                        "changed": vid,
+                        "msg": (f"Manufacturer #{vid} isn't the one this question was about any more (another "
+                                "manufacturer has its number now), so nothing was merged: check the plan again."),
+                    }), 409
+        src_label, dst_label = reads["src_label"], reads["dst_label"]
+        src_html, dst_html = html.escape(src_label, quote=False), html.escape(dst_label, quote=False)
+        listed = reads["filaments"]
+        names = {f["id"]: f.get("name") or "" for f in listed}
+        vendor_after = reads["dst"]
+
+        def _moved_line(fid):
+            state.add_log_entry(
+                f"🔗 Filament #{fid} ({html.escape(names.get(fid, ''), quote=False)}) moved from "
+                f"{src_html} to {dst_html} (manufacturer merge)",
+                "INFO", "00ccff")
+
+        # 2. The carry, before anything moves.
+        carried = []
+        if reads["carry"]:
+            carry_words = _carry_words(reads["carry"])
+            fields = _and_words(carry_words)
+            fields_html = html.escape(fields, quote=False)
+            was = "was" if len(carry_words) == 1 else "were"
+            try:
+                out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
+            except spoolman_api.SpoolmanRejection as e:
+                err = str(e) or "Spoolman refused it"
+                # Its PATCH waits 2 s for the answer, so a write can land and still report a
+                # failure (review round 1, S4): read the kept one back before calling it one.
+                rec, _answered = spoolman_api.get_vendor_answer(dst_vid)
+                if spoolman_api.is_vendor_record(rec, dst_vid) and _carry_landed(rec, reads["carry"]):
+                    state.logger.warning(
+                        f"Manufacturer merge: copying onto vendor {dst_vid} reported a failure ({err}), but it landed")
+                    out = rec
+                elif not spoolman_api.write_may_have_landed(err):
+                    # Refused by Spoolman, FCC's own refusal before sending, or never sent: it
+                    # wrote nothing, whatever the read-back says (review round 6, R6S2: a
+                    # read-back that failed turned it into "couldn't tell").
+                    state.add_log_entry(
+                        f"❌ Manufacturer merge {src_html} → {dst_html}: couldn't copy {fields_html} onto "
+                        f"{dst_html}: {html.escape(err, quote=False)}",
+                        "ERROR", "ff4444")
+                    refusal = dict({
+                        "success": False,
+                        "msg": (f"Couldn't copy {src_label}'s {fields} onto {dst_label}: "
+                                f"{_sentence(spoolman_api.refusal_words(err))} Nothing was moved; try again in a moment."),
+                    }, **_kept_flags(src_vid, dst_vid))
+                    if spoolman_api.is_vendor_record(rec, dst_vid):
+                        refusal["vendor"] = rec
+                    return jsonify(refusal), 502
+                else:
+                    # No answer FCC could read back, or a lost answer whose read-back doesn't show
+                    # the carry yet: its PATCH may still be waiting in Spoolman (review round 5,
+                    # R5S2: logged "couldn't copy", and the record from before it given to every
+                    # window as current). No record goes out (`carry_unsure`: the page holds an
+                    # editor on the kept one instead of reading it).
+                    said = spoolman_api.refusal_words(err)
+                    if spoolman_api.is_vendor_record(rec, dst_vid):
+                        said = said.rstrip(". ") + ", and it may still land."
+                    state.add_log_entry(
+                        f"⚠️ Manufacturer merge {src_html} → {dst_html}: FCC couldn't tell whether {fields_html} "
+                        f"{was} copied onto {dst_html}: {html.escape(err, quote=False)}",
+                        "WARNING", "ffaa00")
+                    return jsonify(dict({
+                        "success": False,
+                        "carry_unsure": True,
+                        "msg": (f"FCC couldn't tell whether {src_label}'s {fields} {was} copied onto {dst_label}: "
+                                f"{_sentence(said)} Nothing was moved; try again in a moment."),
+                    }, **_kept_flags(src_vid, dst_vid))), 502
+            if isinstance(out, dict):
+                vendor_after = out
+            carried = sorted(f for f in reads["carry"] if f != "extra") + \
+                sorted(f"extra.{k}" for k in (reads["carry"].get("extra") or {}))
+            state.add_log_entry(
+                f"🔗 {dst_html} took {src_html}'s {fields_html} (manufacturer merge; its own {was} blank)",
+                "INFO", "00ccff")
+
+        # 3. Move each filament, after one last look at it (review round 1, S6: the list
+        # was read before the loop, and a filament filed elsewhere meanwhile was moved
+        # onto the kept one anyway). Spoolman has no compare-and-set: a look one request
+        # before the write is the closest FCC gets.
+        moved, left_meanwhile, unknown = [], [], []
+        # A filament FCC tried and couldn't move, by why: never written (its last look
+        # couldn't be read), refused (a refusal Spoolman answered, or one that never left
+        # FCC: nothing was written), or lost (its answer never came: it may have landed).
+        unwritten, refused, lost = {}, {}, {}
+        for f in listed:
+            fid = f["id"]
+            rec, answered = spoolman_api.get_filament_answer(fid)
+            if isinstance(rec, dict) and rec.get("id") == fid:
+                ven = rec.get("vendor")
+                if not (isinstance(ven, dict) and ven.get("id") == src_vid):
+                    left_meanwhile.append(fid)
+                    continue
+            elif answered and isinstance(rec, dict) and rec.get("id") is None:
+                left_meanwhile.append(fid)            # deleted meanwhile
+                continue
+            else:
+                # Unread: nothing is written; the re-list says whether it is still there.
+                unwritten[fid] = "FCC couldn't read it from Spoolman just before moving it"
+                continue
+            try:
+                spoolman_api.update_filament_or_raise(fid, {"vendor_id": dst_vid})
+            except spoolman_api.SpoolmanRejection as e:
+                err = str(e) or "Spoolman refused it"
+                (lost if spoolman_api.write_may_have_landed(err) else refused)[fid] = err
+                continue
+            moved.append(fid)
+            _moved_line(fid)
+
+        # 4. A move whose answer was lost (update_filament waits 2 s for it, so a write can
+        # land and still report a failure) is read back now, BEFORE the re-list (review
+        # round 2, S3: read back after it, each read widened the gap before the delete
+        # that nothing guards): one on the kept one landed; one elsewhere, or deleted,
+        # left meanwhile; one still on the merged one, or one FCC can't read back, is
+        # decided by the re-list (review round 2, S2: decided before it, a landed move is
+        # marked for its labels even when the re-list can't be read, and no later press
+        # lists a filament that moved). A refusal FCC knows wrote nothing isn't read back.
+        pending = {}
+        for fid, err in sorted(lost.items()):
+            rec, answered = spoolman_api.get_filament_answer(fid)
+            if isinstance(rec, dict) and rec.get("id") == fid:
+                ven = rec.get("vendor")
+                owner = ven.get("id") if isinstance(ven, dict) else None
+                if owner == dst_vid:
+                    state.logger.warning(
+                        f"Manufacturer merge: moving filament {fid} to vendor {dst_vid} reported a failure ({err}), "
+                        f"but it landed")
+                    moved.append(fid)
+                    _moved_line(fid)
+                elif owner == src_vid:
+                    pending[fid] = err
+                else:
+                    left_meanwhile.append(fid)
+            elif answered and isinstance(rec, dict) and rec.get("id") is None:
+                left_meanwhile.append(fid)            # deleted meanwhile
+            else:
+                pending[fid] = err
+
+        # Labels whose Brand changed, marked once, after the delete when it happens
+        # (review round 1, S1) and on every return that stops before it (S2). Never one
+        # the re-list finds on the merged one (its Brand hasn't changed), except a lost
+        # answer that may land yet (`late`, marked in case: review round 3).
+        labels = {"flagged": None, "skip": set(), "also": set()}
+
+        def mark_labels():
+            ids = (set(moved) | set(unknown) | labels["also"]) - labels["skip"]
+            if reads["label_change"] and ids and labels["flagged"] is None:
+                try:
+                    labels["flagged"] = _flag_merged_labels(
+                        [f for f in listed if f["id"] in ids], src_label, dst_label)
+                except Exception as e:     # never undoes a merge that landed
+                    state.logger.error(f"Manufacturer merge: marking the labels failed: {e}")
+                    labels["flagged"] = {"spools": [], "filaments": [], "errors": [{"error": "FCC couldn't mark them"}]}
+            return labels["flagged"]
+
+        def meanwhile_words(ids):
+            return (f" {_ids_words(ids)} left {src_label} meanwhile, so FCC didn't move "
+                    f"{'it' if len(ids) == 1 else 'them'}." if ids else "")
+
+        def lost_words(ids):
+            """'the answer to its move was lost' (review round 3, R3S6: "their move's
+            answer was lost" of several)."""
+            return "the answer to its move was lost" if len(ids) == 1 else "the answers to their moves were lost"
+
+        def unknown_words(ids):
+            return (f" FCC couldn't tell where {_ids_words(ids)} went: {lost_words(ids)}, and "
+                    f"{'it is' if len(ids) == 1 else 'they are'} no longer on {src_label}." if ids else "")
+
+        def lead(tail, none):
+            """The moves in words, then what went wrong: "Moved 3 of 4 filaments onto
+            Sunlu #4, but …", or `none` for a manufacturer that held none (review round 2,
+            S4: "All of Prusament #34's filaments are on Prusament #9 now" of one that held
+            none, and of one whose filament went elsewhere)."""
+            if listed:
+                return f"Moved {len(moved)} of {_n_filaments(len(listed))} onto {dst_label}, but {tail}"
+            return none
+
+        # 5. List the merged one again, strictly: the delete's guard, and the last read
+        # before it, so the gap the docstring names stays one request.
+        left, unread = _vendor_filaments(src_vid, src_label)
+        if unread:
+            detail, _words, reason = unread
+            state.logger.error(f"Manufacturer merge: couldn't list vendor {src_vid}'s filaments again: {detail}")
+            # A lost answer read back on the merged one, or not read back at all, may have
+            # landed: its labels are marked all the same (S2), as an `unknown` is.
+            unknown = sorted(pending)
+            gone_by = sorted(set(left_meanwhile))
+            notes = []
+            if unwritten:
+                notes.append(f"FCC didn't move {_ids_words(sorted(unwritten))}: it couldn't read "
+                             f"{'it' if len(unwritten) == 1 else 'them'} from Spoolman first.")
+            if refused:
+                notes.append("Couldn't move " + "; ".join(f"#{k} ({v})" for k, v in sorted(refused.items())) + ".")
+            if unknown:
+                notes.append(f"FCC couldn't tell whether {_ids_words(unknown)} moved: {lost_words(unknown)}.")
+            said = lead(f"couldn't check that {src_label} holds none now, so it was kept",
+                        f"Couldn't check that {src_label} still holds no filaments, so it was kept")
+            state.add_log_entry(
+                f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
+                + html.escape(f"{said}." + "".join(" " + n for n in notes) + meanwhile_words(gone_by), quote=False),
+                "WARNING", "ffaa00")
+            return jsonify(dict({
+                "success": False,
+                "moved_filament_ids": moved,
+                "left_meanwhile": gone_by,
+                "unknown": unknown,
+                "labels_flagged": mark_labels(),
+                "vendor": vendor_after,
+                "msg": f"{said}: {reason}{meanwhile_words(gone_by)} Press Merge again to finish.",
+            }, **_kept_flags(src_vid, dst_vid))), 502
+        left_ids = {f["id"] for f in left}
+        # A lost answer the read-back found on the merged one, which the re-list lists
+        # still, may yet land (Spoolman waits up to 60 s on its database while reads go
+        # on): its labels are marked in case, as when the re-list can't be read (review
+        # round 3, R3S2: a press after it lands lists it nowhere, so nothing marked them).
+        late = set(pending) & left_ids
+        labels["skip"] = left_ids - late
+        labels["also"] = late
+        tried = dict(unwritten)
+        tried.update(refused)
+        tried.update(pending)
+        filament_errors = []
+        for fid, err in sorted(tried.items()):
+            if fid in late:
+                # Its answer was lost and it is on the merged one still: it may move yet
+                # (review round 4, R4S1: logged "couldn't move", and the label line beside
+                # it claimed a Brand change no line explained).
+                state.add_log_entry(
+                    f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
+                    + html.escape(f"FCC couldn't tell whether #{fid} moved: the answer to its move was lost, and "
+                                  f"{src_label} still holds it now, so it may move yet.", quote=False),
+                    "WARNING", "ffaa00")
+                filament_errors.append({"filament_id": fid, "error": spoolman_api.refusal_words(err)})
+            elif fid in left_ids:
+                state.add_log_entry(
+                    f"❌ Manufacturer merge {src_html} → {dst_html}: couldn't move Filament #{fid}: "
+                    f"{html.escape(err, quote=False)}",
+                    "ERROR", "ff4444")
+                filament_errors.append({"filament_id": fid, "error": spoolman_api.refusal_words(err)})
+            elif fid in pending:
+                unknown.append(fid)          # its answer was lost, and it is off the merged one now
+            else:
+                left_meanwhile.append(fid)   # nothing FCC wrote landed: it left meanwhile
+        still = sorted(left_ids)
+        # The re-list decides (review round 2, S6: a filament put back meanwhile read as
+        # both "still holds #162" and "#162 left … meanwhile").
+        left_meanwhile = sorted(set(left_meanwhile) - left_ids)
+        mw_words, unk_words = meanwhile_words(left_meanwhile), unknown_words(unknown)
+        if unknown:
+            state.add_log_entry(
+                f"⚠️ Manufacturer merge {src_html} → {dst_html}:{html.escape(unk_words, quote=False)}",
+                "WARNING", "ffaa00")
+        if still:
+            refused_words = "".join(f" #{e['filament_id']}: {_sentence(e['error'])}" for e in filament_errors
+                                    if e["filament_id"] not in late)
+            # One FCC moved that is back on the merged one counts as still there, never
+            # also as moved (review round 3, R3S5: "Moved 4 of 4" beside "still holds #160").
+            put_back = sorted(set(moved) & left_ids)
+            moved_now = [fid for fid in moved if fid not in left_ids]
+            back_words = (f" {_ids_words(put_back)} {'was' if len(put_back) == 1 else 'were'} put back on "
+                          f"{src_label} meanwhile." if put_back else "")
+            # Its labels speak through their own lines (round 2's rule for the unread
+            # line; review round 4, R4S1: "its labels are marked" of none marked).
+            late_words = (f" {_ids_words(sorted(late))} may move yet ({lost_words(late)})." if late else "")
+            state.add_log_entry(
+                f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
+                + html.escape(f"{src_label} still holds {_ids_words(still)}, so it was kept.{back_words}{late_words}"
+                              f"{mw_words}", quote=False),
+                "WARNING", "ffaa00")
+            moves = f"Moved {len(moved_now)} of {_n_filaments(len(listed))} onto {dst_label}. " if listed else ""
+            return jsonify(dict({
+                "success": False,
+                "moved_filament_ids": moved_now,
+                "filament_errors": filament_errors,
+                "still_on_source": still,
+                "left_meanwhile": left_meanwhile,
+                "unknown": unknown,
+                "labels_flagged": mark_labels(),
+                "vendor": vendor_after,
+                "msg": (f"{moves}{src_label} still holds {_ids_words(still)}, so it was kept.{back_words}{refused_words}"
+                        f"{late_words}{mw_words}{unk_words} Press Merge again to finish."),
+            }, **_kept_flags(src_vid, dst_vid))), 502
+
+        # 6. Delete the merged one, now that it holds no filament.
+        if not spoolman_api.delete_vendor(src_vid):
+            err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman refused it"
+            why = _sentence(spoolman_api.refusal_words(err))
+            rec, answered = spoolman_api.get_vendor_answer(src_vid)
+            # Spoolman's 404 to the DELETE itself: it is gone, whatever the read-back says
+            # (review round 6, R6S2).
+            delete_404 = str(err).startswith("HTTP 404")
+            if delete_404 or (answered and isinstance(rec, dict) and rec.get("id") is None):
+                state.logger.warning(
+                    f"Manufacturer merge: deleting vendor {src_vid} reported a failure ({err}), but it is gone")
+            elif not spoolman_api.write_may_have_landed(err):
+                # Only a refusal Spoolman answered (or one never sent) leaves it for sure,
+                # whatever the read-back says (review round 6, R6S2): a lost answer's DELETE
+                # may still be waiting in Spoolman's database while reads go on (review round
+                # 5, R5S1 / R5P5: answered source_kept, the page forgot the press, and when
+                # the delete landed no window heard the merge).
+                said = lead(f"{src_label} couldn't be deleted", f"{src_label} held no filaments, but couldn't be deleted")
+                state.add_log_entry(
+                    f"❌ Manufacturer merge {src_html} → {dst_html}: "
+                    + html.escape(f"{said}: {_sentence(err)}{mw_words}", quote=False),
+                    "ERROR", "ff4444")
+                return jsonify(dict({
+                    "success": False,
+                    "moved_filament_ids": moved,
+                    "left_meanwhile": left_meanwhile,
+                    "unknown": unknown,
+                    "labels_flagged": mark_labels(),
+                    "vendor": vendor_after,
+                    "msg": f"{said}: {why}{mw_words}{unk_words} Press Merge again to finish.",
+                }, **_kept_flags(src_vid, dst_vid))), 502
+            else:
+                # Its DELETE may still land (R6S1): remembered for about a minute.
+                _note_lost_delete(src_vid, dst_vid)
+                said = lead(f"FCC couldn't tell whether {src_label} was deleted",
+                            f"{src_label} held no filaments, but FCC couldn't tell whether it was deleted")
+                state.add_log_entry(
+                    f"⚠️ Manufacturer merge {src_html} → {dst_html}: "
+                    + html.escape(f"{said}: {_sentence(err)}{mw_words}", quote=False),
+                    "WARNING", "ffaa00")
+                return jsonify(dict({
+                    "success": False,
+                    "may_have_deleted": True,
+                    "moved_filament_ids": moved,
+                    "left_meanwhile": left_meanwhile,
+                    "unknown": unknown,
+                    "labels_flagged": mark_labels(),
+                    "vendor": vendor_after,
+                    "msg": (f"{said}: {why}{mw_words}{unk_words} Press Merge again: it finishes the merge, "
+                            f"or says {src_label} is gone."),
+                }, **_kept_flags(src_vid, dst_vid))), 502
+
+        # 7. The labels, now that the merged one is gone.
+        labels_flagged = mark_labels()
+        n = len(moved)
+        # "it held no filaments" only when it held none: one it held whose move FCC
+        # couldn't confirm, or that left meanwhile, is said below.
+        moved_part = f"{_n_filaments(n)} moved" if (n or listed) else "it held no filaments"
+        words = f"Merged {src_label} into {dst_label}: {moved_part}, {src_label} deleted."
+        if reads["kept_own"]:
+            words += " " + " ".join(_kept_own_words(reads["kept_own"], src_label, dst_label))
+        words += mw_words + unk_words
+        state.add_log_entry(f"🔗 {html.escape(words, quote=False)}", "INFO", "00ccff")
+        return jsonify({
+            "success": True,
+            "source_vendor_id": src_vid,
+            "target_vendor_id": dst_vid,
+            "vendor": vendor_after,
+            "moved_filament_ids": moved,
+            "left_meanwhile": left_meanwhile,
+            "unknown": unknown,
+            "carried": carried,
+            "kept_own": reads["kept_own"],
+            "label_change": reads["label_change"],
+            "labels_flagged": labels_flagged,
+            "msg": words,
+        })
+    finally:
+        _VENDOR_MERGE_LOCK.release()
 
 
 @app.route('/api/undo', methods=['POST'])

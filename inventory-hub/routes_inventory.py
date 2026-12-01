@@ -25,7 +25,6 @@ Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 import contextlib
 import html
 import math
-import re
 import time
 
 from flask import request, jsonify  # type: ignore
@@ -1744,18 +1743,37 @@ def api_edit_spool_wizard():
         if filament_id and filament_data:
             fil_res = spoolman_api.update_filament(filament_id, filament_data)
             if not fil_res:
-                err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
+                raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+                err = raw_err or "Spoolman rejected the update"
                 state.logger.warning(f"Failed to cleanly update Filament {filament_id} during spool edit: {err}")
                 # 28.B5 — if the spool half already committed, say so (partial
                 # persist reported honestly, not as a total failure). Retry is
                 # benign: the spool diff comes up empty on the second pass.
-                msg = (f"Spool saved, but filament update rejected: {err}"
-                       if spool_committed else f"Filament update rejected: {err}")
+                # Group 66.9 review round 2 (R2X-1): an answer lost may have landed,
+                # so the page sends its Vendor box's manufacturer at the next Save.
+                # Round 3 (R3S3 / R3W9): said in words a person reads (refusal_words:
+                # requests' text, with Spoolman's address, reached the status line), and
+                # a write whose answer was lost says it may have saved, never "rejected"
+                # (told so, a person put the manufacturer back, and the Save that did
+                # left it out as unchanged).
+                may_have_saved = spoolman_api.write_may_have_landed(err)
+                said = (spoolman_api.refusal_words(err) if raw_err
+                        else "Spoolman's answer couldn't be read.").strip()
+                if not said.endswith(('.', '!', '?')):
+                    said += '.'
+                lead = "Spool saved, but " if spool_committed else ""
+                if may_have_saved:
+                    msg = (f"{lead}FCC couldn't tell whether filament #{filament_id}'s changes saved: {said} "
+                           f"Save again to send them again.")
+                else:
+                    msg = (f"{lead}{'f' if spool_committed else 'F'}ilament #{filament_id}'s changes weren't "
+                           f"saved: {said}")
                 failed = {
                     "success": False,
                     "msg": msg,
                     "error": err,
                     "spool_saved": spool_committed,
+                    "filament_may_have_saved": may_have_saved,
                 }
                 if spool_committed:
                     # Group 63 review (C4): the spool's write landed, so what it did
@@ -1783,10 +1801,14 @@ def api_edit_spool_wizard():
                     failed["msg"] += f" {_archived_off_note(spool_id, archived_off)}"
                 elif new_location is not None:
                     # Group 40.7: the move comes last, so nothing moved; saving
-                    # again moves it (the spool's diff is empty by then).
+                    # again moves it (the spool's diff is empty by then). After words
+                    # that say the filament's changes may have saved, no "either" (Group
+                    # 66.9 review round 4, R4S2: it read as "weren't saved either").
                     failed["location_moved"] = False
-                    failed["msg"] += (f" #{spool_id} was not moved to {new_location or 'Unassigned'} "
-                                      f"either: save again to move it.")
+                    failed["msg"] += ((f" #{spool_id} was not moved to {new_location or 'Unassigned'}: "
+                                       f"that Save moves it too.") if may_have_saved else
+                                      (f" #{spool_id} was not moved to {new_location or 'Unassigned'} "
+                                       f"either: save again to move it."))
                     if archived_off:
                         failed["msg"] += f" {_archived_off_note(spool_id, archived_off)}"
                 return jsonify(failed)
@@ -1939,24 +1961,13 @@ def _direct_location_write(sid, pre, updates):
     return None, out
 
 
-# Group 54 review R5-2: LAST_SPOOLMAN_ERROR's shape for a refusal Spoolman answered.
-_ANSWERED_REFUSAL_RE = re.compile(r"HTTP \d{3}:")
-# requests' MaxRetryError: its adapter retries nothing (Retry(0, read=False)), so this is
-# raised only while connecting (refused, timed out, a name that doesn't resolve) and the
-# request never left FCC (review R6-1). A read error comes out as itself instead.
-_NEVER_SENT_MARK = "Max retries exceeded"
-
-
 def _write_may_have_landed(err):
     """Whether a write update_spool reported failed may have landed all the same:
-    its answer never came, or came broken (a read timeout, a dropped or cut-off
-    connection, a 200 whose body isn't JSON: update_spool's timeout is a READ
-    timeout). Not a refusal Spoolman answered ("HTTP nnn: …"), FCC's own before
-    sending (PREMERGE_READ_REFUSAL), nor one that never connected ("Max retries
-    exceeded": Spoolman down; review R6-1): those wrote nothing."""
-    s = str(err or '')
-    return not (_ANSWERED_REFUSAL_RE.match(s) or spoolman_api.PREMERGE_READ_REFUSAL in s
-                or _NEVER_SENT_MARK in s)
+    spoolman_api.write_may_have_landed's one rule (its answer never came, or came
+    broken; not a refusal Spoolman answered, FCC's own before sending, nor one that
+    never connected), shared with the manufacturer merge's read-backs (Group 66.9
+    review round 2)."""
+    return spoolman_api.write_may_have_landed(err)
 
 
 _BASED_ON_EPS_G = 0.05   # grams: Spoolman keeps weights as floats

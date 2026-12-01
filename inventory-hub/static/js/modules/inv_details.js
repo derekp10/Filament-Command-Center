@@ -2840,6 +2840,13 @@ const _editfilOpenModal = (fil) => {
     // record is laid over it: a late older list, taken once a newer read failed (Q1-03),
     // never puts the old weight back.
     const vendorSavedOver = new Map();   // id -> { record, seq }
+    // Group 66.9: each manufacturer merged away while the window is open, with the newest
+    // read sent before the merge: a list from a read sent by then still holds it, and it is
+    // dropped from that list (it is deleted, and a Save must never send its id).
+    const vendorMergedAway = new Map();  // id -> seq
+    // A merge told with no record that this window's list didn't know the kept one for:
+    // {kept, shown}, until a list read brings its name (review round 6, R6P2).
+    let pendingKeptName = null;
     const vendorKey = (s) => String(s == null ? '' : s).split(/\s+/).filter(Boolean).join(' ').toLowerCase();
     const vendorNameEl = document.getElementById('editfil-vendor-name');
     const vendorIdEl = document.getElementById('editfil-vendor-id');
@@ -2965,7 +2972,10 @@ const _editfilOpenModal = (fil) => {
             if (seq < vendorTakenSeq) return;       // a newer read's list was taken
             vendorTakenSeq = seq;
             session.codeSet(() => {
-                vendorCache = d.vendors.map((x) => {
+                vendorCache = d.vendors.filter((x) => {
+                    const m = x && x.id != null ? vendorMergedAway.get(String(x.id)) : undefined;
+                    return m === undefined || seq > m;
+                }).map((x) => {
                     const s = x && x.id != null ? vendorSavedOver.get(String(x.id)) : null;
                     return s && seq <= s.seq ? s.record : x;
                 });
@@ -2974,6 +2984,15 @@ const _editfilOpenModal = (fil) => {
                 });
                 vendorsRead = true;
                 vendorReadFailed = false;
+                if (pendingKeptName && vendorIdEl.value === pendingKeptName.kept
+                        && vendorNameEl.value === pendingKeptName.shown) {
+                    const k = vendorCache.find((x) => x && String(x.id) === pendingKeptName.kept);
+                    if (k) {
+                        if (k.name) vendorNameEl.value = k.name;
+                        if (fil.vendor && String(fil.vendor.id) === pendingKeptName.kept) fil.vendor = Object.assign({}, k);
+                        pendingKeptName = null;
+                    }
+                }
                 refreshVendorBadge();
             });
         }).catch(() => failed());
@@ -2993,6 +3012,48 @@ const _editfilOpenModal = (fil) => {
             if (i >= 0) vendorCache[i] = v; else vendorCache.push(v);
             if (fil.vendor && String(fil.vendor.id) === String(v.id)) fil.vendor = Object.assign({}, fil.vendor, v);
             if (vendorIdEl.value === String(v.id) && v.name) vendorNameEl.value = v.name;
+            refreshVendorBadge();
+        });
+        readVendors();
+    };
+    // Group 66.9: a manufacturer merged away over the window ({from, into, vendor}). The one
+    // merged is deleted and its filaments are the kept one's now: the list drops it and
+    // takes the kept record; a filament on it reads the kept one as its own (the server
+    // moved it, so Save sends no manufacturer change and asks no label reprint); a box
+    // holding it, in edit or create mode, holds the kept one. Then the list is read again,
+    // and a read sent before the merge never brings it back. Through codeSet: no edit.
+    session.onVendorMerged = ({ from, into, vendor }) => {
+        const gone = from != null ? String(from) : '';
+        const kept = into != null ? String(into) : '';
+        if (!gone || !kept || gone === kept) return;
+        vendorMergedAway.set(gone, vendorReadSeq);
+        vendorSavedOver.delete(gone);
+        const rec = vendor && vendor.id != null ? vendor : null;
+        if (rec) vendorSavedOver.set(kept, { record: rec, seq: vendorReadSeq });
+        // With no record (FCC couldn't read the kept one: review round 6, R6P2), the kept one as
+        // this window's list knows it; else the id held under the name the box shows until the
+        // list read below brings its own (the box kept the merged one's name, showed "+ NEW",
+        // and Save made that manufacturer again).
+        const known = rec || vendorCache.find((x) => x && String(x.id) === kept) || null;
+        session.codeSet(() => {
+            vendorCache = vendorCache.filter((x) => !x || String(x.id) !== gone);
+            if (rec) {
+                const i = vendorCache.findIndex((x) => x && String(x.id) === kept);
+                if (i >= 0) vendorCache[i] = rec; else vendorCache.push(rec);
+            }
+            if (fil.vendor && String(fil.vendor.id) === gone) {
+                fil.vendor = known ? Object.assign({}, known) : Object.assign({}, fil.vendor, { id: Number(kept) });
+            }
+            if (vendorIdEl.value === gone) {
+                vendorIdEl.value = kept;
+                if (known && known.name) {
+                    vendorNameEl.value = known.name;
+                } else {
+                    const shown = vendorNameEl.value;
+                    if (!vendorCache.some((x) => x && String(x.id) === kept)) vendorCache.push({ id: Number(kept), name: shown });
+                    pendingKeptName = { kept, shown };
+                }
+            }
             refreshVendorBadge();
         });
         readVendors();
@@ -3431,6 +3492,13 @@ const _editfilOpenModal = (fil) => {
 
             if (Object.keys(dirtyExtras).length > 0) {
                 const mergedExtra = { ...(fil.extra || {}) };
+                // Group 66.9 review (listeners S2): the label status and the swatch's are
+                // written by their own doors (the 🏷️ Backlog, Mark Printed, a label scan, a
+                // merge's reprint marks), and this window has no box for either: its copy,
+                // read at the open, is never sent back (update_filament keeps a key left
+                // out). Sent, it undid a mark made while the window was open.
+                delete mergedExtra.needs_label_print;
+                delete mergedExtra.sample_printed;
                 for (const [k, v] of Object.entries(dirtyExtras)) {
                     if (k === 'filament_attributes') {
                         mergedExtra[k] = JSON.stringify(v);
@@ -4330,6 +4398,9 @@ document.addEventListener('DOMContentLoaded', () => {
             _showMergeFilamentFlow(fid);
         });
     }
+    // Group 66.9: the manufacturer editor's 🔗 Merge….
+    const vendorMerge = document.getElementById('vendoredit-merge');
+    if (vendorMerge) vendorMerge.addEventListener('click', () => _vendorMergePress());
     const filDel = document.getElementById('btn-fil-delete');
     if (filDel) {
         filDel.addEventListener('click', async () => {
@@ -4394,7 +4465,14 @@ document.addEventListener('DOMContentLoaded', () => {
 window.openVendorCreateModal = (prefill) => {
     const errEl = document.getElementById('vendoredit-error');
     if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+    // Group 66.9: a merge that left the editor unable to show the kept one turned Save off.
+    const saveOn = document.getElementById('vendoredit-save');
+    if (saveOn && !_vendorSaveInFlight) saveOn.disabled = false;
     document.getElementById('vendoredit-id').value = '';
+    _vendorEditLastFill = null;
+    _vendorEditHeldOn = null;
+    _vendorEditHeld = false;
+    _vendorDroppedWord = null;
     const p = prefill || {};
     document.getElementById('vendoredit-name').value = p.name || '';
     document.getElementById('vendoredit-website').value = p.website || '';
@@ -4405,6 +4483,8 @@ window.openVendorCreateModal = (prefill) => {
     if (titleEl) titleEl.innerText = '➕ Add Manufacturer';
     const regEl = document.getElementById('vendoredit-registered');
     if (regEl) regEl.innerText = '';
+    // Group 66.9: a manufacturer not made yet has nothing to merge.
+    _vendorMergeUi(null);
 
     const modalEl = document.getElementById('vendorEditModal');
     if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
@@ -4417,6 +4497,36 @@ window.openVendorCreateModal = (prefill) => {
     }, 100);
 };
 
+// The editor's boxes filled from a manufacturer's record, raw as Spoolman sends it
+// (Group 66.9: the open's read, and the kept one's record a merge answered).
+const _vendorEditFill = (v) => {
+    document.getElementById('vendoredit-id').value = String(v.id);
+    document.getElementById('vendoredit-name').value = v.name || '';
+    document.getElementById('vendoredit-comment').value = v.comment || '';
+    document.getElementById('vendoredit-external-id').value = v.external_id || '';
+    // empty_spool_weight is a number on the wire; render the raw value
+    // so the user sees the same string they'll be editing. Empty/null
+    // → empty input (the user can clear it back to null on save).
+    const wt = v.empty_spool_weight;
+    document.getElementById('vendoredit-empty-weight').value =
+        (wt == null || wt === '') ? '' : String(wt);
+    const ex = v.extra || {};
+    // Website is stored as `extra.website`. Spoolman serves text-type
+    // extras as JSON-encoded strings (`'"https://..."'`); strip the
+    // wrapping quotes for the UI input. unquoteExtra is module-scoped.
+    const site = (typeof unquoteExtra === 'function') ? unquoteExtra(ex.website) : (ex.website || '');
+    document.getElementById('vendoredit-website').value = site || '';
+    // Read-only "member since" footer — Spoolman exposes `registered`
+    // as an ISO timestamp; show only the date portion. Skipped if the
+    // payload is missing it (Spoolman versions before 0.20).
+    const regEl = document.getElementById('vendoredit-registered');
+    if (regEl) regEl.innerText = v.registered ? `Registered ${String(v.registered).slice(0, 10)}` : '';
+    _vendorEditLastFill = _vendorEditBoxes();
+    _vendorEditHeldOn = null;
+    _vendorEditHeld = false;
+};
+// (An open and a fill keep _vendorEditWaitFor: its words go when the reads are over.)
+
 window.openVendorEditModal = (vendorId) => {
     const vid = vendorId == null ? '' : String(vendorId).trim();
     if (!vid) {
@@ -4427,7 +4537,14 @@ window.openVendorEditModal = (vendorId) => {
     if (titleEl) titleEl.innerText = '✏️ Edit Manufacturer';
     const errEl = document.getElementById('vendoredit-error');
     if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+    // Group 66.9: a merge that left the editor unable to show the kept one turned Save off.
+    const saveOn = document.getElementById('vendoredit-save');
+    if (saveOn && !_vendorSaveInFlight) saveOn.disabled = false;
     document.getElementById('vendoredit-id').value = vid;
+    _vendorEditLastFill = null;
+    _vendorEditHeldOn = null;
+    _vendorEditHeld = false;
+    _vendorDroppedWord = null;
     document.getElementById('vendoredit-name').value = '';
     document.getElementById('vendoredit-website').value = '';
     document.getElementById('vendoredit-empty-weight').value = '';
@@ -4435,6 +4552,7 @@ window.openVendorEditModal = (vendorId) => {
     document.getElementById('vendoredit-comment').value = '';
     const regEl = document.getElementById('vendoredit-registered');
     if (regEl) regEl.innerText = '';
+    _vendorMergeUi(null);
 
     fetch('/api/vendors')
         .then(r => r.json())
@@ -4442,27 +4560,12 @@ window.openVendorEditModal = (vendorId) => {
             if (!d || !d.success) throw new Error(d && d.msg ? d.msg : 'Vendor lookup failed');
             const v = (d.vendors || []).find(x => String(x.id) === vid);
             if (!v) throw new Error(`Vendor #${vid} not found.`);
-            document.getElementById('vendoredit-name').value = v.name || '';
-            document.getElementById('vendoredit-comment').value = v.comment || '';
-            document.getElementById('vendoredit-external-id').value = v.external_id || '';
-            // empty_spool_weight is a number on the wire; render the raw value
-            // so the user sees the same string they'll be editing. Empty/null
-            // → empty input (the user can clear it back to null on save).
-            const wt = v.empty_spool_weight;
-            document.getElementById('vendoredit-empty-weight').value =
-                (wt == null || wt === '') ? '' : String(wt);
-            const ex = v.extra || {};
-            // Website is stored as `extra.website`. Spoolman serves text-type
-            // extras as JSON-encoded strings (`'"https://..."'`); strip the
-            // wrapping quotes for the UI input. unquoteExtra is module-scoped.
-            const site = (typeof unquoteExtra === 'function') ? unquoteExtra(ex.website) : (ex.website || '');
-            document.getElementById('vendoredit-website').value = site || '';
-            // Read-only "member since" footer — Spoolman exposes `registered`
-            // as an ISO timestamp; show only the date portion. Skipped if the
-            // payload is missing it (Spoolman versions before 0.20).
-            if (regEl && v.registered) {
-                regEl.innerText = `Registered ${String(v.registered).slice(0, 10)}`;
-            }
+            // Another open asked meanwhile: this one draws nothing.
+            if (document.getElementById('vendoredit-id').value !== vid) return;
+            _vendorEditFill(v);
+            // Group 66.9: 🔗 Merge… for an existing manufacturer, and the note under its
+            // name when another one has the same name.
+            _vendorMergeUi(vid);
 
             const modalEl = document.getElementById('vendorEditModal');
             if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
@@ -4474,6 +4577,280 @@ window.openVendorEditModal = (vendorId) => {
             showToast(`Failed to open manufacturer: ${e.message || e}`, 'error', 7000);
         });
 };
+
+// --- Group 66.9: MERGE MANUFACTURERS from the editor ---
+// The five boxes as the editor filled them, so 🔗 Merge… can refuse while the person has
+// changed one (a merge shows the editor again, which would lose the change).
+let _vendorEditFilled = null;
+const _vendorEditBoxes = () => ['vendoredit-name', 'vendoredit-website', 'vendoredit-empty-weight',
+    'vendoredit-external-id', 'vendoredit-comment'].map((id) => {
+    const el = document.getElementById(id);
+    return el ? String(el.value) : '';
+}).join('\u0001');
+let _vendorTwinSeq = 0;
+
+// The editor's merge pieces for manufacturer `vid` ('' or null: create mode, none):
+// 🔗 Merge… shown, the boxes noted as filled, and the same-name note read in the
+// background (merge_options' twins). A read that fails, or lands after the editor moved on,
+// draws nothing: no claim either way.
+// The five boxes as the editor last filled them from a record, kept through a hold (Group
+// 66.9 review round 4, R4P5 / R4P6): what a later record, or the news that FCC couldn't
+// read one, is judged against. Null before a fill and in create mode.
+let _vendorEditLastFill = null;
+// The record a hold was given (its boxes, as _vendorBoxesFor reads them), so the
+// vendor:updated a merge sends after its vendor:merged leaves that hold's own words: it is
+// the same news (review round 4: "was merged with #35 while this window had unsaved
+// changes" became "changed while this window was open" at once). Null for a hold with no
+// record, and once a fill or a release ends the hold.
+let _vendorEditHeldOn = null;
+// Whether Save is held off (a hold, or a merge FCC couldn't show): the editor's own Save
+// leaves it off when it ends (review round 5, R5P1: its `finally` turned Save back on
+// under a hold set while it was out, over the boxes from before a merge's carry).
+let _vendorEditHeld = false;
+// The last word of the shown manufacturer that came while the editor's own Save was out,
+// {vid, v}: weighed once a Save that failed ends (R5P1: it was dropped).
+let _vendorDroppedWord = null;
+// The manufacturer the editor's Save said FCC was still reading (review round 6, R6P3):
+// its words go once those reads are over.
+let _vendorEditWaitFor = null;
+// The boxes as a fill from record `v` would leave them: each value set on a copy of its box
+// and read back, so what a box changes on the way in (a website's spaces, a CR LF in the
+// notes) compares as the box shows it (review round 5, R5P7: a record the editor showed
+// never matched, and it said the manufacturer had changed).
+const _vendorBoxesFor = (v) => {
+    const ex = (v && v.extra) || {};
+    const site = (typeof unquoteExtra === 'function') ? unquoteExtra(ex.website) : (ex.website || '');
+    const wt = v ? v.empty_spool_weight : null;
+    const vals = {
+        'vendoredit-name': (v && v.name) || '',
+        'vendoredit-website': site || '',
+        'vendoredit-empty-weight': (wt == null || wt === '') ? '' : String(wt),
+        'vendoredit-external-id': (v && v.external_id) || '',
+        'vendoredit-comment': (v && v.comment) || '',
+    };
+    return ['vendoredit-name', 'vendoredit-website', 'vendoredit-empty-weight',
+        'vendoredit-external-id', 'vendoredit-comment'].map((id) => {
+        const el = document.getElementById(id);
+        if (!el) return String(vals[id]);
+        const copy = el.cloneNode(false);
+        copy.value = String(vals[id]);
+        return String(copy.value);
+    }).join('\u0001');
+};
+
+// `filled`: the boxes to count as filled (a hold lifted keeps the person's typing as a
+// change); else the boxes as they are.
+const _vendorMergeUi = (vid, filled) => {
+    const btn = document.getElementById('vendoredit-merge');
+    const note = document.getElementById('vendoredit-twin-note');
+    const seq = ++_vendorTwinSeq;
+    if (note) { note.textContent = ''; note.classList.add('d-none'); }
+    if (!vid) {
+        _vendorEditFilled = null;
+        if (btn) btn.classList.add('d-none');
+        return;
+    }
+    _vendorEditFilled = filled != null ? filled : _vendorEditBoxes();
+    if (btn) btn.classList.remove('d-none');
+    if (!note || typeof window.fetchT !== 'function') return;
+    window.fetchT(`/api/vendors/${encodeURIComponent(vid)}/merge_options`, { cache: 'no-store' }, 20000)
+        .then((r) => r.json())
+        .then((d) => {
+            if (seq !== _vendorTwinSeq) return;
+            if (document.getElementById('vendoredit-id').value !== String(vid)) return;
+            if (!d || d.success !== true || !Array.isArray(d.twins) || !d.twins.length) return;
+            const words = d.twins.map((t) => {
+                const n = Number(t.filaments) || 0;
+                const name = String(t.name || '').split(/\s+/).filter(Boolean).join(' ');
+                return `${name} #${t.id} (${n} filament${n === 1 ? '' : 's'})`;
+            });
+            const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0];
+            note.textContent = `⚠️ ${words.length > 1 ? 'Other manufacturers have' : 'Another manufacturer has'} `
+                + `this name: ${list}. 🔗 Merge… combines them.`;
+            note.classList.remove('d-none');
+        })
+        .catch(() => { /* a read that failed draws nothing */ });
+};
+
+// 🔗 Merge…: refused while a Save is on its way or a box was changed (both said on the
+// editor's banner and in a 7 s toast); else the merge window opens over the editor.
+const _vendorMergePress = () => {
+    const errEl = document.getElementById('vendoredit-error');
+    const refuse = (msg) => {
+        if (errEl) { errEl.classList.remove('d-none'); errEl.innerText = msg; }
+        showToast(msg, 'warning', 7000);
+    };
+    const vid = (document.getElementById('vendoredit-id') || {}).value || '';
+    if (!vid) return;
+    if (_vendorSaveInFlight) { refuse('The manufacturer is saving: wait for it, then merge.'); return; }
+    if (_vendorEditFilled !== null && _vendorEditBoxes() !== _vendorEditFilled) {
+        refuse('Save or Cancel your changes first, then merge: a merge shows this window again.');
+        return;
+    }
+    if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+    if (typeof window.openVendorMerge !== 'function') return;
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
+    window.openVendorMerge({ vid, opener: document.getElementById('vendoredit-merge') });
+};
+
+// A manufacturer merged away (vendor:merged {from, into, vendor, moved}, inv_vendor_merge.js).
+// The one merged is deleted from Spoolman, its filaments moved to the one kept, so nothing
+// here may hold its id: the Filament window's Brand names the kept one (the vendor:updated
+// sent next reads the window again), an open Edit Filament takes the kept one
+// (_editfilSession.onVendorMerged), and the editor, on either of the two, shows the kept one.
+document.addEventListener('vendor:merged', (e) => {
+    const d = (e && e.detail) || {};
+    const gone = d.from != null ? String(d.from) : '';
+    const kept = d.into != null ? String(d.into) : '';
+    if (!gone || !kept || gone === kept) return;
+    const v = d.vendor || null;
+    const brandEl = document.getElementById('fil-detail-vendor');
+    if (brandEl && brandEl.dataset.vendorId === gone) {
+        brandEl.dataset.vendorId = kept;
+        if (v && v.name) brandEl.innerText = v.name;
+    }
+    const editModal = document.getElementById('editFilamentModal');
+    if (editModal && editModal.classList.contains('show')
+            && _editfilSession && typeof _editfilSession.onVendorMerged === 'function') {
+        _editfilSession.onVendorMerged({ from: gone, into: kept, vendor: v });
+    }
+    const vModal = document.getElementById('vendorEditModal');
+    const shown = (document.getElementById('vendoredit-id') || {}).value || '';
+    if (vModal && vModal.classList.contains('show') && (shown === gone || shown === kept)) {
+        // Filled from the kept one's record the merge answered, never emptied and read
+        // again (review round 1, P-S2: a read that failed left every box empty under the
+        // kept id, and a Save then wiped the kept one's fields). With no record the editor
+        // keeps what it shows, says why, and saves nothing until it is opened again.
+        const errEl = document.getElementById('vendoredit-error');
+        // A box the person changed since the editor last filled it (review round 4, R4P6:
+        // the record was filled over a note typed after the window closed, unasked).
+        const changed = _vendorEditLastFill !== null && _vendorEditBoxes() !== _vendorEditLastFill;
+        // A merge told from a read a newer word of the kept one overtook (`stale`, no record):
+        // that word already set the editor on the kept one (review round 5, R5P2).
+        if (d.stale && shown === kept) return;
+        // A merge that changed nothing on the kept one: the person's boxes and Save stay as
+        // they are (review round 5, R5P8: it held, and the vendor:updated after it let go).
+        if (v && String(v.id) === kept && shown === kept && changed && _vendorBoxesFor(v) === _vendorEditLastFill) return;
+        if (v && String(v.id) === kept && shown === kept && changed) {
+            // On the kept one: the person's boxes stay, and Save would undo the merge's.
+            _vendorEditHold(kept, `Manufacturer #${kept} was merged with #${gone} while this window had unsaved `
+                + 'changes, so Save is off (it would undo what the merge changed): close it and open it again to edit it.', v);
+        } else if (v && String(v.id) === kept) {
+            if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+            const title = document.getElementById('vendorEditModalLabel');
+            if (title) title.innerText = '✏️ Edit Manufacturer';
+            _vendorEditFill(v);
+            _vendorMergeUi(kept);
+            // The boxes show the record the merge answered, so a hold before it is over
+            // (review round 3, R3P1: Save stayed off with no word why).
+            const save = document.getElementById('vendoredit-save');
+            if (save && !_vendorSaveInFlight) save.disabled = false;
+            // Changes typed for the one merged away go with it, and the editor says so.
+            if (shown === gone && changed && errEl) {
+                errEl.classList.remove('d-none');
+                errEl.innerText = `Your changes were for #${gone}, which was merged into #${kept} and deleted: `
+                    + `this window shows #${kept} now.`;
+            }
+        } else {
+            const save = document.getElementById('vendoredit-save');
+            if (save) save.disabled = true;
+            _vendorMergeUi(null);
+            _vendorEditHeld = true;
+            if (errEl) {
+                errEl.classList.remove('d-none');
+                errEl.innerText = d.stale
+                    ? `Manufacturer #${gone} was merged into #${kept}: close this window and open #${kept} to edit it.`
+                    : `Manufacturer #${gone} was merged into #${kept}, and FCC couldn't read #${kept} `
+                      + 'to show it here: close this window and open it again to edit it.';
+            }
+        }
+    }
+});
+
+// The editor, shown on a manufacturer another write just changed (Group 66.9 review round 2,
+// R2P1: a merge that stopped part-way had copied the merged one's External ID onto the kept
+// one, the editor still showed it blank, and its Save cleared it: every box goes out). With
+// its boxes as it filled them, it fills them again from the record (and notes them as
+// filled); with a box the person changed, or no record to show, it keeps what it shows,
+// says why, and saves nothing until it is opened again. Its own Save's answer (a Save on
+// its way) is no other write.
+// `onRecord`: the record this hold was given, when it has one.
+const _vendorEditHold = (vid, why, onRecord) => {
+    const save = document.getElementById('vendoredit-save');
+    if (save) save.disabled = true;
+    _vendorEditHeld = true;
+    _vendorEditWaitFor = null;
+    _vendorMergeUi(null);
+    _vendorEditHeldOn = onRecord ? _vendorBoxesFor(onRecord) : null;
+    const errEl = document.getElementById('vendoredit-error');
+    if (errEl) { errEl.classList.remove('d-none'); errEl.innerText = why; }
+};
+const _vendorEditFollow = (vid, v) => {
+    if (_vendorSaveInFlight) {
+        _vendorDroppedWord = { vid, v };
+        return;
+    }
+    const vModal = document.getElementById('vendorEditModal');
+    const shown = (document.getElementById('vendoredit-id') || {}).value || '';
+    if (!vModal || !vModal.classList.contains('show') || !shown || shown !== vid) return;
+    const boxes = _vendorEditBoxes();
+    const untouched = _vendorEditFilled !== null && boxes === _vendorEditFilled;
+    const record = v && String(v.id) === vid ? v : null;
+    // (A held editor never refills here: a hold notes no boxes as filled.)
+    if (record && untouched) {
+        _vendorEditFill(record);
+        _vendorMergeUi(vid);
+        return;
+    }
+    // Words that claim no more than FCC knows (review rounds 3 and 4, R3P2 / R4P5).
+    const changed = _vendorEditLastFill !== null && boxes !== _vendorEditLastFill;
+    if (!record) {
+        _vendorEditHold(vid, `FCC couldn't read manufacturer #${vid} after a merge was tried, so this window may not `
+            + 'show it as it is: close it and open it again to edit it.'
+            + (changed ? ' Your changes stay in the boxes until you close it.' : ''));
+        return;
+    }
+    // The record is what the editor last showed: nothing changed it meanwhile. A changed
+    // editor keeps the person's boxes and its Save; a held one is let go.
+    if (_vendorEditLastFill !== null && _vendorBoxesFor(record) === _vendorEditLastFill) {
+        if (_vendorEditFilled === null) _vendorEditRelease(vid);
+        return;
+    }
+    // A hold given this very record already says why (a merge's, then its vendor:updated).
+    if (_vendorEditFilled === null && _vendorEditHeldOn !== null && _vendorBoxesFor(record) === _vendorEditHeldOn) return;
+    _vendorEditHold(vid, `Manufacturer #${vid} changed while this window was open, so Save is off (it would undo `
+        + 'that change): close it and open it again to edit it.', record);
+};
+// A hold FCC can lift: the record read is what the editor last showed.
+const _vendorEditRelease = (vid) => {
+    _vendorEditHeldOn = null;
+    _vendorEditHeld = false;
+    const save = document.getElementById('vendoredit-save');
+    if (save && !_vendorSaveInFlight) save.disabled = false;
+    const errEl = document.getElementById('vendoredit-error');
+    if (errEl) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+    _vendorMergeUi(vid, _vendorEditLastFill);
+};
+// The editor's Save refused while a merge's read of the manufacturer was out (review round
+// 5, R5P1), in words that claim no merge (round 6, R6P3: "after the merge" of a refusal that
+// merged nothing).
+const _vendorWaitWords = (vid) => `FCC is still reading manufacturer #${vid} after a merge was tried, `
+    + 'so nothing was saved: press Save again in a moment.';
+// Those reads are over: the words go, unless a hold has said something since.
+document.addEventListener('vendor:reads-done', (e) => {
+    const vid = e && e.detail && e.detail.id != null ? String(e.detail.id) : '';
+    if (!vid || _vendorEditWaitFor !== vid) return;
+    _vendorEditWaitFor = null;
+    const errEl = document.getElementById('vendoredit-error');
+    if (errEl && errEl.innerText === _vendorWaitWords(vid)) { errEl.classList.add('d-none'); errEl.innerText = ''; }
+});
+
+// A write FCC couldn't read back (inv_vendor_merge.js: a merge with no answer, or one
+// that couldn't say whether it copied fields onto the kept one).
+document.addEventListener('vendor:unread', (e) => {
+    const vid = e && e.detail && e.detail.id != null ? String(e.detail.id) : '';
+    if (vid) _vendorEditFollow(vid, null);
+});
 
 // One save at a time (Group 50.6): a second press while the first was on its
 // way (a double click, or Enter now that it presses the focused Save) created
@@ -4492,6 +4869,15 @@ window.vendorEditSave = () => {
         if (errEl) { errEl.classList.remove('d-none'); errEl.innerText = msg; }
         showToast(msg, 'error', 7000);
     };
+    // FCC is still reading what a merge did to this manufacturer: the boxes may be from
+    // before it, and a Save now would undo it (review round 5, R5P1).
+    if (vid && typeof window.vendorMergeReading === 'function' && window.vendorMergeReading(vid)) {
+        const wait = _vendorWaitWords(vid);
+        if (errEl) { errEl.classList.remove('d-none'); errEl.innerText = wait; }
+        _vendorEditWaitFor = vid;
+        showToast(wait, 'warning', 7000);
+        return;
+    }
     // Empty vid is legitimate — that's create mode (openVendorCreateModal).
     // Edit mode never opens with an empty vid (openVendorEditModal rejects),
     // so we don't need to guard against missing-id in this path anymore.
@@ -4534,6 +4920,8 @@ window.vendorEditSave = () => {
     const url = isCreate ? '/api/vendors' : `/api/vendors/${encodeURIComponent(vid)}`;
     const method = isCreate ? 'POST' : 'PATCH';
     _vendorSaveInFlight = true;
+    _vendorDroppedWord = null;
+    let saveFailed = false;
     const saveBtn = document.getElementById('vendoredit-save');
     if (saveBtn) saveBtn.disabled = true;
     fetch(url, {
@@ -4567,11 +4955,26 @@ window.vendorEditSave = () => {
             }
         })
         .catch(e => {
-            showErr(e.message || String(e));
+            saveFailed = true;
+            const msg = e.message || String(e);
+            // A hold set while the Save was out keeps its words: the Save's own failure
+            // goes after them (review round 5, R5P1).
+            if (_vendorEditHeld && errEl && !errEl.classList.contains('d-none') && errEl.innerText) {
+                errEl.innerText = `${errEl.innerText} The Save didn't go through either: ${msg}`;
+                showToast(msg, 'error', 7000);
+            } else {
+                showErr(msg);
+            }
         })
         .finally(() => {
             _vendorSaveInFlight = false;
-            if (saveBtn) saveBtn.disabled = false;
+            // Save comes back only when nothing held it meanwhile (R5P1).
+            if (saveBtn && !_vendorEditHeld) saveBtn.disabled = false;
+            // A word of this manufacturer that came while the Save was out, weighed now that a
+            // failed Save left the editor open (R5P1: it was dropped).
+            const word = _vendorDroppedWord;
+            _vendorDroppedWord = null;
+            if (saveFailed && word) _vendorEditFollow(word.vid, word.v);
         });
 };
 
@@ -4586,6 +4989,7 @@ document.addEventListener('vendor:updated', (e) => {
     const vid = e.detail && e.detail.id;
     if (!vid) return;
     const v = e.detail.vendor;
+    _vendorEditFollow(String(vid), v);
 
     const brandEl = document.getElementById('fil-detail-vendor');
     if (brandEl && brandEl.dataset.vendorId === String(vid) && v) {

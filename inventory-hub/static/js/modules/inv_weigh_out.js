@@ -129,6 +129,32 @@ document.addEventListener('vendor:updated', (e) => {
     if (changed) refreshAllRowPreviews();
 });
 
+// Group 66.9: a manufacturer merged away (vendor:merged {from, into, vendor},
+// inv_vendor_merge.js): each cached spool of the one merged takes the kept record whole
+// (its filament is the kept one's now), its context names it, and its empty weight is
+// worked out again from it, unless a tare was typed for the spool (Group 63.7).
+document.addEventListener('vendor:merged', (e) => {
+    const d = (e && e.detail) || {};
+    const gone = d.from != null ? String(d.from) : '';
+    const kept = d.into != null ? String(d.into) : '';
+    const v = d.vendor && d.vendor.id != null ? d.vendor : null;
+    if (!gone || !kept || gone === kept) return;
+    let changed = false;
+    weighOutDetailsCache.forEach((entry) => {
+        const was = entry && entry.cascade ? entry.cascade.vendor : null;
+        if (!was || was.id == null || String(was.id) !== gone) return;
+        // With no record (FCC couldn't read the kept one), the spools still name it, so its
+        // next vendor:updated reaches them (review round 6, R6P2: they stayed on the one merged
+        // away, and a Gross reading took off its empty weight).
+        entry.cascade = Object.assign({}, entry.cascade,
+            { vendor: v ? Object.assign({}, v) : Object.assign({}, was, { id: Number(kept) }) });
+        if (v && entry.context) entry.context = Object.assign({}, entry.context, { vendor: v.name || entry.context.vendor });
+        if (entry.tareTyped == null) entry.empty = window.resolveEmptySpoolWeightSource(entry.cascade).value;
+        changed = true;
+    });
+    if (changed) refreshAllRowPreviews();
+});
+
 const setWeighOutMode = (mode) => {
     if (!['gross', 'net', 'additive', 'set_used'].includes(mode)) return;
     window.weighOutMode = mode;

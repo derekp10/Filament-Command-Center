@@ -126,7 +126,7 @@
             "A Location that is a dryer box with slots, or a printer, asks which slot or toolhead first. A place's label scanned into Location picks that place.",
             'CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool\'s label. Anything that would lose unsaved changes asks first: Cancel, ✕, Esc, or starting over.',
             'When adding spools, scan a Prusament spool\'s QR into its Spool box under 📷 Per-spool Prusament scan in Step 3: that spool is created with the weights and date it reads.',
-            'When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool to it (its 📄 Product Link and blank Prusament details), unless another spool has that QR or it is a different product.',
+            'When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool to it (its 📄 Product Link and blank Prusament details), unless another spool has that QR, it is a different product, or 📄 Product Link is changed by hand.',
             "Its weights aren't saved there: Save and close, then scan the QR on the dashboard to check them. A QR scanned outside that box while editing asks first: link it to this spool, start an Add for a new one, or keep editing.",
         ],
         scopes: ['Wizard'],
@@ -176,6 +176,24 @@
             "Leave it Unassigned (or its QR), or Esc, moves nothing: scan it to where you put it later. Scanning a place's label while this is open puts the spool there.",
             'A spool that came off a box, cart or shelf goes back there by itself, with no question.',
         ],
+    });
+
+    // Group 66.9: the manufacturer editor's 🔗 Merge… (inv_vendor_merge.js).
+    help({
+        key: 'vendor-merge',
+        title: 'Merge manufacturers',
+        match: { overlay: ['fcc-vendor-merge', 'fcc-vendor-merge-confirm'] },
+        lines: [
+            'Two manufacturers that are one maker (say Acme #3 and Acme #12) become one: every filament of the one merged moves to the one kept, its spools with it, and the merged one is deleted.',
+            'Possible duplicates come first: the same name (ignoring capitals, spaces and punctuation), then names that look alike. Each shows its filaments and its empty spool weight.',
+            'Below them is every manufacturer: type a name or #number in the box to find one, and pick it to merge it with the one open in the editor.',
+            'The question says which one is kept (by default the one with more filaments, then the one with an empty weight, then the older; ⇄ keeps the other one instead) and lists every filament that moves, each in its colour, so one that shouldn’t move stands out.',
+            "Where the one kept has a field blank (its empty weight, External ID, notes or website), it takes the merged one's; a field it has keeps its own.",
+            'When the two names are written differently, the moved filaments’ labels go on the 🏷️ Backlog for a reprint, since the Brand they print changed.',
+            "Nothing changes until you press Merge into … in the question, and a merge can't be undone. Cancel or Esc keeps both.",
+            'While the question is up, any other scan is ignored, and the question says so: scan it again once you have answered. With no question up, a scan (into the box too) closes this window and goes on as a scan, so you can see what it did.',
+        ],
+        scopes: ['Merge Manufacturers'],
     });
 
     help({

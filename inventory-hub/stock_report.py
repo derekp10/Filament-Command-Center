@@ -319,9 +319,10 @@ def exclusion_of(fil):
             "at": _plain(extra.get(EXCLUDE_AT_KEY))}
 
 
-def _colours(fil):
+def filament_colours(fil):
     """The filament's colour string (multi_color_hexes, else color_hex) and its
-    direction, as the cards pass them to getFilamentStyle."""
+    direction, as the cards pass them to getFilamentStyle. The manufacturer
+    merge's question draws its filaments with it too (Group 66.9's walk)."""
     fil = _dict(fil)
     hexes = fil.get('multi_color_hexes') or fil.get('color_hex') or ''
     direction = (fil.get('multi_color_direction')
@@ -363,7 +364,7 @@ def buy_url(fil, template=''):
 def _row(fid, fil, grams, count, total, template):
     brand, material, colour = filament_names(fil)
     attrs = spoolman_api.filament_attribute_list(fil)
-    hexes, direction = _colours(fil)
+    hexes, direction = filament_colours(fil)
     return {
         "filament_id": fid,
         "brand": brand,
@@ -763,7 +764,7 @@ def _change_from_records(sid, pre, post):
 
 
 def _log_colour(fil):
-    hexes, _ = _colours(fil)
+    hexes, _ = filament_colours(fil)
     clean = ''.join(ch for ch in hexes if ch in '0123456789abcdefABCDEF,')
     return clean.strip(',') or "ffaa00"
 

@@ -3407,7 +3407,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
         }
         // At the end of the text, as routeConfirmScan reads its QRs: a stray
         // key in front refused the question's own Cancel (round 5).
-        if (/CMD:CANCEL$/.test(upper)) { openQuestion.cancel(); _questionCancelledAt = Date.now(); return; }
+        // A cancel() answering false closed nothing (Group 66.9's merge question while its
+        // merge is on its way): no question was answered, so no second read is guarded.
+        if (/CMD:CANCEL$/.test(upper)) { if (openQuestion.cancel() !== false) _questionCancelledAt = Date.now(); return; }
         // A question whose answers are labels (Group 40.5's "Record it as coming
         // from…": a feed slot's label picks it) routes them itself; 'refused'
         // (a held slot, round 9) is no read of the label.
@@ -3479,6 +3481,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     // under it). Below the guards above, so a closed dialog's QR read again leaves it up,
     // and so does a scanner's second read of the CMD:DONE that ended the audit.
     if (window.closeAuditReportForScan) window.closeAuditReportForScan(upper, capturedAt);
+    // Group 66.9 review round 2 (R2P7): the Merge manufacturers window takes no scan either.
+    if (window.closeVendorMergeForScan) window.closeVendorMergeForScan();
 
     // Group 58: the commands below never reach the server's audit gate.
     const auditRefusal = state.auditActive ? _auditCommandRefusal(upper) : '';
