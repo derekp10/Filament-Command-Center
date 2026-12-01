@@ -62,10 +62,16 @@ def options(vid, groups=None):
             "vendors": sorted(ROWS.values(), key=lambda r: (r["name"].lower(), r["id"]))}
 
 
+def fil(fid, name, color, attributes=(), direction="longitudinal"):
+    """A filament the merge moves, as the dry run sends it (routes_locations._plan_filament)."""
+    return {"id": fid, "name": name, "material": "PETG", "display": f"PETG - {name}", "color": color,
+            "color_direction": direction, "attributes": list(attributes)}
+
+
 PLAN = {"success": True, "dry_run": True, "default_keep": 4, "plan": {
     "source": ROWS[35], "target": ROWS[4],
-    "filaments": [{"id": 160, "name": "Orange", "material": "PETG"}, {"id": 161, "name": "Pink", "material": "PETG"},
-                  {"id": 162, "name": "Green", "material": "PETG"}, {"id": 163, "name": "Yellow", "material": "PETG"}],
+    "filaments": [fil(160, "Orange", "ff8000"), fil(161, "Pink", "ff69b4"),
+                  fil(162, "Green", "00a650,1e90ff", ("Matte",), "coaxial"), fil(163, "Yellow", "ffd700")],
     "carry": {"external_id": "Sunlu"}, "carry_words": ["External ID “Sunlu”"],
     "kept_own": {}, "kept_own_words": [], "label_change": False, "weight_note": None}}
 MERGED = {"success": True, "source_vendor_id": 35, "target_vendor_id": 4, "vendor": SUNLU4_AFTER,
@@ -143,8 +149,15 @@ def _q(page):
     return page.evaluate("""() => { const el = document.querySelector('#fcc-vendor-merge-confirm');
         if (!el) return null;
         const b = (w) => { const x = el.querySelector('[data-vmq=\"' + w + '\"]'); return x ? { text: x.textContent, off: x.disabled } : null; };
+        const cells = (line) => Array.from(el.querySelectorAll('[data-vmq-pair] .' + line + ' .fcc-vm-c'))
+            .map((c) => c.innerText.replace(/\\s+/g, ' ').trim());
+        const sr = el.querySelector('[data-vmq-pair] .fcc-vm-sr');
+        const cap = el.querySelector('[data-vmq-move] .fcc-vmq-move-cap');
         return { title: el.querySelector('[data-vmq-title]').textContent,
                  lines: Array.from(el.querySelectorAll('[data-vmq-lines] li')).map((li) => li.textContent),
+                 pair: { said: sr ? sr.textContent : null, keep: cells('fcc-vm-l1'), merge: cells('fcc-vm-l2') },
+                 moves: cap ? cap.textContent : null,
+                 fils: Array.from(el.querySelectorAll('[data-vmq-fils] .fcc-vmq-fil')).map((li) => li.innerText.replace(/\\s+/g, ' ').trim()),
                  flash: el.querySelector('[data-vmq-flash]').textContent,
                  cancel: b('cancel'), swap: b('swap'), yes: b('yes'),
                  focus: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.vmq || null : null }; }""")
@@ -203,13 +216,18 @@ def test_the_window_lists_the_pair_first_then_every_manufacturer(vm):
     assert vm.evaluate("() => document.activeElement && document.activeElement.matches('[data-vm-box]')")
     rows = _rows(vm)
     assert rows[0]["src"] == "35" and rows[0]["dst"] == "4"
-    assert "keep Sunlu #4" in rows[0]["text"] and "42 filaments · 167 g empty" in rows[0]["text"]
-    assert "merge Sunlu #35" in rows[0]["text"] and "4 filaments · no empty weight" in rows[0]["text"]
-    assert "open in the editor" in rows[0]["text"] and "same name" in rows[0]["text"]
+    # The walk's table (2026-11-30): each manufacturer a line of cells, numbers under the header.
+    assert rows[0]["text"] == "keep Sunlu #4 42 167 g merge Sunlu #35 editing 4 none same name Merge…"
+    assert vm.evaluate("() => document.querySelector('#fcc-vendor-merge button.fcc-vm-row').getAttribute('aria-label')") == (
+        "Keep Sunlu #4 (42 filaments, empty spool 167 g) and merge Sunlu #35 into it "
+        "(4 filaments, no empty spool weight): same name.")
     # Every other manufacturer, by name; the open one is listed but is no button.
     assert [(r["src"], r["dst"]) for r in rows[1:]] == [("50", "35"), ("1", "35"), ("4", "35")]
     body = vm.evaluate("() => document.querySelector('#fcc-vendor-merge [data-vm-body]').innerHTML")
-    assert "&lt;b&gt;Acme &amp; Co&lt;/b&gt; #50" in body and "<b>Acme" not in body
+    assert "&lt;b&gt;Acme &amp; " in body and "Co&lt;/b&gt; #50" in body and "<b>Acme" not in body
+    assert vm.evaluate("""() => document.querySelector('#fcc-vendor-merge [data-vm-body] b') === null
+        && Array.from(document.querySelectorAll('#fcc-vendor-merge .fcc-vm-name'))
+            .some((n) => n.textContent === '<b>Acme & Co</b> #50')""")
     assert vm.evaluate("() => !!document.querySelector('#fcc-vendor-merge .fcc-vm-row-open')")
     assert errors(vm) == []
 
@@ -288,12 +306,13 @@ def test_a_row_opens_the_question_on_cancel_with_the_servers_plan(vm):
     _plan_painted(vm)
     q = _q(vm)
     assert q["title"] == "🔗 Merge Sunlu #35 into Sunlu #4?"
-    assert q["lines"] == [
-        "✓ Keep Sunlu #4: 42 filaments, 167 g empty.",
-        "🗑️ Delete Sunlu #35: its 4 filaments move to Sunlu #4 (#160 PETG Orange, #161 PETG Pink, #162 PETG Green"
-        " and 1 more), their spools with them.",
-        "↪ Sunlu #4 takes Sunlu #35's External ID “Sunlu” (its own is blank).",
-    ]
+    # The walk's look (2026-11-30): the pair in columns, then every filament that moves.
+    assert q["pair"] == {"said": "Keep Sunlu #4: 42 filaments, empty spool 167 g. "
+                                 "Merge Sunlu #35: 4 filaments, no empty spool weight.",
+                         "keep": ["keep", "Sunlu #4", "42", "167 g"], "merge": ["merge", "Sunlu #35", "4", "none"]}
+    assert q["moves"] == "🗑️ Delete Sunlu #35: its 4 filaments move to Sunlu #4, their spools with them:"
+    assert q["fils"] == ["PETG - Green Matte #162", "PETG - Orange #160", "PETG - Pink #161", "PETG - Yellow #163"]
+    assert q["lines"] == ["↪ Sunlu #4 takes Sunlu #35's External ID “Sunlu” (its own is blank)."]
     assert q["swap"]["text"] == "⇄ Keep Sunlu #35 instead" and q["yes"]["text"] == "🔗 Merge into Sunlu #4"
     assert vm.locator("#fcc-vendor-merge-confirm .fcc-vmq-final").inner_text() == "A merge can't be undone."
     # It holds scans while it is up.
@@ -695,8 +714,10 @@ def test_one_filament_reads_in_the_singular(vm):
     _open_window(vm, 35)
     vm.locator("#fcc-vendor-merge button.fcc-vm-row").first.click()
     _plan_painted(vm)
-    lines = _q(vm)["lines"]
-    assert "🗑️ Delete Sunlu #35: its 1 filament moves to Sunlu #4 (#160 PETG Orange), its spools with it." in lines
+    q = _q(vm)
+    lines = q["lines"]
+    assert q["moves"] == "🗑️ Delete Sunlu #35: its 1 filament moves to Sunlu #4, its spools with it:"
+    assert q["fils"] == ["PETG - Orange #160"]
     assert any(l.startswith("🏷️ Its labels print “Sunlu”") for l in lines)
     assert any(l.startswith("⚖️ It has no empty spool weight of its own: FCC reads 167 g for it") for l in lines)
     assert "⚖️ Sunlu #4's 1 filament with no empty spool weight of its own reads 167 g from now on." in lines

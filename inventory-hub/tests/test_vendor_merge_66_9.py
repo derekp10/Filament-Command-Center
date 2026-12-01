@@ -616,6 +616,31 @@ class TestDryRun:
         assert plan["weight_note"] is None       # #160-#163 hold their own 168 g
         assert fake.patches == [] and fake.deletes == [] and logged == []
 
+    def test_each_filament_that_moves_comes_as_a_low_stock_row(self, client):
+        """Derek at the walk (2026-11-30): the question lists the filaments that move as the
+        Low stock window lists filaments, one row each with its colour, not a line of names.
+        So the plan gives each one the row's words (less the brand they all share), its
+        colours and direction as the cards pass them to getFilamentStyle, and its tags, by
+        the stock report's own helpers. Names as Derek's data holds them: the colour alone."""
+        fake = _stocked()
+        nested = fake.nested(35)
+        fake.add("filament", 160, name="orange", material="petg", spool_weight=168.0, vendor=nested,
+                 color_hex="FF8000")
+        fake.add("filament", 161, name="Pink", material="PETG", spool_weight=168.0, vendor=nested,
+                 multi_color_hexes="ff00ff,00ff00", multi_color_direction="coaxial")
+        fake.add("filament", 162, name="Green", material="PETG", spool_weight=168.0, vendor=nested,
+                 extra={"filament_attributes": '["Matte", "Silk"]', "original_color": '"Forest Green"'})
+        fake.add("filament", 163, name="", material="", spool_weight=168.0, vendor=nested)
+        r, _ = _merge(client, fake, 35, 4, body={"dry_run": True})
+        fils = {f["id"]: f for f in r.get_json()["plan"]["filaments"]}
+        assert fils[160] == {"id": 160, "name": "orange", "material": "petg", "display": "PETG - Orange",
+                             "color": "FF8000", "color_direction": "longitudinal", "attributes": []}
+        assert fils[161]["color"] == "ff00ff,00ff00" and fils[161]["color_direction"] == "coaxial"
+        assert fils[162]["display"] == "PETG - Forest Green" and fils[162]["attributes"] == ["Matte", "Silk"]
+        # A filament with no material or name reads as the cards print it.
+        assert fils[163]["display"] == "PLA - Unknown" and fils[163]["color"] == ""
+        assert fake.patches == [] and fake.deletes == []
+
     def test_the_plan_says_which_to_keep_when_asked_the_other_way(self, client):
         fake = _stocked()
         r, _ = _merge(client, fake, 4, 35, body={"dry_run": True})

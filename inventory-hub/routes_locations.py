@@ -35,6 +35,7 @@ import config_loader  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import logic  # type: ignore
+import stock_report  # type: ignore  # Group 66.9: the merge question's filament rows
 
 from app_core import app
 
@@ -1235,6 +1236,19 @@ def _vendor_row(v, count):
     }
 
 
+def _plan_filament(f):
+    """A filament the merge moves, as the question lists it: a row of the Low stock
+    list (Derek's pick at the 66.9 walk, 2026-11-30: one row per filament with its
+    colour, not a line of names). `display` is that list's words less the brand,
+    which every filament of the list shares (the merged manufacturer's: the title
+    names it); `name` and `material` are the record's own, as before."""
+    _brand, material, colour = stock_report.filament_names(f)
+    hexes, direction = stock_report.filament_colours(f)
+    return {"id": f["id"], "name": f.get("name") or "", "material": f.get("material") or "",
+            "display": f"{material} - {colour}", "color": hexes, "color_direction": direction,
+            "attributes": spoolman_api.filament_attribute_list(f)}
+
+
 def _keep_order(row):
     """Which manufacturer a merge keeps by default (Derek, 2026-11-24): the one with
     more filaments, then the one with an empty weight, then the older (registered,
@@ -1729,8 +1743,7 @@ def api_merge_vendor(src_vid, dst_vid):
             "plan": {
                 "source": src_row,
                 "target": dst_row,
-                "filaments": [{"id": f["id"], "name": f.get("name") or "", "material": f.get("material") or ""}
-                              for f in reads["filaments"]],
+                "filaments": [_plan_filament(f) for f in reads["filaments"]],
                 "carry": reads["carry"],
                 "carry_words": _carry_words(reads["carry"]),
                 "kept_own": reads["kept_own"],

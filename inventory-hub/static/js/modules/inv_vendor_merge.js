@@ -146,10 +146,61 @@ console.log("🚀 Loaded Module: VENDOR MERGE");
         const name = String((row && row.name) || '').split(/\s+/).filter(Boolean).join(' ');
         return name ? `${name} #${row.id}` : `Manufacturer #${row && row.id}`;
     };
+    // A manufacturer's number stays on the line of the word before it, so a phone reads
+    // "Sunlu #4", never "Sunlu / #4?" (the walk, 2026-11-30): takes escaped HTML, and wraps
+    // the pair in global.css's .fcc-keep-whole; the text is unchanged.
+    const keepNumber = (html) => String(html).replace(/(\S+) (#\d+)/g, '<span class="fcc-keep-whole">$1 $2</span>');
     const nFilaments = (n) => `${n} filament${n === 1 ? '' : 's'}`;
     const grams = (g) => `${Number(g)} g`;
-    const facts = (row) => `${nFilaments(Number(row.filaments) || 0)} · `
-        + (row.empty_spool_weight ? `${grams(row.empty_spool_weight)} empty` : 'no empty weight');
+    // A manufacturer's two facts in words, for a row's accessible name and the question's.
+    const factsWords = (row) => `${nFilaments(Number(row.filaments) || 0)}, `
+        + (row.empty_spool_weight ? `empty spool ${grams(row.empty_spool_weight)}` : 'no empty spool weight');
+
+    // The manufacturer table (Derek at the 66.9 walk, 2026-11-30: "more clearly display the
+    // data so that it doesn't feel like one run-on string"): each manufacturer a line of
+    // cells, its tag, its name, then its filament count and its empty spool weight in
+    // columns that line up from row to row under one header. A narrow window (a phone)
+    // stacks them: the name, then the two facts in words under it. The window's rows and the
+    // question's pair are the same cells; the window adds a column for the kind and Merge….
+    // `cols`: the columns; `cq` / `narrow`: the container and the width it stacks below.
+    const tableCss = (S, cols, cq, narrow) => `
+${S} .fcc-vm-grid { display:grid; grid-template-columns:${cols}; column-gap:8px; row-gap:3px; align-items:center;
+    flex:1 1 auto; min-width:0; }
+${S} .fcc-vm-l, ${S} .fcc-vm-f { display:contents; }
+${S} .fcc-vm-c1 { grid-column:1; }
+${S} .fcc-vm-c2 { grid-column:2; }
+${S} .fcc-vm-c12 { grid-column:1 / span 2; }
+${S} .fcc-vm-c3 { grid-column:3; }
+${S} .fcc-vm-c4 { grid-column:4; }
+${S} .fcc-vm-l1 .fcc-vm-c { grid-row:1; }
+${S} .fcc-vm-l2 .fcc-vm-c { grid-row:2; }
+${S} .fcc-vm-name { min-width:0; font-weight:600; color:#fff; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
+${S} .fcc-vm-num { text-align:right; color:#fff; font-size:var(--fcc-fs-row); white-space:nowrap;
+    font-variant-numeric:tabular-nums; }
+${S} .fcc-vm-num.fcc-vm-none { color:#ccc; }
+${S} .fcc-vm-narrow, ${S} .fcc-vm-sep { display:none; }
+${S} .fcc-vm-colhead { box-sizing:border-box; display:flex; padding:0 9px 3px; color:#ccc; font-size:var(--fcc-fs-small);
+    font-weight:600; }
+${S} .fcc-vm-colhead .fcc-vm-num { color:#ccc; font-size:var(--fcc-fs-small); }
+${S} .fcc-vm-tag { display:inline-block; border-radius:10px; padding:0 7px; font-size:var(--fcc-fs-label);
+    font-weight:600; white-space:nowrap; vertical-align:baseline; }
+${S} .fcc-vm-tag-keep { background:#0a2a0a; border:1px solid #3fbf3f; color:#b6f5b6; }
+${S} .fcc-vm-tag-merge { background:#3a0d0d; border:1px solid #ff6b6b; color:#ffd0d0; }
+${S} .fcc-vm-tag-open { background:#073b4c; border:1px solid #0dcaf0; color:#bff3ff; margin-left:6px; }
+${S} .fcc-vm-tag-kind { background:#2b2b2b; border:1px solid #888; color:#eee; }
+${S} .fcc-vm-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
+    clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
+@container ${cq} (max-width: ${narrow}) {
+    ${S} .fcc-vm-grid { grid-template-columns:auto minmax(0, 1fr); }
+    ${S} .fcc-vm-colhead { display:none; }
+    ${S} .fcc-vm-f { display:block; grid-column:2; color:#ddd; font-size:var(--fcc-fs-small); }
+    ${S} .fcc-vm-solo .fcc-vm-f { grid-column:1 / -1; }
+    ${S} .fcc-vm-f .fcc-vm-num { color:#ddd; font-size:var(--fcc-fs-small); }
+    ${S} .fcc-vm-l1 .fcc-vm-c, ${S} .fcc-vm-l2 .fcc-vm-c { grid-row:auto; }
+    ${S} .fcc-vm-c12 { grid-column:1 / -1; }
+    ${S} .fcc-vm-wide { display:none; }
+    ${S} .fcc-vm-narrow, ${S} .fcc-vm-sep { display:inline; }
+}`;
 
     // Overlay-scoped styles, the audit Find's look: light text on the dark panel (the
     // contrast guard checks it), named text sizes only, widths in rem.
@@ -175,25 +226,21 @@ ${P} .fcc-vm-notice { flex:0 0 auto; margin-top:8px; padding:6px 10px; border-ra
     color:#b6f5b6; border:1px solid #3fbf3f; font-weight:bold; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
 ${P} .fcc-vm-notice[data-tone="warn"] { background:#4a3200; color:#ffd27a; border-color:#ffb74d; }
 ${P} .fcc-vm-notice[hidden] { display:none; }
-${P} .fcc-vm-body { overflow:auto; flex:1 1 auto; min-height:0; margin-top:8px; padding-right:4px; }
+${P} .fcc-vm-body { overflow:auto; flex:1 1 auto; min-height:0; margin-top:8px; padding-right:4px;
+    scroll-padding-top:2rem; }
 ${P} .fcc-vm-heading { color:#fff; font-weight:700; font-size:var(--fcc-fs-row); margin:6px 0 4px; }
-${P} .fcc-vm-row { box-sizing:border-box; display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px;
+${P} .fcc-vm-row { box-sizing:border-box; display:flex; align-items:center; width:100%; padding:6px 8px;
     min-height:2.6rem; border:1px solid #3a3a3a; border-radius:6px; margin:0 0 4px; background:#262626; color:#fff;
     font:inherit; font-size:var(--fcc-fs-row); text-align:left; cursor:pointer; outline:none; }
 ${P} button.fcc-vm-row:hover { border-color:#777; }
 ${P} .fcc-vm-row.kb-active { border-color:#0dcaf0; box-shadow:0 0 0 2px rgba(13,202,240,.55); background:#16333a; }
 ${P} .fcc-vm-row-open { cursor:default; background:#1a1a1a; border-style:dashed; }
-${P} .fcc-vm-main { flex:1 1 0; min-width:0; display:block; }
-${P} .fcc-vm-line { display:block; overflow-wrap:anywhere; }
-${P} .fcc-vm-name { font-weight:600; color:#fff; }
-${P} .fcc-vm-facts { color:#ddd; font-size:var(--fcc-fs-small); }
-${P} .fcc-vm-tag { display:inline-block; border-radius:10px; padding:0 7px; margin-right:6px; font-size:var(--fcc-fs-label);
-    font-weight:600; white-space:nowrap; vertical-align:baseline; }
-${P} .fcc-vm-tag-keep { background:#0a2a0a; border:1px solid #3fbf3f; color:#b6f5b6; }
-${P} .fcc-vm-tag-merge { background:#3a0d0d; border:1px solid #ff6b6b; color:#ffd0d0; }
-${P} .fcc-vm-tag-open { background:#073b4c; border:1px solid #0dcaf0; color:#bff3ff; }
-${P} .fcc-vm-tag-kind { background:#2b2b2b; border:1px solid #888; color:#eee; }
-${P} .fcc-vm-go { flex:0 0 auto; color:#bff3ff; font-weight:600; font-size:var(--fcc-fs-label); white-space:nowrap; }
+/* The column header stays at the top of the list as it scrolls (scroll-padding keeps a
+   highlighted row from going under it). */
+${P} .fcc-vm-colhead { position:sticky; top:0; z-index:1; background:#1e1e1e; padding-top:2px; }
+${P} .fcc-vm-go { grid-column:5; grid-row:1; justify-self:end; display:flex; flex-direction:column; align-items:flex-end;
+    gap:4px; color:#bff3ff; font-weight:600; font-size:var(--fcc-fs-label); white-space:nowrap; }
+${P} .fcc-vm-pair .fcc-vm-go { grid-row:1 / span 2; }
 ${P} .fcc-vm-state { color:#fff; text-align:center; padding:18px 8px; font-size:var(--fcc-fs-row); }
 ${P} .fcc-vm-fail { background:#2b2200; color:#ffd54a; border:1px solid #ffd54a; border-radius:6px;
     padding:8px 12px; font-size:var(--fcc-fs-row); font-weight:bold; overflow-wrap:anywhere; }
@@ -202,17 +249,40 @@ ${P} .fcc-vm-retry { margin-top:10px; background:transparent; color:#ffd54a; bor
 ${P} .fcc-vm-retry:hover, ${P} .fcc-vm-retry:focus-visible { background:#ffd54a; color:#111; outline:none; }
 ${P} .fcc-vm-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; border-top:1px solid #333;
     padding-top:6px; flex:0 0 auto; }
-@container fcc-vm-panel (max-width: 30rem) {
-    ${P} .fcc-vm-row { flex-wrap:wrap; row-gap:2px; }
-    ${P} .fcc-vm-go { flex:1 0 100%; text-align:right; }
+${tableCss(P, '4rem minmax(0, 1fr) 4.6rem 5.6rem 6.6rem', 'fcc-vm-panel', '34rem')}
+@container fcc-vm-panel (max-width: 34rem) {
+    ${P} .fcc-vm-go, ${P} .fcc-vm-pair .fcc-vm-go { grid-column:1 / -1; grid-row:auto; flex-direction:row;
+        align-items:center; justify-content:flex-end; gap:8px; }
 }
 @media (max-height: 480px) {
     ${P} .fcc-vm-sub, ${P} .fcc-vm-foot { display:none; }
 }
 ${Q} .fcc-vmq-panel { position:relative; background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px;
     padding:18px 22px 16px; width:min(34rem, 94vw); max-height:86vh; overflow:auto; box-sizing:border-box;
-    text-align:left; }
+    text-align:left; container:fcc-vmq-panel / inline-size; }
 ${Q} .fcc-vmq-title { font-size:1.2em; font-weight:bold; margin:0 2.6rem 10px 0; overflow-wrap:anywhere; }
+${tableCss(Q, '4rem minmax(0, 1fr) 4.6rem 5.6rem', 'fcc-vmq-panel', '26rem')}
+${Q} .fcc-vmq-pair:empty, ${Q} .fcc-vmq-move:empty, ${Q} .fcc-vmq-lines:empty { display:none; }
+${Q} .fcc-vmq-pairbox { position:relative; box-sizing:border-box; display:flex; padding:6px 8px; border:1px solid #3a3a3a;
+    border-radius:6px; background:#262626; margin:0 0 12px; }
+/* The filaments that move, one row each as the Low stock window lists filaments (Derek's
+   pick at the walk): its colour, its words and tags, its number. A long list scrolls in
+   its frame. */
+${Q} .fcc-vmq-move-cap { color:#f8f9fa; font-size:var(--fcc-fs-row); margin:0 0 6px; overflow-wrap:anywhere; }
+${Q} .fcc-vmq-fils-scroll { box-sizing:border-box; max-height:14.5rem; overflow:auto; border:1px solid #444;
+    border-radius:8px; background:#161616; padding:6px; margin:0 0 12px; outline:none; }
+${Q} .fcc-vmq-fils-scroll:focus-visible { border-color:#0dcaf0; box-shadow:0 0 0 2px rgba(13,202,240,.45); }
+${Q} .fcc-vmq-fils { list-style:none; margin:0; padding:0; }
+${Q} .fcc-vmq-fil { box-sizing:border-box; display:flex; align-items:center; gap:8px; padding:4px 8px; min-height:2.125rem;
+    border:1px solid #3a3a3a; border-radius:6px; margin:0 0 4px; background:#262626; color:#fff; }
+${Q} .fcc-vmq-fil:last-child { margin-bottom:0; }
+${Q} .fcc-vmq-fil-name { flex:1 1 auto; min-width:0; font-weight:600; color:#fff; font-size:var(--fcc-fs-row);
+    overflow-wrap:anywhere; }
+${Q} .fcc-vmq-fil-name .fcc-vm-tag { margin-left:4px; }
+${Q} .fcc-vm-tag-attr { background:#3a3a3a; border:1px solid #666; color:#f1f1f1; font-weight:500; }
+${Q} .fcc-vmq-fil-id { flex:0 0 auto; color:#ddd; font-size:var(--fcc-fs-row); font-variant-numeric:tabular-nums; }
+${Q} .fcc-vmq-sw { display:inline-block; width:18px; height:18px; border-radius:50%; flex:0 0 18px;
+    background:#333; border:1px solid #888; }
 ${Q} .fcc-vmq-lines { margin:0 0 12px; padding:0; list-style:none; }
 ${Q} .fcc-vmq-lines li { margin:0 0 6px; color:#f8f9fa; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
 ${Q} .fcc-vmq-lines li[data-tone="warn"] { color:#ffd27a; }
@@ -318,34 +388,66 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         return String(row.name || '').toLowerCase().includes(t) || String(row.id) === t;
     }
 
+    // A manufacturer's two cells: the number alone under the header, or its words where a
+    // narrow window stacks them under the name.
+    function _factCells(row) {
+        const n = Number(row.filaments) || 0;
+        const w = row.empty_spool_weight;
+        return '<span class="fcc-vm-f">'
+            + `<span class="fcc-vm-c fcc-vm-c3 fcc-vm-num"><span class="fcc-vm-wide">${n}</span>`
+            + `<span class="fcc-vm-narrow">${esc(nFilaments(n))}</span></span>`
+            + '<span class="fcc-vm-sep"> · </span>'
+            + `<span class="fcc-vm-c fcc-vm-c4 fcc-vm-num${w ? '' : ' fcc-vm-none'}">`
+            + `<span class="fcc-vm-wide">${w ? esc(grams(w)) : 'none'}</span>`
+            + `<span class="fcc-vm-narrow">${w ? esc(`${grams(w)} empty spool`) : 'no empty spool weight'}</span></span>`
+            + '</span>';
+    }
+
+    // One manufacturer of a pair: `cls` its line (fcc-vm-l1 / fcc-vm-l2), then its tag, its
+    // name (and `after`, the editing tag), and its two cells.
+    function _pairLineHtml(cls, tag, tagCls, row, after) {
+        return `<span class="fcc-vm-l ${cls}">`
+            + `<span class="fcc-vm-c fcc-vm-c1"><span class="fcc-vm-tag ${tagCls}">${tag}</span></span>`
+            + `<span class="fcc-vm-c fcc-vm-c2 fcc-vm-name">${keepNumber(esc(label(row)))}${after || ''}</span>`
+            + `${_factCells(row)}</span>`;
+    }
+
+    // The header over the columns (the cells say only numbers: the header says what of).
+    function _colHeadHtml(first) {
+        return '<div class="fcc-vm-colhead" aria-hidden="true"><span class="fcc-vm-grid">'
+            + (first ? `<span class="fcc-vm-c fcc-vm-c12">${esc(first)}</span>` : '')
+            + '<span class="fcc-vm-c fcc-vm-c3 fcc-vm-num">Filaments</span>'
+            + '<span class="fcc-vm-c fcc-vm-c4 fcc-vm-num">Empty spool</span></span></div>';
+    }
+
+    const EDITING = ' <span class="fcc-vm-tag fcc-vm-tag-open">editing</span>';
+
     function _pairHtml(h, kind, keep, other) {
         const openId = String(h._vid);
-        // Real spaces between the tags and the words (a margin alone reads "keepSunlu #4"
-        // to a screen reader and in copied text).
-        const tagFor = (row) => (String(row.id) === openId ? '<span class="fcc-vm-tag fcc-vm-tag-open">open in the editor</span> ' : '');
+        const editing = (row) => (String(row.id) === openId ? EDITING : '');
         const kindWords = kind === 'same_name' ? 'same name' : 'similar name';
-        const line = (tag, tagCls, row) => `<span class="fcc-vm-line"><span class="fcc-vm-tag ${tagCls}">${tag}</span> `
-            + `<span class="fcc-vm-name">${esc(label(row))}</span> ${tagFor(row)}<span class="fcc-vm-facts">· ${esc(facts(row))}</span></span>`;
-        return `<button type="button" class="fcc-vm-row" tabindex="-1" data-vm-src="${esc(other.id)}" data-vm-dst="${esc(keep.id)}"
-                    title="${esc(`Merge ${label(other)} into ${label(keep)}`)}">
-                <span class="fcc-vm-main">${line('keep', 'fcc-vm-tag-keep', keep)}${line('merge', 'fcc-vm-tag-merge', other)}</span>
-                <span class="fcc-vm-go"><span class="fcc-vm-tag fcc-vm-tag-kind">${esc(kindWords)}</span> Merge…</span>
+        // The cells hold bare numbers under the header, so the button's name says it in words.
+        const said = `Keep ${label(keep)} (${factsWords(keep)}) and merge ${label(other)} into it `
+            + `(${factsWords(other)}): ${kindWords}.`;
+        return `<button type="button" class="fcc-vm-row fcc-vm-pair" tabindex="-1" data-vm-src="${esc(other.id)}" data-vm-dst="${esc(keep.id)}"
+                    title="${esc(`Merge ${label(other)} into ${label(keep)}`)}" aria-label="${esc(said)}">
+                <span class="fcc-vm-grid">${_pairLineHtml('fcc-vm-l1', 'keep', 'fcc-vm-tag-keep', keep, editing(keep))}`
+            + `${_pairLineHtml('fcc-vm-l2', 'merge', 'fcc-vm-tag-merge', other, editing(other))}`
+            + `<span class="fcc-vm-go"><span class="fcc-vm-tag fcc-vm-tag-kind">${esc(kindWords)}</span><span>Merge…</span></span></span>
             </button>`;
     }
 
     function _vendorRowHtml(h, row) {
+        const line = (after) => '<span class="fcc-vm-l fcc-vm-l1">'
+            + `<span class="fcc-vm-c fcc-vm-c12 fcc-vm-name">${keepNumber(esc(label(row)))}${after}</span>${_factCells(row)}</span>`;
         if (String(row.id) === String(h._vid)) {
-            return `<div class="fcc-vm-row fcc-vm-row-open"><span class="fcc-vm-main">
-                    <span class="fcc-vm-line"><span class="fcc-vm-name">${esc(label(row))}</span> <span class="fcc-vm-tag fcc-vm-tag-open">open in the editor</span></span>
-                    <span class="fcc-vm-line fcc-vm-facts">${esc(facts(row))}</span></span></div>`;
+            return `<div class="fcc-vm-row fcc-vm-row-open fcc-vm-solo"><span class="fcc-vm-grid">${line(EDITING)}</span></div>`;
         }
-        return `<button type="button" class="fcc-vm-row" tabindex="-1" data-vm-src="${esc(row.id)}" data-vm-dst="${esc(h._vid)}"
-                    title="${esc(`Merge ${label(row)} and ${label(h._data.vendor)}: the question says which is kept`)}">
-                <span class="fcc-vm-main">
-                    <span class="fcc-vm-line fcc-vm-name">${esc(label(row))}</span>
-                    <span class="fcc-vm-line fcc-vm-facts">${esc(facts(row))}</span>
-                </span>
-                <span class="fcc-vm-go">Merge…</span>
+        const said = `Merge ${label(row)} (${factsWords(row)}) and ${label(h._data.vendor)}: the question says which is kept.`;
+        return `<button type="button" class="fcc-vm-row fcc-vm-solo" tabindex="-1" data-vm-src="${esc(row.id)}" data-vm-dst="${esc(h._vid)}"
+                    title="${esc(`Merge ${label(row)} and ${label(h._data.vendor)}: the question says which is kept`)}"
+                    aria-label="${esc(said)}">
+                <span class="fcc-vm-grid">${line('')}<span class="fcc-vm-go">Merge…</span></span>
             </button>`;
     }
 
@@ -378,7 +480,7 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
             });
         });
         const others = (d.vendors || []).filter((v) => _matches(v, text));
-        let html = `<div class="fcc-vm-heading">Possible duplicates (${pairs.length})</div>`;
+        let html = _colHeadHtml('Manufacturer') + `<div class="fcc-vm-heading">Possible duplicates (${pairs.length})</div>`;
         html += pairs.length ? pairs.join('')
             : `<div class="fcc-vm-state" role="status">${text ? `No possible duplicate matches “${esc(text)}”.`
                 : 'No two manufacturers share a name or look alike.'}</div>`;
@@ -540,6 +642,8 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         return `<div class="fcc-vmq-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-vmq-title">
             ${help}
             <div class="fcc-vmq-title" id="fcc-vmq-title" data-vmq-title>🔗 Merge manufacturers?</div>
+            <div class="fcc-vmq-pair" data-vmq-pair></div>
+            <div class="fcc-vmq-move" data-vmq-move></div>
             <ul class="fcc-vmq-lines" data-vmq-lines><li role="status">Checking what moves…</li></ul>
             <div class="fcc-vmq-final">A merge can't be undone.</div>
             <div class="fcc-vmq-buttons">
@@ -604,23 +708,55 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         ['cancel', 'swap', 'yes'].forEach((w) => { const b = _qBtn(q, w); if (b) b.disabled = !on; });
     }
 
-    // The plan's lines, in the server's words where it gives them.
+    // The pair, as the window's row draws it (Derek at the walk, 2026-11-30: the data in
+    // columns, not a run-on line): which one is kept and which is merged, each with its
+    // filaments and its empty spool weight under the header. Said in words for a screen
+    // reader, whose text the cells' bare numbers would leave short.
+    function _qPairHtml(plan) {
+        const src = plan.source;
+        const dst = plan.target;
+        const said = `Keep ${label(dst)}: ${factsWords(dst)}. Merge ${label(src)}: ${factsWords(src)}.`;
+        return _colHeadHtml('')
+            + `<div class="fcc-vmq-pairbox"><span class="fcc-vm-sr">${esc(said)}</span>`
+            + `<span class="fcc-vm-grid" aria-hidden="true">${_pairLineHtml('fcc-vm-l1', 'keep', 'fcc-vm-tag-keep', dst, '')}`
+            + `${_pairLineHtml('fcc-vm-l2', 'merge', 'fcc-vm-tag-merge', src, '')}</span></div>`;
+    }
+
+    // What moves: a line saying so, then every filament as a row of the Low stock list
+    // (Derek's pick at the walk: its colour, its words and tags, its number), in that list's
+    // order; never "and 3 more", so one that shouldn't be moving is seen.
+    function _qMoveHtml(plan) {
+        const src = plan.source;
+        const dst = plan.target;
+        const fils = (plan.filaments || []).slice();
+        if (!fils.length) return `<div class="fcc-vmq-move-cap">${keepNumber(esc(`🗑️ Delete ${label(src)}: it has no filaments.`))}</div>`;
+        const one = fils.length === 1;
+        const words = (f) => String(f.display || [f.material, f.name].filter(Boolean).join(' ') || `Filament #${f.id}`);
+        fils.sort((a, b) => words(a).toLowerCase().localeCompare(words(b).toLowerCase()) || (Number(a.id) - Number(b.id)));
+        const rows = fils.map((f) => {
+            const tags = (Array.isArray(f.attributes) ? f.attributes : [])
+                .map((t) => ` <span class="fcc-vm-tag fcc-vm-tag-attr">${esc(t)}</span>`).join('');
+            const swatch = typeof window.makeSwatchHtml === 'function'
+                ? window.makeSwatchHtml(f.color || '333333', f.color_direction || 'longitudinal',
+                    { size: 18, borderColor: '#888', marginRight: 0 })
+                : '<span class="fcc-vmq-sw"></span>';
+            return `<li class="fcc-vmq-fil" title="${esc(`#${f.id} ${words(f)}`)}">${swatch}`
+                + `<span class="fcc-vmq-fil-name">${esc(words(f))}${tags}</span>`
+                + `<span class="fcc-vmq-fil-id">#${esc(f.id)}</span></li>`;
+        }).join('');
+        const cap = `🗑️ Delete ${label(src)}: its ${nFilaments(fils.length)} ${one ? 'moves' : 'move'} to ${label(dst)}, `
+            + `${one ? 'its spools with it' : 'their spools with them'}:`;
+        return `<div class="fcc-vmq-move-cap">${keepNumber(esc(cap))}</div>`
+            + `<div class="fcc-vmq-fils-scroll" data-vmq-fils-scroll><ul class="fcc-vmq-fils" data-vmq-fils>${rows}</ul></div>`;
+    }
+
+    // The plan's other lines, in the server's words where it gives them.
     function _qLines(plan) {
         const src = plan.source;
         const dst = plan.target;
         const lines = [];
-        lines.push({ text: `✓ Keep ${label(dst)}: ${nFilaments(dst.filaments)}, `
-            + (dst.empty_spool_weight ? `${grams(dst.empty_spool_weight)} empty.` : 'no empty spool weight.') });
         const fils = plan.filaments || [];
         const one = fils.length === 1;
-        if (fils.length) {
-            const named = fils.slice(0, 3).map((f) => `#${f.id} ${[f.material, f.name].filter(Boolean).join(' ')}`.trim());
-            const more = fils.length - named.length;
-            lines.push({ text: `🗑️ Delete ${label(src)}: its ${nFilaments(fils.length)} ${one ? 'moves' : 'move'} to ${label(dst)} (${named.join(', ')}`
-                + (more > 0 ? ` and ${more} more` : '') + `), ${one ? 'its spools with it' : 'their spools with them'}.` });
-        } else {
-            lines.push({ text: `🗑️ Delete ${label(src)}: it has no filaments.` });
-        }
         (plan.carry_words || []).forEach((w) => lines.push({ text: `↪ ${label(dst)} takes ${label(src)}'s ${w} (its own is blank).` }));
         (plan.kept_own_words || []).forEach((w) => lines.push({ text: w }));
         if (plan.label_change && fils.length) {
@@ -655,9 +791,12 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         // back from Cancel, and their Enter swapped again).
         const lost = _qKeysLost(q);
         const el = q.handle.element;
-        el.querySelector('[data-vmq-title]').textContent = `🔗 Merge ${label(plan.source)} into ${label(plan.target)}?`;
+        el.querySelector('[data-vmq-title]').innerHTML = keepNumber(esc(`🔗 Merge ${label(plan.source)} into ${label(plan.target)}?`));
+        el.querySelector('[data-vmq-pair]').innerHTML = _qPairHtml(plan);
+        el.querySelector('[data-vmq-move]').innerHTML = _qMoveHtml(plan);
         el.querySelector('[data-vmq-lines]').innerHTML = _qLines(plan)
             .map((l) => `<li${l.tone ? ` data-tone="${esc(l.tone)}"` : ''}>${esc(l.text)}</li>`).join('');
+        _qScrollStop(el);
         const swap = _qBtn(q, 'swap');
         swap.textContent = `⇄ Keep ${label(plan.source)} instead`;
         const yes = _qBtn(q, 'yes');
@@ -674,6 +813,27 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
             if (lost && b) { try { b.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
         } else if (lost) _qFocus(q, 'cancel');
         if (window.fccFitQuestion) { try { window.fccFitQuestion(el.querySelector('.fcc-vmq-panel')); } catch (_) { /* noop */ } }
+    }
+
+    // A list taller than its frame scrolls, and is then a stop in the question's Tab order,
+    // so the arrow and page keys can scroll it (Done's question's rule, Group 58); a list
+    // that fits is no stop.
+    function _qScrollStop(el) {
+        const sc = el.querySelector('[data-vmq-fils-scroll]');
+        if (!sc) return;
+        if (sc.scrollHeight > sc.clientHeight + 1) {
+            sc.tabIndex = 0;
+            sc.setAttribute('role', 'region');
+            sc.setAttribute('aria-label', 'The filaments that move (it scrolls)');
+        }
+    }
+
+    // Before a plan is drawn, and after one failed: nothing of an older plan is left on it.
+    function _qClearPlan(el) {
+        const pair = el.querySelector('[data-vmq-pair]');
+        const move = el.querySelector('[data-vmq-move]');
+        if (pair) pair.innerHTML = '';
+        if (move) move.innerHTML = '';
     }
 
     // The question had the keyboard and lost it (review round 2, R2P5): the button it was
@@ -695,6 +855,7 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
     // change (review round 2, R2S8: its ↻ Try again could only fail).
     function _qPlanFailed(q, why, final) {
         const el = q.handle.element;
+        _qClearPlan(el);
         el.querySelector('[data-vmq-lines]').innerHTML = `<li data-tone="warn" role="alert">⚠️ Couldn't check the merge: ${esc(why)}</li>`
             + (final ? '' : '<li><button type="button" class="btn btn-outline-warning btn-sm" data-vmq="retry">↻ Try again</button></li>');
         _qBtn(q, 'cancel').disabled = false;
@@ -727,11 +888,12 @@ ${Q} .fcc-vmq-flash:empty { display:none; }
         _qSetButtons(q, false);
         _qBtn(q, 'cancel').disabled = false;
         const el = q.handle.element;
+        _qClearPlan(el);
         const linesEl = el.querySelector('[data-vmq-lines]');
         if (linesEl) linesEl.innerHTML = '<li role="status">Checking what moves…</li>';
         // The direction being asked, while it is asked (review round 2, R2P5: a ⇄ whose plan
         // failed kept the old direction's title and button words).
-        el.querySelector('[data-vmq-title]').textContent = `🔗 Merge ${_qName(q, q.src)} into ${_qName(q, q.dst)}?`;
+        el.querySelector('[data-vmq-title]').innerHTML = keepNumber(esc(`🔗 Merge ${_qName(q, q.src)} into ${_qName(q, q.dst)}?`));
         _qBtn(q, 'swap').textContent = '⇄ Keep the other';
         _qBtn(q, 'yes').textContent = '🔗 Merge';
         const url = `/api/vendors/${encodeURIComponent(q.src)}/merge_into/${encodeURIComponent(q.dst)}`;

@@ -2427,18 +2427,22 @@ def _merge_page_66_9(page, base_url):
                            " && typeof window.openVendorMerge === 'function'", timeout=45_000)
     page.evaluate("() => { window.fccQuestionArmMs = 0; window.openVendorEditModal(35); }")
     page.wait_for_selector("#vendoredit-twin-note:not(.d-none)")
+    return plan
 
 
 @pytest.mark.usefixtures("require_server")
 def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_contrast):
     """Group 66.9: the editor's same-name note and 🔗 Merge… (judged by their ids: the
-    editor's older labels hold text-muted), the merge window (a pair with its keep / merge /
-    open / kind tags, every manufacturer and the open one's row, the highlighted and a
-    hovered row, the notice line both ways, "No manufacturer matches", a failed read with
-    Try again hovered) and its question (each kind of line, a refusal on its line, ⇄
-    hovered). Read-only: every answer is served in this browser."""
+    editor's older labels hold text-muted), the merge window (its column header, a pair with
+    its keep / merge / editing / kind tags, every manufacturer and the open one's row, the
+    highlighted and a hovered row, the notice line both ways, "No manufacturer matches", a
+    failed read with Try again hovered) and its question (the pair in columns, the filaments
+    that move with a tag, each kind of line, a refusal on its line, ⇄ hovered), then both on
+    a phone, where each manufacturer's facts are words under its name (the walk's look,
+    2026-11-30). Read-only: every answer is served in this browser."""
+    import json
     import conftest   # local: keeps this file's header out of other branches' merges
-    _merge_page_66_9(page, base_url)
+    plan = _merge_page_66_9(page, base_url)
     for root, eid in (("#vendorEditModal .modal-body", "vendoredit-twin-note"),
                       ("#vendorEditModal .modal-footer", "vendoredit-merge")):
         scored = conftest.contrast_offenders(page.locator(root), min_ratio=100)
@@ -2450,8 +2454,8 @@ def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_co
     expect(win.locator("[data-vm-body][data-vm-state='ready']")).to_have_count(1)
     assert_contrast(win)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(win, min_ratio=100))
-    for words in ("Merge manufacturers", "Possible duplicates", "keep", "merge", "open in the editor", "same name",
-                  "Sunlu #4", "42 filaments", "Esc closes"):
+    for words in ("Merge manufacturers", "Manufacturer", "Filaments", "Empty spool", "Possible duplicates", "keep",
+                  "merge", "editing", "same name", "Sunlu #4", "167 g", "none", "Esc closes"):
         assert words in scored, (words, scored)
     page.keyboard.press("ArrowDown")
     assert_contrast(win)
@@ -2475,8 +2479,9 @@ def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_co
     assert_contrast(q)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(q, min_ratio=100))
     # Each line's start: the guard keeps only the start of a long line's text.
-    for words in ("Keep Sunlu #4", "Delete Sunlu #35", "External ID", "isn't kept", "Their labels print",
-                  "1 of them has no empty", "A merge can't be undone."):
+    for words in ("Filaments", "Empty spool", "keep", "Sunlu #4", "167 g", "Delete Sunlu #35", "PETG - Green",
+                  "Matte", "#160", "External ID", "isn't kept", "Their labels print", "1 of them has no empty",
+                  "A merge can't be undone."):
         assert words in scored, (words, scored)
     q.locator('[data-vmq="yes"]').click()
     expect(q.locator("[data-vmq-flash]")).to_contain_text("still holds #162")
@@ -2514,5 +2519,22 @@ def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_co
     assert_contrast(q)
     assert "Couldn't check the merge" in " ".join(
         o.get("text", "") for o in conftest.contrast_offenders(q, min_ratio=100))
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    # On a phone (the walk's look): each manufacturer's facts are words under its name.
+    page.unroute("**/api/vendors/35/merge_into/4")
+    page.route("**/api/vendors/35/merge_into/4", lambda route, request: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(plan)))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(800)
+    page.locator("#vendoredit-merge").click()
+    expect(win.locator("[data-vm-body][data-vm-state='ready']")).to_have_count(1)
+    expect(win.locator(".fcc-vm-pair .fcc-vm-l1 .fcc-vm-f")).to_have_text(
+        "42 filaments · 167 g empty spool", use_inner_text=True)
+    assert_contrast(win)
+    page.wait_for_timeout(800)
+    win.locator("button.fcc-vm-row").first.click()
+    expect(q.locator('[data-vmq="yes"]')).to_be_enabled()
+    assert_contrast(q)
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
