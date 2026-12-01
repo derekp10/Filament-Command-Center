@@ -7589,6 +7589,10 @@ window.wizardPrusamentOffer = (tpl) => {
                 value = unq(tpl[key]);
             }
             if (!value) continue;
+            // A number box empties itself for anything but a number, and an emptied box the
+            // person "changed" is a clear at Save: a page's "225-235" would have wiped the
+            // filament's own temperature. FCC's reader passes Prusament's text through as it is.
+            if (el.type === 'number' && !/^-?\d+(\.\d+)?$/.test(value)) continue;
             kind = fill ? 'fill' : 'overwrite';
         }
         rows.push({ key, boxId, label: _wizOfferLabel(key, fallback), shown: el.value, value, kind,
@@ -7623,20 +7627,29 @@ const _wizOfferRecompute = (row) => {
 // The list for `canonical` (the QR's own link) from its page, `tpl`. A page of another
 // product (the filament's maker, material or colour words disagree) lists nothing, and says
 // why: a spool linked to it already gets here with no link check of its own.
+// Never throws: it runs inside the link's own check (a throw there left the row "pending"
+// and Save held), so a list FCC couldn't work out says so, with ↻ Read it again.
 const _wizSetOffer = (row, canonical, tpl) => {
     const key = _wizQrKey(canonical);
     if (row.offer && row.offer.key !== key) _wizDropOffer(row);
     const prev = row.offer && row.offer.key === key ? row.offer : null;
     row.offer = { key, url: canonical, tpl, state: 'ready', rows: prev ? prev.rows || [] : [],
         words: '', note: '', hidden: !!(prev && prev.hidden) };
-    const other = _wizLinkMismatch(tpl, wizardState.editSpoolId, ', so FCC lists none of its values.');
-    if (other) {
-        row.offer.state = 'other';
-        row.offer.note = other;
+    try {
+        const other = _wizLinkMismatch(tpl, wizardState.editSpoolId, ', so FCC lists none of its values.');
+        if (other) {
+            row.offer.state = 'other';
+            row.offer.note = other;
+            row.offer.rows = [];
+            return;
+        }
+        _wizOfferRecompute(row);
+    } catch (err) {
+        console.error('Prusament values list', err);
+        row.offer.state = 'unread';
         row.offer.rows = [];
-        return;
+        row.offer.note = "FCC couldn't work out Prusament's values for this filament. Try again in a moment.";
     }
-    _wizOfferRecompute(row);
 };
 
 // A spool linked to the QR already: its page is read for the list alone (66.3 read none),
@@ -7722,6 +7735,7 @@ window.wizardApplyPrusaOffer = () => {
     if (!Array.isArray(row.offerFills)) row.offerFills = [];
     const put = [];
     const kept = [];
+    const refused = [];
     for (const r of ticked) {
         const el = document.getElementById(r.boxId);
         if (!el || el.value !== r.shown) { kept.push(r.label); continue; }      // the person's edit wins
@@ -7730,6 +7744,13 @@ window.wizardApplyPrusaOffer = () => {
         const touch = t && set instanceof Set && !set.has(t.key) ? t : null;
         const before = el.value;
         el.value = r.value;
+        // A box that didn't take the value (a number box empties itself) is put back, with
+        // no event: counted as the person's, an emptied box is a clear at Save.
+        if (el.value !== String(r.value)) {
+            el.value = before;
+            refused.push(r.label);
+            continue;
+        }
         el.dispatchEvent(new Event('input', { bubbles: true }));
         row.offerFills.push({ id: r.boxId, before, value: el.value, touch });
         r.applied = true;
@@ -7741,6 +7762,7 @@ window.wizardApplyPrusaOffer = () => {
             + ' to the filament, for every spool of it.');
     }
     if (kept.length) words.push(`Left as you changed ${kept.length === 1 ? 'it' : 'them'}: ${kept.join(', ')}.`);
+    if (refused.length) words.push(`FCC couldn't put in Prusament's value for ${refused.join(', ')}: left as it was.`);
     offer.words = words.join(' ');
     window.wizardRenderPrusaOffer();
     // The list shrank under the pointer: a double click's second press reaches nothing.
@@ -7760,7 +7782,14 @@ window.wizardSettlePrusaOffer = (carried) => {
         if (_wizOfferRow() !== row) return;
         if (row.offer && row.offer.state === 'ready') {
             row.offer.words = '';
-            _wizOfferRecompute(row);
+            try {
+                _wizOfferRecompute(row);
+            } catch (err) {
+                console.error('Prusament values list', err);
+                row.offer.state = 'unread';
+                row.offer.rows = [];
+                row.offer.note = "FCC couldn't work out Prusament's values for this filament. Try again in a moment.";
+            }
         }
         window.wizardRenderPrusaOffer();
     };

@@ -24,6 +24,7 @@ Hermetic, on the Group 58.5 wizard harness (the real modals_wizard.html and modu
 """
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 from test_prusament_link_page_66_3 import _fields as _fields_663
@@ -339,6 +340,51 @@ def test_a_box_changed_after_the_list_was_drawn_keeps_the_persons_value(wizard):
     assert _value(wizard, "#wiz-fil-bed_temp_max") == "65"
     words = _offer(wizard)["words"]
     assert "Nozzle Max" in words and "changed" in words, words
+
+
+def test_a_temperature_its_box_cant_take_isnt_listed(wizard):  # noqa: F811
+    """FCC's reader passes Prusament's text through as it is. "225-235" put in a number box
+    empties it, and an emptied box the person changed is a clear at Save."""
+    odd = copy.deepcopy(TEMPLATE)
+    odd["extra"]["nozzle_temp_max"] = "225-235"
+    _open(wizard, template=odd)
+    _scan(wizard)
+    keys = _keys(wizard)
+    assert "extra.nozzle_temp_max" not in keys and "extra.bed_temp_max" in keys, keys
+
+
+def test_a_value_its_box_wont_take_is_put_back_and_said(wizard):  # noqa: F811
+    """Apply checks the box took the value. Without the check the box emptied, counted as
+    the person's change, and Save cleared the filament's own 240."""
+    _open(wizard, filament_extra={"nozzle_temp_max": "240"})
+    _scan(wizard)
+    wizard.locator(f"{HOST} [data-offer-row='extra.nozzle_temp_max'] input[type=checkbox]").check()
+    wizard.evaluate("() => { wizardState.spoolRows[0].offer.rows"
+                    ".find((r) => r.key === 'extra.nozzle_temp_max').value = 'about 225'; }")
+    _apply(wizard)
+    assert _value(wizard, "#wiz-fil-nozzle_temp_max") == "240"
+    assert "fil:nozzle_temp_max" not in _touched(wizard)["native"]
+    words = _offer(wizard)["words"]
+    assert "couldn't put in" in words and "Nozzle Max" in words, words
+    f = _save(wizard, EDIT)["filament_data"]
+    assert f["extra"]["nozzle_temp_max"] == '"240"', f["extra"]
+
+
+def test_a_list_fcc_couldnt_work_out_never_holds_up_the_link(wizard):  # noqa: F811
+    """The list is worked out inside the link's own check: a throw there left the row
+    pending, and Save held."""
+    _open(wizard)
+    wizard.evaluate("() => { window.__diff = window.computeFilamentBackfillDiff;"
+                    " window.computeFilamentBackfillDiff = () => { throw new Error('boom'); }; }")
+    _scan(wizard)
+    assert _row(wizard)["status"] == "linked-new"
+    assert wizard.locator("#btn-wiz-submit").is_enabled()
+    o = _offer(wizard)
+    assert o["rows"] == [] and "couldn't work out" in o["text"], o
+    wizard.evaluate("() => { window.computeFilamentBackfillDiff = window.__diff; }")
+    wizard.locator("#wiz-prusa-offer-retry").click()
+    _settled(wizard)
+    assert "color_hex" in _keys(wizard)
 
 
 def test_ticking_a_row_or_hiding_the_list_is_no_change_to_the_form(wizard):  # noqa: F811
