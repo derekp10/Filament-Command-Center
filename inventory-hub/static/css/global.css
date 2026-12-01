@@ -1521,6 +1521,49 @@ body {
 .fcc-wiz-hint {
     font-size: var(--fcc-fs-small) !important;
 }
+/* Group 66.10: Edit Spool's list of Prusament's values for the filament
+   (inv_wizard.js, wizardRenderPrusaOffer). Light text on its dark box; the fill and
+   overwrite tags carry their own dark text (Bootstrap's bg-success with text-dark,
+   Edit Filament's import tags, read 3.4:1). */
+.fcc-wiz-offer {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid #3d6f80;
+    border-radius: 6px;
+    background: #10191d;
+    color: #e8e8e8;
+    font-size: var(--fcc-fs-small);
+}
+.fcc-wiz-offer-head { color: #a8e4ff; margin-bottom: 0.35rem; }
+.fcc-wiz-offer-line { color: #e8e8e8; }
+.fcc-wiz-offer-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.75rem;
+    padding: 0.15rem 0;
+}
+.fcc-wiz-offer-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+    min-width: 15rem;
+    cursor: pointer;
+}
+.fcc-wiz-offer-pick .form-check-input { margin: 0; flex-shrink: 0; }
+.fcc-wiz-offer-field { color: #fff; font-weight: 600; }
+.fcc-wiz-offer-vals { min-width: 0; overflow-wrap: anywhere; color: #e8e8e8; }
+.fcc-wiz-offer-was { color: #cfcfcf; }
+.fcc-wiz-offer-now { color: #fff; }
+.fcc-wiz-offer-tag { font-size: var(--fcc-fs-label); font-weight: normal; }
+.fcc-wiz-offer-tag-fill { background: #5fd49a; color: #06180e; }
+.fcc-wiz-offer-tag-over { background: #ffc107; color: #1a1300; }
+.fcc-wiz-offer-done { color: #7ee2a8; font-size: var(--fcc-fs-label); white-space: nowrap; }
+.fcc-wiz-offer-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.45rem; }
+.fcc-wiz-offer-inline { margin-left: 0.35rem; }
+.fcc-wiz-offer-words { color: #ffe08a; margin-top: 0.35rem; }
+.fcc-wiz-offer-words:empty { display: none; }
 
 /* ========================================= */
 /* LOCATION MANAGER COMPONENT STYLES         */
