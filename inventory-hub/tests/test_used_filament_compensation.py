@@ -6,8 +6,8 @@ PrusaSlicer 2.9.7 added a printer setting, Used filament compensation
 statistics (length, volume, weight and cost) written into the G-code and shown in the
 UI. ... The extrusion moves themselves are not affected." Prusa's profile bundle 2.5.14
 on sets it to 0.95 on the XL (and the MK4 and the Core One HF0.4 printers) and to 0.955
-on the Core One INDX 8T; Derek's PC took that bundle with PrusaSlicer 2.9.7 on
-2026-11-03. So the footer is the slicer's count times 0.95, while FCC's walk counts the
+on the Core One INDX 8T (his INDX's profile); Derek's PC took that bundle with
+PrusaSlicer 2.9.7 on 2026-11-02 (~17:00 local). So the footer is the slicer's count times 0.95, while FCC's walk counts the
 moves: every XL print sliced since walked 5.3% over its footer, and the 2% check (Group
 56.2 for a cancel, 65.2 (a) for a finished print) named its heads each time ("FCC's
 G-code walk of '/usb/BOW~7671.BGC' came to 9.82g against the slicer's 9.33g for XL-3

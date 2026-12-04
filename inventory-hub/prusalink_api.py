@@ -301,7 +301,7 @@ def _mmu_rule(gcode_content: str):
 # are not affected." Prusa's profile bundle 2.5.14 on sets it to 0.95 on the XL, the
 # MK4 and the Core One HF0.4 profiles, and to 0.955 on the Core One INDX 8T, so the
 # footer is the slicer's count times it while the walk counts the moves: every XL
-# print sliced after Derek's 2026-11-03 update walked 5.3% over its footer, and the
+# print sliced after Derek's 2026-11-02 update walked 5.3% over its footer, and the
 # 2% check named its heads on each one (2026-12-04). Read from the file's own config
 # block, as the MMU rule is: a plain .gcode's, or the line bgcode_decode appends from
 # a .bgcode's Slicer-Metadata block.
