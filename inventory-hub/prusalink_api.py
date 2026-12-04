@@ -1,5 +1,6 @@
 import requests
 import errno
+import math
 import os
 import re
 import socket
@@ -293,6 +294,48 @@ def _mmu_rule(gcode_content: str):
         return None
 
 
+# PrusaSlicer 2.9.7's "Used filament compensation" (`used_filament_compensation`):
+# "Multiplier applied to the filament consumption statistics (length, volume, weight
+# and cost) written into the G-code and shown in the UI. It compensates for printers
+# that extrude slightly more or less than commanded. The extrusion moves themselves
+# are not affected." Prusa's profile bundle 2.5.14 on sets it to 0.95 on the XL, the
+# MK4 and the Core One HF0.4 profiles, and to 0.955 on the Core One INDX 8T, so the
+# footer is the slicer's count times it while the walk counts the moves: every XL
+# print sliced after Derek's 2026-11-03 update walked 5.3% over its footer, and the
+# 2% check named its heads on each one (2026-12-04). Read from the file's own config
+# block, as the MMU rule is: a plain .gcode's, or the line bgcode_decode appends from
+# a .bgcode's Slicer-Metadata block.
+_COMPENSATION_RE = re.compile(
+    r'(?m)^;[ \t]*used_filament_compensation[ \t]*=[ \t]*(.*?)[ \t\r]*$')
+
+
+def _filament_compensation(gcode_content: str, tools) -> Dict[int, float]:
+    """``{tool: factor}``: the slicer's Used filament compensation for each of `tools`
+    whose factor isn't 1, from the file's config block. One value is every tool's; a
+    list is read tool by tool. A value that isn't a positive finite number, a tool past
+    the list, a file with no config block or a block without the line: no factor, the
+    footer being the walk's own count."""
+    at = _config_block_start(gcode_content)
+    if at < 0:
+        return {}
+    m = _COMPENSATION_RE.search(gcode_content, at)
+    if not m:
+        return {}
+    values = []
+    for raw in m.group(1).split(","):
+        try:
+            v = float(raw)
+        except ValueError:
+            v = None
+        values.append(v if v is not None and math.isfinite(v) and v > 0 else None)
+    out = {}
+    for tool in tools:
+        v = values[0] if len(values) == 1 else (values[tool] if 0 <= tool < len(values) else None)
+        if v is not None and v != 1.0:
+            out[tool] = v
+    return out
+
+
 def _walk_extrusion(gcode_content: str, cut_bytes: List[int], default_tool: int, mmu=None):
     """One pass over a print file: each tool's extruded mm up to every byte in
     `cut_bytes`, and over the whole file.
@@ -487,6 +530,11 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     whose walk sums to nothing over the file falls back to mm × the footer's own g/mm
     (a guard: the count only grows, so no walk reaches it).
 
+    A footer the slicer scaled by its Used filament compensation (2026-12-04: 0.95 on
+    the XL since Prusa's 2.5.14 profiles) is the slicer's count times that factor, so
+    the whole-file figure is scaled by it too, and walks to the footer again. A cut's
+    charge needs no factor: it is the footer's grams times the walk's own fraction.
+
     Critically this is PER-TOOLHEAD by construction: a tool never selected before
     the cancel sums to zero extrusion and is simply absent from that result (the XL
     "untouched head deducts 0" invariant, satisfied natively).
@@ -499,11 +547,13 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
 
     Returns:
         ``{"partials": [{tool: grams}, ...], "whole": {tool: grams},
-        "footer": {tool: grams}}``: one partial per fraction, in order (untouched
-        tools omitted; empty when nothing extruded before that cut), the whole-file
-        walk at the footer's g/mm (what the 2% check compares, unscaled), and the
-        footer's grams for every tool it gives a g/mm for. ``None`` when the file
-        lacks the per-tool ``[g]`` / ``[mm]`` footer needed to convert.
+        "footer": {tool: grams}, "compensation": {tool: factor}}``: one partial per
+        fraction, in order (untouched tools omitted; empty when nothing extruded
+        before that cut), the whole-file walk at the footer's g/mm times the file's
+        Used filament compensation (what the 2% check compares with the footer), the
+        footer's grams for every tool it gives a g/mm for, and the compensation
+        factor of each such tool whose factor isn't 1 (empty for most files). ``None``
+        when the file lacks the per-tool ``[g]`` / ``[mm]`` footer needed to convert.
     """
     if not gcode_content:
         return None
@@ -522,6 +572,7 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     }
     if not g_per_mm:
         return None
+    compensation = _filament_compensation(gcode_content, g_per_mm)
 
     total_bytes = len(gcode_content.encode('utf-8'))
     cut_bytes = [int(max(0.0, min(1.0, float(f))) * total_bytes) for f in reached_fractions]
@@ -554,14 +605,15 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
                 if total_mm > 0:
                     charge = grams[tool] * mm / total_mm
                 else:
-                    charge = mm * g_per_mm[tool]
+                    charge = mm * g_per_mm[tool] * compensation.get(tool, 1.0)
                 result[tool] = round(min(charge, grams[tool]), 4)
         partials.append(result)
     return {
         "partials": partials,
-        "whole": {tool: round(mm * g_per_mm[tool], 4)
+        "whole": {tool: round(mm * g_per_mm[tool] * compensation.get(tool, 1.0), 4)
                   for tool, mm in whole_mm.items() if mm > 0 and tool in g_per_mm},
         "footer": {tool: grams[tool] for tool in g_per_mm},
+        "compensation": compensation,
     }
 
 
