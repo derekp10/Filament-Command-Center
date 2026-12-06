@@ -4,30 +4,42 @@ with like. Offline.
 PrusaSlicer 2.9.7 added a printer setting, Used filament compensation
 (`used_filament_compensation`): "Multiplier applied to the filament consumption
 statistics (length, volume, weight and cost) written into the G-code and shown in the
-UI. ... The extrusion moves themselves are not affected." Prusa's profile bundle 2.5.14
-on sets it to 0.95 on the XL (and the MK4 and the Core One HF0.4 printers) and to 0.955
-on the Core One INDX 8T (his INDX's profile); Derek's PC took that bundle with
-PrusaSlicer 2.9.7 on 2026-11-02 (~17:00 local). So the footer is the slicer's count times 0.95, while FCC's walk counts the
-moves: every XL print sliced since walked 5.3% over its footer, and the 2% check (Group
-56.2 for a cancel, 65.2 (a) for a finished print) named its heads each time ("FCC's
-G-code walk of '/usb/BOW~7671.BGC' came to 9.82g against the slicer's 9.33g for XL-3
-(+5.3%)", prod, 2026-12-04 00:16).
+UI. ... The extrusion moves themselves are not affected." It writes the setting into
+every file, as 1 when the printer profile leaves it unset. Prusa's printer profiles set
+it from their 2.5.14 bundle on: 0.95 on most current Prusa printers (the XL, MK4 / MK4S,
+MK3.5 / MK3.9, Core One and Core One L, their MMU3 versions too), 0.955 on the Core One
+INDX (8T and 4T); the MK3S keeps 1, and so do Derek's own printer presets, which don't
+hold the setting (all 16 on 2026-12-05, his INDX ones included). Derek's PC took that
+bundle with PrusaSlicer 2.9.7 on 2026-11-02 (~17:00 local). A file from one of Prusa's
+profiles has a footer that is the slicer's count times the factor, while FCC's walk
+counts the moves: every XL print sliced from Prusa's own profile since walked 5.3% over
+its footer, and the 2% check (Group 56.2 for a cancel, 65.2 (a) for a finished print)
+named its heads each time ("FCC's G-code walk of '/usb/BOW~7671.BGC' came to 9.82g
+against the slicer's 9.33g for XL-3 (+5.3%)", prod, 2026-12-04 00:16).
 
-No charge was wrong, and none changes here: a completion charges the footer, and a
-cancel charges the footer's grams times the walk's own fraction, where the factor
-cancels out. measure_filament_usage now scales its whole-file figure by the file's
-factor (read from its config block, `prusalink_api._filament_compensation`), which
-bgcode_decode appends from a .bgcode's Slicer-Metadata block for every print that has
-it, so the walk lands on the footer again, and a real misread still speaks, saying the
-figure was scaled.
+No charge was wrong: a completion charges the footer, and a cancel charges the footer's
+grams times the walk's own fraction, where the factor cancels out. measure_filament_usage
+now scales its whole-file figure by the file's factor (read from its config block,
+`prusalink_api._filament_compensation`), which bgcode_decode appends from a .bgcode's
+Slicer-Metadata block when it isn't 1, so the walk lands on the footer again, and a real
+misread still speaks, saying the figure was scaled (but not for a head the walk saw
+nothing of: 0.00g is scaled by nothing). One charge moves: a tool whose whole-file walk
+gives it nothing (a file whose moves don't match its footer) is charged in the footer's
+units, the factor included.
 
-The two fixtures are real slices of two 5 mm cubes on T0 and T1, PrusaSlicer 2.9.7 with
-Prusa's 2.5.16 bundle, "Original Prusa XL - 5T Input Shaper 0.4 nozzle" (their inputs
-and how to slice them again: the git-ignored .captures/xlis-compensation-2026-12-04/).
+The fixtures are real slices of two 5 mm cubes on T0 and T1, PrusaSlicer 2.9.7 with
+Prusa's 2.5.16 bundle: "Original Prusa XL - 5T Input Shaper 0.4 nozzle" (plain and
+binary, 0.95) and "Prusa CORE One INDX 8T 0.25 nozzle" (binary, at its 0.955 and at 1).
+Their inputs and how to slice them again: the git-ignored
+.captures/xlis-compensation-2026-12-04/ and .captures/indx-compensation-2026-12-05/.
 
-Red on 072fee6b (origin/dev): 29 of the 33 cases. The four green there are pins: the
-tag scan of both fixtures, and the unchanged cancel charge of the plain fixture and of
-the made-up file (the binary fixture's is red there, its decoder dropping the setting).
+Red on 072fee6b (origin/dev): 37 of the 48 cases. The eleven green there: the pins (the
+tag scan of both XL fixtures, and the unchanged cancel charge of the plain fixture and of
+the made-up file; the binary fixture's is red there, its decoder dropping the setting),
+and what was already so: a file at 1 decoded as before (four cases) and the INDX one's
+completion quiet, the fallback at 1, and the unreadable cancel's lines. Red on 79f4b272
+(the fix before its review): 8 of the 15 cases the review added (a factor of 1 appended,
+and the lines' words for a head the walk saw nothing of and for factors that differ).
 """
 from __future__ import annotations
 
@@ -51,6 +63,10 @@ from test_deduct_accuracy_56 import (  # noqa: F401  (logs: a fixture)
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PLAIN = os.path.join(_HERE, "fixtures", "xlis_two_cubes.gcode")
 _BINARY = os.path.join(_HERE, "fixtures", "xlis_two_cubes.bgcode")
+# The same two cubes on Prusa's own Core One INDX 8T profile (0.955), and the same slice
+# with the factor at 1, which is what Derek's own printer presets write.
+_INDX = os.path.join(_HERE, "fixtures", "indx_two_cubes.bgcode")
+_INDX_COMP1 = os.path.join(_HERE, "fixtures", "indx_two_cubes_comp1.bgcode")
 _FILE = "/usb/BOW~7671.BGC"
 
 
@@ -129,6 +145,67 @@ def test_pin_the_real_slices_hold_no_tag_fcc_doesnt_know(path):
 
 
 # --------------------------------------------------------------------------- #
+# A real Core One INDX pair: Prusa's 0.955, and the same slice at 1           #
+# --------------------------------------------------------------------------- #
+
+def test_a_real_indx_slice_walks_to_its_footer_once_its_compensation_is_read():
+    """Prusa's own INDX 8T profile writes 0.955: the walk came to the footer / 0.955
+    (+4.7%), as on a print from Prusa's INDX profile."""
+    measured = prusalink_api.measure_filament_usage(_text(_INDX), [])
+    assert measured["footer"] == {0: 0.15, 1: 0.13}
+    for tool in (0, 1):
+        assert measured["whole"][tool] == pytest.approx(measured["footer"][tool], rel=1e-3), measured
+    assert measured["compensation"] == {0: 0.955, 1: 0.955}
+
+
+def test_a_real_indx_slice_at_1_decodes_exactly_as_before():
+    """The factor at 1, what Derek's own printer presets write (they don't hold the
+    setting, and PrusaSlicer 2.9.7 fills in 1): the decoder appends nothing, so the file
+    reads as every file did before 2.9.7."""
+    text = _text(_INDX_COMP1)
+    assert "prusaslicer_config" not in text
+    assert text.endswith("; filament used [g] = 0.16, 0.14, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00\n")
+    measured = prusalink_api.measure_filament_usage(text, [])
+    assert measured["footer"] == {0: 0.16, 1: 0.14} and measured["compensation"] == {}
+    for tool in (0, 1):
+        assert measured["whole"][tool] == pytest.approx(measured["footer"][tool], rel=1e-3), measured
+
+
+def test_pin_the_indx_pair_holds_the_same_moves():
+    """Pin: the two files differ only in their footers and the 0.955 file's setting, so
+    whatever differs in their charges comes from the footer."""
+    scaled, plain = _text(_INDX), _text(_INDX_COMP1)
+    footer = "\n; filament used [mm] ="
+    assert scaled[:scaled.index(footer)] == plain[:plain.index(footer)]
+    assert scaled.endswith("; prusaslicer_config = begin\n; used_filament_compensation = 0.955\n"
+                           "; prusaslicer_config = end\n")
+
+
+@pytest.mark.parametrize("path, footer", [(_INDX, {0: 0.15, 1: 0.13}), (_INDX_COMP1, {0: 0.16, 1: 0.14})],
+                         ids=["0.955", "1"])
+def test_a_real_indx_slices_completion_says_nothing(path, footer, logs, monkeypatch):
+    monkeypatch.setattr(print_deduct, "_PARSE_GAP_MIN_G", 0.0)
+    usage, terminal = _completion(_text(path))
+    assert terminal is None and usage == footer
+    assert _gap_lines(logs) == []
+
+
+def test_pin_the_compensation_changes_no_cancel_charge_of_a_real_indx_file():
+    """The 0.955 file, and the same text with the factor written as 1.000 (the same
+    length, so each cut lands on the same byte), are charged the same at every whole
+    percent, cut where the printer's progress puts it."""
+    with open(_INDX, "rb") as fh:
+        decoded = bgcode_decode.decode_bgcode(fh.read())
+    text = decoded["gcode"]
+    plain = text.replace("used_filament_compensation = 0.955", "used_filament_compensation = 1.000")
+    assert plain != text and len(plain) == len(text)
+    assert prusalink_api._filament_compensation(plain, [0, 1]) == {}
+    cuts = [bgcode_decode.progress_to_decoded_fraction(decoded, k / 100) for k in range(1, 100)]
+    assert (prusalink_api.measure_filament_usage(text, cuts)["partials"]
+            == prusalink_api.measure_filament_usage(plain, cuts)["partials"])
+
+
+# --------------------------------------------------------------------------- #
 # The 2% check                                                                 #
 # --------------------------------------------------------------------------- #
 
@@ -169,6 +246,61 @@ def test_a_cancels_line_says_the_figure_was_scaled_too(logs):
         "this file."]
 
 
+def test_a_cancel_whose_moves_fcc_cant_read_names_no_factor(logs):
+    """0.00g is scaled by nothing, so a line for a head the walk saw nothing of names no
+    factor (2026-12-05 review)."""
+    g = "M83\nT0\nG1 X1\n" + _footer([95, 190], [95, 190]) + _config("0.95")
+    usage, terminal = _cancel_usage(g, 0.5, _XL_PM, filename=_FILE)
+    assert usage is None and terminal["reason"] == "unreadable_moves"
+    assert [m for m, a in _gap_lines(logs)] == [
+        "⚠️ XL XL-1: FCC's G-code walk of '/usb/BOW~7671.BGC' came to 0.00g for this head against the "
+        "slicer's 95.00g (-100.0%). Nothing was charged from this file: FCC can't read its moves.",
+        "⚠️ XL XL-2: FCC's G-code walk of '/usb/BOW~7671.BGC' came to 0.00g for this head against the "
+        "slicer's 190.00g (-100.0%). Nothing was charged from this file: FCC can't read its moves."]
+
+
+def test_a_finished_prints_line_names_no_factor_for_a_head_the_walk_saw_nothing_of(logs):
+    """T0 lands on its footer (100 mm times 0.95); T1 walks to nothing."""
+    g = "M83\nT0\nG1 X10 E100\n" + _footer([95, 190], [95, 190]) + _config("0.95")
+    usage, terminal = _completion(g)
+    assert terminal is None and usage == {0: 95.0, 1: 190.0}
+    assert [m for m, a in _gap_lines(logs)] == [
+        "⚠️ XL: FCC's G-code walk of '/usb/BOW~7671.BGC' came to 0.00g against the slicer's 190.00g "
+        "for XL-2 (-100.0%). This finished print was charged the slicer's figures, so its charge stands, "
+        "but FCC reads this file differently from the slicer: a cancelled print like it would charge "
+        "XL-2 nothing."]
+
+
+def test_heads_whose_factors_differ_are_named_with_theirs(logs):
+    """PrusaSlicer writes one number, but the reader takes a list tool by tool: "0.95,1"
+    scales T0's figure and not T1's, and the line says which."""
+    g = "M83\nT0\nG1 X10 E110\nT1\nG1 X20 E220\n" + _footer([95, 200], [95, 200]) + _config("0.95,1")
+    usage, terminal = _completion(g)
+    assert terminal is None and usage == {0: 95.0, 1: 200.0}
+    assert [m for m, a in _gap_lines(logs)] == [
+        "⚠️ XL: FCC's G-code walk of '/usb/BOW~7671.BGC', times the file's Used filament compensation "
+        "(0.95 for XL-1 and 1 for XL-2), came to 104.50g against the slicer's 95.00g for XL-1 (+10.0%) "
+        "and 220.00g against 200.00g for XL-2 (+10.0%). This finished print was charged the slicer's "
+        "figures, so its charge stands, but FCC reads this file differently from the slicer: a "
+        "cancelled print like it would be charged wrong."]
+
+
+@pytest.mark.parametrize("comp, want", [("1", 20.0), ("0.95", 19.0)], ids=["1", "0.95"])
+def test_a_tool_the_whole_walk_gives_nothing_is_charged_in_the_footers_units(comp, want, logs):
+    """The walk's one fallback: a tool whose whole-file walk gives it nothing is charged
+    mm times the footer's g/mm, times the factor, as the footer is. The review's file: an
+    MMU print whose footer names only T1, its first moves made before any T; a cut before
+    its 'T0' folds them onto T1, which the whole walk, having seen T0, gives nothing."""
+    mmu = ("; prusaslicer_config = begin\n; extra_loading_move = 0\n; nozzle_diameter = 0.4,0.4\n"
+           "; parking_pos_retraction = 0\n; single_extruder_multi_material = 1\n"
+           f"; used_filament_compensation = {comp}\n; wipe_tower = 1\n; prusaslicer_config = end\n")
+    g = "M83\nG1 X1 E10\nG1 X2 E10\nT0\nG1 X3 E10\n" + _footer([0, 50], [0, 50]) + mmu
+    cut = (len("M83\nG1 X1 E10\nG1 X2 E10\n") + 1) / len(g.encode())
+    assert prusalink_api.measure_filament_usage(g, [cut])["partials"] == [{1: want}]
+    usage, terminal = _cancel_usage(g, cut, _XL_PM, filename=_FILE)
+    assert terminal is None and usage == {1: want}
+
+
 @pytest.mark.parametrize("path", [_PLAIN, _BINARY, None], ids=["real-plain", "real-binary", "made-up"])
 def test_pin_the_compensation_changes_no_cancel_charge(path, logs):
     """Pin (green on the base too, but for the binary fixture, whose decoded text had no
@@ -205,7 +337,7 @@ _MMU_META = (b"extra_loading_move=-52\nnozzle_diameter=0.4,0.4,0.4\nparking_pos_
              b"single_extruder_multi_material=1\nused_filament_compensation=0.95\nwipe_tower=1\n")
 
 
-def test_decode_appends_the_compensation_for_any_print_that_has_it():
+def test_decode_appends_a_compensation_other_than_1_for_any_print():
     g = bgcode_decode.decode_bgcode(_bgcode(_XL_META))["gcode"]
     assert g == (_BODY + "\n; filament used [mm] = 95, 190\n; filament used [g] = 95, 190\n"
                  "; prusaslicer_config = begin\n; used_filament_compensation = 0.95\n"
@@ -232,6 +364,23 @@ def test_decode_reads_the_compensation_from_a_crlf_block():
     g = bgcode_decode.decode_bgcode(_bgcode(_XL_META.replace(b"\n", b"\r\n")))["gcode"]
     assert g.endswith("; used_filament_compensation = 0.95\n; prusaslicer_config = end\n"), g[-200:]
     assert prusalink_api._filament_compensation(g, [0, 1]) == {0: 0.95, 1: 0.95}
+
+
+@pytest.mark.parametrize("value", [b"1", b"1.0", b"1.000", b"abc"], ids=["1", "1.0", "1.000", "not-a-number"])
+def test_decode_appends_nothing_for_a_factor_of_1(value):
+    """PrusaSlicer 2.9.7 writes the setting into every file, as 1 when the profile leaves
+    it unset (Derek's own printer presets all do), and a value that isn't a number gives
+    the walk no factor either: such a file decodes exactly as before 2.9.7, and an MMU
+    print's block holds its own settings only (2026-12-05 review)."""
+    setting = b"used_filament_compensation=0.95"
+    g = bgcode_decode.decode_bgcode(_bgcode(_XL_META.replace(setting, setting[:-4] + value)))["gcode"]
+    assert g == _BODY + "\n; filament used [mm] = 95, 190\n; filament used [g] = 95, 190\n"
+    g = bgcode_decode.decode_bgcode(_bgcode(_MMU_META.replace(setting, setting[:-4] + value)))["gcode"]
+    assert g.endswith(
+        "; prusaslicer_config = begin\n"
+        "; single_extruder_multi_material = 1\n; wipe_tower = 1\n; parking_pos_retraction = 84\n"
+        "; extra_loading_move = -52\n; nozzle_diameter = 0.4,0.4,0.4\n"
+        "; prusaslicer_config = end\n"), g[-400:]
 
 
 # --------------------------------------------------------------------------- #

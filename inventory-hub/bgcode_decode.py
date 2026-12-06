@@ -335,13 +335,19 @@ def decode_bgcode(raw: bytes) -> Dict:
     # its end; a .bgcode keeps them in the Slicer-Metadata block, so the keys the walk
     # reads are appended in the plain file's own form, past all the moves like the
     # footer (no E, so the byte map holds), and only for such a print. The slicer's
-    # Used filament compensation goes in the same block for every print whose
-    # Slicer-Metadata block has it (2026-12-04): the footer is scaled by it, so the
-    # walk's 2% check reads it. A file with neither decodes exactly as before.
+    # Used filament compensation goes in the same block when it isn't 1 (2026-12-04):
+    # the footer is scaled by it, so the walk's 2% check reads it. PrusaSlicer 2.9.7
+    # writes the setting into every file, as 1 when the profile leaves it unset, so a
+    # file with neither an MMU print's keys nor a factor other than 1 decodes exactly
+    # as before.
     settings = []
     if slicer_cfg.get("single_extruder_multi_material") == "1":
         settings += [f"; {k} = {slicer_cfg[k]}\n" for k in _MMU_KEYS if k in slicer_cfg]
-    if _COMPENSATION_KEY in slicer_cfg:
+    try:
+        factor = float(slicer_cfg.get(_COMPENSATION_KEY, "1"))
+    except ValueError:
+        factor = 1.0          # no number: the walk would read no factor from it either
+    if factor != 1.0:
         settings.append(f"; {_COMPENSATION_KEY} = {slicer_cfg[_COMPENSATION_KEY]}\n")
     if settings:
         gcode += "; prusaslicer_config = begin\n" + "".join(settings) + "; prusaslicer_config = end\n"

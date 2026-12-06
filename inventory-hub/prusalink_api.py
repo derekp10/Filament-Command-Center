@@ -298,13 +298,18 @@ def _mmu_rule(gcode_content: str):
 # "Multiplier applied to the filament consumption statistics (length, volume, weight
 # and cost) written into the G-code and shown in the UI. It compensates for printers
 # that extrude slightly more or less than commanded. The extrusion moves themselves
-# are not affected." Prusa's profile bundle 2.5.14 on sets it to 0.95 on the XL, the
-# MK4 and the Core One HF0.4 profiles, and to 0.955 on the Core One INDX 8T, so the
-# footer is the slicer's count times it while the walk counts the moves: every XL
-# print sliced after Derek's 2026-11-02 update walked 5.3% over its footer, and the
-# 2% check named its heads on each one (2026-12-04). Read from the file's own config
-# block, as the MMU rule is: a plain .gcode's, or the line bgcode_decode appends from
-# a .bgcode's Slicer-Metadata block.
+# are not affected." One number (0.5 to 2), written into every file, as 1 when the
+# profile leaves it unset. Prusa's printer profiles set it from their 2.5.14 bundle
+# on: 0.95 on most current Prusa printers (the XL, MK4 / MK4S, MK3.5 / MK3.9, Core One
+# and Core One L, their MMU3 versions too), 0.955 on the Core One INDX; the MK3S keeps
+# 1, and so do Derek's own printer presets, which don't hold the setting (all 16 on
+# 2026-12-05, the two he saved in 2.9.7 included), so their files carry 1. A file from
+# one of Prusa's profiles has a footer that is the slicer's count times the factor,
+# while the walk counts the moves: every XL print sliced from Prusa's own profile
+# after Derek's 2026-11-02 update walked 5.3% over its footer, and the 2% check named
+# its heads on each one (2026-12-04). Read from the file's own config block, as the
+# MMU rule is: a plain .gcode's, or the line bgcode_decode appends from a .bgcode's
+# Slicer-Metadata block when the factor isn't 1.
 _COMPENSATION_RE = re.compile(
     r'(?m)^;[ \t]*used_filament_compensation[ \t]*=[ \t]*(.*?)[ \t\r]*$')
 
@@ -527,13 +532,17 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     slicer's count of the whole job, so a walk that over- or under-counts the file
     as a whole can't move a cancel's charge past it (since Group 64.5 / 64.6 the walk
     is the slicer's own count, to 0.005 mm per tool on every capture here). A tool
-    whose walk sums to nothing over the file falls back to mm × the footer's own g/mm
-    (a guard: the count only grows, so no walk reaches it).
+    whose whole-file walk gives it nothing falls back to mm × the footer's own g/mm
+    times the file's Used filament compensation, the footer's units. Only a file whose
+    moves don't match its footer gets there (its footer names one tool and its moves
+    another: a cut made before the first T folds them onto the footer's tool, and the
+    whole walk, which has seen a T, doesn't), and the 2% check names that tool.
 
-    A footer the slicer scaled by its Used filament compensation (2026-12-04: 0.95 on
-    the XL since Prusa's 2.5.14 profiles) is the slicer's count times that factor, so
-    the whole-file figure is scaled by it too, and walks to the footer again. A cut's
-    charge needs no factor: it is the footer's grams times the walk's own fraction.
+    A footer the slicer scaled by its Used filament compensation (2026-12-04: Prusa's
+    printer profiles since their 2.5.14 bundle) is the slicer's count times that
+    factor, so the whole-file figure is scaled by it too, and walks to the footer
+    again. A cut's charge needs no factor: it is the footer's grams times the walk's
+    own fraction.
 
     Critically this is PER-TOOLHEAD by construction: a tool never selected before
     the cancel sums to zero extrusion and is simply absent from that result (the XL

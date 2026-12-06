@@ -3486,9 +3486,10 @@ def _warn_parse_gap(printer_name, filename, measured, sole_position=None, charge
                 fates.append("would be charged wrong")
             if unseen:
                 fates.append(f"would charge {_esc(_and_list(unseen))} nothing")
+            scaled = [(tool, head) for (head, got, _w, _g), tool in zip(over, over_tools) if got > 0]
             state.add_log_entry(
                 f"⚠️ {_esc(printer_name)}: FCC's G-code walk of '{_esc(filename)}'"
-                f"{_compensation_words(measured, over_tools)} came to {figures}. This "
+                f"{_compensation_words(measured, scaled)} came to {figures}. This "
                 f"finished print was charged the slicer's figures, so its charge stands, but FCC reads "
                 f"this file differently from the slicer: a cancelled print like it "
                 f"{' and '.join(fates)}.", "WARNING", "ffaa00")
@@ -3499,23 +3500,30 @@ def _warn_parse_gap(printer_name, filename, measured, sole_position=None, charge
                     if charged else "Nothing was charged from this file: FCC can't read its moves.")
             state.add_log_entry(
                 f"⚠️ {_esc(printer_name)} {_esc(head)}: FCC's G-code walk of '{_esc(filename)}'"
-                f"{_compensation_words(measured, [tool])} came to "
+                f"{_compensation_words(measured, [(tool, head)] if got > 0 else [])} came to "
                 f"{got:.2f}g for this head against the slicer's {want:.2f}g ({gap:+.1f}%). {then}",
                 "WARNING", "ffaa00")
     except Exception as e:
         state.logger.debug(f"56.2 parse-gap check skipped for {printer_name}: {e}")
 
 
-def _compensation_words(measured, tools):
+def _compensation_words(measured, heads):
     """", times the file's Used filament compensation (0.95)," when the slicer scaled the
-    footer of any of `tools` by its Used filament compensation (2026-12-04: Prusa's XL
-    profiles since their 2.5.14 bundle), which scales the walk's figure the line gives
-    too (prusalink_api.measure_filament_usage's `compensation`), else ''."""
+    footer of any of `heads` (``[(tool, head name)]``: the figures the line gives that
+    the walk found something for, since 0.00g is scaled by nothing) by its Used
+    filament compensation (2026-12-04: Prusa's printer profiles since their 2.5.14
+    bundle), which scales the walk's figure the line gives too
+    (prusalink_api.measure_filament_usage's `compensation`), else ''. Heads whose
+    factors differ are named with theirs ("0.95 for XL-1 and 1 for XL-2"): PrusaSlicer
+    writes one number, but the reader takes a list tool by tool."""
     comp = (measured or {}).get("compensation") or {}
-    factors = sorted({comp[t] for t in tools if t in comp})
-    if not factors:
+    factors = [comp.get(tool, 1.0) for tool, _head in heads]
+    if all(f == 1.0 for f in factors):
         return ""
-    return f", times the file's Used filament compensation ({_and_list(f'{c:g}' for c in factors)}),"
+    if len(set(factors)) == 1:
+        return f", times the file's Used filament compensation ({factors[0]:g}),"
+    each = _and_list(f"{f:g} for {_esc(head)}" for f, (_tool, head) in zip(factors, heads))
+    return f", times the file's Used filament compensation ({each}),"
 
 
 def deduct_cancelled_print(printer_name, filename, job_id, reached_fraction,
