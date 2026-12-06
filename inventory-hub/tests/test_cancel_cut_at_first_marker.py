@@ -16,14 +16,17 @@ pushed out by then. Two floating-point slips moved that cut:
   1.8%; 2.59 g on a 147 g print); the slip under the percent lost a line.
 - A fraction handed over as byte / length can come back a hair under that byte
   (3940 / 30815 * 30815 = 3939.9999999999995), and measure_filament_usage's floor cut
-  one line short.
+  one line short. So did pushed_before's (whether a cancel inside an MMU print's first
+  load pushed anything out, which words its line uses), with the same floor of its own.
 
-Both round first now (to the millionth), and every whole percent is cut at its first
+All three round first now (to the millionth; the two cuts through one helper,
+prusalink_api._cut_byte), and every whole percent is cut at its first
 marker, as 94 of them always were. The 2026-06-12 scale check (51% and 76%) was made at
 two such percents. Found by the review of the Used filament compensation fix (its
 appended setting changed the decoded length, and so which cuts slipped).
 
-Red on 79f4b272 and on 072fee6b (origin/dev): all three cases.
+Red on 79f4b272 and on 072fee6b (origin/dev): all four cases; the fourth, pushed_before's
+cut, on e4034e47 too.
 """
 from __future__ import annotations
 
@@ -111,6 +114,25 @@ def test_a_fraction_of_byte_over_length_cuts_at_that_byte():
     else:
         pytest.fail("no file length puts B / L * L under B")
     assert prusalink_api.measure_filament_usage(text, [edge / length])["partials"] == [{0: 40.0}]
+
+
+def test_pushed_before_cuts_where_the_charge_does():
+    """pushed_before's own floor (2026-12-05, the same slip): a fraction B / L that comes
+    back a hair under B left out the line that ends at B, so a cancel whose only push
+    before its cut is that line read as one that pushed nothing out, while
+    measure_filament_usage counts it. Both cut through prusalink_api._cut_byte now."""
+    head = "M83\nT0\n" + "G1 X1 Y1\n" * 40 + "G1 X1 E1\n"
+    edge = len(head.encode())
+    for pad in range(1, 5000):
+        text = head + "G1 X2 E1\n" + _footer([2], [2]) + ";" + "x" * pad + "\n"
+        length = len(text.encode())
+        if (edge / length) * length < edge:
+            break
+    else:
+        pytest.fail("no file length puts B / L * L under B")
+    assert prusalink_api.measure_filament_usage(text, [edge / length])["partials"] == [{0: 1.0}]
+    assert prusalink_api.pushed_before(text, edge / length) is True
+    assert prusalink_api.pushed_before(text, (edge - 1) / length) is False
 
 
 def test_a_real_indx_cancel_at_14_percent_is_cut_at_its_first_p14(logs):

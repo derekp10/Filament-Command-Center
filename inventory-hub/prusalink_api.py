@@ -81,15 +81,26 @@ def parse_footer_usage(gcode_content: str) -> Dict[int, float]:
     return _parse_weights_from_match(m) if m else {}
 
 
+def _cut_byte(fraction, total_bytes: int) -> int:
+    """The byte a cut at `fraction` (0.0..1.0) of a `total_bytes`-long file falls on:
+    the walk counts each line that ends at or before it. Rounded to the millionth of a
+    byte before its floor: a fraction handed over as byte / length
+    (bgcode_decode.progress_to_decoded_fraction) comes back a hair under that byte in
+    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut one line
+    short, the one just before the M73 marker (2026-12-05 review)."""
+    return int(round(max(0.0, min(1.0, float(fraction))) * total_bytes, 6))
+
+
 def pushed_before(gcode_content: str, reached_fraction) -> bool:
     """Group 64 fix review (FW1): whether any tool pushed filament out before the cut
-    at `reached_fraction` (the file-byte fraction, as measure_filament_usage reads it),
-    counted with no MMU rule: an MMU print's first load is no filament used by the
-    slicer's count, though its E moves run (a purge line). False when nothing was
-    pushed out (a cancel during preheat), or the file can't be walked."""
+    at `reached_fraction` (the file-byte fraction, cut where measure_filament_usage
+    cuts it: _cut_byte), counted with no MMU rule: an MMU print's first load is no
+    filament used by the slicer's count, though its E moves run (a purge line). False
+    when nothing was pushed out (a cancel during preheat), or the file can't be
+    walked."""
     try:
         total = len(gcode_content.encode('utf-8'))
-        cut = int(max(0.0, min(1.0, float(reached_fraction))) * total)
+        cut = _cut_byte(reached_fraction, total)
         cuts, _whole = _walk_extrusion(gcode_content, [cut], 0, mmu=None)
         return any(mm > 0 for mm in cuts[0][0].values())
     except Exception:
@@ -544,10 +555,11 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     again. A cut's charge needs no factor: it is the footer's grams times the walk's
     own fraction.
 
-    Each cut is rounded to the millionth of a byte before its floor: a fraction handed
-    over as byte / length (bgcode_decode.progress_to_decoded_fraction) comes back a
-    hair under that byte in floating point (3940 / 30815 × 30815 = 3939.9999999999995),
-    which cut one line short, the one just before the M73 marker (2026-12-05 review).
+    Each cut is rounded to the millionth of a byte before its floor (_cut_byte, which
+    pushed_before cuts with too): a fraction handed over as byte / length
+    (bgcode_decode.progress_to_decoded_fraction) comes back a hair under that byte in
+    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut one line
+    short, the one just before the M73 marker (2026-12-05 review).
 
     Critically this is PER-TOOLHEAD by construction: a tool never selected before
     the cancel sums to zero extrusion and is simply absent from that result (the XL
@@ -589,8 +601,7 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     compensation = _filament_compensation(gcode_content, g_per_mm)
 
     total_bytes = len(gcode_content.encode('utf-8'))
-    cut_bytes = [int(round(max(0.0, min(1.0, float(f))) * total_bytes, 6))
-                 for f in reached_fractions]
+    cut_bytes = [_cut_byte(f, total_bytes) for f in reached_fractions]
 
     # When the gcode carries no explicit `Tn` (a single-material print whose
     # one tool is selected outside the body, common on MMU), attribute all
