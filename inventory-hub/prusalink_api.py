@@ -86,8 +86,9 @@ def _cut_byte(fraction, total_bytes: int) -> int:
     the walk counts each line that ends at or before it. Rounded to the millionth of a
     byte before its floor: a fraction handed over as byte / length
     (bgcode_decode.progress_to_decoded_fraction) comes back a hair under that byte in
-    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut one line
-    short, the one just before the M73 marker (2026-12-05 review)."""
+    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut a byte
+    short and left out the line just before the M73 marker (2026-12-05 review; on
+    every real file that line is blank, so no charge moved)."""
     return int(round(max(0.0, min(1.0, float(fraction))) * total_bytes, 6))
 
 
@@ -157,11 +158,17 @@ def fetch_cancel_gcode(ip_address: str, api_key: str, filename: str,
     """Download + decode a print file for the cancelled-print parser.
 
     Returns ``{"gcode": ascii_text, "fraction": effective_fraction}`` or None on
-    failure. For binary G-code the printer's ``progress`` (a byte position in
-    the COMPRESSED .bgcode file) is remapped to the matching position in the
-    DECODED text, so the prefix-parse slices at the right point even though the
-    header/thumbnail/metadata blocks (which carry no extrusion) sit before the
-    G-code in the file. For plain ASCII gcode the fraction passes through.
+    failure. The printer's ``progress`` is the M73 percent it ran last (its
+    position in the file only for a file with no M73), so it is placed in the
+    file's text through the file's own M73 markers
+    (bgcode_decode.progress_to_decoded_fraction): for binary G-code in the DECODED
+    text, whose header/thumbnail/metadata blocks (which carry no extrusion) sit
+    before the G-code in the file, and for a plain .gcode in its own text
+    (bgcode_decode.m73_markers). A plain file used to be cut at progress × its
+    bytes, which on a real XL slice charged a cancel up to 13% of the print too
+    much, and too little early on (2026-12-05 review, S1: every print Derek's
+    printers ran was a .bgcode). A plain file with fewer than two markers keeps
+    that byte fraction: one with no M73 is reported by its position.
 
     `extra_fractions` (hotfix 2026-11-11): more progress values to cut the same
     file at, the print's recorded mid-print swaps (the run-out split's
@@ -192,9 +199,14 @@ def fetch_cancel_gcode(ip_address: str, api_key: str, filename: str,
                 return bgcode_decode.progress_to_decoded_fraction(dec, p)
             text = dec["gcode"]
         else:
-            def _remap(p):
-                return max(0.0, min(1.0, float(p)))
             text = raw.decode("utf-8", "replace")
+            plain = {"gcode": text, "m73": bgcode_decode.m73_markers(text)}
+            if len(plain["m73"]) >= 2:
+                def _remap(p):
+                    return bgcode_decode.progress_to_decoded_fraction(plain, p)
+            else:
+                def _remap(p):
+                    return max(0.0, min(1.0, float(p)))
         out = {"gcode": text, "fraction": _remap(reached_fraction)}
         if extra_fractions:
             out["fractions"] = [_remap(p) for p in extra_fractions]
@@ -535,9 +547,10 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
 
     A cancelled print's ``filament used [g]`` footer is the FULL-job estimate, so
     deducting it would massively over-charge. Instead the gcode is walked from the
-    start, summing each tool's real extrusion up to the byte actually reached
-    (PrusaLink ``progress`` is ``sd_percent_done`` = the gcode FILE-BYTE fraction)
-    and on to the end of the file. Each tool's charge is the share of its own
+    start, summing each tool's real extrusion up to the byte the print surely
+    reached (the printer's ``progress`` is the M73 percent it ran last, which
+    fetch_cancel_gcode places in the file through its M73 markers) and on to the end
+    of the file. Each tool's charge is the share of its own
     whole-file extrusion reached, times the footer's grams for that tool, never
     more than the footer: ``footer_g × partial_mm / whole_mm``. The footer is the
     slicer's count of the whole job, so a walk that over- or under-counts the file
@@ -558,8 +571,9 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     Each cut is rounded to the millionth of a byte before its floor (_cut_byte, which
     pushed_before cuts with too): a fraction handed over as byte / length
     (bgcode_decode.progress_to_decoded_fraction) comes back a hair under that byte in
-    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut one line
-    short, the one just before the M73 marker (2026-12-05 review).
+    floating point (3940 / 30815 × 30815 = 3939.9999999999995), which cut a byte
+    short and left out the line just before the M73 marker (2026-12-05 review; on
+    every real file that line is blank, so no charge moved).
 
     Critically this is PER-TOOLHEAD by construction: a tool never selected before
     the cancel sums to zero extrusion and is simply absent from that result (the XL
@@ -569,7 +583,9 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
         gcode_content: the FULL gcode file text (footer + body). Cut bytes are
             computed against this content's length, so it must be the whole file,
             not a Range subset.
-        reached_fractions: progress values 0.0..1.0 (``progress`` percent / 100).
+        reached_fractions: fractions 0.0..1.0 of `gcode_content`'s bytes, as
+            fetch_cancel_gcode places the printer's progress (its ``fraction``,
+            ``fractions`` and ``remap``), never the raw progress.
 
     Returns:
         ``{"partials": [{tool: grams}, ...], "whole": {tool: grams},
@@ -997,15 +1013,17 @@ def get_printer_job(filabridge_url: str, printer_name: str) -> Optional[Dict]:
 
     ``get_printer_state`` returns only the state enum; the cancelled-print
     detector (FilaBridge absorption design §9.3 / build slice 2a) also needs the
-    running job's filename, id, and byte-progress to compute the PARTIAL deduct.
+    running job's filename, id, and progress to compute the PARTIAL deduct.
     PrusaLink tears the job block down the instant a print STOPS, so the tracker
     calls this on every IN-PROGRESS poll and latches the values for use on the
     later terminal edge — reading it post-cancel returns nothing.
 
     Returns ``{"job_id", "filename", "progress", "file_meta"}`` or None when
     there's no active job or the printer is unreachable. ``progress`` is the
-    gcode FILE-BYTE fraction 0.0..1.0 (PrusaLink ``progress`` percent / 100 —
-    the same proxy ``parse_partial_filament_usage`` slices on). ``filename`` is
+    printer's progress 0.0..1.0 (PrusaLink's percent / 100): the M73 percent it
+    ran last (Buddy firmware; its position in the file only for a file with no
+    M73), which fetch_cancel_gcode places in the downloaded file through the
+    file's M73 markers, never a byte fraction of it. ``filename`` is
     the storage-relative path PrusaLink serves the gcode at
     (``file.refs.download``, else ``file.path`` / ``file.name``), ready to hand
     to ``download_gcode_content``. Fails open (None) on any error.

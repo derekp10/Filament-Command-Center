@@ -21,7 +21,8 @@ No charge was wrong: a completion charges the footer, and a cancel charges the f
 grams times the walk's own fraction, where the factor cancels out. measure_filament_usage
 now scales its whole-file figure by the file's factor (read from its config block,
 `prusalink_api._filament_compensation`), which bgcode_decode appends from a .bgcode's
-Slicer-Metadata block when it isn't 1, so the walk lands on the footer again, and a real
+Slicer-Metadata block when the walk would read a factor other than 1 from it (a list,
+read tool by tool, too), so the walk lands on the footer again, and a real
 misread still speaks, saying the figure was scaled (but not for a head the walk saw
 nothing of: 0.00g is scaled by nothing). One charge moves: a tool whose whole-file walk
 gives it nothing (a file whose moves don't match its footer) is charged in the footer's
@@ -41,6 +42,10 @@ and what was already so: a file at 1 decoded as before (four cases) and the INDX
 completion quiet, the fallback at 1, and the unreadable cancel's lines. Red on 79f4b272
 (the fix before its review): 8 of the 15 cases the review added (a factor of 1 appended,
 and the lines' words for a head the walk saw nothing of and for factors that differ).
+The independent check after it (2026-12-05 evening) added five: the three where the
+setting is a list, red on 48f39498 and every commit before it (the decoder read a list
+as one number, or dropped the setting), and two lists of 1, green everywhere (nothing
+appended, as before).
 """
 from __future__ import annotations
 
@@ -367,7 +372,8 @@ def test_decode_reads_the_compensation_from_a_crlf_block():
     assert prusalink_api._filament_compensation(g, [0, 1]) == {0: 0.95, 1: 0.95}
 
 
-@pytest.mark.parametrize("value", [b"1", b"1.0", b"1.000", b"abc"], ids=["1", "1.0", "1.000", "not-a-number"])
+@pytest.mark.parametrize("value", [b"1", b"1.0", b"1.000", b"abc", b"1,1", b"abc,1"],
+                         ids=["1", "1.0", "1.000", "not-a-number", "a-list-of-1", "a-list-of-1-and-a-word"])
 def test_decode_appends_nothing_for_a_factor_of_1(value):
     """PrusaSlicer 2.9.7 writes the setting into every file, as 1 when the profile leaves
     it unset (Derek's own printer presets all do), and a value that isn't a number gives
@@ -382,6 +388,24 @@ def test_decode_appends_nothing_for_a_factor_of_1(value):
         "; single_extruder_multi_material = 1\n; wipe_tower = 1\n; parking_pos_retraction = 84\n"
         "; extra_loading_move = -52\n; nozzle_diameter = 0.4,0.4,0.4\n"
         "; prusaslicer_config = end\n"), g[-400:]
+
+
+@pytest.mark.parametrize("value, want", [
+    (b"0.95,0.95,0.95,0.95,0.95", {0: 0.95, 1: 0.95}),
+    (b"1,0.95,1,1,1", {1: 0.95}),
+    (b"0.95,abc", {0: 0.95}),
+], ids=["a-list", "one-tool-of-a-list", "a-list-with-a-word"])
+def test_decode_appends_a_list_the_walk_would_read(value, want):
+    """The walk reads a list tool by tool (prusalink_api._filament_compensation), so the
+    decoder appends the setting whenever the walk would read a factor other than 1 from
+    it. It read the value as one number, and a list gave the walk nothing, so the 2%
+    check would have named the heads (2026-12-05 review; every file on hand writes one
+    value, so a list is only what the reader allows)."""
+    setting = b"used_filament_compensation=0.95"
+    g = bgcode_decode.decode_bgcode(_bgcode(_XL_META.replace(setting, setting[:-4] + value)))["gcode"]
+    assert g.endswith(f"; used_filament_compensation = {value.decode()}\n"
+                      "; prusaslicer_config = end\n"), g[-200:]
+    assert prusalink_api._filament_compensation(g, [0, 1]) == want
 
 
 # --------------------------------------------------------------------------- #
