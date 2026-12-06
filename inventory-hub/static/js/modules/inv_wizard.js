@@ -284,6 +284,23 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
         wizEl.addEventListener('input', (e) => {
             if (e.target && e.target.id === 'wiz-spool-price') window.wizardRefreshSpoolPriceMark();
         });
+        // Review of Group 66.10 (D2): a person's edit of the first colour (its hex box or its
+        // picker, whose own input fills the box with no event) makes the colour theirs: the
+        // edit open's #FFFFFF stand-in for a filament with no colour is then a white they
+        // chose, and Save sends it. Edit Spool's list puts its values in with an `input` too.
+        wizEl.addEventListener('input', (e) => {
+            if (_inDialog(e)) return;
+            const hex0 = document.getElementById('wiz-fil-color_hex_0');
+            if (hex0 && e.target && (e.target === hex0 || e.target === hex0.previousElementSibling)) {
+                wizardState.colorStandIn = false;
+            }
+        });
+        // Review of Group 66.10 (D5): a figure typed in Density is the person's, even one equal
+        // to FCC's, so it no longer follows the material (code that fills the box fires no
+        // input). An emptied box is filled again at the next material, as before.
+        wizEl.addEventListener('input', (e) => {
+            if (e.target && e.target.id === 'wiz-fil-density') wizardState.densityFilled = null;
+        });
         wizEl.addEventListener('click', (e) => {
             const chip = e.target && e.target.closest ? e.target.closest('.dynamic-chip') : null;
             if (chip) window.wizardNoteExtraTouched(chip);
@@ -1434,6 +1451,7 @@ const wizardReset = () => {
     document.getElementById('wiz-fil-density').value = '1.24';
     // Group 66.10: FCC's own figure, so the box follows the material until a figure is typed.
     wizardState.densityFilled = '1.24';
+    wizardState.colorStandIn = false;
     window.wizardShowDensityNote(null, '');
     // Group 66.10 (call 5): the filament's Purchase Link the list carries (Edit Spool only).
     const purchaseCarry = document.getElementById('wiz-fil-purchase-carry');
@@ -2026,6 +2044,19 @@ window.wizardShowDensityNote = (got, material) => {
     note.style.display = words ? '' : 'none';
 };
 
+// The material's type, as the table names it (its first word the table knows: PLA, PETG,
+// PA11, ...), or null.
+const _wizMaterialType = (text) => {
+    const t = window.FCC_DENSITY_TABLE || { types: [], same: {} };
+    const words = String(text == null ? '' : text).match(/[\p{L}\p{N}%]+/gu) || [];
+    for (const w of words) {
+        const u = w.toUpperCase();
+        const k = Object.prototype.hasOwnProperty.call(t.same, u) ? t.same[u] : u;
+        if (t.types.includes(k)) return k;
+    }
+    return null;
+};
+
 // Group 66.10 (call 3 (b)): the Density box follows the material from the one table only
 // while it is empty or still shows the figure FCC last put there (wizardState.densityFilled):
 // a figure the person typed, or the filament's own in Edit Spool, stays. It used to put its
@@ -2037,7 +2068,16 @@ window.wizardAutoUpdateDensity = () => {
     if (!matInput || !densInput) return;
     const shown = String(densInput.value || '').trim();
     if (shown !== '' && shown !== wizardState.densityFilled) return;
-    const got = window.fccDensityFor(matInput.value, { prusament: _wizVendorIsPrusament() });
+    // Review of Group 66.10 (D4): a Prusament template's figure came from its whole material
+    // and its product name (the reader's line: Tungsten 75% from the name), and any key typed
+    // in Material turned 4.00 into PETG's 1.27. While the material is still of the template's
+    // type it is looked up as the template did; a material of another type follows its own.
+    const tpl = wizardState.externalMetaData;
+    const kind = _wizMaterialType(matInput.value);
+    const asTpl = !!(tpl && tpl.density_source === 'fcc_table' && kind && kind === _wizMaterialType(tpl.material));
+    const got = asTpl
+        ? window.fccDensityFor(matInput.value, { name: tpl.name, prusament: true })
+        : window.fccDensityFor(matInput.value, { prusament: _wizVendorIsPrusament() });
     const figure = got.density.toFixed(2);
     densInput.value = figure;
     wizardState.densityFilled = figure;
@@ -2369,7 +2409,7 @@ window.wizardOpenWeightEntry = () => {
 window.WIZ_SCAN_STATE_KEYS = ['isDirty', 'changeSeq', 'lockedAfterSuccess', 'touchedExtras', 'touchedNative',
     'spoolPriceFrom', 'spoolEmptyWeightFrom', 'spoolEmptyWeightVendorId', 'filEmptyWeightFrom',
     'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion',
-    'densityFilled'];
+    'densityFilled', 'colorStandIn'];
 // What they can't (set by an open, a pick, a Save or a read), or what is put back
 // another way (typedSinceReset: the scanned box's own entry). A key that changes one of
 // these all the same is noted in window.wizardScanUntracked, which the scan tests read.
@@ -5560,6 +5600,12 @@ const _wizFilTop = (isEdit) => {
     const int = (id) => (v(id) !== '' ? parseInt(v(id)) : null);
     const colorInputs = Array.from(document.querySelectorAll('input[id^="wiz-fil-color_hex_"]'));
     const colors = colorInputs.map(i => i.value.replace('#', '').toUpperCase()).filter(c => c.length === 6);
+    // Review of Group 66.10 (D2): the edit open's #FFFFFF stand-in for a filament with no
+    // colour is no colour while nobody has touched it (wizardState.colorStandIn): the
+    // baseline took it as the filament's white, so a white the person typed, or Edit Spool's
+    // list put in, equalled it and was never sent.
+    const standIn = isEdit && wizardState.colorStandIn === true && colorInputs.length === 1
+        && colors.length === 1 && colors[0] === 'FFFFFF';
     const top = {
         name: v('wiz-fil-color_name') || (isEdit ? null : 'Unknown'),
         material: v('wiz-fil-material') || null,
@@ -5570,7 +5616,7 @@ const _wizFilTop = (isEdit) => {
         spool_weight: (isEdit && wizardFilEmptyWeightIsInherited()) ? null : num('wiz-fil-empty_weight'),
         diameter: v('wiz-fil-diameter') !== '' ? parseFloat(v('wiz-fil-diameter')) : (isEdit ? null : 1.75),
         density: v('wiz-fil-density') !== '' ? parseFloat(v('wiz-fil-density')) : (isEdit ? null : 1.24),
-        color_hex: colors.length > 0 ? colors[0] : (isEdit ? null : 'FFFFFF'),
+        color_hex: standIn ? null : (colors.length > 0 ? colors[0] : (isEdit ? null : 'FFFFFF')),
         settings_extruder_temp: int('wiz-fil-settings_extruder_temp'),
         settings_bed_temp: int('wiz-fil-settings_bed_temp'),
     };
@@ -5618,6 +5664,10 @@ const _wizShowBox = (id) => {
     setTimeout(() => { try { box.focus(); } catch (_) { /* gone */ } }, 0);
 };
 
+// Review of Group 66.10 (D3): `fPayload` is what the Save SENT. A field it left out
+// (unchanged, or emptied where emptying is no clear) keeps what the window's record holds,
+// as Spoolman keeps it: from the form, an emptied Material or the hex box's stand-in was
+// recorded as the filament's, and the next QR's link check and Edit Spool's list read it.
 function wizardSavedFilament(origSent, shown, fPayload) {
     if (!fPayload || !origSent) return;
     const cur = wizardState.editFilamentOriginal || origSent;
@@ -5636,14 +5686,17 @@ function wizardSavedFilament(origSent, shown, fPayload) {
         if (!has(k)) return;
         if (sentExtra[k] === window.FCC_DELETE_EXTRA) delete extra[k]; else extra[k] = sentExtra[k];
     });
-    const next = Object.assign({}, cur, {
-        name: fPayload.name || '',
-        material: fPayload.material || '',
-        color_hex: String(fPayload.color_hex || '').replace(/^#/, '').toLowerCase(),
-        multi_color_hexes: String(fPayload.multi_color_hexes || '').replace(/[#\s]/g, '').toLowerCase(),
-        multi_color_direction: String(fPayload.multi_color_direction || '').toLowerCase(),
-        extra,
-    });
+    const sentTop = (k) => Object.prototype.hasOwnProperty.call(fPayload, k);
+    const next = Object.assign({}, cur, { extra });
+    if (sentTop('name')) next.name = fPayload.name || '';
+    if (sentTop('material')) next.material = fPayload.material || '';
+    if (sentTop('color_hex')) next.color_hex = String(fPayload.color_hex || '').replace(/^#/, '').toLowerCase();
+    if (sentTop('multi_color_hexes')) {
+        next.multi_color_hexes = String(fPayload.multi_color_hexes || '').replace(/[#\s]/g, '').toLowerCase();
+    }
+    if (sentTop('multi_color_direction')) {
+        next.multi_color_direction = String(fPayload.multi_color_direction || '').toLowerCase();
+    }
     if (shown != null) {
         next.vendor_id = _wizVendorMapped(shown);
         wizardState.vendorUnsure = false;
@@ -5879,7 +5932,6 @@ const _wizardSubmitInner = async () => {
         // (the top-level ones read from the boxes, and the whole payload before Edit Spool
         // left the unchanged ones out).
         let topAtSave = null;
-        let fShownAtSave = null;
         // The manufacturer the Vendor box showed at this Save (Group 66.9 review): Edit
         // Spool leaves an unchanged one out of f_payload, and the label diff still compares
         // what the box showed, so an unchanged one reads as no change.
@@ -6056,12 +6108,21 @@ const _wizardSubmitInner = async () => {
             // a filament with no colour (R-N1), 1000 g over one with no net weight. A field the
             // Save changes itself (the spool's own empty weight going to a filament with none)
             // differs from the box, so it still goes. What the form showed, all of it, is what
-            // the label check and the baseline read.
-            fShownAtSave = JSON.parse(JSON.stringify(f_payload));
+            // the baseline reads (topAtSave); the label check and the window's record of the
+            // filament read what the Save sends (review of Group 66.10, D3).
             if (isWizardEdit && wizardState.filShown) {
                 const base = wizardState.filShown;
+                // Review of Group 66.10 (D1): Spoolman checks a filament's colours and their
+                // direction together (a gradient's colours with no direction, or a direction
+                // with no colours, is refused, and the whole filament write with it), so when
+                // either changed both go, with the single colour when it goes back to one, as
+                // Edit Filament sends them.
+                const multiChanged = ['multi_color_hexes', 'multi_color_direction'].some((k) =>
+                    Object.prototype.hasOwnProperty.call(f_payload, k) && !_wizSameFil(f_payload[k], base[k]));
+                const COLOUR_KEYS = ['color_hex', 'multi_color_hexes', 'multi_color_direction'];
                 WIZ_FIL_TOP_KEYS.forEach((k) => {
                     if (!Object.prototype.hasOwnProperty.call(f_payload, k)) return;
+                    if (multiChanged && COLOUR_KEYS.includes(k)) return;
                     // A box the person emptied is a clear (Group 54.5), sent whatever the
                     // baseline says: an inherited empty weight's baseline is none.
                     if (f_payload[k] === null && wizardNativeCleared('fil', k)) return;
@@ -6237,7 +6298,7 @@ const _wizardSubmitInner = async () => {
             // Group 66.9 review round 2: the manufacturer's and the links' baselines are what
             // this Save sent (its filament write ran before any move, so a partial landed it).
             if (isWizardEdit && sameForm) {
-                wizardSavedFilament(filOrigSent, vendorShown, fShownAtSave || f_payload);
+                wizardSavedFilament(filOrigSent, vendorShown, f_payload);
                 if (topAtSave) wizardState.filShown = topAtSave;
                 wizardSavedLinks(linksSent);
             }
@@ -6339,14 +6400,25 @@ const _wizardSubmitInner = async () => {
                 const orig = filOrigSent;
                 // 25.3 — shared diff (includes original_color now); see
                 // window.wizardBuildFilamentLabelDiff.
-                const shownBase = fShownAtSave || f_payload;
-                const shownPayload = (vendorShown != null && shownBase.vendor_id == null)
-                    ? Object.assign({}, shownBase, { vendor_id: vendorShown }) : shownBase;
+                // Review of Group 66.10 (D3): what the filament holds once this write
+                // lands, its record as this Save's form opened it with each field the Save
+                // sent laid over it. A field the Save left out (unchanged, or emptied where
+                // emptying is no clear) keeps what Spoolman holds: diffed from the form, an
+                // emptied Material, Color Name or hex, and an untouched Save of a filament
+                // with no colour (the hex box's #FFFFFF stand-in), said "You changed …" and
+                // flagged every spool's label, though nothing was written.
+                const held = Object.assign({}, orig, {
+                    extra: Object.assign({}, orig.extra || {}, f_payload.extra || {}),
+                });
+                ['name', 'material', 'vendor_id', 'color_hex', 'multi_color_hexes', 'multi_color_direction']
+                    .forEach((k) => {
+                        if (Object.prototype.hasOwnProperty.call(f_payload, k)) held[k] = f_payload[k];
+                    });
                 const { changedNative, changedExtras } =
-                    window.wizardBuildFilamentLabelDiff(orig, shownPayload);
+                    window.wizardBuildFilamentLabelDiff(orig, held);
                 window._maybePromptLabelReprint(
                     target_fid,
-                    shownBase.name || `Filament #${target_fid}`,
+                    held.name || `Filament #${target_fid}`,
                     changedNative, changedExtras, orig.extra,
                 );
             }
@@ -6952,6 +7024,9 @@ window.openEditWizard = async (spoolId) => {
             let colorPayload = f.multi_color_hexes || (f.extra && f.extra.color_hexes) || f.color_hex || 'FFFFFF';
             let colorDirection = f.multi_color_direction || (f.extra && f.extra.multi_color_direction) || 'longitudinal';
             if (window.wizardPopulateColors) window.wizardPopulateColors(colorPayload, colorDirection);
+            // Review of Group 66.10 (D2): #FFFFFF drawn for a filament with no colour is a
+            // stand-in, no colour of its own, until a person touches it.
+            wizardState.colorStandIn = !(f.multi_color_hexes || (f.extra && f.extra.color_hexes) || f.color_hex);
             
             document.getElementById('wiz-fil-diameter').value = f.diameter || 1.75;
             document.getElementById('wiz-fil-density').value = f.density || 1.24;
@@ -7174,7 +7249,8 @@ window.fccMaterialTagWords = (material, known) => {
     const found = [];
     [...list].sort((a, b) => String(b).length - String(a).length).forEach((tag) => {
         const esc = String(tag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const hit = new RegExp(`(^|[^A-Za-z0-9])${esc}(?=$|[^A-Za-z0-9])`, 'i').exec(masked);
+        // Review of Group 66.10 (C4): any letter or digit is part of a word, as below.
+        const hit = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'iu').exec(masked);
         if (!hit) return;
         const at = hit.index + hit[1].length;
         const len = hit[0].length - hit[1].length;
@@ -7184,7 +7260,10 @@ window.fccMaterialTagWords = (material, known) => {
     const tags = found.sort((a, b) => a.at - b.at).map((f) => f.tag);
     const t = window.FCC_DENSITY_TABLE || { types: [], same: {} };
     const toks = [];
-    const re = /[A-Za-z0-9%]+/g;
+    // Review of Group 66.10 (C4): any letter (é, Ü, Ñ) or digit. On ASCII alone a word was
+    // cut at its first other letter: "PLA Café" offered "Caf", and Make it a tag left
+    // Material "PLA é" and put "Caf" in Spoolman's list.
+    const re = /[\p{L}\p{N}%]+/gu;
     let m;
     while ((m = re.exec(masked))) toks.push({ w: m[0], at: m.index, end: m.index + m[0].length });
     const typeAt = toks.findIndex((k) => {
@@ -7194,7 +7273,16 @@ window.fccMaterialTagWords = (material, known) => {
     const unknown = [];
     if (typeAt < 0) return { tags, unknown };
     let run = null;
-    const close = () => { if (run) unknown.push(text.slice(run.at, run.end)); run = null; };
+    // A run that opens a bracket takes its closing one (C4: "Tungsten 75% (high-flow" lost it).
+    const count = (s, re2) => (s.match(re2) || []).length;
+    const close = () => {
+        if (!run) return;
+        let end = run.end;
+        while (count(text.slice(run.at, end), /[([{]/g) > count(text.slice(run.at, end), /[)\]}]/g)
+               && /[)\]}]/.test(text.charAt(end))) end++;
+        unknown.push(text.slice(run.at, end));
+        run = null;
+    };
     toks.forEach((k, i) => {
         if (i === typeAt) { close(); return; }
         // A tag between two words ends the run (the mask differs from the text there).
@@ -7306,9 +7394,20 @@ window.wizardMaterialWordToTag = (word, tag, isNew) => {
     if (window.fccShieldNextPress) window.fccShieldNextPress();
 };
 
+// Review of Group 66.10 (C2): Make it a tag hands the keyboard to the note's next button,
+// so a double Enter or Space pressed that one too, and the next word became a new tag
+// nobody chose (it joins Spoolman's list at Create). A pointer's second press is shielded
+// (fccShieldNextPress); a key's click (detail 0) on a note button does nothing for 700 ms
+// after a note button press, the offer list's rule (KB1, WIZ_OFFER_KEY_PRESS_MS).
+let _wizMatNotePressAt = 0;
 document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest ? e.target.closest('#wiz-fil-material-note .fcc-wiz-matnote-btn') : null;
     if (!b) return;
+    if (e.detail === 0 && _wizMatNotePressAt && Date.now() - _wizMatNotePressAt < WIZ_OFFER_KEY_PRESS_MS) {
+        e.preventDefault();
+        return;
+    }
+    _wizMatNotePressAt = Date.now();
     window.wizardMaterialWordToTag(b.getAttribute('data-word'), b.getAttribute('data-tag'),
         b.getAttribute('data-new') === '1');
 });
@@ -8182,7 +8281,10 @@ const _wizFilamentFromBoxes = () => {
     };
     const orig = wizardState.editFilamentOriginal || {};
     let hex = shown('wiz-fil-color_hex_0').replace(/^#/, '');
-    if (!orig.color_hex && hex.toUpperCase() === 'FFFFFF') hex = '';
+    // Review of Group 66.10 (D2): only while nobody has touched it (a white the person typed
+    // is a colour).
+    if (wizardState.colorStandIn === true && hex.toUpperCase() === 'FFFFFF'
+        && document.querySelectorAll('input[id^="wiz-fil-color_hex_"]').length === 1) hex = '';
     return {
         color_hex: hex,
         settings_extruder_temp: shown('wiz-fil-settings_extruder_temp'),
@@ -8733,7 +8835,15 @@ const _wizUndoOffer = (row) => {
                     chip.remove();
                     if (window.wizardMarkChanged) window.wizardMarkChanged();
                 }
-                if (f.touch && !f.sent && wizardState[f.touch.set] instanceof Set) wizardState[f.touch.set].delete(f.touch.key);
+                // Review of Group 66.10 (C1): Apply's mark goes only while the chips are as
+                // they were before it put this one in. A chip the person took away or added
+                // since is their change, and the next Save must send it (a list they emptied
+                // is a clear): the mark went whatever they did, and Save sent no tags.
+                const chipsKey = (l) => (l || []).map((v) => String(v).toLowerCase()).sort().join('\u0000');
+                const asBefore = !Array.isArray(f.heldBefore) || chipsKey(_wizTagChipsHeld()) === chipsKey(f.heldBefore);
+                if (f.touch && !f.sent && asBefore && wizardState[f.touch.set] instanceof Set) {
+                    wizardState[f.touch.set].delete(f.touch.key);
+                }
                 continue;
             }
             const el = document.getElementById(f.id);
@@ -8744,6 +8854,9 @@ const _wizUndoOffer = (row) => {
             });
             el.value = f.before;
             el.dispatchEvent(new Event('input', { bubbles: true }));
+            // Review of Group 66.10 (D2): the hex box back to the open's stand-in is no colour
+            // again (the `input` above made it one).
+            if (f.standIn !== undefined) wizardState.colorStandIn = f.standIn;
             for (const t of twins) {
                 const n = document.getElementById(t.id);
                 if (n) n.value = t.before;
@@ -8813,10 +8926,11 @@ window.wizardApplyPrusaOffer = () => {
                 const tk = 'fil:filament_attributes';
                 const touch = wizardState.touchedExtras instanceof Set && !wizardState.touchedExtras.has(tk)
                     ? { set: 'touchedExtras', key: tk } : null;
+                const heldBefore = _wizTagChipsHeld();          // C1: the take-back compares
                 _wizAddTagChip(r.value, r.kind === 'new', true);
                 if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add(tk);
                 if (window.wizardMarkChanged) window.wizardMarkChanged();
-                row.offerFills.push({ id: r.boxId, chip: r.value, value: r.value, touch });
+                row.offerFills.push({ id: r.boxId, chip: r.value, value: r.value, touch, heldBefore });
                 r.applied = true;
                 put.push(r.label);
                 if (r.kind === 'new') putNew.push(r.value);
@@ -8829,6 +8943,8 @@ window.wizardApplyPrusaOffer = () => {
             const touch = t && set instanceof Set && !set.has(t.key) ? t : null;
             const before = el.value;
             const twins = _wizOfferTwins(el).map((n) => ({ id: n.id, before: n.value }));
+            // D2: the hex box's stand-in flag as it was, for a take-back.
+            const standIn = r.boxId === 'wiz-fil-color_hex_0' ? wizardState.colorStandIn : undefined;
             el.value = r.value;
             // A box that didn't take the value (a number box empties itself) is put back, with
             // no event: counted as the person's, an emptied box is a clear at Save.
@@ -8846,7 +8962,7 @@ window.wizardApplyPrusaOffer = () => {
                 const n = document.getElementById(tw.id);
                 tw.value = n ? n.value : tw.before;
             }
-            row.offerFills.push({ id: r.boxId, before, value: el.value, touch, twins });
+            row.offerFills.push({ id: r.boxId, before, value: el.value, touch, twins, standIn });
             r.applied = true;
             put.push(r.label);
         }
