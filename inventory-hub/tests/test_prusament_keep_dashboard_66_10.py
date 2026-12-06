@@ -64,7 +64,7 @@ def test_the_matched_window_offers_both_keeps_and_says_why_it_chose(wiz):  # noq
     text = _section(wiz)
     assert "Keep 300 g used: 765 g left" in text and "Keep 700 g left: 365 g used" in text, text
     assert _radio(wiz, "used").is_checked() and not _radio(wiz, "left").is_checked()
-    assert "Chosen because FCC has no weighing of it on record." in text, text
+    assert "Chosen because FCC has no scale reading of it on record." in text, text
     assert wiz.evaluate("window.__errors") == []
 
 

@@ -24,6 +24,7 @@ Preserved semantics (do not 'fix' in a move — see the carve plan):
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
+import datetime
 import html
 import re
 import time
@@ -42,25 +43,30 @@ from app_core import app
 def api_prusament_apply_weights():
     """L200 confirm-apply for a Prusament-scan spool-weight correction.
 
-    Re-validates against the LIVE spool (the scan-time diff can be minutes stale
-    and FilaBridge may auto-deduct in between) so a correction can NEVER:
+    Re-validates against the LIVE spool (the screen's figures can be minutes old, and a
+    print's charge can land in between) so a correction can NEVER:
       - resurrect an archived spool, or
       - drive remaining to <= 0 and trip update_spool's auto-archive-on-empty
         (which would silently unassign a loaded spool + clear its slot bindings).
-    Writes ONLY initial_weight / spool_weight; used_weight is preserved so the
-    consumption history is untouched. High-stakes -> update_spool_or_raise.
+    Writes the spool's total (`initial_weight`) and empty weight (`spool_weight`) as
+    sent, and its used weight only to keep its grams left (below). High-stakes ->
+    update_spool_or_raise.
 
     Group 66.10, call 1 (Derek's rule (c), 2026-12-05): a total correction keeps either
-    the spool's used grams (`keep: "used"`, the old write and the default for a request
-    without `keep`) or its grams left (`keep: "left"`: the used weight moves with the
-    total, in the same write, and FCC notes the move as its own,
+    the spool's used grams (`keep: "used"`: the total alone is written, the default for a
+    request without `keep`) or its grams left (`keep: "left"`: the used weight moves with
+    the total, in the same write, and FCC notes the move as its own,
     weigh_stamps.note_own_change, so a print that ended before it isn't held as
-    weighed). `expected` ({initial_weight, spool_weight}: the total and empty weight the
-    screen showed, as _compute_prusament_spool_weight_diff worked them out) refuses a
+    weighed); each refuses what it can't make (_pm_keep_math). `expected`
+    ({initial_weight, spool_weight, used_weight}: the total, empty weight and used grams
+    the screen showed, as _compute_prusament_spool_weight_diff worked them out) refuses a
     correction whose spool changed since (status "changed", nothing written): the choice
-    was made against what the screen showed. The spool is read through
-    get_spool_answer, whose 404 is no spool (get_spool handed back the body as one), and
-    a write whose answer was lost is read back before it is called failed.
+    was made against what the screen showed. The used grams count only for a total's
+    correction (Group 66.10 review, B2: a scale reading saved in the same Edit Spool Save
+    moved them, and keeping the used grams then shifted that reading by the whole
+    correction). The spool is read through get_spool_answer, whose 404 is no spool
+    (get_spool handed back the body as one), and a write whose answer was lost is read
+    back before it is called failed (_pm_weights_not_written).
     """
     try:
         data = request.json or {}
@@ -81,24 +87,26 @@ def api_prusament_apply_weights():
             if live.get('archived'):
                 return jsonify({
                     "status": "blocked",
-                    "msg": "Spool is archived — not changing its weights "
-                           "(that would return it to active inventory).",
+                    "msg": f"Spool #{sid} is archived, so its weights weren't changed "
+                           f"(that would bring it back into stock).",
                 })
 
             fil = live.get('filament') if isinstance(live.get('filament'), dict) else {}
             live_used = _pm_num(live.get('used_weight')) or 0.0
             total_now = _pm_eff_total(live, fil)
             tare_now = _pm_eff_tare(live, fil)
-            moved = _pm_moved_since_shown(sid, expected, total_now, tare_now)
+            new_initial = _pm_num(req.get('initial_weight'))
+            writes_total = new_initial is not None and new_initial > 0
+            moved = _pm_moved_since_shown(sid, expected, total_now, tare_now,
+                                          used_now=live_used if writes_total else None)
             if moved:
-                state.add_log_entry(f"⚠️ Spool #{sid}: {html.escape(moved, quote=False)}", "WARNING", "ffaa00")
+                state.add_log_entry(f"⚠️ {html.escape(moved, quote=False)}", "WARNING", "ffaa00")
                 return jsonify({"status": "changed", "msg": moved})
 
             updates = {}
-            new_initial = _pm_num(req.get('initial_weight'))
             new_tare = _pm_num(req.get('spool_weight'))
             pick = None
-            if new_initial is not None and new_initial > 0:
+            if writes_total:
                 # Never let a correction zero out and auto-archive a still-loaded spool:
                 # each keep refuses what would leave nothing (or, keeping the grams
                 # left, what can't hold them), against the LIVE spool.
@@ -145,7 +153,10 @@ def api_prusament_weights():
     total up: it is then left out, as the scan leaves it). Answers
     `{success, offer}`, offer being _compute_prusament_spool_weight_diff's answer for the
     spool as Spoolman has it now (None when nothing differs, or the spool is archived);
-    404 / 502 with words when FCC can't read the spool, never an empty offer."""
+    404 / 502 with words when FCC can't read the spool, never an empty offer. With no
+    offer, `why` says why (Group 66.10 review, B4: Edit Spool's list said the spool's
+    weights matched Prusament's when they were never compared): "archived", "no_figures"
+    (the page gave no total FCC uses and no empty weight) or "same"."""
     sid = (request.args.get('id') or '').strip()
     try:
         int(sid)
@@ -160,7 +171,15 @@ def api_prusament_weights():
     obj = {"weight": request.args.get('net'), "spool_weight": request.args.get('tare'),
            "weight_is_default": request.args.get('net_default') in ('1', 'true')}
     fil = live.get('filament') if isinstance(live.get('filament'), dict) else {}
-    return jsonify({"success": True, "offer": _compute_prusament_spool_weight_diff(live, fil, obj)})
+    offer = _compute_prusament_spool_weight_diff(live, fil, obj)
+    out = {"success": True, "offer": offer}
+    if offer is None:
+        net = None if obj["weight_is_default"] else _pm_num(obj["weight"])
+        tare = _pm_num(obj["spool_weight"])
+        out["why"] = ("archived" if live.get('archived')
+                      else "no_figures" if not ((net or 0) > 0 or (tare or 0) > 0)
+                      else "same")
+    return jsonify(out)
 
 
 def _pm_spool_record(rec, sid):
@@ -197,20 +216,46 @@ def _pm_weights_not_written(sid, updates, err):
     if spoolman_api.write_may_have_landed(err):
         lost = spoolman_api.take_unanswered(sid)
         if lost is not None:
-            back, landed = lost.get('record'), lost.get('landed')
+            back = lost.get('record')
         else:
             back, _answered = spoolman_api.get_spool_answer(sid)
-            landed = spoolman_api.landed_as_sent(back, updates) if _pm_spool_record(back, sid) else None
+        landed = _pm_landed(back, sid, updates)
     if landed is True:
         return None
     words = _pm_sentence(spoolman_api.refusal_words(err))
-    state.add_log_entry(f"❌ Prusament weight apply failed for spool #{sid}: {html.escape(str(err), quote=False)}",
-                        "ERROR", "ff4444")
     if landed is None:
+        # Group 66.10 review (A3): no failure line for a write that may have landed.
+        state.add_log_entry(f"⚠️ Spool #{sid}: FCC couldn't tell whether its weights from its Prusament page "
+                            f"were changed: {html.escape(str(err), quote=False)}", "WARNING", "ffaa00")
         return {"status": "error", "may_have_saved": True,
                 "msg": f"FCC couldn't tell whether Spool #{sid}'s weights changed: {words} "
                        f"Check its weights before changing them again."}
+    state.add_log_entry(f"❌ Prusament weight apply failed for spool #{sid}: {html.escape(str(err), quote=False)}",
+                        "ERROR", "ff4444")
     return {"status": "error", "msg": f"Spool #{sid}'s weights weren't changed: {words}"}
+
+
+def _pm_landed(rec, sid, updates):
+    """Whether Spool `sid`'s record `rec`, read back after a weight write whose answer was
+    lost, holds what `updates` sent: each weight the route writes (the total, the used
+    weight, the empty weight) within landed_as_sent's 0.05 g, a weight the record holds
+    none of reading as not written (Group 66.10 review, A3: landed_as_sent reads no empty
+    weight, so a correction of the empty weight alone was always "couldn't tell", and it
+    reads a total sent to a spool with none of its own as unknown). None when FCC can't
+    tell (no record read, or nothing it can compare)."""
+    if not _pm_spool_record(rec, sid):
+        return None
+    checked = False
+    for key in ('initial_weight', 'used_weight', 'spool_weight'):
+        if key not in updates:
+            continue
+        want, held = _pm_num(updates.get(key)), _pm_num(rec.get(key))
+        if want is None:
+            return None
+        if held is None or abs(held - want) > spoolman_api._LANDED_EPS_G:
+            return False
+        checked = True
+    return True if checked else None
 
 
 def _pm_weights_summary(updates, total_was, tare_was, keep, pick):
@@ -912,7 +957,11 @@ def _pm_keep_math(used, total, new_total):
     spool would be archived and taken off its place), the record has no total (so
     nothing is known to be left) or nothing left, or the new total is under what is
     left. `used` is the spool's used weight, `total` its total as shown (None when it
-    has none)."""
+    has none).
+
+    Group 66.10 review: a record used past its total has no grams left to keep, and says
+    so without a negative figure (left and used None: E7 / F4); a new total under a gram
+    below the grams left keeps what it can, and says what that is (A5)."""
     g = _pm_grams
     keep_used = {"used": round(used, 2), "left": round(new_total - used, 2), "blocked": None}
     if new_total <= used + _PM_WEIGHT_TOL:
@@ -923,23 +972,32 @@ def _pm_keep_math(used, total, new_total):
                      "blocked": "It has no total on record, so FCC can't tell how much is left on it."}
     else:
         left = total - used
-        keep_left = {"used": round(max(new_total - left, 0.0), 2), "left": round(left, 2), "blocked": None}
-        if left <= _PM_WEIGHT_TOL:
-            keep_left["blocked"] = f"Its record has nothing left on it ({g(left)} g) to keep."
-        elif new_total < left - _PM_WEIGHT_TOL:
-            keep_left["blocked"] = (f"Prusament's total of {g(new_total)} g is less than the "
-                                    f"{g(left)} g left on its record.")
+        if left <= 0:
+            keep_left = {"used": None, "left": None,
+                         "blocked": f"Its record shows {g(used)} g used against a {g(total)} g total, "
+                                    f"so nothing is left to keep."}
+        else:
+            keep_left = {"used": round(max(new_total - left, 0.0), 2), "left": round(min(left, new_total), 2),
+                         "blocked": None}
+            if left <= _PM_WEIGHT_TOL:
+                keep_left["blocked"] = f"Its record has only {g(left)} g left on it, too little to keep."
+                keep_left["left"] = round(left, 2)
+            elif new_total < left - _PM_WEIGHT_TOL:
+                keep_left["blocked"] = (f"Prusament's total of {g(new_total)} g is less than the "
+                                        f"{g(left)} g left on its record.")
+                keep_left["left"] = round(left, 2)
     return {"used": keep_used, "left": keep_left}
 
 
-def _pm_keep_choices(sid, used, total, new_total):
-    """_pm_keep_math plus the choice made for the person: the grams left when FCC has a
-    weighing of the spool on record (weigh_stamps.last: they came from a scale, and FCC
-    worked its used grams out from the old total), else the used grams (what its prints
-    were charged); the other when that one can't be made. None when neither can."""
+def _pm_keep_choices(sid, used, total, new_total, record=None):
+    """_pm_keep_math plus the choice made for the person: the grams left when a scale gave
+    them (_pm_keep_basis: "scale", FCC worked its used grams out from the old total), else
+    the used grams (what its prints were charged); the other when that one can't be made.
+    None when neither can. `basis` and `weighed` (the stamp, None for "none") say why, for
+    the words (window.fccPrusaKeepWords). `record` is the spool as Spoolman has it."""
     math = _pm_keep_math(used, total, new_total)
-    weighed = weigh_stamps.last(sid) if sid is not None else None
-    if weighed and not math["left"]["blocked"]:
+    basis, weighed = _pm_keep_basis(sid, record)
+    if basis == "scale" and not math["left"]["blocked"]:
         default = "left"
     elif not math["used"]["blocked"]:
         default = "used"
@@ -947,16 +1005,77 @@ def _pm_keep_choices(sid, used, total, new_total):
         default = "left"
     else:
         return None
-    return dict(math, default=default, weighed=weighed)
+    return dict(math, default=default, weighed=weighed, basis=basis)
 
 
-def _pm_moved_since_shown(sid, expected, total_now, tare_now):
+_PM_BORN_GRACE_S = 60.0    # FCC's clock against Spoolman's, for a spool weighed as it was made
+
+
+def _pm_keep_basis(sid, record):
+    """(basis, stamp): what FCC's last weighing of spool `sid` (weigh_stamps.last) says of
+    its grams left as `record` (Spoolman's answer) holds them (Group 66.10 review, A1 / A2):
+      "scale": a scale reading whose grams left still stand: the record's are the
+               reading's less what FCC charged since (weigh_stamps.charges_after; a
+               Prusament keep-left moves the total and the used grams together);
+      "typed": FCC's last weighing was a figure typed in (Set Used, a reading saved with
+               its empty weight skipped);
+      "moved": a scale reading, but the grams left changed since in a way FCC can't place
+               (Spoolman's own page, Edit Spool's boxes, a total corrected keeping the
+               used grams);
+      "none":  no weighing, one older than the spool itself (a deleted spool's, its id
+               given to the next spool by Spoolman on SQLite), one from before stamps said
+               what they were, or no record to check (the stamp is then None)."""
+    stamp = weigh_stamps.last(sid) if sid is not None else None
+    if not stamp or not isinstance(record, dict):
+        return "none", None
+    born = _pm_registered_at(record.get('registered'))
+    if born is not None and stamp["at"] < born - _PM_BORN_GRACE_S:
+        return "none", None
+    if stamp.get("scale") is False:
+        return "typed", stamp
+    if stamp.get("scale") is not True or stamp.get("left") is None:
+        return "none", None
+    now_left = weigh_stamps.left_of(record)
+    expect = stamp["left"] - weigh_stamps.charges_after(sid, stamp["at"])
+    if now_left is None or abs(now_left - expect) > _PM_WEIGHT_TOL:
+        return "moved", stamp
+    return "scale", stamp
+
+
+def _pm_registered_at(value):
+    """Spoolman's `registered` (ISO 8601, "Z" or an offset, or none: UTC) as epoch
+    seconds, else None. Python 3.9's fromisoformat takes no "Z" and only 3 or 6 digits
+    of a second."""
+    text = str(value or '').strip()
+    if not text:
+        return None
+    if text[-1] in 'Zz':
+        text = text[:-1] + '+00:00'
+    m = re.match(r'^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(\.\d+)?(.*)$', text)
+    if not m:
+        return None
+    frac = (m.group(2) + '000000')[:7] if m.group(2) else ''
+    try:
+        when = datetime.datetime.fromisoformat(m.group(1) + frac + m.group(3))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return when.timestamp()
+
+
+def _pm_moved_since_shown(sid, expected, total_now, tare_now, used_now=None):
     """Words when the spool's total or empty weight is no longer what the screen showed
     when the person chose (`expected`, as _compute_prusament_spool_weight_diff worked
-    them out), else None. A value the screen showed as none (None) is compared too."""
+    them out), else None. A value the screen showed as none (None) is compared too. Its
+    used grams are compared when `used_now` is given (a total's correction: the keep was
+    chosen against them; Group 66.10 review, B2) and the screen sent them."""
     if not isinstance(expected, dict):
         return None
-    for key, label, now in (('initial_weight', 'total', total_now), ('spool_weight', 'empty spool weight', tare_now)):
+    checks = [('initial_weight', 'total', total_now), ('spool_weight', 'empty spool weight', tare_now)]
+    if used_now is not None:
+        checks.append(('used_weight', 'used weight', used_now))
+    for key, label, now in checks:
         if key not in expected:
             continue
         shown = _pm_num(expected.get(key))
@@ -973,9 +1092,11 @@ def _pm_moved_since_shown(sid, expected, total_now, tare_now):
 def _compute_prusament_spool_weight_diff(matched, fil, obj):
     """Build the proposed SPOOL weight-field updates from a Prusament scan (L200).
 
-    Model (confirmed with Derek 2026-06-05):
-      - `used_weight` is the source of truth for consumption (FilaBridge
-        auto-deduct writes it directly; it is tare-independent) → PRESERVED.
+    Model (confirmed with Derek 2026-06-05; the keeps, Group 66.10 call 1, 2026-12-05):
+      - `used_weight` is what the spool's prints were charged (FCC's print deduct
+        writes it; it is tare-independent). A total's correction keeps it, or keeps
+        the grams left instead (`keep`, _pm_keep_choices): then the apply moves the
+        used weight with the total.
       - `initial_weight` ← scanned net (manufacturer truth) when it differs
         from the spool's *effective* initial (own value, else filament.weight).
       - `spool_weight` (tare) ← scanned tare when it differs from the
@@ -983,16 +1104,18 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
         vendor's empty_spool_weight — the same resolveEmptySpoolWeight chain
         the frontend uses, with 0 treated as unset).
       - Spoolman derives remaining = initial - used, so correcting the total
-        recomputes remaining "as if the correct weight had been used from the
-        start" without touching the real consumption history.
+        keeping the used grams recomputes remaining "as if the correct weight had
+        been used from the start"; keeping the grams left moves the used grams.
 
     Safety gates (added after the 2026-06-05 adversarial review):
       - Returns None for an ARCHIVED matched spool — a weight correction must
         not silently un-archive + relocate a retired spool.
       - Ignores the parser's hardcoded 1000g default (weight_is_default) so a
         page-format drift can't propose a bogus total on a non-1kg spool.
-      - Refuses any total that would drive remaining to <= ~0 (would trip
-        update_spool's auto-archive-on-empty and unassign a loaded spool).
+      - Offers a total only while one of its keeps can be made: neither would
+        leave nothing (that trips update_spool's auto-archive-on-empty and
+        unassigns a loaded spool), and the grams left fit the new total
+        (_pm_keep_math); with neither, `blocked` gives both reasons.
 
     Returns a dict the matched-overlay renders + sends back on confirm (the
     APPLY re-validates against the live spool — see api_prusament_apply_weights),
@@ -1038,7 +1161,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
     # refusal stands only when neither can.
     if scanned_net and scanned_net > 0:
         if eff_initial is None or abs(scanned_net - eff_initial) > _PM_WEIGHT_TOL:
-            keep = _pm_keep_choices(matched.get('id'), cur_used, eff_initial, scanned_net)
+            keep = _pm_keep_choices(matched.get('id'), cur_used, eff_initial, scanned_net, record=matched)
             if keep is None:
                 # Both keeps refused: each one's reason, in the words its own choice gives
                 # (Edit Spool's list and the dashboard show this line).

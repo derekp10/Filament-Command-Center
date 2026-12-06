@@ -1773,29 +1773,41 @@ window.fccFilamentAttrs = (raw) => {
 // --- A PRUSAMENT TOTAL CORRECTION'S TWO KEEPS, IN WORDS (Group 66.10, call 1) ---
 // Derek's rule (c), 2026-12-05: a spool's total corrected from its Prusament page keeps
 // its used grams or its grams left (they can't both stay). The server works both out and
-// picks one (`keep`, routes_scan._pm_keep_choices: the grams left when FCC has a weighing
-// of the spool on record, else the used grams), and the two screens that offer it (the
-// dashboard's matched window, Edit Spool's list of Prusament's values) say them in these
-// words: each keep's line, and why the one picked for the person was picked. `grams`
-// writes a weight ("765 g"). Read only while code runs: no top-level name of its own.
+// picks one (`keep`, routes_scan._pm_keep_choices: the grams left when a scale gave them,
+// else the used grams), and the two screens that offer it (the dashboard's matched
+// window, Edit Spool's list of Prusament's values) say them in these words: each keep's
+// line, and why the one picked for the person was picked. The why follows `keep.basis`
+// (Group 66.10 review, A1 / A2): "scale" (FCC's last weighing of it was a scale reading
+// whose grams left still stand), "typed" (its weight was last edited by hand: Set Used, or
+// a reading saved with its empty weight skipped), "moved" (its grams left changed since
+// it was weighed, in a way FCC can't place) or "none" (no scale reading on record;
+// `weighed` is then null). An answer from an FCC before `basis` reads as "scale" when it
+// carries a weighing, else "none", as it was worded then. A keep picked only because the
+// other can't be made says no why: the greyed-out one says its reason. `grams` writes a
+// weight ("765 g"). Read only while code runs: no top-level name of its own.
 window.fccPrusaKeepWords = (keep, grams) => {
     const used = `Keep ${grams(keep.used.used)} used` + (keep.used.blocked ? '' : `: ${grams(keep.used.left)} left`);
     const left = (keep.left.left == null) ? 'Keep the grams left'
         : `Keep ${grams(keep.left.left)} left` + (keep.left.blocked ? '' : `: ${grams(keep.left.used)} used`);
     const pick = keep.default === 'left' ? 'left' : 'used';
+    const basis = keep.basis || (keep.weighed ? 'scale' : 'none');
+    const stamp = keep.weighed || {};
+    const how = stamp.how || 'a weigh screen';
+    const at = Number(stamp.at);
+    let when = '';
+    if (Number.isFinite(at) && at > 0) {
+        try {
+            when = new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+        } catch (_) { when = ''; }
+    }
+    const on = `on ${how}` + (when ? ` (${when})` : '');
     let why = '';
-    if (pick === 'left' && keep.weighed && !keep.left.blocked) {
-        const at = Number(keep.weighed.at);
-        let when = '';
-        if (Number.isFinite(at) && at > 0) {
-            try {
-                when = new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-            } catch (_) { when = ''; }
-        }
-        why = `Chosen because it was weighed on ${keep.weighed.how || 'a weigh screen'}`
-            + (when ? ` (${when})` : '') + ', so its grams left came from the scale.';
-    } else if (pick === 'used' && !keep.weighed) {
-        why = 'Chosen because FCC has no weighing of it on record.';
+    if (pick === 'left' && basis === 'scale' && !keep.left.blocked) {
+        why = `Chosen because it was weighed ${on}, so its grams left came from the scale.`;
+    } else if (pick === 'used' && !keep.used.blocked) {
+        if (basis === 'none') why = 'Chosen because FCC has no scale reading of it on record.';
+        else if (basis === 'typed') why = `Chosen because its weight was last edited by hand, ${on}, not read off a scale.`;
+        else if (basis === 'moved') why = `Chosen because its grams left changed after it was weighed ${on}, in a way FCC can't place.`;
     }
     return { used, left, pick, why };
 };

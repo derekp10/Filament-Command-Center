@@ -643,7 +643,8 @@ def test_a_scale_reading_says_it_is_one(wiz):
     _open_edit_used(wiz, 100.37)
     _weigh_from_scale(wiz, "gross")
     body = _save(wiz, EDIT)
-    assert body.get("used_based_on") == {"mode": "reading"} and body["spool_data"]["used_weight"] == 130, body
+    # Group 66.10 review (A1): and that it was a scale reading (a Gross one).
+    assert body.get("used_based_on") == {"mode": "reading", "scale": True} and body["spool_data"]["used_weight"] == 130, body
 
 
 def test_the_scale_boxs_figure_is_no_reading_fcc_can_vouch_for(wiz):
@@ -790,8 +791,8 @@ def test_a_scale_reading_taken_while_the_save_is_out_keeps_its_own(wiz):
     _open_edit_used(wiz, 100.37)
     _weigh_reading(wiz, "gross", 130.0)
     posts = _gated_save(wiz, lambda: _weigh_reading(wiz, "gross", 135.0))
-    assert posts[0].get("used_based_on") == {"mode": "reading"}, posts[0]
-    assert posts[1]["spool_data"].get("used_weight") == 135 and posts[1].get("used_based_on") == {"mode": "reading"}, posts[1]
+    assert posts[0].get("used_based_on") == {"mode": "reading", "scale": True}, posts[0]
+    assert posts[1]["spool_data"].get("used_weight") == 135 and posts[1].get("used_based_on") == {"mode": "reading", "scale": True}, posts[1]
 
 
 def test_an_addition_made_while_the_save_is_out_keeps_its_base(wiz):

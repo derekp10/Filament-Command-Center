@@ -1716,7 +1716,7 @@ def test_edit_spools_weights_notes_are_readable(page: Page, base_url: str):
     import conftest
     refused = ("Prusament's total, 1012 g, isn't offered: neither way of changing it works. "
                "Keeping its 1100 g used would leave nothing on a 1012 g spool. "
-               "Its record has nothing left on it (-100 g) to keep.")
+               "Its record shows 1100 g used against a 1000 g total, so nothing is left to keep.")
     box = _prusament_list_open(page, base_url, {"success": True, "offer": {
         "updates": {}, "rows": [], "used": 1100.0, "remaining": {"current": -100.0, "new": -100.0},
         "blocked": refused}})

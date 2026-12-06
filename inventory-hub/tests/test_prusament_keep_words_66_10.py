@@ -1,0 +1,149 @@
+"""Group 66.10 review (A1 / A2): a Prusament total correction's keep is said by what FCC's
+last weighing of the spool really was, and Edit Spool tells the server whether its reading
+was a scale reading.
+
+The server starts on keeping the grams left only after a scale reading whose grams left
+still stand (routes_scan._pm_keep_basis, "scale"), and says why it chose in `keep.basis`:
+"typed" (its weight was last edited by hand: Set Used, or a reading saved with its empty
+weight skipped), "moved" (its grams left changed after it was weighed, in a way FCC can't
+place) or "none". The page said "Chosen because FCC has no weighing of it on record." for
+a keep of the used grams with no stamp, and nothing for one with a stamp that wasn't a
+scale reading, which read as if a weighing had been passed over. Edit Spool's Weigh from
+Scale sent `used_based_on: {mode: "reading"}` for Set Used and for a skipped empty weight
+alike, so FCC stamped a typed figure as a scale reading.
+
+The words under node (run_js, the real inv_core.js); the wizard's flag in Group 54.5's
+harness (the real inv_wizard.js in `isolated_page`). Both run under --offline. Base proof:
+on 923015db 10 of the 13 cases fail; the 3 guards pass (they hold what stays: the scale
+words, from this FCC and an older one, and no why for a keep made only because the other
+can't be).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+
+import pytest
+
+from test_core1_return_ejectall_js import NODE, run_js
+from test_wizard_label_status_58_5 import _save
+from test_wizard_native_clear_54_5 import EDIT, _open_edit_used, wiz  # noqa: F401  (the fixture)
+
+needs_node = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
+
+KEEP = {"default": "used", "weighed": None, "basis": "none",
+        "used": {"used": 300.0, "left": 765.0, "blocked": None},
+        "left": {"used": 365.0, "left": 700.0, "blocked": None}}
+STAMP = {"at": 1763600000, "how": "the Quick-Weigh", "scale": True, "left": 700.0}
+
+
+def _words(tmp_path, keep):
+    res = run_js(tmp_path, ["inv_core.js"], f"""
+const keep = {json.dumps(keep)};
+return {{ out: (typeof window.fccPrusaKeepWords === 'function')
+    ? window.fccPrusaKeepWords(keep, (g) => String(g) + ' g') : null }};
+""")
+    assert res["unhandled"] == []
+    assert res["out"] is not None
+    return res["out"]
+
+
+def _keep(**over):
+    keep = copy.deepcopy(KEEP)
+    keep.update(over)
+    return keep
+
+
+DATE = r"\([^()]+\)"   # the stamp's day, as the browser writes it
+
+
+@needs_node
+def test_a_typed_weight_says_it_was_edited_by_hand(tmp_path):
+    out = _words(tmp_path, _keep(basis="typed", weighed=dict(STAMP, scale=False, left=None)))
+    assert out["pick"] == "used"
+    assert re.fullmatch(r"Chosen because its weight was last edited by hand, on the Quick-Weigh "
+                        + DATE + r", not read off a scale\.", out["why"]), out
+
+
+@needs_node
+def test_a_typed_weight_with_no_day_says_where(tmp_path):
+    out = _words(tmp_path, _keep(basis="typed", weighed={"how": "Edit Spool", "scale": False}))
+    assert out["why"] == "Chosen because its weight was last edited by hand, on Edit Spool, not read off a scale.", out
+
+
+@needs_node
+def test_grams_left_changed_since_the_weighing_says_so(tmp_path):
+    out = _words(tmp_path, _keep(basis="moved", weighed=STAMP))
+    assert re.fullmatch(r"Chosen because its grams left changed after it was weighed on the Quick-Weigh "
+                        + DATE + r", in a way FCC can't place\.", out["why"]), out
+
+
+@pytest.mark.parametrize("basis", ["none", None], ids=["none", "an older FCC's answer"])
+@needs_node
+def test_no_scale_reading_on_record(tmp_path, basis):
+    keep = _keep(weighed=None)
+    if basis is None:
+        keep.pop("basis")
+    assert _words(tmp_path, keep)["why"] == "Chosen because FCC has no scale reading of it on record."
+
+
+@pytest.mark.parametrize("basis", ["scale", None], ids=["scale (guard)", "an older FCC's answer (guard)"])
+@needs_node
+def test_a_scale_reading_starts_on_the_grams_left(tmp_path, basis):
+    """Guard for both: the words of a keep-left after a scale reading stay as they were."""
+    keep = _keep(default="left", weighed=STAMP, basis=basis)
+    if basis is None:
+        keep.pop("basis")
+    out = _words(tmp_path, keep)
+    assert out["pick"] == "left"
+    assert re.fullmatch(r"Chosen because it was weighed on the Quick-Weigh " + DATE
+                        + r", so its grams left came from the scale\.", out["why"]), out
+
+
+@needs_node
+def test_a_keep_made_only_because_the_other_cant_be_says_no_why(tmp_path):
+    """Guard: the greyed-out keep says its own reason, so the one left gives none."""
+    blocked = "Its record has only 0.5 g left on it, too little to keep."
+    out = _words(tmp_path, _keep(basis="scale", weighed=STAMP,
+                                 left={"used": None, "left": 0.5, "blocked": blocked}))
+    assert out["pick"] == "used" and out["why"] == "", out
+    out = _words(tmp_path, _keep(default="left", basis="none",
+                                 used={"used": 300.0, "left": None, "blocked": "Keeping it leaves nothing."}))
+    assert out["pick"] == "left" and out["why"] == "", out
+
+
+# --- Edit Spool's Weigh from Scale says whether its reading was a scale reading ---------
+
+def _weigh(page, payload):
+    """The wizard's Weigh from Scale, its window stood in for, answered with `payload`."""
+    page.evaluate("""() => { window.WeightEntry = { openModal: (o) => { window.__weOpts = o; } };
+                             window.wizardOpenWeightEntry(); }""")
+    page.evaluate("(p) => window.__weOpts.onSubmit(p)", payload)
+
+
+READING = {"used_weight": 130.0, "remaining": 870.0, "empty_spool_weight": 196.0,
+           "derived_initial": None, "typed_tare": None, "tare_skipped": False}
+
+
+@pytest.mark.parametrize("mode,skipped,scale", [
+    ("gross", False, True),
+    ("net", False, True),
+    ("set_used", False, False),
+    ("net", True, False),      # a Gross reading whose empty weight was skipped is saved as Net
+], ids=["gross", "net", "set used", "empty weight skipped"])
+def test_the_save_says_whether_the_reading_was_a_scale_reading(wiz, mode, skipped, scale):  # noqa: F811
+    _open_edit_used(wiz, 100.37)
+    _weigh(wiz, dict(READING, mode=mode, tare_skipped=skipped))
+    body = _save(wiz, EDIT)
+    assert body["spool_data"]["used_weight"] == 130, body
+    assert body.get("used_based_on") == {"mode": "reading", "scale": scale}, body.get("used_based_on")
+
+
+def test_a_reading_of_a_spool_with_no_net_says_it_was_a_scale_reading(wiz):  # noqa: F811
+    """The window's unknown-net path records what is on the spool as its whole."""
+    _open_edit_used(wiz, 100.37)
+    _weigh(wiz, dict(READING, mode="gross", used_weight=0.0, remaining=870.0, derived_initial=870.0))
+    body = _save(wiz, EDIT)
+    assert body["spool_data"]["used_weight"] == 0, body
+    assert body.get("used_based_on") == {"mode": "reading", "scale": True}, body.get("used_based_on")

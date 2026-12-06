@@ -542,6 +542,18 @@ def api_external_fields_add_choice():
          return jsonify({"success": False, "msg": "Missing required fields."}), 400
          
     res = spoolman_api.update_extra_field_choices(entity_type, key, [new_choice])
+    choice = str(new_choice).strip()
+    if (isinstance(res, dict) and res.get('success') and entity_type == 'filament'
+            and key == 'filament_attributes' and choice in attr_migration.load_hidden_choices()):
+        # Group 66.10 review (C3): a tag the Choices Manager hid, added back to a filament
+        # (the wizard's typed chip, a Prusament tag row, Make it a tag), is shown again,
+        # as /api/filament_attributes/add_choice does: Spoolman's list already holds it,
+        # so the add alone changed nothing and the filament carried a tag no picker offered.
+        res = dict(res)
+        res['hidden_choices'] = attr_migration.unhide_choice(choice)
+        res['unhidden'] = True
+        state.add_log_entry(f"🏷️ Filament Attributes: un-hid choice '{html.escape(choice, quote=False)}' "
+                            f"(added back to a filament's tags)", "INFO", "00ccff")
     return jsonify(res)
 
 # --- Group 40.7: the wizard's Location goes through the move engine ------------------
@@ -1618,7 +1630,9 @@ def api_edit_spool_wizard():
                         # read the weight and no stamp, and held the print as one FCC
                         # can't place). An addition is no weighing (FP3), nor a figure
                         # typed in the box or a scan's digits left there (PI2).
-                        weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at)
+                        weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at,
+                                          scale=_reading_is_scale(data),
+                                          left=weigh_stamps.left_of(spool_res))
                         stamped = True
                 if not spool_res:
                     err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
@@ -1700,7 +1714,8 @@ def api_edit_spool_wizard():
                     # Group 64, Decision 1: when FCC weighed it, for a print charged later
                     # (here a write whose lost answer a read-back showed had landed; one
                     # that answered was stamped inside the lock, above).
-                    weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at)
+                    weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at, scale=_reading_is_scale(data),
+                                      left=weigh_stamps.left_of(spool_res))
                 if new_location is not None:
                     # Group 40.7 review: an archived spool leaves where it is
                     # before its move, even if a filament rejection stops below.
@@ -2029,21 +2044,34 @@ def _details_changed(pre, based_on, updates=None):
     return None
 
 
-def _stamp_weighing(spool_id, data, updates, at):
+def _stamp_weighing(spool_id, data, updates, at, res=None):
     """Group 64, Decision 1: note that FCC weighed `spool_id` (a save of its used or
     remaining weight), on which screen, at `at`, so a print whose charge comes after it
     (a 20-minute download, a file locked behind the printer's screen) can tell the
     scale already counted the print. Not for the Quick-Weigh's Additive mode
     (`based_on.mode`): grams typed for a print are no reading of the scale (Group 64
-    fix review, FP3). True when it noted one."""
+    fix review, FP3). True when it noted one.
+
+    Group 66.10 review (A1, E10): the stamp says whether the save was a scale reading
+    of the spool's grams left (Group 65.3's rule, _weighed_g: a Gross or Net reading
+    whose empty weight wasn't skipped; Set Used and a skipped empty weight are figures
+    typed in; None when the save says nothing of its reading, `weigh` absent) and the
+    grams left it left on the record (`res`, the record Spoolman answered,
+    weigh_stamps.left_of), which a Prusament total correction's keep reads. The screen
+    comes from `based_on.screen`, else `weigh.source` (the weigh-out list's save of a
+    spool whose details it couldn't read sends no based_on), else "a weigh screen"."""
     if not (isinstance(updates, dict) and any(k in updates for k in ("used_weight", "remaining_weight"))):
         return False
     based = data.get('based_on') if isinstance(data, dict) and isinstance(data.get('based_on'), dict) else {}
-    if str(based.get('mode') or '').lower() == 'additive':
+    weigh = _weigh_from(data)
+    if 'additive' in (str(based.get('mode') or '').lower(), (weigh or {}).get('mode')):
         return False
     screen = str(based.get('screen') or '').lower()
-    weigh_stamps.note(spool_id, {"list": "the weigh-out list", "quick": "the Quick-Weigh"}.get(screen, "a weight save"),
-                      at=at)
+    how = ({"list": "the weigh-out list", "quick": "the Quick-Weigh"}.get(screen)
+           or {"weigh_out": "the weigh-out list", "quick_weigh": "the Quick-Weigh"}.get((weigh or {}).get('source') or '')
+           or "a weigh screen")
+    scale = None if weigh is None else (_weighed_g(weigh) is not None)
+    weigh_stamps.note(spool_id, how, at=at, scale=scale, left=weigh_stamps.left_of(res))
     return True
 
 
@@ -2071,6 +2099,18 @@ def _used_from_a_reading(data):
     change FCC can't place keeps the print's grams on its card, loudly noted."""
     based = data.get('used_based_on') if isinstance(data, dict) else None
     return isinstance(based, dict) and str(based.get('mode') or '').lower() == 'reading'
+
+
+def _reading_is_scale(data):
+    """Group 66.10 review (A1): whether Edit Spool's reading is a scale reading of the
+    spool's grams left, as the page says (`used_based_on.scale`: True for Weigh from
+    Scale's Gross or Net with its empty weight given, False for its Set Used or a reading
+    whose empty weight was skipped), None from a page that doesn't say. A Prusament total
+    correction starts on keeping the grams left only after a scale reading."""
+    based = data.get('used_based_on') if isinstance(data, dict) else None
+    if not isinstance(based, dict) or 'scale' not in based:
+        return None
+    return based.get('scale') is True
 
 
 def _addition_base_moved(spool_id, original, base, dirty):
@@ -2201,7 +2241,7 @@ def api_spool_update():
                 res = spoolman_api.update_spool(spool_id, updates, archive_on_empty=False)
             # Group 64 fix review (FS3): stamped inside the lock, so a print's charge
             # waiting on this save finds the stamp with the new weight.
-            stamped = bool(res) and _stamp_weighing(spool_id, data, updates, stamp_at)
+            stamped = bool(res) and _stamp_weighing(spool_id, data, updates, stamp_at, res)
         if not res:
             # Group 54 review R4-2: `msg` is the weigh screens' 7 s toast, so it is
             # put in words (refusal_words: no Spoolman address, no JSON, nothing
@@ -2342,7 +2382,7 @@ def api_spool_update():
         if not stamped:
             # A write whose lost answer a read-back showed had landed (one that
             # answered was stamped inside the lock, above).
-            _stamp_weighing(spool_id, data, updates, stamp_at)
+            _stamp_weighing(spool_id, data, updates, stamp_at, res)
 
         post_archived = bool(res.get('archived', False))
         auto_archived = (not pre_archived) and post_archived

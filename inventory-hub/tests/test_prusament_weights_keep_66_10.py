@@ -90,7 +90,9 @@ def test_a_total_change_offers_both_keeps_and_keeps_the_used_grams_with_no_weigh
 
 
 def test_a_spool_fcc_weighed_keeps_its_grams_left():
-    weigh_stamps.note(42, "the Quick-Weigh", at=time.time() - 3600)
+    # A scale reading that left its 700 g (Group 66.10 review, A1: a weighing counts only
+    # as a scale reading whose grams left still stand; test_prusament_keep_review_66_10.py).
+    weigh_stamps.note(42, "the Quick-Weigh", at=time.time() - 3600, scale=True, left=700.0)
     keep = _diff(_spool(), 1065.0)["keep"]
     assert keep["default"] == "left", keep
     assert keep["weighed"]["how"] == "the Quick-Weigh", keep
@@ -98,7 +100,7 @@ def test_a_spool_fcc_weighed_keeps_its_grams_left():
 
 def test_a_weighing_from_long_ago_still_counts():
     """Weighings are kept for good now: a write that prunes the charges keeps them."""
-    weigh_stamps.note(42, "the Quick-Weigh", at=time.time() - 40 * 24 * 3600)
+    weigh_stamps.note(42, "the Quick-Weigh", at=time.time() - 40 * 24 * 3600, scale=True, left=700.0)
     weigh_stamps.note_charge(43, 5.0)                      # a write since, which prunes
     assert weigh_stamps.last(42) is not None
     assert _diff(_spool(), 1065.0)["keep"]["default"] == "left"
@@ -145,7 +147,7 @@ def test_neither_keep_possible_gives_both_reasons():
     assert diff["blocked"] == (
         "Prusament's total, 1000 g, isn't offered: neither way of changing it works. "
         "Keeping its 1050 g used would leave nothing on a 1000 g spool. "
-        "Its record has nothing left on it (0 g) to keep."), diff
+        "Its record shows 1050 g used against a 1050 g total, so nothing is left to keep."), diff
     assert "keep" not in diff or diff["keep"] is None, diff
 
 
@@ -385,7 +387,7 @@ def test_the_preview_takes_no_made_up_total(client):
 
 def test_the_preview_of_a_spool_needing_nothing_is_none(client):
     body = _preview(client, _spool(), {"id": 42, "net": 1000, "tare": 201}).get_json()
-    assert body == {"success": True, "offer": None}, body
+    assert body == {"success": True, "offer": None, "why": "same"}, body   # Group 66.10 review, B4
 
 
 def test_the_preview_says_when_it_couldnt_read(client):

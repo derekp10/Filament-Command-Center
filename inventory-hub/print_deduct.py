@@ -2097,15 +2097,20 @@ def _weighed_info(sid, then, now, end_at, source=None):
     """Decision 1's verdict on one head spool: None when its used weight `now` is
     the print-end read's `then` plus FCC's own charges since (Group 64 review, S1:
     another print's charge, landed after this print's end read, is no weighing;
-    weigh_stamps.charged_after), else {sid, then, now, ours, stamp, ended, source},
-    `ours` being those charges' grams and `source` where the heads were read
-    (print_end, park, restart, …), which the words name (Group 64 full review, WD2)."""
+    weigh_stamps.charged_after), else {sid, then, now, ours, charged, moved, stamp, ended,
+    source}, `ours` being those charges' grams (FCC's own moves of the used weight
+    included: a Prusament total corrected keeping the grams left, Group 66.10), `charged`
+    and `moved` the two apart for the words (Group 66.10 review, A6), and `source` where
+    the heads were read (print_end, park, restart, …), which the words name (Group 64
+    full review, WD2)."""
     if abs(now - then) <= _WRITE_EPS:
         return None
     ours = weigh_stamps.charged_after(sid, end_at)
     if abs(now - then - ours) <= _WRITE_EPS:
         return None
+    charged, moved = weigh_stamps.split_after(sid, end_at)
     return {"sid": sid, "then": round(then, 2), "now": round(now, 2), "ours": round(ours, 2),
+            "charged": round(charged, 2), "moved": round(moved, 2),
             "stamp": weigh_stamps.weighed_after(sid, end_at), "ended": end_at, "source": source}
 
 
@@ -2744,14 +2749,33 @@ def _weighed_words(info, grams):
     if stamp:
         return (f"#{sid} on {head} was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, "
                 f"{after}{ended}, so the scale already counted its {grams:.2f} g")
-    try:
-        ours = float(info.get('ours') or 0)
-    except (TypeError, ValueError):
-        ours = 0.0
-    by_fcc = f", {ours:.2f} g of it charged by FCC since" if ours > _WRITE_EPS else ""
+    by_fcc = _fcc_changes_words(info)
     return (f"#{sid} on {head} changed weight {after}{ended} ({info.get('then'):.2f} g "
             f"used then, {info.get('now'):.2f} g now{by_fcc}), and FCC can't tell whether the scale "
             f"counted this print's {grams:.2f} g")
+
+
+def _fcc_changes_words(info):
+    """", 12.40 g of it charged by FCC since" and / or ", FCC itself moved its used weight
+    65.00 g up since" for a held spool's line: FCC's charges and its own moves of the used
+    weight since the print's end read, each named for what it is (Group 66.10 review, A6:
+    a Prusament total corrected keeping the grams left read as a charge, and a move down
+    wasn't said). An info from before kept them together in `ours`, read as charges."""
+    def num(key):
+        try:
+            return float(info.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    if 'charged' in info or 'moved' in info:
+        charged, moved = num('charged'), num('moved')
+    else:
+        charged, moved = num('ours'), 0.0
+    parts = []
+    if charged > _WRITE_EPS:
+        parts.append(f"{charged:.2f} g of it charged by FCC since")
+    if abs(moved) > _WRITE_EPS:
+        parts.append(f"FCC itself moved its used weight {abs(moved):.2f} g {'up' if moved > 0 else 'down'} since")
+    return (", " + ", and ".join(parts)) if parts else ""
 
 
 def _unseen_stretch(lost_contact):

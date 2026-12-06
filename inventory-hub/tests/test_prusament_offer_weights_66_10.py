@@ -162,7 +162,7 @@ def test_the_spools_weights_are_rows_of_their_own_with_both_keeps(wizard):  # no
     assert "1000 g" in total["text"] and "1012 g" in total["text"], total
     assert "Keep 500 g used: 512 g left" in total["text"] and "Keep 500 g left: 512 g used" in total["text"], total
     assert _radio(wizard, "used").is_checked() and not _radio(wizard, "left").is_checked()
-    assert "Chosen because FCC has no weighing of it on record." in total["text"], total
+    assert "Chosen because FCC has no scale reading of it on record." in total["text"], total
     # Read for this spool, with the page's figures as FCC's reader gave them.
     url = _weight_gets(wizard)[0]
     assert "id=57" in url and "net=1012" in url and "tare=193" in url and "net_default" not in url, url
@@ -391,7 +391,7 @@ MATCHING_EXTRA = {"nozzle_temp_max": "225", "bed_temp_max": "65", "original_colo
                   "product_url": CANONICAL, "purchase_url": TEMPLATE["purchase_link"]}
 REFUSED = ("Prusament's total, 1012 g, isn't offered: neither way of changing it works. "
            "Keeping its 1100 g used would leave nothing on a 1012 g spool. "
-           "Its record has nothing left on it (-100 g) to keep.")
+           "Its record shows 1100 g used against a 1000 g total, so nothing is left to keep.")
 
 
 def _open_matching(page, offer):

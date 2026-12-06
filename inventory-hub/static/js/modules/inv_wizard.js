@@ -2297,6 +2297,11 @@ window.wizardOpenWeightEntry = () => {
         showAutoArchive: false,  // 31.2 — archive stays a save-time decision, not a live toggle.
         onSubmit: (payload) => {
             const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            // Group 66.10 review (A1): a Gross or Net reading whose empty weight wasn't
+            // skipped is a scale reading of the grams left (Group 65.3's rule); Set Used and
+            // a skipped empty weight are figures typed in. The Save says which, and a
+            // Prusament total correction starts on keeping the grams left only after one.
+            const readIsScale = (payload.mode === 'gross' || payload.mode === 'net') && !payload.tare_skipped;
             // Persist the tare the user entered/confirmed if the field was blank.
             const emptyEl = document.getElementById('wiz-spool-empty_weight');
             if (payload.empty_spool_weight != null &&
@@ -2312,14 +2317,14 @@ window.wizardOpenWeightEntry = () => {
                 setVal('wiz-spool-initial_weight', window.fmtGramsPrecise(payload.derived_initial));
                 setVal('wiz-spool-used', '0');
                 wizardState.usedAdd = null;
-                wizardState.usedRead = { shown: document.getElementById('wiz-spool-used').value };   // PI2
+                wizardState.usedRead = { shown: document.getElementById('wiz-spool-used').value, scale: readIsScale };   // PI2
             } else {
                 setVal('wiz-spool-used', window.fmtGramsPrecise(payload.used_weight));
                 // FP2 / FP3: Additive adds grams to the used weight; any other mode is a reading.
                 wizardState.usedAdd = payload.mode === 'additive'
                     ? { base: usedBase, shown: document.getElementById('wiz-spool-used').value } : null;
                 wizardState.usedRead = payload.mode === 'additive'
-                    ? null : { shown: document.getElementById('wiz-spool-used').value };          // PI2
+                    ? null : { shown: document.getElementById('wiz-spool-used').value, scale: readIsScale };   // PI2
             }
             // Recompute remaining from the freshly-set net + used; clear the raw scale field.
             window.wizardCalcRemainingFromUsed();
@@ -5786,7 +5791,7 @@ const _wizardSubmitInner = async () => {
         const usedBasedOn = (usedSent && wizardState.usedAdd && getVal('wiz-spool-used') === wizardState.usedAdd.shown)
             ? { mode: 'additive', used: wizardState.usedAdd.base }
             : (usedSent && wizardState.usedRead && getVal('wiz-spool-used') === wizardState.usedRead.shown)
-                ? { mode: 'reading' } : null;
+                ? { mode: 'reading', scale: wizardState.usedRead.scale === true } : null;
 
         // Purchase Link (Spool Extra)
         const purchaseUrl = document.getElementById('wiz-spool-purchase_url')?.value?.trim();

@@ -656,7 +656,9 @@ def test_the_weigh_screens_stamp_their_weighings(stamps):
         app_module.app.test_client().post("/api/spool/update", json={
             "id": 300, "updates": {"used_weight": 60.0}})
     assert stamps.last(200)["how"] == "the Quick-Weigh"
-    assert stamps.last(300)["how"] == "a weight save"
+    # Group 66.10 review (E10): a save that names no screen reads "a weigh screen" (it read
+    # "a weight save", which a Prusament keep's words put as "weighed on a weight save").
+    assert stamps.last(300)["how"] == "a weigh screen"
 
 
 def test_a_stamp_store_fcc_cant_read_is_read_as_no_stamps(stamps):
@@ -1531,7 +1533,7 @@ def test_edit_spools_weight_save_is_stamped_while_it_holds_the_lock(stamps, monk
     held = {}
     real_note = stamps.note
 
-    def _note(sid, how, at=None):
+    def _note(sid, how, at=None, **kw):     # scale and left: Group 66.10 review (A1)
         got = {}
 
         def _probe():
@@ -1546,7 +1548,7 @@ def test_edit_spools_weight_save_is_stamped_while_it_holds_the_lock(stamps, monk
         t.start()
         t.join(5)
         held[str(sid)] = not got.get("free")
-        return real_note(sid, how, at=at)
+        return real_note(sid, how, at=at, **kw)
 
     monkeypatch.setattr(stamps, "note", _note)
     with rig:
