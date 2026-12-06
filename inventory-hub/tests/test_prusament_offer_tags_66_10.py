@@ -15,7 +15,8 @@ as new filaments I don't already own, so we may see some new tags there, or the 
 might have issues if it's a meterial it's not seen before."
 
 Hermetic, on the list's harness (test_prusament_offer_66_10.py), under --offline. Base
-proof: every case fails on 01e0709a (no tag rows).
+proof: 7 of the 8 cases fail on 01e0709a (no tag rows); test_a_too_short_word_is_no_tag
+passes there, as a page with no tag rows has no "CF" row either.
 """
 from __future__ import annotations
 

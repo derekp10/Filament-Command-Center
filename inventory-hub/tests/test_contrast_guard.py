@@ -1744,7 +1744,11 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     global.css's dark-container rules. Then an older FCC's answer (no keeps: the
     Remaining line, its muted "(used … kept)" and green new figure) with temps filled
     ("🌡️ Backfilled"). Opened with made-up answers: nothing is read or written, and each
-    is closed with Done."""
+    is closed with Done. Review of Group 66.10 (E2): then the weight section's notice, the
+    one place an Update's answer is read (the toast layer is under the window), in its
+    error tone (Bootstrap's own red was 3.17:1 there) and its warning tone, from made-up
+    answers."""
+    import json
     import conftest
     from test_text_size_guard import _read_only
     _read_only(page)
@@ -1779,6 +1783,25 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     assert conftest.contrast_offenders(window_) == []
     _scored(window_, "Backfilled", "Remaining", "used 300g kept", "765g")
     page.locator("#pm-done").click()
+    apply_path = "**/api/spool/prusament_apply_weights"
+    for answer, words in (
+            ({"status": "error", "msg": "Spool #9101's weights weren't changed: Spoolman refused it: database is locked."},
+             "database is locked"),
+            ({"status": "changed", "msg": "Spool #9101's total is 1050 g now, not the 1000 g shown when you chose, "
+                                          "so nothing was changed. Look at it again and choose."},
+             "1050 g now")):
+        page.route(apply_path, lambda route, a=answer: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(a)))
+        page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
+        page.locator("#fcc-prusament-matched-overlay #pm-update-weights").click()
+        page.wait_for_function("() => { const n = document.querySelector('#fcc-prusament-matched-overlay #pm-weight-notice');"
+                               " return n && n.style.display !== 'none' && n.textContent.length > 0; }", timeout=5_000)
+        section = page.locator("#fcc-prusament-matched-overlay #pm-weight-section")
+        assert [o for o in conftest.contrast_offenders(section) if o.get("id") == "pm-weight-notice"] == []
+        _scored(section, words)
+        page.unroute(apply_path)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
 
 
 def test_the_add_wizards_density_and_material_notes_are_readable(page: Page, base_url: str):

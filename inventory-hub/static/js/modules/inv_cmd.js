@@ -2976,11 +2976,13 @@ window.promptPrusamentMatched = (res) => {
     // explicit so the user sees exactly what the print history maps to.
     const sw = res.spool_weight || null;
     const g = (v) => (v === null || v === undefined) ? '—' : `${Math.round(Number(v))}g`;
-    const gw = (v) => `${Math.round(Number(v))} g`;
+    // Review of Group 66.10 (E6): tenths, as Edit Spool's list and the server's reasons, so
+    // a greyed-out keep's label never disagrees with the reason under it.
+    const gw = (v) => `${Math.round(Number(v) * 10) / 10} g`;
     // Group 66.10, call 1 (Derek's rule (c), 2026-12-05): a total change keeps either the
     // spool's used grams or its grams left, both shown under the total (`sw.keep`),
-    // starting on the server's choice (the grams left when FCC weighed the spool, else
-    // the used grams) and saying why; one that can't be made is greyed out with its
+    // starting on the server's choice (the grams left after a scale reading of them that
+    // still stands, else the used grams: the review's A1 / A2) and saying why; one that can't be made is greyed out with its
     // reason. An answer from an older FCC (no `keep`) keeps the used grams, its
     // remaining line drawn as before.
     const keep = (sw && sw.keep && sw.keep.used && sw.keep.left) ? sw.keep : null;
@@ -3060,16 +3062,23 @@ window.promptPrusamentMatched = (res) => {
     });
     const ov = handle.element;
     const close = () => { try { handle.cleanup(); } catch (_) { /* noop */ } };
+    // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
+    // takes a section away from under the pointer, shields the next press, so the second
+    // press of a double click reaches nothing behind it (Group 62.3's rule). Only while the
+    // window is up: an answer that comes after it is gone shields nothing, and an Escape is
+    // no press.
+    const shield = () => { if (ov.isConnected && window.fccShieldNextPress) window.fccShieldNextPress(); };
+    const closeByPress = () => { shield(); close(); };
 
     const doneBtn = ov.querySelector('#pm-done');
-    if (doneBtn) doneBtn.onclick = close;
+    if (doneBtn) doneBtn.onclick = closeByPress;
 
     const queueBtn = ov.querySelector('#pm-queue-label');
     if (queueBtn) queueBtn.onclick = () => {
         if (typeof window.addToQueueWithToast === 'function') {
             window.addToQueueWithToast({ id: sid, type: 'spool', display: name });
         }
-        close();
+        closeByPress();
     };
 
     const updateBtn = ov.querySelector('#pm-update-temps');
@@ -3090,9 +3099,10 @@ window.promptPrusamentMatched = (res) => {
                 showToast(`🌡️ Updated ${conflicts.length} temp(s) on ${name} to Prusament's spec`, 'success', 4000);
                 const section = ov.querySelector('#pm-temp-section');
                 if (section && ov.querySelector('#pm-update-weights')) {
+                    shield();
                     section.remove();   // leave the weight-correction section actionable
                 } else {
-                    close();
+                    closeByPress();
                 }
             } else {
                 showToast((d && d.msg) || 'Temp update rejected', 'error', 7000);
@@ -3116,13 +3126,18 @@ window.promptPrusamentMatched = (res) => {
     const weightBtn = ov.querySelector('#pm-update-weights');
     // Group 66.10, call 1: the toast layer is under this window, so what an answer says
     // is said on the weight section too.
+    // Review of Group 66.10 (E9, older than 66.10): a second Prusament scan opens its window
+    // in this one's place (the same id), so an answer that comes after this window is gone
+    // is said on the window up now, when it has a weight section; the words name the spool.
     const sayOnWeights = (msg, tone) => {
-        const n = ov.querySelector('#pm-weight-notice');
+        const host = ov.isConnected ? ov : document.getElementById('fcc-prusament-matched-overlay');
+        const n = host && host.querySelector('#pm-weight-notice');
         if (!n) return;
         n.textContent = msg || '';
         n.className = `small mt-1 ${tone === 'error' ? 'text-danger' : 'text-warning'}`;
         n.style.display = msg ? '' : 'none';
     };
+    const named = (m) => (String(m).includes(`#${sid}`) ? String(m) : `Spool #${sid}: ${m}`);
     if (weightBtn && sw && sw.updates && Object.keys(sw.updates).length) {
         weightBtn.onclick = () => {
             weightBtn.disabled = true;
@@ -3141,46 +3156,68 @@ window.promptPrusamentMatched = (res) => {
                     expected[r.key] = (r.current === undefined) ? null : r.current;
                 }
             });
+            // Review of Group 66.10 (B2): a total's keep was chosen against the used grams this
+            // window showed; the server writes nothing when they moved since (a print charged,
+            // a weighing elsewhere), as Edit Spool's list sends them.
+            if (sw.updates.initial_weight != null && sw.used != null && isFinite(Number(sw.used))) {
+                expected.used_weight = Number(sw.used);
+            }
             if (Object.keys(expected).length) body.expected = expected;
+            // Review of Group 66.10 (E8): an answer that never came, and one FCC couldn't read
+            // (not JSON), may hide a write that landed: the toast says what the notice says, and
+            // the Activity Log hears it (the server wrote nothing it could). Only those: an
+            // error while an answer is shown is no lost answer.
             fetch('/api/spool/prusament_apply_weights', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
-            }).then(r => r.json()).then(d => {
-                if (d && d.status === 'success') {
+            }).then(
+                (r) => r.json().then((d) => d, () => ({ __unread: "FCC's answer couldn't be read" })),
+                () => ({ __unread: "FCC didn't answer" }),
+            ).then(d => {
+                const gone = !ov.isConnected;
+                if (d && d.__unread) {
+                    const msg = `${d.__unread}, so Spool #${sid}'s weights may or may not have changed. Scan its QR again to see them.`;
+                    showToast(msg, 'error', 7000);
+                    sayOnWeights(msg, 'error');
+                    if (window.logClientEvent) window.logClientEvent(`⚠️ ${esc(msg)}`, 'WARNING');
+                    weightBtn.disabled = false;     // a second press is checked against the spool first
+                    weightBtn.textContent = '📦 Update spool weights';
+                } else if (d && d.status === 'success') {
                     const kept = (d.keep === 'left' && d.left != null) ? `, kept its ${gw(d.left)} left`
                         : ((d.keep === 'used' && d.used != null) ? `, kept its ${gw(d.used)} used` : '');
                     showToast(`📦 Updated Spool #${sid}'s weights from its Prusament page${kept}`, 'success', 4000);
                     // Nudge the live surfaces (buffer / details) to repaint with
                     // the corrected remaining without waiting for the next pulse.
                     try { document.dispatchEvent(new CustomEvent('inventory:sync-pulse')); } catch (_) { /* noop */ }
-                    const section = ov.querySelector('#pm-weight-section');
-                    if (section && ov.querySelector('#pm-update-temps')) {
-                        section.remove();   // leave the temp-conflict section actionable
-                    } else {
-                        close();
+                    if (!gone) {
+                        const section = ov.querySelector('#pm-weight-section');
+                        shield();
+                        if (section && ov.querySelector('#pm-update-temps')) {
+                            section.remove();   // leave the temp-conflict section actionable
+                        } else {
+                            close();
+                        }
                     }
-                } else if (d && (d.status === 'blocked' || d.status === 'changed')) {
-                    // Live re-validation refused (archived / would-archive), or the
-                    // spool's total or empty weight is no longer what this window
-                    // showed (Group 66.10). Not an error — surface the reason and
-                    // disable the button: a new scan shows the spool as it is now.
-                    const msg = d.msg || 'Weight update not applied';
+                } else if (d && (d.status === 'blocked' || d.status === 'changed' || d.status === 'noop')) {
+                    // Live re-validation refused (archived / would-archive), the spool's
+                    // total, empty weight or used grams are no longer what this window
+                    // showed (Group 66.10), or it holds them already. Not an error: say why
+                    // and leave the button off, a new scan shows the spool as it is now.
+                    const msg = named(d.msg || 'Weight update not applied');
                     showToast(msg, 'warning', 8000);
                     sayOnWeights(msg, 'warning');
+                    // The server writes no Activity Log line for these but `changed`: one whose
+                    // window is gone is logged here (review of Group 66.10, E9).
+                    if (gone && d.status !== 'changed' && window.logClientEvent) window.logClientEvent(`⚠️ ${esc(msg)}`, 'WARNING');
                     weightBtn.textContent = 'Not applied';
                 } else {
-                    const msg = (d && (d.msg || d.error)) || 'Weight update rejected';
+                    const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
                     showToast(msg, 'error', 7000);
                     sayOnWeights(msg, 'error');
                     weightBtn.disabled = false;
                     weightBtn.textContent = '📦 Update spool weights';
                 }
-            }).catch(() => {
-                showToast('Weight update failed (network)', 'error', 7000);
-                sayOnWeights("FCC's answer didn't come, so the weights may or may not have changed. Scan the QR again to see them.", 'error');
-                weightBtn.disabled = false;
-                weightBtn.textContent = '📦 Update spool weights';
-            });
+            }).catch((err) => { console.error('Prusament weights', err); });
         };
     }
 };

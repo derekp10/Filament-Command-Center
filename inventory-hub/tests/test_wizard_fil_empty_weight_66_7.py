@@ -96,7 +96,7 @@ def test_an_emptied_box_is_still_a_clear(wiz):
     assert _fil_weight(_save(wiz, EDIT)) is None
 
 
-def test_the_filaments_own_weight_goes_as_before(wiz):
+def test_the_filaments_own_weight_goes_only_when_changed(wiz):
     """A pin: an own 200 is the filament's: untouched it is no change, and Edit Spool's
     Save leaves it out (Group 66.10 fold (ii): it was sent as it is at every Save); typed
     over, it goes."""

@@ -15,6 +15,10 @@ Hermetic: the backend half calls the item builder on made-up records; the page h
 runs the real widget in `isolated_page` (test_printer_status_even_rows's harness), so
 both run under --offline. Base proof: every case fails on 01e0709a (no `capacity` on the
 item; the page divides by 1000).
+
+Review of Group 66.10 (D6): an own total of 0 g is a total (the server's rule keeps it), so
+its bar's title says the total is 0 g, never that the spool has none of its own. Its case
+fails on 923015db (one title for both).
 """
 from __future__ import annotations
 
@@ -84,6 +88,7 @@ BARS_JS = """() => Object.fromEntries(Array.from(document.querySelectorAll(
         const fill = t.querySelector('.fcc-ps-th-bar-fill');
         return [t.dataset.toolhead, {width: fill ? fill.style.width : null,
                                     unknown: bar ? bar.dataset.capacity === 'unknown' : null,
+                                    capacity: bar ? (bar.dataset.capacity || null) : null,
                                     title: bar ? (bar.getAttribute('title') || '') : null}];
     }))"""
 
@@ -111,10 +116,22 @@ def test_a_spool_with_no_total_known_gets_no_fill_and_says_why(widget):
     widget.set_viewport_size({"width": 1600, "height": 1300})
     _feed(widget, FLEET)
     bars = widget.evaluate(BARS_JS)
-    for th in ("ZC-3", "ZC-5"):
-        assert bars[th]["width"] == "0%", bars            # was 25%: 250 of an assumed 1000
-        assert bars[th]["unknown"], bars
-        assert "total" in bars[th]["title"] and "1000" not in bars[th]["title"], bars
+    assert bars["ZC-3"]["width"] == "0%", bars            # was 25%: 250 of an assumed 1000
+    assert bars["ZC-3"]["unknown"], bars
+    assert "total" in bars["ZC-3"]["title"] and "1000" not in bars["ZC-3"]["title"], bars
+    assert "none of its own" in bars["ZC-3"]["title"], bars
+
+
+def test_a_spool_whose_total_is_0_g_says_so(widget):
+    """Review of Group 66.10 (D6). RED on the base: its title said "it has none of its own,
+    and its filament has no net weight", which is false for a spool with a total of 0 g."""
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    bars = widget.evaluate(BARS_JS)
+    assert bars["ZC-5"]["width"] == "0%", bars
+    assert bars["ZC-5"]["capacity"] == "zero", bars
+    assert bars["ZC-5"]["title"] == ("This spool's total is 0 g, so the bar shows nothing. "
+                                     "Set its total in Edit Spool."), bars
 
 
 def test_a_change_of_total_alone_redraws_the_bar(widget):

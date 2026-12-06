@@ -232,7 +232,7 @@
                 // reads-1: "? not read" and "empty" are different tiles.
                 // 50.4: a spool stored for the head, or loaded from its slot, repaints it.
                 const waiting = (th.waiting || []).map(w => `${w.id}@${w.box}:${w.slot}`).join('/');
-                return th.id + (th.unbound ? '!u' : '') + (th.unread ? '!r' : '') + ((th.loaded_count || 0) > 1 ? `!n${th.loaded_count}` : '') + (waiting ? `!w${waiting}` : '') + ':' + (it ? `${it.id}:${it.color || ''}:${(it.details && it.details.material) || ''}:${Math.round(it.remaining_weight || 0)}/${Math.round(_capacity(it) || 0)}` : 'empty');
+                return th.id + (th.unbound ? '!u' : '') + (th.unread ? '!r' : '') + ((th.loaded_count || 0) > 1 ? `!n${th.loaded_count}` : '') + (waiting ? `!w${waiting}` : '') + ':' + (it ? `${it.id}:${it.color || ''}:${(it.details && it.details.material) || ''}:${Math.round(it.remaining_weight || 0)}/${_capacityKey(it)}` : 'empty');
             }).join(','));
         });
         return parts.join('||');
@@ -253,11 +253,19 @@
     // the key (from an older FCC) reads its own total. null when no total is known:
     // the bar then shows no fill and says why, never a share of 1000 g (24.K's
     // fallback, which read a 750 g spool's 300 g as 30%).
-    const _capacity = (it) => {
-        if (!it) return null;
+    const _capacityRaw = (it) => {
+        if (!it) return NaN;
         const raw = Object.prototype.hasOwnProperty.call(it, 'capacity') ? it.capacity : it.initial_weight;
-        const n = (raw === null || raw === undefined || raw === '') ? NaN : Number(raw);
+        return (raw === null || raw === undefined || raw === '') ? NaN : Number(raw);
+    };
+    const _capacity = (it) => {
+        const n = _capacityRaw(it);
         return (isFinite(n) && n > 0) ? n : null;
+    };
+    // The render hash's part: a total of 0 g and no total draw different titles (D6).
+    const _capacityKey = (it) => {
+        const n = _capacityRaw(it);
+        return isFinite(n) ? String(Math.round(n * 10) / 10) : 'none';
     };
 
     // Group 42.4 — a toolhead holds one spool (Derek: "If looking at the
@@ -393,9 +401,13 @@
         // keeps an over-measured spool (remaining > total) from overflowing it.
         const capacity = _capacity(it);
         const pct = capacity === null ? 0 : Math.max(0, Math.min(100, (weight / capacity) * 100));
-        const barUnknown = capacity === null
-            ? ` data-capacity="unknown" title="FCC doesn't know this spool's total (it has none of its own, and its filament has no net weight), so the bar shows nothing. Set its total in Edit Spool."`
-            : '';
+        // Review of Group 66.10 (D6): a total of 0 g is a total (the server's rule keeps an
+        // own 0), and its title says so, never that the spool has none of its own.
+        const rawCap = _capacityRaw(it);
+        const barUnknown = capacity !== null ? ''
+            : (isFinite(rawCap)
+                ? ` data-capacity="zero" title="This spool's total is ${Math.round(rawCap * 10) / 10} g, so the bar shows nothing. Set its total in Edit Spool."`
+                : ` data-capacity="unknown" title="FCC doesn't know this spool's total (it has none of its own, and its filament has no net weight), so the bar shows nothing. Set its total in Edit Spool."`);
         const barColor = _weightPalette(weight);
         const chipHtml = window.SpoolCardBuilder
             ? window.SpoolCardBuilder.buildCard(it, 'printer-status', {})

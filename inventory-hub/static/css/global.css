@@ -564,6 +564,13 @@ body {
 #fcc-prusament-matched-overlay .text-primary {
     color: #60a5fa !important; /* ~7:1 on #212529, still clearly blue */
 }
+/* Review of Group 66.10 (E2): the matched window's weight notice says an answer the toast
+   layer under the window can't (a refusal, an unsure or lost answer) in red, which was
+   Bootstrap 5.3's rgb(220,53,69), 3.17:1 on the section's #2a2a2a. Only this window: a
+   new red for every dark container is a look of its own (Derek's standing order). */
+#fcc-prusament-matched-overlay .text-danger {
+    color: #ff6b6b !important; /* ~5.2:1 on #2a2a2a, the red Printer Status's ATTENTION uses */
+}
 
 /* When a bind-picker row becomes kb-active (bg-info cyan + text-dark),
    its inner spans carry their own text-light / text-success / text-warning

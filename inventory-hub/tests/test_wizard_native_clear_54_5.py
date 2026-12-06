@@ -231,10 +231,10 @@ def test_emptied_then_retyped_is_the_number(wiz):
 
 # --- what is never a clear -------------------------------------------------------------
 
-def test_an_untouched_save_sends_what_the_boxes_show_and_no_null(wiz):
-    """Control: nothing touched, nothing cleared. Green on the base, and on the fix. The
-    filament's fields are no change, so Edit Spool's Save leaves them out (Group 66.10
-    fold (ii); they were sent as the boxes showed them: 200, 215, 60)."""
+def test_an_untouched_save_sends_no_filament_field_and_no_null(wiz):
+    """Control: nothing touched, nothing cleared. The filament's fields are no change, so
+    Edit Spool's Save leaves them out (Group 66.10 fold (ii); before it they were sent as
+    the boxes showed them: 200, 215, 60), and the spool's go as drawn."""
     _open_edit(wiz)
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
