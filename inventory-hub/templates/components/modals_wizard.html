@@ -138,13 +138,18 @@
                                     id="wiz-fil-material" placeholder="PLA, PETG, ABS..." autocomplete="off"
                                     onfocus="window.wizardMaterialFocus()"
                                     onblur="window.wizardMaterialBlur()"
-                                    oninput="window.wizardMaterialFilter(); window.wizardAutoUpdateDensity();"
+                                    oninput="window.wizardMaterialFilter(); window.wizardAutoUpdateDensity(); window.wizardMaterialNoteFollow();"
                                     onkeydown="window.wizardMaterialKeydown(event)">
                                 <div class="autocomplete-dropdown position-absolute w-100 bg-dark border border-secondary rounded shadow-lg"
                                      id="dropdown-material"
                                      style="display: none; top: 100%; left: 0; z-index: 1050; max-height: 200px; overflow-y: auto;">
                                 </div>
                             </div>
+                            <!-- Group 66.10 (call 6 (c)): said while Material holds what a source page gave
+                                 and a word of it isn't one of the person's tags; its buttons move the word
+                                 into a tag chip. -->
+                            <div id="wiz-fil-material-note" class="text-warning" role="status"
+                                style="display: none; font-size: var(--fcc-fs-small); margin-top: 4px;"></div>
                         </div>
                     </div>
 

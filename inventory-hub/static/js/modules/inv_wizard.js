@@ -1432,6 +1432,13 @@ const wizardReset = () => {
     // Group 66.10 (call 5): the filament's Purchase Link the list carries (Edit Spool only).
     const purchaseCarry = document.getElementById('wiz-fil-purchase-carry');
     if (purchaseCarry) purchaseCarry.value = '';
+    // Group 66.10 (call 6 (c)): the note under Material.
+    const matNote = document.getElementById('wiz-fil-material-note');
+    if (matNote) {
+        matNote.innerHTML = '';
+        matNote.style.display = 'none';
+        delete matNote.dataset.forMaterial;
+    }
 
     // Group 10.1 SC round-5: reset collapse-panel classes to HTML defaults
     // so prior-session expand/collapse state doesn't bleed into the new
@@ -1977,7 +1984,10 @@ const _wizVendorIsPrusament = () => /\bprusament\b/i.test(document.getElementByI
 const _wizDensityGuessWords = (got) => {
     const left = (got && Array.isArray(got.unknown)) ? got.unknown.slice() : [];
     const upLeft = left.map(w => String(w).toUpperCase());
-    for (const tag of (typeof _knownFilamentAttributes === 'function' ? _knownFilamentAttributes() : [])) {
+    // The tags the form holds count too (call 6: a new tag, before Save makes it one of his).
+    const tags = (typeof _knownFilamentAttributes === 'function' ? _knownFilamentAttributes() : [])
+        .concat(_wizTagChipsHeld());
+    for (const tag of tags) {
         const tw = String(tag).match(/[A-Za-z0-9%]+/g) || [];
         const tu = tw.map(w => w.toUpperCase());
         if (!tu.length || !tu.every(w => upLeft.includes(w))) continue;
@@ -2384,7 +2394,7 @@ const _wizScanEq = (a, b) => {
     return false;
 };
 const WIZ_SCAN_SHOWS = ['wiz-spool-empty-inherited-badge', 'wiz-spool-scale-note', 'wiz-fil-vendor-edit-btn',
-    'wiz-fil-density-note'];
+    'wiz-fil-density-note', 'wiz-fil-material-note'];
 const WIZ_SCAN_TEXTS = ['wiz-spool-empty-inherited-source', 'wiz-spool-scale-note', 'wiz-fil-density-note'];
 // Everything a key can change, each { get, set, rank }: rank 0 is put back first (the
 // Spool rows and the profile list's options, whose boxes and value come after), then the
@@ -2834,6 +2844,7 @@ window.wizardMaterialSelect = (event, value) => {
         input.value = value;
         input.focus();
         if (window.wizardAutoUpdateDensity) window.wizardAutoUpdateDensity();
+        if (window.wizardMaterialNoteFollow) window.wizardMaterialNoteFollow();
     }
     const dropdown = document.getElementById('dropdown-material');
     if (dropdown) dropdown.style.display = 'none';
@@ -4395,6 +4406,8 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
             window.wizardAddMultiChoiceChip('fil', 'filament_attributes', attr);
         });
     }
+    // Group 66.10 (call 6 (c)): a word of the page's material that isn't one of his tags.
+    window.wizardShowMaterialNote();
 
     document.getElementById('wiz-fil-color_name').value = temp.color_name || temp.name || '';
 
@@ -4635,6 +4648,55 @@ const _dropStaleProfileSuggestion = () => {
 // after the user had picked another (which drops the suggestion) was sent
 // without being added, and Spoolman refused every Save.
 window.wizardCommitSuggestedChoices = async (fPayload) => {
+    if (!(await _wizCommitNewTags(fPayload))) return false;
+    return _wizCommitProfileChoice(fPayload);
+};
+
+// Group 66.10 (call 6 (c); Derek, 2026-12-05): a tag chip marked new (a word of a page's
+// material that isn't one of his tags, put in from Edit Spool's list of Prusament's values
+// or the Add wizard's Make it a tag) joins Spoolman's list only at Save, before the filament
+// that uses it (48.4's rule): refused, nothing is saved and the status line says why. Only
+// a chip this Save sends.
+const _wizCommitNewTags = async (fPayload) => {
+    const box = _wizTagChipBox();
+    const sent = fPayload && fPayload.extra && Array.isArray(fPayload.extra.filament_attributes)
+        ? fPayload.extra.filament_attributes : [];
+    if (!box || !sent.length) return true;
+    const field = ((wizardState.extraFields || {}).filament || []).find((f) => f && f.key === 'filament_attributes');
+    const choices = () => (field && Array.isArray(field.choices) ? field.choices : []);
+    const fresh = Array.from(box.querySelectorAll('.dynamic-chip[data-selected="true"][data-new="1"]'))
+        .map((c) => String(c.getAttribute('data-value') || ''))
+        .filter((v, i, all) => v && all.indexOf(v) === i && sent.includes(v));
+    for (const v of fresh) {
+        if (!choices().some((c) => String(c).toLowerCase() === v.toLowerCase())) {
+            try {
+                const r = await fetch('/api/external/fields/add_choice', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ entity_type: 'filament', key: 'filament_attributes', new_choice: v }),
+                });
+                const d = await r.json();
+                if (!r.ok || !d || d.success === false) throw new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`);
+                if (field && Array.isArray(field.choices) && !field.choices.includes(v)) field.choices.push(v);
+            } catch (e) {
+                const msg = `Couldn't add the tag "${v}" to Spoolman's list (${(e && e.message) || e}), `
+                    + 'so nothing was saved. Take its chip away, or Save again.';
+                if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
+                const status = document.getElementById('wiz-status-msg');
+                if (status) status.innerText = msg;
+                return false;
+            }
+        }
+        // One of the list's now: an ordinary chip.
+        box.querySelectorAll('.dynamic-chip[data-new="1"]').forEach((c) => {
+            if (c.getAttribute('data-value') !== v) return;
+            c.removeAttribute('data-new');
+            c.innerHTML = `${_wizEscape(v)} &times;`;
+        });
+    }
+    return true;
+};
+
+const _wizCommitProfileChoice = async (fPayload) => {
     const sent = fPayload && fPayload.extra ? _unquoteProfile(fPayload.extra[_PROFILE_KEY]) : '';
     if (!sent || _profileChoices().some(c => c.toLowerCase() === sent.toLowerCase())) return true;
     const sel = _profileSelect();
@@ -7027,6 +7089,160 @@ window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
     return { base, attrs: matched };
 };
 
+// Group 66.10 (call 6; Derek, 2026-12-05): a material's words as tags. `tags`: his tags
+// (Spoolman's Filament Attributes list) the material names, matched as
+// splitMaterialAndAttributes matches them (longest first, whole words, any case), in the
+// order the material names them. `unknown`: each run of words that is neither the
+// material's type (its first word density_table names a type: PLA, PETG, PA11, ...) nor
+// one of his tags, as the material writes it ("PETG Tungsten 75%": "Tungsten 75%"); a tag
+// or the type between two words keeps them apart. A material whose type FCC can't find
+// gives no unknown words: it can't tell which word is the material.
+window.fccMaterialTagWords = (material, known) => {
+    const text = ` ${String(material == null ? '' : material)} `;
+    const list = (Array.isArray(known) ? known : []).filter((k) => String(k || '').trim());
+    let masked = text;
+    const found = [];
+    [...list].sort((a, b) => String(b).length - String(a).length).forEach((tag) => {
+        const esc = String(tag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const hit = new RegExp(`(^|[^A-Za-z0-9])${esc}(?=$|[^A-Za-z0-9])`, 'i').exec(masked);
+        if (!hit) return;
+        const at = hit.index + hit[1].length;
+        const len = hit[0].length - hit[1].length;
+        masked = masked.slice(0, at) + ' '.repeat(len) + masked.slice(at + len);
+        found.push({ tag: String(tag), at });
+    });
+    const tags = found.sort((a, b) => a.at - b.at).map((f) => f.tag);
+    const t = window.FCC_DENSITY_TABLE || { types: [], same: {} };
+    const toks = [];
+    const re = /[A-Za-z0-9%]+/g;
+    let m;
+    while ((m = re.exec(masked))) toks.push({ w: m[0], at: m.index, end: m.index + m[0].length });
+    const typeAt = toks.findIndex((k) => {
+        const u = k.w.toUpperCase();
+        return t.types.includes(Object.prototype.hasOwnProperty.call(t.same, u) ? t.same[u] : u);
+    });
+    const unknown = [];
+    if (typeAt < 0) return { tags, unknown };
+    let run = null;
+    const close = () => { if (run) unknown.push(text.slice(run.at, run.end)); run = null; };
+    toks.forEach((k, i) => {
+        if (i === typeAt) { close(); return; }
+        // A tag between two words ends the run (the mask differs from the text there).
+        if (run && masked.slice(run.end, k.at) !== text.slice(run.end, k.at)) close();
+        if (run) run.end = k.end; else run = { at: k.at, end: k.end };
+    });
+    close();
+    return { tags, unknown };
+};
+
+// The words of `material` that aren't one of his tags, each with the tag it becomes: his
+// own when validateNewChoice finds one close to it ("Carbon Fibre": Carbon Fiber), else the
+// word as a new tag. A word it refuses (under 3 characters, punctuation at an end) is none.
+const _wizUnknownTagWords = (material, known) => {
+    const out = [];
+    (window.fccMaterialTagWords(material, known).unknown || []).forEach((word) => {
+        const v = typeof window.validateNewChoice === 'function'
+            ? window.validateNewChoice(word, known) : { ok: true, canonical: String(word).trim() };
+        if (!v || !v.ok) return;
+        out.push({ word, tag: v.suggestion || v.canonical, isNew: !v.suggestion });
+    });
+    return out;
+};
+
+// --- THE ADD WIZARD'S NOTE UNDER MATERIAL (Group 66.10, call 6 (c)) ---
+// Derek, 2026-12-05: "now using prusament QR codes is the go to standard for new prusament
+// spools, as well as new filaments I don't already own, so we may see some new tags there,
+// or the parcer might have issues if it's a meterial it's not seen before." A source page's
+// material has his tags taken out (splitMaterialAndAttributes); what is left went into the
+// filament's material unseen. While Material holds what the page gave, the note says which
+// of its words aren't his tags, read from the page's own text (so a tag between two words
+// keeps them apart), each with a button: Make it a tag moves the word out of Material into
+// a tag chip marked new, which joins Spoolman's list only at Save (_wizCommitNewTags); Use
+// your Carbon Fiber tag moves a word close to one of his tags into that tag's chip.
+window.wizardShowMaterialNote = () => {
+    const note = document.getElementById('wiz-fil-material-note');
+    const box = document.getElementById('wiz-fil-material');
+    if (!note || !box) return;
+    const temp = wizardState.externalMetaData;
+    const shown = box.value;
+    note.dataset.forMaterial = shown;
+    const held = _wizTagChipsHeld().map((v) => v.toLowerCase());
+    // No tags field on the page (Spoolman's field list not read, or no such field): no chip
+    // to move a word into, so nothing to offer.
+    const words = (temp && wizardState.mode !== 'edit_spool' && _wizTagChipBox())
+        ? _wizUnknownTagWords(temp.material, _knownFilamentAttributes())
+            .filter((w) => shown.includes(w.word) && !held.includes(w.tag.toLowerCase()))
+        : [];
+    if (!words.length) {
+        note.innerHTML = '';
+        note.style.display = 'none';
+        return;
+    }
+    const q = (s) => `"${_wizEscape(s)}"`;
+    const who = String((temp.vendor && temp.vendor.name) || 'The page').trim();
+    const lines = words.map((w) => {
+        const said = w.isNew ? `${q(w.word)} isn't one of your tags.` : `${q(w.word)} is close to your tag ${q(w.tag)}.`;
+        const label = w.isNew ? 'Make it a tag' : `Use your ${_wizEscape(w.tag)} tag`;
+        return `<div class="fcc-wiz-matnote-line">${said} <button type="button"
+                class="btn btn-sm btn-outline-info fcc-wiz-matnote-btn" data-word="${_wizEscape(w.word)}"
+                data-tag="${_wizEscape(w.tag)}" data-new="${w.isNew ? '1' : ''}">${label}</button></div>`;
+    }).join('');
+    note.innerHTML = `<div>${_wizEscape(who)} calls it ${q(String(temp.material || '').trim())}.</div>${lines}`;
+    note.style.display = '';
+};
+
+// The note shows only while Material holds what it was said for: a box the person changed
+// is theirs (and the text back as it was shows it again).
+window.wizardMaterialNoteFollow = () => {
+    const note = document.getElementById('wiz-fil-material-note');
+    const box = document.getElementById('wiz-fil-material');
+    if (!note || !box) return;
+    note.style.display = (note.innerHTML && box.value === note.dataset.forMaterial) ? '' : 'none';
+};
+
+// The density note again after a word left Material: the figure stays (it came from the
+// page's whole material and its product name), and a word now a tag is no guess.
+const _wizDensityNoteAgain = () => {
+    const temp = wizardState.externalMetaData;
+    const densEl = document.getElementById('wiz-fil-density');
+    const matEl = document.getElementById('wiz-fil-material');
+    if (!temp || !densEl || !matEl) return;
+    if (wizardState.densityFilled == null || String(densEl.value || '').trim() !== wizardState.densityFilled) return;
+    const got = (temp.density_source === 'fcc_table')
+        ? window.fccDensityFor(temp.material, { name: temp.name, prusament: true })
+        : window.fccDensityFor(matEl.value, { prusament: _wizVendorIsPrusament() });
+    window.wizardShowDensityNote(got, matEl.value);
+};
+
+// Make it a tag (or Use your X tag): the word leaves Material and its tag's chip is put in,
+// marked new for a new tag, as the person's change. A box changed since the note was said
+// is left alone.
+window.wizardMaterialWordToTag = (word, tag, isNew) => {
+    const box = document.getElementById('wiz-fil-material');
+    const note = document.getElementById('wiz-fil-material-note');
+    if (!box || !note || !word || !tag || box.value !== note.dataset.forMaterial) return;
+    const at = box.value.indexOf(word);
+    if (at < 0) return;
+    box.value = `${box.value.slice(0, at)} ${box.value.slice(at + word.length)}`.replace(/\s+/g, ' ').trim();
+    if (!_wizTagChipsHeld().some((v) => v.toLowerCase() === tag.toLowerCase())) _wizAddTagChip(tag, isNew, false);
+    if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add('fil:filament_attributes');
+    if (window.wizardMarkChanged) window.wizardMarkChanged();
+    _wizDensityNoteAgain();
+    window.wizardShowMaterialNote();
+    // The keyboard goes to the note's next button, else to Material.
+    const next = note.style.display !== 'none' ? note.querySelector('.fcc-wiz-matnote-btn') : null;
+    if (next) next.focus(); else box.focus();
+    // The note shrank under the pointer: a double click's second press reaches nothing.
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
+};
+
+document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#wiz-fil-material-note .fcc-wiz-matnote-btn') : null;
+    if (!b) return;
+    window.wizardMaterialWordToTag(b.getAttribute('data-word'), b.getAttribute('data-tag'),
+        b.getAttribute('data-new') === '1');
+});
+
 // Material match strategy, in order of preference:
 //   1. Strip known attributes off the parser side, exact-match the
 //      remaining base against stored material. This is the right answer
@@ -7967,7 +8183,52 @@ window.wizardPrusamentOffer = (tpl) => {
         rows.push({ key, boxId, label: _wizOfferLabel(key, fallback), shown: el.value, value, kind,
             checked: kind === 'fill' });
     }
+    return rows.concat(_wizOfferTagRows(tpl));
+};
+
+// Call 6 (Derek, 2026-12-05): the tags Prusament's material words imply that the filament's
+// chips lack, each a row of its own and an addition only (a chip the filament has is never
+// taken away). One of his tags the material names (b) is ticked; a word that isn't one of
+// his tags (c) is an unticked "+ Tungsten 75% (new tag)", or his tag close to it, unticked,
+// the row saying what Prusament wrote. Each row's box is the chip it adds (`chip`).
+const _wizTagChipBox = () => document.getElementById('chip-container-fil-filament_attributes');
+const _wizTagChipsHeld = () => {
+    const box = _wizTagChipBox();
+    return box ? Array.from(box.querySelectorAll('.dynamic-chip[data-selected="true"]'))
+        .map((c) => String(c.getAttribute('data-value') || '')) : [];
+};
+const _wizOfferTagRows = (tpl) => {
+    if (!_wizTagChipBox() || !tpl) return [];
+    const known = _knownFilamentAttributes();
+    const held = new Set(_wizTagChipsHeld().map((v) => v.toLowerCase()));
+    const rows = [];
+    const listed = (v) => held.has(v.toLowerCase()) || rows.some((r) => r.value.toLowerCase() === v.toLowerCase());
+    const add = (value, kind, checked, said) => {
+        if (listed(value)) return;
+        rows.push({ key: `${kind === 'new' ? 'newtag' : 'tag'}:${value}`, boxId: `chip:${value}`, chip: value,
+            label: kind === 'new' ? `the new tag ${value}` : `the ${value} tag`, shown: '', value, kind, checked,
+            said: said || '' });
+    };
+    window.fccMaterialTagWords(tpl.material, known).tags.forEach((tag) => add(tag, 'add', true));
+    _wizUnknownTagWords(tpl.material, known).forEach((w) => {
+        if (w.isNew) add(w.tag, 'new', false);
+        else add(w.tag, 'add', false, w.word);
+    });
     return rows;
+};
+
+// A chip of the filament's tags, as the multi-select draws one; `isNew` marks one that
+// isn't on Spoolman's list yet (it joins at Save: _wizCommitNewTags), `fromOffer` one the
+// list of Prusament's values put in (its ✕ takes it back).
+const _wizAddTagChip = (value, isNew, fromOffer) => {
+    const box = _wizTagChipBox();
+    if (!box) return null;
+    box.insertAdjacentHTML('beforeend', `<span class="badge rounded-pill text-bg-primary border border-primary cursor-pointer dynamic-chip"
+                           onclick="this.remove()"
+                           data-key="filament_attributes"
+                           data-selected="true"${fromOffer ? ' data-offer-fill="1"' : ''}${isNew ? ' data-new="1"' : ''}
+                           data-value="${_wizEscape(value)}">${_wizEscape(value)}${isNew ? ' (new)' : ''} &times;</span>`);
+    return box.lastElementChild;
 };
 
 // The list worked out again against the boxes (a re-read, a landed Save): a row whose box
@@ -7989,6 +8250,16 @@ const _wizOfferRecompute = (row) => {
         } else if (o && o.applied && pending.has(o.boxId)) {
             rows.push(o);
         }
+    }
+    // Call 6: the tag rows, in the list's order, then each put in that no Save has carried.
+    for (const f of fresh.values()) {
+        if (!f.chip) continue;
+        const o = old.get(f.key);
+        if (o && !o.applied && o.value === f.value) f.checked = o.checked;
+        rows.push(f);
+    }
+    for (const o of old.values()) {
+        if (o.chip && o.applied && pending.has(o.boxId) && !fresh.has(o.key)) rows.push(o);
     }
     offer.rows = rows;
 };
@@ -8101,6 +8372,19 @@ const _wizUndoOffer = (row) => {
     _wizOfferQuiet++;
     try {
         for (const f of fills) {
+            if (f.chip) {
+                // Call 6: the chip it put in, while it is still there (one the person took
+                // away since stays away), as the person's change.
+                const box = _wizTagChipBox();
+                const chip = box ? Array.from(box.querySelectorAll('.dynamic-chip[data-offer-fill="1"]'))
+                    .find((c) => c.getAttribute('data-value') === f.chip) : null;
+                if (chip) {
+                    chip.remove();
+                    if (window.wizardMarkChanged) window.wizardMarkChanged();
+                }
+                if (f.touch && !f.sent && wizardState[f.touch.set] instanceof Set) wizardState[f.touch.set].delete(f.touch.key);
+                continue;
+            }
             const el = document.getElementById(f.id);
             if (!el || el.value !== f.value) continue;
             const twins = (f.twins || []).filter((t) => {
@@ -8148,11 +8432,32 @@ window.wizardApplyPrusaOffer = () => {
     }
     if (!Array.isArray(row.offerFills)) row.offerFills = [];
     const put = [];
+    const putNew = [];
     const kept = [];
     const refused = [];
     _wizOfferQuiet++;
     try {
         for (const r of ticked) {
+            if (r.chip) {
+                // Call 6: a tag row puts in its chip (marked new for a new tag), unless the
+                // person put that tag in meanwhile.
+                if (!_wizTagChipBox()) { refused.push(r.label); continue; }
+                if (_wizTagChipsHeld().some((v) => v.toLowerCase() === r.value.toLowerCase())) {
+                    kept.push(r.label);
+                    continue;
+                }
+                const tk = 'fil:filament_attributes';
+                const touch = wizardState.touchedExtras instanceof Set && !wizardState.touchedExtras.has(tk)
+                    ? { set: 'touchedExtras', key: tk } : null;
+                _wizAddTagChip(r.value, r.kind === 'new', true);
+                if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add(tk);
+                if (window.wizardMarkChanged) window.wizardMarkChanged();
+                row.offerFills.push({ id: r.boxId, chip: r.value, value: r.value, touch });
+                r.applied = true;
+                put.push(r.label);
+                if (r.kind === 'new') putNew.push(r.value);
+                continue;
+            }
             const el = document.getElementById(r.boxId);
             if (!el || el.value !== r.shown) { kept.push(r.label); continue; }      // the person's edit wins
             const t = _wizOfferTouchOf(r.boxId);
@@ -8188,6 +8493,11 @@ window.wizardApplyPrusaOffer = () => {
     if (put.length) {
         words.push(`Put in the form: ${put.join(', ')}. SAVE CHANGES writes ${put.length === 1 ? 'it' : 'them'}`
             + ' to the filament, for every spool of it.');
+    }
+    if (putNew.length) {
+        words.push(putNew.length === 1
+            ? `"${putNew[0]}" joins Spoolman's list of tags when you save.`
+            : `${putNew.map((v) => `"${v}"`).join(', ')} join Spoolman's list of tags when you save.`);
     }
     if (kept.length) words.push(`Left as you changed ${kept.length === 1 ? 'it' : 'them'}: ${kept.join(', ')}.`);
     if (refused.length) {
@@ -8264,6 +8574,7 @@ const _wizOfferHtml = (offer) => {
             data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
     }
     const lines = rows.map((r) => {
+        if (r.chip) return _wizOfferTagLine(r);
         const fill = r.kind === 'fill';
         const pick = r.applied
             ? '<span class="fcc-wiz-offer-done">✓ in the form</span>'
@@ -8287,6 +8598,22 @@ const _wizOfferHtml = (offer) => {
             ${open.length ? '<button type="button" id="wiz-prusa-offer-apply" data-offer-focus="apply" class="btn btn-sm btn-info">Put ticked values in the form</button>' : ''}
             <button type="button" id="wiz-prusa-offer-hide" data-offer-focus="hide" class="btn btn-sm btn-outline-light">Not now</button>
         </div>${words}`;
+};
+
+// Call 6: a tag row reads "+ Carbon Fiber", "+ Tungsten 75% (new tag)", or one of his close
+// to Prusament's word, "+ Carbon Fiber (Prusament says "Carbon Fibre")".
+const _wizOfferTagLine = (r) => {
+    const pick = r.applied
+        ? '<span class="fcc-wiz-offer-done">✓ in the form</span>'
+        : `<input type="checkbox" class="form-check-input fcc-wiz-offer-tick" data-offer-focus="${_wizOfferEsc(r.key)}"${r.checked ? ' checked' : ''}>`;
+    const isNew = r.kind === 'new';
+    const tag = `<span class="badge fcc-wiz-offer-tag ${isNew ? 'fcc-wiz-offer-tag-over' : 'fcc-wiz-offer-tag-fill'}">${isNew ? 'new' : 'add'}</span>`;
+    const what = isNew ? `+ ${r.value} (new tag)`
+        : (r.said ? `+ ${r.value} (Prusament says "${r.said}")` : `+ ${r.value}`);
+    return `<div class="fcc-wiz-offer-row" data-offer-row="${_wizOfferEsc(r.key)}" data-offer-kind="${r.kind}"${r.applied ? ' data-offer-applied' : ''}>
+                <label class="fcc-wiz-offer-pick">${pick}${tag}<span class="fcc-wiz-offer-field">Tags</span></label>
+                <span class="fcc-wiz-offer-vals"><span class="fcc-wiz-offer-now">${_wizOfferEsc(what)}</span></span>
+            </div>`;
 };
 
 // A key's press of a list button hands the keyboard on, or redraws under it.
@@ -8347,6 +8674,7 @@ window.wizardRenderPrusaOffer = () => {
     const host = document.getElementById('wiz-spool-prusa-offer');
     if (!host) return;
     _wizOfferBind(host);
+    _wizOfferWatchChips();
     const row = _wizOfferRow();
     const offer = row && row.offer;
     const live = !!offer && (row.status === 'linked' || row.status === 'linked-new') && _wizQrKey(row.url) === offer.key;
@@ -8401,6 +8729,38 @@ document.addEventListener('input', (e) => {
     };
     if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
 });
+
+// Call 6: the tag rows follow the filament's chips. A chip put in or taken away by any path
+// (a click on it, Backspace, its list, the ➕, Make it a tag, Apply's own) works the list
+// out again once it is there or gone, so a row never offers a tag the filament has, nor
+// says "in the form" of a chip taken away. One observer, on the chips' box the list was
+// last drawn against (the box is drawn again with the extras).
+let _wizOfferChipsBox = null;
+let _wizOfferChipsQueued = false;
+const _wizOfferChipsObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const row = _wizOfferRow();
+    if (!row || !row.offer || row.offer.state !== 'ready' || _wizOfferChipsQueued) return;
+    _wizOfferChipsQueued = true;
+    const redo = () => {
+        _wizOfferChipsQueued = false;
+        if (_wizOfferRow() !== row || !row.offer || row.offer.state !== 'ready') return;
+        try {
+            _wizOfferRecompute(row);
+        } catch (err) {
+            console.error('Prusament values list', err);
+            return;
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
+}) : null;
+const _wizOfferWatchChips = () => {
+    const box = _wizTagChipBox();
+    if (!_wizOfferChipsObserver || box === _wizOfferChipsBox) return;
+    _wizOfferChipsObserver.disconnect();
+    _wizOfferChipsBox = box;
+    if (box) _wizOfferChipsObserver.observe(box, { childList: true });
+};
 
 // --- A NEW PRUSAMENT SPOOL'S QR WHILE THE WIZARD IS OPEN (Group 66.2) ---
 // The dashboard's prusament_new answer used to call openWizardModal unasked, which reset an
