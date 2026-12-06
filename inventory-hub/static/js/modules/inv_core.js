@@ -1770,6 +1770,36 @@ window.fccFilamentAttrs = (raw) => {
     return [];
 };
 
+// --- A PRUSAMENT TOTAL CORRECTION'S TWO KEEPS, IN WORDS (Group 66.10, call 1) ---
+// Derek's rule (c), 2026-12-05: a spool's total corrected from its Prusament page keeps
+// its used grams or its grams left (they can't both stay). The server works both out and
+// picks one (`keep`, routes_scan._pm_keep_choices: the grams left when FCC has a weighing
+// of the spool on record, else the used grams), and the two screens that offer it (the
+// dashboard's matched window, Edit Spool's list of Prusament's values) say them in these
+// words: each keep's line, and why the one picked for the person was picked. `grams`
+// writes a weight ("765 g"). Read only while code runs: no top-level name of its own.
+window.fccPrusaKeepWords = (keep, grams) => {
+    const used = `Keep ${grams(keep.used.used)} used` + (keep.used.blocked ? '' : `: ${grams(keep.used.left)} left`);
+    const left = (keep.left.left == null) ? 'Keep the grams left'
+        : `Keep ${grams(keep.left.left)} left` + (keep.left.blocked ? '' : `: ${grams(keep.left.used)} used`);
+    const pick = keep.default === 'left' ? 'left' : 'used';
+    let why = '';
+    if (pick === 'left' && keep.weighed && !keep.left.blocked) {
+        const at = Number(keep.weighed.at);
+        let when = '';
+        if (Number.isFinite(at) && at > 0) {
+            try {
+                when = new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+            } catch (_) { when = ''; }
+        }
+        why = `Chosen because it was weighed on ${keep.weighed.how || 'a weigh screen'}`
+            + (when ? ` (${when})` : '') + ', so its grams left came from the scale.';
+    } else if (pick === 'used' && !keep.weighed) {
+        why = 'Chosen because FCC has no weighing of it on record.';
+    }
+    return { used, left, pick, why };
+};
+
 // --- INITIALIZATION HELPERS ---
 const acquireLock = async () => {
     if ('wakeLock' in navigator) {

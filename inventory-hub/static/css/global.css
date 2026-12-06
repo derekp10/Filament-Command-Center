@@ -538,21 +538,30 @@ body {
 .text-bg-dark .text-muted,
 .text-bg-dark .text-secondary,
 [class*="bg-black"] .text-muted,
-[class*="bg-black"] .text-secondary {
+[class*="bg-black"] .text-secondary,
+/* Group 66.10: the matched Prusament window (a dashboard scan of a spool's Prusament QR)
+   is a mountOverlay panel with its own dark ground (#1e1e1e, its weights section
+   #2a2a2a), which none of the containers above name, so its muted and green words were
+   drawn in Bootstrap 5.3's own shades: its muted ones (rgba(33,37,41,.75)) all but
+   invisible, its green ones under 4.5:1. */
+#fcc-prusament-matched-overlay .text-muted,
+#fcc-prusament-matched-overlay .text-secondary {
     color: #aaa !important; /* ~6.6:1 on #212529 */
 }
 .bg-dark .text-success,
 .modal-content .text-success,
 .modal-body .text-success,
 .text-bg-dark .text-success,
-[class*="bg-black"] .text-success {
+[class*="bg-black"] .text-success,
+#fcc-prusament-matched-overlay .text-success {
     color: #4ade80 !important; /* ~8:1 on #212529, still clearly green */
 }
 .bg-dark .text-primary,
 .modal-content .text-primary,
 .modal-body .text-primary,
 .text-bg-dark .text-primary,
-[class*="bg-black"] .text-primary {
+[class*="bg-black"] .text-primary,
+#fcc-prusament-matched-overlay .text-primary {
     color: #60a5fa !important; /* ~7:1 on #212529, still clearly blue */
 }
 
@@ -1569,6 +1578,37 @@ body {
 .fcc-wiz-offer-inline { margin-left: 0.35rem; }
 .fcc-wiz-offer-words { color: #ffe08a; margin-top: 0.35rem; }
 .fcc-wiz-offer-words:empty { display: none; }
+/* Group 66.10, call 1: the spool's total row's two keeps, on lines of their own under it,
+   and the keep a put-in total waits with. */
+.fcc-wiz-offer-keep {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0 0 0.15rem 1.6rem;
+    padding: 0;
+    border: 0;
+}
+.fcc-wiz-offer-keep legend {
+    float: none;
+    width: auto;
+    margin: 0 0 0.1rem;
+    padding: 0;
+    font-size: var(--fcc-fs-small);
+    color: #e8e8e8;
+}
+.fcc-wiz-offer-keep .form-check { margin: 0; min-height: 0; }
+.fcc-wiz-offer-keep .form-check-label { color: #fff; }
+.fcc-wiz-offer-keep .form-check-input:disabled ~ .form-check-label { opacity: 0.75; }
+.fcc-wiz-offer-keep-blocked { color: #ffe08a; font-size: var(--fcc-fs-small); }
+.fcc-wiz-offer-keep-why { color: #e8e8e8; font-size: var(--fcc-fs-small); margin-top: 0.1rem; }
+.fcc-wiz-offer-keep-said {
+    flex-basis: 100%;
+    margin-left: 1.6rem;
+    color: #e8e8e8;
+    font-size: var(--fcc-fs-small);
+}
+.fcc-wiz-offer-wline { margin-top: 0.3rem; }
+/* Prusament's total that neither keep can take: why it isn't offered. */
+.fcc-wiz-offer-line.fcc-wiz-offer-wblocked { color: #ffe08a; }
 
 /* ========================================= */
 /* LOCATION MANAGER COMPONENT STYLES         */

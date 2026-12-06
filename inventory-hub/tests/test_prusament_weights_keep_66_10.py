@@ -16,8 +16,10 @@ too, under the spool's lock.
   - The scan's diff (_compute_prusament_spool_weight_diff) carries `keep` for a total
     change: each choice's used and left, why one can't be made (`blocked`), the default,
     and the weighing it came from. A total only one choice can make is still offered with
-    that one (keep-used's old refusal, "would leave ~0g against the 1100g already used",
-    stays the overall refusal only when neither can be made).
+    that one; when neither can be made the total isn't offered, and the overall refusal
+    (`blocked`, which Edit Spool's list shows as the dashboard does) gives both reasons.
+    It was keep-used's alone, "would leave ~0g against the 1100g already used — leaving
+    the total unchanged (applying it would archive/unassign the spool)".
   - The apply route reads the spool through get_spool_answer (a 404's body is no spool),
     refuses a total or empty weight that changed since the screen showed it (`expected`,
     status "changed", nothing written), and notes keep-left's change of the used grams as
@@ -28,10 +30,10 @@ too, under the spool's lock.
   - weigh_stamps keeps every weighing (FCC's last weighing of a spool says how its grams
     left were found, however long ago); charges are still dropped after 14 days.
 
-Offline, no browser. Base proof: on 0135f294 (no keep, no preview route, no
-note_own_change, weighings dropped after 14 days, the route reading get_spool) 27 of the
-30 cases fail; the other 3 hold what stays as it was: a charge is still dropped after two
-weeks, the old refusal when neither choice can be made, and an empty weight alone.
+Offline, no browser. Base proof: on 0135f294 (no keep, no preview route, no `from`, no
+note_own_change, weighings dropped after 14 days, the route reading get_spool, the old
+refusal's words) 29 of the 31 cases fail; the other 2 hold what stays as it was: a charge
+is still dropped after two weeks, and an empty weight alone.
 """
 from __future__ import annotations
 
@@ -120,12 +122,30 @@ def test_a_total_keeping_the_used_grams_cant_make_is_offered_keeping_the_grams_l
     assert keep["default"] == "left", keep
 
 
-def test_neither_keep_possible_keeps_the_old_refusal():
+def test_each_row_says_where_its_figure_comes_from():
+    """Edit Spool's list ticks a figure the spool only inherits (Prusament's fills its own
+    blank one) and leaves one of its own unticked: each row says which (`from`)."""
+    own = {r["key"]: r["from"] for r in _diff(_spool(), 1065.0, tare=193.0)["rows"]}
+    assert own == {"initial_weight": "spool", "spool_weight": "spool"}, own
+    spool = _spool(initial=0.0, tare=0.0, fil_tare=186.0)
+    inherited = {r["key"]: (r["from"], r["current"]) for r in _diff(spool, 1065.0, tare=193.0)["rows"]}
+    assert inherited == {"initial_weight": ("filament", 1000.0), "spool_weight": ("filament", 186.0)}, inherited
+    spool = _spool(initial=None, tare=None, fil_weight=None, fil_tare=None)
+    spool["filament"]["vendor"] = {"empty_spool_weight": 190.0}
+    rows = {r["key"]: (r["from"], r["current"]) for r in _diff(spool, 1065.0, tare=193.0)["rows"]}
+    assert rows == {"initial_weight": (None, None), "spool_weight": ("vendor", 190.0)}, rows
+
+
+def test_neither_keep_possible_gives_both_reasons():
     """Nothing left on record (1050 of 1050 used) and Prusament's 1000 g under the used
-    grams: no total is offered, and the old words say why."""
+    grams: no total is offered, and the words say why each way fails (they were keep-used's
+    alone, with "~0g" and "archive/unassign")."""
     diff = _diff(_spool(initial=1050.0, used=1050.0, fil_weight=1050.0), 1000.0)
     assert "initial_weight" not in diff["updates"], diff
-    assert diff["blocked"] and "already used" in diff["blocked"] and "archive" in diff["blocked"], diff
+    assert diff["blocked"] == (
+        "Prusament's total, 1000 g, isn't offered: neither way of changing it works. "
+        "Keeping its 1050 g used would leave nothing on a 1000 g spool. "
+        "Its record has nothing left on it (0 g) to keep."), diff
     assert "keep" not in diff or diff["keep"] is None, diff
 
 

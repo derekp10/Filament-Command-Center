@@ -126,8 +126,8 @@
             "A Location that is a dryer box with slots, or a printer, asks which slot or toolhead first. A place's label scanned into Location picks that place.",
             'CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool\'s label. Anything that would lose unsaved changes asks first: Cancel, ✕, Esc, or starting over.',
             'When adding spools, scan a Prusament spool\'s QR into its Spool box under 📷 Per-spool Prusament scan in Step 3: that spool is created with the weights and date it reads.',
-            "When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool, unless another spool has that QR or it's another product. Its weights aren't saved there: Save and close, then scan the QR on the dashboard to check them.",
-            "Under it, Prusament's values that differ from the filament's (colour, temperatures, its colour name for Original Color): tick them, Put ticked values in the form, then Save. A QR scanned outside that box asks first: link it, start an Add, or keep editing.",
+            "When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool, unless another spool has that QR or it's another product. A QR scanned outside that box asks first: link it, start an Add, or keep editing.",
+            "Under it, Prusament's values that differ: the filament's colour, temperatures, tags, Purchase Link and Original Color, and this spool's total (keep the grams used or the grams left) and empty weight. Tick them, Put ticked values in the form, then Save.",
         ],
         scopes: ['Wizard'],
     });

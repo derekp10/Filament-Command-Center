@@ -116,7 +116,7 @@ def test_a_qr_links_the_spool_at_save_and_sends_no_weights(wizard):  # noqa: F81
     row = _row(wizard)
     assert row["status"] == "linked-new", row
     assert "1012 g of filament" in row["note"] and "193 g empty" in row["note"], row
-    assert "scan this QR on the dashboard" in row["note"]
+    assert "the list below offers them" in row["note"]           # Group 66.10, call 1
     assert _value(wizard, "#wiz-spool-product_url") == CANONICAL
     sent = _save(wizard, EDIT)["spool_data"]
     extra = sent["extra"]

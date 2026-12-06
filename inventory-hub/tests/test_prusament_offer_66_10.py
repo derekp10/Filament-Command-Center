@@ -614,9 +614,10 @@ def test_a_label_scanned_after_apply_leaves_the_values_put_in(wizard):  # noqa: 
 def test_the_wizards_help_names_the_list():
     text = HELP.read_text(encoding="utf-8")
     assert "Put ticked values in the form" in text
-    # Review of 66.10 (R-66.10-3): with the wizard still open, the dashboard scan holds the
-    # weights ("close it first"), as the box's own note line says.
-    assert "Save and close, then scan the QR on the dashboard" in text
+    # Call 1 (Derek, 2026-12-05): the list offers the spool's own weights too, so the help no
+    # longer sends them to the dashboard scan (review of 66.10, R-66.10-3, had it say so).
+    assert "this spool's total (keep the grams used or the grams left) and empty weight" in text
+    assert "scan the QR on the dashboard" not in text
 
 
 # --- the review of Group 66.10 (2026-12-01) --------------------------------------------------------

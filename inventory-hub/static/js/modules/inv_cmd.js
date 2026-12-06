@@ -3001,7 +3001,9 @@ window.promptPrusamentMatched = (res) => {
         const heldByWizard = !!(sw.rows && sw.rows.length && editingThis);
         let keepHtml = '';
         if (keep) {
-            const pick = keep.default === 'left' ? 'left' : 'used';
+            // The words are Edit Spool's list's too (window.fccPrusaKeepWords, inv_core.js).
+            const kw = window.fccPrusaKeepWords(keep, gw);
+            const pick = kw.pick;
             const one = (value, words, c) => {
                 const off = !!c.blocked;
                 return `<div class="form-check mb-0">
@@ -3010,26 +3012,11 @@ window.promptPrusamentMatched = (res) => {
                     ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
                 </div>`;
             };
-            const usedWords = `Keep ${gw(keep.used.used)} used` + (keep.used.blocked ? '' : `: ${gw(keep.used.left)} left`);
-            const leftWords = (keep.left.left == null) ? 'Keep the grams left'
-                : `Keep ${gw(keep.left.left)} left` + (keep.left.blocked ? '' : `: ${gw(keep.left.used)} used`);
-            let why = '';
-            if (pick === 'left' && keep.weighed && !keep.left.blocked) {
-                let when = '';
-                try {
-                    when = new Date(Number(keep.weighed.at) * 1000)
-                        .toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-                } catch (_) { when = ''; }
-                why = `Chosen because it was weighed on ${keep.weighed.how || 'a weigh screen'}`
-                    + (when ? ` (${when})` : '') + ', so its grams left came from the scale.';
-            } else if (pick === 'used' && !keep.weighed) {
-                why = 'Chosen because FCC has no weighing of it on record.';
-            }
             keepHtml = `<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1">
                 <legend class="small text-light mb-1" style="font-size: var(--fcc-fs-small); float: none;">When the total changes:</legend>
-                ${one('used', usedWords, keep.used)}
-                ${one('left', leftWords, keep.left)}
-                ${why ? `<div class="small text-light mt-1">${esc(why)}</div>` : ''}
+                ${one('used', kw.used, keep.used)}
+                ${one('left', kw.left, keep.left)}
+                ${kw.why ? `<div class="small text-light mt-1">${esc(kw.why)}</div>` : ''}
             </fieldset>`;
         }
         const blockedLine = sw.blocked

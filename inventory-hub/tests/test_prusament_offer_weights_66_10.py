@@ -1,0 +1,431 @@
+"""Group 66.10, call 1 (Derek, 2026-12-05): Edit Spool's list of Prusament's values offers the
+spool's own weights, with the used-weight rule (c).
+
+The list offers Prusament's spool total and empty spool weight for THIS spool, as the
+server works them out for the spool as Spoolman has it now (GET
+/api/spool/prusament_weights, the dashboard scan's diff): a figure the spool has none of its
+own (blank, or one it inherits from its filament or maker: the row says "186 g ↩ from
+filament") a ticked fill, one of its own that differs an unticked overwrite. A total change
+shows both keeps on its row, "Keep 500 g used: 512 g left" / "Keep 500 g left: 512 g used",
+starting on the server's choice (the grams left when FCC has a weighing of the spool on
+record, else the used grams) and saying why. They never go into the form's boxes (a total
+sent with the form's used weight can be older than a print charged since the window
+opened): "Put ticked values in the form" keeps them on the row, and once SAVE CHANGES lands
+they go to /api/spool/prusament_apply_weights, which reads the spool again; the Save waits
+for that answer (a second Save would send the form's old total over them). Then the form's
+weight boxes show what it wrote, so the next Save sends nothing back, and the list reads
+the spool again. A spool whose total or empty weight changed since is said, nothing
+written.
+
+What can't be confirmed is never sent as old figures: any answer but a landed write reads
+the spool back into the boxes (the edit Save sends the total and an own empty weight as
+drawn, so a write whose answer was lost was undone by the next Save), and when that read
+fails too, the next Save leaves out each weight box still showing what it showed. A failed
+read of the list keeps what waits for Save (it was dropped, so it never went again) and says
+so beside the rows, and a total neither keep can take says why (the server's `blocked`).
+
+Derek: "We should make sure we don't overwrite the existing used filament if for some
+reason it was assumed to just be a base 1kg".
+
+Hermetic, on the list's harness (test_prusament_offer_66_10.py), under --offline. Base
+proof: on 63981f00 16 of the 17 cases fail (no weight rows); the other holds that no row is
+drawn when the weights match. On the finished code with the read-back, the failed-read
+rule, its line and the refused-total line taken back out (a copy), exactly the 6 cases
+that test them fail: a spool that changed since, a read that fails, a write FCC couldn't
+confirm, no read-back, and the two refused-total cases.
+"""
+from __future__ import annotations
+
+import copy
+
+from test_prusament_offer_66_10 import CANONICAL, HOLD, TEMPLATE, _apply, _clear_row, _details, _offer, _open, _scan
+from test_vendor_merge_page_66_9 import _save_n
+from test_wizard_label_status_58_5 import wizard  # noqa: F401  (the fixture)
+
+EDIT = "/api/edit_spool_wizard"
+WEIGHTS = "/api/spool/prusament_weights"
+APPLY_W = "/api/spool/prusament_apply_weights"
+
+# The spool of the list's harness: 1000 g total, 500 g used, no empty weight of its own (its
+# filament's is 186 g); Prusament's page says 1012 g and 193 g.
+DIFF = {
+    "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
+    "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
+             {"key": "spool_weight", "label": "Empty spool (tare)", "current": 186.0, "scanned": 193.0,
+              "from": "filament"}],
+    "used": 500.0,
+    "remaining": {"current": 500.0, "new": 512.0},
+    "blocked": None,
+    "keep": {"default": "used", "weighed": None,
+             "used": {"used": 500.0, "left": 512.0, "blocked": None},
+             "left": {"used": 512.0, "left": 500.0, "blocked": None}},
+}
+
+
+# Every GET with its query (the harness keeps POSTs only, COUNT_GETS paths only).
+RECORD_GETS = r"""() => {
+    if (window.__fullGets) return;
+    window.__fullGets = [];
+    const orig = window.fetch;
+    window.fetch = function (url, opts) {
+        if (((opts && opts.method) || 'GET') === 'GET') window.__fullGets.push(String(url));
+        return orig(url, opts);
+    };
+}"""
+
+
+def _weights(page, diff=None, ok=True, msg=None):
+    page.evaluate(RECORD_GETS)
+    answer = {"success": True, "offer": copy.deepcopy(DIFF if diff is None else diff)} if ok \
+        else {"success": False, "msg": msg or "Couldn't read Spool #57 from Spoolman, so its weights can't be compared. Try again in a moment."}
+    page.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [WEIGHTS, answer])
+
+
+def _ready(page):
+    page.wait_for_function("() => { const o = (wizardState.spoolRows[0] || {}).offer;"
+                           " return !!o && o.state === 'ready' && !!o.weights && o.weights.state !== 'loading'; }")
+    page.wait_for_timeout(30)
+
+
+def _open_scanned(page, diff=None):
+    _weights(page, diff)
+    _open(page)
+    _scan(page)
+    _ready(page)
+
+
+def _rows(page):
+    return {r["key"]: r for r in _offer(page)["rows"]}
+
+
+def _weight_gets(page):
+    return page.evaluate("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u)", WEIGHTS)
+
+
+def _only(page, *keys):
+    page.evaluate("""(keys) => document.querySelectorAll('#wiz-spool-prusa-offer [data-offer-row]').forEach((r) => {
+        const cb = r.querySelector('input[type=checkbox]');
+        if (!cb) return;
+        const want = keys.includes(r.getAttribute('data-offer-row'));
+        if (cb.checked !== want) cb.click();
+    })""", list(keys))
+
+
+def _radio(page, value):
+    return page.locator(f"#wiz-spool-prusa-offer input[name='wiz-prusa-keep'][value='{value}']")
+
+
+def _box(page, box_id):
+    return page.locator(f"#{box_id}").input_value()
+
+
+def _posted(page, url):
+    return page.evaluate("(u) => window.__posts.filter((p) => p.url === u).map((p) => p.body)", url)
+
+
+def _apply_answer(page, answer):
+    page.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [APPLY_W, answer])
+
+
+LANDED_LEFT = {"status": "success", "updates": {"initial_weight": 1012.0, "spool_weight": 193.0, "used_weight": 512.0},
+               "keep": "left", "used": 512.0, "left": 500.0}
+
+# A write whose answer Spoolman lost, and FCC's read back after it failed too (the route's
+# _pm_weights_not_written): it may have landed.
+NO_ANSWER = {"status": "error", "may_have_saved": True,
+             "msg": "FCC couldn't tell whether Spool #57's weights changed: Spoolman didn't answer in time. "
+                    "Check its weights before changing them again."}
+UNREAD = "Couldn't read Spool #57 from Spoolman, so its weights can't be compared. Try again in a moment."
+
+
+def _record(**changes):
+    """The spool's record as /api/spool_details answers it, with `changes`."""
+    rec = _details()
+    rec.update(changes)
+    return rec
+
+
+def _note(page, text="note"):
+    """A change of the person's, so the next Save has something to send."""
+    page.evaluate("(t) => { const b = document.getElementById('wiz-spool-comment'); b.value = t;"
+                  " b.dispatchEvent(new Event('input', { bubbles: true })); }", text)
+
+
+def test_the_spools_weights_are_rows_of_their_own_with_both_keeps(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    rows = _rows(wizard)
+    total, tare = rows.get("weight:initial_weight"), rows.get("weight:spool_weight")
+    assert total and (total["kind"], total["checked"]) == ("overwrite", False), rows
+    # Its empty weight is its filament's: Prusament's fills its own blank one.
+    assert tare and (tare["kind"], tare["checked"]) == ("fill", True), rows
+    assert "186 g ↩ from filament" in tare["text"] and "193 g" in tare["text"], tare
+    assert "1000 g" in total["text"] and "1012 g" in total["text"], total
+    assert "Keep 500 g used: 512 g left" in total["text"] and "Keep 500 g left: 512 g used" in total["text"], total
+    assert _radio(wizard, "used").is_checked() and not _radio(wizard, "left").is_checked()
+    assert "Chosen because FCC has no weighing of it on record." in total["text"], total
+    # Read for this spool, with the page's figures as FCC's reader gave them.
+    url = _weight_gets(wizard)[0]
+    assert "id=57" in url and "net=1012" in url and "tare=193" in url and "net_default" not in url, url
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_put_in_the_form_changes_no_weight_box_and_save_sends_them_after_the_edit(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight", "weight:spool_weight")
+    _radio(wizard, "left").check()
+    _apply(wizard)
+    rows = _rows(wizard)
+    assert rows["weight:initial_weight"]["applied"] and rows["weight:spool_weight"]["applied"], rows
+    assert "keeping its 500 g left" in rows["weight:initial_weight"]["text"], rows
+    assert _box(wizard, "wiz-spool-initial_weight") == "1000"
+    assert _box(wizard, "wiz-spool-used") == "500"
+    assert _posted(wizard, APPLY_W) == []                       # nothing before Save
+    _apply_answer(wizard, LANDED_LEFT)
+    _save_n(wizard, 1)
+    order = wizard.evaluate("() => window.__posts.map((p) => p.url)")
+    assert order.index(EDIT) < order.index(APPLY_W), order
+    assert _posted(wizard, APPLY_W) == [{"spool_id": 57, "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
+                                         "keep": "left", "expected": {"initial_weight": 1000.0, "spool_weight": 186.0}}]
+
+
+def test_after_the_weights_land_the_form_shows_them_and_the_next_save_sends_nothing_back(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight", "weight:spool_weight")
+    _radio(wizard, "left").check()
+    _apply(wizard)
+    _apply_answer(wizard, LANDED_LEFT)
+    _weights(wizard, diff={})                                   # read again: nothing differs now
+    _save_n(wizard, 1)
+    assert _box(wizard, "wiz-spool-initial_weight") == "1012"
+    assert _box(wizard, "wiz-spool-used") == "512"
+    assert _box(wizard, "wiz-spool-empty_weight") == "193"
+    assert wizard.locator("#wiz-spool-empty-inherited-badge").is_hidden()
+    assert any("Spool #57" in t and "kept its 500 g left" in t for t in wizard.evaluate(
+        "() => Array.from(document.querySelectorAll('#toast-container .toast-msg')).map((t) => t.innerText)"))
+    assert len(_weight_gets(wizard)) == 2                       # the list read the spool again
+    # A second Save in the same window: the total and used weight the spool has now.
+    wizard.evaluate("() => { const b = document.getElementById('wiz-spool-comment'); b.value = 'note';"
+                    " b.dispatchEvent(new Event('input', { bubbles: true })); }")
+    body = _save_n(wizard, 2)
+    assert body["spool_data"].get("initial_weight") == 1012.0, body["spool_data"]
+    assert "used_weight" not in body["spool_data"], body["spool_data"]
+    assert len(_posted(wizard, APPLY_W)) == 1                   # nothing more to send
+
+
+def test_a_spool_that_changed_since_says_so_and_reads_again(wizard):  # noqa: F811
+    msg = ("Spool #57's total is 1050 g now, not the 1000 g shown when you chose, so nothing was changed. "
+           "Look at it again and choose.")
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    _apply_answer(wizard, {"status": "changed", "msg": msg})
+    # Someone else changed it: the form shows the spool as it is now, so the next Save
+    # doesn't write the 1000 g back over the 1050 g.
+    wizard.evaluate("(r) => { window.__answers['/api/spool_details'] = r; }", _record(initial_weight=1050.0))
+    _save_n(wizard, 1)
+    wizard.wait_for_function("(m) => document.getElementById('wiz-spool-prusa-offer').innerText.includes(m)", arg=msg)
+    assert _box(wizard, "wiz-spool-initial_weight") == "1050"
+    assert len(_weight_gets(wizard)) == 2
+
+
+def test_the_save_waits_for_the_weights(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    wizard.evaluate(HOLD, APPLY_W)
+    wizard.evaluate("() => { window.wizardSubmit(); }")
+    wizard.wait_for_function("() => !!(window.__held || {})['/api/spool/prusament_apply_weights']")
+    assert wizard.evaluate("() => wizardState.saving") is not None
+    wizard.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY_W, dict(LANDED_LEFT, keep="used", used=500.0, left=512.0,
+                                                                     updates={"initial_weight": 1012.0})])
+    wizard.wait_for_function("() => wizardState.saving == null")
+
+
+def test_a_spool_fcc_weighed_starts_on_keeping_its_grams_left(wizard):  # noqa: F811
+    diff = copy.deepcopy(DIFF)
+    diff["keep"]["default"] = "left"
+    diff["keep"]["weighed"] = {"at": 1763600000, "how": "the Quick-Weigh"}
+    _open_scanned(wizard, diff)
+    assert _radio(wizard, "left").is_checked() and not _radio(wizard, "used").is_checked()
+    text = _rows(wizard)["weight:initial_weight"]["text"]
+    assert "Chosen because it was weighed on the Quick-Weigh (" in text, text
+
+
+def test_a_keep_that_cant_be_made_is_greyed_out_with_why(wizard):  # noqa: F811
+    diff = copy.deepcopy(DIFF)
+    diff["keep"] = {"default": "left", "weighed": None,
+                    "used": {"used": 1100.0, "left": -88.0,
+                             "blocked": "Keeping its 1100 g used would leave nothing on a 1012 g spool."},
+                    "left": {"used": 912.0, "left": 100.0, "blocked": None}}
+    _open_scanned(wizard, diff)
+    assert _radio(wizard, "used").is_disabled() and _radio(wizard, "left").is_checked()
+    assert "would leave nothing on a 1012 g spool" in _rows(wizard)["weight:initial_weight"]["text"]
+
+
+def test_the_rows_x_takes_the_weights_back_before_save(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    _only(wizard, "weight:spool_weight")
+    _apply(wizard)
+    _clear_row(wizard)
+    wizard.evaluate("() => { const b = document.getElementById('wiz-spool-comment'); b.value = 'note';"
+                    " b.dispatchEvent(new Event('input', { bubbles: true })); }")
+    _save_n(wizard, 1)
+    assert _posted(wizard, APPLY_W) == []
+
+
+def test_a_save_that_didnt_land_sends_no_weights(wizard):  # noqa: F811
+    _open_scanned(wizard)
+    _only(wizard, "weight:spool_weight")
+    _apply(wizard)
+    wizard.evaluate("(u) => { window.__answers[u] = { success: false, msg: 'Spoolman refused it: database is locked' }; }",
+                    EDIT)
+    _save_n(wizard, 1)
+    assert _posted(wizard, APPLY_W) == []
+    assert _rows(wizard)["weight:spool_weight"]["applied"]      # still waiting for a Save
+
+
+def test_weights_fcc_couldnt_read_say_so_with_read_them_again(wizard):  # noqa: F811
+    _weights(wizard, ok=False)
+    _open(wizard)
+    _scan(wizard)
+    _ready(wizard)
+    text = _offer(wizard)["text"]
+    assert "Couldn't read Spool #57 from Spoolman" in text, text
+    _weights(wizard)
+    wizard.locator("#wiz-prusa-weights-retry").click()
+    _ready(wizard)
+    assert "weight:initial_weight" in _rows(wizard)
+
+
+def test_no_weight_rows_when_the_weights_match(wizard):  # noqa: F811
+    _weights(wizard, diff=None)
+    wizard.evaluate("(u) => { window.__answers[u] = { success: true, offer: null }; }", WEIGHTS)
+    _open(wizard)
+    _scan(wizard)
+    wizard.wait_for_timeout(200)
+    assert not [k for k in _rows(wizard) if k.startswith("weight:")], _rows(wizard)
+
+
+# --- a lost answer, a failed read and a total neither keep can take ---------------------------
+
+def test_a_read_that_fails_keeps_what_waits_and_says_so_beside_the_rows(wizard):  # noqa: F811
+    """After a weights write FCC couldn't confirm, the list's read failed: what waited for
+    Save was dropped, so no Save sent it again, and the read's words showed only when it left
+    no weight rows."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:spool_weight")
+    _apply(wizard)
+    _apply_answer(wizard, NO_ANSWER)
+    _weights(wizard, ok=False)
+    _save_n(wizard, 1)
+    wizard.wait_for_function("() => (wizardState.spoolRows[0].offer.weights || {}).state === 'unread'")
+    wizard.wait_for_timeout(50)
+    assert _rows(wizard)["weight:spool_weight"]["applied"]            # still waits for a Save
+    text = _offer(wizard)["text"]
+    assert UNREAD in text and "The weight rows above are from the last read." in text, text
+    assert wizard.locator("#wiz-prusa-weights-retry").is_visible()
+    # The next Save sends it again: the server checks the spool first (`expected`).
+    _apply_answer(wizard, {"status": "success", "updates": {"spool_weight": 193.0}})
+    _note(wizard)
+    _save_n(wizard, 2)
+    assert [b["updates"] for b in _posted(wizard, APPLY_W)] == [{"spool_weight": 193.0}] * 2
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_weights_write_fcc_couldnt_confirm_is_read_back_into_the_form(wizard):  # noqa: F811
+    """After a weights write whose answer was lost, the form kept the old total, and the next
+    Save sent it as drawn: 1000 g written back over Prusament's 1012 g."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight", "weight:spool_weight")
+    _radio(wizard, "left").check()
+    _apply(wizard)
+    _apply_answer(wizard, NO_ANSWER)
+    # It landed all the same: the spool reads back with Prusament's figures, and the list's
+    # read finds nothing that differs.
+    wizard.evaluate("(r) => { window.__answers['/api/spool_details'] = r; }",
+                    _record(initial_weight=1012.0, used_weight=512.0, spool_weight=193.0, remaining_weight=500.0))
+    _weights(wizard, diff={})
+    _save_n(wizard, 1)
+    assert _box(wizard, "wiz-spool-initial_weight") == "1012"
+    assert _box(wizard, "wiz-spool-used") == "512"
+    assert _box(wizard, "wiz-spool-empty_weight") == "193"
+    _ready(wizard)
+    assert not [k for k in _rows(wizard) if k.startswith("weight:")], _rows(wizard)
+    _note(wizard)
+    body = _save_n(wizard, 2)
+    assert body["spool_data"].get("initial_weight") == 1012.0, body["spool_data"]
+    assert "used_weight" not in body["spool_data"], body["spool_data"]
+    assert len(_posted(wizard, APPLY_W)) == 1                       # nothing waits any more
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_with_no_read_back_the_next_save_leaves_the_weight_boxes_out(wizard):  # noqa: F811
+    """With the spool unreadable after a weights write FCC couldn't confirm, the next Save
+    sent the total as drawn, over whatever that write had put there."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    _apply_answer(wizard, NO_ANSWER)
+    wizard.evaluate("() => { window.__answers['/api/spool_details'] = { message: 'Internal Server Error' }; }")
+    _weights(wizard, ok=False)
+    _save_n(wizard, 1)
+    # Its weights still wait, and go again with the next Save (the server finds the spool
+    # changed: the first write had landed); the total box, still showing 1000 g, doesn't.
+    _apply_answer(wizard, {"status": "changed", "msg": "Spool #57's total is 1012 g now, not the 1000 g shown "
+                                                       "when you chose, so nothing was changed. Look at it again and choose."})
+    _note(wizard)
+    body = _save_n(wizard, 2)
+    assert "initial_weight" not in body["spool_data"], body["spool_data"]
+    assert body["spool_data"].get("comment") == "note", body["spool_data"]
+    assert len(_posted(wizard, APPLY_W)) == 2
+    # A total the person types is theirs, and goes.
+    wizard.locator("#wiz-spool-initial_weight").fill("1012")
+    body = _save_n(wizard, 3)
+    assert body["spool_data"].get("initial_weight") == 1012.0, body["spool_data"]
+    assert wizard.evaluate("window.__errors") == []
+
+
+# The filament as Prusament's page gives it, so the list has no row of the filament's own.
+MATCHING = {"color_hex": "4b4545", "settings_extruder_temp": 205, "settings_bed_temp": 60}
+MATCHING_EXTRA = {"nozzle_temp_max": "225", "bed_temp_max": "65", "original_color": "Prusa Galaxy Black",
+                  "product_url": CANONICAL, "purchase_url": TEMPLATE["purchase_link"]}
+REFUSED = ("Prusament's total, 1012 g, isn't offered: neither way of changing it works. "
+           "Keeping its 1100 g used would leave nothing on a 1012 g spool. "
+           "Its record has nothing left on it (-100 g) to keep.")
+
+
+def _open_matching(page, offer):
+    """The filament matches Prusament's page; the spool's weights read as `offer`."""
+    page.evaluate(RECORD_GETS)
+    page.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [WEIGHTS, {"success": True, "offer": offer}])
+    _open(page, filament_extra=MATCHING_EXTRA, **MATCHING)
+    _scan(page)
+    _ready(page)
+
+
+def test_the_list_says_the_weights_match_too(wizard):  # noqa: F811
+    _open_matching(wizard, None)
+    offer = _offer(wizard)
+    assert offer["rows"] == [], offer
+    assert "✓ Prusament's values match this filament's and this spool's weights." in offer["text"], offer
+
+
+def test_a_total_neither_keep_can_take_says_why(wizard):  # noqa: F811
+    """The server sends no total row then, only why (`blocked`): the list said nothing, and
+    with nothing else to list it said the spool's weights matched."""
+    _open_matching(wizard, {"updates": {}, "rows": [], "used": 1100.0,
+                            "remaining": {"current": -100.0, "new": -100.0}, "blocked": REFUSED})
+    text = _offer(wizard)["text"]
+    assert "⚠️ " + REFUSED in text, text
+    assert "✓ Prusament's values match this filament's." in text and "spool's weights" not in text, text
+
+
+def test_a_refused_total_is_said_beside_the_other_weight_row(wizard):  # noqa: F811
+    diff = copy.deepcopy(DIFF)
+    diff["rows"] = [r for r in diff["rows"] if r["key"] == "spool_weight"]
+    diff["updates"] = {"spool_weight": 193.0}
+    diff["blocked"] = REFUSED
+    diff.pop("keep")
+    _open_scanned(wizard, diff)
+    text = _offer(wizard)["text"]
+    assert "weight:spool_weight" in _rows(wizard) and "⚠️ " + REFUSED in text, text

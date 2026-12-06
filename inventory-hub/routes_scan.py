@@ -883,6 +883,18 @@ def _pm_eff_tare(spool, fil):
                          (fil.get('vendor') or {}).get('empty_spool_weight'))
 
 
+def _pm_from(own, filament, vendor=None):
+    """Where a weight the correction shows comes from (Group 66.10, call 1): "spool" (the
+    spool's own), "filament", "vendor", or None (none at all), by _pm_first_pos's rule (0
+    and blank unset). Edit Spool's list ticks a figure the spool only inherits (Prusament's
+    fills its own blank one) and leaves one of its own unticked."""
+    for name, v in (("spool", own), ("filament", filament), ("vendor", vendor)):
+        n = _pm_num(v)
+        if n is not None and n > 0:
+            return name
+    return None
+
+
 def _pm_grams(v):
     """Grams for a person: to 0.1 g, no trailing zeros ("765", "764.6")."""
     try:
@@ -1028,20 +1040,25 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
         if eff_initial is None or abs(scanned_net - eff_initial) > _PM_WEIGHT_TOL:
             keep = _pm_keep_choices(matched.get('id'), cur_used, eff_initial, scanned_net)
             if keep is None:
-                blocked = (f"Scanned total {scanned_net:g}g would leave ~0g against the "
-                           f"{cur_used:g}g already used — leaving the total unchanged "
-                           f"(applying it would archive/unassign the spool).")
+                # Both keeps refused: each one's reason, in the words its own choice gives
+                # (Edit Spool's list and the dashboard show this line).
+                math = _pm_keep_math(cur_used, eff_initial, scanned_net)
+                blocked = (f"Prusament's total, {_pm_grams(scanned_net)} g, isn't offered: neither way "
+                           f"of changing it works. {math['used']['blocked']} {math['left']['blocked']}")
             else:
                 updates['initial_weight'] = scanned_net
                 rows.append({"key": "initial_weight", "label": "Total (net)",
-                             "current": eff_initial, "scanned": scanned_net})
+                             "current": eff_initial, "scanned": scanned_net,
+                             "from": _pm_from(matched.get('initial_weight'), fil.get('weight'))})
 
     # spool_weight (empty / tare)
     if scanned_tare and scanned_tare > 0:
         if eff_tare is None or abs(scanned_tare - eff_tare) > _PM_WEIGHT_TOL:
             updates['spool_weight'] = scanned_tare
             rows.append({"key": "spool_weight", "label": "Empty spool (tare)",
-                         "current": eff_tare, "scanned": scanned_tare})
+                         "current": eff_tare, "scanned": scanned_tare,
+                         "from": _pm_from(matched.get('spool_weight'), fil.get('spool_weight'),
+                                          fil_vendor.get('empty_spool_weight'))})
 
     if not updates and not blocked:
         return None
