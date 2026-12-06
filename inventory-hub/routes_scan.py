@@ -951,9 +951,15 @@ def _pm_tenth(v):
     """Grams to 0.1 g, halves up, from the figure as written (repr), so 100.35 is 100.4
     (Group 66.10, the check of the review's fixes, E6): the keeps' figures, their reasons and
     the Activity Log round once, by this, and the page shows the figures as they come (it
-    showed a keep's 299.65 as 299.7 beside its reason's 299.6)."""
-    return float(decimal.Decimal(repr(float(v))).quantize(decimal.Decimal('0.1'),
-                                                          rounding=decimal.ROUND_HALF_UP))
+    showed a keep's 299.65 as 299.7 beside its reason's 299.6). A figure decimal can't round
+    (not finite, or past its precision) rounds as round() does (the check's round 2, F2: it
+    raised, and a Prusament scan of such a record answered an error)."""
+    x = float(v)
+    try:
+        return float(decimal.Decimal(repr(x)).quantize(decimal.Decimal('0.1'),
+                                                       rounding=decimal.ROUND_HALF_UP))
+    except decimal.InvalidOperation:
+        return round(x, 1)
 
 
 def _pm_grams(v):

@@ -95,7 +95,10 @@ def test_wizard_update_spool_rejection_surfaces_spoolman_error(monkeypatch):
 
 def test_wizard_update_spool_rejection_fallback_message(monkeypatch):
     """When LAST_SPOOLMAN_ERROR is unset (None) the rejection branch falls back
-    to the generic 'Spoolman rejected the update' text in msg AND error."""
+    to the generic 'Spoolman rejected the update' text in `error`. Nothing says
+    Spoolman refused it, so since Group 66.10 (the check of its review fixes, [7])
+    the write may have landed, and since that check's round 2 (F1) `msg` says so
+    in the filament half's words."""
     pre = {"id": 42, "archived": False, "used_weight": 200}
     monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: pre)
     monkeypatch.setattr(app_module.spoolman_api, "update_spool", lambda sid, data: None)
@@ -108,7 +111,9 @@ def test_wizard_update_spool_rejection_fallback_message(monkeypatch):
     })
     body = r.get_json()
     assert body["success"] is False
-    assert body["msg"] == "Failed to update Spool 42: Spoolman rejected the update"
+    assert body["msg"] == ("FCC couldn't tell whether Spool #42's changes saved: Spoolman's answer "
+                           "couldn't be read. Save again to send them again.")
+    assert body["may_have_saved"] is True
     assert body["error"] == "Spoolman rejected the update"
 
 

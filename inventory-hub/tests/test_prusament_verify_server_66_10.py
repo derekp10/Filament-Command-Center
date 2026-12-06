@@ -323,7 +323,8 @@ def test_a_move_after_a_lost_answer_never_says_nothing_was_saved(client, spoolma
     assert _rec(spoolman)["used_weight"] == 250.0
     assert res.get("may_have_saved") is True and res.get("location_moved") is False, res
     assert "Nothing was saved" not in res["msg"], res
-    assert res["msg"].endswith("FCC couldn't tell whether it saved, and #42 was not moved."), res
+    # Its words since the check's round 2 (F1; tests/test_prusament_selfcheck_66_10.py).
+    assert res["msg"].endswith("#42 was not moved to SHELF-2: that Save moves it too."), res
 
 
 # --------------------------------------------------------------------------- #

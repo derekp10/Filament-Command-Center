@@ -1637,7 +1637,8 @@ def api_edit_spool_wizard():
                                           left=_edit_stamp_left(spool_res, filament_data))
                         stamped = True
                 if not spool_res:
-                    err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
+                    raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+                    err = raw_err or "Spoolman rejected the update"
                     # Group 63 review (C4): a write whose answer was lost may have
                     # landed. update_spool read an archive or an un-archive back
                     # itself (Group 63.5); landed, it is this Save's answer, with
@@ -1693,6 +1694,19 @@ def api_edit_spool_wizard():
                     if unsure or (lost is not None and lost.get('landed') is None) or (
                             lost is None and not off_head and _write_may_have_landed(err)):
                         failed["may_have_saved"] = True
+                        # The check's round 2 (F1): said so, in words, as the filament half's
+                        # lost answer is, never "Failed to update" with requests' own text
+                        # (Spoolman's address in it) for a write that may well have landed.
+                        # Saving again is safe: the page sends what this Save carried as its
+                        # boxes stand (_wizWeightsUnsure), and an addition whose base moved is
+                        # refused (_addition_base_moved). With no error recorded, nothing says
+                        # Spoolman refused it: the filament half's words for that.
+                        said = (spoolman_api.refusal_words(err) if raw_err
+                                else "Spoolman's answer couldn't be read.").rstrip()
+                        if not said.endswith(('.', '!', '?')):
+                            said += '.'
+                        failed["msg"] = (f"FCC couldn't tell whether Spool #{spool_id}'s changes saved: {said} "
+                                         f"Save again to send them again.")
                     if new_location is not None:
                         failed.update(spool_saved=False, location_moved=False)
                         if unsure:
@@ -1705,7 +1719,9 @@ def api_edit_spool_wizard():
                                              f"{new_location or 'Unassigned'}: check where FCC shows it, then save "
                                              f"again.")
                         elif failed.get("may_have_saved"):
-                            failed["msg"] += f" FCC couldn't tell whether it saved, and #{spool_id} was not moved."
+                            # The filament half's words (Group 66.9 review round 4, R4S2).
+                            failed["msg"] += (f" #{spool_id} was not moved to {new_location or 'Unassigned'}: "
+                                              f"that Save moves it too.")
                         else:
                             failed["msg"] += f" Nothing was saved, and #{spool_id} was not moved."
                     return jsonify(failed)
