@@ -47,7 +47,7 @@ import print_deduct  # type: ignore
 # (FilaBridge absorption design §9.3; it rode the dashboard pulse until 2026-06).
 #
 # While a print is IN PROGRESS the tracker latches its filename / job_id /
-# monotonic byte-progress (PrusaLink tears the job block down the instant the
+# monotonic progress (PrusaLink tears the job block down the instant the
 # print STOPS, so it must be captured beforehand), its start-spool snapshot and
 # the swaps its resumes record. On an end edge it reads the heads first, before
 # any download (the print-end read, hotfix 2026-11-11), then on a thread of its
