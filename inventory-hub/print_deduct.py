@@ -3198,10 +3198,10 @@ def _compute_cancel_usage(printer_name, filename, job_id, reached_fraction,
     so the cancel's "weigh the spool" line is skipped here.
 
     fetch_cancel_gcode transparently decodes binary G-code (.bgcode — Derek's
-    whole fleet) and remaps the progress fraction from compressed-file space to
-    the decoded text, so the prefix-parse runs correctly on real prints. The
-    decoded text also carries the footer, so use_footer reads it from the same
-    download.
+    whole fleet) and places the printer's progress (an M73 percent) in the decoded
+    text through the file's M73 markers, so the prefix-parse runs correctly on
+    real prints. The decoded text also carries the footer, so use_footer reads it
+    from the same download.
 
     `swap_points` (hotfix 2026-11-11, scope B): the progress of each swap the
     print's swap log recorded (_swap_points), passed only when there are any.

@@ -97,11 +97,14 @@ def m73_markers(gcode: str) -> List[Tuple[int, int]]:
 
 
 def _compensation_matters(value: str) -> bool:
-    """Whether the walk would read a factor other than 1 from a Used filament
-    compensation value, by its own rule (prusalink_api._filament_compensation): one
-    value is every tool's, a list is read tool by tool, and a part that isn't a positive
-    finite number gives no factor. A list once read as one number gave the walk nothing
-    (2026-12-05 review; every file on hand writes one value)."""
+    """Whether the walk would read a factor other than 1 for some tool number from a
+    Used filament compensation value, by its own rule (prusalink_api._filament_compensation):
+    one value is every tool's, a list is read tool by tool, and a part that isn't a
+    positive finite number gives no factor. A list once read as one number gave the
+    walk nothing (2026-12-05 review). A list whose only such part names a tool the
+    print doesn't use is appended too, and the walk reads no factor from it: only the
+    end of the file moves (2026-12-05 check). PrusaSlicer 2.9.7 writes one number
+    (the setting is a coFloat), so every file on hand has one value."""
     for part in value.split(","):
         try:
             v = float(part)
@@ -376,7 +379,8 @@ def decode_bgcode(raw: bytes) -> Dict:
     # the footer is scaled by it, so the walk's 2% check reads it. PrusaSlicer 2.9.7
     # writes the setting into every file, as 1 when the profile leaves it unset, so a
     # file with neither an MMU print's keys nor a factor other than 1 decodes exactly
-    # as before (the setting goes in only when the walk would read a factor from it).
+    # as before (the setting goes in when some part of it would give some tool a
+    # factor other than 1: _compensation_matters).
     settings = []
     if slicer_cfg.get("single_extruder_multi_material") == "1":
         settings += [f"; {k} = {slicer_cfg[k]}\n" for k in _MMU_KEYS if k in slicer_cfg]
@@ -438,14 +442,21 @@ def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
     physical scale weights (51% -> 1.08 g, 76% -> 1.49 g, each matching the
     weighed part + a constant ~0.23 g of startup skirt/prime the spool really
     loses). A raw byte mapping over-counts because progress is time-, not
-    byte-, linear.
+    byte-, linear. The printer reports that percent only while its M73 data is
+    current (Prusa-Firmware-Buddy: 5 minutes of print time after its last M73, 10
+    on the XL); after that it reports its position in the file, and in Stealth mode
+    its M73 Q percent. FCC doesn't tell those apart yet and places them here as P
+    percents (2026-12-05 check; Feature-Buglist.md's 🟠 on the printer's progress).
 
     FALLBACK (no M73 markers — non-PrusaSlicer gcode): span ``progress`` across
     the G-code blocks' COMPRESSED byte range ``[gmap[0][0], gmap[-1][1]]`` and map
     through the block table. (NOT ``progress * filesize`` — the incompressible PNG
     thumbnail occupies the front of the file, so a whole-file offset collapsed
     every sub-~52% cancel to decoded 0.0, a silent 0 g under-deduction; fixed
-    2026-06-12.)"""
+    2026-06-12.) The printer's percent for such a file is its position in the
+    DECODED text over an estimate made from the first two G-code blocks' packed
+    size, 1.4 to 2 times too small, so this cut lands 12 to 36% of the print late
+    (2026-12-05 check; latent: every .bgcode on hand has markers; the same 🟠)."""
     gcode = decoded.get("gcode") or ""
     declen = len(gcode.encode("utf-8"))
     if not gcode or declen <= 0:
@@ -465,8 +476,9 @@ def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
         # p. Over it (0.07 * 100 = 7.000000000000001: 7, 14, 28, 55 and 56) the lookup
         # ran past every marker of that percent and cut at its LAST one: where the
         # percent has two markers or more (the minutes left changed within it), a
-        # cancel there was charged 0.5% to 1.8% of the print more than at its first
-        # marker on Derek's real files (2.59 g on a 147 g print). Under it (0.29 * 100
+        # cancel there was charged up to 1.8% of the print more than at its first
+        # marker (0.73% on average over the 272 such cuts in 71 of the 79 .bgcode
+        # files on hand; 3.37 g at most, on a 346 g print). Under it (0.29 * 100
         # = 28.999999999999996: 29, 57 and 58) it could cut a byte or two before the
         # first marker, which on every real file left out only a blank line.
         return min(1.0, _m73_byte_for_percent(m73, round(p * 100.0, 6)) / declen)

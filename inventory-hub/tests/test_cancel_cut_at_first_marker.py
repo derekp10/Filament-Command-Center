@@ -1,19 +1,24 @@
 """A cancel at a whole percent is cut where that percent begins (2026-12-05). Offline.
 
-The printer reports a print's progress as the M73 P value it ran last, whatever the
-file's format, so a print cancelled at 14% is somewhere between its first `M73 P14` and
-its first `M73 P15`. FCC cuts a cancelled print at the first marker of the percent it
-reached (bgcode_decode.progress_to_decoded_fraction), and charges what the print had
-surely pushed out by then. What moved that cut:
+While its M73 data is current (Prusa-Firmware-Buddy: 5 minutes of print time after its
+last M73, 10 on the XL), the printer reports a print's progress as the M73 P value it
+ran last, whatever the file's format, so a print cancelled at 14% is somewhere between
+its first `M73 P14` and its first `M73 P15`. (After that it reports its position in the
+file, and in Stealth mode its M73 Q value, which FCC doesn't tell apart yet: the 🟠 on
+the printer's progress in Feature-Buglist.md, found by the 2026-12-05 check.) FCC cuts
+a cancelled print at the first marker of the percent it reached
+(bgcode_decode.progress_to_decoded_fraction), and charges what the print had surely
+pushed out by then. What moved that cut:
 
 - `p * 100` isn't always the whole percent: 0.07 * 100 is 7.000000000000001, and
   0.29 * 100 is 28.999999999999996. Over it (7, 14, 28, 55 and 56), the interpolation
   ran past every marker of that percent (PrusaSlicer writes one each time the minutes
   left change) and cut at its LAST one. Where the percent has two markers or more, a
-  cancel there was charged 0.5% to 1.8% of the print more than at its first marker
-  (the INDX fixture and four real prints in the git-ignored .captures, measured by the
-  independent check; 2.59 g on a 147 g print), and nothing where it has one. Under it
-  (29, 57 and 58, on some files) the cut fell a byte or two before the first marker.
+  cancel there was charged up to 1.8% of the print more than at its first marker
+  (0.73% on average over the 272 such cuts in 71 of the 79 .bgcode files on hand,
+  measured by the 2026-12-05 check; 3.37 g at most, on a 346 g print), and nothing
+  where it has one. Under it (29, 57 and 58, on some files) the cut fell a byte or two
+  before the first marker.
 - A fraction handed over as byte / length can come back a hair under that byte
   (3940 / 30815 * 30815 = 3939.9999999999995), and measure_filament_usage's floor cut
   a byte short, at a different few percents in each file. So did pushed_before's
@@ -21,9 +26,11 @@ surely pushed out by then. What moved that cut:
   its line uses), with the same floor of its own. On every real file the line just
   before a marker is blank, so the slips under a percent never changed a charge.
 - A plain .gcode (the independent check's S1, older): it was cut at progress x its
-  bytes, never through its markers, which on a real XL slice charged up to 13% of the
-  print too much, and too little early on. It goes through its own markers now
-  (bgcode_decode.m73_markers); one with fewer than two keeps the byte fraction.
+  bytes, never through its markers, which charged up to a third of the print too much
+  (0.2 g of the plain fixture's 0.6 g at 12%; 13% of a real XL 5-tool slice at 64%),
+  and too little early on. It goes through its own markers now
+  (bgcode_decode.m73_markers); one with fewer than two keeps the byte fraction. The
+  byte cut was right only for a position percent, which FCC doesn't tell apart yet.
 - An M73 in a comment was read as a marker; only a command is one now.
 
 All of them round first now (to the millionth; the two cuts through one helper,
@@ -32,11 +39,13 @@ prusalink_api._cut_byte), and every percent with a marker is cut at its first on
 the review of the Used filament compensation fix (its appended setting changed the
 decoded length, and so which cuts slipped), and by the independent check after it.
 
-Red on e261fbe3: the first four cases (on 79f4b272 and 072fee6b, origin/dev, the first
-three; the INDX fixture doesn't exist there yet, and with it copied in its case is red
-too). test_pushed_before_cuts_where_the_charge_does is red on e4034e47 too, and
+Red on e261fbe3: the first four cases, and
 test_a_plain_gcode_cancel_is_cut_at_its_first_marker and
-test_an_m73_in_a_comment_is_no_marker on 48f39498.
+test_an_m73_in_a_comment_is_no_marker, which are red on every commit before 5ce5bb5a
+(before 48f39498 the plain case by an AttributeError: there is no _cut_byte yet). On
+79f4b272 and 072fee6b (origin/dev) the same six, the INDX case by its missing fixture
+(copied in, it is red for its own reason). On e4034e47,
+test_pushed_before_cuts_where_the_charge_does and those two; on 48f39498, those two.
 """
 from __future__ import annotations
 
@@ -181,11 +190,12 @@ def _first_markers(text):
 
 def test_a_plain_gcode_cancel_is_cut_at_its_first_marker(logs):
     """A plain .gcode (the 2026-12-05 review's S1, older than this fix): the printer
-    reports the M73 percent it ran last whatever the file's format, but a plain file was
-    cut at progress x its bytes. On this real XL slice (0.60 g) a cancel at 30% was
-    charged 0.458 g where its first M73 P30 gives 0.261 g, and from 60% on the whole
-    print. A plain file is placed through its own markers now, as a .bgcode is, and so
-    are the card's figures (`remap`) and a recorded swap's cut (`fractions`)."""
+    reports the M73 percent it ran last whatever the file's format (while its M73 data
+    is current), but a plain file was cut at progress x its bytes. On this real XL slice
+    (0.60 g) a cancel at 30% was charged 0.458 g where its first M73 P30 gives 0.261 g,
+    and from 55% on the whole print. A plain file is placed through its own markers now,
+    as a .bgcode is, and so are the card's figures (`remap`) and a recorded swap's cut
+    (`fractions`)."""
     with open(_XLIS_PLAIN, "rb") as fh:
         raw = fh.read()
     text = raw.decode("utf-8")

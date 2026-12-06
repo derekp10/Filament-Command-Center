@@ -21,8 +21,8 @@ No charge was wrong: a completion charges the footer, and a cancel charges the f
 grams times the walk's own fraction, where the factor cancels out. measure_filament_usage
 now scales its whole-file figure by the file's factor (read from its config block,
 `prusalink_api._filament_compensation`), which bgcode_decode appends from a .bgcode's
-Slicer-Metadata block when the walk would read a factor other than 1 from it (a list,
-read tool by tool, too), so the walk lands on the footer again, and a real
+Slicer-Metadata block when the walk would read a factor other than 1 from it for some
+tool (a list, read tool by tool, too), so the walk lands on the footer again, and a real
 misread still speaks, saying the figure was scaled (but not for a head the walk saw
 nothing of: 0.00g is scaled by nothing). One charge moves: a tool whose whole-file walk
 gives it nothing (a file whose moves don't match its footer) is charged in the footer's
@@ -42,10 +42,11 @@ and what was already so: a file at 1 decoded as before (four cases) and the INDX
 completion quiet, the fallback at 1, and the unreadable cancel's lines. Red on 79f4b272
 (the fix before its review): 8 of the 15 cases the review added (a factor of 1 appended,
 and the lines' words for a head the walk saw nothing of and for factors that differ).
-The independent check after it (2026-12-05 evening) added five: the three where the
-setting is a list, red on 48f39498 and every commit before it (the decoder read a list
-as one number, or dropped the setting), and two lists of 1, green everywhere (nothing
-appended, as before).
+The independent check after it (2026-12-05 evening) added five. The three where the
+setting is a list are red on 072fee6b (its decoder dropped the setting) and on e261fbe3
+to 48f39498 (they read a list as one number), and green on 2d5639c9 and 79f4b272, whose
+decoder appended any value; the two lists of 1 are red on those two and green
+everywhere else (nothing appended, as before).
 """
 from __future__ import annotations
 

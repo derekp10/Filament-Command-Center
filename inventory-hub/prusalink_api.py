@@ -139,8 +139,8 @@ def download_gcode_content(ip_address: str, api_key: str, filename: str) -> Opti
     binary G-code (`.bgcode`) — its body is heatshrink+MeatPack compressed, so a
     naive text decode is garbage; `bgcode_decode` reconstructs the moves so the
     prefix-parse can run on Derek's real (binary) prints. Returns None on
-    failure. (For binary gcode, prefer `fetch_cancel_gcode`, which also remaps
-    the progress fraction from compressed-file to decoded-text space.)"""
+    failure. (To cut it at a print's progress, use `fetch_cancel_gcode`, which
+    places the printer's percent in the text through the file's M73 markers.)"""
     raw = _download_file_bytes(ip_address, api_key, filename)
     if raw is None:
         return None
@@ -158,17 +158,27 @@ def fetch_cancel_gcode(ip_address: str, api_key: str, filename: str,
     """Download + decode a print file for the cancelled-print parser.
 
     Returns ``{"gcode": ascii_text, "fraction": effective_fraction}`` or None on
-    failure. The printer's ``progress`` is the M73 percent it ran last (its
-    position in the file only for a file with no M73), so it is placed in the
-    file's text through the file's own M73 markers
-    (bgcode_decode.progress_to_decoded_fraction): for binary G-code in the DECODED
-    text, whose header/thumbnail/metadata blocks (which carry no extrusion) sit
-    before the G-code in the file, and for a plain .gcode in its own text
-    (bgcode_decode.m73_markers). A plain file used to be cut at progress × its
-    bytes, which on a real XL slice charged a cancel up to 13% of the print too
-    much, and too little early on (2026-12-05 review, S1: every print Derek's
-    printers ran was a .bgcode). A plain file with fewer than two markers keeps
-    that byte fraction: one with no M73 is reported by its position.
+    failure. The printer's ``progress`` is the M73 P percent it ran last while its
+    M73 data is current (Prusa-Firmware-Buddy: 5 minutes of print time after its
+    last M73, 10 on the XL), so it is placed in the file's text through the file's
+    own M73 markers (bgcode_decode.progress_to_decoded_fraction): for binary G-code
+    in the DECODED text, whose header/thumbnail/metadata blocks (which carry no
+    extrusion) sit before the G-code in the file, and for a plain .gcode in its own
+    text (bgcode_decode.m73_markers). A plain file used to be cut at progress × its
+    bytes, which charged a cancel too much by up to a third of the print (0.2 g of
+    the repo's 0.6 g plain fixture at 12%; 13% of a real XL 5-tool slice at 64%),
+    and too little early on (2026-12-05 review, S1: every print Derek's printers ran
+    was a .bgcode). A plain file with fewer than two markers keeps that byte
+    fraction: one with no M73 is reported by its position.
+
+    Once the M73 data goes stale, the printer reports its position in the file
+    instead, and in Stealth mode its M73 Q percent. PrusaLink says so only by
+    leaving ``time_remaining`` out, which get_printer_job doesn't keep, so both are
+    placed here as P percents (2026-12-05 check; Feature-Buglist.md's 🟠 on the
+    printer's progress). A position percent is the one the old byte cut got right
+    for a plain file: after a start that outlasts the window, its markers cut an
+    early cancel up to the share of the file before the start ends, thumbnails
+    included.
 
     `extra_fractions` (hotfix 2026-11-11): more progress values to cut the same
     file at, the print's recorded mid-print swaps (the run-out split's
@@ -1020,10 +1030,14 @@ def get_printer_job(filabridge_url: str, printer_name: str) -> Optional[Dict]:
 
     Returns ``{"job_id", "filename", "progress", "file_meta"}`` or None when
     there's no active job or the printer is unreachable. ``progress`` is the
-    printer's progress 0.0..1.0 (PrusaLink's percent / 100): the M73 percent it
-    ran last (Buddy firmware; its position in the file only for a file with no
-    M73), which fetch_cancel_gcode places in the downloaded file through the
-    file's M73 markers, never a byte fraction of it. ``filename`` is
+    printer's progress 0.0..1.0 (PrusaLink's percent / 100): the M73 P percent it
+    ran last while its M73 data is current (Buddy firmware: 5 minutes of print time
+    after its last M73, 10 on the XL), which fetch_cancel_gcode places in the
+    downloaded file through the file's M73 markers, never a byte fraction of it.
+    Otherwise it is the printer's position in the file, and in Stealth mode its
+    M73 Q percent; PrusaLink leaves ``time_remaining`` out when the M73 data isn't
+    current, and this read doesn't keep that field yet (2026-12-05 check;
+    Feature-Buglist.md's 🟠 on the printer's progress). ``filename`` is
     the storage-relative path PrusaLink serves the gcode at
     (``file.refs.download``, else ``file.path`` / ``file.name``), ready to hand
     to ``download_gcode_content``. Fails open (None) on any error.

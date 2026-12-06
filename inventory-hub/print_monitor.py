@@ -994,10 +994,12 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     # take the authoritative cut from the gcode `;COLOR_CHANGE` byte
                     # boundary (parse_color_change_segments), not this %.
                     # 22.3(b) runout accuracy: PREFER the frozen pause progress (sampled
-                    # during the ATTENTION park below — the true swap byte position) over
-                    # the pre-runout PRINTING high-water, which lags by up to one poll
-                    # (measured ~3 g off, 2026-07-02). `saw_attention` ⇒ this pause was a
-                    # RUNOUT, so the split charges the run-out spool the path remnant.
+                    # during the ATTENTION park below — the M73 percent where the print
+                    # stopped, which stays current because the print-time clock stops at
+                    # an M600 or runout park) over the pre-runout PRINTING high-water,
+                    # which lags by up to one poll (measured ~3 g off, 2026-07-02).
+                    # `saw_attention` ⇒ this pause was a RUNOUT, so the split charges the
+                    # run-out spool the path remnant.
                     swap_runout = bool(entry.get('saw_attention'))
                     if int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES:
                         # Group 65 fix review (WT6): FCC sees the resume only after it lost
@@ -1197,11 +1199,14 @@ def _track_print_edge(printer_name, state_info, fb_url):
     cancel_without_latch = False
     park_read_job = None         # Group 64.3 (4): the job whose first park's heads to read
     # 22.3(b) runout accuracy: an ATTENTION park (filament runout / M600) FREEZES the job
-    # at the pause byte position, and /api/v1/job reports that frozen progress. The
-    # in-progress block is SKIPPED for ATTENTION (it's not an in-progress state), so
-    # sample the frozen progress HERE (network OUTSIDE the lock) — the resume-edge swap
-    # event then cuts at the TRUE runout point instead of the stale pre-runout PRINTING
-    # high-water (the ~3 g lag measured 2026-07-02).
+    # where it stopped, and /api/v1/job reports that frozen progress (the M73 percent: the
+    # print-time clock stops at the park, so it stays current; an MMU error's ATTENTION
+    # doesn't stop it, and after 5 minutes the printer reports its position in the file
+    # instead, which FCC doesn't tell apart yet: Feature-Buglist.md's 🟠 on the printer's
+    # progress, 2026-12-05 check). The in-progress block is SKIPPED for ATTENTION (it's
+    # not an in-progress state), so sample the frozen progress HERE (network OUTSIDE the
+    # lock) — the resume-edge swap event then cuts at the TRUE runout point instead of
+    # the stale pre-runout PRINTING high-water (the ~3 g lag measured 2026-07-02).
     pause_progress = None
     pause_job = None
     # Group 65 fix review 3 (WX2): a latched print FCC lost sight of at a park that shows
