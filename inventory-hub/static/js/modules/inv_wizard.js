@@ -5126,6 +5126,22 @@ window.wizardCreatePlacements = (count, location, placement = wizardState.pendin
         (picked && i > 0) ? null : Object.assign({ location: loc }, fields));
 };
 
+// The check of Group 66.10's review fixes, its round 3 (B1 / N5): where an Edit Spool Save
+// put the spool goes in the Location field only while the field still shows the place that
+// Save sent (`sent`, _wizLocKey'd): a place picked while the Save, or its weights from
+// Prusament, was out is the person's, and the next Save moves the spool there. The baseline
+// is where the spool is either way. Not keyed on the form's change count: a comment typed
+// meanwhile must not keep the field from showing the head a slot loaded, or the next Save
+// would unload it (Group 40.7 review, wizard-resave-unloads-head).
+const _wizShowWhereSaved = (now, sent) => {
+    const field = document.getElementById('wiz-spool-location');
+    if (!field || _wizLocKey(field.value) === sent) {
+        wizardState.pendingPlacement = null;
+        window.wizardShowLocation(now);
+    }
+    wizardState.editSpoolLocation = _wizLocKey(now);
+};
+
 // Group 40.7 review — puts `loc` in the Location field the way the edit's
 // pre-fill does: a listed place by its "Name (ID)" label, anything else (a
 // toolhead, which the list hides) by its id, '' for Unassigned. Programmatic
@@ -5596,6 +5612,17 @@ function _wizWeightsUnsure(keys) {
     if (keys.includes('initial_weight')) wizardState.totalShown = null;
     if (keys.includes('used_weight')) wizardState.usedShown = null;
     if (keys.includes('spool_weight')) wizardState.tareShown = null;
+}
+
+// Group 66.9 review rounds 2-3: the link boxes such a Save sent go out at the next Save as they
+// stand (WIZ_LINK_UNSURE, which no box can equal), and only those. The check of Group 66.10's
+// review fixes, its round 3 (N1, older): marked only when no answer came, never for the route's
+// may_have_saved, so a link put back after it matched the open's and was left out.
+function _wizLinksUnsure(keys) {
+    if (!keys.length || !wizardState.linkShown) return;
+    const ls = Object.assign({}, wizardState.linkShown);
+    keys.forEach((k) => { ls[k] = WIZ_LINK_UNSURE; });
+    wizardState.linkShown = ls;
 }
 
 // A manufacturer id as it stands after this window's merges (wizardState.vendorMerges).
@@ -6390,11 +6417,7 @@ const _wizardSubmitInner = async () => {
                 // a second Save stored the spool back in it, unloading the head.
                 const now = Object.prototype.hasOwnProperty.call(data, 'location_now') ? data.location_now
                     : (savedLoc ? ((lr && typeof lr === 'object' && lr.auto_deployed_to) || savedLoc) : '');
-                if (sameForm) {
-                    wizardState.pendingPlacement = null;
-                    window.wizardShowLocation(now);
-                    wizardState.editSpoolLocation = _wizLocKey(now);
-                }
+                if (sameForm) _wizShowWhereSaved(now, savedLoc);      // round 3 (N5)
                 document.dispatchEvent(new CustomEvent('inventory:locations-changed'));
             }
             // Group 40.7 review: a create used the held choice up. The field shows
@@ -6405,7 +6428,12 @@ const _wizardSubmitInner = async () => {
                 wizardState.pendingPlacement = null;
                 window.wizardShowLocation(placement.via || placement.location);
             }
-            if (!partial && sameForm) wizardState.pendingPlacement = null;
+            // A choice held for another place (picked while the Save was out) is the person's
+            // next one (round 3).
+            if (!partial && sameForm && !(wizardState.pendingPlacement
+                    && _wizLocKey(wizardState.pendingPlacement.location) !== savedLoc)) {
+                wizardState.pendingPlacement = null;
+            }
             // 17.3 follow-up: render queue-label chips into the dedicated
             // `wiz-postcreate-actions` row in the modal footer (alongside
             // Cancel + Create Inventory) so subsequent status-message
@@ -6589,13 +6617,12 @@ const _wizardSubmitInner = async () => {
                                 const row0 = (wizardState.spoolRows || [])[0];
                                 wizardState.isDirty = (wizardState.changeSeq || 0) !== seqAtSave
                                     || !!(row0 && row0.status === 'linked-new');
-                                wizardState.pendingPlacement = null;
                                 // Group 40.7 review (wizard-resave-unloads-head): where
                                 // the answered move put it (the head its slot loaded, or
-                                // the place itself), so a second Save moves nothing.
+                                // the place itself), so a second Save moves nothing; over
+                                // a place picked meanwhile, only the baseline (round 3, B1).
                                 const now = savedLoc ? ((res && res.auto_deployed_to) || savedLoc) : '';
-                                window.wizardShowLocation(now);
-                                wizardState.editSpoolLocation = _wizLocKey(now);
+                                _wizShowWhereSaved(now, savedLoc);
                             }
                             if (newest) msg.innerHTML = `<span class="text-success fw-bold">Success! Spool Updated.</span>`;
                             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
@@ -6636,9 +6663,16 @@ const _wizardSubmitInner = async () => {
                 // Fix review 4 (UP5): the form shows another spool now. Fix review 5 (VP3): an
                 // answer whose spool write landed (the filament's refused) says the server's
                 // own words, never that the spool wasn't saved (a person told so does it again).
-                // Its own words whatever they say (a lost answer's "Couldn't tell whether
-                // Spool #57 saved" too), as the form's status line would have shown them.
-                showToast(data.msg
+                // Its own words whatever they say, as the form's status line would have shown
+                // them, but for an answer that may have landed (the spool's write or the
+                // filament's): the check of Group 66.10's review fixes, its round 3 (N3), found
+                // its words saying "Save again", while the form open now, read afresh or
+                // another spool's, holds none of those changes, so a Save sends none of them.
+                const mayHave = isWizardEdit && (data.may_have_saved || data.filament_may_have_saved);
+                showToast(mayHave
+                    ? `FCC couldn't tell whether all of Spool #${editSid}'s changes saved: check it in`
+                      + " Edit Spool, and make them again if they aren't there."
+                    : data.msg
                     ? `${isWizardEdit ? `Spool #${editSid}` : 'New spool(s)'}: ${data.msg}`
                     : `${isWizardEdit ? `Spool #${editSid} wasn't saved` : "The new spool(s) weren't created"}: `
                       + 'see the Activity Log', 'error', 7000);
@@ -6676,8 +6710,12 @@ const _wizardSubmitInner = async () => {
             // Group 66.10 (fold (ii)): and every field of its own this Save carried.
             if (isWizardEdit && sameForm && data.filament_may_have_saved) _wizFilUnsure(filTopSent);
             // The check of the review's fixes ([7]): the route couldn't tell whether the spool's
-            // write landed (its answer was lost): the weights it carried, as after no answer.
-            if (isWizardEdit && sameForm && data.may_have_saved) _wizWeightsUnsure(weightKeysSent);
+            // write landed (its answer was lost): the weights it carried, as after no answer, and
+            // (its round 3, N1) the link boxes it carried.
+            if (isWizardEdit && sameForm && data.may_have_saved) {
+                _wizWeightsUnsure(weightKeysSent);
+                _wizLinksUnsure(linkKeysSent);
+            }
         }
     } catch (e) {
         console.error("Wizard Submit Error:", e);
@@ -6724,11 +6762,7 @@ const _wizardSubmitInner = async () => {
             if (vendorSentId != null) wizardState.vendorUnsure = true;
             _wizFilUnsure(filTopSent);         // Group 66.10 (fold (ii))
             _wizWeightsUnsure(weightKeysSent);  // the check of the review's fixes ([7])
-            if (linkKeysSent.length && wizardState.linkShown) {
-                const ls = Object.assign({}, wizardState.linkShown);
-                linkKeysSent.forEach((k) => { ls[k] = WIZ_LINK_UNSURE; });
-                wizardState.linkShown = ls;
-            }
+            _wizLinksUnsure(linkKeysSent);
         }
     }
 };
@@ -7300,6 +7334,13 @@ window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
             matched.push(attr);
         }
     }
+    // The check of Group 66.10's review fixes, its round 3 (N4, older): brackets a tag leaves
+    // empty go with it, as Make it a tag's do (C4): "PETG (Carbon Fiber)" left "PETG ( )" in
+    // Material, which Create saved.
+    for (let was = null; was !== remaining;) {
+        was = remaining;
+        remaining = remaining.replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ');
+    }
     const base = remaining.trim().replace(/\s+/g, ' ');
     return { base, attrs: matched };
 };
@@ -7492,6 +7533,7 @@ window.wizardMaterialWordToTag = (word, tag, isNew) => {
 // after a note button press, the offer list's rule (KB1, WIZ_OFFER_KEY_PRESS_MS).
 let _wizMatNotePressAt = 0;
 let _wizMatNoteByKey = false;
+let _wizMatNoteHeld = '';      // the key the guard below held off (its repeats are held too)
 document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest ? e.target.closest('#wiz-fil-material-note .fcc-wiz-matnote-btn') : null;
     if (!b) return;
@@ -7501,6 +7543,7 @@ document.addEventListener('click', (e) => {
     }
     _wizMatNotePressAt = Date.now();
     _wizMatNoteByKey = e.detail === 0;
+    _wizMatNoteHeld = '';
     window.wizardMaterialWordToTag(b.getAttribute('data-word'), b.getAttribute('data-tag'),
         b.getAttribute('data-new') === '1');
 });
@@ -7508,15 +7551,24 @@ document.addEventListener('click', (e) => {
 // The check of the review's fixes (C2): Make it a tag on the last word hands the keyboard to
 // Material (no button is left), and the second key of a double Enter or Space acted there: a
 // Space left "PETG " (a second material, unseen, at Create), an Enter picked the first entry
-// of Material's list. For 700 ms after a key's press on a note button, a person's Enter or
-// Space on Material does nothing; a scan's goes on.
+// of Material's list. Only the key right after a key's press on a note button is looked at:
+// an Enter or a Space on Material under 700 ms after the press does nothing (the double
+// press's second key, and that key's repeats while it is held), and any other key ends the
+// hold. Its round 3 (N2): the hold asked whether a scan was arriving, from the scan
+// accumulator's buffer, which skips a text box's keys, so every Space and Enter in Material
+// was held off for 700 ms: a label holding a Space, scanned there, lost it and its scan, and
+// Material kept "PETGLOC:SHELF2". A scan's first key is never an Enter or a Space.
 document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    if (!_wizMatNoteByKey || !_wizMatNotePressAt || Date.now() - _wizMatNotePressAt >= WIZ_OFFER_KEY_PRESS_MS) return;
-    if (!e.target || e.target.id !== 'wiz-fil-material') return;
-    const scan = e.key === 'Enter' ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
-        : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
-    if (scan) return;
+    if (!_wizMatNoteByKey) return;
+    const fresh = !!_wizMatNotePressAt && Date.now() - _wizMatNotePressAt < WIZ_OFFER_KEY_PRESS_MS;
+    const onBox = !!(e.target && e.target.id === 'wiz-fil-material');
+    const again = _wizMatNoteHeld ? (e.repeat && e.key === _wizMatNoteHeld) : (e.key === 'Enter' || e.key === ' ');
+    if (!fresh || !onBox || !again) {
+        _wizMatNoteByKey = false;
+        _wizMatNoteHeld = '';
+        return;
+    }
+    _wizMatNoteHeld = e.key;
     e.preventDefault();
     e.stopImmediatePropagation();
 }, true);

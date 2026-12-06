@@ -932,21 +932,27 @@ def test_a_late_not_moved_answer_still_takes_a_swaps_spool_and_says_why(wiz):
     assert ["error", "❌ " + msg] in _toast_list(wiz), _toast_list(wiz)
 
 
-@pytest.mark.parametrize("answer", [
-    {"success": False, "spool_saved": True, "archived_now": False,
-     "msg": "Spool saved, but filament update rejected: Spoolman refused it (test)"},
-    {"success": False, "spool_saved": False, "location_moved": False, "may_have_saved": True,
-     "msg": "Couldn't tell whether Spool #57 saved: Spoolman didn't answer in time. Check where FCC shows it, "
-            "then save again."}], ids=["spool_saved", "may_have_saved"])
-def test_a_late_answer_whose_spool_write_landed_is_never_said_not_saved(wiz, answer):
+@pytest.mark.parametrize("answer,toast", [
+    ({"success": False, "spool_saved": True, "archived_now": False,
+      "msg": "Spool saved, but filament update rejected: Spoolman refused it (test)"},
+     "Spool #57: Spool saved, but filament update rejected: Spoolman refused it (test)"),
+    ({"success": False, "spool_saved": False, "location_moved": False, "may_have_saved": True,
+      "msg": "Couldn't tell whether Spool #57 saved: Spoolman didn't answer in time. Check where FCC shows it, "
+             "then save again."},
+     "FCC couldn't tell whether all of Spool #57's changes saved: check it in Edit Spool, and make them again "
+     "if they aren't there.")], ids=["spool_saved", "may_have_saved"])
+def test_a_late_answer_whose_spool_write_landed_is_never_said_not_saved(wiz, answer, toast):
     """VP3, red on 0e6db3ea ("Spool #57 wasn't saved: Spool saved, but ..."; a person told so
-    may do it again, an addition charging twice): the server's own words, the spool named."""
+    may do it again, an addition charging twice): the server's own words, the spool named. Since
+    the check of Group 66.10's review fixes, its round 3 (N3), an answer that may have landed says
+    FCC couldn't tell and to check the spool: its own "save again" would send none of those
+    changes from the form open now."""
     _open_sid(wiz, 57, 100.37)
     wiz.locator("#wiz-spool-used").fill("130")
     _save_held(wiz, answer)
     _released_in_58s_form(wiz)
     toasts = _toast_list(wiz)
-    assert ["error", "Spool #57: " + answer["msg"]] in toasts, toasts
+    assert ["error", toast] in toasts, toasts
     assert not [t for _ty, t in toasts if "wasn't saved" in t], toasts
 
 

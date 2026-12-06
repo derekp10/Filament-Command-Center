@@ -297,9 +297,12 @@ def test_an_edits_own_empty_weight_is_sent_when_changed(wiz):
     """A control: an edit's own empty weight is the spool's, and a figure typed over it is
     sent. Was "…_is_sent_as_before", which sent the unchanged 196 as drawn: since the check
     of Group 66.10's review fixes ([8]) an own empty weight goes only when its box changed
-    (an unchanged one is left out, and the record keeps it)."""
+    (an unchanged one is left out, and the record keeps it). A typed figure is the spool's
+    own whatever the box showed, so the open's 196 is checked first as not inherited (its
+    round 3, N7: the typed figure alone proved nothing about the open's)."""
     _open_edit(wiz, spool_wt=196.0)
     assert _badge(wiz, EMPTY_BADGE) is False
+    assert wiz.evaluate("() => wizardSpoolEmptyWeightIsInherited()") is False
     wiz.locator(EMPTY).fill("200")
     assert _save(wiz, EDIT)["spool_data"]["spool_weight"] == 200
 

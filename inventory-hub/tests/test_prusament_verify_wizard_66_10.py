@@ -26,9 +26,28 @@ Spool's Save, and the Add wizard's material words.
   - D4: a template's figure that came from a word now a tag (PA11 Carbon Fiber, its Carbon
     Fiber a chip) changed at a key that changed nothing.
 
+The check's round 3 (fixcheck3, 2026-12-06):
+
+  - N2: C2's hold asked whether a scan was arriving, from the scan accumulator's buffer, which
+    skips a text box's keys, so every Space and Enter in Material was held off for 700 ms after
+    a key's press on the last Make it a tag: a label holding a Space, scanned there, lost it,
+    no scan went, and Material read "PETGLOC:SHELF2". Only the key right after the press, and
+    its repeats, is held now.
+  - B1 (the partial Save's half) and N5: where a Save put the spool replaced a place picked
+    while the Save itself, or the move it asked about, was out. It goes in the field only while
+    the field shows the place that Save sent; the baseline follows the spool either way.
+  - N1: a link put back after a Save the route answered as one that may have landed was left
+    out (only a Save with no answer at all marked the link boxes).
+  - N3: a Save answered after the wizard was opened again, whose write may have landed, said
+    "Save again" in its toast, which the form open now can't do.
+  - N4: a tag in brackets in a source page's material left "( )" in Material.
+
+N1, N4 and N5 are older than 66.10 (fixcheck3's probes found them on 072fee6b, 66.9's merge),
+and N2 came with C2's fix (34175a43).
+
 Hermetic, on the Group 58.5 wizard harness and the list's (test_prusament_offer_66_10.py),
 under --offline. Base proof: on d6fee8ba the cases not marked "Guard" fail; the guards pass
-there too.
+there too. Round 3's cases fail on 4d868f6d but for its guards, which pass there too.
 """
 from __future__ import annotations
 
@@ -46,9 +65,10 @@ from test_prusament_offer_weights_66_10 import (APPLY_W, DIFF, EDIT, _apply_answ
 from test_prusament_wizard_review_66_10 import MOVED_57, TARE_LANDED, _form
 from test_vendor_merge_page_66_9 import SAVE_STUB, _save_n
 from test_wizard_filament_fields_66_10 import _density
-from test_wizard_label_status_58_5 import _save, wizard  # noqa: F401  (the fixture)
+from test_wizard_label_status_58_5 import FIELDS, _open_new_filament, _save, wizard  # noqa: F401  (the fixture)
 from test_wizard_native_clear_54_5 import wiz  # noqa: F401  (the fixture)
 from test_wizard_native_clear_54_5 import _details as _details_54
+from test_wizard_scan_capture_66_4 import SCAN_STUB
 
 LOCATIONS = [{"LocationID": "SHELF-1", "Name": "Shelf", "Type": "Section"},
              {"LocationID": "SHELF-3", "Name": "Shelf 3", "Type": "Section"},
@@ -494,3 +514,218 @@ def test_another_filler_of_the_type_follows_its_own_figure(wizard):  # noqa: F81
     gf = wizard.evaluate("(n) => window.fccDensityFor('PA11 Glass Fiber', { name: n, prusament: true })"
                          ".density.toFixed(2)", PA11_NAME)
     assert gf != want and _density(wizard) == gf, (gf, want, _density(wizard))
+
+
+# --- The check's round 3 (fixcheck3, 2026-12-06) -------------------------------------------------
+
+# N2: C2's hold looks only at the key right after the press.
+
+@pytest.mark.parametrize("by", ["Enter", " "], ids=["after an Enter", "after a Space"])
+def test_a_label_scanned_into_material_right_after_make_it_a_tag_is_a_scan(wizard, by):  # noqa: F811
+    """A label holding a Space, scanned into Material within 700 ms of a key's press on the last
+    Make it a tag, goes to the scan path whole, and Material is as it was. RED on 4d868f6d: its
+    Space and its Enter were held off, so no scan went, and Material read "PETGLOC:SHELF2"."""
+    wizard.evaluate(SCAN_STUB)
+    _fill(wizard, "PETG Tungsten 75%")
+    _button(wizard, "Make it a tag").first.focus()
+    wizard.keyboard.press(by)
+    wizard.keyboard.type("LOC:SHELF 2", delay=5)
+    wizard.keyboard.press("Enter")
+    wizard.wait_for_timeout(300)
+    scans = wizard.evaluate("() => window.__scans.map((s) => s[0])")
+    assert (scans, _material(wizard)) == (["LOC:SHELF 2"], "PETG")
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_only_the_double_presss_key_and_its_repeats_are_held(wizard):  # noqa: F811
+    """The key right after the press is held when it is an Enter or a Space, and so are its
+    repeats while it is held down; any other key ends the hold. RED on 4d868f6d: a key that
+    wasn't an Enter or a Space ended nothing, so every Space and Enter for 700 ms was held."""
+    _fill(wizard, "PETG Tungsten 75%")
+    _button(wizard, "Make it a tag").first.focus()
+    wizard.keyboard.press("Enter")
+    got = wizard.evaluate("""() => {
+        const box = document.getElementById('wiz-fil-material');
+        const fire = (key, repeat) => {
+            const e = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+            box.dispatchEvent(e);
+            return e.defaultPrevented;
+        };
+        return [document.activeElement === box, fire(' ', false), fire(' ', true), fire('x', false),
+                _wizMatNoteByKey];
+    }""")
+    assert got == [True, True, True, False, False], got
+
+
+# B1 (the partial Save's half) and N5: where a Save put the spool, only over the place it sent.
+
+def test_a_place_picked_while_the_save_is_out_stays(wizard):  # noqa: F811
+    """N5 (older than 66.10): a place picked while the Save itself is out stays in the field,
+    and the baseline is where the Save put the spool, so the next Save moves it there. RED on
+    4d868f6d: the move's place (SHELF-9) replaced the pick."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open(wizard)
+    _pick(wizard, "SHELF-9")
+    wizard.evaluate(HOLD, EDIT)
+    wizard.evaluate("() => { window.wizardSubmit(); }")
+    wizard.wait_for_function("(u) => !!(window.__held || {})[u]", arg=EDIT)
+    _pick(wizard, "SHELF-3")
+    wizard.evaluate("(a) => window.__held[a[0]](a[1])", [EDIT, MOVED_57])
+    wizard.wait_for_function("() => wizardState.saving == null")
+    wizard.wait_for_timeout(150)
+    f = _form(wizard)
+    assert (f["location"], f["editSpoolLocation"]) == ("SHELF-3", "SHELF-9"), f
+    assert wizard.evaluate("window.__errors") == []
+
+
+PARTIAL = {"success": False, "spool_saved": True, "location_moved": False,
+           "location_result": {"status": "requires_confirm"}, "msg": "SHELF-9 asks first."}
+NOT_MOVED_STUB = """(a) => { window.__nm = null;
+    window.wizardEditLocationNotMoved = (data, opts) => { window.__nm = opts; return 'asking'; };
+    window.__answers[a[0]] = a[1]; }"""
+
+
+@pytest.mark.parametrize("pick", [True, False], ids=["a place picked meanwhile", "nothing picked (guard)"])
+def test_an_answered_moves_place_goes_only_over_the_place_the_save_sent(wizard, pick):  # noqa: F811
+    """#57's Save with SHELF-9 picked and its empty weight waiting on the list's row: the edit
+    answers that the move asks first (stubbed: its question's onDone is the test's), the
+    weights post is out, then the move is answered and lands. Where it put the spool goes in
+    the field only while the field still shows the place that Save sent; over a place picked
+    meanwhile only the baseline follows. RED on 4d868f6d with a pick: SHELF-1 replaced
+    SHELF-3. The guard, with nothing picked, shows where the move put the spool (SHELF-1 here,
+    as a head its slot loaded would be), on both."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open_scanned(wizard)
+    _only(wizard, "weight:spool_weight")
+    _apply(wizard)
+    _pick(wizard, "SHELF-9")
+    wizard.evaluate(NOT_MOVED_STUB, [EDIT, PARTIAL])
+    wizard.evaluate(HOLD, APPLY_W)
+    wizard.evaluate("() => { window.wizardSubmit(); }")
+    wizard.wait_for_function("(u) => !!(window.__held || {})[u]", arg=APPLY_W)
+    if pick:
+        _pick(wizard, "SHELF-3")
+    _release(wizard, TARE_LANDED)
+    wizard.wait_for_function("() => !!window.__nm")
+    wizard.evaluate("() => window.__nm.onDone('moved', { auto_deployed_to: 'SHELF-1' }, {})")
+    f = _form(wizard)
+    want = ("SHELF-3", "SHELF-1") if pick else ("SHELF-1", "SHELF-1")
+    assert (f["location"], f["editSpoolLocation"]) == want, f
+    assert wizard.evaluate("window.__errors") == []
+
+
+# N1: the link boxes after the route's may_have_saved.
+
+LINK_A, LINK_B = "https://shop.example/a", "https://shop.example/b"
+LOST_WRITE = {"success": False, "may_have_saved": True, "error": "Read timed out. (read timeout=15)",
+              "msg": "FCC couldn't tell whether Spool #57's changes saved: Spoolman didn't answer in time. "
+                     "Save again to send them again."}
+
+
+@pytest.mark.parametrize("answer,sent", [(LOST_WRITE, True), (REFUSED, False)],
+                         ids=["may have saved", "refused (guard)"])
+@pytest.mark.parametrize("box,key", [("wiz-spool-purchase_url", "purchase_url"),
+                                     ("wiz-spool-product_url", "product_url")])
+def test_a_link_put_back_after_a_save_that_may_have_landed_is_sent(wizard, box, key, answer, sent):  # noqa: F811
+    """N1 (older than 66.10): the route answered that the spool's write may have landed, so the
+    link it carried may be in Spoolman, and the open's link put back goes at the next Save. RED
+    on 4d868f6d: it matched the open's and was left out (only a Save with no answer at all
+    marked the link boxes). The guard: Spoolman refused the write, which wrote nothing, so the
+    link put back is no change."""
+    _open(wizard, spool_extra={key: LINK_A})
+    wizard.evaluate(SAVE_STUB)
+    wizard.locator(f"#{box}").fill(LINK_B)
+    _answered_save(wizard, answer)
+    wizard.evaluate("(u) => { window.__answers[u] = { success: true, spool_id: 57 }; }", EDIT)
+    wizard.locator(f"#{box}").fill(LINK_A)
+    _note(wizard, "n2")
+    extra = _save_n(wizard, 2)["spool_data"].get("extra") or {}
+    assert (extra.get(key) == LINK_A) is sent, extra
+
+
+# N3: an answer that may have landed, after the wizard was opened again.
+
+FIL_LOST = {"success": False, "spool_saved": True, "filament_may_have_saved": True,
+            "error": "Read timed out. (read timeout=2)",
+            "msg": "FCC couldn't tell whether filament #7's changes saved: Spoolman didn't answer in time. "
+                   "Save again to send them again."}
+CHECK_IT = ("FCC couldn't tell whether all of Spool #57's changes saved: check it in Edit Spool, and make "
+            "them again if they aren't there.")
+TOAST_TEXTS = r"""() => Array.from(document.querySelectorAll('#toast-container > *'))
+    .map((t) => t.textContent.replace(/\s+/g, ' ').trim())"""
+
+
+@pytest.mark.parametrize("answer,want", [
+    (LOST_WRITE, CHECK_IT),
+    (FIL_LOST, CHECK_IT),
+    (REFUSED, "Spool #57: " + REFUSED["msg"]),
+], ids=["the spool's write", "the filament's write", "refused (guard)"])
+def test_a_lost_answer_after_the_wizard_opened_again_says_to_check_the_spool(wizard, answer, want):  # noqa: F811
+    """A Save answered after the wizard was opened again (#57 read afresh here), whose write
+    may have landed, says so and to check the spool: the form open now holds none of that
+    Save's changes, so the answer's own "Save again" would send none of them. RED on 4d868f6d:
+    the toast was the answer's own words, "Save again" and all. The guard: a refusal keeps its
+    own words."""
+    _open(wizard)
+    wizard.locator("#wiz-spool-initial_weight").fill("1012")
+    wizard.evaluate(HOLD, EDIT)
+    wizard.evaluate("() => { window.wizardSubmit(); }")
+    wizard.wait_for_function("(u) => !!(window.__held || {})[u]", arg=EDIT)
+    wizard.evaluate("() => document.getElementById('wizardModal').classList.remove('show')")
+    session = wizard.evaluate("() => wizardState.session")
+    wizard.evaluate("() => { window.openEditWizard(57); }")
+    wizard.wait_for_function("(s) => wizardState.session > s && !wizardState.prefilling", arg=session)
+    wizard.wait_for_timeout(200)
+    wizard.evaluate("(a) => window.__held[a[0]](a[1])", [EDIT, answer])
+    wizard.wait_for_function("() => wizardState.saving == null")
+    wizard.wait_for_timeout(100)
+    toasts = wizard.evaluate(TOAST_TEXTS)
+    assert any(want in t for t in toasts), toasts
+    assert not any("Save again" in t for t in toasts), toasts
+
+
+# N4: a tag in brackets in a source page's material.
+
+CHIPS = "#chip-container-fil-filament_attributes .dynamic-chip[data-selected='true']"
+
+
+def _fields_with_tags(*tags):
+    fields = copy.deepcopy(FIELDS)
+    fields["fields"]["filament"].append(
+        {"entity_type": "filament", "field_type": "choice", "key": "filament_attributes",
+         "name": "Filament Attributes", "order": 3, "multi_choice": True, "choices": list(tags)})
+    return fields
+
+
+def _material_from_page(page, material):
+    """New Manual Form filled from a source page whose material is `material`, the person's
+    tags being Carbon Fiber, Matte and Blend: what Material holds, and the chips."""
+    page.evaluate("(f) => { window.__answers['/api/external/fields'] = f; }",
+                  _fields_with_tags("Carbon Fiber", "Matte", "Blend"))
+    _open_new_filament(page)
+    page.wait_for_function("() => !!document.getElementById('chip-container-fil-filament_attributes')")
+    page.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", {
+        "name": "Prusament Test Grey 1kg", "material": material, "color_name": "Grey", "color_hex": "808080",
+        "vendor": {"name": "Prusament"}, "weight": 1000, "weight_is_default": False, "spool_weight": 193,
+        "diameter": 1.75, "density": 1.27, "density_source": "fcc_table", "extra": {}})
+    page.wait_for_timeout(100)
+    chips = page.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((c) => c.getAttribute('data-value'))",
+                          CHIPS)
+    return page.locator("#wiz-fil-material").input_value(), sorted(chips)
+
+
+@pytest.mark.parametrize("material,left,tags", [
+    ("PETG (Carbon Fiber)", "PETG", ["Carbon Fiber"]),
+    ("PLA [Matte]", "PLA", ["Matte"]),
+    ("PETG Carbon Fiber (Matte)", "PETG", ["Carbon Fiber", "Matte"]),
+], ids=["a tag in brackets", "a tag in square brackets", "a tag, then one in brackets"])
+def test_a_tag_in_brackets_leaves_no_empty_brackets_in_material(wizard, material, left, tags):  # noqa: F811
+    """N4 (older than 66.10): brackets a tag leaves empty go with it, as Make it a tag's do
+    (C4). RED on 4d868f6d: Material read "PETG ( )", which Create saved."""
+    assert _material_from_page(wizard, material) == (left, tags)
+
+
+def test_a_bracketed_word_that_isnt_a_tag_stays_in_material(wizard):  # noqa: F811
+    """Guard: only empty brackets go; a word in brackets that isn't one of the tags stays (its
+    note offers Make it a tag)."""
+    assert _material_from_page(wizard, "PLA (Recycled)") == ("PLA (Recycled)", [])
