@@ -74,9 +74,10 @@ def test_update_sends_the_keep_chosen_and_what_the_window_showed(wiz):  # noqa: 
     _open(wiz, _res())
     _radio(wiz, "left").check()
     body = _update(wiz)
-    # Review of Group 66.10 (B2): with the used grams the keep was chosen against.
+    # Review of Group 66.10 (B2): with the used grams the keep was chosen against, and (the
+    # check of the review's fixes) the weighing it was chosen against: none on record here.
     assert body == {"spool_id": 58, "updates": {"initial_weight": 1065.0}, "keep": "left",
-                    "expected": {"initial_weight": 1000.0, "used_weight": 300.0}}, body
+                    "expected": {"initial_weight": 1000.0, "used_weight": 300.0, "weighed_at": None}}, body
     wiz.wait_for_function("() => !document.getElementById('fcc-prusament-matched-overlay')")
     assert any("Spool #58" in t["m"] and "kept its 700 g left" in t["m"] and t["k"] == "success"
                for t in _toasts(wiz)), _toasts(wiz)

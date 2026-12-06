@@ -347,9 +347,14 @@ window.armedClick = armedClick;
             if (type === 'dblclick') eating = 0;
         }, true);
     });
+    // Group 66.10, the check of the review's fixes ([10]): the shield ends QUESTION_ARM_MS
+    // after the press, however late the call comes. It restarted the time at the call, so
+    // an answer that closed a window 650 ms after its press shielded a person's next click
+    // at that spot up to 1.35 s after it: a double click's second press starts under
+    // QUESTION_ARM_MS after its first.
     window.fccShieldNextPress = () => {
         const now = Date.now();
-        if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last, { at: now });
+        if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last);
     };
 })();
 
@@ -1843,7 +1848,13 @@ window.fccPrusaKeepWords = (keep, grams) => {
             // A scanner set to end with CR LF sends a second Enter: it is the scan's too.
             const st = (typeof state !== 'undefined') ? state : window.state;
             if (st) st.lastScanEnterAt = now;
-            if (typeof window.processScan === 'function') window.processScan(buf.trim(), elapsed < 150 ? 'barcode' : 'keyboard');
+            // The check of the review's fixes ([13]): in its turn, as the accumulator sends a
+            // scan it read (scripts.html, window.sendScanAsRead): straight to processScan, it
+            // went out while the scan before it was still answered, and a slot label could be
+            // answered before the spool scanned just before it (Group 57 review, round 11).
+            const source = elapsed < 150 ? 'barcode' : 'keyboard';
+            if (typeof window.sendScanAsRead === 'function') window.sendScanAsRead(buf.trim(), source);
+            else if (typeof window.processScan === 'function') window.processScan(buf.trim(), source);
             return;
         }
         if (e.key === ' ' && fresh && /[:/]/.test(keys.buf)) {

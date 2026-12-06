@@ -266,6 +266,14 @@ def test_an_answer_that_isnt_json_is_one_fcc_couldnt_read(wiz):  # noqa: F811
 
 # --- E9: an answer that comes after its window is gone ----------------------------------
 
+def _late_line(page, sid=57):
+    """The window up now's line for spool `sid`'s late answer (the check of the review's
+    fixes: a line of its own per spool, #pm-late-notices; it was the weight notice)."""
+    return page.evaluate("""(s) => { const n = document.querySelector(
+        '#fcc-prusament-matched-overlay #pm-late-notices [data-late-sid="' + s + '"]');
+        return n ? n.textContent : null; }""", str(sid))
+
+
 def _first_window_answered_under_the_second(page, answer):
     page.evaluate("(u) => { window.__answers[u] = '__hold__'; }", APPLY)
     _open(page, _res(sid=57))
@@ -274,7 +282,8 @@ def _first_window_answered_under_the_second(page, answer):
     _open(page, _res(sid=58))                       # the next Prusament QR, before the answer
     assert page.locator("#fcc-prusament-matched-overlay").count() == 1
     page.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, answer])
-    _wait_notice(page)
+    page.wait_for_function("() => !!document.querySelector('#fcc-prusament-matched-overlay "
+                           "#pm-late-notices [data-late-sid=\"57\"]')", timeout=5000)
 
 
 def test_a_refusal_after_its_window_is_gone_is_said_on_the_window_up_now(wiz):  # noqa: F811
@@ -282,7 +291,8 @@ def test_a_refusal_after_its_window_is_gone_is_said_on_the_window_up_now(wiz):  
     msg = "Spool #57's weights weren't changed: Spoolman refused it: database is locked."
     _first_window_answered_under_the_second(wiz, {"status": "error", "msg": msg})
     assert "#58" in wiz.locator("#fcc-prusament-matched-overlay").inner_text()
-    assert _notice(wiz)["text"] == msg, _notice(wiz)
+    assert _late_line(wiz) == msg, _late_line(wiz)
+    assert _notice(wiz)["shown"] is False, _notice(wiz)          # #58's own notice is #58's
     # #58's own Update still works.
     assert not wiz.locator("#pm-update-weights").is_disabled()
 
@@ -294,7 +304,7 @@ def test_a_keep_refused_after_its_window_is_gone_names_its_spool_and_is_logged(w
         "status": "blocked",
         "msg": "Keeping its 1100 g used would leave nothing on a 1000 g spool. Nothing was changed."})
     words = "Spool #57: Keeping its 1100 g used would leave nothing on a 1000 g spool. Nothing was changed."
-    assert _notice(wiz)["text"] == words, _notice(wiz)
+    assert _late_line(wiz) == words, _late_line(wiz)
     assert {"msg": f"⚠️ {words}", "level": "WARNING"} in _logs(wiz), _logs(wiz)
 
 
@@ -306,7 +316,8 @@ def test_a_total_change_sends_the_used_grams_the_window_showed(wiz):  # noqa: F8
                  " keep: 'used', used: 300, left: 765 }; }", APPLY)
     _open(wiz, _res())
     body = _update(wiz)
-    assert body["expected"] == {"initial_weight": 1000.0, "used_weight": 300.0}, body
+    # The check of the review's fixes: and the weighing the keep was chosen against (none here).
+    assert body["expected"] == {"initial_weight": 1000.0, "used_weight": 300.0, "weighed_at": None}, body
 
 
 def test_an_empty_weight_change_alone_sends_no_used_grams(wiz):  # noqa: F811

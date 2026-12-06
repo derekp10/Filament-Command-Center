@@ -313,6 +313,25 @@
                 auditOf: state.auditActive ? (state.auditId || true) : null });
             if (!state.scanQueueTimer) state.scanQueueTimer = setInterval(drainScanQueue, 250);
         };
+        // A scan a control reads itself (a radio marked data-fcc-scan-radio, the Low stock
+        // reasons: the accumulator below leaves a radio's keys to it) goes out as the
+        // accumulator sends one it read: now, or behind a scan being answered and any
+        // queued, stamped as it was read (Group 66.10, the check of the review's fixes,
+        // [13]: the radios called processScan straight, and two scans were out at once).
+        window.sendScanAsRead = function (text, source) {
+            const capturedAt = Date.now();
+            if (scanFrozen() || state.scanQueue.length) {
+                const weighRead = window.weighOutScanStart ? window.weighOutScanStart() : null;
+                state.scanQueue.push({ text, source, capturedAt, weighRead,
+                    auditOf: state.auditActive ? (state.auditId || true) : null });
+                if (!state.scanQueueTimer) state.scanQueueTimer = setInterval(drainScanQueue, 250);
+                drainScanQueue();
+            } else {
+                // As the radio readers sent it before (window.processScan: inv_cmd.js's own
+                // processScan on the page, and a test's stand-in where one is set).
+                (typeof window.processScan === 'function' ? window.processScan : processScan)(text, source, capturedAt);
+            }
+        };
         // Group 50.6: a person's Enter presses the button, link or [role=button]
         // it is on, as a click or Space does (it used to do nothing: every
         // Enter was cancelled below). Only where a mouse could click it now:

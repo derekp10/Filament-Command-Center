@@ -29,6 +29,9 @@ found where that went wrong, and what else the fixes left:
     while the lost write may have written the other one. The answer now says
     `may_have_saved`, and a move it didn't make says FCC couldn't tell, never "Nothing was
     saved". A refusal Spoolman answered still says nothing of the kind.
+  - E9: a weights answer says when the server wrote an Activity Log line of its own
+    (`logged`), so the dashboard logs an answer that came after its window was gone only
+    when the server didn't.
 
 Offline: the real routes over tests/spoolman_extra_fake.SpoolmanHTTPFake, through
 test_prusament_keep_review_66_10's fixtures. Base proof: every case but the three guards
@@ -321,3 +324,39 @@ def test_a_move_after_a_lost_answer_never_says_nothing_was_saved(client, spoolma
     assert res.get("may_have_saved") is True and res.get("location_moved") is False, res
     assert "Nothing was saved" not in res["msg"], res
     assert res["msg"].endswith("FCC couldn't tell whether it saved, and #42 was not moved."), res
+
+
+# --------------------------------------------------------------------------- #
+# E9: an answer says when the server logged it                                 #
+# --------------------------------------------------------------------------- #
+
+def test_the_weights_answers_the_server_logged_say_so(client, spoolman, monkeypatch, lines):
+    """A success, a `changed` and a refused write each have a line of the server's own, so a
+    window gone before them logs none again. RED on d6fee8ba: no `logged`."""
+    ok = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 193.0},
+                                  "expected": {"spool_weight": 201.0}}).get_json()
+    assert ok["status"] == "success" and ok.get("logged") is True, ok
+    changed = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 190.0},
+                                       "expected": {"spool_weight": 201.0}}).get_json()
+    assert changed["status"] == "changed" and changed.get("logged") is True, changed
+    import spoolman_api as sm
+    from spoolman_extra_fake import _Resp
+    monkeypatch.setattr(sm.requests, "patch",
+                        lambda url, json=None, timeout=None, **kw: _Resp(422, {"detail": "nope (test)"}))
+    refused = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 190.0},
+                                       "expected": {"spool_weight": 193.0}}).get_json()
+    assert refused["status"] == "error" and refused.get("logged") is True, refused
+    assert [m for m, c in lines if c == "ERROR" and "Prusament weight apply failed" in m], lines
+
+
+def test_the_weights_answers_the_server_didnt_log_say_nothing_of_it(client, spoolman):
+    """Guard: a spool FCC couldn't read, an archived one and nothing to change have no line
+    of the server's own."""
+    nothing = client.post(APPLY, json={"spool_id": 42, "updates": {}}).get_json()
+    assert nothing["status"] == "noop" and "logged" not in nothing, nothing
+    _rec(spoolman)["archived"] = True
+    blocked = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 190.0}}).get_json()
+    assert blocked["status"] == "blocked" and "logged" not in blocked, blocked
+    spoolman.down = True
+    unread = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 190.0}}).get_json()
+    assert unread["status"] == "error" and "logged" not in unread, unread

@@ -106,7 +106,7 @@ def api_prusament_apply_weights():
                 moved = _pm_weighed_since_shown(sid, expected, live)
             if moved:
                 state.add_log_entry(f"⚠️ {html.escape(moved, quote=False)}", "WARNING", "ffaa00")
-                return jsonify({"status": "changed", "msg": moved})
+                return jsonify({"status": "changed", "msg": moved, "logged": True})
 
             updates = {}
             new_tare = _pm_num(req.get('spool_weight'))
@@ -141,7 +141,9 @@ def api_prusament_apply_weights():
             f"({_pm_weights_summary(updates, total_now, tare_now, keep, pick)})",
             "SUCCESS", "00ff00",
         )
-        out = {"status": "success", "updates": updates}
+        # `logged` (Group 66.10, the check of the review's fixes, E9): this answer has an
+        # Activity Log line of its own, so a window gone before it came doesn't log it again.
+        out = {"status": "success", "updates": updates, "logged": True}
         if pick is not None:
             out.update({"keep": keep, "used": pick['used'], "left": pick['left']})
         return jsonify(out)
@@ -232,12 +234,12 @@ def _pm_weights_not_written(sid, updates, err):
         # Group 66.10 review (A3): no failure line for a write that may have landed.
         state.add_log_entry(f"⚠️ Spool #{sid}: FCC couldn't tell whether its weights from its Prusament page "
                             f"were changed: {html.escape(str(err), quote=False)}", "WARNING", "ffaa00")
-        return {"status": "error", "may_have_saved": True,
+        return {"status": "error", "may_have_saved": True, "logged": True,
                 "msg": f"FCC couldn't tell whether Spool #{sid}'s weights changed: {words} "
                        f"Check its weights before changing them again."}
     state.add_log_entry(f"❌ Prusament weight apply failed for spool #{sid}: {html.escape(str(err), quote=False)}",
                         "ERROR", "ff4444")
-    return {"status": "error", "msg": f"Spool #{sid}'s weights weren't changed: {words}"}
+    return {"status": "error", "logged": True, "msg": f"Spool #{sid}'s weights weren't changed: {words}"}
 
 
 def _pm_landed(rec, sid, updates):
