@@ -1366,6 +1366,10 @@ const wizardReset = () => {
     // marks saved only what that Save carried (a change made while it was out stays one).
     wizardState.changeSeq = 0;
     wizardState.spoolBoxesFollowFilament = false;
+    // Group 66.10: Edit Spool's baseline of the filament's fields (fold (ii)), and the Net
+    // Weight FCC put in New Manual Form's box (fold (i)).
+    wizardState.filShown = null;
+    wizardState.weightFilled = null;
     wizardState.selectedFilamentId = null;
     wizardState.externalMetaData = null;
     wizardState.lockedAfterSuccess = false;
@@ -1422,6 +1426,9 @@ const wizardReset = () => {
     // normally populate them. (Group 10.1 SC round-3 fix.)
     document.getElementById('wiz-fil-diameter').value = '1.75';
     document.getElementById('wiz-fil-density').value = '1.24';
+    // Group 66.10: FCC's own figure, so the box follows the material until a figure is typed.
+    wizardState.densityFilled = '1.24';
+    window.wizardShowDensityNote(null, '');
 
     // Group 10.1 SC round-5: reset collapse-panel classes to HTML defaults
     // so prior-session expand/collapse state doesn't bleed into the new
@@ -1840,25 +1847,182 @@ window.wizardComboboxSet = (searchId, hiddenId, value, label) => {
     }
 };
 
+// @fcc-density-table:begin
+// Group 66.10 (Derek, 2026-12-05, call 3 (b)): the page's copy of density_table.py, its table
+// (JSON) and its lookup, pinned equal by tests/test_density_table_66_10.py. Change both
+// together. fccDensityFor(material, {name, prusament}) -> {density, row, unknown}: a line's
+// words in the material or the product name (TUNGSTEN, ...) give its figure; else the
+// material's first type word (PLA, PETG, PA6, ...) with its filler (CF / GF, Carbon Fiber /
+// Glass Fiber) or a TPU's hardness (95A) where the table has that row, else the type's
+// family's, else the type's, else its family's; else the default. `prusament` picks
+// Prusament's own figure where the row has one. `unknown`: the material's words the figure
+// didn't use, as written.
+window.FCC_DENSITY_TABLE = Object.freeze({
+    "default": 1.24,
+    "rows": {
+        "PLA": [1.24, 1.24], "PLA-CF": [1.24, null], "PETG": [1.27, 1.27], "PETG-CF": [1.26, 1.27],
+        "PETG-GF": [1.27, null], "PCTG": [1.24, null], "ABS": [1.06, null], "ASA": [1.07, 1.07],
+        "ASA-CF": [1.11, null], "HIPS": [1.04, null], "TPU": [1.2, null], "TPU-95A": [1.22, 1.23],
+        "TPE": [1.24, null], "PC": [1.2, 1.22], "PC-CF": [1.36, 1.22], "PC-ABS": [1.14, null],
+        "PA": [1.1, null], "PA-CF": [1.17, null], "PA-GF": [1.22, null], "PA11-CF": [1.03, 1.11],
+        "PA12": [1.01, null], "PVA": [1.22, null], "PVB": [1.1, 1.1], "PEI": [1.27, 1.27],
+        "PP": [0.89, null], "PP-CF": [0.9, 0.91], "PP-GF": [1.05, 1.05], "WOOD": [1.23, 1.2]
+    },
+    "lines": [["TUNGSTEN", 4.0], ["MAGNETITE", 1.82], ["SPACE GRADE", 1.21]],
+    "types": ["PLA", "PETG", "PCTG", "ABS", "ASA", "HIPS", "TPU", "TPE", "PVA", "PVB", "PEI", "PC",
+              "PA", "PA6", "PA66", "PA612", "PA11", "PA12", "PP", "WOOD"],
+    "same": {"PET": "PETG", "NYLON": "PA", "FLEX": "TPU", "POLYCARBONATE": "PC"},
+    "family": {"PA6": "PA", "PA66": "PA", "PA612": "PA", "PA11": "PA", "PA12": "PA"},
+    "fillers": {"CF": "CF", "GF": "GF", "CARBON": "CF", "GLASS": "GF"},
+    "fiber_words": ["FIBER", "FIBRE"],
+    "hardness_types": ["TPU", "TPE"]
+});
+window.fccDensityFor = (material, opts = {}) => {
+    const t = window.FCC_DENSITY_TABLE;
+    const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const wordsOf = (text) => String(text == null ? '' : text).match(/[A-Za-z0-9%]+/g) || [];
+    const find = (up, seq) => {
+        for (let i = 0; i + seq.length <= up.length; i++) {
+            if (seq.every((s, k) => up[i + k] === s)) return i;
+        }
+        return -1;
+    };
+    const words = wordsOf(material);
+    const up = words.map(w => w.toUpperCase());
+    const used = words.map(() => false);
+
+    let line = null;
+    const nameUp = wordsOf(opts && opts.name).map(w => w.toUpperCase());
+    for (const [phrase, fig] of t.lines) {
+        const seq = phrase.split(' ');
+        const at = find(up, seq);
+        if (at >= 0) {
+            for (let k = at; k < at + seq.length; k++) used[k] = true;
+            const after = at + seq.length;
+            if (after < up.length && up[after].endsWith('%')) used[after] = true;
+            line = [phrase, fig];
+            break;
+        }
+        if (find(nameUp, seq) >= 0) { line = [phrase, fig]; break; }
+    }
+
+    let base = null, baseAt = null;
+    for (let i = 0; i < up.length; i++) {
+        const w2 = has(t.same, up[i]) ? t.same[up[i]] : up[i];
+        if (!used[i] && t.types.includes(w2)) { base = w2; baseAt = i; break; }
+    }
+    let fill = null, fillAt = [];
+    for (let i = 0; i < up.length; i++) {
+        const w = up[i];
+        if (used[i] || i === baseAt || !has(t.fillers, w)) continue;
+        fill = t.fillers[w];
+        fillAt = [i];
+        if ((w === 'CARBON' || w === 'GLASS') && i + 1 < up.length && t.fiber_words.includes(up[i + 1])) fillAt.push(i + 1);
+        break;
+    }
+    let hard = null, hardAt = null;
+    if (base !== null && t.hardness_types.includes(base)) {
+        for (let i = 0; i < up.length; i++) {
+            if (!used[i] && i !== baseAt && !fillAt.includes(i) && /^[0-9]{2,3}[AD]$/.test(up[i])) {
+                hard = up[i]; hardAt = i; break;
+            }
+        }
+    }
+    let absAt = null;
+    if (base === 'PC') {
+        for (let i = 0; i < up.length; i++) {
+            if (!used[i] && i !== baseAt && up[i] === 'ABS') { absAt = i; break; }
+        }
+    }
+
+    let row, density;
+    if (line !== null) {
+        row = line[0];
+        density = line[1];
+        for (const i of (baseAt !== null ? [baseAt] : []).concat(fillAt)) used[i] = true;
+    } else if (base !== null) {
+        const family = has(t.family, base) ? t.family[base] : base;
+        const tries = [];
+        if (absAt !== null) tries.push(['PC-ABS', [absAt]]);
+        if (fill) tries.push([`${base}-${fill}`, fillAt], [`${family}-${fill}`, fillAt]);
+        if (hard) tries.push([`${base}-${hard}`, [hardAt]], [`${family}-${hard}`, [hardAt]]);
+        tries.push([base, []], [family, []]);
+        const hit = tries.find(([k]) => has(t.rows, k)) || [null, []];
+        row = hit[0];
+        if (row === null) {
+            density = t.default;
+        } else {
+            const [usual, own] = t.rows[row];
+            density = (opts && opts.prusament && own !== null) ? own : usual;
+            used[baseAt] = true;
+            for (const i of hit[1]) used[i] = true;
+        }
+    } else {
+        row = null;
+        density = t.default;
+    }
+    return { density, row, unknown: words.filter((_w, i) => !used[i]) };
+};
+// @fcc-density-table:end
+
+// Group 66.10: is the Vendor box's manufacturer Prusament (whose own densities the table holds)?
+const _wizVendorIsPrusament = () => /\bprusament\b/i.test(document.getElementById('wiz-fil-vendor-search')?.value || '');
+
+// Group 66.10: the material's words FCC has no figure for, less the person's tags (a tag
+// of several words counts when all its words are there), as written; [] when none. With no
+// row at all (no type FCC knows) the figure is a guess whatever the words are.
+const _wizDensityGuessWords = (got) => {
+    const left = (got && Array.isArray(got.unknown)) ? got.unknown.slice() : [];
+    const upLeft = left.map(w => String(w).toUpperCase());
+    for (const tag of (typeof _knownFilamentAttributes === 'function' ? _knownFilamentAttributes() : [])) {
+        const tw = String(tag).match(/[A-Za-z0-9%]+/g) || [];
+        const tu = tw.map(w => w.toUpperCase());
+        if (!tu.length || !tu.every(w => upLeft.includes(w))) continue;
+        for (const w of tu) {
+            const at = upLeft.indexOf(w);
+            if (at >= 0) { upLeft.splice(at, 1); left.splice(at, 1); }
+        }
+    }
+    return left;
+};
+
+// Group 66.10: the note under the Density box, said when the figure FCC put there is a guess
+// (a word FCC has no figure for that isn't one of the person's tags, or no type FCC knows),
+// and taken away otherwise. `got` is fccDensityFor's answer for what the Material box holds.
+window.wizardShowDensityNote = (got, material) => {
+    const note = document.getElementById('wiz-fil-density-note');
+    if (!note) return;
+    const mat = String(material || '').trim();
+    let words = '';
+    if (got && mat) {
+        const guess = _wizDensityGuessWords(got);
+        const quote = (list) => list.map(w => `"${w}"`).join(', ');
+        if (got.row === null) {
+            words = `A guess: FCC has no figure for ${quote(guess.length ? guess : [mat])}.`;
+        } else if (guess.length) {
+            words = `${got.row}'s usual figure, a guess: FCC has none for ${quote(guess)}.`;
+        }
+    }
+    note.textContent = words;
+    note.style.display = words ? '' : 'none';
+};
+
+// Group 66.10 (call 3 (b)): the Density box follows the material from the one table only
+// while it is empty or still shows the figure FCC last put there (wizardState.densityFilled):
+// a figure the person typed, or the filament's own in Edit Spool, stays. It used to put its
+// own list's figure there at every key typed in Material, over a typed density, and its
+// `includes` rule read "PVA" as nylon and "PCTG" as PC.
 window.wizardAutoUpdateDensity = () => {
     const matInput = document.getElementById('wiz-fil-material');
     const densInput = document.getElementById('wiz-fil-density');
-
-    // Only auto-update if the user is typing a new material and hasn't manually overridden it, or if it's basically the default
-    const val = (matInput.value || '').toUpperCase();
-
-    let density = 1.24; // Default PLA
-    if (val.includes('PETG') || val.includes('PET')) density = 1.27;
-    else if (val.includes('ABS')) density = 1.04;
-    else if (val.includes('ASA')) density = 1.07;
-    else if (val.includes('TPU') || val.includes('TPE') || val.includes('FLEX')) density = 1.21;
-    else if (val.includes('NYLON') || val.includes('PA')) density = 1.14;
-    else if (val.includes('PC') || val.includes('POLYCARBONATE')) density = 1.20;
-    else if (val.includes('HIPS')) density = 1.04;
-    else if (val.includes('PVA')) density = 1.19;
-    else if (val.includes('PVB')) density = 1.08;
-
-    densInput.value = density.toFixed(2);
+    if (!matInput || !densInput) return;
+    const shown = String(densInput.value || '').trim();
+    if (shown !== '' && shown !== wizardState.densityFilled) return;
+    const got = window.fccDensityFor(matInput.value, { prusament: _wizVendorIsPrusament() });
+    const figure = got.density.toFixed(2);
+    densInput.value = figure;
+    wizardState.densityFilled = figure;
+    window.wizardShowDensityNote(got, matInput.value);
 };
 
 window.wizardSelectType = (mode, skipSearch = false) => {
@@ -1878,6 +2042,19 @@ window.wizardSelectType = (mode, skipSearch = false) => {
     spoolConfig.style.opacity = '1';
     spoolConfig.style.display = 'block';
 
+    // Group 66.10 (fold (i)): New Manual Form's Net Weight starts at a visible 1000 (most spools
+    // are 1 kg) where no template filled the form; Save never puts one in for a blank box.
+    // Existing Filament takes FCC's figure back (the weigh boxes read the filament's box).
+    {
+        const wt = document.getElementById('wiz-fil-weight');
+        if (wt && mode === 'manual' && String(wt.value || '').trim() === '' && !wizardState.externalMetaData) {
+            wt.value = '1000';
+            wizardState.weightFilled = '1000';
+        } else if (wt && mode === 'existing' && wizardState.weightFilled != null && wt.value === wizardState.weightFilled) {
+            wt.value = '';
+            wizardState.weightFilled = null;
+        }
+    }
     if (mode === 'manual') {
         dynamicArea.style.display = 'none';
         filConfig.style.display = 'block';
@@ -2167,7 +2344,8 @@ window.wizardOpenWeightEntry = () => {
 // What a label's keys can change, put back:
 window.WIZ_SCAN_STATE_KEYS = ['isDirty', 'changeSeq', 'lockedAfterSuccess', 'touchedExtras', 'touchedNative',
     'spoolPriceFrom', 'spoolEmptyWeightFrom', 'spoolEmptyWeightVendorId', 'filEmptyWeightFrom',
-    'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion'];
+    'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion',
+    'densityFilled'];
 // What they can't (set by an open, a pick, a Save or a read), or what is put back
 // another way (typedSinceReset: the scanned box's own entry). A key that changes one of
 // these all the same is noted in window.wizardScanUntracked, which the scan tests read.
@@ -2176,7 +2354,7 @@ window.WIZ_SCAN_STATE_SKIPS = ['mode', 'session', 'saving', 'prefilling', 'typed
     'extraFields', 'editSpoolId', 'editSpoolLocation', 'editFilamentOriginal',
     'editLoadFailed', 'externalMetaData', 'returnToSpoolId', 'returnToFilamentId', 'forceClose',
     'spoolBoxesFollowFilament', 'filamentLockedFromScan', 'original_used_weight', 'usedShown',
-    '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges'];
+    '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges', 'filShown', 'weightFilled'];
 window.wizardScanUntracked = [];
 const _wizScanFields = () => {
     const wizEl = document.getElementById('wizardModal');
@@ -2202,8 +2380,9 @@ const _wizScanEq = (a, b) => {
     }
     return false;
 };
-const WIZ_SCAN_SHOWS = ['wiz-spool-empty-inherited-badge', 'wiz-spool-scale-note', 'wiz-fil-vendor-edit-btn'];
-const WIZ_SCAN_TEXTS = ['wiz-spool-empty-inherited-source', 'wiz-spool-scale-note'];
+const WIZ_SCAN_SHOWS = ['wiz-spool-empty-inherited-badge', 'wiz-spool-scale-note', 'wiz-fil-vendor-edit-btn',
+    'wiz-fil-density-note'];
+const WIZ_SCAN_TEXTS = ['wiz-spool-empty-inherited-source', 'wiz-spool-scale-note', 'wiz-fil-density-note'];
 // Everything a key can change, each { get, set, rank }: rank 0 is put back first (the
 // Spool rows and the profile list's options, whose boxes and value come after), then the
 // boxes, then the rest. A `watch` item is never put back: a change to it is noted.
@@ -2768,6 +2947,19 @@ const _wizardCascadeVendorEmptyWeight = (vendor) => {
     hidden.addEventListener('change', () => {
         if (!wizardFilEmptyWeightIsInherited()) return;
         _wizFilEmptyWeightFromVendor(_wizSelectedVendor());
+    });
+})();
+
+// Group 66.10: a manufacturer picked after the material moves a density FCC put there to that
+// manufacturer's figure where the table has one (Prusament's PC Blend Carbon Fiber is 1.22,
+// the usual PC-CF 1.36). Not after a template filled the form: its figure came from more than
+// the Material box shows (the Prusament reader reads the product name: Tungsten 75%).
+(function () {
+    const hidden = document.getElementById('wiz-fil-vendor-sel');
+    if (!hidden) return;
+    hidden.addEventListener('change', () => {
+        if (wizardState.externalMetaData) return;
+        window.wizardAutoUpdateDensity();
     });
 })();
 
@@ -4208,12 +4400,33 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     if (window.wizardPopulateColors) window.wizardPopulateColors(colorPayload, colorDirection);
 
     document.getElementById('wiz-fil-diameter').value = temp.diameter || temp.settings_extrusion_diameter || 1.75;
-    document.getElementById('wiz-fil-density').value = temp.density || temp.settings_density || 1.24;
+    {
+        // Group 66.10: a source's own density stays (a typed material doesn't move it); FCC's
+        // (the Prusament reader's table, or none at all) follows the material, and the note
+        // under the box says when it is a guess.
+        const densEl = document.getElementById('wiz-fil-density');
+        const own = temp.density || temp.settings_density;
+        if (own && temp.density_source !== 'fcc_table') {
+            densEl.value = own;
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
+        } else {
+            const shownMat = split.base || temp.material || '';
+            const got = (temp.density_source === 'fcc_table')
+                ? window.fccDensityFor(temp.material, { name: temp.name, prusament: true })
+                : window.fccDensityFor(shownMat, { prusament: _wizVendorIsPrusament() });
+            const fig = Number(own || got.density).toFixed(2);
+            densEl.value = fig;
+            wizardState.densityFilled = fig;
+            window.wizardShowDensityNote(got, shownMat);
+        }
+    }
     // 24.K — when the parser only DEFAULTED the net weight (weight_is_default),
     // leave the field blank with a prompt instead of prefilling a fabricated
     // 1kg, so the user supplies the real weight rather than silently inheriting
     // 1000g. A real scraped weight still prefills as before.
     const _filWeightEl = document.getElementById('wiz-fil-weight');
+    wizardState.weightFilled = null;
     if (_filWeightEl) {
         if (temp.weight_is_default) {
             _filWeightEl.value = '';
@@ -5254,6 +5467,78 @@ function _wizVendorMapped(id) {
 // Save was out left the deleted id there, or kept the merge's re-point over the Save's
 // own write); and the doubt of a lost answer ends only for a Save that carried a
 // manufacturer (R3W5: a Generic Save, which sends none, cleared it).
+// Group 66.10 (fold (ii)): the filament's own fields as the form shows them, for a Save
+// and for Edit Spool's baseline. A create fills a blank Color Name, Diameter, Density and
+// colour as before ('Unknown', 1.75, 1.24, FFFFFF: each box shows its figure, the name
+// aside); its material and net weight are never filled (Save waits for them, fold (i)).
+// Edit Spool fills nothing: a blank box is a null, which Save leaves out unless the person
+// emptied a box that can be cleared (Group 54.5).
+const WIZ_FIL_TOP_KEYS = ['name', 'material', 'weight', 'spool_weight', 'diameter', 'density', 'color_hex',
+    'settings_extruder_temp', 'settings_bed_temp', 'multi_color_hexes', 'multi_color_direction'];
+const _wizFilTop = (isEdit) => {
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const num = (id) => (v(id) !== '' ? parseFloat(v(id)) : null);
+    const int = (id) => (v(id) !== '' ? parseInt(v(id)) : null);
+    const colorInputs = Array.from(document.querySelectorAll('input[id^="wiz-fil-color_hex_"]'));
+    const colors = colorInputs.map(i => i.value.replace('#', '').toUpperCase()).filter(c => c.length === 6);
+    const top = {
+        name: v('wiz-fil-color_name') || (isEdit ? null : 'Unknown'),
+        material: v('wiz-fil-material') || null,
+        weight: num('wiz-fil-weight'),
+        // 66.7: the brand's empty weight the box only inherits is no value of the
+        // filament's (Save leaves it out), so Edit Spool's baseline holds none: a figure
+        // typed there, the brand's own number too, is a change and goes.
+        spool_weight: (isEdit && wizardFilEmptyWeightIsInherited()) ? null : num('wiz-fil-empty_weight'),
+        diameter: v('wiz-fil-diameter') !== '' ? parseFloat(v('wiz-fil-diameter')) : (isEdit ? null : 1.75),
+        density: v('wiz-fil-density') !== '' ? parseFloat(v('wiz-fil-density')) : (isEdit ? null : 1.24),
+        color_hex: colors.length > 0 ? colors[0] : (isEdit ? null : 'FFFFFF'),
+        settings_extruder_temp: int('wiz-fil-settings_extruder_temp'),
+        settings_bed_temp: int('wiz-fil-settings_bed_temp'),
+    };
+    // Note: Spoolman 0.19.1 natively supports `multi_color_hexes`
+    if (colors.length > 1) {
+        const dir = document.getElementById('wiz-fil-color-direction');
+        top.multi_color_direction = dir ? dir.value : 'longitudinal';
+        top.multi_color_hexes = colors.join(',');
+        delete top.color_hex; // FATAL ERROR PREVENTION: Spoolman schema prevents both
+    } else {
+        top.multi_color_hexes = null;
+        top.multi_color_direction = null;
+    }
+    return top;
+};
+const _wizSameFil = (a, b) => (a === undefined ? null : a) === (b === undefined ? null : b)
+    || (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b));
+
+// Group 66.10 (fold (i)): a new filament waits for its material and its net weight, in
+// words on the status line, its box shown and given the keyboard. Save put 'PLA' and 1000
+// in for a blank one, unseen: a spool of 800 g was then counted as 1 kg.
+const _wizNewFilamentMissing = () => {
+    const v = (id) => String((document.getElementById(id) || {}).value || '').trim();
+    if (!v('wiz-fil-material')) {
+        return { box: 'wiz-fil-material', words: "Enter the filament's material (PLA, PETG, ...) before creating it." };
+    }
+    const w = parseFloat(v('wiz-fil-weight'));
+    if (!(w > 0)) {
+        return { box: 'wiz-fil-weight',
+                 words: "Enter the filament's net weight in Physical Specs (1000 for a 1 kg spool) before creating it." };
+    }
+    return null;
+};
+const _wizShowBox = (id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const panel = box.closest && box.closest('.collapse');
+    if (panel && !panel.classList.contains('show')) {
+        if (window.bootstrap && window.bootstrap.Collapse) {
+            bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).show();
+        } else {
+            panel.classList.add('show');
+        }
+    }
+    setTimeout(() => { try { box.focus(); } catch (_) { /* gone */ } }, 0);
+};
+
 function wizardSavedFilament(origSent, shown, fPayload) {
     if (!fPayload || !origSent) return;
     const cur = wizardState.editFilamentOriginal || origSent;
@@ -5301,6 +5586,18 @@ function wizardSavedLinks(sent) {
 // 3, R3W3: every box went out as drawn, and an old link was written over the canonical
 // one a dashboard scan had saved meanwhile).
 const WIZ_LINK_UNSURE = '\u0000unsure';
+
+// Group 66.10 (fold (ii)): the same for the filament's own fields. A Save whose filament
+// answer was lost, or that got no answer FCC could read, may have written what it carried:
+// each field it sent takes the unsure mark as its baseline (WIZ_LINK_UNSURE, which no box
+// can equal), so the next Save sends that field as the box shows it, a change back
+// included, until a Save carrying it lands (its baseline is then what it sent).
+const _wizFilUnsure = (keys) => {
+    if (!keys || !keys.length || !wizardState.filShown) return;
+    const base = Object.assign({}, wizardState.filShown);
+    keys.forEach((k) => { base[k] = WIZ_LINK_UNSURE; });
+    wizardState.filShown = base;
+};
 
 // A Save's own 3 s step: a create's "Make a change to add more" note, and an edit's "clear
 // the status, free Save" (its success, and an answered move's). It acts only for its own
@@ -5368,6 +5665,7 @@ const _wizardSubmitInner = async () => {
     let answered = false;
     let vendorSentId = null;
     let linkKeysSent = [];
+    let filTopSent = [];
     let linkAtSave = null;
     let offerAtSave = [];
     let seqAtSave = 0;
@@ -5479,6 +5777,11 @@ const _wizardSubmitInner = async () => {
         if (isWizardEdit && wizardSpoolEmptyWeightIsInherited()) delete sp_payload.spool_weight;
 
         let f_payload = null;
+        // Group 66.10 (fold (ii)): the filament's fields as the form showed them at this Save
+        // (the top-level ones read from the boxes, and the whole payload before Edit Spool
+        // left the unchanged ones out).
+        let topAtSave = null;
+        let fShownAtSave = null;
         // The manufacturer the Vendor box showed at this Save (Group 66.9 review): Edit
         // Spool leaves an unchanged one out of f_payload, and the label diff still compares
         // what the box showed, so an unchanged one reads as no change.
@@ -5490,23 +5793,18 @@ const _wizardSubmitInner = async () => {
         } else {
             if (wizardState.mode === 'edit_spool') {
                 target_fid = wizardState.selectedFilamentId; // Pass through ID so backend knows which Filament to update
+            } else {
+                // Group 66.10 (fold (i)): never a stand-in material or net weight.
+                const missing = _wizNewFilamentMissing();
+                if (missing) {
+                    msg.innerHTML = `<span class="text-danger fw-bold">⚠ ${_wizEsc(missing.words)}</span>`;
+                    _wizShowBox(missing.box);
+                    window.wizardUpdateSubmitGate();      // R6W2: the validators decide
+                    return;
+                }
             }
-            // Hex Parsing for Multiple Colors
-            const colorInputs = Array.from(document.querySelectorAll('input[id^="wiz-fil-color_hex_"]'));
-            const colors = colorInputs.map(i => i.value.replace('#', '').toUpperCase()).filter(c => c.length === 6);
-
-            f_payload = {
-                name: getVal('wiz-fil-color_name') || 'Unknown',
-                material: getVal('wiz-fil-material') || 'PLA',
-                weight: getVal('wiz-fil-weight') !== "" ? parseFloat(getVal('wiz-fil-weight')) : 1000,
-                spool_weight: getVal('wiz-fil-empty_weight') !== "" ? parseFloat(getVal('wiz-fil-empty_weight')) : null,
-                diameter: getVal('wiz-fil-diameter') !== "" ? parseFloat(getVal('wiz-fil-diameter')) : 1.75,
-                density: getVal('wiz-fil-density') !== "" ? parseFloat(getVal('wiz-fil-density')) : 1.24,
-                color_hex: colors.length > 0 ? colors[0] : 'FFFFFF',
-                settings_extruder_temp: getVal('wiz-fil-settings_extruder_temp') !== "" ? parseInt(getVal('wiz-fil-settings_extruder_temp')) : null,
-                settings_bed_temp: getVal('wiz-fil-settings_bed_temp') !== "" ? parseInt(getVal('wiz-fil-settings_bed_temp')) : null,
-                extra: {}
-            };
+            topAtSave = _wizFilTop(isWizardEdit);
+            f_payload = Object.assign({}, topAtSave, { extra: {} });
 
             // Spoolman extras of type "text" must arrive as JSON-quoted strings
             // (`"245"` — 5 bytes including literal quote chars). spoolman_api's
@@ -5567,15 +5865,6 @@ const _wizardSubmitInner = async () => {
                 delete f_payload.spool_weight;
             }
 
-            // Note: Spoolman 0.19.1 natively supports `multi_color_hexes` 
-            if (colors.length > 1) {
-                f_payload.multi_color_direction = document.getElementById('wiz-fil-color-direction').value;
-                f_payload.multi_color_hexes = colors.join(',');
-                delete f_payload.color_hex; // FATAL ERROR PREVENTION: Spoolman schema prevents both
-            } else {
-                f_payload.multi_color_hexes = null;
-                f_payload.multi_color_direction = null;
-            }
             // Extract Custom Dynamic Fields (Standard and Checkboxes)
             document.querySelectorAll('.dynamic-extra-field').forEach(el => {
                 const key = el.getAttribute('data-key');
@@ -5655,6 +5944,26 @@ const _wizardSubmitInner = async () => {
                 else if (f_payload[k] === null && k !== 'multi_color_hexes' && k !== 'multi_color_direction'
                          && !wizardNativeCleared('fil', k)) delete f_payload[k];
             });
+            // Group 66.10 (fold (ii)): Edit Spool sends a filament field only when it changed
+            // since the open, or since the last Save that landed (wizardState.filShown). Sent
+            // as drawn, the boxes' stand-ins reached the filament: the hex box's #FFFFFF over
+            // a filament with no colour (R-N1), 1000 g over one with no net weight. A field the
+            // Save changes itself (the spool's own empty weight going to a filament with none)
+            // differs from the box, so it still goes. What the form showed, all of it, is what
+            // the label check and the baseline read.
+            fShownAtSave = JSON.parse(JSON.stringify(f_payload));
+            if (isWizardEdit && wizardState.filShown) {
+                const base = wizardState.filShown;
+                WIZ_FIL_TOP_KEYS.forEach((k) => {
+                    if (!Object.prototype.hasOwnProperty.call(f_payload, k)) return;
+                    // A box the person emptied is a clear (Group 54.5), sent whatever the
+                    // baseline says: an inherited empty weight's baseline is none.
+                    if (f_payload[k] === null && wizardNativeCleared('fil', k)) return;
+                    if (_wizSameFil(f_payload[k], base[k])) delete f_payload[k];
+                });
+                if (f_payload.extra && !Object.keys(f_payload.extra).length) delete f_payload.extra;
+                filTopSent = WIZ_FIL_TOP_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(f_payload, k));
+            }
         }
 
         // Per-spool overrides from the Step-3 Prusament scan rows. When at least
@@ -5812,7 +6121,8 @@ const _wizardSubmitInner = async () => {
             // Group 66.9 review round 2: the manufacturer's and the links' baselines are what
             // this Save sent (its filament write ran before any move, so a partial landed it).
             if (isWizardEdit && sameForm) {
-                wizardSavedFilament(filOrigSent, vendorShown, f_payload);
+                wizardSavedFilament(filOrigSent, vendorShown, fShownAtSave || f_payload);
+                if (topAtSave) wizardState.filShown = topAtSave;
                 wizardSavedLinks(linksSent);
             }
             // Review round 1 (R4-02): the spool's link is saved; the row says so. Only the
@@ -5887,13 +6197,14 @@ const _wizardSubmitInner = async () => {
                 const orig = filOrigSent;
                 // 25.3 — shared diff (includes original_color now); see
                 // window.wizardBuildFilamentLabelDiff.
-                const shownPayload = (vendorShown != null && f_payload.vendor_id == null)
-                    ? Object.assign({}, f_payload, { vendor_id: vendorShown }) : f_payload;
+                const shownBase = fShownAtSave || f_payload;
+                const shownPayload = (vendorShown != null && shownBase.vendor_id == null)
+                    ? Object.assign({}, shownBase, { vendor_id: vendorShown }) : shownBase;
                 const { changedNative, changedExtras } =
                     window.wizardBuildFilamentLabelDiff(orig, shownPayload);
                 window._maybePromptLabelReprint(
                     target_fid,
-                    f_payload.name || `Filament #${target_fid}`,
+                    shownBase.name || `Filament #${target_fid}`,
                     changedNative, changedExtras, orig.extra,
                 );
             }
@@ -6086,6 +6397,8 @@ const _wizardSubmitInner = async () => {
             if (isWizardEdit && sameForm && data.filament_may_have_saved && vendorSentId != null) {
                 wizardState.vendorUnsure = true;
             }
+            // Group 66.10 (fold (ii)): and every field of its own this Save carried.
+            if (isWizardEdit && sameForm && data.filament_may_have_saved) _wizFilUnsure(filTopSent);
         }
     } catch (e) {
         console.error("Wizard Submit Error:", e);
@@ -6130,6 +6443,7 @@ const _wizardSubmitInner = async () => {
         // whatever the boxes show: its manufacturer (vendorUnsure) and its link boxes.
         if (editAtSave && posted && !answered) {
             if (vendorSentId != null) wizardState.vendorUnsure = true;
+            _wizFilUnsure(filTopSent);         // Group 66.10 (fold (ii))
             if (linkKeysSent.length && wizardState.linkShown) {
                 const ls = Object.assign({}, wizardState.linkShown);
                 linkKeysSent.forEach((k) => { ls[k] = WIZ_LINK_UNSURE; });
@@ -6499,7 +6813,12 @@ window.openEditWizard = async (spoolId) => {
             
             document.getElementById('wiz-fil-diameter').value = f.diameter || 1.75;
             document.getElementById('wiz-fil-density').value = f.density || 1.24;
-            document.getElementById('wiz-fil-weight').value = f.weight || 1000;
+            // Group 66.10: the filament's own density stays when its material is edited, and
+            // a filament with no net weight shows none (it showed a made-up 1000).
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
+            document.getElementById('wiz-fil-weight').value = (Number(f.weight) > 0) ? f.weight : '';
+            wizardState.weightFilled = null;
             {
                 // The filament's own empty weight, else its brand's (blank and 0 are none),
                 // marked "↩ from vendor" (Group 66.7): Save leaves the brand's out, so the
@@ -6620,6 +6939,8 @@ window.openEditWizard = async (spoolId) => {
                 });
             }
 
+            // Group 66.10 (fold (ii)): what the filament's boxes show now is what Save compares.
+            wizardState.filShown = _wizFilTop(true);
             document.getElementById('wiz-status-msg').innerHTML = `<span class="text-success">Editing Spool #${spoolId}.</span>`;
             submitBtn.disabled = false;
             if (window.wizardApplyCollapseDefaults) window.wizardApplyCollapseDefaults('edit');

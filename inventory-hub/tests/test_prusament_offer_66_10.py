@@ -328,11 +328,12 @@ def test_put_ticked_values_in_the_form_then_save_sends_them(wizard):  # noqa: F8
     assert all(r["applied"] for r in o["rows"] if r["key"] != "settings_extruder_temp"), o
     assert wizard.evaluate("() => window.__shields") == 1                  # the panel shrank under the pointer
     f = _save(wizard, EDIT)["filament_data"]
-    assert f["color_hex"] == "4B4545" and f["settings_extruder_temp"] == 215, f
+    assert f["color_hex"] == "4B4545", f
+    assert "settings_extruder_temp" not in f, f       # unticked and unchanged: not sent (66.10 fold (ii))
     assert f["extra"]["nozzle_temp_max"] == '"225"' and f["extra"]["bed_temp_max"] == '"65"', f["extra"]
     assert f["extra"]["original_color"] == "Prusa Galaxy Black", f["extra"]
     assert f["extra"]["product_url"] == CANONICAL, f["extra"]
-    assert f["name"] == FILAMENT_NAME
+    assert "name" not in f, f                          # his own name, unchanged: not sent
 
 
 def test_a_box_the_person_changes_redraws_its_row(wizard):  # noqa: F811

@@ -55,6 +55,7 @@ import requests
 import re
 import json
 import math
+import density_table
 import state
 import config_loader
 import urllib.parse
@@ -297,23 +298,28 @@ class PrusamentParser(BaseParser):
             he_min, he_max = temp_pair(fil.get("he_min"), fil.get("he_max"))
             hb_min, hb_max = temp_pair(fil.get("hb_min"), fil.get("hb_max"))
 
-            # Typical physical props (defaults if missing)
+            # Prusament's page gives no diameter or density. Group 66.10 (Derek, call 3 (b)):
+            # the density comes from FCC's one table (density_table.py, Prusament's own
+            # figures, by line where a line differs: PETG Tungsten 75% is 4.0), found from
+            # the material and the product name; it was PETG 1.27, ABS 1.04, else 1.24 by the
+            # exact material. A page with no material leaves it blank (it was "Unknown",
+            # which the wizard put in the Material box and Save sent as the material).
             diameter = 1.75
-            density = 1.24 # Typical PLA placeholder, could map based on material type later
-            if fil.get("material", "").upper() == "PETG": density = 1.27
-            elif fil.get("material", "").upper() == "ABS": density = 1.04
-            
+            material = " ".join(str(fil.get("material") or "").split())
+            density = density_table.density_for(material, name=fil.get("name") or "", prusament=True)["density"]
+
             # Map into the expected generic schema
             standard_obj = {
                 "id": str(data.get("ff_goods_id", "prusament")),
                 "name": fil.get("name", "Prusament Filament"),
-                "material": fil.get("material", "Unknown"),
+                "material": material,
                 "vendor": {"name": "Prusament"},
                 "weight": float(net_weight),
                 "weight_is_default": raw_weight is None,
                 "spool_weight": float(spool_g),
                 "diameter": float(diameter),
                 "density": float(density),
+                "density_source": "fcc_table",
                 "color_hex": color_hex,
                 "color_name": fil.get("color_name", ""),
                 "external_link": query,

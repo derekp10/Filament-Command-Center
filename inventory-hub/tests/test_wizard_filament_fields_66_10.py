@@ -1,0 +1,250 @@
+"""Group 66.10 (Derek, 2026-12-05): the wizard's filament boxes, three of the build's items.
+
+- Density (call 3 (b)): the Density box follows the material from the one table
+  (density_table.py, the page's copy pinned by test_density_table_66_10.py) only while it is
+  empty or shows the figure FCC last put there; a figure typed, or Edit Spool's filament's
+  own, stays. It used to put its own list's figure there at every key typed in Material,
+  over a typed one, and read "PVA" as nylon (1.14). When FCC has no figure for a word of
+  the material that isn't one of the person's tags, a note under the box says the figure
+  is a guess.
+- Fold (i), no silent 1000 g: New Manual Form's Net Weight starts at a visible 1000, and
+  Create waits for a material and a net weight (Save put 'PLA' and 1000 in for a blank).
+- Fold (ii): Edit Spool's Save sends a filament field only when it changed since the open
+  or the last Save that landed. Sent as drawn, the boxes' stand-ins reached the filament
+  (the hex box's #FFFFFF over a filament with no colour, R-N1; 1000 g over one with no net
+  weight).
+
+Hermetic, on the Group 58.5 wizard harness (the real modals_wizard.html and modules in
+`isolated_page`), so it runs under --offline. Base proof: every case but the last fails on
+01e0709a (the last holds a lost answer's rule, which fold (ii) must keep: the change goes
+again).
+"""
+from __future__ import annotations
+
+import copy
+
+from test_vendor_merge_page_66_9 import LOST_ANSWER, SAVE_STUB, _save_n
+from test_wizard_label_status_58_5 import (CREATE, FIELDS, _open_new_filament, _spool_details,  # noqa: F401
+                                           wizard)
+
+TOP = ("name", "material", "weight", "spool_weight", "diameter", "density", "color_hex",
+       "settings_extruder_temp", "settings_bed_temp", "multi_color_hexes", "multi_color_direction")
+
+
+def _fields_with_tags(*tags):
+    fields = copy.deepcopy(FIELDS)
+    fields["fields"]["filament"].append(
+        {"entity_type": "filament", "field_type": "choice", "key": "filament_attributes",
+         "name": "Filament Attributes", "order": 3, "multi_choice": True, "choices": list(tags)})
+    return fields
+
+
+def _density(page):
+    return page.locator("#wiz-fil-density").input_value()
+
+
+def _note(page):
+    return page.evaluate("""() => { const n = document.getElementById('wiz-fil-density-note');
+        return n && n.style.display !== 'none' ? n.textContent : ''; }""")
+
+
+def _open_edit_with(page, **fil):
+    details = _spool_details({})
+    details["filament"].update(fil)
+    page.evaluate("(d) => { window.__answers['/api/spool_details'] = d; }", details)
+    page.evaluate("() => { window.openEditWizard(57); }")
+    page.wait_for_function("() => wizardState.mode === 'edit_spool' && wizardState.selectedFilamentId === 7"
+                           " && !!document.getElementById('wiz_fil_ef_needs_label_print')"
+                           " && !document.getElementById('btn-wiz-submit').disabled")
+
+
+def _posts(page, url):
+    return page.evaluate("(u) => window.__posts.filter((p) => p.url === u).map((p) => p.body)", url)
+
+
+# --- Density -------------------------------------------------------------------------------
+
+def test_the_density_follows_the_material(wizard):
+    _open_new_filament(wizard)                  # Material "PLA"
+    assert _density(wizard) == "1.24"
+    for material, want in (("PETG", "1.27"), ("PVA", "1.22"), ("PCTG", "1.24"), ("PP", "0.89")):
+        wizard.locator("#wiz-fil-material").fill(material)
+        assert _density(wizard) == want, material
+    assert _note(wizard) == ""
+
+
+def test_a_typed_density_stays(wizard):
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-density").fill("1.3")
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _density(wizard) == "1.3"
+    wizard.locator("#wiz-fil-density").fill("")          # emptied: FCC fills it again
+    wizard.locator("#wiz-fil-material").fill("ASA")
+    assert _density(wizard) == "1.07"
+
+
+def test_a_guess_says_so_and_a_tag_is_no_guess(wizard):
+    wizard.evaluate("(f) => { window.__answers['/api/external/fields'] = f; }",
+                    _fields_with_tags("Matte", "Wood Filled", "Blend"))
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-material").fill("PETG Recycled")
+    assert _density(wizard) == "1.27"
+    assert _note(wizard) == 'PETG\'s usual figure, a guess: FCC has none for "Recycled".'
+    wizard.locator("#wiz-fil-material").fill("Greentec")
+    assert _density(wizard) == "1.24"
+    assert _note(wizard) == 'A guess: FCC has no figure for "Greentec".'
+    for material in ("PLA Matte", "PLA Wood Filled", "PLA Blend", "PETG Tungsten 75%"):
+        wizard.locator("#wiz-fil-material").fill(material)
+        assert _note(wizard) == "", material
+    assert _density(wizard) == "4.00"
+
+
+def test_prusaments_own_figure_follows_a_manufacturer_picked_after(wizard):
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-material").fill("PC CF")
+    assert _density(wizard) == "1.36"
+    wizard.evaluate("() => window.wizardComboboxSet('wiz-fil-vendor-search', 'wiz-fil-vendor-sel', '9', 'Prusament')")
+    assert _density(wizard) == "1.22"
+
+
+def test_edit_spools_own_density_stays(wizard):
+    _open_edit_with(wizard, density=1.25)
+    assert _density(wizard) == "1.25"
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _density(wizard) == "1.25"
+
+
+def test_a_prusament_template_keeps_its_line_figure(wizard):
+    _open_new_filament(wizard)
+    wizard.evaluate("""() => window.applyFilamentFieldsFromTemplate({
+        name: 'Prusament PETG Tungsten 75% Grey 1kg', material: 'PETG', color_name: 'Grey', color_hex: '808080',
+        vendor: {name: 'Prusament'}, weight: 1000, weight_is_default: false, spool_weight: 193, diameter: 1.75,
+        density: 4.0, density_source: 'fcc_table', extra: {}})""")
+    assert _density(wizard) == "4.00"
+    assert _note(wizard) == ""
+    wizard.evaluate("() => window.wizardComboboxSet('wiz-fil-vendor-search', 'wiz-fil-vendor-sel', '', 'Generic')")
+    assert _density(wizard) == "4.00"
+
+
+# --- Fold (i): no silent 1000 g ------------------------------------------------------------
+
+def test_new_manual_form_shows_its_net_weight(wizard):
+    _open_new_filament(wizard)
+    assert wizard.locator("#wiz-fil-weight").input_value() == "1000"
+    wizard.evaluate("() => wizardSelectType('existing')")
+    assert wizard.locator("#wiz-fil-weight").input_value() == ""      # Existing Filament: FCC's figure goes
+    wizard.evaluate("() => wizardSelectType('manual')")
+    assert wizard.locator("#wiz-fil-weight").input_value() == "1000"
+
+
+def test_create_waits_for_a_net_weight(wizard):
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-weight").fill("")
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("() => /net weight/.test(document.getElementById('wiz-status-msg').textContent)")
+    assert _posts(wizard, CREATE) == []
+    wizard.wait_for_function("() => !document.getElementById('btn-wiz-submit').disabled")
+    assert wizard.evaluate("() => document.activeElement && document.activeElement.id") == "wiz-fil-weight"
+    wizard.locator("#wiz-fil-weight").fill("1010")
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("(u) => window.__posts.some((p) => p.url === u)", arg=CREATE)
+    assert _posts(wizard, CREATE)[0]["filament_data"]["weight"] == 1010
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_create_waits_for_a_material(wizard):
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-material").fill("")
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("() => /material/.test(document.getElementById('wiz-status-msg').textContent)")
+    assert _posts(wizard, CREATE) == []
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("(u) => window.__posts.some((p) => p.url === u)", arg=CREATE)
+    assert _posts(wizard, CREATE)[0]["filament_data"]["material"] == "PETG"
+
+
+def test_a_template_with_no_net_weight_waits_for_one(wizard):
+    _open_new_filament(wizard)
+    wizard.evaluate("""() => window.applyFilamentFieldsFromTemplate({
+        name: 'Prusament PLA Galaxy Black', material: 'PLA', color_name: 'Galaxy Black', color_hex: '4b4545',
+        vendor: {name: 'Prusament'}, weight: 1000, weight_is_default: true, spool_weight: 193, diameter: 1.75,
+        density: 1.24, density_source: 'fcc_table', extra: {}})""")
+    assert wizard.locator("#wiz-fil-weight").input_value() == ""
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("() => /net weight/.test(document.getElementById('wiz-status-msg').textContent)")
+    assert _posts(wizard, CREATE) == []
+
+
+# --- Fold (ii): Edit Spool sends only what changed -----------------------------------------
+
+def test_an_untouched_edit_sends_no_filament_field(wizard):
+    _open_edit_with(wizard)
+    body = _save_n(wizard, 1)
+    sent = body.get("filament_data") or {}
+    assert not [k for k in TOP if k in sent], sent
+
+
+def test_a_filament_with_no_colour_or_net_weight_gets_no_stand_in(wizard):
+    """R-N1: the hex box's #FFFFFF was written over a filament with no colour."""
+    _open_edit_with(wizard, color_hex=None, weight=None)
+    assert wizard.locator("#wiz-fil-weight").input_value() == ""
+    sent = _save_n(wizard, 1).get("filament_data") or {}
+    assert "color_hex" not in sent and "weight" not in sent, sent
+
+
+def test_a_changed_field_goes_alone(wizard):
+    _open_edit_with(wizard)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    sent = _save_n(wizard, 1)["filament_data"]
+    assert [k for k in TOP if k in sent] == ["material"], sent
+    assert sent["material"] == "PETG"
+
+
+def test_after_a_save_that_landed_a_change_back_goes(wizard):
+    _open_edit_with(wizard)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _save_n(wizard, 1)["filament_data"]["material"] == "PETG"
+    wizard.locator("#wiz-fil-material").fill("PLA")
+    sent = _save_n(wizard, 2)["filament_data"]
+    assert sent.get("material") == "PLA", sent
+    sent = _save_n(wizard, 3).get("filament_data") or {}
+    assert "material" not in sent, sent                     # landed: PLA is the baseline now
+
+
+def test_a_lost_filament_answer_sends_the_change_again(wizard):
+    _open_edit_with(wizard)
+    wizard.evaluate("(a) => { window.__answers['/api/edit_spool_wizard'] = a; }", LOST_ANSWER)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _save_n(wizard, 1)["filament_data"]["material"] == "PETG"
+    wizard.evaluate("() => { window.__answers['/api/edit_spool_wizard'] = {success: true, spool_id: 57}; }")
+    assert _save_n(wizard, 2)["filament_data"]["material"] == "PETG"
+
+
+def test_after_a_lost_filament_answer_a_change_back_still_goes(wizard):
+    """The Save that carried PETG may have landed (its filament answer was lost), so the
+    material changed back to PLA, the open's, goes out too, until a Save carrying it lands.
+    Sent only when it differed from the baseline, the filament could stay PETG unseen."""
+    _open_edit_with(wizard)
+    wizard.evaluate("(a) => { window.__answers['/api/edit_spool_wizard'] = a; }", LOST_ANSWER)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _save_n(wizard, 1)["filament_data"]["material"] == "PETG"
+    wizard.evaluate("() => { window.__answers['/api/edit_spool_wizard'] = {success: true, spool_id: 57}; }")
+    wizard.locator("#wiz-fil-material").fill("PLA")
+    sent = _save_n(wizard, 2)["filament_data"]
+    assert [k for k in TOP if k in sent] == ["material"] and sent["material"] == "PLA", sent
+    sent = _save_n(wizard, 3).get("filament_data") or {}
+    assert "material" not in sent, sent                     # landed: PLA is the baseline again
+
+
+def test_after_a_save_with_no_answer_what_it_sent_goes_again(wizard):
+    """The same for a Save that went out and got no answer FCC could read: only what it
+    sent goes out again as the boxes show it."""
+    _open_edit_with(wizard)
+    wizard.evaluate(SAVE_STUB)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    wizard.evaluate("() => { window.__saveMode = 'reject'; }")
+    assert _save_n(wizard, 1)["filament_data"]["material"] == "PETG"
+    wizard.locator("#wiz-fil-material").fill("PLA")
+    sent = _save_n(wizard, 2)["filament_data"]
+    assert [k for k in TOP if k in sent] == ["material"] and sent["material"] == "PLA", sent

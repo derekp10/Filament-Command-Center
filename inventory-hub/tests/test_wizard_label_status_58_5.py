@@ -171,7 +171,7 @@ def test_an_edit_of_a_filament_with_no_status_sends_no_status(wizard):
     fix: `needs_label_print: false`, a false "confirmed"."""
     _open_edit(wizard, {"filament_attributes": ["Matte"]})
     assert wizard.locator(BOX).is_checked() is False        # drawn unticked: it says nothing
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert "needs_label_print" not in extra, extra
 
 
@@ -216,7 +216,7 @@ def test_an_edit_leaves_a_stored_status_alone(wizard, stored, ticked):
     key left out is kept by the server's read-merge and by Spoolman 0.26+."""
     _open_edit(wizard, {"needs_label_print": stored})
     assert wizard.locator(BOX).is_checked() is ticked
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert "needs_label_print" not in extra, extra
 
 
@@ -234,7 +234,7 @@ def test_the_next_wizard_session_forgets_a_touch(wizard):
     assert _touched(wizard) == ["fil:needs_label_print"]
     _open_edit(wizard, {}, over_changes=True)      # the tick is unsaved: Discard (Group 66.2)
     assert _touched(wizard) == []
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert "needs_label_print" not in extra, extra
 
 
@@ -243,7 +243,7 @@ def test_an_edit_of_a_filament_with_no_swatch_status_sends_none(wizard):
     1f8e03a: `sample_printed: false`, "No" on a filament whose status is unknown."""
     _open_edit(wizard, {"filament_attributes": ["Matte"]})
     assert wizard.locator(SAMPLE_BOX).is_checked() is False
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert "sample_printed" not in extra, extra
 
 
@@ -286,7 +286,7 @@ def test_an_edit_leaves_a_stored_swatch_status_alone(wizard, stored, ticked):
     out is kept by the server's read-merge and by Spoolman 0.26+."""
     _open_edit(wizard, {"sample_printed": stored})
     assert wizard.locator(SAMPLE_BOX).is_checked() is ticked
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert "sample_printed" not in extra, extra
 
 
@@ -301,7 +301,7 @@ def test_a_touch_of_one_box_says_nothing_about_the_other(wizard):
     """Each box answers for itself. A pin, as above."""
     _open_edit(wizard, {})
     wizard.locator(SAMPLE_BOX).check()
-    extra = _save(wizard, EDIT)["filament_data"]["extra"]
+    extra = _save(wizard, EDIT)["filament_data"].get("extra") or {}   # 66.10: an empty extra isn't sent
     assert extra["sample_printed"] is True, extra
     assert "needs_label_print" not in extra, extra
 
@@ -348,8 +348,8 @@ def test_the_real_page_sends_no_status_for_an_untouched_box(page, base_url):
     with page.expect_response("**/api/edit_spool_wizard"):
         page.locator("#btn-wiz-submit").click()
     assert len(seen) == 1, seen
-    assert "needs_label_print" not in seen[0]["filament_data"]["extra"], seen[0]
-    assert "sample_printed" not in seen[0]["filament_data"]["extra"], seen[0]
+    assert "needs_label_print" not in (seen[0]["filament_data"].get("extra") or {}), seen[0]
+    assert "sample_printed" not in (seen[0]["filament_data"].get("extra") or {}), seen[0]
 
 
 def test_the_new_filament_payload_is_flagged_by_the_real_server_rule():

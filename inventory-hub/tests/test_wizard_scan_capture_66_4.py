@@ -109,7 +109,8 @@ def test_a_label_over_a_tab_selected_bed_min_leaves_it_and_its_touch(scanning):
     _scan_into(scanning, "#wiz-fil-settings_bed_temp", "ID:57")
     assert (_value(scanning, "#wiz-fil-settings_bed_temp"), _touched(scanning)) == ("60", [])
     assert _scans(scanning) == ["ID:57"] and _dirty(scanning) is False
-    assert _save(scanning, EDIT)["filament_data"]["settings_bed_temp"] == 60
+    # unchanged, so not sent (Group 66.10 fold (ii); it was sent as 60)
+    assert "settings_bed_temp" not in _save(scanning, EDIT)["filament_data"]
 
 
 def test_a_label_leaves_an_inherited_empty_weight_marked_and_unsent(scanning):

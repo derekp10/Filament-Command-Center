@@ -97,9 +97,14 @@ def test_an_emptied_box_is_still_a_clear(wiz):
 
 
 def test_the_filaments_own_weight_goes_as_before(wiz):
-    """A pin: an own 200, untouched, is sent as it is."""
+    """A pin: an own 200 is the filament's: untouched it is no change, and Edit Spool's
+    Save leaves it out (Group 66.10 fold (ii): it was sent as it is at every Save); typed
+    over, it goes."""
+    from test_vendor_merge_page_66_9 import _save_n
     _open_edit(wiz, spool_wt=None, fil_wt=200.0, vendor_wt=167.0)
-    assert _fil_weight(_save(wiz, EDIT)) == 200
+    assert _fil_weight(_save_n(wiz, 1)) == "<missing>"
+    wiz.locator(FIL).fill("205")
+    assert _fil_weight(_save_n(wiz, 2)) == 205
 
 
 def test_a_weight_typed_over_the_brands_reaches_the_spool_box_at_once(wiz):

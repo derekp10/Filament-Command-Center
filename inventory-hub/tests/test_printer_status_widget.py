@@ -294,8 +294,10 @@ def test_occupied_unbound_toolhead_shows_spool(page: Page, base_url):
 def test_bar_scales_to_initial_weight(page: Page, base_url):
     """24.K — the weight bar fills relative to the spool's OWN initial_weight,
     not a hard-coded 1000g denominator. A 500g spool full at 250g must read
-    50%, not 25%. Falls back to /1000 when initial_weight is absent, and the
-    100% cap holds for an over-measured spool (remaining > initial)."""
+    50%, not 25%. With no total known (66.10 fold (iii): no `capacity`, no own
+    total) it shows no fill, never a share of 1000 g, and the 100% cap holds for
+    an over-measured spool (remaining > initial). The capacity rule itself is
+    tested offline in test_printer_status_capacity_66_10.py."""
     page.goto(base_url)
     page.wait_for_selector("#printer-status-widget", timeout=10000)
     page.wait_for_function(
@@ -321,11 +323,11 @@ def test_bar_scales_to_initial_weight(page: Page, base_url):
     fill1 = widget.locator(".fcc-ps-th[data-toolhead='ZS-1'] .fcc-ps-th-bar-fill").first
     expect(fill1).to_be_visible(timeout=4000)
     assert fill1.evaluate("el => el.style.width") == "50%", "250/500 should fill 50%"
-    # No initial_weight → graceful fallback to the 1000g denominator (250/1000).
+    # No total known → no fill (66.10 fold (iii); 24.K divided by 1000 here).
     w2 = widget.locator(".fcc-ps-th[data-toolhead='ZS-2'] .fcc-ps-th-bar-fill").first.evaluate(
         "el => el.style.width"
     )
-    assert w2 == "25%", f"missing initial_weight should fall back to /1000 (25%), got {w2}"
+    assert w2 == "0%", f"a spool with no total known should show no fill, got {w2}"
     # Over-measured spool (remaining > initial) stays capped at 100%.
     w3 = widget.locator(".fcc-ps-th[data-toolhead='ZS-3'] .fcc-ps-th-bar-fill").first.evaluate(
         "el => el.style.width"

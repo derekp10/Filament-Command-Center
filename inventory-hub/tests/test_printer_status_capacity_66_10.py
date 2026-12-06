@@ -1,0 +1,127 @@
+"""Group 66.10, fold (iii) (Derek, 2026-12-05: "A, fold all three into 66.10"): Printer
+Status's weight bar is a share of the spool's total by the server's rule
+(spoolman_api.effective_initial_weight: its own total, else its filament's net weight),
+never of 1000 g.
+
+The bar used the spool's own `initial_weight` and, without one, 1000 g (24.K): a 750 g
+spool whose total lives only on its filament (Spoolman's own fallback) read 40% full at
+300 g instead of 40% of 750, and a spool with no total anywhere read as a share of a
+kilogram nobody recorded. The head's item now carries `capacity` (the rule's answer, or
+None), and with no total known the bar shows no fill and says why in its tooltip. On dev
+(a copy of prod, read 2026-12-05) all 267 spools in stock have a total of their own, so
+today's bars are unchanged.
+
+Hermetic: the backend half calls the item builder on made-up records; the page half
+runs the real widget in `isolated_page` (test_printer_status_even_rows's harness), so
+both run under --offline. Base proof: every case fails on 01e0709a (no `capacity` on the
+item; the page divides by 1000).
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import spoolman_api  # noqa: E402
+from test_printer_status_even_rows import _build, _feed  # noqa: E402
+
+
+def _spool(**kw):
+    rec = {"id": 501, "location": "ZC-1", "remaining_weight": 300.0, "used_weight": 450.0,
+           "archived": False, "extra": {},
+           "filament": {"id": 7, "name": "Galaxy Black", "material": "PLA", "color_hex": "333333",
+                        "vendor": {"id": 1, "name": "Maker"}, "weight": 750.0}}
+    for k, v in kw.items():
+        if k == "fil":
+            rec["filament"].update(v)
+        else:
+            rec[k] = v
+    return rec
+
+
+@pytest.mark.parametrize("spool, want", [
+    (_spool(initial_weight=1000.0), 1000.0),                                 # its own total
+    (_spool(), 750.0),                                                       # its filament's net
+    (_spool(initial_weight=None), 750.0),
+    (_spool(fil={"weight": None}), None),                                    # nothing known
+    (_spool(initial_weight=0, fil={"weight": 750.0}), 0.0),                  # an own 0 is a real 0
+], ids=["own", "filament", "own-null", "none", "own-zero"])
+def test_the_heads_item_carries_the_spools_total(spool, want):
+    item = spoolman_api._build_location_match(spool, "ZC-1", False)
+    assert item is not None
+    assert item["capacity"] == want, item
+    assert item["capacity"] == spoolman_api.effective_initial_weight(spool)
+    [bucketed] = spoolman_api.bucket_spools_by_location(["ZC-1"], spools=[spool])["ZC-1"]
+    assert bucketed["capacity"] == want
+
+
+def _item(sid, grams, **kw):
+    item = {"id": sid, "display": f"#{sid} Test", "color": "00AAFF", "color_direction": "longitudinal",
+            "remaining_weight": grams}
+    item.update(kw)
+    return item
+
+
+FLEET = {"ZZ Capacity": {"state": {"state": "IDLE", "is_active": False}, "toolheads": [
+    {"id": "ZC-1", "position": 0, "unbound": False, "loaded_count": 1,
+     "item": _item(8201, 250, initial_weight=500, capacity=500)},              # own total: 50%
+    {"id": "ZC-2", "position": 1, "unbound": False, "loaded_count": 1,
+     "item": _item(8202, 300, initial_weight=None, capacity=750)},             # the filament's: 40%
+    {"id": "ZC-3", "position": 2, "unbound": False, "loaded_count": 1,
+     "item": _item(8203, 250, initial_weight=None, capacity=None)},            # none: no fill
+    {"id": "ZC-4", "position": 3, "unbound": False, "loaded_count": 1,
+     "item": _item(8204, 600, initial_weight=500, capacity=500)},              # over: capped at 100%
+    {"id": "ZC-5", "position": 4, "unbound": False, "loaded_count": 1,
+     "item": _item(8205, 0, initial_weight=0, capacity=0)},                    # a total of 0: no fill
+]}}
+
+BARS_JS = """() => Object.fromEntries(Array.from(document.querySelectorAll(
+    '#printer-status-widget .fcc-ps-th[data-toolhead]')).map((t) => {
+        const bar = t.querySelector('.fcc-ps-th-bar');
+        const fill = t.querySelector('.fcc-ps-th-bar-fill');
+        return [t.dataset.toolhead, {width: fill ? fill.style.width : null,
+                                    unknown: bar ? bar.dataset.capacity === 'unknown' : null,
+                                    title: bar ? (bar.getAttribute('title') || '') : null}];
+    }))"""
+
+
+@pytest.fixture
+def widget(isolated_page):
+    page = isolated_page
+    _build(page)
+    yield page
+    assert page.evaluate("window.__errors") == []
+
+
+def test_the_bar_is_a_share_of_the_spools_total(widget):
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    bars = widget.evaluate(BARS_JS)
+    assert bars["ZC-1"]["width"] == "50%", bars
+    assert bars["ZC-2"]["width"] == "40%", bars          # was 30%: 300 of an assumed 1000
+    assert bars["ZC-4"]["width"] == "100%", bars
+    for th in ("ZC-1", "ZC-2", "ZC-4"):
+        assert not bars[th]["unknown"] and bars[th]["title"] == "", bars
+
+
+def test_a_spool_with_no_total_known_gets_no_fill_and_says_why(widget):
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    bars = widget.evaluate(BARS_JS)
+    for th in ("ZC-3", "ZC-5"):
+        assert bars[th]["width"] == "0%", bars            # was 25%: 250 of an assumed 1000
+        assert bars[th]["unknown"], bars
+        assert "total" in bars[th]["title"] and "1000" not in bars[th]["title"], bars
+
+
+def test_a_change_of_total_alone_redraws_the_bar(widget):
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    fleet = {"ZZ Capacity": {**FLEET["ZZ Capacity"], "toolheads": [
+        dict(th, item=dict(th["item"], capacity=600)) if th["id"] == "ZC-2" else th
+        for th in FLEET["ZZ Capacity"]["toolheads"]]}}
+    _feed(widget, fleet)
+    assert widget.evaluate(BARS_JS)["ZC-2"]["width"] == "50%"     # 300 of 600, the grams unchanged

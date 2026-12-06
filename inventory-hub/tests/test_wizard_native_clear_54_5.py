@@ -177,7 +177,8 @@ def test_the_emptied_spool_empty_weight_is_null_although_the_filament_has_200(wi
     wiz.locator("#wiz-spool-empty_weight").fill("")
     body = _save(wiz, EDIT)
     assert _got(body["spool_data"], "spool_weight") is None, _got(body["spool_data"], "spool_weight")
-    assert body["filament_data"]["spool_weight"] == 200, body["filament_data"]   # its own box, untouched
+    # its own box, untouched: no change, so not sent (Group 66.10 fold (ii); it was sent as 200)
+    assert _got(body["filament_data"], "spool_weight") == "<missing>", body["filament_data"]
 
 
 def test_an_emptied_filament_empty_weight_is_not_refilled_from_the_brand(wiz):
@@ -231,13 +232,15 @@ def test_emptied_then_retyped_is_the_number(wiz):
 # --- what is never a clear -------------------------------------------------------------
 
 def test_an_untouched_save_sends_what_the_boxes_show_and_no_null(wiz):
-    """Control: nothing touched, nothing cleared. Green on the base, and on the fix."""
+    """Control: nothing touched, nothing cleared. Green on the base, and on the fix. The
+    filament's fields are no change, so Edit Spool's Save leaves them out (Group 66.10
+    fold (ii); they were sent as the boxes showed them: 200, 215, 60)."""
     _open_edit(wiz)
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
     sp, fil = body["spool_data"], body["filament_data"]
     assert (sp["price"], sp["spool_weight"]) == (30, 196), sp
-    assert (fil["spool_weight"], fil["settings_extruder_temp"], fil["settings_bed_temp"]) == (200, 215, 60), fil
+    assert [_got(fil, k) for k in ("spool_weight", "settings_extruder_temp", "settings_bed_temp")] == ["<missing>"] * 3, fil
     assert [k for k, v in sp.items() if v is None] == [], sp
     assert [k for k, v in fil.items() if v is None and not k.startswith("multi_color_")] == [], fil
 
@@ -377,7 +380,8 @@ def test_a_scanned_label_never_clears_the_bed_temperature(wiz, label):
     assert _value(wiz, "#wiz-fil-settings_bed_temp") == "60"
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
-    assert body["filament_data"]["settings_bed_temp"] == 60, _got(body["filament_data"], "settings_bed_temp")
+    # unchanged, so not sent (Group 66.10 fold (ii); it was sent as 60), and never a null
+    assert _got(body["filament_data"], "settings_bed_temp") == "<missing>", _got(body["filament_data"], "settings_bed_temp")
 
 
 @pytest.mark.parametrize("box,part,key", BOXES, ids=[b[0][1:] for b in BOXES])

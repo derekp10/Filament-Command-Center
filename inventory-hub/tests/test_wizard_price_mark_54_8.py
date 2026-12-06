@@ -633,6 +633,7 @@ def test_a_new_manual_filament_takes_the_marks_away(wiz):
     assert (_value(wiz, EMPTY), _badge(wiz, EMPTY_BADGE)) == ("", False)
     assert "$25" not in _shown_summary(wiz), _shown_summary(wiz)
     wiz.locator("#wiz-fil-color_name").fill("Test Red")
+    wiz.locator("#wiz-fil-material").fill("PLA")      # Group 66.10 fold (i): Create waits for one
     sp = _save(wiz, CREATE)["spool_data"]
     assert "price" not in sp and "spool_weight" not in sp, sp
 
