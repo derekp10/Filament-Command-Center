@@ -2318,7 +2318,11 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     whys.append(f"#{sid} is archived and its record doesn't say how much filament is left, so it "
                                 f"was not loaded onto {target}: weigh it back into stock first")
                 elif left < UNARCHIVE_ON_LOAD_MIN_G:
-                    whys.append(f"#{sid} is archived with no filament left on its record ({max(left, 0.0):.0f} g), "
+                    # 2026-12-05 review (S4): grams above 0 but under the 1 g a load needs
+                    # read "no filament left on its record (1 g)" once rounded.
+                    have = ("no filament left on its record (0 g)" if left <= 0
+                            else f"less than {UNARCHIVE_ON_LOAD_MIN_G:g} g left on its record")
+                    whys.append(f"#{sid} is archived with {have}, "
                                 f"so it was not loaded onto {target}: weigh it back into stock first")
                 else:
                     whys.append(f"#{sid} is archived, so it was not loaded onto {target}: untick Archived to load it")

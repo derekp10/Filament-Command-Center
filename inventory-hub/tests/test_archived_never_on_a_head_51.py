@@ -52,6 +52,10 @@ EMPTY_WHY = ("#58 is archived with no filament left on its record (0 g), so it w
              "weigh it back into stock first")
 UNKNOWN_WHY = ("#59 is archived and its record doesn't say how much filament is left, so it was not loaded "
                "onto XL-1: weigh it back into stock first")
+# 2026-12-05 review (S4): 0.6 g read "no filament left on its record (1 g)", its grams
+# rounded to a whole number after the rule refused it for having under 1 g.
+LITTLE_WHY = ("#61 is archived with less than 1 g left on its record, so it was not loaded onto XL-1: "
+              "weigh it back into stock first")
 
 
 class ArchivedHidingSpoolman(WireSpoolman):
@@ -106,6 +110,8 @@ def _sm():
         # Archived, and neither it nor its filament has a weight.
         59: {"location": "CR-SHELF", "used_weight": 40, "archived": True, "extra": {}},
         60: {"location": "CR-SHELF", "initial_weight": 1000, "used_weight": 100, "archived": False, "extra": {}},
+        # Archived with 0.6 g left on its record: under the 1 g a load needs.
+        61: {"location": "CR-SHELF", "initial_weight": 1000, "used_weight": 999.4, "archived": True, "extra": {}},
     })
 
 
@@ -145,7 +151,8 @@ def test_an_archived_spool_with_filament_on_record_is_unarchived_and_loaded(clie
     assert warn, state.RECENT_LOGS
 
 
-@pytest.mark.parametrize("sid, why", [(58, EMPTY_WHY), (59, UNKNOWN_WHY)], ids=["used-up", "no-known-weight"])
+@pytest.mark.parametrize("sid, why", [(58, EMPTY_WHY), (59, UNKNOWN_WHY), (61, LITTLE_WHY)],
+                         ids=["used-up", "no-known-weight", "under-1-g"])
 @pytest.mark.parametrize("door", range(3), ids=DOOR_IDS)
 def test_an_archived_spool_with_no_filament_on_record_is_refused_with_nothing_written(client, door, sid, why):
     sm = _sm()
