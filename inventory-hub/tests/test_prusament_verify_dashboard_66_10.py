@@ -25,10 +25,17 @@ The check found:
   - B2's dashboard half: Update sends the weighing its keep was chosen against
     (`expected.weighed_at`), as Edit Spool's list does.
 
+The check's round 3 (fixcheck3, 2026-12-06) found the Low stock twin's other hole, older than
+66.10: a scanner set to end with CR LF sends a second Enter, and on a reason radio it found
+the keys gone, read as a person's and saved the dialog, because the reason reader never
+marked its scan's Enter (state.lastScanEnterAt) as the keep radios' reader and the
+accumulator do. It does now.
+
 Hermetic: the matched window on Group 66.2's harness (the real inv_cmd.js and inv_core.js
 in `isolated_page`), the scan accumulator lifted from scripts.html, and the Low stock list
 on test_slow_scan_slash_js's page; everything runs under --offline. Base proof: on d6fee8ba
-every case fails but the guards, which pass there too.
+every case fails but the guards, which pass there too. Round 3's case fails on 4d868f6d and on
+923015db, and its guard passes on both.
 """
 from __future__ import annotations
 
@@ -40,7 +47,7 @@ import conftest
 from test_enter_presses_buttons_50_6 import _accumulator
 from test_matched_window_review_66_10 import BEHIND, BOOTSTRAP_TONES, GLOBAL_CSS, _logs
 from test_prusament_keep_dashboard_66_10 import APPLY, SW, _open, _res, _update
-from test_slow_scan_slash_js import URL, _place, _seen, _type, scan_page  # noqa: F401  (the fixture)
+from test_slow_scan_slash_js import URL, _later, _place, _seen, _type, scan_page  # noqa: F401  (the fixture)
 from test_wizard_prusament_guard_66_2 import wiz  # noqa: F401  (the fixture)
 
 SUCCESS = {"status": "success", "updates": {"initial_weight": 1065.0}, "keep": "used",
@@ -336,3 +343,31 @@ def test_a_scan_typed_on_a_low_stock_reason_waits_its_turn(scan_page):  # noqa: 
     scan_page.evaluate("() => { state.processing = false; }")
     scan_page.wait_for_function("() => window.__scans.length === 1", timeout=3000)
     assert _seen(scan_page)["scans"] == [URL]
+
+
+def test_a_crlf_scanners_second_enter_on_a_reason_saves_nothing(scan_page):  # noqa: F811
+    """The check's round 3: ID:57 scanned on a reason radio by a scanner that ends with CR
+    LF. The first Enter sends the scan; the second, 5 ms later, is the scan's too, so the
+    dialog stays up and nothing is excluded. RED on 4d868f6d and 923015db: it saved."""
+    focus = _place(scan_page, "radio")
+    focus()
+    _type(scan_page, "ID:57", 8)                 # the scan and its CR
+    _type(scan_page, [], 5)                      # its LF: a second Enter 5 ms later
+    scan_page.wait_for_timeout(300)
+    s = _seen(scan_page)
+    assert s["scans"] == ["ID:57"], s
+    assert s["sent"] == [] and s["dialog"], s
+
+
+def test_a_persons_enter_after_a_scan_on_a_reason_still_saves(scan_page):  # noqa: F811
+    """Guard: a person's Enter 300 ms after the scan's own is theirs, and saves. Green on
+    both bases too."""
+    focus = _place(scan_page, "radio")
+    focus()
+    _type(scan_page, "ID:57", 8)
+    _later(scan_page, 300)
+    _type(scan_page, [], 0)
+    scan_page.wait_for_timeout(300)
+    s = _seen(scan_page)
+    assert s["scans"] == ["ID:57"], s
+    assert len(s["sent"]) == 1 and s["sent"][0]["url"].endswith("/stock_exclusion"), s
