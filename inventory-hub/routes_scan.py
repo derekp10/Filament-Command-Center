@@ -25,6 +25,7 @@ Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
 import datetime
+import decimal
 import html
 import re
 import time
@@ -64,7 +65,9 @@ def api_prusament_apply_weights():
     was made against what the screen showed. The used grams count only for a total's
     correction (Group 66.10 review, B2: a scale reading saved in the same Edit Spool Save
     moved them, and keeping the used grams then shifted that reading by the whole
-    correction). The spool is read through get_spool_answer, whose 404 is no spool
+    correction), and so does a weighing FCC made after the screen worked its keeps out
+    (`expected.weighed_at`: the weighing the keep was chosen against, null for none;
+    _pm_weighed_since_shown). The spool is read through get_spool_answer, whose 404 is no spool
     (get_spool handed back the body as one), and a write whose answer was lost is read
     back before it is called failed (_pm_weights_not_written).
     """
@@ -99,6 +102,8 @@ def api_prusament_apply_weights():
             writes_total = new_initial is not None and new_initial > 0
             moved = _pm_moved_since_shown(sid, expected, total_now, tare_now,
                                           used_now=live_used if writes_total else None)
+            if not moved and writes_total:
+                moved = _pm_weighed_since_shown(sid, expected, live)
             if moved:
                 state.add_log_entry(f"⚠️ {html.escape(moved, quote=False)}", "WARNING", "ffaa00")
                 return jsonify({"status": "changed", "msg": moved})
@@ -940,11 +945,20 @@ def _pm_from(own, filament, vendor=None):
     return None
 
 
+def _pm_tenth(v):
+    """Grams to 0.1 g, halves up, from the figure as written (repr), so 100.35 is 100.4
+    (Group 66.10, the check of the review's fixes, E6): the keeps' figures, their reasons and
+    the Activity Log round once, by this, and the page shows the figures as they come (it
+    showed a keep's 299.65 as 299.7 beside its reason's 299.6)."""
+    return float(decimal.Decimal(repr(float(v))).quantize(decimal.Decimal('0.1'),
+                                                          rounding=decimal.ROUND_HALF_UP))
+
+
 def _pm_grams(v):
-    """Grams for a person: to 0.1 g, no trailing zeros ("765", "764.6")."""
+    """Grams for a person: to 0.1 g (_pm_tenth), no trailing zeros ("765", "764.6")."""
     try:
-        return f"{round(float(v), 1):g}"
-    except (TypeError, ValueError):
+        return f"{_pm_tenth(v):g}"
+    except (TypeError, ValueError, decimal.InvalidOperation):
         return "?"
 
 
@@ -961,9 +975,12 @@ def _pm_keep_math(used, total, new_total):
 
     Group 66.10 review: a record used past its total has no grams left to keep, and says
     so without a negative figure (left and used None: E7 / F4); a new total under a gram
-    below the grams left keeps what it can, and says what that is (A5)."""
+    below the grams left keeps what it can, and says what that is (A5). Each figure is
+    tenths (_pm_tenth), the kept one first and the other its new total's rest, so the two
+    add up to the new total and keeping the grams left writes the figure shown (E6)."""
     g = _pm_grams
-    keep_used = {"used": round(used, 2), "left": round(new_total - used, 2), "blocked": None}
+    t = _pm_tenth
+    keep_used = {"used": t(used), "left": t(new_total - t(used)), "blocked": None}
     if new_total <= used + _PM_WEIGHT_TOL:
         keep_used["blocked"] = (f"Keeping its {g(used)} g used would leave nothing on a "
                                 f"{g(new_total)} g spool.")
@@ -977,15 +994,15 @@ def _pm_keep_math(used, total, new_total):
                          "blocked": f"Its record shows {g(used)} g used against a {g(total)} g total, "
                                     f"so nothing is left to keep."}
         else:
-            keep_left = {"used": round(max(new_total - left, 0.0), 2), "left": round(min(left, new_total), 2),
-                         "blocked": None}
+            kept = t(min(left, new_total))
+            keep_left = {"used": t(max(new_total - kept, 0.0)), "left": kept, "blocked": None}
             if left <= _PM_WEIGHT_TOL:
                 keep_left["blocked"] = f"Its record has only {g(left)} g left on it, too little to keep."
-                keep_left["left"] = round(left, 2)
+                keep_left["left"] = t(left)
             elif new_total < left - _PM_WEIGHT_TOL:
                 keep_left["blocked"] = (f"Prusament's total of {g(new_total)} g is less than the "
                                         f"{g(left)} g left on its record.")
-                keep_left["left"] = round(left, 2)
+                keep_left["left"] = t(left)
     return {"used": keep_used, "left": keep_left}
 
 
@@ -1087,6 +1104,29 @@ def _pm_moved_since_shown(sid, expected, total_now, tare_now, used_now=None):
             return (f"Spool #{sid}'s {label} is {is_} now, not the {was} shown when you chose, "
                     f"so nothing was changed. Look at it again and choose.")
     return None
+
+
+def _pm_weighed_since_shown(sid, expected, live):
+    """Words when FCC weighed spool `sid` after the screen worked its keeps out, else None
+    (Group 66.10, the check of the review's fixes, B2): the screen sends the weighing its
+    keep was chosen against (`expected.weighed_at`, the time of the keep's `weighed`, null for
+    none), and a newer one changes which grams a person would keep (a scale reading within a
+    gram of the record slipped past the used-grams check, and keeping the used grams then
+    moved it by the whole correction). A screen that doesn't send it isn't checked."""
+    if not isinstance(expected, dict) or 'weighed_at' not in expected:
+        return None
+    _basis, stamp = _pm_keep_basis(sid, live)
+    now_at = stamp.get('at') if isinstance(stamp, dict) else None
+    shown = _pm_num(expected.get('weighed_at'))
+    if now_at is None and shown is None:
+        return None
+    if now_at is not None and shown is not None and abs(now_at - shown) <= 0.001:
+        return None
+    if now_at is None:
+        return (f"FCC's record of Spool #{sid}'s weighing changed after you chose how to keep its grams, "
+                f"so nothing was changed. Look at it again and choose.")
+    return (f"Spool #{sid} was weighed on {stamp.get('how') or 'a weigh screen'} after you chose how to keep "
+            f"its grams, so nothing was changed. Look at it again and choose.")
 
 
 def _compute_prusament_spool_weight_diff(matched, fil, obj):
@@ -1460,7 +1500,9 @@ def _handle_prusament_url_scan(res):
     # --- L200: propose SPOOL weight-field corrections (confirm-gated) ---
     # Computed only; never auto-applied. The matched overlay shows the
     # before→after (total / tare / recomputed remaining) and the user clicks
-    # to commit. used_weight is preserved so the print history is untouched.
+    # to commit. A total's correction keeps the used grams (the print history
+    # untouched) or, the person's choice, the grams left (Group 66.10: the apply
+    # then moves the used weight with the total).
     spool_weight = _compute_prusament_spool_weight_diff(matched, fil, obj)
 
     return jsonify({

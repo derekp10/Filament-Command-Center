@@ -1,0 +1,279 @@
+"""Group 66.10, the review's fixes checked again (2026-12-06, workflow wf_78b88088-7b2): the
+server half.
+
+Derek's rule (c) for a Prusament total correction keeps the spool's grams left only when
+a scale gave them, and the review's fix (A1) starts the keep on them only while they still
+stand: the record's grams left are the reading's less what FCC charged since. The check
+found where that went wrong, and what else the fixes left:
+
+  - The store dropped every charge older than 14 days, while a weighing is kept for good:
+    once a print charged after a reading was 14 days old, the reading read as "moved", its
+    words blaming a change FCC can't place (it was FCC's own charge), and the keep started
+    on the used grams. A spool's charges made after its last weighing now stay.
+  - Edit Spool stamped a reading's grams left from the spool write's answer, before the
+    same Save's filament write: a net weight typed in that Save (the reading's capacity)
+    wasn't in it, so the reading counted for nothing.
+  - A reading that set the total (a spool with no net known and nothing used) wrote no
+    used weight, so it was never stamped, and the keep then recorded the spool as full.
+    The page says so (`used_based_on.derived`), and the route stamps it.
+  - B2: a weighing after the screen worked its keeps out, its used grams within a gram of
+    the record, slipped past the used-grams check: the screen now says which weighing its
+    keep was chosen against (`expected.weighed_at`), and a newer one refuses the change.
+  - E6: the keeps' grams, their reasons and the Activity Log round once, to tenths, halves
+    up, so the page (which shows them as they come) never reads 299.7 beside a reason's 299.6.
+  - A store set aside twice in one second keeps both.
+  - The un-hide line says what the route knows: a tag picker added it again.
+
+Offline: the real routes over tests/spoolman_extra_fake.SpoolmanHTTPFake, through
+test_prusament_keep_review_66_10's fixtures. Base proof: every case but the three guards
+fails on d6fee8ba.
+"""
+from __future__ import annotations
+
+import copy
+import glob
+import os
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import weigh_stamps  # noqa: E402
+from test_prusament_keep_review_66_10 import (  # noqa: E402,F401  (fixtures and helpers)
+    APPLY, EDIT, _isolate_state, _keep, _preview, _rec, client, lines, spoolman)
+
+DAY = 24 * 3600
+
+
+def _with_filament(spoolman, weight):
+    """Spool #42's filament as a record of its own (Edit Spool's filament write needs one),
+    its net `weight`; the spool's nested copy is the same until _join."""
+    fil = dict(copy.deepcopy(_rec(spoolman)["filament"]), weight=weight)
+    _rec(spoolman)["filament"] = copy.deepcopy(fil)
+    spoolman.add("filament", 7, {}, **{k: v for k, v in fil.items() if k not in ("id", "extra")})
+
+
+def _join(spoolman):
+    """The spool's nested filament as Spoolman's next read of the spool joins it."""
+    _rec(spoolman)["filament"]["weight"] = spoolman.records["filament"][7]["weight"]
+
+
+# --------------------------------------------------------------------------- #
+# A charge made after a weighing stays, however old                            #
+# --------------------------------------------------------------------------- #
+
+def test_a_reading_older_than_14_days_still_stands_with_the_charges_since(client, spoolman):
+    """The sweep's case (orange): weighed 30 days ago, 680 g left; FCC charged 20 g 25 days
+    ago and 10 g yesterday, so the record's 650 g is exactly the reading less FCC's charges.
+    RED on d6fee8ba: yesterday's write dropped the 20 g charge, so the reading read as
+    'moved' and the keep started on the used grams."""
+    now = time.time()
+    weigh_stamps.note(42, "the Quick-Weigh", at=now - 30 * DAY, scale=True, left=680.0)
+    weigh_stamps.note_charge(42, 20.0, at=now - 25 * DAY)
+    weigh_stamps.note_charge(42, 10.0, at=now - 1 * DAY)
+    _rec(spoolman)["used_weight"] = 350.0
+    keep = _keep(client)
+    assert keep["basis"] == "scale" and keep["default"] == "left", keep
+    assert keep["left"] == {"used": 362.0, "left": 650.0, "blocked": None}, keep
+
+
+def test_another_spools_charge_never_drops_a_charge_made_after_a_weighing(client, spoolman):
+    """RED on d6fee8ba: a charge to #99 today dropped #42's 25-day-old charge."""
+    now = time.time()
+    weigh_stamps.note(42, "the Quick-Weigh", at=now - 30 * DAY, scale=True, left=680.0)
+    weigh_stamps.note_charge(42, 20.0, at=now - 25 * DAY)
+    weigh_stamps.note_charge(99, 5.0)
+    _rec(spoolman)["used_weight"] = 340.0
+    assert weigh_stamps.charges_after(42, now - 30 * DAY) == 20.0
+    assert _keep(client)["basis"] == "scale"
+
+
+def test_charges_older_than_14_days_with_no_weighing_after_them_still_go():
+    """The store still forgets an old charge no weighing needs (one before the spool's last
+    weighing, or of a spool never weighed), and keeps #78's charge made after its weighing.
+    RED on d6fee8ba at that last line (the 20-day-old charge was dropped)."""
+    now = time.time()
+    weigh_stamps.note_charge(77, 5.0, at=now - 40 * DAY)             # never weighed
+    weigh_stamps.note_charge(78, 6.0, at=now - 40 * DAY)             # before its weighing
+    weigh_stamps.note(78, "the Quick-Weigh", at=now - 30 * DAY, scale=True, left=500.0)
+    weigh_stamps.note_charge(78, 7.0, at=now - 20 * DAY)             # after it: kept
+    weigh_stamps.note_charge(77, 3.0, at=now - 1 * DAY)
+    assert weigh_stamps.charged_after(77, 0) == 3.0
+    assert weigh_stamps.charged_after(78, 0) == 7.0
+
+
+# --------------------------------------------------------------------------- #
+# Edit Spool's reading, stamped with the net the same Save writes               #
+# --------------------------------------------------------------------------- #
+
+def test_a_reading_with_the_net_filled_in_in_the_same_save_is_the_scales(client, spoolman):
+    """RED on d6fee8ba: the stamp's grams left came from the spool write's answer, which
+    still held the filament with no net, so the reading counted for nothing ('none')."""
+    _with_filament(spoolman, None)
+    _rec(spoolman).update(used_weight=0.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7,
+        "spool_data": {"used_weight": 320.0},                # 1000 typed as net; 881 - 201 = 680 left
+        "filament_data": {"weight": 1000.0},
+        "used_based_on": {"mode": "reading", "scale": True}}).get_json()
+    assert res.get("success"), res
+    assert weigh_stamps.last(42)["left"] == 680.0
+    _join(spoolman)
+    keep = _keep(client, net=1012)
+    assert keep["basis"] == "scale" and keep["default"] == "left", keep
+
+
+def test_a_reading_with_the_net_changed_in_the_same_save_is_the_scales(client, spoolman):
+    """RED on d6fee8ba: the stamp took the old net, 12 g off, so the reading read as 'moved'."""
+    _with_filament(spoolman, 1000.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7,
+        "spool_data": {"used_weight": 332.0},                # 1012 typed as net; 680 left
+        "filament_data": {"weight": 1012.0},
+        "used_based_on": {"mode": "reading", "scale": True}}).get_json()
+    assert res.get("success"), res
+    assert weigh_stamps.last(42)["left"] == 680.0
+    _join(spoolman)
+    keep = _keep(client, net=1020)
+    assert keep["basis"] == "scale" and keep["default"] == "left", keep
+
+
+def test_a_spool_with_its_own_total_keeps_it_whatever_net_the_save_writes(client, spoolman):
+    """Guard: a spool's own total is its capacity, so a net written beside it changes
+    nothing of the reading's grams left."""
+    _with_filament(spoolman, 1000.0)
+    _rec(spoolman).update(initial_weight=900.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7,
+        "spool_data": {"used_weight": 220.0},                # 900 - 220 = 680 left
+        "filament_data": {"weight": 1012.0},
+        "used_based_on": {"mode": "reading", "scale": True}}).get_json()
+    assert res.get("success"), res
+    assert weigh_stamps.last(42)["left"] == 680.0
+
+
+def test_a_reading_that_set_the_total_is_stamped(client, spoolman):
+    """A spool with no net known and nothing used: Weigh from Scale puts what is on the
+    spool (850 g) in Total and leaves Total Used at 0, so the Save writes the total alone.
+    RED on d6fee8ba: nothing was stamped, and the keep then started on 'Keep 0 g used: 1000 g
+    left', recording the spool as full."""
+    _with_filament(spoolman, None)
+    _rec(spoolman).update(used_weight=0.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7,
+        "spool_data": {"initial_weight": 850.0, "spool_weight": 250.0},
+        "used_based_on": {"mode": "reading", "scale": True, "derived": True}}).get_json()
+    assert res.get("success"), res
+    stamp = weigh_stamps.last(42)
+    assert stamp and stamp["how"] == "Edit Spool" and stamp["scale"] is True and stamp["left"] == 850.0, stamp
+    keep = _keep(client, net=1000)
+    assert keep["basis"] == "scale" and keep["default"] == "left", keep
+    assert keep["left"] == {"used": 150.0, "left": 850.0, "blocked": None}, keep
+
+
+def test_a_total_typed_by_hand_is_no_weighing(client, spoolman):
+    """Guard: a total written with no reading behind it (no `derived`) stamps nothing."""
+    _with_filament(spoolman, None)
+    res = client.post(EDIT, json={"spool_id": 42, "filament_id": 7,
+                                  "spool_data": {"initial_weight": 850.0}}).get_json()
+    assert res.get("success"), res
+    assert weigh_stamps.last(42) is None
+
+
+# --------------------------------------------------------------------------- #
+# B2: a weighing after the screen worked its keeps out                          #
+# --------------------------------------------------------------------------- #
+
+def test_a_weighing_after_the_keeps_were_worked_out_refuses_the_change(client, spoolman, lines):
+    """The check's variant: the list was read with no weighing on record; a scale reading
+    within a gram of the record was saved before the person's Update. RED on d6fee8ba:
+    keeping the used grams then moved that fresh reading by the whole correction."""
+    offer = _preview(client, net=1012)["offer"]
+    assert offer["keep"]["weighed"] is None
+    weigh_stamps.note(42, "the Quick-Weigh", scale=True, left=700.5)
+    _rec(spoolman)["used_weight"] = 299.5
+    res = client.post(APPLY, json={"spool_id": 42, "updates": {"initial_weight": 1012.0}, "keep": "used",
+                                   "expected": {"initial_weight": 1000.0, "used_weight": 300.0,
+                                                "weighed_at": None}}).get_json()
+    assert res["status"] == "changed", res
+    assert res["msg"] == ("Spool #42 was weighed on the Quick-Weigh after you chose how to keep its grams, "
+                          "so nothing was changed. Look at it again and choose."), res
+    assert _rec(spoolman)["initial_weight"] is None
+    assert [m for m, c in lines if c == "WARNING" and "was weighed on the Quick-Weigh" in m], lines
+
+
+def test_the_weighing_the_keep_was_chosen_against_lets_it_go(client, spoolman):
+    """Guard: the same weighing the screen showed is no change."""
+    weigh_stamps.note(42, "the Quick-Weigh", scale=True, left=700.0)
+    offer = _preview(client, net=1012)["offer"]
+    at = offer["keep"]["weighed"]["at"]
+    res = client.post(APPLY, json={"spool_id": 42, "updates": {"initial_weight": 1012.0}, "keep": "left",
+                                   "expected": {"initial_weight": 1000.0, "used_weight": 300.0,
+                                                "weighed_at": at}}).get_json()
+    assert res["status"] == "success", res
+
+
+# --------------------------------------------------------------------------- #
+# E6: one rounding, to tenths                                                  #
+# --------------------------------------------------------------------------- #
+
+def test_the_keeps_figures_round_as_their_reasons_do(client, spoolman):
+    """RED on d6fee8ba: the keep said 299.65 g (the page showed 299.7) beside a reason of
+    299.6 g."""
+    _rec(spoolman).update(initial_weight=400.0, used_weight=299.6451)
+    keep = _preview(client, net=300)["offer"]["keep"]
+    assert keep["used"]["used"] == 299.6, keep
+    assert keep["used"]["blocked"] == "Keeping its 299.6 g used would leave nothing on a 300 g spool.", keep
+    assert keep["left"] == {"used": 199.6, "left": 100.4, "blocked": None}, keep
+
+
+def test_a_keep_of_the_grams_left_writes_and_says_one_figure(client, spoolman, lines):
+    """RED on d6fee8ba: it wrote 199.65 g used and answered 100.35 g left, while the
+    Activity Log said 100.3 g and the page 100.4 g."""
+    _rec(spoolman).update(initial_weight=400.0, used_weight=299.6451)
+    res = client.post(APPLY, json={"spool_id": 42, "updates": {"initial_weight": 300.0}, "keep": "left",
+                                   "expected": {"initial_weight": 400.0, "used_weight": 299.6451}}).get_json()
+    assert res["status"] == "success", res
+    assert (res["used"], res["left"]) == (199.6, 100.4), res
+    assert _rec(spoolman)["used_weight"] == 199.6
+    assert [m for m, c in lines if "kept its 100.4 g left (199.6 g used)" in m], lines
+
+
+# --------------------------------------------------------------------------- #
+# The store set aside twice in one second                                       #
+# --------------------------------------------------------------------------- #
+
+def test_a_store_set_aside_twice_in_one_second_keeps_both(monkeypatch):
+    """RED on d6fee8ba: the second set-aside took the first's name and wrote over it."""
+    path = weigh_stamps._STORE_PATH
+    monkeypatch.setattr(weigh_stamps.time, "time", lambda: 1.9e9)
+    for broken in ("{broken one", "{broken two"):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(broken)
+        weigh_stamps.note_charge(1, 5.0)
+    held = []
+    for aside in glob.glob(path + ".unreadable-*"):
+        with open(aside, encoding="utf-8") as fh:
+            held.append(fh.read())
+    assert sorted(held) == ["{broken one", "{broken two"], held
+
+
+# --------------------------------------------------------------------------- #
+# The un-hide line                                                             #
+# --------------------------------------------------------------------------- #
+
+def test_the_unhide_line_says_a_tag_picker_added_it(client, monkeypatch, lines):
+    """RED on d6fee8ba: it said the tag went onto a filament, which the route can't know
+    (a typed chip posts at Enter, before any Save, and can be removed)."""
+    import attr_migration
+    import spoolman_api
+    monkeypatch.setattr(spoolman_api, "update_extra_field_choices", lambda *a, **k: {"success": True})
+    monkeypatch.setattr(attr_migration, "load_hidden_choices", lambda: ["Silk"])
+    monkeypatch.setattr(attr_migration, "unhide_choice", lambda c: [])
+    res = client.post("/api/external/fields/add_choice",
+                      json={"entity_type": "filament", "key": "filament_attributes", "new_choice": "Silk"})
+    assert res.get_json().get("unhidden") is True
+    said = [m for m, c in lines if "un-hid choice" in m]
+    assert said == ["🏷️ Filament Attributes: un-hid choice 'Silk' (added again from a tag picker)"], said

@@ -37,17 +37,19 @@ since (routes_scan._pm_keep_basis). Decision 1 reads every stamp as before.
 {"weighed": {sid: {"at": epoch seconds, "how": the screen's words, "scale"?: bool,
  "left"?: grams}}, "charged": {sid: [[epoch seconds, grams] or [epoch seconds, grams,
  "own"], ...]}}: the latest weighing per spool and every charge or own change. A charge
-older than _KEEP_S is dropped at each write; a weighing is kept for good (Group 66.10: FCC's
-last weighing of a spool says its grams left came from a scale, however long ago, so a
-Prusament total correction keeps them by default). The file as this module first wrote it
-({sid: stamp}, before it kept charges) is read as weighings.
+older than _KEEP_S is dropped at each write, unless it came after its spool's last weighing;
+a weighing is kept for good (Group 66.10: FCC's last weighing of a spool says its grams left
+came from a scale, however long ago, so a Prusament total correction keeps them by default,
+and it needs every charge since to tell they still stand: the check of the review's fixes
+found a reading read as "moved" once a print charged after it was 14 days old). The file as
+this module first wrote it ({sid: stamp}, before it kept charges) is read as weighings.
 
 A store FCC can't read (not JSON, not an object, the disk refusing it) is never read as
 empty and written over (Group 66.10 review, A4, archive_takeoff's rule): a reader takes
 it as no stamps and no charges (FCC then can't tell, fills in a print's grams, and a
 Prusament keep starts on the used grams), said once per reason per process in the
-Activity Log; a write sets the file aside first (renamed .unreadable-<time>, one ERROR
-line) and starts a new record. A write that fails is one WARNING in hub.log and never
+Activity Log; a write sets the file aside first (renamed .unreadable-<time>, a number
+after it when that name is taken, one ERROR line) and starts a new record. A write that fails is one WARNING in hub.log and never
 fails the weighing or the charge.
 
 FCC_DATA_DIR (Group 45.9, set only by a host test run) puts the file in that run's
@@ -133,7 +135,7 @@ def _load_for_write():
     try:
         return _load()
     except StoreUnreadable as e:
-        aside = f"{_STORE_PATH}.unreadable-{int(time.time())}"
+        aside = _aside_name()
         try:
             os.replace(_STORE_PATH, aside)
         except OSError as e2:
@@ -146,6 +148,17 @@ def _load_for_write():
         except Exception:
             pass
         return {}
+
+
+def _aside_name():
+    """A name for a store set aside that no file has: two set aside in one second (a disk
+    refusing reads while a print end notes a charge per head) kept only the second."""
+    base = f"{_STORE_PATH}.unreadable-{int(time.time())}"
+    aside, n = base, 1
+    while os.path.exists(aside):
+        n += 1
+        aside = f"{base}-{n}"
+    return aside
 
 
 def _save(data):
@@ -193,26 +206,36 @@ def _stored(at, grams, kind):
 
 
 def _write(weighed, charged, now):
-    """Save the store, dropping each charge older than _KEEP_S. Every weighing stays
-    (Group 66.10): there is one per spool, and its age is no reason to forget it."""
+    """Save the store, dropping each charge older than _KEEP_S unless it came after its
+    spool's last weighing. Every weighing stays (Group 66.10): there is one per spool, and
+    its age is no reason to forget it; and a Prusament keep reads it less every charge since
+    (routes_scan._pm_keep_basis), so those charges stay as long as it does."""
     cutoff = now - _KEEP_S
     kept = {}
     for sid, entries in charged.items():
-        left = [_stored(at, g, k) for at, g, k in _entries_of(entries) if at >= cutoff]
+        stamp = weighed.get(sid)
+        floor = min(cutoff, _at(stamp)) if isinstance(stamp, dict) else cutoff
+        left = [_stored(at, g, k) for at, g, k in _entries_of(entries) if at >= floor]
         if left:
             kept[sid] = left
     _save({"weighed": dict(weighed), "charged": kept})
 
 
-def left_of(rec):
+_NET_AS_HELD = object()
+
+
+def left_of(rec, net=_NET_AS_HELD):
     """The grams left on spool record `rec` (Spoolman's answer) by the Prusament
     correction's rule (routes_scan._pm_eff_total): its own total, else its filament's net,
-    0 and blank unset, less its used weight. None for no record or no total."""
+    0 and blank unset, less its used weight. None for no record or no total. `net` stands
+    for the filament's net when given (None: it has none): Edit Spool's Save writes the
+    filament after the spool, so the spool's answer holds the net from before it."""
     if not isinstance(rec, dict):
         return None
     fil = rec.get('filament') if isinstance(rec.get('filament'), dict) else {}
+    fil_net = fil.get('weight') if net is _NET_AS_HELD else net
     total = None
-    for v in (rec.get('initial_weight'), fil.get('weight')):
+    for v in (rec.get('initial_weight'), fil_net):
         n = _num(v)
         if n is not None and n > 0:
             total = n

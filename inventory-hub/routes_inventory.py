@@ -552,8 +552,10 @@ def api_external_fields_add_choice():
         res = dict(res)
         res['hidden_choices'] = attr_migration.unhide_choice(choice)
         res['unhidden'] = True
+        # The check of the review's fixes: in words the route knows (a typed chip posts at
+        # Enter, before any Save, and can be removed again).
         state.add_log_entry(f"🏷️ Filament Attributes: un-hid choice '{html.escape(choice, quote=False)}' "
-                            f"(added back to a filament's tags)", "INFO", "00ccff")
+                            f"(added again from a tag picker)", "INFO", "00ccff")
     return jsonify(res)
 
 # --- Group 40.7: the wizard's Location goes through the move engine ------------------
@@ -1624,7 +1626,7 @@ def api_edit_spool_wizard():
                 stamped = False
                 with _weight_lock(spool_id, spool_data):
                     spool_res = spoolman_api.update_spool(spool_id, spool_data)
-                    if spool_res and "used_weight" in spool_data and additive is None and reading:
+                    if spool_res and _edit_save_weighed(spool_data, data, additive, reading):
                         # Group 64 fix review (FS3): inside the lock, so a print's charge
                         # waiting on this write finds the stamp with the new weight (it
                         # read the weight and no stamp, and held the print as one FCC
@@ -1632,7 +1634,7 @@ def api_edit_spool_wizard():
                         # typed in the box or a scan's digits left there (PI2).
                         weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at,
                                           scale=_reading_is_scale(data),
-                                          left=weigh_stamps.left_of(spool_res))
+                                          left=_edit_stamp_left(spool_res, filament_data))
                         stamped = True
                 if not spool_res:
                     err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
@@ -1710,12 +1712,12 @@ def api_edit_spool_wizard():
                 # the pre snapshot — None when get_spool blipped, handled by helper).
                 if any(k in spool_data for k in ("used_weight", "initial_weight")):
                     _log_manual_weight_change(spool_id, original_spool, spool_res)
-                if "used_weight" in spool_data and not stamped and additive is None and reading:
+                if not stamped and _edit_save_weighed(spool_data, data, additive, reading):
                     # Group 64, Decision 1: when FCC weighed it, for a print charged later
                     # (here a write whose lost answer a read-back showed had landed; one
                     # that answered was stamped inside the lock, above).
                     weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at, scale=_reading_is_scale(data),
-                                      left=weigh_stamps.left_of(spool_res))
+                                      left=_edit_stamp_left(spool_res, filament_data))
                 if new_location is not None:
                     # Group 40.7 review: an archived spool leaves where it is
                     # before its move, even if a filament rejection stops below.
@@ -2099,6 +2101,32 @@ def _used_from_a_reading(data):
     change FCC can't place keeps the print's grams on its card, loudly noted."""
     based = data.get('used_based_on') if isinstance(data, dict) else None
     return isinstance(based, dict) and str(based.get('mode') or '').lower() == 'reading'
+
+
+def _edit_save_weighed(spool_data, data, additive, reading):
+    """Whether Edit Spool's Save is FCC's weighing of the spool (Decision 1's stamp): it
+    writes a used weight that is a reading (_used_from_a_reading), or, for a spool with no
+    net known, the total a reading set with Total Used left as it was (the page's
+    `used_based_on.derived`: what is on the spool becomes its total; the check of Group
+    66.10's review fixes found such a reading never stamped, so a later Prusament keep
+    recorded the spool as full). An addition is no weighing."""
+    if additive is not None or not reading:
+        return False
+    if "used_weight" in spool_data:
+        return True
+    based = data.get('used_based_on') if isinstance(data, dict) else None
+    return "initial_weight" in spool_data and isinstance(based, dict) and based.get('derived') is True
+
+
+def _edit_stamp_left(spool_res, filament_data):
+    """The grams left Edit Spool's reading leaves on the spool (weigh_stamps.left_of),
+    with the filament's net this same Save writes: its filament write comes after the
+    spool's, so the spool's answer holds the net from before it, and a net typed before the
+    reading is the reading's capacity (the check of Group 66.10's review fixes: such a
+    reading counted for nothing, or read as moved)."""
+    if isinstance(filament_data, dict) and 'weight' in filament_data:
+        return weigh_stamps.left_of(spool_res, net=filament_data.get('weight'))
+    return weigh_stamps.left_of(spool_res)
 
 
 def _reading_is_scale(data):
