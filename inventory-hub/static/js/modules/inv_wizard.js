@@ -2386,6 +2386,15 @@ window.wizardOpenWeightEntry = () => {
                     ? { base: usedBase, shown: document.getElementById('wiz-spool-used').value } : null;
                 wizardState.usedRead = payload.mode === 'additive'
                     ? null : { shown: document.getElementById('wiz-spool-used').value, scale: readIsScale };   // PI2
+                // The check of Group 66.10's review fixes, its round 3 (v1-N1): a scale reading
+                // over the spool's total is saved as full (nothing used), so the Save also says
+                // what the scale read, which FCC's stamp keeps: a Prusament total's keep then
+                // doesn't start on the capped grams left as if the scale had read them.
+                const read = (readIsScale && payload.capped === 'low')
+                    ? (payload.mode === 'gross' ? Number(payload.value) - Number(payload.empty_spool_weight)
+                        : Number(payload.value))
+                    : NaN;
+                if (wizardState.usedRead && Number.isFinite(read) && read >= 0) wizardState.usedRead.read = read;
             }
             // Recompute remaining from the freshly-set net + used; clear the raw scale field.
             window.wizardCalcRemainingFromUsed();
@@ -5913,7 +5922,9 @@ const _wizardSubmitInner = async () => {
         let usedBasedOn = (usedSent && wizardState.usedAdd && getVal('wiz-spool-used') === wizardState.usedAdd.shown)
             ? { mode: 'additive', used: wizardState.usedAdd.base }
             : (usedSent && wizardState.usedRead && getVal('wiz-spool-used') === wizardState.usedRead.shown)
-                ? { mode: 'reading', scale: wizardState.usedRead.scale === true } : null;
+                ? Object.assign({ mode: 'reading', scale: wizardState.usedRead.scale === true },
+                    Number.isFinite(wizardState.usedRead.read) ? { read: wizardState.usedRead.read } : {})
+                : null;
 
         // Purchase Link (Spool Extra)
         const purchaseUrl = document.getElementById('wiz-spool-purchase_url')?.value?.trim();

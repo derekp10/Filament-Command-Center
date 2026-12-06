@@ -17,6 +17,11 @@ harness (the real inv_wizard.js in `isolated_page`). Both run under --offline. B
 on 923015db 10 of the 13 cases fail; the 3 guards pass (they hold what stays: the scale
 words, from this FCC and an older one, and no why for a keep made only because the other
 can't be).
+
+The check of the review's fixes, its round 3 (v1-N1): a scale reading over the spool's total,
+which the window saves as full, has its own words ("capped"), and Edit Spool's Save says what
+the scale read (`used_based_on.read`) so FCC's stamp keeps it. Those cases fail on 4d868f6d
+but for the guards.
 """
 from __future__ import annotations
 
@@ -147,3 +152,43 @@ def test_a_reading_of_a_spool_with_no_net_says_it_was_a_scale_reading(wiz):  # n
     body = _save(wiz, EDIT)
     assert body["spool_data"]["used_weight"] == 0, body
     assert body.get("used_based_on") == {"mode": "reading", "scale": True}, body.get("used_based_on")
+
+
+# --- The check of the review's fixes, its round 3 (v1-N1): a reading over the total --------
+
+@needs_node
+def test_a_reading_over_the_total_says_so(tmp_path):
+    """RED on 4d868f6d: no words."""
+    out = _words(tmp_path, _keep(basis="capped", weighed=dict(STAMP, left=1000.0, read=1012.0)))
+    assert out["pick"] == "used"
+    assert re.fullmatch(r"Chosen because the scale read more than its total when it was weighed on the "
+                        r"Quick-Weigh " + DATE + r", so FCC could only record it as full\.", out["why"]), out
+
+
+OVER = dict(READING, used_weight=0.0, remaining=1000.0, capped="low")
+
+
+@pytest.mark.parametrize("mode,value", [("gross", 1208.0), ("net", 1012.0)], ids=["gross", "net"])
+def test_a_reading_over_the_total_tells_the_save_what_the_scale_read(wiz, mode, value):  # noqa: F811
+    """1012 g on the scale (1208 g gross less its 196 g empty weight), more than the spool's
+    total, so the window saves it as full (nothing used); the Save says what the scale read,
+    which FCC's stamp keeps. RED on 4d868f6d: it said nothing of it."""
+    _open_edit_used(wiz, 100.37)
+    _weigh(wiz, dict(OVER, mode=mode, value=value))
+    body = _save(wiz, EDIT)
+    assert body["spool_data"]["used_weight"] == 0, body
+    assert body.get("used_based_on") == {"mode": "reading", "scale": True, "read": 1012.0}, body.get("used_based_on")
+
+
+@pytest.mark.parametrize("payload", [
+    dict(READING, mode="gross", value=150.0, used_weight=1000.0, remaining=0.0, capped="high"),
+    dict(OVER, mode="set_used", value=-5.0),
+    dict(OVER, mode="net", value=1012.0, tare_skipped=True),
+    dict(READING, mode="gross", value=1066.0),
+], ids=["under an empty spool", "set used", "empty weight skipped", "within the total"])
+def test_a_reading_its_total_didnt_cap_says_nothing_of_it(wiz, payload):  # noqa: F811
+    """Guard."""
+    _open_edit_used(wiz, 100.37)
+    _weigh(wiz, payload)
+    body = _save(wiz, EDIT)
+    assert "read" not in (body.get("used_based_on") or {}), body.get("used_based_on")

@@ -33,6 +33,12 @@ found where that went wrong, and what else the fixes left:
     (`logged`), so the dashboard logs an answer that came after its window was gone only
     when the server didn't.
 
+The check's round 3 (fixcheck3, 2026-12-06, v1-N1): a scale reading over the spool's total is
+saved as full, and the stamp kept the record's capped grams left as the scale's, so a
+Prusament total correction started on keeping them (1000 g left, 12 g used, for a spool the
+scale read at 1012 g). The stamp keeps what the scale read (`read`), and the keep's basis
+"capped" starts on the used grams. Its cases fail on 4d868f6d but for the guards.
+
 Offline: the real routes over tests/spoolman_extra_fake.SpoolmanHTTPFake, through
 test_prusament_keep_review_66_10's fixtures. Base proof: every case but the three guards
 fails on d6fee8ba.
@@ -51,7 +57,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 import weigh_stamps  # noqa: E402
 from test_prusament_keep_review_66_10 import (  # noqa: E402,F401  (fixtures and helpers)
-    APPLY, EDIT, _isolate_state, _keep, _preview, _rec, client, lines, spoolman)
+    APPLY, EDIT, _isolate_state, _keep, _preview, _rec, _weigh, client, lines, spoolman)
 
 DAY = 24 * 3600
 
@@ -361,3 +367,73 @@ def test_the_weights_answers_the_server_didnt_log_say_nothing_of_it(client, spoo
     spoolman.down = True
     unread = client.post(APPLY, json={"spool_id": 42, "updates": {"spool_weight": 190.0}}).get_json()
     assert unread["status"] == "error" and "logged" not in unread, unread
+
+
+# --------------------------------------------------------------------------- #
+# The check's round 3 (v1-N1): a reading over the spool's total               #
+# --------------------------------------------------------------------------- #
+
+def test_a_quick_weigh_reading_over_the_total_keeps_the_used_grams(client, spoolman):
+    """A new spool (its filament's net 1000 g, nothing used) weighed on the Quick-Weigh at
+    1213 g gross with its 201 g empty weight: 1012 g on the scale, more than its 1000 g total,
+    so the page saves nothing used and the record says 1000 g left. The stamp keeps what the
+    scale read, and a Prusament total of 1012 g starts on keeping the used grams (1012 g
+    left, as the scale read). RED on 4d868f6d: the stamp kept the record's 1000 g as the
+    scale's, and the keep started on 1000 g left, 12 g used."""
+    _rec(spoolman)["used_weight"] = 0.0
+    _weigh(client, "gross", 0.0, 1213.0, tare=201.0)
+    stamp = weigh_stamps.last(42)
+    assert (stamp["left"], stamp.get("read")) == (1000.0, 1012.0), stamp
+    keep = _keep(client, net=1012)
+    assert (keep["basis"], keep["default"], keep["used"]["left"]) == ("capped", "used", 1012.0), keep
+
+
+def test_a_reading_at_the_total_is_no_capped_reading(client, spoolman):
+    """Guard: 1000 g on the scale, exactly its total, keeps no `read`, and the keep starts on
+    the grams left, as before."""
+    _rec(spoolman)["used_weight"] = 0.0
+    _weigh(client, "gross", 0.0, 1201.0, tare=201.0)
+    assert "read" not in weigh_stamps.last(42)
+    keep = _keep(client, net=1012)
+    assert (keep["basis"], keep["default"]) == ("scale", "left"), keep
+
+
+def test_an_edit_spool_reading_over_the_total_keeps_the_used_grams(client, spoolman):
+    """Edit Spool's Weigh from Scale says what the scale read for a reading over the total
+    (`used_based_on.read`), and the stamp keeps it. RED on 4d868f6d: the stamp didn't, and
+    the keep started on the capped grams left."""
+    _with_filament(spoolman, 1000.0)
+    _rec(spoolman).update(used_weight=300.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7, "spool_data": {"used_weight": 0.0},
+        "used_based_on": {"mode": "reading", "scale": True, "read": 1012.0}}).get_json()
+    assert res.get("success"), res
+    stamp = weigh_stamps.last(42)
+    assert (stamp["left"], stamp.get("read")) == (1000.0, 1012.0), stamp
+    keep = _keep(client, net=1012)
+    assert (keep["basis"], keep["default"]) == ("capped", "used"), keep
+
+
+@pytest.mark.parametrize("based", [
+    {"mode": "reading", "scale": False, "read": 1012.0},
+    {"mode": "reading", "scale": True, "read": True},
+    {"mode": "reading", "scale": True, "read": -5},
+    {"mode": "reading", "scale": True, "read": "x"},
+    {"mode": "reading", "scale": True, "read": 1000.0},
+], ids=["not a scale reading", "a bool", "under 0", "not a number", "not over the total"])
+def test_an_edit_spool_read_that_isnt_one_is_left_out(client, spoolman, based):
+    """Guard."""
+    _with_filament(spoolman, 1000.0)
+    _rec(spoolman).update(used_weight=300.0)
+    res = client.post(EDIT, json={
+        "spool_id": 42, "filament_id": 7, "spool_data": {"used_weight": 0.0},
+        "used_based_on": based}).get_json()
+    assert res.get("success"), res
+    assert "read" not in weigh_stamps.last(42)
+
+
+@pytest.mark.parametrize("read,kept", [(1012.0, 1012.0), (1000.04, None), (None, None), (float("nan"), None)],
+                         ids=["over the grams left", "within a box's rounding", "none", "not a number"])
+def test_a_stamp_keeps_what_the_scale_read_only_over_the_grams_left(read, kept):
+    weigh_stamps.note(42, "the Quick-Weigh", scale=True, left=1000.0, read=read)
+    assert weigh_stamps.last(42).get("read") == kept

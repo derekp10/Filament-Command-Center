@@ -1017,7 +1017,9 @@ def _pm_keep_math(used, total, new_total):
 def _pm_keep_choices(sid, used, total, new_total, record=None):
     """_pm_keep_math plus the choice made for the person: the grams left when a scale gave
     them (_pm_keep_basis: "scale", FCC worked its used grams out from the old total), else
-    the used grams (what its prints were charged); the other when that one can't be made.
+    the used grams (what its prints were charged; after a reading its total capped,
+    "capped", the record's grams left aren't the scale's); the other when that one can't be
+    made.
     None when neither can. `basis` and `weighed` (the stamp, None for "none") say why, for
     the words (window.fccPrusaKeepWords). `record` is the spool as Spoolman has it."""
     math = _pm_keep_math(used, total, new_total)
@@ -1047,6 +1049,9 @@ def _pm_keep_basis(sid, record):
       "moved": a scale reading, but the grams left changed since in a way FCC can't place
                (Spoolman's own page, Edit Spool's boxes, a total corrected keeping the
                used grams);
+      "capped": a scale reading whose grams left still stand, but the scale read more
+               than the spool's total (the stamp's `read`), so its record could only say
+               it was full (the check of the review's fixes, its round 3);
       "none":  no weighing, one older than the spool itself (a deleted spool's, its id
                given to the next spool by Spoolman on SQLite), one from before stamps said
                what they were, or no record to check (the stamp is then None)."""
@@ -1064,6 +1069,9 @@ def _pm_keep_basis(sid, record):
     expect = stamp["left"] - weigh_stamps.charges_after(sid, stamp["at"])
     if now_left is None or abs(now_left - expect) > _PM_WEIGHT_TOL:
         return "moved", stamp
+    read = stamp.get("read")
+    if read is not None and read > stamp["left"] + _PM_WEIGHT_TOL:
+        return "capped", stamp
     return "scale", stamp
 
 

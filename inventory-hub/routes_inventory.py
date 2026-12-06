@@ -1634,7 +1634,8 @@ def api_edit_spool_wizard():
                         # typed in the box or a scan's digits left there (PI2).
                         weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at,
                                           scale=_reading_is_scale(data),
-                                          left=_edit_stamp_left(spool_res, filament_data))
+                                          left=_edit_stamp_left(spool_res, filament_data),
+                                          read=_reading_read(data))
                         stamped = True
                 if not spool_res:
                     raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
@@ -1744,7 +1745,8 @@ def api_edit_spool_wizard():
                     # (here a write whose lost answer a read-back showed had landed; one
                     # that answered was stamped inside the lock, above).
                     weigh_stamps.note(spool_id, "Edit Spool", at=stamp_at, scale=_reading_is_scale(data),
-                                      left=_edit_stamp_left(spool_res, filament_data))
+                                      left=_edit_stamp_left(spool_res, filament_data),
+                                      read=_reading_read(data))
                 if new_location is not None:
                     # Group 40.7 review: an archived spool leaves where it is
                     # before its move, even if a filament rejection stops below.
@@ -2086,7 +2088,10 @@ def _stamp_weighing(spool_id, data, updates, at, res=None):
     whose empty weight wasn't skipped; Set Used and a skipped empty weight are figures
     typed in; None when the save says nothing of its reading, `weigh` absent) and the
     grams left it left on the record (`res`, the record Spoolman answered,
-    weigh_stamps.left_of), which a Prusament total correction's keep reads. The screen
+    weigh_stamps.left_of), which a Prusament total correction's keep reads, and what the
+    scale read (_weighed_g), which the stamp keeps only when the spool's total capped it
+    (the check of Group 66.10's review fixes, its round 3: a reading over the total stamped
+    the capped grams left as the scale's, and the keep started on them). The screen
     comes from `based_on.screen`, else `weigh.source` (the weigh-out list's save of a
     spool whose details it couldn't read sends no based_on), else "a weigh screen"."""
     if not (isinstance(updates, dict) and any(k in updates for k in ("used_weight", "remaining_weight"))):
@@ -2100,7 +2105,8 @@ def _stamp_weighing(spool_id, data, updates, at, res=None):
            or {"weigh_out": "the weigh-out list", "quick_weigh": "the Quick-Weigh"}.get((weigh or {}).get('source') or '')
            or "a weigh screen")
     scale = None if weigh is None else (_weighed_g(weigh) is not None)
-    weigh_stamps.note(spool_id, how, at=at, scale=scale, left=weigh_stamps.left_of(res))
+    weigh_stamps.note(spool_id, how, at=at, scale=scale, left=weigh_stamps.left_of(res),
+                      read=None if weigh is None else _weighed_g(weigh))
     return True
 
 
@@ -2166,6 +2172,25 @@ def _reading_is_scale(data):
     if not isinstance(based, dict) or 'scale' not in based:
         return None
     return based.get('scale') is True
+
+
+def _reading_read(data):
+    """What Edit Spool's scale reading read, as the page says (`used_based_on.read`: sent
+    only for a Gross or Net reading over the spool's total, which the window saves as full),
+    else None. The stamp keeps it, so a Prusament total correction doesn't start on the
+    capped grams left as if the scale had read them (the check of Group 66.10's review fixes,
+    its round 3). A figure that isn't a number of 0 g or more is none."""
+    based = data.get('used_based_on') if isinstance(data, dict) else None
+    if not isinstance(based, dict) or based.get('scale') is not True:
+        return None
+    value = based.get('read')
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def _addition_base_moved(spool_id, original, base, dirty):

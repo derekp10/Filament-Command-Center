@@ -1785,8 +1785,9 @@ window.fccFilamentAttrs = (raw) => {
 // (Group 66.10 review, A1 / A2): "scale" (FCC's last weighing of it was a scale reading
 // whose grams left still stand), "typed" (its weight was last edited by hand: Set Used, or
 // a reading saved with its empty weight skipped), "moved" (its grams left changed since
-// it was weighed, in a way FCC can't place) or "none" (no scale reading on record;
-// `weighed` is then null). An answer from an FCC before `basis` reads as "scale" when it
+// it was weighed, in a way FCC can't place), "capped" (the scale read more than its total,
+// so FCC could only record it as full: the check of the review's fixes, its round 3) or
+// "none" (no scale reading on record; `weighed` is then null). An answer from an FCC before `basis` reads as "scale" when it
 // carries a weighing, else "none", as it was worded then. A keep picked only because the
 // other can't be made says no why: the greyed-out one says its reason. `grams` writes a
 // weight ("765 g"). Read only while code runs: no top-level name of its own.
@@ -1813,6 +1814,7 @@ window.fccPrusaKeepWords = (keep, grams) => {
         if (basis === 'none') why = 'Chosen because FCC has no scale reading of it on record.';
         else if (basis === 'typed') why = `Chosen because its weight was last edited by hand, ${on}, not read off a scale.`;
         else if (basis === 'moved') why = `Chosen because its grams left changed after it was weighed ${on}, in a way FCC can't place.`;
+        else if (basis === 'capped') why = `Chosen because the scale read more than its total when it was weighed ${on}, so FCC could only record it as full.`;
     }
     return { used, left, pick, why };
 };

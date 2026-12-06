@@ -30,13 +30,16 @@ A stamp says what kind of save made it (Group 66.10 review, A1): `scale` is True
 scale reading of the grams left (a Gross or Net reading whose empty weight wasn't
 skipped), False for a figure typed in (Set Used, a reading saved with its empty weight
 skipped), absent when the save didn't say (a stamp from before); `left` is the grams left
-the save left on the record (left_of). A Prusament total correction starts on keeping the
-grams left only for a scale reading whose grams left still stand, less what FCC charged
-since (routes_scan._pm_keep_basis). Decision 1 reads every stamp as before.
+the save left on the record (left_of); `read` is what the scale read, kept only when it is
+more than `left`: the spool's total capped the reading, so its record could only say it was
+full (the check of the review's fixes, its round 3). A Prusament total correction starts on
+keeping the grams left only for a scale reading whose grams left still stand, less what FCC
+charged since, and that its total didn't cap (routes_scan._pm_keep_basis). Decision 1 reads
+every stamp as before.
 
 {"weighed": {sid: {"at": epoch seconds, "how": the screen's words, "scale"?: bool,
- "left"?: grams}}, "charged": {sid: [[epoch seconds, grams] or [epoch seconds, grams,
- "own"], ...]}}: the latest weighing per spool and every charge or own change. A charge
+ "left"?: grams, "read"?: grams}}, "charged": {sid: [[epoch seconds, grams] or [epoch
+ seconds, grams, "own"], ...]}}: the latest weighing per spool and every charge or own change. A charge
 older than _KEEP_S is dropped at each write, unless it came after its spool's last weighing;
 a weighing is kept for good (Group 66.10: FCC's last weighing of a spool says its grams left
 came from a scale, however long ago, so a Prusament total correction keeps them by default,
@@ -245,11 +248,17 @@ def left_of(rec, net=_NET_AS_HELD):
     return round(total - (_num(rec.get('used_weight')) or 0.0), 4)
 
 
-def note(sid, how, at=None, scale=None, left=None):
+# A reading over the grams left by more than this is one the spool's total capped: more than
+# the 0.1 g a weight box rounds to.
+_CAPPED_BY_G = 0.05
+
+
+def note(sid, how, at=None, scale=None, left=None, read=None):
     """Stamp spool `sid` as weighed now (or at `at`, epoch seconds) on screen `how`;
     `scale` says whether the save was a scale reading of its grams left (None: it didn't
-    say), `left` the grams left the save left on its record. Never raises: a store FCC
-    can't write is one WARNING line."""
+    say), `left` the grams left the save left on its record, `read` what the scale read
+    before the spool's total capped it (kept only when it is more than `left`). Never
+    raises: a store FCC can't write is one WARNING line."""
     try:
         sid = str(int(sid))
     except (TypeError, ValueError):
@@ -260,6 +269,9 @@ def note(sid, how, at=None, scale=None, left=None):
     grams = _num(left)
     if grams is not None:
         stamp["left"] = round(grams, 4)
+        seen = _num(read)
+        if seen is not None and seen > grams + _CAPPED_BY_G:
+            stamp["read"] = round(seen, 4)
     try:
         with _LOCK:
             weighed, charged = _split(_load_for_write())
@@ -359,7 +371,8 @@ def charges_after(sid, since):
 
 def last(sid):
     """{"at", "how", "scale", "left"} of FCC's last weighing of `sid`, or None. `scale`
-    is None and `left` None for a stamp that didn't say (one from before)."""
+    is None and `left` None for a stamp that didn't say (one from before). "read" is there
+    only for a reading its spool's total capped (note)."""
     try:
         key = str(int(sid))
     except (TypeError, ValueError):
@@ -375,6 +388,9 @@ def last(sid):
     scale = got.get("scale")
     out["scale"] = scale if isinstance(scale, bool) else None
     out["left"] = _num(got.get("left"))
+    read = _num(got.get("read"))
+    if read is not None:
+        out["read"] = read
     return out
 
 
