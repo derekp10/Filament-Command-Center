@@ -1373,6 +1373,9 @@ const wizardReset = () => {
     // Group 66.10, call 1: Edit Spool's weight boxes as a Save showed them, when a write of
     // Prusament's weights after it could neither be confirmed nor read back.
     wizardState.weightBoxesUnsure = null;
+    // Review of Group 66.10 (E5): Edit Spool's total as the open, or the last Save that
+    // landed, left it; Save sends the total only when its box differs.
+    wizardState.totalShown = null;
     wizardState.selectedFilamentId = null;
     wizardState.externalMetaData = null;
     wizardState.lockedAfterSuccess = false;
@@ -2376,7 +2379,7 @@ window.WIZ_SCAN_STATE_SKIPS = ['mode', 'session', 'saving', 'prefilling', 'typed
     'editLoadFailed', 'externalMetaData', 'returnToSpoolId', 'returnToFilamentId', 'forceClose',
     'spoolBoxesFollowFilament', 'filamentLockedFromScan', 'original_used_weight', 'usedShown',
     '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges', 'filShown', 'weightFilled',
-    'weightBoxesUnsure'];
+    'weightBoxesUnsure', 'totalShown'];
 window.wizardScanUntracked = [];
 const _wizScanFields = () => {
     const wizEl = document.getElementById('wizardModal');
@@ -5516,8 +5519,10 @@ window.wizardSettleCreatePlacements = (data, { host = null, onDone = null, pick 
 // it was out still differs, so the next Save sends it; read from the box at the answer,
 // it was never sent). The addition or reading that Save sent is spent, and only that
 // one: a new one taken while it was out is another object, and keeps its own.
-function wizardSavedUsed(sent, addSent, readSent) {
+function wizardSavedUsed(sent, addSent, readSent, totalSent) {
     wizardState.usedShown = sent;
+    // Review of Group 66.10 (E5): and the total's, the figure that Save's form showed.
+    if (totalSent !== undefined) wizardState.totalShown = totalSent;
     if (addSent && wizardState.usedAdd === addSent) wizardState.usedAdd = null;
     if (readSent && wizardState.usedRead === readSent) wizardState.usedRead = null;
 }
@@ -5783,6 +5788,7 @@ const _wizardSubmitInner = async () => {
         // Group 64 fix review 3 (TP5): what Total Used showed when this Save went out,
         // the figure its baseline becomes once the spool's write lands.
         const usedBoxSent = getVal('wiz-spool-used');
+        const totalBoxSent = getVal('wiz-spool-initial_weight');   // review of 66.10 (E5)
         // Fix review 4 (UP4): what this Save sent. Fix review 5 (VP1): and the filament as
         // the form opened it, which the label check compares against in any session.
         const usedAddSent = wizardState.usedAdd;
@@ -5858,6 +5864,14 @@ const _wizardSubmitInner = async () => {
             if (getVal('wiz-spool-initial_weight') === weightsUnsure.initial) delete sp_payload.initial_weight;
             if (getVal('wiz-spool-empty_weight') === weightsUnsure.tare) delete sp_payload.spool_weight;
             if (getVal('wiz-spool-used') === weightsUnsure.used) delete sp_payload.used_weight;
+        }
+        // Review of Group 66.10 (E5): the total goes only when its box changed since the open
+        // or the last Save that landed (wizardState.totalShown), as Total Used does. Sent as
+        // drawn from a form opened before the dashboard corrected the total keeping the grams
+        // left (a write of the total and the used grams together), it wrote the old total
+        // back and kept the new used grams: grams the spool never had, unsaid.
+        if (isWizardEdit && wizardState.totalShown != null && getVal('wiz-spool-initial_weight') === wizardState.totalShown) {
+            delete sp_payload.initial_weight;
         }
 
         let f_payload = null;
@@ -6156,6 +6170,9 @@ const _wizardSubmitInner = async () => {
         // the boxes they may change as this Save sent them (a box changed since stays the
         // person's).
         const weightsAtSave = offerAtSave.filter((f) => f.weight);
+        // Review of Group 66.10 (B3): the QR those weights came from (their answer's words go
+        // on that QR's list only).
+        const qrAtSave = row0AtSave && row0AtSave.offer ? row0AtSave.offer.key : null;
         const boxesAtSave = {
             initial: getVal('wiz-spool-initial_weight'), used: getVal('wiz-spool-used'), tare: getVal('wiz-spool-empty_weight'),
         };
@@ -6179,7 +6196,7 @@ const _wizardSubmitInner = async () => {
         // label chip) only in the session that sent it: one opened since for another
         // spool took #57's figures as its own. What is about the spool itself (a move's
         // toast, the scan buffer, a refill's question, a create's placements) still runs.
-        const sameForm = wizardState.session === session;
+        let sameForm = wizardState.session === session;     // read again after the weights post (B1)
         const editSid = isWizardEdit ? (payload.spool_id != null ? payload.spool_id : wizardState.editSpoolId)
             : wizardState.editSpoolId;
         const savedLoc = _wizLocKey(sp_payload.location);
@@ -6216,7 +6233,7 @@ const _wizardSubmitInner = async () => {
             if (isWizardEdit) wizardAfterOwnWrite(data, editSid, wizModal);
             // Group 64 review (S3): the box shows what this Save wrote, so the next
             // Save in this session sends it only if it changes again.
-            if (isWizardEdit && sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent);
+            if (isWizardEdit && sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent, totalBoxSent);
             // Group 66.9 review round 2: the manufacturer's and the links' baselines are what
             // this Save sent (its filament write ran before any move, so a partial landed it).
             if (isWizardEdit && sameForm) {
@@ -6244,8 +6261,20 @@ const _wizardSubmitInner = async () => {
             // its edit landed. The Save is on its way until they are answered: a second Save
             // sent meanwhile would write the form's old total back over them. With none, the
             // list reads the spool's weights again (this Save may have changed them).
-            if (isWizardEdit && weightsAtSave.length) {
-                const got = await _wizPostPrusaWeights(editSid, weightsAtSave, { session, boxes: boxesAtSave });
+            // Review of Group 66.10 (B3): only the weights the row still holds: a ✕ on the row,
+            // or another QR in its box, while the edit was out took them back (they were
+            // written all the same, and put in the boxes).
+            const weightsNow = (isWizardEdit && row0AtSave)
+                ? weightsAtSave.filter((f) => Array.isArray(row0AtSave.offerFills) && row0AtSave.offerFills.includes(f))
+                : [];
+            if (isWizardEdit && weightsNow.length) {
+                const got = await _wizPostPrusaWeights(editSid, weightsNow, { session, boxes: boxesAtSave, qr: qrAtSave });
+                // Review of Group 66.10 (B1): the form may have been closed and opened for another
+                // spool while the weights were answered (it read "Success!", so the close asked
+                // nothing): every step from here reads the session again. They read the one
+                // from before the answer, so #57's place, label chip and words went into #58's
+                // form, and #58's next Save moved #58 to #57's place.
+                sameForm = wizardState.session === session;
                 if (got !== 'saved' && sameForm && !partial) {
                     msg.innerHTML = `<span class="text-warning fw-bold">Spool Updated, but not its weights from Prusament: the list under its QR says why.</span>`;
                 }
@@ -6494,7 +6523,7 @@ const _wizardSubmitInner = async () => {
                 // succeeded kept): the retry sends the used weight only if it changes again,
                 // never this one over a print's charge that landed in between, nor a second
                 // weighing's stamp.
-                if (sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent);
+                if (sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent, totalBoxSent);
                 // Group 66.9 review round 2: the links went with the spool's write (R2X-3),
                 // and the row says so (round 3, R3W2: it still read "Links at Save", its ✕
                 // put the boxes back, and the next Save cleared the saved links).
@@ -7011,6 +7040,7 @@ window.openEditWizard = async (spoolId) => {
                 window.wizardSetSpoolEmptyWeightInherited(value, source, d.filament?.vendor);
             }
             document.getElementById('wiz-spool-initial_weight').value = d.initial_weight !== null ? d.initial_weight : "";
+            wizardState.totalShown = document.getElementById('wiz-spool-initial_weight').value;
             // buglist L51: format the prefilled used to the PRECISE tier so it
             // (a) doesn't show float noise like "150.40000001" and (b) reconciles
             // with the remaining field derived by wizardCalcRemainingFromUsed below.
@@ -8321,12 +8351,17 @@ const _wizOfferWeightRows = (row, old) => {
         const from = typeof d.from === 'string' ? d.from : (shown == null ? null : 'spool');
         const keep = key === 'initial_weight' && diff.keep && diff.keep.used && diff.keep.left ? diff.keep : null;
         const can = (pick) => !keep || !(keep[pick] && keep[pick].blocked);
-        const r = { key: `weight:${key}`, boxId: `weight:${key}`, weight: key, label, shown, from, value,
+        // Review of Group 66.10 (B2): a total's keep is worked out against the used grams this
+        // read found; the post names them, and a fill chosen against others no longer waits.
+        const used = key === 'initial_weight' && diff.used != null && Number.isFinite(Number(diff.used))
+            ? Number(diff.used) : null;
+        const r = { key: `weight:${key}`, boxId: `weight:${key}`, weight: key, label, shown, from, value, used,
             kind: from === 'spool' ? 'overwrite' : 'fill', keep, keepPick: keep ? window.fccPrusaKeepWords(keep, _wizGrams).pick : null };
         r.checked = r.kind === 'fill';
         const fill = fills.find((f) => f.id === r.key);
         const o = old.get(r.key);
-        if (fill && _wizSameGrams(fill.current, shown) && _wizSameGrams(fill.value, value) && can(fill.keep || 'used')) {
+        if (fill && _wizSameGrams(fill.current, shown) && _wizSameGrams(fill.value, value) && can(fill.keep || 'used')
+                && (fill.used == null || used == null || Math.abs(Number(fill.used) - used) <= 1)) {
             r.applied = true;
             if (keep && fill.keep) r.keepPick = fill.keep;
         } else if (o && !o.applied && _wizSameGrams(o.shown, shown) && _wizSameGrams(o.value, value)) {
@@ -8353,7 +8388,8 @@ const _wizLoadWeights = async (row) => {
     if (num(tpl.spool_weight) != null) q.set('tare', String(num(tpl.spool_weight)));
     if (tpl.weight_is_default) q.set('net_default', '1');
     if (!q.has('net') && !q.has('tare')) {
-        offer.weights = { state: 'ready', diff: null, note: '', seq: 0 };
+        // Nothing to compare (review of Group 66.10, B4): never said to match.
+        offer.weights = { state: 'ready', diff: null, note: '', seq: 0, why: 'no_figures' };
         return;
     }
     const seq = ++_wizWeightsSeq;
@@ -8375,6 +8411,9 @@ const _wizLoadWeights = async (row) => {
     if (d && d.success) {
         w.state = 'ready';
         w.diff = d.offer && typeof d.offer === 'object' ? d.offer : null;
+        // Why the server offers nothing (review of Group 66.10, B4): "same", "archived" or
+        // "no_figures"; only "same" is a match.
+        w.why = w.diff ? null : (typeof d.why === 'string' ? d.why : null);
         w.note = '';
     } else {
         w.state = 'unread';
@@ -8441,6 +8480,10 @@ const _wizPostPrusaWeights = async (sid, fills, ctx) => {
         updates[f.weight] = f.value;
         expected[f.weight] = f.current == null ? null : f.current;
         if (f.weight === 'initial_weight' && f.keep) keep = f.keep;
+        // Review of Group 66.10 (B2): a total's keep was chosen against the used grams the list
+        // read. The server writes nothing when they moved since (a scale reading in this
+        // Save, a print's charge, a weighing elsewhere), and the list asks again.
+        if (f.weight === 'initial_weight' && f.used != null) expected.used_weight = f.used;
     }
     const body = { spool_id: sid, updates, expected };
     if (keep) body.keep = keep;
@@ -8479,7 +8522,7 @@ const _wizPostPrusaWeights = async (sid, fills, ctx) => {
             if (typeof showToast === 'function') showToast(words, 'warning', 8000);
         } else {
             if (typeof showToast === 'function') showToast(words, 'error', 7000);
-            if (window.logClientEvent) window.logClientEvent(`❌ ${words}`, 'ERROR');
+            if (window.logClientEvent) window.logClientEvent(`❌ ${_wizEscape(words)}`, 'ERROR');   // B6
         }
     } catch (err) {
         console.error('Prusament weights', err);
@@ -8487,7 +8530,9 @@ const _wizPostPrusaWeights = async (sid, fills, ctx) => {
     // Anything but a write that landed: the form shows the spool as Spoolman has it now.
     if (outcome !== 'saved' && _wizSameWeightsForm(sid, ctx.session)) await _wizReadBackWeights(sid, ctx);
     const row = _wizSameWeightsForm(sid, ctx.session) ? _wizOfferRow() : null;
-    if (row) {
+    // Review of Group 66.10 (B3): only the list of the QR these weights came from: another
+    // QR's list, put on the row meanwhile, holds nothing of theirs.
+    if (row && (ctx.qr == null || (row.offer && row.offer.key === ctx.qr))) {
         try {
             // Saved or refused: they no longer wait. Failed: they wait for the next Save.
             if (outcome !== 'failed') row.offerFills = (row.offerFills || []).filter((f) => !fills.includes(f));
@@ -8515,6 +8560,9 @@ const _wizShowSavedWeights = (u, boxes) => {
     const still = (el, k) => !!el && (!boxes || el.value === boxes[k]);
     const tot = box('wiz-spool-initial_weight');
     if (u.initial_weight != null && still(tot, 'initial')) tot.value = String(u.initial_weight);
+    // Review of Group 66.10 (E5): the spool holds it now, so the next Save sends a total only
+    // when its box differs (a figure the person typed meanwhile still goes).
+    if (u.initial_weight != null) wizardState.totalShown = String(u.initial_weight);
     const used = box('wiz-spool-used');
     if (u.used_weight != null && still(used, 'used')) {
         used.value = window.fmtGramsPrecise(u.used_weight);
@@ -8746,7 +8794,8 @@ window.wizardApplyPrusaOffer = () => {
                 // Call 1: a weight waits on its row for Save (never in a box), with its keep.
                 row.offerFills = row.offerFills.filter((f) => f.id !== r.key);
                 const keep = r.keep ? (r.keepPick === 'left' ? 'left' : 'used') : null;
-                row.offerFills.push({ id: r.key, weight: r.weight, value: r.value, current: r.shown, keep });
+                row.offerFills.push({ id: r.key, weight: r.weight, value: r.value, current: r.shown, keep,
+                    used: r.weight === 'initial_weight' && keep ? r.used : null });
                 r.applied = true;
                 if (keep) r.keepPick = keep;
                 putWeights.push(r.label);
@@ -8899,12 +8948,17 @@ const _wizOfferHtml = (offer) => {
                     class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">↻ Read its weights again</button></div>`;
     } else if (w && w.state === 'ready' && w.diff && w.diff.blocked) {
         wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline fcc-wiz-offer-wblocked">⚠️ ${_wizOfferEsc(w.diff.blocked)}</div>`;
+    } else if (w && w.state === 'ready' && !w.diff && (w.why === 'archived' || w.why === 'no_figures')) {
+        // Review of Group 66.10 (B4): weights FCC didn't compare are said so.
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline">📦 ${w.why === 'archived'
+            ? "This spool is archived, so FCC didn't compare its weights with Prusament's."
+            : "Prusament's page gives no weights to compare with this spool's."}</div>`;
     }
     const hasFil = rows.some((r) => !r.weight);
     // Whose values the rows are: the filament's (every spool of it) and this spool's own.
     const whose = hasFil && hasW ? "this filament's and this spool's weights" : (hasW ? "this spool's weights" : "this filament's");
     if (!rows.length) {
-        const same = w && w.state === 'ready' && !(w.diff && w.diff.blocked)
+        const same = w && w.state === 'ready' && !(w.diff && w.diff.blocked) && (!!w.diff || w.why === 'same')
             ? "this filament's and this spool's weights" : "this filament's";
         return `<div class="fcc-wiz-offer-line">✓ Prusament's values match ${same}.</div>${wLine}${words}`;
     }
@@ -8992,7 +9046,7 @@ const _wizOfferWeightLine = (r) => {
                 const off = !!c.blocked;
                 return `<div class="form-check">
                     <input class="form-check-input" type="radio" name="wiz-prusa-keep" id="wiz-prusa-keep-${value}" value="${value}"
-                        data-offer-focus="keep-${value}"${(value === r.keepPick && !off) ? ' checked' : ''}${off ? ' disabled' : ''}>
+                        data-fcc-scan-radio data-offer-focus="keep-${value}"${(value === r.keepPick && !off) ? ' checked' : ''}${off ? ' disabled' : ''}>
                     <label class="form-check-label" for="wiz-prusa-keep-${value}">${_wizOfferEsc(words)}</label>
                     ${off ? `<div class="fcc-wiz-offer-keep-blocked">${_wizOfferEsc(c.blocked)}</div>` : ''}
                 </div>`;

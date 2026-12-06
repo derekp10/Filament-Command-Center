@@ -1812,6 +1812,55 @@ window.fccPrusaKeepWords = (keep, grams) => {
     return { used, left, pick, why };
 };
 
+// --- A SCAN TYPED ON A RADIO (Group 66.10 review, B5 / E1) ---
+// The scan accumulator (scripts.html) leaves every key typed on a radio to the radio, so a
+// label scanned while one had the keyboard (a keep choice of a Prusament total, right
+// after a click on it) was lost, with nothing said. A radio marked `data-fcc-scan-radio`
+// reads its own scans, as the Low stock reasons do (inv_stock.js, whose comment says why
+// each rule is there): characters typed on it and then Enter are a scan, sent to the scan
+// path; a person's keys stay the radio's (the arrows and Space choose, and an Enter on its
+// own, or after one key typed 500 ms or more before it, is a person's). A Space while the
+// keys typed hold a ':' or '/' is the label's (a place id may hold a Space); a key a person
+// moves with, any other Space, a click, and a pause over 2 s start afresh.
+(() => {
+    const keys = { buf: '', first: 0, last: 0 };
+    const PERSON = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+        'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
+    const onRadio = (t) => !!(t && t.matches && t.matches('input[type="radio"][data-fcc-scan-radio]'));
+    document.addEventListener('keydown', (e) => {
+        if (!onRadio(e.target)) { keys.buf = ''; return; }
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const now = Date.now();
+        const fresh = !!keys.buf && now - keys.last <= 2000;
+        if (e.key === 'Enter') {
+            const buf = fresh ? keys.buf : '';
+            const elapsed = now - keys.first;
+            const since = now - keys.last;
+            keys.buf = '';
+            if (!buf.trim() || (buf.length < 2 && since >= 500)) return;      // a person's Enter
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            // A scanner set to end with CR LF sends a second Enter: it is the scan's too.
+            const st = (typeof state !== 'undefined') ? state : window.state;
+            if (st) st.lastScanEnterAt = now;
+            if (typeof window.processScan === 'function') window.processScan(buf.trim(), elapsed < 150 ? 'barcode' : 'keyboard');
+            return;
+        }
+        if (e.key === ' ' && fresh && /[:/]/.test(keys.buf)) {
+            e.preventDefault();
+            keys.buf += ' ';
+            keys.last = now;
+            return;
+        }
+        if (e.key === ' ' || PERSON.includes(e.key)) { keys.buf = ''; return; }
+        if (e.key.length !== 1) return;
+        if (!fresh) { keys.buf = ''; keys.first = now; }
+        keys.buf += e.key;
+        keys.last = now;
+    }, true);
+    document.addEventListener('pointerdown', () => { keys.buf = ''; }, true);
+})();
+
 // --- INITIALIZATION HELPERS ---
 const acquireLock = async () => {
     if ('wakeLock' in navigator) {

@@ -3007,7 +3007,7 @@ window.promptPrusamentMatched = (res) => {
             const one = (value, words, c) => {
                 const off = !!c.blocked;
                 return `<div class="form-check mb-0">
-                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}"${(value === pick && !off) ? ' checked' : ''}${(off || heldByWizard) ? ' disabled' : ''}>
+                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}" data-fcc-scan-radio${(value === pick && !off) ? ' checked' : ''}${(off || heldByWizard) ? ' disabled' : ''}>
                     <label class="form-check-label small text-light" for="pm-keep-${value}">${esc(words)}</label>
                     ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
                 </div>`;

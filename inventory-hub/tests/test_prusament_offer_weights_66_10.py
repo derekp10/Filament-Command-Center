@@ -7,8 +7,8 @@ server works them out for the spool as Spoolman has it now (GET
 own (blank, or one it inherits from its filament or maker: the row says "186 g ↩ from
 filament") a ticked fill, one of its own that differs an unticked overwrite. A total change
 shows both keeps on its row, "Keep 500 g used: 512 g left" / "Keep 500 g left: 512 g used",
-starting on the server's choice (the grams left when FCC has a weighing of the spool on
-record, else the used grams) and saying why. They never go into the form's boxes (a total
+starting on the server's choice (the grams left only after a scale reading whose grams left
+still stand, else the used grams: Group 66.10 review, A1) and saying why. They never go into the form's boxes (a total
 sent with the form's used weight can be older than a print charged since the window
 opened): "Put ticked values in the form" keeps them on the row, and once SAVE CHANGES lands
 they go to /api/spool/prusament_apply_weights, which reads the spool again; the Save waits
@@ -18,9 +18,10 @@ the spool again. A spool whose total or empty weight changed since is said, noth
 written.
 
 What can't be confirmed is never sent as old figures: any answer but a landed write reads
-the spool back into the boxes (the edit Save sends the total and an own empty weight as
-drawn, so a write whose answer was lost was undone by the next Save), and when that read
-fails too, the next Save leaves out each weight box still showing what it showed. A failed
+the spool back into the boxes (the edit Save sent the total as drawn, and still sends an own
+empty weight so, so a write whose answer was lost was undone by the next Save; since the
+review's E5 the total goes only when its box changed), and when that read fails too, the
+next Save leaves out each weight box still showing what it showed. A failed
 read of the list keeps what waits for Save (it was dropped, so it never went again) and says
 so beside the rows, and a total neither keep can take says why (the server's `blocked`).
 
@@ -184,8 +185,10 @@ def test_put_in_the_form_changes_no_weight_box_and_save_sends_them_after_the_edi
     _save_n(wizard, 1)
     order = wizard.evaluate("() => window.__posts.map((p) => p.url)")
     assert order.index(EDIT) < order.index(APPLY_W), order
+    # Review of Group 66.10 (B2): with the used grams the keep was chosen against.
     assert _posted(wizard, APPLY_W) == [{"spool_id": 57, "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
-                                         "keep": "left", "expected": {"initial_weight": 1000.0, "spool_weight": 186.0}}]
+                                         "keep": "left", "expected": {"initial_weight": 1000.0, "spool_weight": 186.0,
+                                                                      "used_weight": 500.0}}]
 
 
 def test_after_the_weights_land_the_form_shows_them_and_the_next_save_sends_nothing_back(wizard):  # noqa: F811
@@ -203,11 +206,12 @@ def test_after_the_weights_land_the_form_shows_them_and_the_next_save_sends_noth
     assert any("Spool #57" in t and "kept its 500 g left" in t for t in wizard.evaluate(
         "() => Array.from(document.querySelectorAll('#toast-container .toast-msg')).map((t) => t.innerText)"))
     assert len(_weight_gets(wizard)) == 2                       # the list read the spool again
-    # A second Save in the same window: the total and used weight the spool has now.
+    # A second Save in the same window sends no weight back: the boxes show what the spool
+    # holds now (review of Group 66.10, E5: the total goes only when its box changed).
     wizard.evaluate("() => { const b = document.getElementById('wiz-spool-comment'); b.value = 'note';"
                     " b.dispatchEvent(new Event('input', { bubbles: true })); }")
     body = _save_n(wizard, 2)
-    assert body["spool_data"].get("initial_weight") == 1012.0, body["spool_data"]
+    assert "initial_weight" not in body["spool_data"], body["spool_data"]
     assert "used_weight" not in body["spool_data"], body["spool_data"]
     assert len(_posted(wizard, APPLY_W)) == 1                   # nothing more to send
 
@@ -353,7 +357,7 @@ def test_a_weights_write_fcc_couldnt_confirm_is_read_back_into_the_form(wizard):
     assert not [k for k in _rows(wizard) if k.startswith("weight:")], _rows(wizard)
     _note(wizard)
     body = _save_n(wizard, 2)
-    assert body["spool_data"].get("initial_weight") == 1012.0, body["spool_data"]
+    assert "initial_weight" not in body["spool_data"], body["spool_data"]    # E5: unchanged since the read-back
     assert "used_weight" not in body["spool_data"], body["spool_data"]
     assert len(_posted(wizard, APPLY_W)) == 1                       # nothing waits any more
     assert wizard.evaluate("window.__errors") == []
@@ -394,17 +398,22 @@ REFUSED = ("Prusament's total, 1012 g, isn't offered: neither way of changing it
            "Its record shows 1100 g used against a 1000 g total, so nothing is left to keep.")
 
 
-def _open_matching(page, offer):
-    """The filament matches Prusament's page; the spool's weights read as `offer`."""
+def _open_matching(page, offer, why=None):
+    """The filament matches Prusament's page; the spool's weights read as `offer` (with the
+    server's `why` when it offers none)."""
     page.evaluate(RECORD_GETS)
-    page.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [WEIGHTS, {"success": True, "offer": offer}])
+    answer = {"success": True, "offer": offer}
+    if why:
+        answer["why"] = why
+    page.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [WEIGHTS, answer])
     _open(page, filament_extra=MATCHING_EXTRA, **MATCHING)
     _scan(page)
     _ready(page)
 
 
 def test_the_list_says_the_weights_match_too(wizard):  # noqa: F811
-    _open_matching(wizard, None)
+    # The server says they are the same (review of Group 66.10, B4: no offer alone is no match).
+    _open_matching(wizard, None, why="same")
     offer = _offer(wizard)
     assert offer["rows"] == [], offer
     assert "✓ Prusament's values match this filament's and this spool's weights." in offer["text"], offer
