@@ -20,10 +20,17 @@ screen, its download ran long, or its card was applied meanwhile) changed the
 spool's used weight by FCC's own hand, which is no weighing: print_deduct takes
 those grams off the change before it holds a print.
 
+And each other change FCC makes to a spool's used weight that is no weighing (Group
+66.10): a Prusament total corrected keeping the spool's grams left moves its used weight
+by the total's change, which can be down, so note_own_change takes either sign.
+
 {"weighed": {sid: {"at": epoch seconds, "how": the screen's words}},
  "charged": {sid: [[epoch seconds, grams], ...]}}: the latest weighing per spool and
-every charge, an entry older than _KEEP_S dropped at each write. The file as this
-module first wrote it ({sid: stamp}, before it kept charges) is read as weighings. A
+every charge or own change. A charge older than _KEEP_S is dropped at each write; a
+weighing is kept for good (Group 66.10: FCC's last weighing of a spool says its grams left
+came from a scale, however long ago, so a Prusament total correction keeps them by
+default). The file as this module first wrote it ({sid: stamp}, before it kept charges)
+is read as weighings. A
 store FCC can't read is read as no stamps and no charges (FCC then can't tell, and
 fills in the print's grams); a write that fails is one WARNING in hub.log and never
 fails the weighing or the charge.
@@ -98,13 +105,15 @@ def _charges_of(entries):
 
 
 def _write(weighed, charged, now):
+    """Save the store, dropping each charge older than _KEEP_S. Every weighing stays
+    (Group 66.10): there is one per spool, and its age is no reason to forget it."""
     cutoff = now - _KEEP_S
     kept = {}
     for sid, entries in charged.items():
         left = [[at, g] for at, g in _charges_of(entries) if at >= cutoff]
         if left:
             kept[sid] = left
-    _save({"weighed": {k: v for k, v in weighed.items() if _at(v) >= cutoff}, "charged": kept})
+    _save({"weighed": dict(weighed), "charged": kept})
 
 
 def note(sid, how, at=None):
@@ -142,6 +151,26 @@ def note_charge(sid, grams, at=None):
         return
     if not grams > 0:
         return
+    _note_change(sid, grams, at, f"FCC's charge of {grams:.2f} g to spool #{sid}")
+
+
+def note_own_change(sid, grams, at=None):
+    """Note that FCC itself moved spool `sid`'s used weight by `grams` (either sign) in a
+    write that is no weighing, at `at` (epoch seconds, the moment before the write was
+    sent), else now (Group 66.10: a Prusament total corrected keeping the grams left).
+    charged_after counts it with the charges, so a print that ended before it isn't held
+    as weighed. No change notes nothing. Never raises."""
+    try:
+        sid = str(int(sid))
+        grams = float(grams)
+    except (TypeError, ValueError):
+        return
+    if not abs(grams) > 1e-6:
+        return
+    _note_change(sid, grams, at, f"FCC's change of {grams:+.2f} g to spool #{sid}'s used weight")
+
+
+def _note_change(sid, grams, at, what):
     when = float(time.time() if at is None else at)
     try:
         with _LOCK:
@@ -151,7 +180,7 @@ def note_charge(sid, grams, at=None):
             _write(weighed, charged, when)
     except Exception as e:
         try:
-            state.logger.warning(f"⚖️ couldn't note FCC's charge of {grams:.2f} g to spool #{sid} ({e}).")
+            state.logger.warning(f"⚖️ couldn't note {what} ({e}).")
         except Exception:
             pass
 

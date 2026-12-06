@@ -2976,6 +2976,14 @@ window.promptPrusamentMatched = (res) => {
     // explicit so the user sees exactly what the print history maps to.
     const sw = res.spool_weight || null;
     const g = (v) => (v === null || v === undefined) ? '—' : `${Math.round(Number(v))}g`;
+    const gw = (v) => `${Math.round(Number(v))} g`;
+    // Group 66.10, call 1 (Derek's rule (c), 2026-12-05): a total change keeps either the
+    // spool's used grams or its grams left, both shown under the total (`sw.keep`),
+    // starting on the server's choice (the grams left when FCC weighed the spool, else
+    // the used grams) and saying why; one that can't be made is greyed out with its
+    // reason. An answer from an older FCC (no `keep`) keeps the used grams, its
+    // remaining line drawn as before.
+    const keep = (sw && sw.keep && sw.keep.used && sw.keep.left) ? sw.keep : null;
     let weightHtml = '';
     if (sw && (sw.rows && sw.rows.length || sw.blocked)) {
         const rowLines = (sw.rows || []).map(r => `
@@ -2983,7 +2991,7 @@ window.promptPrusamentMatched = (res) => {
                 <span>${esc(r.label)}</span>
                 <span><span style="color:#adb5bd;">${g(r.current)}</span> &rarr; <span class="text-info fw-bold">${g(r.scanned)}</span></span>
             </div>`).join('');
-        const remLine = sw.remaining ? `
+        const remLine = (sw.remaining && !keep) ? `
             <div class="d-flex justify-content-between small text-light border-top border-secondary mt-1 pt-1">
                 <span>Remaining <span class="text-muted">(used ${g(sw.used)} kept)</span></span>
                 <span><span style="color:#adb5bd;">${g(sw.remaining.current)}</span> &rarr; <span class="text-success fw-bold">${g(sw.remaining.new)}</span></span>
@@ -2991,6 +2999,39 @@ window.promptPrusamentMatched = (res) => {
         // Group 66.2 (the grounding's C5): held while this very spool is open in Edit
         // Spool, whose next Save would write its old weights back over the correction.
         const heldByWizard = !!(sw.rows && sw.rows.length && editingThis);
+        let keepHtml = '';
+        if (keep) {
+            const pick = keep.default === 'left' ? 'left' : 'used';
+            const one = (value, words, c) => {
+                const off = !!c.blocked;
+                return `<div class="form-check mb-0">
+                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}"${(value === pick && !off) ? ' checked' : ''}${(off || heldByWizard) ? ' disabled' : ''}>
+                    <label class="form-check-label small text-light" for="pm-keep-${value}">${esc(words)}</label>
+                    ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
+                </div>`;
+            };
+            const usedWords = `Keep ${gw(keep.used.used)} used` + (keep.used.blocked ? '' : `: ${gw(keep.used.left)} left`);
+            const leftWords = (keep.left.left == null) ? 'Keep the grams left'
+                : `Keep ${gw(keep.left.left)} left` + (keep.left.blocked ? '' : `: ${gw(keep.left.used)} used`);
+            let why = '';
+            if (pick === 'left' && keep.weighed && !keep.left.blocked) {
+                let when = '';
+                try {
+                    when = new Date(Number(keep.weighed.at) * 1000)
+                        .toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+                } catch (_) { when = ''; }
+                why = `Chosen because it was weighed on ${keep.weighed.how || 'a weigh screen'}`
+                    + (when ? ` (${when})` : '') + ', so its grams left came from the scale.';
+            } else if (pick === 'used' && !keep.weighed) {
+                why = 'Chosen because FCC has no weighing of it on record.';
+            }
+            keepHtml = `<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1">
+                <legend class="small text-light mb-1" style="font-size: var(--fcc-fs-small); float: none;">When the total changes:</legend>
+                ${one('used', usedWords, keep.used)}
+                ${one('left', leftWords, keep.left)}
+                ${why ? `<div class="small text-light mt-1">${esc(why)}</div>` : ''}
+            </fieldset>`;
+        }
         const blockedLine = sw.blocked
             ? `<div class="text-warning small mt-1">⚠️ ${esc(sw.blocked)}</div>`
             : (heldByWizard ? `<div class="text-warning small mt-1">⚠️ ${esc(heldWords)}</div>` : '');
@@ -3001,7 +3042,9 @@ window.promptPrusamentMatched = (res) => {
                 <div class="text-success small mb-1">📦 Prusament's spec differs from this spool's weights:</div>
                 ${rowLines}
                 ${remLine}
+                ${keepHtml}
                 ${blockedLine}
+                <div id="pm-weight-notice" class="small mt-1" role="alert" style="display:none;"></div>
                 ${applyBtn}
             </div>`;
     }
@@ -3084,16 +3127,42 @@ window.promptPrusamentMatched = (res) => {
     // a temp-conflict section is still pending, so a spool needing both fixes
     // isn't forced into a second scan.
     const weightBtn = ov.querySelector('#pm-update-weights');
+    // Group 66.10, call 1: the toast layer is under this window, so what an answer says
+    // is said on the weight section too.
+    const sayOnWeights = (msg, tone) => {
+        const n = ov.querySelector('#pm-weight-notice');
+        if (!n) return;
+        n.textContent = msg || '';
+        n.className = `small mt-1 ${tone === 'error' ? 'text-danger' : 'text-warning'}`;
+        n.style.display = msg ? '' : 'none';
+    };
     if (weightBtn && sw && sw.updates && Object.keys(sw.updates).length) {
         weightBtn.onclick = () => {
             weightBtn.disabled = true;
             weightBtn.textContent = 'Updating…';
+            sayOnWeights('');
+            // Group 66.10, call 1: the keep chosen, and the total and empty weight this
+            // window showed, which the server checks the spool still has before it writes.
+            const body = { spool_id: sid, updates: sw.updates };
+            if (keep) {
+                const chosen = ov.querySelector('input[name="pm-keep"]:checked');
+                body.keep = chosen ? chosen.value : (keep.default === 'left' ? 'left' : 'used');
+            }
+            const expected = {};
+            (sw.rows || []).forEach((r) => {
+                if (r && (r.key === 'initial_weight' || r.key === 'spool_weight')) {
+                    expected[r.key] = (r.current === undefined) ? null : r.current;
+                }
+            });
+            if (Object.keys(expected).length) body.expected = expected;
             fetch('/api/spool/prusament_apply_weights', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ spool_id: sid, updates: sw.updates }),
+                body: JSON.stringify(body),
             }).then(r => r.json()).then(d => {
                 if (d && d.status === 'success') {
-                    showToast(`📦 Updated weights on Spool #${sid} from Prusament scan`, 'success', 4000);
+                    const kept = (d.keep === 'left' && d.left != null) ? `, kept its ${gw(d.left)} left`
+                        : ((d.keep === 'used' && d.used != null) ? `, kept its ${gw(d.used)} used` : '');
+                    showToast(`📦 Updated Spool #${sid}'s weights from its Prusament page${kept}`, 'success', 4000);
                     // Nudge the live surfaces (buffer / details) to repaint with
                     // the corrected remaining without waiting for the next pulse.
                     try { document.dispatchEvent(new CustomEvent('inventory:sync-pulse')); } catch (_) { /* noop */ }
@@ -3103,18 +3172,25 @@ window.promptPrusamentMatched = (res) => {
                     } else {
                         close();
                     }
-                } else if (d && d.status === 'blocked') {
-                    // Live re-validation refused (archived / would-archive). Not an
-                    // error — surface the reason and disable the button.
-                    showToast(d.msg || 'Weight update not applied', 'warning', 8000);
+                } else if (d && (d.status === 'blocked' || d.status === 'changed')) {
+                    // Live re-validation refused (archived / would-archive), or the
+                    // spool's total or empty weight is no longer what this window
+                    // showed (Group 66.10). Not an error — surface the reason and
+                    // disable the button: a new scan shows the spool as it is now.
+                    const msg = d.msg || 'Weight update not applied';
+                    showToast(msg, 'warning', 8000);
+                    sayOnWeights(msg, 'warning');
                     weightBtn.textContent = 'Not applied';
                 } else {
-                    showToast((d && (d.msg || d.error)) || 'Weight update rejected', 'error', 7000);
+                    const msg = (d && (d.msg || d.error)) || 'Weight update rejected';
+                    showToast(msg, 'error', 7000);
+                    sayOnWeights(msg, 'error');
                     weightBtn.disabled = false;
                     weightBtn.textContent = '📦 Update spool weights';
                 }
             }).catch(() => {
                 showToast('Weight update failed (network)', 'error', 7000);
+                sayOnWeights("FCC's answer didn't come, so the weights may or may not have changed. Scan the QR again to see them.", 'error');
                 weightBtn.disabled = false;
                 weightBtn.textContent = '📦 Update spool weights';
             });

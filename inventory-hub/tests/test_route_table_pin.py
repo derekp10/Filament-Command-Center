@@ -97,6 +97,7 @@ EXPECTED_ROUTES = [
     ("/api/spool/<int:sid>", "DELETE", "api_delete_spool"),
     ("/api/spool/archive_takeoff", "POST", "api_spool_archive_takeoff"),
     ("/api/spool/prusament_apply_weights", "POST", "api_prusament_apply_weights"),
+    ("/api/spool/prusament_weights", "GET", "api_prusament_weights"),  # Group 66.10, call 1: Edit Spool's list
     ("/api/spool/update", "POST", "api_spool_update"),
     ("/api/spool_details", "GET", "api_spool_details"),
     ("/api/spoolman/restore_field_order", "POST", "api_spoolman_restore_field_order"),
