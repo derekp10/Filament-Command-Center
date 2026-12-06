@@ -544,6 +544,11 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     again. A cut's charge needs no factor: it is the footer's grams times the walk's
     own fraction.
 
+    Each cut is rounded to the millionth of a byte before its floor: a fraction handed
+    over as byte / length (bgcode_decode.progress_to_decoded_fraction) comes back a
+    hair under that byte in floating point (3940 / 30815 × 30815 = 3939.9999999999995),
+    which cut one line short, the one just before the M73 marker (2026-12-05 review).
+
     Critically this is PER-TOOLHEAD by construction: a tool never selected before
     the cancel sums to zero extrusion and is simply absent from that result (the XL
     "untouched head deducts 0" invariant, satisfied natively).
@@ -584,7 +589,8 @@ def measure_filament_usage(gcode_content: str, reached_fractions) -> Optional[Di
     compensation = _filament_compensation(gcode_content, g_per_mm)
 
     total_bytes = len(gcode_content.encode('utf-8'))
-    cut_bytes = [int(max(0.0, min(1.0, float(f))) * total_bytes) for f in reached_fractions]
+    cut_bytes = [int(round(max(0.0, min(1.0, float(f))) * total_bytes, 6))
+                 for f in reached_fractions]
 
     # When the gcode carries no explicit `Tn` (a single-material print whose
     # one tool is selected outside the body, common on MMU), attribute all

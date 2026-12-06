@@ -25,7 +25,8 @@ Slicer-Metadata block when it isn't 1, so the walk lands on the footer again, an
 misread still speaks, saying the figure was scaled (but not for a head the walk saw
 nothing of: 0.00g is scaled by nothing). One charge moves: a tool whose whole-file walk
 gives it nothing (a file whose moves don't match its footer) is charged in the footer's
-units, the factor included.
+units, the factor included. The fix's review (2026-12-05) also found a cancel at some
+whole percents cut away from that percent's first marker: test_cancel_cut_at_first_marker.py.
 
 The fixtures are real slices of two 5 mm cubes on T0 and T1, PrusaSlicer 2.9.7 with
 Prusa's 2.5.16 bundle: "Original Prusa XL - 5T Input Shaper 0.4 nozzle" (plain and

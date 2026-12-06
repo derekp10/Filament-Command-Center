@@ -395,7 +395,8 @@ def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
     PRIMARY (PrusaSlicer files): the printer's reported ``progress`` is the M73
     TIME-based value the slicer embeds (`M73 P{percent}`), NOT a byte position —
     so invert it through the file's own M73 markers (percent -> reached decoded
-    byte). This is exact to the slicer's time model: validated 2026-06-12 against
+    byte: a whole percent's FIRST marker, where the printer starts reporting it,
+    so a cancel is charged what the print had surely reached). This is exact to the slicer's time model: validated 2026-06-12 against
     physical scale weights (51% -> 1.08 g, 76% -> 1.49 g, each matching the
     weighed part + a constant ~0.23 g of startup skirt/prime the spool really
     loses). A raw byte mapping over-counts because progress is time-, not
@@ -422,7 +423,13 @@ def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
         return 1.0
 
     if len(m73) >= 2:
-        return min(1.0, _m73_byte_for_percent(m73, p * 100.0) / declen)
+        # Rounded first (2026-12-05): p * 100 is a hair off the whole percent for some
+        # p. Over it (0.07 * 100 = 7.000000000000001: 7, 14, 28, 55 and 56) the lookup
+        # ran past every marker of that percent and cut at its LAST one, near the end
+        # of its stretch: about 1% of the print more than at any other percent on
+        # Derek's real files. Under it (0.29 * 100 = 28.999999999999996: 29, 57 and
+        # 58) it cut one byte before the first one, a line short.
+        return min(1.0, _m73_byte_for_percent(m73, round(p * 100.0, 6)) / declen)
 
     if not gmap:
         return 0.0
