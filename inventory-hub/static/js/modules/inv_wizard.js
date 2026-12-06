@@ -5142,9 +5142,14 @@ window.wizardCreatePlacements = (count, location, placement = wizardState.pendin
 // is where the spool is either way. Not keyed on the form's change count: a comment typed
 // meanwhile must not keep the field from showing the head a slot loaded, or the next Save
 // would unload it (Group 40.7 review, wizard-resave-unloads-head).
-const _wizShowWhereSaved = (now, sent) => {
+// Its round 4 (older than 66.10): and only while the picker's choice held is the one that
+// Save sent (`placement`, null for none): another slot of the same box, picked while the Save
+// was out, was dropped. The same rule for where the Save's own write put it
+// (wizardAfterOwnWrite) and for a create's held choice.
+const _wizShowWhereSaved = (now, sent, placement = null) => {
     const field = document.getElementById('wiz-spool-location');
-    if (!field || _wizLocKey(field.value) === sent) {
+    const held = wizardState.pendingPlacement || null;
+    if ((!field || _wizLocKey(field.value) === sent) && (!held || held === placement)) {
         wizardState.pendingPlacement = null;
         window.wizardShowLocation(now);
     }
@@ -5403,10 +5408,13 @@ const _wizardMoveQuestion = (answer, ctx) => {
                 document.dispatchEvent(new CustomEvent('inventory:locations-changed'));
                 end('moved', a);
             })
-            .catch((e) => {
+            .catch(() => {
+                // The check of Group 66.10's review fixes, its round 4 (older, Group 40.7): no
+                // answer FCC could read may hide a move that landed, so it never says it didn't.
                 if (typeof setProcessing === 'function') setProcessing(false);
-                showToast(`❌ #${sid} was NOT moved to ${loc}: ${(e && e.message) || 'network error'}`, 'error', 7000);
-                end('failed');
+                showToast(`FCC didn't answer, so #${sid} may or may not have moved to ${loc}: check where FCC`
+                    + ' shows it before saving again.', 'error', 7000);
+                end('failed', { lost: true });
             });
     };
     ask(answer, {
@@ -5452,10 +5460,12 @@ const _wizardUnassignQuestion = (answer, ctx) => {
                         end('failed', res);
                     }
                 })
-                .catch((e) => {
+                .catch(() => {
+                    // Round 4 (older, Group 40.7): as the move's replay, no answer is no proof.
                     if (typeof setProcessing === 'function') setProcessing(false);
-                    showToast(`❌ #${sid} was NOT unassigned: ${(e && e.message) || 'network error'}`, 'error', 7000);
-                    end('failed');
+                    showToast(`FCC didn't answer, so #${sid} may or may not have been unassigned: check where FCC`
+                        + ' shows it before saving again.', 'error', 7000);
+                    end('failed', { lost: true });
                 });
         },
         onCancel: (info) => {
@@ -5587,8 +5597,11 @@ window.wizardSettleCreatePlacements = (data, { host = null, onDone = null, pick 
         _wizardMoveQuestion(results[key], {
             spoolId: id, location: want.location, fields: want, origin: 'wizard_create', host,
             noStore: fromPick && !!pick.noStore,
-            onDone: (outcome) => {
-                if (outcome !== 'moved') unanswered.push(id);
+            onDone: (outcome, res) => {
+                // The check of Group 66.10's review fixes, its round 4 (older): a replay with no
+                // answer FCC could read said so itself (it may have landed), so it isn't named as
+                // staying Unassigned.
+                if (outcome !== 'moved' && !(res && res.lost)) unanswered.push(id);
                 next();
             },
         });
@@ -6387,7 +6400,7 @@ const _wizardSubmitInner = async () => {
             // after it left a toolhead, and the server moved it nowhere: ask where it goes,
             // over the wizard, and show where a move put it in the Location field, so the
             // next Save moves nothing (wizardAfterOwnWrite, below).
-            if (isWizardEdit) wizardAfterOwnWrite(data, editSid, wizModal);
+            if (isWizardEdit) wizardAfterOwnWrite(data, editSid, wizModal, sameForm ? { loc: savedLoc, placement } : null);
             // Group 64 review (S3): the box shows what this Save wrote, so the next
             // Save in this session sends it only if it changes again.
             if (isWizardEdit && sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent, totalBoxSent, tareBoxSent);
@@ -6428,21 +6441,23 @@ const _wizardSubmitInner = async () => {
                 // a second Save stored the spool back in it, unloading the head.
                 const now = Object.prototype.hasOwnProperty.call(data, 'location_now') ? data.location_now
                     : (savedLoc ? ((lr && typeof lr === 'object' && lr.auto_deployed_to) || savedLoc) : '');
-                if (sameForm) _wizShowWhereSaved(now, savedLoc);      // round 3 (N5)
+                if (sameForm) _wizShowWhereSaved(now, savedLoc, placement);      // rounds 3 and 4 (N5)
                 document.dispatchEvent(new CustomEvent('inventory:locations-changed'));
             }
             // Group 40.7 review: a create used the held choice up. The field shows
             // its place again (the box, or the printer whose head it was), so
             // the next create opens the picker instead of reusing a slot label
             // ("— LR-MDB-1 slot 2") it would no longer send.
-            if (!isWizardEdit && sameForm && placement && _wizLocKey(placement.location) === savedLoc) {
+            // Only while that choice is still the one held (the check of Group 66.10's review
+            // fixes, its round 4, older): a place picked while the create was out was replaced.
+            if (!isWizardEdit && sameForm && placement && _wizLocKey(placement.location) === savedLoc
+                    && wizardState.pendingPlacement === placement) {
                 wizardState.pendingPlacement = null;
                 window.wizardShowLocation(placement.via || placement.location);
             }
-            // A choice held for another place (picked while the Save was out) is the person's
-            // next one (round 3).
-            if (!partial && sameForm && !(wizardState.pendingPlacement
-                    && _wizLocKey(wizardState.pendingPlacement.location) !== savedLoc)) {
+            // A choice held that isn't the one this Save sent, picked while it was out (another
+            // place, round 3; another slot of the same box, round 4), is the person's next one.
+            if (!partial && sameForm && wizardState.pendingPlacement === placement) {
                 wizardState.pendingPlacement = null;
             }
             // 17.3 follow-up: render queue-label chips into the dedicated
@@ -6601,8 +6616,13 @@ const _wizardSubmitInner = async () => {
                 const lr = data.location_result;
                 const asks = lr && typeof lr === 'object' && lr.status === 'requires_confirm' && !data.stale_page;
                 if (typeof showToast === 'function') {
+                    // The check of the review's fixes, its round 4 (older, VP2): a form opened
+                    // again shows where the spool still is, so a Save there moves nothing unless
+                    // the place is chosen again: the words name it, as the Save sent it.
+                    const place = savedLoc ? String(sp_payload.location).trim() : 'Unassigned';
                     showToast(asks
-                        ? `Saved your other changes to #${editSid}, but it was not moved: open it in Edit Spool and Save again to move it.`
+                        ? `Saved your other changes to #${editSid}, but it wasn't moved to ${place}: open it in`
+                          + ` Edit Spool and choose ${place} again to move it.`
                         : `❌ ${data.msg || `Saved your other changes, but #${editSid} was not moved.`}`,
                         asks ? 'warning' : 'error', 7000);
                 }
@@ -6633,7 +6653,7 @@ const _wizardSubmitInner = async () => {
                                 // the place itself), so a second Save moves nothing; over
                                 // a place picked meanwhile, only the baseline (round 3, B1).
                                 const now = savedLoc ? ((res && res.auto_deployed_to) || savedLoc) : '';
-                                _wizShowWhereSaved(now, savedLoc);
+                                _wizShowWhereSaved(now, savedLoc, placement);
                             }
                             if (newest) msg.innerHTML = `<span class="text-success fw-bold">Success! Spool Updated.</span>`;
                             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
@@ -6651,7 +6671,10 @@ const _wizardSubmitInner = async () => {
                                     + ((info && info.tail) || '')
                                 : outcome === 'cancelled'
                                     ? `Saved your other changes. #${editSid} was not moved: Save again to move it.`
-                                    : `Saved your other changes, but #${editSid} was not moved (see the error). Save again to retry.`;
+                                    : (res && res.lost)
+                                        ? `Saved your other changes, but FCC couldn't tell whether #${editSid} moved: check`
+                                          + ' where FCC shows it before saving again.'
+                                        : `Saved your other changes, but #${editSid} was not moved (see the error). Save again to retry.`;
                             msg.innerHTML = `<span class="text-${outcome === 'cancelled' ? 'warning' : 'danger'}">${_wizEsc(why)}</span>`;
                             window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                         }
@@ -6681,8 +6704,8 @@ const _wizardSubmitInner = async () => {
                 // another spool's, holds none of those changes, so a Save sends none of them.
                 const mayHave = isWizardEdit && (data.may_have_saved || data.filament_may_have_saved);
                 showToast(mayHave
-                    ? `FCC couldn't tell whether all of Spool #${editSid}'s changes saved: check it in`
-                      + " Edit Spool, and make them again if they aren't there."
+                    ? `FCC couldn't tell whether all of Spool #${editSid}'s changes saved: open it in Edit`
+                      + " Spool again to check, and make them again if they aren't there."
                     : data.msg
                     ? `${isWizardEdit ? `Spool #${editSid}` : 'New spool(s)'}: ${data.msg}`
                     : `${isWizardEdit ? `Spool #${editSid} wasn't saved` : "The new spool(s) weren't created"}: `
@@ -6696,7 +6719,7 @@ const _wizardSubmitInner = async () => {
                     const box = document.getElementById('wiz-spool-archived');
                     if (box) box.checked = !!data.archived_now;
                 }
-                wizardAfterOwnWrite(data, editSid, wizModal);
+                wizardAfterOwnWrite(data, editSid, wizModal, sameForm ? { loc: savedLoc, placement } : null);
                 // Group 64 fix review 2 (CP6): the spool's own write landed, its Total Used
                 // with it, so the box shows what is saved (S3's rule, which only a Save that
                 // succeeded kept): the retry sends the used weight only if it changes again,
@@ -6813,14 +6836,24 @@ window.wizardSubmit = async () => {
 // which sends the field, moved the spool back: onto its head, unloading the spool
 // loaded there since. Where a move the question made landed (the head a slot loaded,
 // the slot's box, the place) goes in the field too, so a second Save moves nothing.
-const wizardAfterOwnWrite = (data, editSid, wizModal) => {
+// The check of Group 66.10's review fixes, its round 4 (N5's class, older: Group 63's code):
+// in the form the Save belongs to (`sent`: {loc, placement}, the place and the picker's
+// choice it sent), where its own write put the spool goes in the field only while the field
+// still shows that place (_wizShowWhereSaved's rule): a place picked while it was out was
+// replaced (the field read Unassigned after an archive), and the next Save moved nothing.
+// The baseline follows the spool either way.
+const wizardAfterOwnWrite = (data, editSid, wizModal, sent = null) => {
     const showHere = (where) => {
         if (String(wizardState.editSpoolId) !== String(editSid)) return;
         window.wizardShowLocation(where || '');
         wizardState.editSpoolLocation = _wizLocKey(where || '');
     };
     if (!data.location_moved && Object.prototype.hasOwnProperty.call(data, 'location_now')) {
-        showHere(data.location_now);
+        if (sent && String(wizardState.editSpoolId) === String(editSid)) {
+            _wizShowWhereSaved(data.location_now || '', sent.loc, sent.placement);
+        } else {
+            showHere(data.location_now);
+        }
     }
     if (data.refill_ask && typeof data.refill_ask === 'object' && typeof window.askRefillPlace === 'function') {
         window.askRefillPlace(editSid, data.refill_ask, { host: wizModal, onMoved: (where) => showHere(where) });
@@ -7330,6 +7363,27 @@ const _knownFilamentAttributes = () => {
 // multi-word attrs like "Carbon Fiber" win over their substrings.
 // Word-boundary aware so the match is exact ("PE" won't pull from
 // "PETG"). Anything left after attrs are stripped is the base material.
+// What a tag's words leave in a material goes with them (the review of Group 66.10, C4, and
+// the check of its fixes, rounds 3 and 4): brackets left empty or holding only separators
+// ("PETG (Carbon Fiber, Matte)" left "PETG ( , )"), a separator a gone word doubled, left just
+// inside a bracket or at either end, and a bracket left open at the end or closed at the start
+// ("PETG (Carbon Fiber" left "PETG ("). A '+' stays (PLA+), and so does a hyphen inside a word.
+// splitMaterialAndAttributes and Make it a tag share it. Read only while code runs.
+const _wizTidyMaterialRest = (text) => {
+    let rest = String(text == null ? '' : text);
+    for (let was = null; was !== rest;) {
+        was = rest;
+        rest = rest
+            .replace(/([,/;&|])(?:\s*[,/;&|])+/g, '$1')
+            .replace(/([(\[{])[\s,/;&|]+/g, '$1')
+            .replace(/[\s,/;&|]+([)\]}])/g, '$1')
+            .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ')
+            .replace(/[(\[{]\s*$/, ' ')
+            .replace(/^\s*[)\]}]/, ' ');
+    }
+    return rest.replace(/^[\s,/;&|-]+|[\s,/;&|-]+$/g, '');
+};
+
 window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
     if (!rawMaterial) return { base: '', attrs: [] };
     const list = Array.isArray(knownAttrs) ? knownAttrs : [];
@@ -7347,12 +7401,8 @@ window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
     }
     // The check of Group 66.10's review fixes, its round 3 (N4, older): brackets a tag leaves
     // empty go with it, as Make it a tag's do (C4): "PETG (Carbon Fiber)" left "PETG ( )" in
-    // Material, which Create saved.
-    for (let was = null; was !== remaining;) {
-        was = remaining;
-        remaining = remaining.replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ');
-    }
-    const base = remaining.trim().replace(/\s+/g, ' ');
+    // Material, which Create saved. Round 4: and the separators it leaves (_wizTidyMaterialRest).
+    const base = _wizTidyMaterialRest(remaining).trim().replace(/\s+/g, ' ');
     return { base, attrs: matched };
 };
 
@@ -7519,12 +7569,8 @@ window.wizardMaterialWordToTag = (word, tag, isNew) => {
     if (at < 0) return;
     // The check of the review's fixes (C4): brackets the word leaves empty go with it ("PETG
     // (Tungsten 75%)" left "PETG ( )").
-    let rest = `${box.value.slice(0, at)} ${box.value.slice(at + word.length)}`;
-    for (let was = null; was !== rest;) {
-        was = rest;
-        rest = rest.replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ');
-    }
-    box.value = rest.replace(/\s+/g, ' ').trim();
+    const rest = `${box.value.slice(0, at)} ${box.value.slice(at + word.length)}`;
+    box.value = _wizTidyMaterialRest(rest).replace(/\s+/g, ' ').trim();
     if (!_wizTagChipsHeld().some((v) => v.toLowerCase() === tag.toLowerCase())) _wizAddTagChip(tag, isNew, false);
     if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add('fil:filament_attributes');
     if (window.wizardMarkChanged) window.wizardMarkChanged();
@@ -7558,6 +7604,14 @@ document.addEventListener('click', (e) => {
     window.wizardMaterialWordToTag(b.getAttribute('data-word'), b.getAttribute('data-tag'),
         b.getAttribute('data-new') === '1');
 });
+// The check of the review's fixes, its round 4 (came with C2): a pointer's press is the
+// person's next act, so it ends the hold below too: after a key's press on a Make it a tag
+// that wasn't the last (the keyboard goes to the next one), a click into Material and a Space
+// under 700 ms lost the Space.
+['pointerdown', 'mousedown'].forEach((type) => document.addEventListener(type, () => {
+    _wizMatNoteByKey = false;
+    _wizMatNoteHeld = '';
+}, true));
 
 // The check of the review's fixes (C2): Make it a tag on the last word hands the keyboard to
 // Material (no button is left), and the second key of a double Enter or Space acted there: a

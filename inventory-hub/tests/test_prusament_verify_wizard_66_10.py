@@ -649,8 +649,8 @@ FIL_LOST = {"success": False, "spool_saved": True, "filament_may_have_saved": Tr
             "error": "Read timed out. (read timeout=2)",
             "msg": "FCC couldn't tell whether filament #7's changes saved: Spoolman didn't answer in time. "
                    "Save again to send them again."}
-CHECK_IT = ("FCC couldn't tell whether all of Spool #57's changes saved: check it in Edit Spool, and make "
-            "them again if they aren't there.")
+CHECK_IT = ("FCC couldn't tell whether all of Spool #57's changes saved: open it in Edit Spool again to "
+            "check, and make them again if they aren't there.")
 TOAST_TEXTS = r"""() => Array.from(document.querySelectorAll('#toast-container > *'))
     .map((t) => t.textContent.replace(/\s+/g, ' ').trim())"""
 
@@ -729,3 +729,175 @@ def test_a_bracketed_word_that_isnt_a_tag_stays_in_material(wizard):  # noqa: F8
     """Guard: only empty brackets go; a word in brackets that isn't one of the tags stays (its
     note offers Make it a tag)."""
     assert _material_from_page(wizard, "PLA (Recycled)") == ("PLA (Recycled)", [])
+
+
+# --- The check's round 4 (fixcheck4, 2026-12-06) -------------------------------------------------
+
+# N5's class: a place or slot picked while a Save is out stays, whatever path put the spool.
+
+PICKER_SEND = """(a) => { wizardState.pendingPlacement = { location: a.loc, picked_slot: a.slot, expected_feed: '',
+        auto_deploy: undefined, swap: false, record_source: undefined, noStore: false, label: 'slot ' + a.slot,
+        via: a.loc };
+    const h = document.getElementById('wiz-spool-location'); h.value = a.loc;
+    document.getElementById('wiz-spool-location-search').value = a.loc + ' — slot ' + a.slot;
+    h.dispatchEvent(new Event('change', { bubbles: true })); }"""
+HELD_STATE = """() => ({ pp: wizardState.pendingPlacement, loc: document.getElementById('wiz-spool-location').value,
+    base: wizardState.editSpoolLocation })"""
+OWN_WRITE = {"success": True, "spool_id": 57, "archived_now": True, "location_now": "",
+             "location_where": "Unassigned"}
+
+
+def _held_save(page, url, answer, during):
+    """Press Save with its request to `url` held, run `during` while it is out, then answer."""
+    page.evaluate(HOLD, url)
+    page.evaluate("() => { window.wizardSubmit(); }")
+    page.wait_for_function("(u) => !!(window.__held || {})[u]", arg=url)
+    during()
+    page.evaluate("(a) => window.__held[a[0]](a[1])", [url, answer])
+    page.wait_for_function("() => wizardState.saving == null")
+    page.wait_for_timeout(150)
+    assert page.evaluate("window.__errors") == []
+    return page.evaluate(HELD_STATE)
+
+
+@pytest.mark.parametrize("repick", [True, False], ids=["another slot picked meanwhile", "nothing picked (guard)"])
+def test_another_slot_of_the_same_box_picked_while_the_save_is_out_stays(wizard, repick):  # noqa: F811
+    """A Save sent SHELF-9 slot 1 (the picker's choice); while it was out the person picked slot 2
+    of the same place. That choice stays held for the next Save. RED on 991ca400: only places were
+    compared, so the new slot was dropped (the field read SHELF-9 and nothing was held). The guard:
+    with nothing picked meanwhile, the choice the Save used is used up and the field shows where
+    the move put the spool."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open(wizard)
+    _pick(wizard, "SHELF-9")
+    wizard.evaluate(PICKER_SEND, {"loc": "SHELF-9", "slot": "1"})
+    got = _held_save(wizard, EDIT, MOVED_57,
+                     (lambda: wizard.evaluate(PICKER_SEND, {"loc": "SHELF-9", "slot": "2"})) if repick
+                     else (lambda: None))
+    if repick:
+        assert got["pp"] and got["pp"].get("picked_slot") == "2", got
+    else:
+        assert got["pp"] is None, got
+    assert (got["loc"], got["base"]) == ("SHELF-9", "SHELF-9"), got
+
+
+@pytest.mark.parametrize("pick", [True, False], ids=["a place picked meanwhile", "nothing picked (guard)"])
+def test_where_a_saves_own_write_put_the_spool_goes_only_over_the_place_it_sent(wizard, pick):  # noqa: F811
+    """A Save with no Location change whose own write moved the spool (an archive took it off its
+    place: location_now ''), while the person picked SHELF-3: the pick stays in the field and the
+    baseline is where the spool is, so the next Save moves it to SHELF-3. RED on 991ca400: the
+    field read Unassigned (wizardAfterOwnWrite, Group 63's code), and the next Save moved
+    nothing. The guard: with nothing picked, the field shows Unassigned."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open(wizard)
+    _note(wizard, "n1")
+    got = _held_save(wizard, EDIT, OWN_WRITE, (lambda: _pick(wizard, "SHELF-3")) if pick else (lambda: None))
+    assert (got["loc"], got["base"]) == (("SHELF-3" if pick else ""), ""), got
+
+
+@pytest.mark.parametrize("pick", [True, False], ids=["another place picked meanwhile", "nothing picked (guard)"])
+def test_a_creates_held_choice_is_put_back_only_while_it_is_still_held(wizard, pick):  # noqa: F811
+    """A create made with the picker's choice for SHELF-9; while it was out the person picked
+    SHELF-3 slot 2. That choice stays held and the field shows it. RED on 991ca400 (Group 40.7's
+    code): the field went back to SHELF-9 and the new choice was dropped. The guard: with nothing
+    picked, the create used its choice up and the field shows its place."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-weight").fill("1000")
+    wizard.evaluate(PICKER_SEND, {"loc": "SHELF-9", "slot": "1"})
+    got = _held_save(wizard, "/api/create_inventory_wizard", {"success": True, "created_spools": [58], "filament_id": 7},
+                     (lambda: wizard.evaluate(PICKER_SEND, {"loc": "SHELF-3", "slot": "2"})) if pick
+                     else (lambda: None))
+    if pick:
+        assert got["loc"] == "SHELF-3" and got["pp"] and got["pp"]["location"] == "SHELF-3", got
+    else:
+        assert got["loc"] == "SHELF-9" and got["pp"] is None, got
+
+
+# A move not made, answered after the wizard was opened again.
+
+ASKED_AFTER = {"success": False, "spool_saved": True, "location_moved": False,
+               "location_result": {"status": "requires_confirm"},
+               "msg": "Saved your other changes, but #57 was not moved to SHELF-9: FCC has to ask first."}
+
+
+def test_a_move_asked_about_after_the_wizard_opened_again_names_the_place(wizard):  # noqa: F811
+    """The Save moved #57 to SHELF-9 and the engine asked first, answered after the wizard was
+    opened again: the toast names the place to choose again. RED on 991ca400: "open it in Edit
+    Spool and Save again to move it", while a form opened again shows where the spool still is,
+    so that Save moves nothing (older, VP2)."""
+    wizard.evaluate("(l) => { window.__answers['/api/locations'] = l; }", LOCATIONS)
+    _open(wizard)
+    _pick(wizard, "SHELF-9")
+    wizard.evaluate(HOLD, EDIT)
+    wizard.evaluate("() => { window.wizardSubmit(); }")
+    wizard.wait_for_function("(u) => !!(window.__held || {})[u]", arg=EDIT)
+    wizard.evaluate("() => document.getElementById('wizardModal').classList.remove('show')")
+    session = wizard.evaluate("() => wizardState.session")
+    wizard.evaluate("() => { window.openEditWizard(57); }")
+    wizard.wait_for_function("(s) => wizardState.session > s && !wizardState.prefilling", arg=session)
+    wizard.wait_for_timeout(200)
+    wizard.evaluate("(a) => window.__held[a[0]](a[1])", [EDIT, ASKED_AFTER])
+    wizard.wait_for_function("() => wizardState.saving == null")
+    wizard.wait_for_timeout(100)
+    toasts = wizard.evaluate(TOAST_TEXTS)
+    want = ("Saved your other changes to #57, but it wasn't moved to SHELF-9: open it in Edit Spool and choose "
+            "SHELF-9 again to move it.")
+    assert any(want in t for t in toasts), toasts
+    assert wizard.evaluate("window.__errors") == []
+
+
+# C2's hold: a pointer's press ends it.
+
+def test_a_click_into_material_after_a_keys_press_on_a_word_that_isnt_the_last_types_its_space(wizard):  # noqa: F811
+    """A key's press on a Make it a tag that isn't the last (the keyboard goes to the next one),
+    then, under 700 ms, a click into Material and a Space: the Space is the person's. RED on
+    991ca400 (came with C2): it was held off. (Matte, one of the tags, keeps the page's two
+    words apart: a Make it a tag each.)"""
+    _fill(wizard, "PETG Tungsten Matte Sparkle")
+    assert _button(wizard, "Make it a tag").count() == 2
+    _button(wizard, "Make it a tag").first.focus()
+    wizard.keyboard.press("Enter")
+    wizard.locator("#wiz-fil-material").click()
+    before = _material(wizard)
+    wizard.keyboard.press(" ")
+    assert len(_material(wizard)) == len(before) + 1, (before, _material(wizard))
+
+
+# What a tag's words leave in Material.
+
+@pytest.mark.parametrize("material,known,want", [
+    ("PETG (Carbon Fiber, Matte)", ["Carbon Fiber", "Matte"], "PETG"),
+    ("PLA (Matte/Silk)", ["Matte", "Silk"], "PLA"),
+    ("PETG (Carbon Fiber", ["Carbon Fiber"], "PETG"),
+    ("PETG (Carbon Fiber, Recycled)", ["Carbon Fiber"], "PETG (Recycled)"),
+    ("PETG (Recycled, Carbon Fiber, Blend)", ["Carbon Fiber"], "PETG (Recycled, Blend)"),
+    ("PETG, Carbon Fiber", ["Carbon Fiber"], "PETG"),
+    ("PA-CF", ["CF"], "PA"),
+], ids=["two tags and their comma", "two tags and their slash", "a bracket left open",
+        "a comma left inside", "a comma doubled", "a comma left at the end", "a hyphen left at the end"])
+def test_what_a_tags_words_leave_in_material_goes_with_them(wizard, material, known, want):  # noqa: F811
+    """RED on 991ca400 (older: C4's rule and N4's shared it): "PETG ( , )", "PLA ( / )", "PETG (",
+    "PETG (, Recycled)", "PETG (Recycled, , Blend)", "PETG," and "PA-"."""
+    got = wizard.evaluate("(a) => window.splitMaterialAndAttributes(a[0], a[1])", [material, known])
+    assert got["base"] == want, got
+
+
+@pytest.mark.parametrize("material,known", [
+    ("PLA+", ["Matte"]), ("PLA+ Matte", ["Matte"]), ("PETG-CF (Recycled)", ["Matte"]),
+    ("PLA (Recycled)", ["Matte"]), ("PA6-GF", ["Matte"]),
+], ids=["a plus", "a plus before a tag", "a hyphen inside a word", "a word in brackets", "a hyphen and digits"])
+def test_a_material_with_nothing_left_by_a_tag_keeps_its_words(wizard, material, known):  # noqa: F811
+    """Guard: a '+', a hyphen inside a word and a word in brackets stay."""
+    got = wizard.evaluate("(a) => window.splitMaterialAndAttributes(a[0], a[1])", [material, known])
+    assert got["base"] == material.replace(" Matte", ""), got
+
+
+@pytest.mark.parametrize("material", ["PETG, Tungsten", "PETG (Matte, Tungsten)"],
+                         ids=["a comma before the word", "a tag's comma, then the word in brackets"])
+def test_make_it_a_tag_leaves_no_separator_behind(wizard, material):  # noqa: F811
+    """Make it a tag on a source page's word leaves no separator it stood by in Material. RED on
+    991ca400: "PETG," and "PETG (, )" (the page's Matte, a tag, left "PETG (, Tungsten)")."""
+    _fill(wizard, material)
+    _button(wizard, "Make it a tag").first.click()
+    assert _material(wizard) == "PETG", _material(wizard)
