@@ -147,9 +147,10 @@ def test_the_weights_post_names_the_used_grams_its_keep_was_chosen_against(wizar
     _apply_answer(wizard, {"status": "success", "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
                            "keep": "used", "used": 500.0, "left": 512.0})
     _save_n(wizard, 1)
+    # The check of the review's fixes: and the weighing the keep was chosen against (none here).
     assert _posted(wizard, APPLY_W) == [{
         "spool_id": 57, "updates": {"initial_weight": 1012.0, "spool_weight": 193.0}, "keep": "used",
-        "expected": {"initial_weight": 1000.0, "spool_weight": 186.0, "used_weight": 500.0}}]
+        "expected": {"initial_weight": 1000.0, "spool_weight": 186.0, "used_weight": 500.0, "weighed_at": None}}]
 
 
 def test_an_empty_weight_alone_names_no_used_grams(wizard):  # noqa: F811

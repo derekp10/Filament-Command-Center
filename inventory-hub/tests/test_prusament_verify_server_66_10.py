@@ -23,6 +23,12 @@ found where that went wrong, and what else the fixes left:
     up, so the page (which shows them as they come) never reads 299.7 beside a reason's 299.6.
   - A store set aside twice in one second keeps both.
   - The un-hide line says what the route knows: a tag picker added it again.
+  - [7]: an Edit Spool write whose answer was lost, with nothing to read it back, said only
+    "Failed to update Spool …": the page took its weights as never sent, and a figure put
+    back in a box afterwards matched the page's baseline and was left out of the next Save,
+    while the lost write may have written the other one. The answer now says
+    `may_have_saved`, and a move it didn't make says FCC couldn't tell, never "Nothing was
+    saved". A refusal Spoolman answered still says nothing of the kind.
 
 Offline: the real routes over tests/spoolman_extra_fake.SpoolmanHTTPFake, through
 test_prusament_keep_review_66_10's fixtures. Base proof: every case but the three guards
@@ -277,3 +283,41 @@ def test_the_unhide_line_says_a_tag_picker_added_it(client, monkeypatch, lines):
     assert res.get_json().get("unhidden") is True
     said = [m for m, c in lines if "un-hid choice" in m]
     assert said == ["🏷️ Filament Attributes: un-hid choice 'Silk' (added again from a tag picker)"], said
+
+
+# --------------------------------------------------------------------------- #
+# [7]: an Edit Spool write whose answer was lost                               #
+# --------------------------------------------------------------------------- #
+
+def test_an_edit_whose_answer_was_lost_may_have_saved(client, spoolman):
+    """The write landed and its answer was lost; nothing reads a plain weight write back.
+    RED on d6fee8ba: the answer said nothing of it, so the page read its weights as never
+    sent."""
+    spoolman.lost = "landed"
+    res = client.post(EDIT, json={"spool_id": 42, "spool_data": {"used_weight": 250.0}}).get_json()
+    assert _rec(spoolman)["used_weight"] == 250.0
+    assert res.get("success") is False and res.get("may_have_saved") is True, res
+
+
+def test_an_edit_spoolman_refused_says_nothing_may_have_saved(client, spoolman, monkeypatch):
+    """Guard: a refusal Spoolman answered wrote nothing, and says so."""
+    import spoolman_api as sm
+    from spoolman_extra_fake import _Resp
+    monkeypatch.setattr(sm.requests, "patch",
+                        lambda url, json=None, timeout=None, **kw: _Resp(422, {"detail": "nope (test)"}))
+    res = client.post(EDIT, json={"spool_id": 42, "spool_data": {"used_weight": 250.0}}).get_json()
+    assert _rec(spoolman)["used_weight"] == 300.0
+    assert res.get("success") is False and not res.get("may_have_saved"), res
+
+
+def test_a_move_after_a_lost_answer_never_says_nothing_was_saved(client, spoolman):
+    """A Save that changes the Location writes its other edits first; that write's answer
+    was lost. RED on d6fee8ba: "Nothing was saved, and #42 was not moved", while the used
+    weight had landed."""
+    spoolman.lost = "landed"
+    res = client.post(EDIT, json={"spool_id": 42, "spool_data": {
+        "used_weight": 250.0, "location": "SHELF-2"}}).get_json()
+    assert _rec(spoolman)["used_weight"] == 250.0
+    assert res.get("may_have_saved") is True and res.get("location_moved") is False, res
+    assert "Nothing was saved" not in res["msg"], res
+    assert res["msg"].endswith("FCC couldn't tell whether it saved, and #42 was not moved."), res

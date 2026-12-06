@@ -1684,6 +1684,15 @@ def api_edit_spool_wizard():
                         "msg": f"Failed to update Spool {spool_id}: {err}",
                         "error": err,
                     }
+                    # The check of the review's fixes ([7]): a write whose answer was lost and
+                    # that nothing read back may have landed, and the page's next Save then
+                    # sends its weight boxes as they stand (a figure put back after it matched
+                    # the page's baseline and was left out, while this write may have written
+                    # the other one). Not for a refusal Spoolman answered, nor one a read-back
+                    # found unwritten.
+                    if unsure or (lost is not None and lost.get('landed') is None) or (
+                            lost is None and not off_head and _write_may_have_landed(err)):
+                        failed["may_have_saved"] = True
                     if new_location is not None:
                         failed.update(spool_saved=False, location_moved=False)
                         if unsure:
@@ -1695,6 +1704,8 @@ def api_edit_spool_wizard():
                                              f"{off_head} already, and was not moved to "
                                              f"{new_location or 'Unassigned'}: check where FCC shows it, then save "
                                              f"again.")
+                        elif failed.get("may_have_saved"):
+                            failed["msg"] += f" FCC couldn't tell whether it saved, and #{spool_id} was not moved."
                         else:
                             failed["msg"] += f" Nothing was saved, and #{spool_id} was not moved."
                     return jsonify(failed)

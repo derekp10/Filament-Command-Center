@@ -71,11 +71,14 @@ def test_edit_spool_never_saves_the_brands_weight_as_the_filaments(wiz, fil_wt):
 
 def test_a_spool_with_its_own_weight_doesnt_give_it_to_the_filament(wiz):
     """The spool's own 196 stays the spool's; the filament box shows the brand's 167
-    and isn't saved. RED: 167 written as the filament's own."""
+    and isn't saved. RED: 167 written as the filament's own. Updated deliberately by the
+    check of Group 66.10's review fixes ([8]): an own empty weight goes only when its box
+    changed, so this unchanged one is left out (the record keeps its 196); it went as drawn."""
     _open_edit(wiz, spool_wt=196.0, fil_wt=None, vendor_wt=167.0)
+    assert _value(wiz, EMPTY) == "196"
     body = _save(wiz, EDIT)
     assert _fil_weight(body) == "<missing>"
-    assert body["spool_data"]["spool_weight"] == 196
+    assert "spool_weight" not in body["spool_data"], body["spool_data"]
 
 
 @pytest.mark.parametrize("typed", ["170", "167"])

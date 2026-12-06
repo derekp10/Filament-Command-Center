@@ -185,10 +185,11 @@ def test_put_in_the_form_changes_no_weight_box_and_save_sends_them_after_the_edi
     _save_n(wizard, 1)
     order = wizard.evaluate("() => window.__posts.map((p) => p.url)")
     assert order.index(EDIT) < order.index(APPLY_W), order
-    # Review of Group 66.10 (B2): with the used grams the keep was chosen against.
+    # Review of Group 66.10 (B2): with the used grams the keep was chosen against, and (the
+    # check of the review's fixes) the weighing it was chosen against: none on record here.
     assert _posted(wizard, APPLY_W) == [{"spool_id": 57, "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
                                          "keep": "left", "expected": {"initial_weight": 1000.0, "spool_weight": 186.0,
-                                                                      "used_weight": 500.0}}]
+                                                                      "used_weight": 500.0, "weighed_at": None}}]
 
 
 def test_after_the_weights_land_the_form_shows_them_and_the_next_save_sends_nothing_back(wizard):  # noqa: F811

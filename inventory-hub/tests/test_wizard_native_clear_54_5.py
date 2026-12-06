@@ -200,12 +200,15 @@ def test_emptying_the_filament_empty_weight_never_clears_the_spools(wiz):
     in Edit Spool (wizardSetupFieldSync), so the spool's box went empty and its key
     was left out; now the spool's own value stays in its box and is sent as before.
     Its first half was a pin against a fix that sends every empty box as null (red
-    on such a copy of 54.5); now RED on the code before S1 too: the box emptied."""
+    on such a copy of 54.5); now RED on the code before S1 too: the box emptied.
+    Updated deliberately again by the check of Group 66.10's review fixes ([8]): an own
+    empty weight goes only when its box changed, so this unchanged one is left out (the
+    record keeps its 196), never null."""
     _open_edit(wiz)
     wiz.locator("#wiz-fil-empty_weight").fill("")
     assert _value(wiz, "#wiz-spool-empty_weight") == "196"       # the spool's own, never the filament's copy
     body = _save(wiz, EDIT)
-    assert body["spool_data"]["spool_weight"] == 196, _got(body["spool_data"], "spool_weight")
+    assert _got(body["spool_data"], "spool_weight") == "<missing>", _got(body["spool_data"], "spool_weight")
 
 
 def test_typed_then_emptied_is_null(wiz):
@@ -234,12 +237,14 @@ def test_emptied_then_retyped_is_the_number(wiz):
 def test_an_untouched_save_sends_no_filament_field_and_no_null(wiz):
     """Control: nothing touched, nothing cleared. The filament's fields are no change, so
     Edit Spool's Save leaves them out (Group 66.10 fold (ii); before it they were sent as
-    the boxes showed them: 200, 215, 60), and the spool's go as drawn."""
+    the boxes showed them: 200, 215, 60), and the spool's go as drawn, but for its weights:
+    an own empty weight, like the total and Total Used, goes only when its box changed (the
+    check of Group 66.10's review fixes, [8]; it went as drawn, 196)."""
     _open_edit(wiz)
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
     sp, fil = body["spool_data"], body["filament_data"]
-    assert (sp["price"], sp["spool_weight"]) == (30, 196), sp
+    assert (sp["price"], _got(sp, "spool_weight")) == (30, "<missing>"), sp
     assert [_got(fil, k) for k in ("spool_weight", "settings_extruder_temp", "settings_bed_temp")] == ["<missing>"] * 3, fil
     assert [k for k, v in sp.items() if v is None] == [], sp
     assert [k for k, v in fil.items() if v is None and not k.startswith("multi_color_")] == [], fil
