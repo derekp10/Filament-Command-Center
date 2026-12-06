@@ -18,7 +18,10 @@ Hermetic, on the Group 58.5 wizard harness (the real modals_wizard.html and modu
 `isolated_page`), so it runs under --offline. Base proof: 16 of the 17 cases fail on
 01e0709a; test_a_lost_filament_answer_sends_the_change_again passes there (it checks only
 that a lost answer isn't read as landed, which the base never did: it sent every field as
-drawn). Fold (ii)'s lost-answer rule itself is held by the two change-back cases.
+drawn). Fold (ii)'s lost-answer rule itself is held by
+test_after_a_lost_filament_answer_a_change_back_still_goes and
+test_after_a_save_with_no_answer_what_it_sent_goes_again (the check of the review's fixes,
+[11]: test_after_a_save_that_landed_a_change_back_goes holds nothing of it).
 """
 from __future__ import annotations
 
