@@ -8,15 +8,16 @@ never touched the filament, so an older filament kept the colour another site ga
 
 Now, once the box links the QR (or finds the spool linked to it already), it lists the
 values on Prusament's page that differ from what the filament's boxes show: the colour
-hex, the four temperatures, the filament's product link, and Prusament's colour name for
+hex, the four temperatures, the filament's product link, Prusament's colour name for
 Original Color (Derek, 2026-11-30: "the Galaxy black goes into the original color name";
-never the Color Name, which holds his own "Black (Galaxy Black)"). A blank box's row is
-ticked and a differing one unticked, as Edit Filament's import picks ("Ticked when empty
-is fine", for Original Color too). "Put ticked values in the form" puts each in its box
-as typing would, so SAVE CHANGES writes them with the rest of the filament; nothing is
-written before Save. Not offered: this spool's own weights (the dashboard scan applies
-them, checked), the material (the link checks it), the diameter and density FCC's reader
-makes up, the purchase link (no filament box), the attributes.
+never the Color Name, which holds his own "Black (Galaxy Black)"), and since his answers of
+2026-12-05 the filament's Purchase Link (the store page; its own cases are in
+test_prusament_offer_purchase_66_10.py). A blank box's row is ticked and a differing one
+unticked, as Edit Filament's import picks ("Ticked when empty is fine", for Original Color
+too). "Put ticked values in the form" puts each in its box as typing would, so SAVE CHANGES
+writes them with the rest of the filament; nothing is written before Save. Not offered: the
+material (the link checks it; Derek's call 2 (a)), the diameter, and the attributes as one
+field.
 
 Hermetic, on the Group 58.5 wizard harness (the real modals_wizard.html and modules in
 `isolated_page`), so it runs under --offline. Every case fails on the commit before 66.10
@@ -216,16 +217,17 @@ def test_a_new_link_lists_prusaments_values_that_differ(wizard):  # noqa: F811
         ("extra.nozzle_temp_max", "fill", True),
         ("extra.bed_temp_max", "fill", True),
         ("extra.product_url", "fill", True),
+        ("extra.purchase_url", "fill", True),      # Derek's call 5 (b), 2026-12-05
     ], got
     # Each row says what the box shows and what Prusament has.
     rows = {r["key"]: r["text"] for r in o["rows"]}
     assert "#292929" in rows["color_hex"] and "#4B4545" in rows["color_hex"], rows
     assert "215" in rows["settings_extruder_temp"] and "205" in rows["settings_extruder_temp"], rows
     assert "Prusa Galaxy Black" in rows["extra.original_color"], rows
-    # This spool's own weights, the reader's made-up density, the purchase link and the
-    # material are never offered, and neither is the Color Name.
+    # The filament's weights and density, the diameter and the material are never rows of
+    # the filament's boxes, and neither is the Color Name.
     assert not {"weight", "spool_weight", "density", "diameter", "material", "name",
-                "extra.purchase_url", "extra.filament_attributes"} & set(rows), rows
+                "extra.filament_attributes"} & set(rows), rows
     assert _posts(wizard) == []                     # nothing is written before Save
 
 

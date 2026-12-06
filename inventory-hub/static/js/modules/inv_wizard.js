@@ -1429,6 +1429,9 @@ const wizardReset = () => {
     // Group 66.10: FCC's own figure, so the box follows the material until a figure is typed.
     wizardState.densityFilled = '1.24';
     window.wizardShowDensityNote(null, '');
+    // Group 66.10 (call 5): the filament's Purchase Link the list carries (Edit Spool only).
+    const purchaseCarry = document.getElementById('wiz-fil-purchase-carry');
+    if (purchaseCarry) purchaseCarry.value = '';
 
     // Group 10.1 SC round-5: reset collapse-panel classes to HTML defaults
     // so prior-session expand/collapse state doesn't bleed into the new
@@ -5900,6 +5903,14 @@ const _wizardSubmitInner = async () => {
             // A chip field whose chips were all removed sent nothing above, and a
             // key left out keeps its old list (2026-10-21): on edit, clear it.
             if (isWizardEdit) window.wizardClearEmptyChipFields(f_payload.extra);
+            // Group 66.10 (call 5): the filament's Purchase Link from Edit Spool's list of
+            // Prusament's values, carried in a hidden box of its own (the filament's Purchase
+            // Link box has been hidden since Group 10.4): sent only once the list put a value
+            // there, or took one back after a Save carried it (a blank one is a clear).
+            if (isWizardEdit && wizardExtraTouched('fil', 'purchase_url')) {
+                const carried = String(getVal('wiz-fil-purchase-carry') || '').trim();
+                f_payload.extra.purchase_url = carried ? carried : window.FCC_DELETE_EXTRA;
+            }
 
             // Vendor selection. The ➕ button now opens the Vendor Edit modal
             // in create mode and auto-selects the new vendor on save, so by the
@@ -6915,6 +6926,13 @@ window.openEditWizard = async (spoolId) => {
             // Group 10.4 smart fallback (same as clone path above).
             wizardApplyPurchaseLinkFallback(d.extra?.purchase_url, d.filament?.extra?.purchase_url);
             wizardApplyProductLinkFallback(d.extra?.product_url, d.filament?.extra?.product_url);
+            // Group 66.10 (call 5): the filament's own Purchase Link, which the list of
+            // Prusament's values compares and may carry to Save (its box is hidden).
+            const filPurchaseCarry = document.getElementById('wiz-fil-purchase-carry');
+            if (filPurchaseCarry) {
+                const fx = (d.filament && d.filament.extra) || {};
+                filPurchaseCarry.value = String(fx.purchase_url == null ? '' : fx.purchase_url).replace(/^"+|"+$/g, '').trim();
+            }
             // What the link boxes showed, for Save (review round 1 of Group 66, R3-03).
             wizardState.linkShown = {
                 purchase_url: (document.getElementById('wiz-spool-purchase_url') || {}).value || '',
@@ -7836,13 +7854,11 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
 // (Original Color too: "Ticked when empty is fine"). Put ticked values in the form puts each
 // in its box as typing would (an `input` event: the form is changed, the box counts as the
 // person's, the hex's picker follows), so SAVE CHANGES writes them with the rest of the
-// filament; nothing is written before Save. Not offered (Claude's calls, under Derek's review
-// since 2026-12-01): this spool's own weights (on the note line; the dashboard scan applies
-// them, checked against the live spool), the material (the link checks it, by its words), the
-// diameter and density FCC's reader makes up (1.75, and a density by material name), the
-// purchase link (the wizard shows no filament Purchase Link: the link fills the spool's own
-// when blank), the tags Prusament's material words imply ("PETG Carbon Fiber"; the Add
-// wizard makes them chips). The list is worked out again when the person changes one of its
+// filament; nothing is written before Save. Derek's answers of 2026-12-05 to the calls left
+// out at first: the filament's Purchase Link is a row too (the store page, carried to Save
+// in a hidden box: the wizard shows no filament Purchase Link); the material stays out (the
+// link checks it, by its words; call 2 (a)); so do the diameter and density FCC's reader
+// gives (1.75, and density_table.py's figure). The list is worked out again when the person changes one of its
 // boxes, so a row says what the box holds; a box changed unseen since the list was drawn
 // keeps what it shows, and Apply says so. The row's ✕
 // takes back what Apply put in (each box only while it still shows it), and so does a link
@@ -7858,11 +7874,13 @@ const WIZ_PRUSA_OFFER = [
     ['settings_bed_temp', 'wiz-fil-settings_bed_temp', 'Bed Min (°C)'],
     ['extra.bed_temp_max', 'wiz-fil-bed_temp_max', 'Bed Max (°C)'],
     ['extra.product_url', 'wiz_fil_ef_product_url', 'Product Page Link'],
+    // Call 5 (Derek, 2026-12-05): the filament's Purchase Link, carried in a hidden box.
+    ['extra.purchase_url', 'wiz-fil-purchase-carry', 'Purchase Link'],
 ];
 
 // A dynamic extra's label is its field's name in Spoolman, as the form shows it.
 const _wizOfferLabel = (key, fallback) => {
-    if (key !== 'extra.original_color' && key !== 'extra.product_url') return fallback;
+    if (key !== 'extra.original_color' && key !== 'extra.product_url' && key !== 'extra.purchase_url') return fallback;
     const f = ((wizardState.extraFields || {}).filament || []).find((x) => x && x.key === key.slice(6));
     return (f && f.name) || fallback;
 };
@@ -7911,6 +7929,17 @@ window.wizardPrusamentOffer = (tpl) => {
             value = String(tpl.color_name || '').trim();
             const held = String(el.value == null ? '' : el.value).trim();
             if (!value || held === value) continue;
+            kind = held ? 'overwrite' : 'fill';
+        } else if (key === 'extra.purchase_url') {
+            // Call 5 (Derek, 2026-12-05): Prusa's spools now carry NFC tags, so an older
+            // filament may still link to the store page of the version without one, and an
+            // old link may stop working one day. Only the store page Prusament's page links
+            // to, never the QR's own page (the diff's fallback); a slash apart is the same
+            // page.
+            value = String(tpl.purchase_link || '').trim();
+            const held = unq(el.value);
+            const page = (u) => String(u || '').replace(/\/+$/, '');
+            if (!value || (held && page(held) === page(value))) continue;
             kind = held ? 'overwrite' : 'fill';
         } else {
             const fill = Object.prototype.hasOwnProperty.call(silent, key);
@@ -8095,6 +8124,7 @@ const _wizUndoOffer = (row) => {
 // The mark a person's edit of the box leaves (54.5's plain boxes, the extras' set), which
 // Apply's `input` adds: Undo takes back only the one Apply added.
 const _wizOfferTouchOf = (boxId) => {
+    if (boxId === 'wiz-fil-purchase-carry') return { set: 'touchedExtras', key: 'fil:purchase_url' };
     if (Object.prototype.hasOwnProperty.call(WIZ_NATIVE_CLEARABLE, boxId)) {
         return { set: 'touchedNative', key: WIZ_NATIVE_CLEARABLE[boxId] };
     }
@@ -8139,6 +8169,9 @@ window.wizardApplyPrusaOffer = () => {
                 continue;
             }
             el.dispatchEvent(new Event('input', { bubbles: true }));
+            // The carried Purchase Link's box is no .dynamic-extra-field (nothing shows it), so
+            // the touched set hears nothing from it: Apply marks it, and Save sends it.
+            if (touch && r.boxId === 'wiz-fil-purchase-carry') wizardState.touchedExtras.add(touch.key);
             // What the 🔗 mirror put in each twin, so a take-back knows the twin is still Apply's.
             for (const tw of twins) {
                 const n = document.getElementById(tw.id);
