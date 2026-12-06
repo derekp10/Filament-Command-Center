@@ -188,14 +188,18 @@ def test_a_bound_slot_stores_and_loads_one_with_filament_on_record(client):
     assert rec["extra"].get("physical_source") == "LR-MDB-1", rec["extra"]
 
 
-def test_a_bound_slot_stores_a_used_up_one_and_says_why_it_was_not_loaded(client):
+@pytest.mark.parametrize("sid, why", [(58, EMPTY_WHY), (61, LITTLE_WHY)], ids=["no-filament", "under-1-g"])
+def test_a_bound_slot_stores_a_used_up_one_and_says_why_it_was_not_loaded(client, sid, why):
+    """The identify_scan slot branch stores the spool in its slot and relays the
+    engine's refusal. The under-1 g case (2026-12-05 check) pins that relay of its
+    words too: before, only the three move doors above held them."""
     sm = _sm()
-    state.GLOBAL_BUFFER = [{"id": 58, "display": "#58"}]
+    state.GLOBAL_BUFFER = [{"id": sid, "display": f"#{sid}"}]
     res = _post(client, sm, "/api/identify_scan", dict(DOOR, text="LOC:LR-MDB-1:SLOT:1", source="barcode"))
-    rec = sm.spools[58]
+    rec = sm.spools[sid]
     assert rec["location"] == "LR-MDB-1" and str(rec["extra"].get("container_slot")).strip('"') == "1", rec
     assert rec["archived"] is True and sm.direct_at("XL-1") == [], rec
-    assert res.get("not_deployed_target") == "XL-1" and EMPTY_WHY in (res.get("not_deployed") or ""), res
+    assert res.get("not_deployed_target") == "XL-1" and why in (res.get("not_deployed") or ""), res
 
 
 def test_control_a_spool_in_stock_still_loads_and_names_nothing(client):
