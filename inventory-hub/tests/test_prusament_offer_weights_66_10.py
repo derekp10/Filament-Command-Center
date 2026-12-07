@@ -736,3 +736,116 @@ def test_a_keep_the_person_chose_carries_over_a_read_with_the_same_figures(wizar
     _apply(wizard)
     assert _weight_fills(wizard) == [["initial_weight", "left"]]
     assert wizard.evaluate("window.__errors") == []
+
+
+# --- The walk-check of Group 66.10 (W3): a weight whose box the Save changes is held -------
+
+HELD_TOTAL = ("You changed Total Used Wt since the list read the spool, so this Save writes your figure, not"
+              " Prusament's total; once it lands, the list offers it again if it still differs.")
+
+
+def _moved_diff(used):
+    """DIFF as read once the spool has `used` g used."""
+    d = copy.deepcopy(DIFF)
+    d["used"] = used
+    d["remaining"] = {"current": 1000.0 - used, "new": 1012.0 - used}
+    d["keep"]["used"] = {"used": used, "left": 1012.0 - used, "blocked": None}
+    d["keep"]["left"] = {"used": 12.0 + used, "left": 1000.0 - used, "blocked": None}
+    return d
+
+
+def _weigh_reading(page, used):
+    """Edit Spool's Weigh from Scale, its window stood in for: a Gross reading leaving `used`
+    (test_prusament_wizard_review_66_10's _weigh)."""
+    page.evaluate("""() => { window.WeightEntry = { openModal: (o) => { window.__weOpts = o; } };
+                             window.wizardOpenWeightEntry(); }""")
+    page.evaluate("""(u) => window.__weOpts.onSubmit({ mode: 'gross', used_weight: u, remaining: 1000 - u,
+        empty_spool_weight: 186, derived_initial: null, typed_tare: null, tare_skipped: false })""", used)
+
+
+def test_a_total_whose_used_grams_the_save_changes_is_held_and_said(wizard):  # noqa: F811
+    """The walk-check of 66.10, W3. A total put in waits with the used grams its keep was
+    chosen against (500 g). The person types 450 in Total Used, which this Save writes, so
+    Prusament's total, posted after it, would be refused as changed. Weight & Scale's line,
+    its closed row, the list's words and the total's row say this Save writes the person's
+    figure; the Save posts no total, and the list reads the spool again once it lands. RED on
+    70dff623: the line said Save would write Prusament's 1012 g (and the post was refused)."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    wizard.locator("#wiz-spool-used").fill("450")
+    wizard.wait_for_timeout(50)
+    assert _at_save(wizard) == {"shown": True, "text": "📦 " + HELD_TOTAL}
+    summary = wizard.evaluate(WEIGHT_SUMMARY)
+    assert "📦 at Save: your Total Used Wt, not Prusament's total</span>" in summary, summary
+    assert _offer(wizard)["words"].endswith(HELD_TOTAL), _offer(wizard)
+    row = _rows(wizard)["weight:initial_weight"]
+    assert row["applied"] and "not at this Save" in row["text"] and "keeping its" not in row["text"], row
+    _weights(wizard, diff=_moved_diff(450.0))
+    body = _save_n(wizard, 1)
+    assert body["spool_data"]["used_weight"] == 450.0, body["spool_data"]
+    wizard.wait_for_function("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u).length >= 2",
+                             arg=WEIGHTS, timeout=5000)
+    _ready(wizard)
+    assert _posted(wizard, APPLY_W) == []
+    row = _rows(wizard)["weight:initial_weight"]
+    assert not row["applied"] and "Keeps its 450 g used, so 562 g left" in row["text"], row
+    assert _at_save(wizard) == {"shown": False, "text": ""}
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_an_empty_weight_still_goes_while_the_total_is_held(wizard):  # noqa: F811
+    """W3's guard: only the weight whose box changed is held; the empty weight, its box as the
+    list read it, is said and posted after the edit as before."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight", "weight:spool_weight")
+    _apply(wizard)
+    wizard.locator("#wiz-spool-used").fill("450")
+    wizard.wait_for_timeout(50)
+    assert _at_save(wizard) == {"shown": True, "text": (
+        "📦 At Save, from Prusament: empty weight 193 g. The boxes below show this spool's figures until then. "
+        + HELD_TOTAL)}
+    summary = wizard.evaluate(WEIGHT_SUMMARY)
+    assert ("📦 at Save, from Prusament: empty weight 193 g; your Total Used Wt, not Prusament's total</span>"
+            in summary), summary
+    _apply_answer(wizard, {"status": "success", "updates": {"spool_weight": 193.0}})
+    _save_n(wizard, 1)
+    assert _posted(wizard, APPLY_W) == [{"spool_id": 57, "updates": {"spool_weight": 193.0},
+                                         "expected": {"spool_weight": 186.0}}]
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_scale_reading_within_a_gram_holds_the_total_too(wizard):  # noqa: F811
+    """W3: a scale reading in the same Save is stamped as a weighing, which the total's keep
+    was chosen before, so the server refuses the total even when the used grams moved less
+    than a gram: it is held too."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    _weigh_reading(wizard, 500.4)
+    assert _at_save(wizard) == {"shown": True, "text": "📦 " + HELD_TOTAL}
+    _weights(wizard)
+    _save_n(wizard, 1)
+    assert _posted(wizard, APPLY_W) == []
+    assert wizard.evaluate("window.__errors") == []
+
+
+# --- The walk-check of Group 66.10 (N4): "Save sends them again" goes once nothing waits ----
+
+def test_once_nothing_waits_the_list_stops_saying_save_sends_them_again(wizard):  # noqa: F811
+    """N4. A weights post FCC got no answer to says Save sends them again; a read that then
+    finds nothing of theirs waits (the write had landed) leaves no such words. RED on
+    70dff623: they stayed under a list with nothing to send."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:spool_weight")
+    _apply(wizard)
+    _apply_answer(wizard, None)                                  # no answer FCC could read
+    wizard.evaluate("(r) => { window.__answers['/api/spool_details'] = r; }", _record(spool_weight=193.0))
+    _weights(wizard, diff={})                                    # read again: nothing differs now
+    _save_n(wizard, 1)
+    wizard.wait_for_function("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u).length >= 2",
+                             arg=WEIGHTS, timeout=5000)
+    _ready(wizard)
+    assert "weight:spool_weight" not in _rows(wizard)
+    assert "Save sends them again" not in _offer(wizard)["words"], _offer(wizard)
+    assert wizard.evaluate("window.__errors") == []

@@ -2444,6 +2444,8 @@ window.wizardOpenWeightEntry = () => {
             // The person's reading is their change (review round 1 of Group 66, R3-05): set by
             // code, it marked nothing, and 66.2's guard started an Edit over with no question.
             if (window.wizardMarkChanged) window.wizardMarkChanged();
+            // The walk-check of 66.10 (W3): a weight of Prusament's the reading holds back says so.
+            _wizHeldCheck();
         },
     });
 };
@@ -6407,7 +6409,18 @@ const _wizardSubmitInner = async () => {
         // Call 1: the spool's weights the list holds go once this Save's edit has landed, and
         // the boxes they may change as this Save sent them (a box changed since stays the
         // person's).
-        const weightsAtSave = offerAtSave.filter((f) => f.weight);
+        // The walk-check of 66.10 (W3): one whose box this Save changes from what the list read
+        // (the used grams or the total for a total, the empty weight for its own; or a scale
+        // reading, which FCC stamps as a weighing) isn't posted: the server would refuse it as
+        // changed. This Save writes the person's figure; once it lands, those it held no
+        // longer wait (_wizDropHeldWeights) and the list reads the spool again.
+        const sentWeights = { reading: !!(usedBasedOn && usedBasedOn.mode === 'reading') };
+        if ('used_weight' in sp_payload) sentWeights.used = sp_payload.used_weight;
+        if ('initial_weight' in sp_payload) sentWeights.total = sp_payload.initial_weight;
+        if ('spool_weight' in sp_payload) sentWeights.tare = sp_payload.spool_weight;
+        const heldAtSave = isWizardEdit ? _wizHeldWeights(offerAtSave, sentWeights) : new Map();
+        const weightsHeldAtSave = offerAtSave.filter((f) => heldAtSave.has(f));
+        const weightsAtSave = offerAtSave.filter((f) => f.weight && !heldAtSave.has(f));
         // Review of Group 66.10 (B3): the QR those weights came from (their answer's words go
         // on that QR's list only).
         const qrAtSave = row0AtSave && row0AtSave.offer ? row0AtSave.offer.key : null;
@@ -6442,6 +6455,8 @@ const _wizardSubmitInner = async () => {
         const savedLoc = _wizLocKey(sp_payload.location);
 
         if (data.success || partial) {
+            // The walk-check of 66.10 (W3): the spool's write landed with the person's figures.
+            if (isWizardEdit) _wizDropHeldWeights(row0AtSave, weightsHeldAtSave, sameForm);
             // A partial save leaves the Location unsaved, so closing still warns.
             // A change made while the Save was out stays one (review round 4, R4W4).
             if (sameForm) wizardState.isDirty = partial || (wizardState.changeSeq || 0) !== seqAtSave;
@@ -6790,6 +6805,8 @@ const _wizardSubmitInner = async () => {
                     if (box) box.checked = !!data.archived_now;
                 }
                 wizardAfterOwnWrite(data, editSid, wizModal, sameForm ? { loc: savedLoc, placement } : null);
+                // The walk-check of 66.10 (W3): as after a Save that landed.
+                _wizDropHeldWeights(row0AtSave, weightsHeldAtSave, sameForm);
                 // Group 64 fix review 2 (CP6): the spool's own write landed, its Total Used
                 // with it, so the box shows what is saved (S3's rule, which only a Save that
                 // succeeded kept): the retry sends the used weight only if it changes again,
@@ -8839,6 +8856,13 @@ const _wizLoadWeights = async (row) => {
     } catch (err) {
         console.error('Prusament values list', err);
     }
+    // The walk-check of 66.10 (N4): a post FCC got no answer to said Save sends them again;
+    // once a read finds nothing of theirs waits (the write had landed), that is no longer so.
+    if (w.state === 'ready' && row.offer.resendWords && row.offer.words === row.offer.resendWords
+            && !(row.offerFills || []).some((f) => f.weight)) {
+        row.offer.words = '';
+        row.offer.resendWords = null;
+    }
     window.wizardRenderPrusaOffer();
 };
 
@@ -8957,6 +8981,9 @@ const _wizPostPrusaWeights = async (sid, fills, ctx) => {
             else if (window.wizardMarkChanged) window.wizardMarkChanged();
             if (row.offer) {
                 row.offer.words = words;
+                // The walk-check of 66.10 (N4): words saying Save sends them again, to take away
+                // once a read finds nothing of theirs waits (_wizLoadWeights).
+                row.offer.resendWords = (outcome === 'failed' && !(d && (d.msg || d.error))) ? words : null;
                 _wizLoadWeights(row);
                 _wizOfferRecompute(row);
                 window.wizardRenderPrusaOffer();
@@ -9386,7 +9413,17 @@ const _wizOfferHtml = (offer) => {
     }
     if (offer.state === 'other') return `<div class="fcc-wiz-offer-line">${_wizOfferEsc(offer.note)}</div>`;
     const rows = offer.rows || [];
-    const words = `<div id="wiz-prusa-offer-words" role="status" class="fcc-wiz-offer-words">${_wizOfferEsc(offer.words)}</div>`;
+    // The walk-check of 66.10 (W3): a weight this Save holds back says so after the list's words.
+    const rowNow = _wizOfferRow();
+    const fillsW = rowNow && Array.isArray(rowNow.offerFills) ? rowNow.offerFills.filter((f) => f.weight) : [];
+    const held = _wizHeldWeights(fillsW);
+    const heldSaid = _wizHeldWords(held);
+    const heldBy = (r) => {
+        const f = r.applied ? fillsW.find((x) => x.id === r.key) : null;
+        return f ? held.get(f) || null : null;
+    };
+    const words = `<div id="wiz-prusa-offer-words" role="status" class="fcc-wiz-offer-words">${_wizOfferEsc(
+        [offer.words, heldSaid && heldSaid.sentence].filter(Boolean).join(' '))}</div>`;
     // Call 1: how the read of the spool's own weights went. While one is on its way the last
     // one's rows stay, so "Reading…" shows only with none; a read that failed says so with
     // its own ↻, beside the rows it left too (they may be out of date, and what was put in
@@ -9423,11 +9460,11 @@ const _wizOfferHtml = (offer) => {
             ? `${open.length} of Prusament's values ${open.length === 1 ? 'differs' : 'differ'} from ${whose}.`
             : (hasFil && hasW ? "The filament's values are in its boxes, and the spool's weights wait for SAVE CHANGES."
                 : (hasFil ? "Prusament's values are in the form." : "Prusament's weights wait for SAVE CHANGES."));
-        return `<div class="fcc-wiz-offer-line">📥 ${what} <button type="button" id="wiz-prusa-offer-show"
+        return `<div class="fcc-wiz-offer-line">📥 ${what}${heldSaid ? ` ${_wizOfferEsc(heldSaid.sentence)}` : ''} <button type="button" id="wiz-prusa-offer-show"
             data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
     }
     const lines = rows.map((r) => {
-        if (r.weight) return _wizOfferWeightLine(r);
+        if (r.weight) return _wizOfferWeightLine(r, heldBy(r));
         if (r.chip) return _wizOfferTagLine(r);
         const fill = r.kind === 'fill';
         const pick = r.applied
@@ -9482,10 +9519,12 @@ const _wizOfferTagLine = (r) => {
 // Call 1: a weight row reads "Spool's total 1000 g → 1012 g"; the total's has its two keeps
 // under it (the server's pick first chosen, a keep that can't be made greyed out with why,
 // then why the pick was made), and once put in, the keep it waits with.
-const _wizOfferWeightLine = (r) => {
+const _wizOfferWeightLine = (r, heldBy = null) => {
     const fill = r.kind === 'fill';
+    // The walk-check of 66.10 (W3): one this Save holds back isn't written at it.
     const pick = r.applied
-        ? '<span class="fcc-wiz-offer-done">✓ at Save</span>'
+        ? (heldBy ? '<span class="fcc-wiz-offer-keep-blocked">not at this Save</span>'
+            : '<span class="fcc-wiz-offer-done">✓ at Save</span>')
         : `<input type="checkbox" class="form-check-input fcc-wiz-offer-tick" data-offer-focus="${_wizOfferEsc(r.key)}"${r.checked ? ' checked' : ''}>`;
     const tag = `<span class="badge fcc-wiz-offer-tag ${fill ? 'fcc-wiz-offer-tag-fill' : 'fcc-wiz-offer-tag-over'}">${fill ? 'fill' : 'overwrite'}</span>`;
     // What the spool has now: its own figure, one it inherits ("186 g ↩ from filament", the
@@ -9495,7 +9534,9 @@ const _wizOfferWeightLine = (r) => {
     let keepHtml = '';
     if (r.keep) {
         const k = r.keep;
-        if (r.applied) {
+        if (r.applied && heldBy) {
+            // Held at this Save (W3): it keeps nothing at it.
+        } else if (r.applied) {
             const c = k[r.keepPick === 'left' ? 'left' : 'used'];
             const said = r.keepPick === 'left'
                 ? `keeping its ${_wizGrams(c.left)} left (${_wizGrams(c.used)} used)`
@@ -9624,11 +9665,13 @@ const _wizOfferBind = (host) => {
 const _wizAtSaveWords = () => {
     const row = _wizOfferRow();
     const fills = row && Array.isArray(row.offerFills) ? row.offerFills.filter((f) => f.weight) : [];
+    // The walk-check of 66.10 (W3): a weight this Save holds back is said so instead.
+    const held = _wizHeldWeights(fills);
     const parts = [];
     const short = [];
     for (const [key] of WIZ_PRUSA_WEIGHTS) {
         const f = fills.find((x) => x.weight === key);
-        if (!f || !Number.isFinite(Number(f.value))) continue;
+        if (!f || !Number.isFinite(Number(f.value)) || held.has(f)) continue;
         if (key !== 'initial_weight') {
             parts.push(`empty weight ${_wizGrams(f.value)}`);
             short.push(`empty weight ${_wizGrams(f.value)}`);
@@ -9643,14 +9686,18 @@ const _wizAtSaveWords = () => {
         parts.push(`total ${_wizGrams(f.value)}${kept}`);
         short.push(`total ${_wizGrams(f.value)}`);
     }
-    if (!parts.length) return null;
+    const heldSaid = _wizHeldWords(held);
+    if (!parts.length && !heldSaid) return null;
+    if (!parts.length) return { line: `📦 ${heldSaid.sentence}`, summary: `📦 at Save: ${heldSaid.short}` };
     return {
-        line: `📦 At Save, from Prusament: ${parts.join(', ')}. The boxes below show this spool's figures until then.`,
-        summary: `📦 at Save, from Prusament: ${short.join(', ')}`,
+        line: `📦 At Save, from Prusament: ${parts.join(', ')}. The boxes below show this spool's figures until then.`
+            + (heldSaid ? ` ${heldSaid.sentence}` : ''),
+        summary: `📦 at Save, from Prusament: ${short.join(', ')}` + (heldSaid ? `; ${heldSaid.short}` : ''),
     };
 };
 const _wizRenderAtSave = () => {
     const said = _wizAtSaveWords();
+    _wizHeldShown = _wizHeldKey();
     const el = document.getElementById('wiz-spool-prusa-at-save');
     if (el) {
         const words = said ? said.line : '';
@@ -9658,6 +9705,146 @@ const _wizRenderAtSave = () => {
         el.style.display = words ? '' : 'none';
     }
     if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+};
+
+// The walk-check of Group 66.10 (W3). A weight the list holds for SAVE CHANGES is posted after
+// the Save's edit with what the list read (`expected`: the total and empty weight it showed,
+// and for a total the used grams and the weighing its keep was chosen against). A Save that
+// changes one of those itself (Total Used or Spool Net Wt for the total, Spool Weight for the
+// empty weight, or a scale reading, which FCC stamps as a weighing) had that weight refused as
+// `changed`, a warning for the person's own change, while the words said Save would write
+// Prusament's. Such a weight is held: the words say this Save writes the person's figure, the
+// Save doesn't post it, and once the Save lands the list reads the spool again and offers
+// Prusament's again. The server's check stays the backstop (a filament field the spool's total
+// or empty weight inherits, changed in the same Save, isn't seen here).
+const WIZ_WEIGHT_TOL_G = 1;      // the server's _PM_WEIGHT_TOL
+
+// What the next Save sends of Weight & Scale's three boxes, by Save's own rules (Edit Spool: a
+// box goes when it changed since the open or the last Save that landed, not while it still
+// shows what an unconfirmed weights write left, and an empty weight the spool only inherits
+// never goes; an emptied total goes as nothing), and whether it is a scale reading.
+const _wizWeightBoxesSent = () => {
+    const sent = { reading: false };
+    if (wizardState.mode !== 'edit_spool') return sent;
+    const val = (id) => { const el = document.getElementById(id); return el ? el.value : null; };
+    const unsure = wizardState.weightBoxesUnsure;
+    const used = val('wiz-spool-used');
+    if (used != null && !(wizardState.usedShown != null && used === wizardState.usedShown)
+            && !(unsure && used === unsure.used)) {
+        const n = used === '' ? 0 : parseFloat(used);
+        if (!Number.isNaN(n)) sent.used = n;
+    }
+    const total = val('wiz-spool-initial_weight');
+    if (total != null && total !== '' && !(wizardState.totalShown != null && total === wizardState.totalShown)
+            && !(unsure && total === unsure.initial)) {
+        const n = parseFloat(total);
+        if (!Number.isNaN(n)) sent.total = n;
+    }
+    const tare = val('wiz-spool-empty_weight');
+    if (tare != null && !wizardSpoolEmptyWeightIsInherited() && !(unsure && tare === unsure.tare)
+            && !(wizardState.tareShown != null && tare === wizardState.tareShown)) {
+        if (tare === '') {
+            if (wizardNativeCleared('spool', 'spool_weight')) sent.tare = null;
+        } else {
+            const n = parseFloat(tare);
+            if (!Number.isNaN(n)) sent.tare = n;
+        }
+    }
+    // A reading as Save tells it (`used_based_on`): Total Used set by one and sent, or a total
+    // one set while both boxes show it; never an addition.
+    const add = wizardState.usedAdd;
+    const read = wizardState.usedRead;
+    const additive = 'used' in sent && !!add && used === add.shown;
+    if (!additive && read && used === read.shown
+            && ('used' in sent || ('total' in sent && read.total != null && total === read.total))) {
+        sent.reading = true;
+    }
+    return sent;
+};
+
+// The weights of `fills` that a Save sending `sent` (_wizWeightBoxesSent's shape) holds back,
+// each with the boxes that hold it, by the server's rule (routes_scan._pm_moved_since_shown,
+// _pm_weighed_since_shown).
+const _wizHeldWeights = (fills, sent = _wizWeightBoxesSent()) => {
+    const held = new Map();
+    const moved = (now, shown) => shown == null || !Number.isFinite(Number(shown))
+        || Math.abs(Number(now) - Number(shown)) > WIZ_WEIGHT_TOL_G;
+    for (const [key] of WIZ_PRUSA_WEIGHTS) {
+        const f = (fills || []).find((x) => x && x.weight === key);
+        if (!f) continue;
+        const boxes = [];
+        if (key === 'initial_weight') {
+            // A reading is stamped as a weighing, which a keep chosen before it is checked
+            // against, even within a gram.
+            const stamped = !!sent.reading && !!f.keep && f.weighedAt !== undefined;
+            if ('used' in sent && ((f.used != null && moved(sent.used, f.used)) || stamped)) boxes.push('Total Used Wt');
+            if ('total' in sent && (moved(sent.total, f.current) || (stamped && !('used' in sent)))) boxes.push('Spool Net Wt');
+        } else if ('tare' in sent && (sent.tare == null ? wizardState.tareShown != null : moved(sent.tare, f.current))) {
+            boxes.push('Spool Weight');
+        }
+        if (boxes.length) held.set(f, boxes);
+    }
+    return held;
+};
+
+// The words for what is held, or null: a sentence for the line and the list, a short form for
+// Weight & Scale's closed row.
+const _wizHeldWords = (held) => {
+    if (!held || !held.size) return null;
+    const boxes = [];
+    const what = [];
+    held.forEach((bs, f) => {
+        bs.forEach((b) => { if (!boxes.includes(b)) boxes.push(b); });
+        what.push(f.weight === 'initial_weight' ? 'total' : 'empty weight');
+    });
+    const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+    const one = what.length === 1;
+    const theirs = `Prusament's ${list(what)}`;
+    return {
+        sentence: `You changed ${list(boxes)} since the list read the spool, so this Save writes your`
+            + ` ${boxes.length === 1 ? 'figure' : 'figures'}, not ${theirs}; once it lands, the list offers`
+            + ` ${one ? 'it' : 'them'} again if ${one ? 'it still differs' : 'they still differ'}.`,
+        short: `your ${list(boxes)}, not ${theirs}`,
+    };
+};
+
+// What is held, as a key: a change that holds a weight, or frees one, draws the list and
+// Weight & Scale's line again at once (the closed row is drawn at every change anyway).
+let _wizHeldShown = '';
+const _wizHeldKey = () => {
+    const row = _wizOfferRow();
+    const fills = row && Array.isArray(row.offerFills) ? row.offerFills.filter((f) => f.weight) : [];
+    if (!fills.length) return '';
+    return Array.from(_wizHeldWeights(fills)).map(([f, bs]) => `${f.id}:${bs.join('+')}`).join('|');
+};
+const _wizHeldCheck = () => {
+    try {
+        if (_wizHeldKey() !== _wizHeldShown) window.wizardRenderPrusaOffer();
+    } catch (err) {
+        console.error('Prusament values list', err);
+    }
+};
+let _wizHeldQueued = false;
+document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t || !t.closest || !t.closest('#wizardModal') || wizardState.mode !== 'edit_spool' || _wizHeldQueued) return;
+    _wizHeldQueued = true;
+    const check = () => { _wizHeldQueued = false; _wizHeldCheck(); };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(check); else check();
+});
+
+// A Save landed with the person's figures: the weights it held no longer wait (they would be
+// refused), and the list is worked out again until its read of the spool comes.
+const _wizDropHeldWeights = (row, held, sameForm) => {
+    if (!row || !held || !held.length) return;
+    row.offerFills = (row.offerFills || []).filter((f) => !held.includes(f));
+    if (!sameForm || _wizOfferRow() !== row || !row.offer) return;
+    try {
+        _wizOfferRecompute(row);
+    } catch (err) {
+        console.error('Prusament values list', err);
+    }
+    window.wizardRenderPrusaOffer();
 };
 
 // Drawn under the row's note, while the row holds the QR the list was read for and it is

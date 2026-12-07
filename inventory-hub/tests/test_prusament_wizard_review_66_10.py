@@ -167,20 +167,23 @@ def test_an_empty_weight_alone_names_no_used_grams(wizard):  # noqa: F811
 
 def test_a_scale_reading_in_the_same_save_has_its_keep_checked_again(wizard):  # noqa: F811
     """The keep was chosen against 500 g used. The Save's own reading (486 g used: 514 g
-    left on the scale) is written first, so the post names the 500 g and the server finds
-    them moved, writing nothing (it left 526 g where the scale said 514): the list asks
-    again, now that the reading is on record."""
+    left on the scale) is written first, so the total, posted after it, would be refused (it
+    would have left 526 g where the scale said 514). PIN UPDATED DELIBERATELY (the walk-check
+    of 66.10, W3): it isn't posted at all (posted, the server's `changed` refusal raised a
+    warning for the person's own weighing); Weight & Scale said so before the Save, and the
+    list asks again once it lands, now that the reading is on record."""
     _open_scanned(wizard)
     _only(wizard, "weight:initial_weight")
     _radio(wizard, "used").check()
     _apply(wizard)
     _weigh(wizard, 486.0)
-    _apply_answer(wizard, {"status": "changed", "msg": "Spool #57's used weight is 486 g now, not the 500 g shown "
-                                                       "when you chose, so nothing was changed. Look at it again and choose."})
+    assert "so this Save writes your figure, not Prusament's total" in wizard.evaluate(
+        "() => document.getElementById('wiz-spool-prusa-at-save').textContent")
     body = _save_n(wizard, 1)
     assert body["spool_data"]["used_weight"] == 486.0, body["spool_data"]
-    sent = _posted(wizard, APPLY_W)
-    assert sent and sent[0]["expected"].get("used_weight") == 500.0, sent
+    assert _posted(wizard, APPLY_W) == []
+    wizard.wait_for_function("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u).length >= 2",
+                             arg=WEIGHTS, timeout=5000)
     assert not [f for f in wizard.evaluate("() => (wizardState.spoolRows[0].offerFills || []).map((f) => f.id)")
                 if f.startswith("weight:")]
 
