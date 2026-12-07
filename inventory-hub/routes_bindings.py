@@ -19,6 +19,7 @@ Preserved semantics (see the carve plan):
 
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
+import html
 import re
 
 from flask import request, jsonify  # type: ignore
@@ -61,15 +62,24 @@ def api_dryer_box_slot_order_put(loc_id):
     Pure UI preference — doesn't touch bindings or any Spoolman data.
     """
     data = request.get_json(silent=True) or {}
-    order = data.get('order')
+    order = data.get('order') if isinstance(data, dict) else None
     ok, msg = locations_db.set_dryer_box_slot_order(loc_id, order)
+    where = html.escape(str(loc_id), quote=False)
     if not ok:
+        # Group 67.3: a refusal was a 400 with no line anywhere, and the page
+        # didn't read it, so the box looked turned until a reload. The page shows
+        # `msg`; this line keeps it. The id comes from the URL and the words echo
+        # the request, so both are escaped.
+        state.add_log_entry(
+            f"⚠️ Slot order for <b>{where}</b> wasn't saved: {html.escape(str(msg), quote=False)}",
+            "WARNING", "ffaa00",
+        )
         return jsonify({"error": "invalid_request", "location": loc_id, "msg": msg}), 400
     # Read back the stored (normalized) value so the response + log entry
     # reflect exactly what's on disk, not the caller's input casing.
     normalized = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
     state.add_log_entry(
-        f"🔁 Slot order for <b>{loc_id}</b> set to {normalized.upper()}",
+        f"🔁 Slot order for <b>{where}</b> set to {normalized.upper()}",
         "INFO", "00d4ff",
     )
     return jsonify({"location": loc_id, "order": normalized})

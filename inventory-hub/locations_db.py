@@ -583,7 +583,8 @@ def _find_location(loc_list, loc_id):
         return None, None
     needle = loc_id.strip().upper()
     for i, row in enumerate(loc_list):
-        if str(row.get('LocationID', '')).strip().upper() == needle:
+        # Group 67.6's rule: a row FCC can't key is skipped, never raised on.
+        if isinstance(row, dict) and str(row.get('LocationID', '')).strip().upper() == needle:
             return i, row
     return None, None
 
@@ -2009,18 +2010,35 @@ def get_dryer_box_slot_order(loc_id):
 
 
 def set_dryer_box_slot_order(loc_id, order):
-    """Persist a dryer box's slot render order ('ltr' or 'rtl'). Anything
-    else falls back to 'ltr'. Returns (ok_bool, msg_or_none)."""
+    """Persist a dryer box's slot render order ('ltr' or 'rtl'). Returns
+    (ok_bool, msg_or_none). A refusal's msg is a sentence a person reads: the
+    Feeds section shows it and the route logs it (Group 67.3: a refused save was
+    silent, and looked applied until a reload)."""
     order = str(order or '').strip().lower()
     if order not in ('ltr', 'rtl'):
-        return False, f"invalid order '{order}' (expected 'ltr' or 'rtl')"
+        if not order:
+            return False, "No slot order was sent (it is ltr or rtl), so nothing was saved."
+        shown = order if len(order) <= 40 else order[:40] + "…"
+        return False, f"'{shown}' isn't a slot order (it is ltr or rtl), so nothing was saved."
     with locations_write_lock():
-        loc_list = load_locations_list()
+        forget_read_failure()
+        try:
+            loc_list = load_locations_list()
+        except LocationsCorruptError:
+            return False, (f"Couldn't read the locations file (it isn't valid JSON: hub.log says "
+                           f"where), so {loc_id}'s slot order wasn't saved.")
+        if last_read_failed():
+            return False, (f"Couldn't read the locations file, so {loc_id}'s slot order wasn't "
+                           f"saved. Try again in a moment.")
         idx, row = _find_location(loc_list, loc_id)
         if idx is None:
-            return False, "location not found"
+            return False, f"There is no location {loc_id} in FCC, so its slot order wasn't saved."
         if row.get('Type') != DRYER_BOX_TYPE:
-            return False, f"type '{row.get('Type')}' is not a Dryer Box"
+            kind = str(row.get('Type') or '').strip()
+            if kind:
+                return False, (f"{loc_id}'s Type is {kind}, not Dryer Box, so it has no slot order "
+                               f"to save.")
+            return False, f"{loc_id} has no Type, so it isn't a Dryer Box and has no slot order to save."
         extra = dict(row.get('extra') or {})
         extra['slot_order'] = order
         row['extra'] = extra
@@ -2031,8 +2049,8 @@ def set_dryer_box_slot_order(loc_id, order):
         # recovers. Returning True regardless is exactly how "✅ Saved N
         # binding(s)" came to be shown over an unchanged file.
         if not save_locations_list(loc_list):
-            return False, ("save failed — locations.json was not written; see the "
-                           "Activity Log / hub.log for the refusal reason")
+            return False, (f"The save failed: FCC couldn't write the locations file, so {loc_id}'s "
+                           f"slot order wasn't saved. hub.log says why.")
     return True, None
 
 

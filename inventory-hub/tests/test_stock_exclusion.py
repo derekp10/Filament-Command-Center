@@ -269,7 +269,7 @@ def test_a_refused_write_says_why_and_logs_it(env):
 
 
 def test_a_write_reported_failed_that_landed_counts(env):
-    """update_filament's PATCH has a 2 s read timeout: it can land and still
+    """update_filament's PATCH has a read timeout: it can land and still
     report failure. Read back, it counts (no ERROR, no second write)."""
     env["fake"].add(7)
     env["fake"].patch_lands_then_times_out = True

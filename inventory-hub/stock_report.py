@@ -542,7 +542,7 @@ def _filament_for_change(fid):
 
 def _exclusion_now(fid):
     """The filament's mark as Spoolman has it now, read again after a write that
-    reported failure (its PATCH has a 2 s read timeout, and may have landed).
+    reported failure (its PATCH has a read timeout, and may have landed; since Group 67.3 update_filament reads a lost answer back itself first).
     "unknown" when it can't be read."""
     try:
         return exclusion_of(_filament_for_change(fid))

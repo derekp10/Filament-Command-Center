@@ -831,17 +831,39 @@ window.saveFeedsSection = () => {
     // Sequencing slot_order AFTER the bindings write settles removes the
     // interleave: it now always reads a row that already contains the new
     // slot_targets, so writing the whole extra back is a no-op for them.
+    // Group 67.3: a refused slot order used to read as saved. This never read
+    // the answer (a 400 changed the cached order just the same) and swallowed a
+    // request that got no answer, so the box looked turned until a reload. Now a
+    // refusal keeps the cached order, and says why under the Feeds buttons
+    // (beneath what the bindings save said) and in a 7 s toast; the server
+    // writes the refusal's Activity Log line. No answer is said the same way,
+    // with a log line from here.
+    const slotOrderNotSaved = (why) => {
+        if (!status.className.includes('text-danger')) status.className = 'flex-grow-1 fw-bold text-warning';
+        const before = status.innerText && status.innerText !== 'Saving…' ? `${status.innerText}\n` : '';
+        status.innerText = `${before}⚠️ ${why}`;
+        showToast(`❌ ${why}`, 'error', 7000);
+    };
     const putSlotOrder = () => fetch(`/api/dryer_box/${encodeURIComponent(locId)}/slot_order`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order }),
-    }).then(() => {
+    }).then(async (r) => {
+        let body = null;
+        try { body = await r.json(); } catch (e) { body = null; }
+        if (!r.ok) {
+            const words = body && typeof body.msg === 'string' && body.msg.trim() ? body.msg.trim()
+                : `FCC answered HTTP ${r.status}, so ${locId}'s slot order wasn't saved.`;
+            slotOrderNotSaved(words);
+            return;
+        }
         // Update the cached location so next renderGrid tick picks up the new order
         // without a full reload.
+        const saved = body && (body.order === 'ltr' || body.order === 'rtl') ? body.order : order;
         const locRow = state.allLocations.find(l => l.LocationID === locId);
         if (locRow) {
             locRow.extra = locRow.extra || {};
-            locRow.extra.slot_order = order;
+            locRow.extra.slot_order = saved;
         }
         // Bust the anti-wiggle content-hash cache so refreshManageView actually
         // rerenders — the location's contents haven't changed, only its render
@@ -849,14 +871,24 @@ window.saveFeedsSection = () => {
         // LTR/RTL layout on screen until the user closed and reopened the modal.
         state.lastLocRenderHash = null;
         if (window.refreshManageView) window.refreshManageView(locId);
-    }).catch(() => { /* non-fatal */ });
+    }, () => {
+        // Only the request itself: an error drawing the saved order isn't "no answer".
+        const why = "FCC didn't answer, so the slot order wasn't saved.";
+        slotOrderNotSaved(why);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${locId}: ${why}`, 'WARNING');
+    }).catch((e) => { console.error(e); });
 
     fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_targets }),
     })
-        .then(async r => ({ ok: r.ok, body: await r.json() }))
+        // Group 67.3: an answer that isn't JSON (an error page) is no "network error".
+        .then(async r => {
+            try { return { ok: r.ok, body: await r.json() }; } catch (e) {
+                return { ok: false, body: { error: `FCC answered HTTP ${r.status}, so the feeds weren't saved.` } };
+            }
+        })
         .then(({ ok, body }) => {
             if (ok) {
                 const count = Object.keys(body.slot_targets || {}).length;
@@ -865,7 +897,7 @@ window.saveFeedsSection = () => {
                     status.className = 'flex-grow-1 fw-bold text-warning';
                     const wTxt = warnings.map(w => `⚠️ Slot ${w.slot} → ${w.target}: ${w.reason}`).join('\n');
                     status.innerText = `Saved ${count} binding(s) — ${warnings.length} warning(s)\n${wTxt}`;
-                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 5000);
+                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 7000);
                 } else {
                     status.className = 'flex-grow-1 fw-bold text-success';
                     status.innerText = `✅ Saved ${count} binding(s)`;
@@ -875,14 +907,14 @@ window.saveFeedsSection = () => {
                 status.className = 'flex-grow-1 fw-bold text-danger';
                 const errs = (body.errors || []).map(e => `Slot ${e.slot}: ${e.reason}`).join('; ');
                 status.innerText = errs || body.error || 'Save failed';
-                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 5000);
+                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 7000);
             }
         })
         .catch(e => {
             console.error(e);
             status.className = 'flex-grow-1 fw-bold text-danger';
-            status.innerText = 'Network error';
-            showToast('Feeds save — network error', 'error', 5000);
+            status.innerText = "FCC didn't answer, so the feeds weren't saved.";
+            showToast(`❌ FCC didn't answer, so the feeds for ${locId} weren't saved.`, 'error', 7000);
             if (window.logClientEvent) window.logClientEvent(
                 `❌ Feeds save network error for ${locId}: ${e && e.message ? e.message : 'connection failed'}`,
                 'ERROR'

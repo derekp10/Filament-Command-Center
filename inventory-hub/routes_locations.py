@@ -1415,7 +1415,7 @@ def _vendor_carry(src, dst):
 
 def _carry_landed(rec, carry):
     """Does the kept manufacturer's record (`rec`, raw) hold every value the carry sent?
-    Read back after a carry that reported a failure (its PATCH waits 2 s, so a write can
+    Read back after a carry that reported a failure (its PATCH waits 15 s, so a write can
     land and still say it didn't). A field the record holds blank never counts as
     landed, an extra too (review round 2, S7: a website holding the text "None" read
     as landed on a record with none, as str(None) is "None")."""
@@ -1701,12 +1701,12 @@ def api_merge_vendor(src_vid, dst_vid):
       2. the kept one takes each field it has blank and the merged one doesn't
          (_vendor_carry: External ID, notes, empty spool weight, website), in ONE
          update_vendor_or_raise, before anything moves: a refusal moves nothing, and a
-         failure is read back before it is called one (its PATCH waits 2 s);
+         failure is read back before it is called one (its PATCH waits 15 s);
       3. each filament read once more right before its write (one filed under another
          manufacturer meanwhile is left where it is; one FCC can't read isn't written)
          and moved with update_filament_or_raise({"vendor_id": dst}), one Activity Log
          line each;
-      4. a write whose answer was lost (update_filament's 2 s READ timeout; a refusal
+      4. a write whose answer was lost (update_filament's 15 s READ timeout; a refusal
          Spoolman answered wrote nothing) read back, and counted when it landed, BEFORE
          the re-list (review round 2, S3);
       5. the merged one listed again, strictly, the last read before the delete: one
@@ -1818,11 +1818,14 @@ def api_merge_vendor(src_vid, dst_vid):
             fields_html = html.escape(fields, quote=False)
             was = "was" if len(carry_words) == 1 else "were"
             try:
-                out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
+                # Group 67.3: this route reads its own lost answers back, in its own order.
+                with spoolman_api.caller_reads_back():
+                    out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
             except spoolman_api.SpoolmanRejection as e:
                 err = str(e) or "Spoolman refused it"
-                # Its PATCH waits 2 s for the answer, so a write can land and still report a
-                # failure (review round 1, S4): read the kept one back before calling it one.
+                # Its PATCH waits 15 s for the answer (2 s before Group 67.3), so a write can
+                # land and still report a failure (review round 1, S4): read the kept one back
+                # before calling it one.
                 rec, _answered = spoolman_api.get_vendor_answer(dst_vid)
                 if spoolman_api.is_vendor_record(rec, dst_vid) and _carry_landed(rec, reads["carry"]):
                     state.logger.warning(
@@ -1896,7 +1899,8 @@ def api_merge_vendor(src_vid, dst_vid):
                 unwritten[fid] = "FCC couldn't read it from Spoolman just before moving it"
                 continue
             try:
-                spoolman_api.update_filament_or_raise(fid, {"vendor_id": dst_vid})
+                with spoolman_api.caller_reads_back():   # Group 67.3: read back below, in order
+                    spoolman_api.update_filament_or_raise(fid, {"vendor_id": dst_vid})
             except spoolman_api.SpoolmanRejection as e:
                 err = str(e) or "Spoolman refused it"
                 (lost if spoolman_api.write_may_have_landed(err) else refused)[fid] = err
@@ -1904,7 +1908,7 @@ def api_merge_vendor(src_vid, dst_vid):
             moved.append(fid)
             _moved_line(fid)
 
-        # 4. A move whose answer was lost (update_filament waits 2 s for it, so a write can
+        # 4. A move whose answer was lost (update_filament waits 15 s for it, so a write can
         # land and still report a failure) is read back now, BEFORE the re-list (review
         # round 2, S3: read back after it, each read widened the gap before the delete
         # that nothing guards): one on the kept one landed; one elsewhere, or deleted,

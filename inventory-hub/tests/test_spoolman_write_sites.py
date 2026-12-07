@@ -35,10 +35,10 @@ Three checks:
      check. A direct HTTP call is outside it too, because its failure is the
      caller's own check of the response.
      ALLOWED_DISCARDS names each site whose calls drop such a result on
-     purpose, with how many and why: today only the boot registration,
-     ensure_required_extras' three ensure_extra_field calls (best effort at
-     startup: a field it can't register is that WARNING, and FCC starts
-     anyway). A site with more thrown-away calls than its entry allows has
+     purpose, with how many and why: today none (Group 67.3 took out the boot
+     registration's, ensure_required_extras' three ensure_extra_field calls,
+     which now read each answer and say what failed in one Activity Log
+     line). A site with more thrown-away calls than its entry allows has
      every one of them reported.
      Only those three shapes of a thrown-away result (a bare statement, an
      awaited one, `_ =`) are seen, and only on a call the
@@ -284,10 +284,11 @@ HOW_IT_FAILS = {
     "ensure_extra_field": (
         "returns False when the field isn't registered and Spoolman refused it or didn't "
         "answer, with one hub.log WARNING and no Activity Log line, and sets no "
-        "LAST_SPOOLMAN_ERROR (a refused label update of a field that is there still returns "
-        "True): check the result and say so yourself, naming the field, in an ERROR line "
-        "(state.add_log_entry(..., \"ERROR\", \"ff4444\")) or in an answer the page toasts "
-        "at 7 s"),
+        "LAST_SPOOLMAN_ERROR; spoolman_api.last_field_note() says why ({'why': words}), and "
+        "names the label Spoolman kept for a True whose label update it refused "
+        "({'label_kept': ...}): check the result and say so yourself, naming the field, in "
+        "a log line (state.add_log_entry(..., \"WARNING\", \"ffaa00\"), as "
+        "ensure_required_extras does) or in an answer the page toasts at 7 s"),
     "logic._move_write": (
         f"{WRAPPER_WRITERS['logic._move_write']}, with no log line: {_READ_LAST_ERROR}"),
     "logic._swap_out_write": (
@@ -328,15 +329,9 @@ HOW_IT_FAILS = {
 # one of them reported. test_every_allowed_discard_is_still_used keeps each entry
 # matching the code, so a stale one can't let a new call there drop its result
 # unseen.
-ALLOWED_DISCARDS = {
-    # Its filament, spool and vendor loops, run once at startup (app.py, under
-    # __main__).
-    ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field"): (
-        3, "the boot registration is best effort by design, as its docstring says: a field "
-           "it can't register is the WARNING ensure_extra_field writes to hub.log, FCC starts "
-           "anyway, and there is no request to answer (Spoolman then refuses a write that "
-           "carries that extra, at that write)"),
-}
+# Group 67.3: the boot registration's entry is gone (ensure_required_extras reads each
+# ensure_extra_field answer now, and writes one Activity Log line for what failed).
+ALLOWED_DISCARDS = {}
 
 HTTP_READ_VERBS = frozenset({"get", "head", "options"})
 HTTP_VERB_FUNCS = frozenset({"get", "head", "options", "post", "patch", "put", "delete"})
@@ -1797,8 +1792,10 @@ def test_an_allowed_discard_passes_and_one_more_is_reported():
     # Without the entry each one is reported; and an entry is for its own site only.
     assert len(silent_failures(_boot_sites(3), {})) == 3
     assert len(silent_failures(_boot_sites(3, module="routes_x.py"), allowed)) == 3
-    # The real ALLOWED_DISCARDS is the default.
-    assert silent_failures(_boot_sites(ALLOWED_DISCARDS[BOOT_KEY][0])) == []
+    # The real ALLOWED_DISCARDS is the default, and since Group 67.3 it allows nothing
+    # at the boot registration: each of its calls reads its answer.
+    assert BOOT_KEY not in ALLOWED_DISCARDS
+    assert len(silent_failures(_boot_sites(3))) == 3
 
 
 def test_a_stale_allowance_is_reported():

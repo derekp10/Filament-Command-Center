@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import html
 import json
+import math
 import re
 import threading
 import time
@@ -2339,6 +2340,153 @@ def _merge_extras_with_existing(existing_extras, requested_extras, clears=None):
     return merged
 
 
+# Group 67.3 (C6): a filament or vendor write waits as long as a spool write does. It is
+# a READ timeout: the request has gone out, and Spoolman may be waiting on its database
+# (up to 60 s on SQLite). At 2 s a slow Spoolman showed a failure for a write that
+# landed; a write whose answer is lost all the same is read back once (_read_back_lost).
+_ENTITY_WRITE_TIMEOUT_S = 15
+_READ_BACK_TIMEOUT_S = 3
+
+_CALLER_READS_BACK = threading.local()
+
+
+@contextlib.contextmanager
+def caller_reads_back():
+    """update_filament / update_vendor made inside it don't read a lost answer back
+    themselves (Group 67.3): for a caller that reads its own writes back, in an order
+    of its own (the manufacturer merge, Group 66.9, whose reads around its delete are
+    placed with care). The write fails as it always did, and the caller decides."""
+    was = getattr(_CALLER_READS_BACK, 'on', False)
+    _CALLER_READS_BACK.on = True
+    try:
+        yield
+    finally:
+        _CALLER_READS_BACK.on = was
+
+
+def _same_as_sent(key, want, held):
+    """One field of a write against its read-back: True / False, or None when FCC can't
+    compare them (a list, an object, a value of another kind)."""
+    if want is None:
+        return held is None or held == ''
+    if isinstance(want, bool):
+        return held is want if isinstance(held, bool) else None
+    if isinstance(want, (int, float)):
+        if held is None:
+            return False
+        if isinstance(held, bool) or not isinstance(held, (int, float)):
+            return None
+        return math.isclose(float(want), float(held), rel_tol=1e-9, abs_tol=1e-6)
+    if isinstance(want, str):
+        if held is None:
+            return want == ''
+        if not isinstance(held, str):
+            return None
+        if 'hex' in key:   # color_hex, multi_color_hexes: a hex's case says nothing
+            return want.lower() == held.lower()
+        return want == held
+    return None
+
+
+def _same_extra(want, held):
+    """An extra as sent (its wire form, JSON text) against its read-back: compared as the
+    JSON it holds, so '["a", "b"]' and '["a","b"]' are one value."""
+    if held is None:
+        return False
+    if not isinstance(want, str) or not isinstance(held, str):
+        return None
+    try:
+        return json.loads(want) == json.loads(held)
+    except ValueError:
+        return want == held
+
+
+def _landed_as_sent_record(eid, rec, sent, clears):
+    """Whether record `rec`, read back raw (extras in their wire form) after a write
+    whose answer was lost, holds what `sent` (the PATCH body as it went out) asked:
+    True when every field it sent reads back as sent; False when one doesn't (or the
+    answer isn't record `eid`'s own); None when FCC can't tell: a field it can't
+    compare, or an extra being cleared that Spoolman still holds (a write that landed
+    can leave one, as `_note_uncleared_extras` says). Group 67.3 (C6). `vendor_id`
+    reads back as the record's `vendor.id`; a number matches within a millionth; text
+    exactly (a hex in any case); an extra as the JSON it holds; a clear reads back
+    blank or gone."""
+    if not is_record_of(rec, eid):
+        return False
+    unknown = checked = False
+    for key, want in (sent or {}).items():
+        if key == 'extra':
+            continue
+        if key == 'vendor_id':
+            vendor = rec.get('vendor')
+            held = rec['vendor_id'] if 'vendor_id' in rec else (
+                vendor.get('id') if isinstance(vendor, dict) else None)
+        else:
+            held = rec.get(key)
+        same = _same_as_sent(key, want, held)
+        if same is False:
+            return False
+        if same is None:
+            unknown = True
+        else:
+            checked = True
+    sent_extra = (sent or {}).get('extra')
+    if isinstance(sent_extra, dict):
+        held_extra = rec.get('extra') if isinstance(rec.get('extra'), dict) else {}
+        for key, want in sent_extra.items():
+            held = held_extra.get(key)
+            if key in (clears or {}) or want is None:
+                if _extra_is_blank(held):
+                    checked = True
+                else:
+                    unknown = True   # cleared, or the write never landed: FCC can't tell
+                continue
+            same = _same_extra(want, held)
+            if same is False:
+                return False
+            if same is None:
+                unknown = True
+            else:
+                checked = True
+    if unknown or not checked:
+        return None
+    return True
+
+
+def _read_back_lost(entity, eid, sent, clears):
+    """After a write of `entity` `eid` whose answer was lost (write_may_have_landed), one
+    raw read of the record (Group 67.3, C6): the record (parsed, as a write answers it)
+    when it holds every field `sent` asked, else None, and the write stays failed. Only
+    a write Spoolman may have taken is read back: never a refusal it answered, FCC's own,
+    or one that never connected. One hub.log WARNING either way. Never raises."""
+    err = LAST_SPOOLMAN_ERROR
+    if getattr(_CALLER_READS_BACK, 'on', False) or not write_may_have_landed(err):
+        return None
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/{entity}/{eid}"
+    label = {'filament': 'Filament', 'vendor': 'Manufacturer'}.get(entity, str(entity))
+    try:
+        r = requests.get(url, timeout=_READ_BACK_TIMEOUT_S)
+        rec = r.json() if getattr(r, 'ok', False) else None
+    except Exception as e:
+        state.logger.warning(
+            f"{label} {eid}: the answer to its write was lost ({err}), and reading it back failed "
+            f"too ({type(e).__name__}: {e}), so FCC can't tell whether it saved.")
+        return None
+    verdict = _landed_as_sent_record(eid, rec, sent, clears) if isinstance(rec, dict) else None
+    if verdict:
+        state.logger.warning(
+            f"{label} {eid}: the answer to its write was lost ({err}), but reading it back shows "
+            f"it saved as sent, so it counts as saved.")
+        return rec   # raw, as a write's own answer is
+    why = ("it doesn't hold what was sent" if verdict is False
+           else "FCC couldn't compare what it holds with what was sent")
+    state.logger.warning(
+        f"{label} {eid}: the answer to its write was lost ({err}), and reading it back {why}: "
+        f"left as failed (it may still land).")
+    return None
+
+
 def update_filament(fid, data):
     """Returns the updated filament dict on success, or None on failure.
     The last Spoolman error message is stashed in module-global
@@ -2384,7 +2532,8 @@ def update_filament(fid, data):
     else:
         sanitized = sanitize_outbound_data(data)
     try:
-        r = requests.patch(f"{sm_url}/api/v1/filament/{fid}", json=sanitized, timeout=2)
+        r = requests.patch(f"{sm_url}/api/v1/filament/{fid}", json=sanitized,
+                           timeout=_ENTITY_WRITE_TIMEOUT_S)
         if r.ok:
             LAST_SPOOLMAN_ERROR = None
             out = r.json()
@@ -2396,6 +2545,11 @@ def update_filament(fid, data):
     except Exception as e:
         state.logger.error(f"API Error updating filament {fid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
+        # Group 67.3 (C6): a lost answer may hide a write that landed: read it back once.
+        landed = _read_back_lost('filament', fid, sanitized, clears)
+        if landed is not None:
+            LAST_SPOOLMAN_ERROR = None
+            return landed
     return None
 
 
@@ -2675,7 +2829,8 @@ def update_vendor(vid, data):
     else:
         sanitized = sanitize_outbound_data(data)
     try:
-        r = requests.patch(f"{sm_url}/api/v1/vendor/{vid}", json=sanitized, timeout=2)
+        r = requests.patch(f"{sm_url}/api/v1/vendor/{vid}", json=sanitized,
+                           timeout=_ENTITY_WRITE_TIMEOUT_S)
         if r.ok:
             LAST_SPOOLMAN_ERROR = None
             out = r.json()
@@ -2687,6 +2842,11 @@ def update_vendor(vid, data):
     except Exception as e:
         state.logger.error(f"API Error updating vendor {vid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
+        # Group 67.3 (C6): a lost answer may hide a write that landed: read it back once.
+        landed = _read_back_lost('vendor', vid, sanitized, clears)
+        if landed is not None:
+            LAST_SPOOLMAN_ERROR = None
+            return landed
     return None
 
 
@@ -2774,6 +2934,26 @@ def delete_vendor(vid):
         LAST_SPOOLMAN_ERROR = str(e)[:400]
     return False
 
+# Group 67.3: what this thread's last ensure_extra_field call said beyond its True or
+# False, for a caller that names the field to a person (ensure_required_extras).
+_FIELD_NOTES = threading.local()
+
+
+def last_field_note():
+    """What this thread's last ensure_extra_field call said beyond its answer (Group
+    67.3): {'why': words} with a False (why the field isn't registered, in
+    refusal_words' words), {'label_kept': Spoolman's own label, 'why': words} with a
+    True whose label rename Spoolman refused or didn't answer (the field is
+    registered, and saves work; only its label in Spoolman is out of date), {} for
+    the rest. None when no call has set it since forget_field_note(), as for a
+    test's stand-in."""
+    return getattr(_FIELD_NOTES, 'last', None)
+
+
+def forget_field_note():
+    _FIELD_NOTES.last = None
+
+
 def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, multi=False):
     """Idempotent register-if-missing for a Spoolman extra field schema.
 
@@ -2786,7 +2966,13 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     Edit Filament modal's max-temp / direction extras are always
     available, even on Spoolman instances that pre-date setup_fields.py
     being updated.
+
+    Group 67.3: last_field_note() says why a False is one, and names a label
+    Spoolman kept for a True. A label rename that raised (no answer) is such a
+    True: the field is there. It used to fall through to the except below and
+    answer False, as if the field weren't registered.
     """
+    _FIELD_NOTES.last = {}
     sm_url, _ = config_loader.get_api_urls()
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
@@ -2809,7 +2995,15 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                         update_payload['multi_choice'] = existing_field.get('multi_choice', False)
                         if 'choices' in existing_field:
                             update_payload['choices'] = existing_field['choices']
-                    upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=update_payload, timeout=5)
+                    try:
+                        upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}",
+                                            json=update_payload, timeout=5)
+                    except Exception as e:
+                        state.logger.warning(
+                            f"Could not update Spoolman extra field {entity_type}/{key} label: {e}")
+                        _FIELD_NOTES.last = {'label_kept': existing_field.get('name'),
+                                             'why': refusal_words(str(e))}
+                        return True
                     if upd.ok:
                         state.logger.info(
                             f"Spoolman extra field {entity_type}/{key} label updated: "
@@ -2820,6 +3014,9 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                             f"Could not update Spoolman extra field {entity_type}/{key} label: "
                             f"HTTP {upd.status_code} — {upd.text[:200]}"
                         )
+                        _FIELD_NOTES.last = {
+                            'label_kept': existing_field.get('name'),
+                            'why': refusal_words(f"HTTP {upd.status_code}: {(upd.text or '')[:400]}")}
                 return True
         payload = {"name": name, "field_type": field_type}
         if field_type == "choice":
@@ -2837,8 +3034,10 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
             f"Could not register Spoolman extra field {entity_type}/{key}: "
             f"HTTP {post_r.status_code} — {post_r.text[:200]}"
         )
+        _FIELD_NOTES.last = {'why': refusal_words(f"HTTP {post_r.status_code}: {(post_r.text or '')[:400]}")}
     except Exception as e:
         state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
+        _FIELD_NOTES.last = {'why': refusal_words(str(e))}
     return False
 
 
@@ -2896,15 +3095,66 @@ REQUIRED_VENDOR_EXTRAS = [
 
 def ensure_required_extras():
     """Register any missing Edit-Filament + per-spool-scan + vendor extras
-    with Spoolman. Called once at Flask startup. Failures log a warning but
-    don't block the app — the same fields will keep silently failing to
-    write, but the app stays up so the user can fix Spoolman directly."""
+    with Spoolman. Called once at Flask startup. A failure doesn't block the
+    app: FCC starts, and Spoolman refuses a save that carries a field it
+    doesn't know, until FCC registers it at its next start.
+
+    Group 67.3 (Derek's D1, built on its default: (a) with (b)): it reads each
+    field's answer, and when one wasn't registered, or Spoolman kept an old label,
+    it writes ONE WARNING Activity Log line naming each field by its label and
+    saying why (_startup_fields_words). Only hub.log said so before, so every move
+    refused with "Unknown extra field" after a release that added a field (FCC up
+    a few seconds before Spoolman) came with nothing on the dashboard to say why.
+    A normal start writes nothing. A stand-in for ensure_extra_field that answers
+    None leaves no note and counts as neither."""
+    unregistered, labels_kept = [], []
     for key, name, ftype in REQUIRED_FILAMENT_EXTRAS:
-        ensure_extra_field("filament", key, name, ftype)
+        forget_field_note()
+        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("filament", key, name, ftype))
     for key, name, ftype in REQUIRED_SPOOL_EXTRAS:
-        ensure_extra_field("spool", key, name, ftype)
+        forget_field_note()
+        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("spool", key, name, ftype))
     for key, name, ftype in REQUIRED_VENDOR_EXTRAS:
-        ensure_extra_field("vendor", key, name, ftype)
+        forget_field_note()
+        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("vendor", key, name, ftype))
+    if unregistered or labels_kept:
+        state.add_log_entry(_startup_fields_words(unregistered, labels_kept), "WARNING", "ffaa00")
+
+
+def _note_startup_field(unregistered, labels_kept, name, ok):
+    note = last_field_note() or {}
+    why = str(note.get('why') or '').strip().rstrip('.')
+    if ok is False:
+        unregistered.append((name, why))
+    elif ok and note.get('label_kept') is not None:
+        labels_kept.append((name, str(note.get('label_kept')), why))
+
+
+def _startup_fields_words(unregistered, labels_kept):
+    """The one startup line (Group 67.3), its outside text escaped (Spoolman's words
+    and its own label for a field); FCC's labels are its own. Fields that failed for
+    the same reason share it: "Pre-Box Location (system), Excluded From Low Stock
+    (Spoolman didn't answer in time)"."""
+    esc = lambda s: html.escape(str(s), quote=False)  # noqa: E731
+    parts = []
+    if unregistered:
+        groups = {}
+        for name, why in unregistered:
+            groups.setdefault(why, []).append(name)
+        listed = "; ".join(", ".join(esc(n) for n in names) + (f" ({esc(why)})" if why else "")
+                           for why, names in groups.items())
+        n = len(unregistered)
+        parts.append(f"{n} of FCC's fields {'wasn' if n == 1 else 'weren'}'t registered in Spoolman: "
+                     f"{listed}. Spoolman refuses a save that carries one until FCC registers it at its "
+                     f"next start.")
+    if labels_kept:
+        listed = "; ".join(f"{esc(name)} (it reads \u201c{esc(old)}\u201d there"
+                           + (f"; {esc(why)}" if why else "") + ")"
+                           for name, old, why in labels_kept)
+        n = len(labels_kept)
+        parts.append(f"Spoolman kept the old label for {n} of FCC's fields: {listed}. Saves still work: "
+                     f"only Spoolman's own label is out of date.")
+    return "⚠️ When FCC started, " + " ".join(parts)
 
 
 # --- CHOICE CLEANUP (auto-run at app startup, idempotent) -------------------
