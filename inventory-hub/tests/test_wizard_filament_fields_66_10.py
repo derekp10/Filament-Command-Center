@@ -477,3 +477,30 @@ def test_a_label_scanned_into_density_leaves_the_guess_as_it_was(wizard):
     assert "⚠ 1.27 g/cm³, a guess" in wizard.evaluate(PHYSICAL)
     assert wizard.evaluate("window.__errors") == []
     assert wizard.evaluate("() => window.wizardScanUntracked") == []
+
+
+# --- The walk-check of Group 66.10 (N3): the warning names what is still missing ----------
+
+BOTH_MISSING = ("⚠ Enter the filament's material (PLA, PETG, ...) and its net weight in Physical Specs"
+                " (1000 for a 1 kg spool) before creating it.")
+WEIGHT_MISSING = "⚠ Enter the filament's net weight in Physical Specs (1000 for a 1 kg spool) before creating it."
+
+
+def test_emptying_material_under_the_net_weights_warning_names_both(wizard):
+    """The walk-check of 66.10, N3. Create's warning names the net weight; Material emptied
+    meanwhile leaves the net weight blank all the same, so the warning stays and names both;
+    the material typed again, it names the net weight; the net weight typed, it goes. RED on
+    70dff623: emptying Material took the warning away."""
+    _warned(wizard, "#wiz-fil-weight")
+    assert wizard.evaluate(MISSING) == WEIGHT_MISSING
+    wizard.locator("#wiz-fil-material").fill("")
+    wizard.wait_for_timeout(100)
+    assert wizard.evaluate(MISSING) == BOTH_MISSING
+    wizard.locator("#wiz-fil-material").fill("PLA")
+    wizard.wait_for_timeout(100)
+    assert wizard.evaluate(MISSING) == WEIGHT_MISSING
+    wizard.locator("#wiz-fil-weight").fill("1000")
+    wizard.wait_for_timeout(100)
+    assert "before creating it" not in wizard.evaluate(MISSING), wizard.evaluate(MISSING)
+    assert _posts(wizard, CREATE) == []
+    assert wizard.evaluate("window.__errors") == []

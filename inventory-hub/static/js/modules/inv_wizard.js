@@ -5767,17 +5767,26 @@ const _wizSameFil = (a, b) => (a === undefined ? null : a) === (b === undefined 
 // Group 66.10 (fold (i)): a new filament waits for its material and its net weight, in
 // words on the status line, its box shown and given the keyboard. Save put 'PLA' and 1000
 // in for a blank one, unseen: a spool of 800 g was then counted as 1 kg.
+// The walk-check of 66.10 (N3): the words for what is missing, one box or both.
+const _wizMissingWords = (boxes) => {
+    const material = boxes.includes('wiz-fil-material');
+    const weight = boxes.includes('wiz-fil-weight');
+    if (material && weight) {
+        return "Enter the filament's material (PLA, PETG, ...) and its net weight in Physical Specs"
+            + " (1000 for a 1 kg spool) before creating it.";
+    }
+    return material ? "Enter the filament's material (PLA, PETG, ...) before creating it."
+        : "Enter the filament's net weight in Physical Specs (1000 for a 1 kg spool) before creating it.";
+};
+// The first thing a new filament still lacks for Create (its box and words), and `all` of
+// them in the form's order.
 const _wizNewFilamentMissing = () => {
     const v = (id) => String((document.getElementById(id) || {}).value || '').trim();
-    if (!v('wiz-fil-material')) {
-        return { box: 'wiz-fil-material', words: "Enter the filament's material (PLA, PETG, ...) before creating it." };
-    }
-    const w = parseFloat(v('wiz-fil-weight'));
-    if (!(w > 0)) {
-        return { box: 'wiz-fil-weight',
-                 words: "Enter the filament's net weight in Physical Specs (1000 for a 1 kg spool) before creating it." };
-    }
-    return null;
+    const all = [];
+    if (!v('wiz-fil-material')) all.push('wiz-fil-material');
+    if (!(parseFloat(v('wiz-fil-weight')) > 0)) all.push('wiz-fil-weight');
+    if (!all.length) return null;
+    return { box: all[0], words: _wizMissingWords([all[0]]), all };
 };
 // Found at Group 66.10's picture walk (2026-12-06; came with fold (i)): the warning above stayed
 // after the person typed the material, or a source page filled it, until the next press of
@@ -5797,7 +5806,17 @@ function _wizMissingNoteCheck() {
     if (!msg || msg.innerHTML !== shown.html) { _wizMissingNote = null; return; }
     const mode = wizardState.mode;
     const now = (mode === 'existing' || mode === 'edit_spool') ? null : _wizNewFilamentMissing();
-    if (now && now.box === shown.box) return;
+    // The walk-check of 66.10 (N3): while its own box is still blank the warning stays, naming
+    // what is missing now (Material emptied under the net weight's words took them away, the
+    // net weight still blank).
+    if (now && now.all.includes(shown.box)) {
+        const html = `<span class="text-danger fw-bold">⚠ ${_wizEsc(_wizMissingWords(now.all))}</span>`;
+        if (html !== shown.html) {
+            msg.innerHTML = html;
+            shown.html = msg.innerHTML;
+        }
+        return;
+    }
     msg.innerHTML = '';
     _wizMissingNote = null;
 }
@@ -6819,6 +6838,13 @@ const _wizardSubmitInner = async () => {
                 if (sameForm) {
                     wizardSavedLinks(linksSent);
                     window.wizardSettleLinkRow(linkAtSave, linksSent.product_url);
+                }
+                // The walk-check of 66.10 (N2): and the list reads the spool's weights again, as
+                // after a Save that landed (a weighing this Save carried may let it offer a total
+                // it couldn't, as its line says).
+                if (sameForm) {
+                    const row0w = (wizardState.spoolRows || [])[0];
+                    if (row0w && row0w.offer && row0w.offer.weights) _wizLoadWeights(row0w);
                 }
             }
             // The filament's answer was lost (it may have landed): the next Save sends the
@@ -9398,8 +9424,9 @@ const _wizBlockedTotalWords = (diff) => {
     const fix = diff && diff.blocked_fix;
     if (!fix || !fix.why || fix.total == null) return String((diff && diff.blocked) || '');
     const weigh = "weigh it with ⚖️ Weigh from scale in Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.";
-    return `Prusament's total, ${_wizGrams(fix.total)}, isn't offered yet: ${fix.why}. `
-        + (fix.empty ? `If it isn't empty, ${weigh}` : weigh.charAt(0).toUpperCase() + weigh.slice(1));
+    // The walk-check of 66.10 (N1): a record wrong in any of these ways may be on an empty
+    // spool, so every case says "If it isn't empty" (only `fix.empty` did).
+    return `Prusament's total, ${_wizGrams(fix.total)}, isn't offered yet: ${fix.why}. If it isn't empty, ${weigh}`;
 };
 
 const _wizOfferHtml = (offer) => {

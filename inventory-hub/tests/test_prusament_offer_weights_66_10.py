@@ -39,6 +39,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from test_prusament_offer_66_10 import CANONICAL, HOLD, TEMPLATE, _apply, _clear_row, _details, _offer, _open, _scan
 from test_vendor_merge_page_66_9 import _save_n
 from test_wizard_label_status_58_5 import wizard  # noqa: F401  (the fixture)
@@ -465,9 +467,10 @@ def test_a_refused_total_is_said_beside_the_other_weight_row(wizard):  # noqa: F
 
 FIX = {"total": 1012.0, "empty": False,
        "why": "this spool's record shows 1100 g used against a 1000 g total, which can't be right"}
+# PIN UPDATED DELIBERATELY (the walk-check of 66.10, N1): every case says "If it isn't empty".
 SAYS_FIX = ("⚠️ Prusament's total, 1012 g, isn't offered yet: this spool's record shows 1100 g used against "
-            "a 1000 g total, which can't be right. Weigh it with ⚖️ Weigh from scale in Weight & Scale below, "
-            "then press SAVE CHANGES: this list then offers Prusament's total.")
+            "a 1000 g total, which can't be right. If it isn't empty, weigh it with ⚖️ Weigh from scale in "
+            "Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.")
 
 
 def test_a_total_neither_keep_can_take_says_how_to_put_it_right_here(wizard):  # noqa: F811
@@ -848,4 +851,45 @@ def test_once_nothing_waits_the_list_stops_saying_save_sends_them_again(wizard):
     _ready(wizard)
     assert "weight:spool_weight" not in _rows(wizard)
     assert "Save sends them again" not in _offer(wizard)["words"], _offer(wizard)
+    assert wizard.evaluate("window.__errors") == []
+
+
+# --- The walk-check of Group 66.10 (N1, N2): a total neither keep can take ----------------
+
+@pytest.mark.parametrize("why", [
+    "this spool has no total on record, so FCC can't tell how much is left on it",
+    "this spool's record shows 500 g used and 600 g left, which can't both be right on a 1012 g spool",
+])
+def test_every_fix_says_if_it_isnt_empty(wizard, why):  # noqa: F811
+    """N1. RED on 70dff623: "Weigh it with ..." outright, though such a record may be on an
+    empty spool (only a record with nothing left said "If it isn't empty")."""
+    fix = {"total": 1012.0, "empty": False, "why": why}
+    _open_matching(wizard, {"updates": {}, "rows": [], "used": 500.0,
+                            "remaining": {"current": 600.0, "new": 512.0}, "blocked": REFUSED, "blocked_fix": fix})
+    text = _offer(wizard)["text"]
+    assert (f"⚠️ Prusament's total, 1012 g, isn't offered yet: {why}. If it isn't empty, weigh it with ⚖️ Weigh"
+            " from scale in Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's"
+            " total.") in text, text
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_save_whose_filament_write_was_refused_still_reads_the_weights_again(wizard):  # noqa: F811
+    """N2. The spool's write landed (a weighing with it) and the filament's was refused: the
+    list reads the spool's weights again, as after a Save that landed, and offers the total
+    its line said it would. RED on 70dff623: no read, so the line still said it wasn't."""
+    _open_matching(wizard, {"updates": {}, "rows": [], "used": 1100.0,
+                            "remaining": {"current": -100.0, "new": -100.0}, "blocked": REFUSED,
+                            "blocked_fix": FIX})
+    assert "isn't offered" in _offer(wizard)["text"]
+    _weights(wizard)                             # the record reads 500 g used now
+    wizard.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [EDIT, {
+        "success": False, "spool_saved": True,
+        "msg": "Saved Spool #57, but filament #7's changes weren't saved: Spoolman refused it: database is locked"}])
+    _note(wizard, "weighed")
+    _save_n(wizard, 1)
+    wizard.wait_for_function("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u).length >= 2",
+                             arg=WEIGHTS, timeout=5000)
+    _ready(wizard)
+    text = _offer(wizard)["text"]
+    assert "isn't offered" not in text and "Spool's total" in text, text
     assert wizard.evaluate("window.__errors") == []
