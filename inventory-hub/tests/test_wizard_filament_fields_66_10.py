@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from test_vendor_merge_page_66_9 import LOST_ANSWER, SAVE_STUB, _save_n
 from test_wizard_label_status_58_5 import (CREATE, FIELDS, _open_new_filament, _spool_details,  # noqa: F401
                                            wizard)
@@ -252,3 +254,78 @@ def test_after_a_save_with_no_answer_what_it_sent_goes_again(wizard):
     wizard.locator("#wiz-fil-material").fill("PLA")
     sent = _save_n(wizard, 2)["filament_data"]
     assert [k for k in TOP if k in sent] == ["material"] and sent["material"] == "PLA", sent
+
+
+# --- Found at the picture walk (2026-12-06): Create's warning goes once its box is filled --------
+
+MISSING = "() => (document.getElementById('wiz-status-msg') || {}).textContent || ''"
+TEMPLATE_PLA = {"name": "Prusament PLA Galaxy Black", "material": "PLA", "color_name": "Galaxy Black",
+                "color_hex": "4b4545", "vendor": {"name": "Prusament"}, "weight": 1000, "weight_is_default": False,
+                "spool_weight": 193, "diameter": 1.75, "density": 1.24, "density_source": "fcc_table", "extra": {}}
+
+
+def _warned(page, box):
+    _open_new_filament(page)
+    page.locator(box).fill("")
+    page.locator("#btn-wiz-submit").click()
+    page.wait_for_function("() => /before creating it/.test(document.getElementById('wiz-status-msg').textContent)")
+    assert _posts(page, CREATE) == []
+
+
+@pytest.mark.parametrize("box,how", [
+    ("#wiz-fil-material", "typed"), ("#wiz-fil-material", "a page's fill"),
+    ("#wiz-fil-weight", "typed"), ("#wiz-fil-material", "Existing Filament"),
+])
+def test_creates_warning_goes_once_its_box_is_filled(wizard, box, how):
+    """New Manual Form's warning that a box is missing goes once the person types it, a source
+    page fills it, or the form is no new filament's. RED on d983f4f5 (came with fold (i)): it
+    stayed until the next press of Create."""
+    _warned(wizard, box)
+    if how == "typed":
+        wizard.locator(box).fill("PETG" if box.endswith("material") else "1000")
+    elif how == "a page's fill":
+        wizard.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", TEMPLATE_PLA)
+    else:
+        wizard.evaluate("() => wizardSelectType('existing')")
+    wizard.wait_for_timeout(100)
+    assert "before creating it" not in wizard.evaluate(MISSING), wizard.evaluate(MISSING)
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_creates_warning_stays_while_its_box_is_still_empty(wizard):
+    """A change elsewhere leaves the warning while its box is still empty (a guard: that half
+    holds on d983f4f5 too). Filled, it goes even while another box is missing, and the next
+    press names that one (RED on d983f4f5 at that step: it stayed)."""
+    _warned(wizard, "#wiz-fil-material")
+    wizard.locator("#wiz-fil-color_name").fill("Grey")
+    wizard.wait_for_timeout(100)
+    assert "material" in wizard.evaluate(MISSING)
+    wizard.locator("#wiz-fil-weight").fill("")
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    wizard.wait_for_timeout(100)
+    assert "before creating it" not in wizard.evaluate(MISSING)
+    wizard.locator("#btn-wiz-submit").click()
+    wizard.wait_for_function("() => /net weight/.test(document.getElementById('wiz-status-msg').textContent)")
+    assert _posts(wizard, CREATE) == []
+
+
+def test_a_label_scanned_into_the_empty_box_leaves_the_warning(wizard):
+    """Create's refusal gives Material the keyboard, and a label scanned there goes to the
+    scan path with the box put back empty (66.4), so the warning stays; the material typed
+    afterwards takes it away. A check run at each key took it away at the label's first
+    letter, and 66.4's key journal put the line back, but not the check's memory of it, so
+    the warning then stayed under the material typed afterwards (that variant fails here;
+    d983f4f5 fails at the last step too: it never took the warning away)."""
+    wizard.evaluate("() => { window.__scans = []; window.processScan = (t, s) => { window.__scans.push(t); }; }")
+    _warned(wizard, "#wiz-fil-material")
+    wizard.locator("#wiz-fil-material").focus()
+    wizard.keyboard.type("ID:57", delay=8)          # a scanner types its label, then Enter
+    wizard.keyboard.press("Enter")
+    wizard.wait_for_timeout(700)
+    assert wizard.evaluate("() => window.__scans") == ["ID:57"]
+    assert wizard.locator("#wiz-fil-material").input_value() == ""
+    assert "before creating it" in wizard.evaluate(MISSING), wizard.evaluate(MISSING)
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    wizard.wait_for_timeout(400)
+    assert "before creating it" not in wizard.evaluate(MISSING), wizard.evaluate(MISSING)
+    assert wizard.evaluate("window.__errors") == []

@@ -257,6 +257,10 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
                 wizardState.typedSinceReset.add(e.target);
             }
             _onDirty();
+            // Once no label is arriving (a person's typing: 300 ms after their last key): a
+            // label scanned into the box comes out of it again, and the warning stays
+            // (66.10's picture walk).
+            window.wizardAfterLabel(_wizMissingNoteCheck);
         });
         wizEl.addEventListener('change', (e) => {
             if (_inDialog(e)) return;
@@ -2155,6 +2159,7 @@ window.wizardSelectType = (mode, skipSearch = false) => {
 };
 
 window.wizardValidateSubmit = () => {
+    _wizMissingNoteCheck();      // the form changed under Create's warning (66.10's picture walk)
     const btn = document.getElementById('btn-wiz-submit');
     if (wizardState.lockedAfterSuccess || wizardState.editLoadFailed) {
         btn.disabled = true;
@@ -4605,6 +4610,7 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     // Group 54 review (R2-3): the template is the new filament, so a spool box that
     // follows the filament shows its empty weight now.
     window.wizardFollowFilament();
+    _wizMissingNoteCheck();      // a box the page filled (66.10's picture walk)
 };
 
 // --- Group 48.4: fill a blank Slicer Profile --------------------------------------------
@@ -5730,6 +5736,28 @@ const _wizNewFilamentMissing = () => {
     }
     return null;
 };
+// Found at Group 66.10's picture walk (2026-12-06; came with fold (i)): the warning above stayed
+// after the person typed the material, or a source page filled it, until the next press of
+// Create. It goes once its box is filled, or once the form isn't a new filament's (Existing
+// Filament, Edit Spool); the next press says what is still missing. Only while the line still
+// holds that warning as written: anything written there since is left alone. From the wizard's
+// input and change, the validators and a source page's fill. A declaration (hoisted), since the
+// validators may run before this line has. _wizMissingNote is the warning as Create's press
+// wrote it ({box, html}: its box, and the line as written), so the check clears only that
+// warning, never words written since. Declared here, below the lines the load-order canary's
+// self-tests pin by number; its own run of the page's load finds no call before this line.
+let _wizMissingNote = null;
+function _wizMissingNoteCheck() {
+    const shown = _wizMissingNote;
+    if (!shown) return;
+    const msg = document.getElementById('wiz-status-msg');
+    if (!msg || msg.innerHTML !== shown.html) { _wizMissingNote = null; return; }
+    const mode = wizardState.mode;
+    const now = (mode === 'existing' || mode === 'edit_spool') ? null : _wizNewFilamentMissing();
+    if (now && now.box === shown.box) return;
+    msg.innerHTML = '';
+    _wizMissingNote = null;
+}
 const _wizShowBox = (id) => {
     const box = document.getElementById(id);
     if (!box) return;
@@ -6055,6 +6083,7 @@ const _wizardSubmitInner = async () => {
                 const missing = _wizNewFilamentMissing();
                 if (missing) {
                     msg.innerHTML = `<span class="text-danger fw-bold">⚠ ${_wizEsc(missing.words)}</span>`;
+                    _wizMissingNote = { box: missing.box, html: msg.innerHTML };
                     _wizShowBox(missing.box);
                     window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                     return;
