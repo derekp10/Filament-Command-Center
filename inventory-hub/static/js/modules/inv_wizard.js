@@ -730,7 +730,7 @@ const _wizEmptyWeightSummaryMark = () => {
 
 const _wizSectionSummarizers = {
     'wiz-fil-physical-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const dia = v('wiz-fil-diameter');
         const den = v('wiz-fil-density');
         const wt = v('wiz-fil-weight');
@@ -747,10 +747,10 @@ const _wizSectionSummarizers = {
         return parts.join(' · ');
     },
     'wiz-fil-color-panel': () => {
-        const name = (document.getElementById('wiz-fil-color_name')?.value || '').trim();
-        const hex0 = (document.getElementById('wiz-fil-color_hex_0')?.value || '').trim();
+        const name = String(document.getElementById('wiz-fil-color_name')?.value ?? '').trim();
+        const hex0 = String(document.getElementById('wiz-fil-color_hex_0')?.value ?? '').trim();
         const extras = Array.from(document.querySelectorAll('#wiz-fil-color-extra-container input[type="text"]'))
-            .map(el => (el.value || '').trim()).filter(Boolean);
+            .map(el => String(el.value ?? '').trim()).filter(Boolean);
         const allHexes = [hex0, ...extras].filter(h => h && h !== '#FFFFFF');
         if (!name && allHexes.length === 0) return '';
         const dir = document.getElementById('wiz-fil-color-direction')?.value || 'longitudinal';
@@ -765,7 +765,7 @@ const _wizSectionSummarizers = {
         return `<span class="d-inline-flex align-items-center">${swatch}<span class="text-light">${_wizEscape(label)}</span>${hexTag}</span>`;
     },
     'wiz-fil-temps-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const nMin = v('wiz-fil-settings_extruder_temp'), nMax = v('wiz-fil-nozzle_temp_max');
         const bMin = v('wiz-fil-settings_bed_temp'),     bMax = v('wiz-fil-bed_temp_max');
         const parts = [];
@@ -783,7 +783,7 @@ const _wizSectionSummarizers = {
         return filled === 0 ? '' : `${filled} field${filled === 1 ? '' : 's'} set`;
     },
     'wiz-spool-weight-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const empty = v('wiz-spool-empty_weight');
         const initial = v('wiz-spool-initial_weight');
         const remaining = v('wiz-spool-remaining');
@@ -799,7 +799,7 @@ const _wizSectionSummarizers = {
         return parts.join(' · ');
     },
     'wiz-spool-metadata-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const price = v('wiz-spool-price');
         const comment = v('wiz-spool-comment');
         const url = v('wiz-spool-purchase_url');
@@ -4611,6 +4611,11 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     // follows the filament shows its empty weight now.
     window.wizardFollowFilament();
     _wizMissingNoteCheck();      // a box the page filled (66.10's picture walk)
+    // Found at Group 66.10's picture walk (older): the section summaries kept the figures
+    // from before the fill (Physical Specs read "1.24 g/cm³" beside a Density box showing
+    // 1.27): the fill writes its boxes as code, and only a bubbling input or change redrew
+    // them, which a vendor FCC knows (wizardComboboxSet) or no vendor never sent.
+    window.wizardRefreshAllSectionSummaries();
 };
 
 // --- Group 48.4: fill a blank Slicer Profile --------------------------------------------

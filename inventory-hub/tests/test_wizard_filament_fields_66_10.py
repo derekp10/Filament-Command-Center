@@ -329,3 +329,28 @@ def test_a_label_scanned_into_the_empty_box_leaves_the_warning(wizard):
     wizard.wait_for_timeout(400)
     assert "before creating it" not in wizard.evaluate(MISSING), wizard.evaluate(MISSING)
     assert wizard.evaluate("window.__errors") == []
+
+
+# --- Found at the picture walk (2026-12-06; older): a page's fill redraws the summaries -----
+
+TEMPLATE_ZIRCON = {"name": "PETG Zircon Grey", "material": "PETG Zircon", "color_name": "Grey",
+                   "color_hex": "808080", "weight": 1000, "weight_is_default": False, "spool_weight": 193,
+                   "diameter": 1.75, "density": 1.27, "density_source": "fcc_table", "extra": {}}
+PHYSICAL = ("() => (document.querySelector('button.fcc-wiz-section-toggle[data-bs-target$=wiz-fil-physical-panel]"
+            " .fcc-wiz-section-summary') || {}).textContent || ''")
+
+
+@pytest.mark.parametrize("vendor", [None, "Some Brand"])
+def test_a_pages_fill_redraws_the_physical_specs_summary(wizard, vendor):
+    """A source page's fill left the Physical Specs summary at the figures from before it,
+    "1.24 g/cm³" beside a Density box showing 1.27 and no tare, unless its vendor was one FCC
+    didn't know (that branch's change bubbles). RED on d983f4f5 for both: no vendor, and one
+    FCC knows ("Some Brand", the harness's)."""
+    _open_new_filament(wizard)
+    assert "1.24 g/cm³" in wizard.evaluate(PHYSICAL)
+    template = dict(TEMPLATE_ZIRCON, **({"vendor": {"name": vendor}} if vendor else {}))
+    wizard.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", template)
+    assert wizard.locator("#wiz-fil-density").input_value() == "1.27"
+    summary = wizard.evaluate(PHYSICAL)
+    assert "1.27 g/cm³" in summary and "193g tare" in summary, summary
+    assert wizard.evaluate("window.__errors") == []
