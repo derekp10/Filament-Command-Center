@@ -18,7 +18,9 @@ total's correction keeps the used grams or the grams left.
   called one that didn't come. Neither reached the Activity Log.
 - E9 (older than 66.10): a second Prusament scan opens its window in this one's place, and
   an answer that came after was said only on the window that was gone (and in a toast
-  under the new one).
+  under the new one). Since 66.10's picture walk (walk 9) an Update holds the next scan
+  until its answer is in (test_prusament_verify_dashboard_66_10.py), so the answer is said
+  on its own window, and one closed while it waited says it in a toast and the log.
 - B2's dashboard half: a total's keep was chosen against the used grams the window
   showed, and Update didn't send them, so the server couldn't refuse a total whose used
   grams moved since (a print charged, a weighing elsewhere).
@@ -267,46 +269,40 @@ def test_an_answer_that_isnt_json_is_one_fcc_couldnt_read(wiz):  # noqa: F811
 
 
 # --- E9: an answer that comes after its window is gone ----------------------------------
+# Since 66.10's picture walk (walk 9) no second Prusament window opens while an Update waits
+# for its answer: the scan waits. A window can still be closed while it waits (Done, Escape),
+# and its answer is then a toast, and a log line the server didn't write.
 
-def _late_line(page, sid=57):
-    """The window up now's line for spool `sid`'s late answer (the check of the review's
-    fixes: a line of its own per spool, #pm-late-notices; it was the weight notice)."""
-    return page.evaluate("""(s) => { const n = document.querySelector(
-        '#fcc-prusament-matched-overlay #pm-late-notices [data-late-sid="' + s + '"]');
-        return n ? n.textContent : null; }""", str(sid))
-
-
-def _first_window_answered_under_the_second(page, answer):
+def _answered_after_done(page, answer):
     page.evaluate("(u) => { window.__answers[u] = '__hold__'; }", APPLY)
     _open(page, _res(sid=57))
     page.locator("#pm-update-weights").click()
     page.wait_for_function("(u) => window.__held && window.__held[u]", arg=APPLY)
-    _open(page, _res(sid=58))                       # the next Prusament QR, before the answer
-    assert page.locator("#fcc-prusament-matched-overlay").count() == 1
+    page.locator("#pm-done").click()                # closed while its answer is on its way
+    page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
     page.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, answer])
-    page.wait_for_function("() => !!document.querySelector('#fcc-prusament-matched-overlay "
-                           "#pm-late-notices [data-late-sid=\"57\"]')", timeout=5000)
 
 
-def test_a_refusal_after_its_window_is_gone_is_said_on_the_window_up_now(wiz):  # noqa: F811
-    """RED on the base: said only on #57's window, which was gone."""
+def test_a_refusal_after_its_window_is_closed_is_a_toast_naming_its_spool(wiz):  # noqa: F811
+    """Guard, in the place of E9's case of a second window (since 66.10's picture walk, walk 9,
+    none opens while the answer is on its way): the refusal is a toast, on no window."""
     msg = "Spool #57's weights weren't changed: Spoolman refused it: database is locked."
-    _first_window_answered_under_the_second(wiz, {"status": "error", "msg": msg})
-    assert "#58" in wiz.locator("#fcc-prusament-matched-overlay").inner_text()
-    assert _late_line(wiz) == msg, _late_line(wiz)
-    assert _notice(wiz)["shown"] is False, _notice(wiz)          # #58's own notice is #58's
-    # #58's own Update still works.
-    assert not wiz.locator("#pm-update-weights").is_disabled()
+    _answered_after_done(wiz, {"status": "error", "msg": msg})
+    wiz.wait_for_function("(m) => Array.from(document.querySelectorAll('#toast-container .toast-msg'))"
+                          ".some((t) => t.textContent.includes(m))", arg=msg, timeout=5000)
+    assert wiz.locator("#fcc-prusament-matched-overlay").count() == 0
+    assert any(t["m"] == msg and t["k"] == "error" for t in _toasts(wiz)), _toasts(wiz)
 
 
-def test_a_keep_refused_after_its_window_is_gone_names_its_spool_and_is_logged(wiz):  # noqa: F811
-    """RED on the base. The server writes no Activity Log line for a keep it can't make, and
-    its words don't name the spool: on #58's window they must."""
-    _first_window_answered_under_the_second(wiz, {
+def test_a_keep_refused_after_its_window_is_closed_names_its_spool_and_is_logged(wiz):  # noqa: F811
+    """Guard. The server writes no Activity Log line for a keep it can't make, and its words
+    don't name the spool: the toast and the line must."""
+    _answered_after_done(wiz, {
         "status": "blocked",
         "msg": "Keeping its 1100 g used would leave nothing on a 1000 g spool. Nothing was changed."})
     words = "Spool #57: Keeping its 1100 g used would leave nothing on a 1000 g spool. Nothing was changed."
-    assert _late_line(wiz) == words, _late_line(wiz)
+    wiz.wait_for_function("(m) => Array.from(document.querySelectorAll('#toast-container .toast-msg'))"
+                          ".some((t) => t.textContent.includes(m))", arg=words, timeout=5000)
     assert {"msg": f"⚠️ {words}", "level": "WARNING"} in _logs(wiz), _logs(wiz)
 
 

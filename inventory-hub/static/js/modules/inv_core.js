@@ -385,6 +385,26 @@ window.fccHoldScans = (question) => {
     return release;
 };
 
+// --- A WINDOW WAITING FOR ITS ANSWER HOLDS THE NEXT SCAN (Group 66.10's picture walk) ---
+// Derek, 2026-12-06 (walk 9: "Wait for each answer", then "Hold on a refusal"): the
+// dashboard's Prusament window said an earlier spool's answer on the next spool's window,
+// which read as the spool on screen. A window whose answer is on its way, or whose refusal
+// is up, holds the scans: while any hold stands, a scan read waits in the scan queue, in
+// the order read (scripts.html's scanFrozen), and goes out once every hold is released. A
+// person's press inside the holding window `el` still goes while scans wait
+// (personMayPress): it is what frees them. Returns release() (a second call does nothing).
+window.fccScansWait = (el) => {
+    if (!(state.scanWaits instanceof Set)) state.scanWaits = new Set();
+    const wait = { el };
+    state.scanWaits.add(wait);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        if (state.scanWaits instanceof Set) state.scanWaits.delete(wait);
+    };
+};
+
 // --- A SPOOL AS A COLOUR TILE (Group 58; Derek, 2026-11-03) ---
 // The audit panel's look for a spool in a list nobody presses: Done's question and the
 // audit's report window. Its swatch (makeSwatchHtml, as the panel's tiles), its name

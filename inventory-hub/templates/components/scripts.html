@@ -274,9 +274,12 @@
         // into a page as a script of its own.)
         state.scanQueue = state.scanQueue || [];
         state.scanQueueTimer = state.scanQueueTimer || null;
+        // Group 66.10's picture walk (walk 9): and while a window holds the scans for its
+        // answer (window.fccScansWait, inv_core.js: the Prusament window's Update).
         function scanFrozen() {
             const g = document.getElementById('focus-guard');
-            return (g && g.style.display === 'flex') || state.processing;
+            return (g && g.style.display === 'flex') || state.processing
+                || !!(state.scanWaits && state.scanWaits.size);
         }
         function drainScanQueue() {
             const queue = state.scanQueue;
@@ -347,8 +350,19 @@
         // head, a Quick-Swap tile) asks it too, or its press under the dim lifts
         // the dim and lets the next scan past the queue (Group 50 review).
         function personMayPress(e, el) {
-            if (e.repeat || state.scanQueue.length) return false;
+            if (e.repeat) return false;
+            if (state.scanQueue.length && !pressFreesHeldScans(el)) return false;
             return mouseCouldReach(el);
+        }
+        // Group 66.10's picture walk (walk 9): scans that wait only for a window's answer or
+        // its Done (window.fccScansWait) wait for that window, so a person's press inside it
+        // (Done, after a refusal) is what lets them go, never one that jumps them. A scan
+        // being answered, or the focus guard, still holds every press.
+        function pressFreesHeldScans(el) {
+            const g = document.getElementById('focus-guard');
+            if ((g && g.style.display === 'flex') || state.processing) return false;
+            const waits = state.scanWaits ? Array.from(state.scanWaits) : [];
+            return waits.some((w) => !!(w && w.el && typeof w.el.contains === 'function' && w.el.contains(el)));
         }
         // A Space asks this part only: it presses as a click does, and a press that has
         // to wait for the queue takes its turn there (window.sendInScanOrder), as a

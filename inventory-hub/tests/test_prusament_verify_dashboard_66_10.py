@@ -14,9 +14,14 @@ The check found:
     its window in this one's place) was said on the new window's weight notice: a window
     with no weight section said nothing, #58's answer replaced #57's, #58's own Update
     cleared it, a success was only a toast under the window, and an error the server
-    logged nothing of reached no log. Each spool now has a line of its own on the window
-    up now (#pm-late-notices), and the page logs what the server didn't (its answers say
-    `logged`).
+    logged nothing of reached no log. Each spool had a line of its own on the window up
+    now (#pm-late-notices), and the page logs what the server didn't (its answers say
+    `logged`). Derek at 66.10's picture walk (2026-12-06, walk 9): "I read it as that
+    current spool on first glance"; he picked "Wait for each answer", then "Hold on a
+    refusal": an Update holds the next scan until its answer is in, so each answer is
+    said on its own window (a success frees the scans at once; a refusal, or no answer,
+    keeps the window up, saying the next scan waits until Done). Those cases are below,
+    and fail on dbe9ce81 but for the guards.
   - [13]: a scan typed on a keep radio (data-fcc-scan-radio) went to processScan straight,
     so it went out while the scan before it was still answered, and a slot label could be
     answered before the spool scanned just before it (Group 57 review, round 11). It goes
@@ -149,127 +154,181 @@ def _hold_update(page, sid, keep_as=None):
         page.evaluate("(a) => { window[a[1]] = window.__held[a[0]]; window.__held[a[0]] = null; }", [APPLY, keep_as])
 
 
-def _open_plain(page, sid):
-    """Spool `sid`'s window for a QR whose weights match: no weight section."""
-    res = _res(sid=sid)
-    res["spool_weight"] = None
-    page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
-    page.wait_for_function("(s) => { const o = document.getElementById('fcc-prusament-matched-overlay');"
-                           " return o && o.innerText.includes('Spool #' + s); }", arg=sid)
+# Picture walk (Derek, 2026-12-06, walk 9): each Update's answer on its own window. RED on
+# dbe9ce81 but for the guards: the scans went out at once, and the window said nothing.
+
+HOLD_NOTE = "The next scan waits until you press Done."
 
 
-def _late(page):
-    """The window up now's late lines, {sid: (text, class)}."""
-    return page.evaluate("""() => { const a = document.querySelector('#fcc-prusament-matched-overlay #pm-late-notices');
-        if (!a || a.style.display === 'none') return {};
-        const out = {};
-        Array.from(a.children).forEach((n) => { out[n.dataset.lateSid] = [n.textContent, n.className]; });
-        return out; }""")
+def _scanning(page):
+    """The page's scan accumulator, and scans that go out recorded (never answered)."""
+    page.add_script_tag(content=_accumulator())
+    page.evaluate(HOLD_SCANS)
 
 
-def _wait_late(page, sid):
-    page.wait_for_function("(s) => !!document.querySelector("
-                           "'#fcc-prusament-matched-overlay #pm-late-notices [data-late-sid=\"' + s + '\"]')",
-                           arg=str(sid), timeout=5000)
+def _scan_typed(page, text):
+    page.evaluate("() => { if (document.activeElement && document.activeElement !== document.body)"
+                  " document.activeElement.blur(); }")
+    _keys(page, list(text) + ["Enter"])
 
 
-def test_a_late_answer_is_said_on_a_window_with_no_weight_section_and_logged(wiz):  # noqa: F811
-    """#57's Update is answered after #58's window (its weights match) opened in its place,
-    with words the server logged nothing of. RED on d6fee8ba: only a toast under #58's
-    window, and no log line."""
+def _queued(page):
+    return page.evaluate("() => state.scanQueue.map((q) => q.text)")
+
+
+def _sent(page):
+    return page.evaluate("window.__scanPosts")
+
+
+def _hold_note(page):
+    return page.evaluate("""() => { const n = document.querySelector('#fcc-prusament-matched-overlay #pm-hold-note');
+        return n && n.style.display !== 'none' ? n.textContent : null; }""")
+
+
+def test_a_scan_read_while_update_is_out_waits_for_its_answer(wiz):  # noqa: F811
+    """A success frees it at once, the window closing."""
+    _scanning(wiz)
     _hold_update(wiz, 57)
-    _open_plain(wiz, 58)
+    _scan_typed(wiz, "ID:58")
+    wiz.wait_for_timeout(400)
+    assert _sent(wiz) == [] and _queued(wiz) == ["ID:58"], (_sent(wiz), _queued(wiz))
+    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, SUCCESS])
+    wiz.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
+    wiz.wait_for_function("() => window.__scanPosts.length === 1", timeout=3000)
+    assert _sent(wiz) == ["ID:58"]
+    assert wiz.evaluate("() => state.scanWaits.size") == 0
+    assert wiz.evaluate("window.__errors") == []
+
+
+@pytest.mark.parametrize("answer,words", [
+    ({"status": "error", "msg": UNREAD_57}, UNREAD_57),
+    ({"status": "changed", "logged": True, "msg": "Spool #57's total is 1050 g now, not the 1000 g shown when "
+      "you chose, so nothing was changed. Look at it again and choose."}, "Spool #57's total is 1050 g now"),
+], ids=["error", "changed"])
+def test_after_a_refusal_the_scan_waits_until_done(wiz, answer, words):  # noqa: F811
+    """The refusal stays on its own window, which says the scan waits; Enter on Done, with
+    the scan waiting, lets it go (a person's Enter is refused while a scan waits, but not
+    one that frees it)."""
+    _scanning(wiz)
+    _hold_update(wiz, 57)
+    _scan_typed(wiz, "ID:58")
+    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, answer])
+    wiz.wait_for_function("(m) => document.getElementById('pm-weight-notice').textContent.includes(m)", arg=words)
+    assert _hold_note(wiz) == HOLD_NOTE
+    wiz.wait_for_timeout(500)
+    assert _sent(wiz) == [] and _queued(wiz) == ["ID:58"], (_sent(wiz), _queued(wiz))
+    wiz.locator("#pm-done").focus()
+    wiz.keyboard.press("Enter")
+    wiz.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
+    wiz.wait_for_function("() => window.__scanPosts.length === 1", timeout=3000)
+    assert _sent(wiz) == ["ID:58"]
+    assert wiz.evaluate("window.__errors") == []
+
+
+def test_after_no_answer_the_scan_waits_until_escape(wiz):  # noqa: F811
+    _scanning(wiz)
+    wiz.evaluate("(u) => { window.__answers[u] = '__reject__'; }", APPLY)
+    _open(wiz, _res(sid=57))
+    wiz.locator("#pm-update-weights").click()
+    wiz.wait_for_function("() => document.getElementById('pm-weight-notice').textContent.includes(\"FCC didn't answer\")")
+    assert _hold_note(wiz) == HOLD_NOTE
+    assert not wiz.locator("#pm-update-weights").is_disabled()    # a second press is checked first
+    _scan_typed(wiz, "ID:58")
+    wiz.wait_for_timeout(400)
+    assert _sent(wiz) == [] and _queued(wiz) == ["ID:58"], (_sent(wiz), _queued(wiz))
+    wiz.keyboard.press("Escape")
+    wiz.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
+    wiz.wait_for_function("() => window.__scanPosts.length === 1", timeout=3000)
+    assert _sent(wiz) == ["ID:58"]
+
+
+def test_a_window_closed_while_its_update_is_out_holds_the_scan_until_the_answer(wiz):  # noqa: F811
+    """Done while the answer is on its way: the scan still waits for it, and the answer is a
+    toast and a log line (no window of its own any more)."""
+    _scanning(wiz)
+    _hold_update(wiz, 57)
+    wiz.locator("#pm-done").click()
+    wiz.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
+    _scan_typed(wiz, "ID:58")
+    wiz.wait_for_timeout(400)
+    assert _sent(wiz) == [] and _queued(wiz) == ["ID:58"], (_sent(wiz), _queued(wiz))
     wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "error", "msg": UNREAD_57}])
-    _wait_late(wiz, 57)
-    text, cls = _late(wiz)["57"]
-    assert text == UNREAD_57 and "text-danger" in cls, _late(wiz)
+    wiz.wait_for_function("() => window.__scanPosts.length === 1", timeout=3000)
+    assert _sent(wiz) == ["ID:58"]
+    toasts = wiz.evaluate("() => Array.from(document.querySelectorAll('#toast-container .toast-msg'))"
+                          ".map((t) => t.textContent)")
+    assert any(UNREAD_57 in t for t in toasts), toasts
     assert {"msg": f"❌ {UNREAD_57}", "level": "ERROR"} in _logs(wiz), _logs(wiz)
 
 
-def test_two_late_answers_keep_a_line_each(wiz):  # noqa: F811
-    """#57's and #58's Updates are both answered under #59's window: each keeps its line.
-    RED on d6fee8ba: #58's words replaced #57's on the one notice."""
-    _hold_update(wiz, 57, keep_as="__held57")
-    _hold_update(wiz, 58)
-    _open(wiz, _res(sid=59))
-    wiz.evaluate("(a) => window.__held57(a)", {"status": "blocked", "msg": "Spool #57 is archived, so its weights "
-                                                "weren't changed (that would bring it back into stock)."})
-    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "error", "logged": True,
-                 "msg": "Spool #58's weights weren't changed: Spoolman refused it: database is locked."}])
-    _wait_late(wiz, 57)
-    _wait_late(wiz, 58)
-    late = _late(wiz)
-    assert set(late) == {"57", "58"}, late
-    assert late["57"][0].startswith("Spool #57 is archived") and "text-warning" in late["57"][1], late
-    assert late["58"][0].startswith("Spool #58's weights weren't changed") and "text-danger" in late["58"][1], late
-    # #59's own notice is untouched, and its Update still works.
-    assert wiz.evaluate("() => document.getElementById('pm-weight-notice').style.display") == "none"
-    assert not wiz.locator("#pm-update-weights").is_disabled()
+def test_an_answer_the_server_logged_is_not_logged_again(wiz):  # noqa: F811
+    """Guard: `changed` and a refused write have the server's own line, and a success too."""
+    for answer in ({"status": "changed", "logged": True, "msg": "Spool #57's total is 1050 g now, not the 1000 g "
+                    "shown when you chose, so nothing was changed. Look at it again and choose."},
+                   {"status": "error", "logged": True,
+                    "msg": "Spool #57's weights weren't changed: Spoolman refused it: database is locked."},
+                   SUCCESS):
+        wiz.evaluate("(u) => { if (window.__held) window.__held[u] = null; }", APPLY)
+        _hold_update(wiz, 57)
+        wiz.locator("#pm-done").click()
+        wiz.wait_for_selector("#fcc-prusament-matched-overlay", state="detached")
+        wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, answer])
+        wiz.wait_for_function("() => !state.scanWaits || state.scanWaits.size === 0", timeout=3000)
+        wiz.wait_for_timeout(200)
+    assert not [b for b in _logs(wiz) if "#57" in b["msg"]], _logs(wiz)
 
 
-def test_a_late_success_is_said_on_the_window_up_now(wiz):  # noqa: F811
-    """RED on d6fee8ba: a success was only a toast, under the window up now."""
+def test_no_other_window_says_an_earlier_spools_answer(wiz):  # noqa: F811
+    """Walk 9's whole point: the next QR's window opens only after #57's answer, which was
+    said on #57's own window first, and it says nothing of #57 (the late lines are gone).
+    RED on dbe9ce81: #58's window opened at once, and #57's answer came on it."""
+    wiz.add_script_tag(content=_accumulator())
+    wiz.evaluate("(r) => { window.__answers['/api/identify_scan'] = r; }", _res(sid=58))
     _hold_update(wiz, 57)
-    _open(wiz, _res(sid=58))
-    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, SUCCESS])
-    _wait_late(wiz, 57)
-    text, cls = _late(wiz)["57"]
-    assert text == "📦 Updated Spool #57's weights from its Prusament page, kept its 300 g used." and "text-success" in cls
-    assert not [b for b in _logs(wiz) if "Spool #57" in b["msg"]], _logs(wiz)       # the server's own line
+    _scan_typed(wiz, "ID:58")
+    wiz.wait_for_timeout(400)
+    assert "Spool #57" in wiz.locator("#fcc-prusament-matched-overlay").inner_text()
+    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "error", "msg": UNREAD_57}])
+    wiz.wait_for_function("(m) => document.getElementById('pm-weight-notice').textContent === m", arg=UNREAD_57)
+    assert "Spool #57" in wiz.locator("#fcc-prusament-matched-overlay").inner_text()
+    wiz.locator("#pm-done").click()
+    wiz.wait_for_function("() => { const o = document.getElementById('fcc-prusament-matched-overlay');"
+                          " return !!o && o.innerText.includes('Spool #58'); }", timeout=5000)
+    text = wiz.locator("#fcc-prusament-matched-overlay").inner_text()
+    assert "#57" not in text, text
+    assert wiz.locator("#pm-late-notices").count() == 0
+    assert wiz.evaluate("window.__errors") == []
 
 
-def test_the_windows_own_update_leaves_a_late_line_alone(wiz):  # noqa: F811
-    """#57's refusal is said on #58's window; then #58's own Update is refused: #58's words go
-    on its own notice and #57's line stays. RED on d6fee8ba: #58's Update cleared #57's
-    words from the one notice and put its own there."""
-    _hold_update(wiz, 57)
-    _open(wiz, _res(sid=58))
-    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "changed", "logged": True,
-                 "msg": "Spool #57's total is 1050 g now, not the 1000 g shown when you chose, so nothing was "
-                        "changed. Look at it again and choose."}])
-    _wait_late(wiz, 57)
-    mine = "Spool #58's weights weren't changed: Spoolman refused it: database is locked."
-    wiz.evaluate("(a) => { window.__answers[a[0]] = a[1]; }", [APPLY, {"status": "error", "logged": True, "msg": mine}])
-    wiz.locator("#pm-update-weights").click()
-    wiz.wait_for_function("(m) => document.getElementById('pm-weight-notice').textContent === m", arg=mine)
-    assert _late(wiz)["57"][0].startswith("Spool #57's total is 1050 g now"), _late(wiz)
+def test_a_scan_waiting_for_another_answer_still_holds_a_press(wiz):  # noqa: F811
+    """Guard: only scans the window holds let its own press go. A scan being answered (the
+    processing dim) holds a person's Enter on Done as it always did."""
+    _scanning(wiz)
+    _open(wiz, _res(sid=57))
+    _scan_typed(wiz, "ID:58")                     # goes out, never answered: FCC is busy
+    wiz.wait_for_function("() => window.__scanPosts.length === 1")
+    _scan_typed(wiz, "ID:59")
+    wiz.wait_for_timeout(300)
+    assert _queued(wiz) == ["ID:59"], _queued(wiz)
+    wiz.locator("#pm-done").focus()
+    wiz.keyboard.press("Enter")
+    wiz.wait_for_timeout(300)
+    assert wiz.locator("#fcc-prusament-matched-overlay").count() == 1
 
 
-def test_a_late_answer_the_server_logged_is_not_logged_again(wiz):  # noqa: F811
-    """Guard: `changed` and a refused write have the server's own line."""
-    _hold_update(wiz, 57, keep_as="__held57")
-    _hold_update(wiz, 60)
-    _open(wiz, _res(sid=58))
-    wiz.evaluate("(a) => window.__held57(a)", {"status": "changed", "logged": True,
-                 "msg": "Spool #57's total is 1050 g now, not the 1000 g shown when you chose, so nothing was "
-                        "changed. Look at it again and choose."})
-    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "error", "logged": True,
-                 "msg": "Spool #60's weights weren't changed: Spoolman refused it: database is locked."}])
-    _wait_late(wiz, 57)
-    _wait_late(wiz, 60)
-    assert not [b for b in _logs(wiz) if "#57" in b["msg"] or "#60" in b["msg"]], _logs(wiz)
-
-
-@pytest.mark.parametrize("answer,tone", [
-    ({"status": "error", "msg": UNREAD_57}, "error"),
-    ({"status": "blocked", "msg": "Spool #57 is archived, so its weights weren't changed."}, "warning"),
-    (SUCCESS, "success"),
-])
-def test_a_late_line_is_readable(wiz, answer, tone):  # noqa: F811
-    """Each tone on the window's #1e1e1e (global.css's dark-container rules). RED on
-    d6fee8ba: no line at all."""
-    wiz.add_style_tag(content=BOOTSTRAP_TONES + ":root { --bs-success-rgb: 25,135,84; }"
-                      ".text-success { --bs-text-opacity: 1; color: rgba(var(--bs-success-rgb), var(--bs-text-opacity)) !important; }")
+def test_the_hold_note_is_readable(wiz):  # noqa: F811
+    """On the window's #1e1e1e, in Bootstrap's info tone (the window's own title's)."""
+    wiz.add_style_tag(content=BOOTSTRAP_TONES + ":root { --bs-info-rgb: 13,202,240; }"
+                      ".text-info { --bs-text-opacity: 1; color: rgba(var(--bs-info-rgb), var(--bs-text-opacity)) !important; }")
     wiz.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     _hold_update(wiz, 57)
-    _open(wiz, _res(sid=58))
-    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, answer])
-    _wait_late(wiz, 57)
-    win = wiz.locator("#fcc-prusament-matched-overlay #pm-late-notices")
-    lines = [o for o in conftest.contrast_offenders(win)]
-    scored = conftest.contrast_offenders(win, min_ratio=100)
-    assert scored, "the late line wasn't scored"
-    assert lines == [], (tone, lines)
+    wiz.evaluate("(a) => window.__held[a[0]](a[1])", [APPLY, {"status": "error", "msg": UNREAD_57}])
+    wiz.wait_for_function("() => document.getElementById('pm-hold-note').style.display !== 'none'")
+    win = wiz.locator("#fcc-prusament-matched-overlay")
+    note = [o for o in conftest.contrast_offenders(win) if o.get("id") == "pm-hold-note"]
+    scored = [o for o in conftest.contrast_offenders(win, min_ratio=100) if o.get("id") == "pm-hold-note"]
+    assert scored, "the hold note wasn't scored"
+    assert note == [], note
 
 
 # --- B2's dashboard half: the weighing the keep was chosen against ----------------------

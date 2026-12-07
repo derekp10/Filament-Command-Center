@@ -1828,6 +1828,9 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
         section = page.locator("#fcc-prusament-matched-overlay #pm-weight-section")
         assert [o for o in conftest.contrast_offenders(section) if o.get("id") == "pm-weight-notice"] == []
         _scored(section, words)
+        # 66.10's picture walk (walk 9): the window says the next scan waits until Done.
+        assert [o for o in conftest.contrast_offenders(window_) if o.get("id") == "pm-hold-note"] == []
+        _scored(window_, "The next scan waits until you press Done")
         page.unroute(apply_path)
         page.keyboard.press("Escape")
         page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)

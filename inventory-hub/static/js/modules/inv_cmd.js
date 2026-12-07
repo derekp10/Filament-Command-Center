@@ -3055,7 +3055,7 @@ window.promptPrusamentMatched = (res) => {
             ${filledHtml}
             ${conflictHtml}
             ${weightHtml}
-            <div id="pm-late-notices" role="alert" style="display:none;"></div>
+            <div id="pm-hold-note" class="small mt-1 text-info" role="status" style="display:none;"></div>
             <div class="d-flex gap-2 mt-2">
                 <button id="pm-queue-label" class="btn btn-sm btn-outline-info flex-fill">🏷️ Queue label</button>
                 <button id="pm-done" class="btn btn-sm btn-secondary flex-fill">Done</button>
@@ -3158,41 +3158,28 @@ window.promptPrusamentMatched = (res) => {
     const weightBtn = ov.querySelector('#pm-update-weights');
     // Group 66.10, call 1: the toast layer is under this window, so what an answer says
     // is said on the weight section too.
-    // Review of Group 66.10 (E9, older than 66.10): a second Prusament scan opens its window
-    // in this one's place (the same id), so an answer that comes after this window is gone
-    // is said on the window up now; the words name the spool. The check of the review's
-    // fixes: on a line of its own for each spool (#pm-late-notices), whatever that window
-    // shows, a success too: on its weight notice, #58's answer replaced #57's, #58's own
-    // Update cleared it, and a window with no weight section (a QR whose weights match)
-    // said nothing.
+    // Group 66.10's picture walk (Derek, 2026-12-06, walk 9: "Wait for each answer", then
+    // "Hold on a refusal"): an Update holds the next scan until its answer is in, so each
+    // answer is said on its own spool's window. A second Prusament scan used to open its
+    // window in this one's place while the answer was on its way, and the answer was said
+    // there on a line of its own (#pm-late-notices: review of Group 66.10, E9), which read
+    // as the spool on screen ("I read it as that current spool on first glance"). A success
+    // frees the scans at once; a refusal, or no answer, keeps this window up with its words,
+    // and the scans wait until it closes (Done, Escape, or any close), which it says
+    // (#pm-hold-note). A window closed while its answer is on its way frees them when the
+    // answer comes, its words then a toast (and the Activity Log line below).
     const toneClass = (tone) => (tone === 'error' ? 'text-danger' : (tone === 'success' ? 'text-success' : 'text-warning'));
-    const sayLate = (msg, tone) => {
-        const host = document.getElementById('fcc-prusament-matched-overlay');
-        const area = host && host.querySelector('#pm-late-notices');
-        if (!area) return;
-        let line = Array.from(area.children).find((n) => n.dataset && n.dataset.lateSid === String(sid));
-        if (!line) {
-            line = document.createElement('div');
-            line.dataset.lateSid = String(sid);
-            area.appendChild(line);
-        }
-        line.textContent = msg;
-        line.className = `small mt-1 ${toneClass(tone)}`;
-        area.style.display = '';
-    };
     const sayOnWeights = (msg, tone) => {
-        if (!ov.isConnected) {
-            if (msg) sayLate(msg, tone);
-            return;
-        }
+        if (!ov.isConnected) return;
         const n = ov.querySelector('#pm-weight-notice');
         if (!n) return;
         n.textContent = msg || '';
         n.className = `small mt-1 ${toneClass(tone)}`;
         n.style.display = msg ? '' : 'none';
     };
-    // An answer for a window that is gone: its toast is under the window up now, so the
-    // Activity Log hears it too, unless the server wrote a line of its own (`logged`).
+    // An answer for a window that is gone (closed while it was on its way): its toast may be
+    // under another window, so the Activity Log hears it too, unless the server wrote a line
+    // of its own (`logged`).
     const logLate = (d, msg, level) => {
         if (!ov.isConnected && !(d && d.logged) && window.logClientEvent) {
             window.logClientEvent(`${level === 'ERROR' ? '❌' : '⚠️'} ${esc(msg)}`, level);
@@ -3200,11 +3187,31 @@ window.promptPrusamentMatched = (res) => {
     };
     const named = (m) => (String(m).includes(`#${sid}`) ? String(m) : `Spool #${sid}: ${m}`);
     if (weightBtn && sw && sw.updates && Object.keys(sw.updates).length) {
+        let releaseScans = null;
+        let answering = false;
+        const freeScans = () => { const r = releaseScans; releaseScans = null; if (r) r(); };
+        const holdNote = (on) => {
+            const n = ov.querySelector('#pm-hold-note');
+            if (!n) return;
+            n.textContent = on ? 'The next scan waits until you press Done.' : '';
+            n.style.display = on ? '' : 'none';
+        };
+        // Any close: Done, Escape, Queue label, a success's own close. An answer still on
+        // its way frees the scans when it comes.
+        const onClosed = (ev) => {
+            if (!ev || !ev.detail || ev.detail.element !== ov) return;
+            document.removeEventListener('fcc:overlay-closed', onClosed);
+            if (!answering) freeScans();
+        };
+        document.addEventListener('fcc:overlay-closed', onClosed);
         weightBtn.onclick = (e) => {
             const pointer = byPointer(e);
             weightBtn.disabled = true;
             weightBtn.textContent = 'Updating…';
             sayOnWeights('');
+            holdNote(false);
+            answering = true;
+            if (!releaseScans && window.fccScansWait) releaseScans = window.fccScansWait(ov);
             // Group 66.10, call 1: the keep chosen, and the total and empty weight this
             // window showed, which the server checks the spool still has before it writes.
             const body = { spool_id: sid, updates: sw.updates };
@@ -3235,14 +3242,19 @@ window.promptPrusamentMatched = (res) => {
             // (not JSON), may hide a write that landed: the toast says what the notice says, and
             // the Activity Log hears it (the server wrote nothing it could). Only those: an
             // error while an answer is shown is no lost answer.
-            fetch('/api/spool/prusament_apply_weights', {
+            // With a time limit (walk 9): the scans wait for this answer.
+            window.fetchT('/api/spool/prusament_apply_weights', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
-            }).then(
+            }, 30000).then(
                 (r) => r.json().then((d) => d, () => ({ __unread: "FCC's answer couldn't be read" })),
                 () => ({ __unread: "FCC didn't answer" }),
             ).then(d => {
+                answering = false;
                 const gone = !ov.isConnected;
+                // A refusal, or no answer: the scans wait until this window closes, which it
+                // says; a window already gone frees them now.
+                const holdOn = () => { if (gone) freeScans(); else holdNote(true); };
                 if (d && d.__unread) {
                     const msg = `${d.__unread}, so Spool #${sid}'s weights may or may not have changed. Scan its QR again to see them.`;
                     showToast(msg, 'error', 7000);
@@ -3250,6 +3262,7 @@ window.promptPrusamentMatched = (res) => {
                     if (window.logClientEvent) window.logClientEvent(`⚠️ ${esc(msg)}`, 'WARNING');
                     weightBtn.disabled = false;     // a second press is checked against the spool first
                     weightBtn.textContent = '📦 Update spool weights';
+                    holdOn();
                 } else if (d && d.status === 'success') {
                     const kept = (d.keep === 'left' && d.left != null) ? `, kept its ${gw(d.left)} left`
                         : ((d.keep === 'used' && d.used != null) ? `, kept its ${gw(d.used)} used` : '');
@@ -3257,11 +3270,9 @@ window.promptPrusamentMatched = (res) => {
                     // Nudge the live surfaces (buffer / details) to repaint with
                     // the corrected remaining without waiting for the next pulse.
                     try { document.dispatchEvent(new CustomEvent('inventory:sync-pulse')); } catch (_) { /* noop */ }
-                    if (gone) {
-                        // Its toast is under the window up now (the check of the review's fixes,
-                        // [15]); the server's own line is in the Activity Log.
-                        sayLate(`📦 Updated Spool #${sid}'s weights from its Prusament page${kept}.`, 'success');
-                    } else {
+                    // A window already gone: its toast says it, and the server's own line is in
+                    // the Activity Log.
+                    if (!gone) {
                         const section = ov.querySelector('#pm-weight-section');
                         if (pointer) shield();
                         if (section && ov.querySelector('#pm-update-temps')) {
@@ -3270,6 +3281,7 @@ window.promptPrusamentMatched = (res) => {
                             close();
                         }
                     }
+                    freeScans();                // a success goes straight on (walk 9)
                 } else if (d && (d.status === 'blocked' || d.status === 'changed' || d.status === 'noop')) {
                     // Live re-validation refused (archived / would-archive), the spool's
                     // total, empty weight or used grams are no longer what this window
@@ -3283,6 +3295,7 @@ window.promptPrusamentMatched = (res) => {
                     // 66.10, E9).
                     logLate(d, msg, 'WARNING');
                     weightBtn.textContent = 'Not applied';
+                    holdOn();
                 } else {
                     const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
                     showToast(msg, 'error', 7000);
@@ -3292,8 +3305,14 @@ window.promptPrusamentMatched = (res) => {
                     logLate(d, msg, 'ERROR');
                     weightBtn.disabled = false;
                     weightBtn.textContent = '📦 Update spool weights';
+                    holdOn();
                 }
-            }).catch((err) => { console.error('Prusament weights', err); });
+            }).catch((err) => {
+                // Never leave the scans waiting on a page error.
+                console.error('Prusament weights', err);
+                answering = false;
+                freeScans();
+            });
         };
     }
 };
