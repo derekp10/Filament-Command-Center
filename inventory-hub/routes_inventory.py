@@ -95,18 +95,24 @@ def api_create_filament():
         created = spoolman_api.create_filament(data)
         if created and created.get('id') is not None:
             state.add_log_entry(
-                f"➕ Filament #{created['id']} created ({data.get('material', '')}: {data.get('name', '')})",
+                f"➕ Filament #{created['id']} created ({_esc_log(data.get('material', ''))}: "
+                f"{_esc_log(data.get('name', ''))})",
                 "SUCCESS", "00ff00",
             )
             return jsonify({"success": True, "filament": created})
-        # 28.B4 — surface the Spoolman rejection body (matches api_create_vendor
-        # and the CLAUDE.md error-surfacing convention) instead of a fixed
-        # generic message the user can't act on.
-        err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the filament create."
-        return jsonify({"success": False, "msg": err}), 500
+        # 28.B4 — surface the Spoolman rejection (matches api_create_vendor and the
+        # CLAUDE.md error-surfacing convention) instead of a fixed generic message the
+        # user can't act on. Group 67.5: in words (no Spoolman address), the raw text in
+        # hub.log.
+        err = spoolman_api.LAST_SPOOLMAN_ERROR
+        state.logger.warning(f"Filament create refused: {err or '(no reason given)'}")
+        return jsonify({"success": False, "msg": "Couldn't create the filament: " + (
+            _sentence(spoolman_api.refusal_words(err)) if err
+            else "Spoolman didn't create it, and gave no reason.")}), 500
     except Exception as e:
         state.logger.error(f"Failed to create filament: {e}")
-        return jsonify({"success": False, "msg": str(e)}), 500
+        return jsonify({"success": False,
+                        "msg": f"Couldn't create the filament: {_sentence(spoolman_api.refusal_words(str(e)))}"}), 500
 
 
 @app.route('/api/vendors', methods=['POST'])
@@ -158,12 +164,23 @@ def api_create_vendor():
         if created and created.get('id') is not None:
             state.add_log_entry(f"➕ Vendor '{esc_name}' created", "SUCCESS", "00ff00")
             return jsonify({"success": True, "vendor": created})
-        # Surface Spoolman's rejection body when create_vendor returned None.
-        err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the vendor create."
-        return jsonify({"success": False, "msg": err}), 500
+        # Surface Spoolman's rejection when create_vendor returned None. Group 67.5: in
+        # words (no Spoolman address), the raw text in hub.log.
+        err = spoolman_api.LAST_SPOOLMAN_ERROR
+        state.logger.warning(f"Vendor create '{name}' refused: {err or '(no reason given)'}")
+        return jsonify({"success": False, "msg": f'Couldn\'t create manufacturer "{name}": ' + (
+            _sentence(spoolman_api.refusal_words(err)) if err
+            else "Spoolman didn't create it, and gave no reason.")}), 500
     except Exception as e:
         state.logger.error(f"Failed to create vendor '{name}': {e}")
-        return jsonify({"success": False, "msg": str(e)}), 500
+        return jsonify({"success": False, "msg": f'Couldn\'t create manufacturer "{name}": '
+                        f"{_sentence(spoolman_api.refusal_words(str(e)))}"}), 500
+
+
+def _sentence(words):
+    """`words` ending as a sentence, for an answer that says more after them (Group 67.5)."""
+    words = str(words or '').strip()
+    return words if words.endswith(('.', '!', '?')) else words + '.'
 
 
 def _esc_log(v):
@@ -1014,6 +1031,7 @@ def api_create_inventory_wizard():
             wants = _create_guards(data, wants)
 
         # Step 1: Resolve Filament
+        made_filament = False      # Group 67.5: this request made it (the answer's words)
         if not filament_id and filament_data:
             # New filaments auto-flag for label print so they show up in the
             # Backlog immediately. The user's first physical scan of the new
@@ -1027,8 +1045,15 @@ def api_create_inventory_wizard():
             new_fil = spoolman_api.create_filament(filament_data)
             if new_fil and 'id' in new_fil:
                 filament_id = new_fil['id']
+                made_filament = True
             else:
-                return jsonify({"success": False, "msg": "Failed to create new Filament in Spoolman."})
+                # Group 67.5: in words (no Spoolman address), the raw text in hub.log. It
+                # said "Failed to create new Filament in Spoolman.", whatever the reason.
+                err = spoolman_api.LAST_SPOOLMAN_ERROR
+                state.logger.warning(f"Wizard create: the new filament was refused: {err or '(no reason given)'}")
+                return jsonify({"success": False, "msg": "Couldn't create the filament: " + (
+                    _sentence(spoolman_api.refusal_words(err)) if err
+                    else "Spoolman didn't create it, and gave no reason.")})
         
         if not filament_id:
             return jsonify({"success": False, "msg": "Missing Filament ID or valid Filament Data."})
@@ -1061,6 +1086,7 @@ def api_create_inventory_wizard():
             # prusament_manufacturing_date) don't clobber wizard-wide extras (e.g.
             # needs_label_print).
             created = []   # (index into spool_iter, new spool id), for the placements
+            refusals = []  # Group 67.5: each failed create's LAST_SPOOLMAN_ERROR, in order
             for index, override in enumerate(spool_iter):
                 payload = dict(spool_data)
                 if override:
@@ -1077,24 +1103,44 @@ def api_create_inventory_wizard():
                     created_spool_ids.append(new_spool['id'])
                     created.append((index, new_spool['id']))
                 else:
-                    state.logger.error("A spool creation failed during bulk wizard execution.")
+                    # Group 67.5: with its reason (it logged only that one failed).
+                    err = spoolman_api.LAST_SPOOLMAN_ERROR
+                    refusals.append(err)
+                    state.logger.error(f"Wizard create: new spool {index + 1} of {len(spool_iter)} for "
+                                       f"filament #{filament_id} wasn't created: {err or '(no reason given)'}")
 
+            # Group 67.5: why the last refused spool create was refused, in words.
+            why = (_sentence(spoolman_api.refusal_words(refusals[-1])) if refusals and refusals[-1]
+                   else "Spoolman didn't create it, and gave no reason.")
             # Surface failure when spool creation was requested but produced
             # zero results — otherwise the wizard reports "Success!" and the
-            # user only notices the missing spools much later.
+            # user only notices the missing spools much later. Group 67.5: in
+            # words; a filament this request made is named, so it isn't made twice
+            # (Create, pressed again, makes another).
             if len(created_spool_ids) == 0:
                 return jsonify({
                     "success": False,
                     "filament_id": filament_id,
                     "created_spools": [],
-                    "msg": "Filament was created/found but every spool creation failed. Check Spoolman logs for the rejection reason (e.g. unknown extra field).",
+                    "msg": (f"Filament #{filament_id} is saved, but no spool was created: {why} Choose "
+                            f"#{filament_id} under Existing Filament to add its spools, so the filament "
+                            f"isn't made twice." if made_filament else f"No spool was created: {why}"),
                 })
+            if refusals:
+                # Group 67.5: some were made and some weren't; it answered success alone.
+                asked = len(created_spool_ids) + len(refusals)
+                create_warning = f"Only {len(created_spool_ids)} of the {asked} new spools were created: {why}"
+                state.add_log_entry(
+                    f"⚠️ Wizard: only {len(created_spool_ids)} of the {asked} new spools of filament "
+                    f"#{filament_id} were created: {html.escape(why, quote=False)}", "WARNING", "ffaa00")
 
         out = {
             "success": True,
             "filament_id": filament_id,
             "created_spools": created_spool_ids
         }
+        if spool_data and refusals:
+            out["create_warning"] = create_warning
         if spool_data and (isinstance(data.get('placements'), list) or any(wants)):
             out.update(_place_created(created, wants, data))
         return jsonify(out)

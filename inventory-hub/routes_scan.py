@@ -1438,7 +1438,11 @@ def _handle_prusament_url_scan(res):
             f"page — check the connection",
             "WARNING", "ffaa00",
         )
-        return jsonify({"type": "prusament_url", "status": "fetch_failed", "spool_id": spool_id})
+        # Group 67.5: words the page shows (it had no branch for this answer, so the scan
+        # said nothing at all).
+        return jsonify({"type": "prusament_url", "status": "fetch_failed", "spool_id": spool_id,
+                        "msg": "Couldn't read that spool's Prusament page, so nothing was changed. "
+                               "Check the connection and scan it again."})
     obj = parsed[0]
     obj_extra = obj.get('extra') or {}
 
@@ -1502,13 +1506,17 @@ def _handle_prusament_url_scan(res):
                 "SUCCESS", "00ff00",
             )
         except spoolman_api.SpoolmanRejection as e:
+            # Group 67.5: the answer in words (no Spoolman address); the line keeps the
+            # full text, escaped (the Activity Log draws as HTML).
             state.add_log_entry(
-                f"❌ Prusament temp backfill failed for filament #{fid}: {e}",
+                f"❌ Prusament temp backfill failed for filament #{fid}: {html.escape(str(e), quote=False)}",
                 "ERROR", "ff4444",
             )
             return jsonify({
                 "type": "prusament_matched", "status": "error",
-                "spool_id": sid, "filament_id": fid, "msg": str(e),
+                "spool_id": sid, "filament_id": fid,
+                "msg": (f"Couldn't fill filament #{fid}'s temps from Prusament's page: "
+                        f"{spoolman_api.refusal_words(str(e))}"),
             })
 
     # --- Best-effort refresh of blank per-spool Prusament metadata ---

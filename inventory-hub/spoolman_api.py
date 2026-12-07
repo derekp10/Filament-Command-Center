@@ -104,6 +104,30 @@ _DROPPED_MARKS = ("Connection aborted",)
 # page), whose message always ends in where it stopped reading.
 _CUT_OFF_MARKS = ("Connection broken", "IncompleteRead", "Response ended prematurely")
 _NOT_JSON_RE = re.compile(r": line \d+ column \d+ \(char \d+\)")
+# Group 67.5 (C9): requests' words for an address FCC can't use at all (Settings holds a
+# host or port that isn't one, or no http:// in front: InvalidURL, MissingSchema,
+# InvalidSchema, urllib3's LocationParseError), and for a secure connection that failed
+# (a certificate FCC couldn't check). Each names Spoolman's address, which no person reads.
+_BAD_ADDRESS_MARKS = ("Invalid URL", "InvalidURL", "No connection adapters were found",
+                      "Failed to parse:", "MissingSchema", "InvalidSchema")
+_BAD_ADDRESS_WORDS = ("Spoolman's address in Settings isn't one FCC can use: check Spoolman host / IP "
+                      "and Spoolman port under 🔌 Connection.")
+_SECURE_MARKS = ("SSLError", "CERTIFICATE_VERIFY_FAILED", "[SSL")
+# What is left of an address in words refusal_words doesn't know (C9): urllib3's pool
+# ("HTTPConnectionPool(host='…', port=7913)"), a URL, an IPv4 address with or without
+# its port. Each becomes "Spoolman's address"; the log line keeps the full text.
+_ADDRESS_RES = (
+    re.compile(r"HTTPS?ConnectionPool\(host='[^']*', port=\d+\)"),
+    re.compile(r"\b(?:https?|wss?)://[^\s'\"<>)]+", re.I),
+    re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"),
+)
+
+
+def _without_address(text):
+    """`text` with every address in it read as "Spoolman's address" (Group 67.5, C9)."""
+    for pattern in _ADDRESS_RES:
+        text = pattern.sub("Spoolman's address", text)
+    return text
 
 
 # Group 54 review R5-2: LAST_SPOOLMAN_ERROR's shape for a refusal Spoolman answered.
@@ -147,16 +171,25 @@ def refusal_words(text):
     Spoolman just before writing, so nothing was written.", and requests' words for a refused
     read inside FCC's sentence ("couldn't read PM-DB-9 from Spoolman (503 Server Error: Service
     Unavailable for url: http://…)") -> "… (it answered HTTP 503)", Spoolman's address gone.
+    Group 67.5 (C9): no address ever reaches a person. A secure connection that failed ->
+    "FCC couldn't make a secure connection to Spoolman."; an address FCC can't use at all
+    (requests' InvalidURL, MissingSchema, InvalidSchema) -> where to put it right in
+    Settings; and in any other text, and in what Spoolman itself said, an address reads
+    "Spoolman's address".
     Only for what a person reads: the log line a failed write leaves keeps the full text."""
     s = str(text or '').strip()
     if PREMERGE_READ_REFUSAL in s:
         return _PREMERGE_READ_WORDS
     m = _HTTP_REFUSAL_RE.match(s)
     if m:
-        said = _refusal_said(m.group(2).strip())
+        said = _without_address(_refusal_said(m.group(2).strip()))
         return f"Spoolman refused it: {said}" if said else f"Spoolman refused it (HTTP {m.group(1)})."
     if any(mark in s for mark in _NO_ANSWER_MARKS):
         return "Spoolman didn't answer in time."
+    if any(mark in s for mark in _SECURE_MARKS):
+        return "FCC couldn't make a secure connection to Spoolman."
+    if any(mark in s for mark in _BAD_ADDRESS_MARKS):
+        return _BAD_ADDRESS_WORDS
     if any(mark in s for mark in _UNREACHED_MARKS):
         return "FCC couldn't reach Spoolman."
     if any(mark in s for mark in _DROPPED_MARKS):
@@ -165,7 +198,7 @@ def refusal_words(text):
         return "Spoolman's answer was cut off."
     if _NOT_JSON_RE.search(s):
         return "Spoolman's answer couldn't be read."
-    return _HTTP_ERROR_RE.sub(lambda h: f"it answered HTTP {h.group(1)}", s)
+    return _without_address(_HTTP_ERROR_RE.sub(lambda h: f"it answered HTTP {h.group(1)}", s))
 
 
 def _refusal_said(body):
@@ -3536,15 +3569,49 @@ def ensure_filament_attributes_cleaned():
         state.logger.warning(f"ensure_filament_attributes_cleaned: unexpected error: {e}")
 
 
+def _choices_named(new_choices):
+    """"“Silk”" or "“Silk” and “Matte”", and the verb that goes with them."""
+    named = [f"\u201c{c}\u201d" for c in new_choices] or ["\u201c\u201d"]
+    words = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+    return words, ("wasn't" if len(named) == 1 else "weren't")
+
+
+def _choice_refused(new_choices, field, raw, words=None):
+    """A refused choice add (Group 67.5): its answer in words, and one WARNING Activity
+    Log line naming the choice and the field, with the raw text (escaped: the log is
+    HTML). The page fires several of these and drops the answers, so the line is the
+    only trace a refusal leaves."""
+    named, verb = _choices_named(new_choices)
+    if words is None:
+        words = f"{named} {verb} added to {field}: {refusal_words(raw)}"
+    esc = lambda x: html.escape(str(x), quote=False)  # noqa: E731
+    state.add_log_entry(f"⚠️ {esc(named)} {verb} added to Spoolman's {esc(field)} list: {esc(raw)}",
+                        "WARNING", "ffaa00")
+    return {"success": False, "msg": words}
+
+
+def _answer_text(resp, limit=400):
+    """An answer's body as text, at most `limit` characters ('' for none)."""
+    text = getattr(resp, 'text', '')
+    return text[:limit] if isinstance(text, str) else ''
+
+
 def update_extra_field_choices(entity_type, key, new_choices):
-    """Pulls existing field config, appends new choices, and PUTs back to Spoolman."""
+    """Pulls existing field config, appends new choices, and POSTs it back to Spoolman.
+
+    Answers {"success": True, "msg": "Choices updated"}, or {"success": False, "msg":
+    <words>} (Group 67.5: in refusal_words' words, never an address, and each refusal
+    leaves one WARNING Activity Log line naming the choice and the field: the page's
+    tag pickers fire these and drop the answers, so a refusal left no trace at all)."""
     sm_url, _ = config_loader.get_api_urls()
+    field = key
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
             fields = r.json()
             target = next((f for f in fields if f['key'] == key), None)
             if target and 'choices' in target:
+                field = target.get('name') or key
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
                 
@@ -3559,17 +3626,19 @@ def update_extra_field_choices(entity_type, key, new_choices):
                 post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
                 if post_r.ok:
                     return {"success": True, "msg": "Choices updated"}
-                else:
-                    return {"success": False, "msg": f"POST failed: {post_r.text}"}
-            else:
-                return {"success": False, "msg": "Field key not found or doesn't support choices"}
+                return _choice_refused(new_choices, field,
+                                       f"HTTP {post_r.status_code}: {_answer_text(post_r)}")
+            return _choice_refused(new_choices, key, f"Spoolman's {entity_type} fields have no {key} that "
+                                   f"takes choices", f"Spoolman has no {key} field that takes choices, "
+                                   f"so no choice was added.")
         # Group 53.2: a refused field-list read used to fall through to None,
         # which neither add_choice route can read (one answered 500, one `null`).
-        return {"success": False,
-                "msg": f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added."}
+        return _choice_refused(new_choices, key, f"the field list answered HTTP {r.status_code}: "
+                               f"{_answer_text(r)}",
+                               f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added.")
     except Exception as e:
         state.logger.error(f"API Error updating field choices: {e}")
-        return {"success": False, "msg": str(e)}
+        return _choice_refused(new_choices, field, str(e))
 
 def label_flag(extra):
     """A record's label status from its extras (Group 58.5): True (a label needs

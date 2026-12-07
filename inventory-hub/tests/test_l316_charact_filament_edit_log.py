@@ -336,7 +336,9 @@ def test_prusament_temps_write_rejection_returns_error_payload_and_skips_spool_w
         res = _direct_scan()
     assert res == {
         "type": "prusament_matched", "status": "error",
-        "spool_id": 42, "filament_id": 7, "msg": "HTTP 400: nope",
+        "spool_id": 42, "filament_id": 7,
+        # Group 67.5: in words (refusal_words), the raw text kept for the log line
+        "msg": "Couldn't fill filament #7's temps from Prusament's page: Spoolman refused it: nope",
     }
     upd_spool.assert_not_called()
     log.assert_called_once()

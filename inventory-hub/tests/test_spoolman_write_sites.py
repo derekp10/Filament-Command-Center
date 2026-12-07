@@ -23,9 +23,10 @@ Three checks:
      helpers are spoolman_api's record updates, creates and deletes (None from
      update_spool / update_filament / update_vendor and create_*, False from
      delete_*, each with a hub.log line only), update_extra_field_choices
-     (`{"success": False, "msg": ...}`, which it logs nowhere for a refused
-     field-list read, a key that isn't there or has no choices, or a refused
-     POST; only an exception reaches hub.log), ensure_extra_field (False when
+     (`{"success": False, "msg": ...}` for a refused field-list read, a key that
+     isn't there or has no choices, a refused POST or an exception, each with
+     one WARNING Activity Log line since Group 67.5: a route that drops it
+     still answers success over a choice never added), ensure_extra_field (False when
      it couldn't register a field, with one hub.log WARNING and no
      LAST_SPOOLMAN_ERROR: the record helpers' shape), and FCC's own write
      wrappers (WRAPPER_WRITERS, below). Left out: the `_or_raise` forms
@@ -233,7 +234,8 @@ WRAPPER_WRITERS = {
         "returns (restored, failures, recovered); a filament it couldn't restore is "
         "only in failures",
     "routes_config_attrs._strip_choice_from_carriers":
-        "returns (stripped, errors); each refused write is only in errors",
+        "returns (stripped, errors, raws); each refused write is only in errors (its words) "
+        "and raws (its raw text, for the log line)",
     "archive_takeoff.take_off":
         "returns (landed, why); a write that didn't land is only in its why (Group 63.2)",
 }
@@ -243,8 +245,9 @@ _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
 # Check 2: these report a failed write only by what they return: None from
 # update_spool / update_filament / update_vendor and create_*, False from delete_*
 # (each writes only hub.log), {"success": False, "msg": ...} from
-# update_extra_field_choices (it logs none of its refusals: a refused field-list
-# read, a key that isn't there or has no choices, a refused POST), False from
+# update_extra_field_choices (a refused field-list read, a key that isn't there or
+# has no choices, a refused POST; each one WARNING Activity Log line since Group
+# 67.5, but the route that drops it answers success all the same), False from
 # ensure_extra_field (one hub.log WARNING and no LAST_SPOOLMAN_ERROR, the record
 # helpers' shape), and each wrapper's shape in WRAPPER_WRITERS. A call may drop
 # such a result only where ALLOWED_DISCARDS says so.
@@ -279,8 +282,9 @@ HOW_IT_FAILS = {
        for name in ("delete_spool", "delete_filament", "delete_vendor")},
     "update_extra_field_choices": (
         "returns {\"success\": False, \"msg\": ...} on a refused field-list read, a key that "
-        "isn't there or has no choices, or a refused POST, and logs none of them: check "
-        "res.get(\"success\") and pass res (its msg) back to the page, or log the msg"),
+        "isn't there or has no choices, or a refused POST (each with one WARNING Activity Log "
+        "line, which no page reads): check res.get(\"success\") and pass res (its msg, in "
+        "words) back to the page"),
     "ensure_extra_field": (
         "returns False when the field isn't registered and Spoolman refused it or didn't "
         "answer, with one hub.log WARNING and no Activity Log line, and sets no "

@@ -4330,6 +4330,34 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
 // Step 2 of the merge flow — type-CONFIRM gate + actual POST. Split out so
 // the picker overlay can fully cleanup before the confirm overlay mounts
 // (no nested overlays, no state held across steps).
+// Group 67.5: "spool #4", "spools #4 and #5", or "12 spools" (logic._undo_names' rule:
+// past three, a count).
+const _mergeSpoolNames = (ids) => {
+    if (ids.length > 3) return `${ids.length} spools`;
+    const named = ids.map((i) => `#${i}`);
+    const list = named.length <= 1 ? named.join('')
+        : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
+    return `${named.length === 1 ? 'spool' : 'spools'} ${list}`;
+};
+
+// Group 67.5: a merge that stopped part-way (the server answers the spools it moved,
+// `reparented_spool_ids`, and those it couldn't, `spool_errors`, each with its words)
+// says which and why, and that Merge again moves the rest: the source filament is kept,
+// so a second Merge lists only the spools still on it. It said "Merge failed: Some
+// spools could not be re-parented; source filament left in place."
+const _mergeStoppedWords = (srcId, tgtId, moved, left) => {
+    const why = [...new Set(left.map((e) => String((e && e.error) || '').trim().replace(/\.$/, ''))
+        .filter(Boolean))];
+    const whyWords = why.length === 1 ? ` (${why[0]})`
+        : why.length ? ` (${why[0]}, and other reasons: the Activity Log has each)` : '';
+    const leftNames = _mergeSpoolNames(left.map((e) => e && e.spool_id));
+    return (moved.length
+        ? `Merge stopped part-way: moved ${_mergeSpoolNames(moved)} to filament #${tgtId}, but couldn't move `
+          + `${leftNames}${whyWords}. Filament #${srcId} is kept: Merge again moves the rest.`
+        : `Merge stopped: couldn't move ${leftNames}${whyWords}, so nothing was moved. Filament #${srcId} `
+          + 'is kept: Merge again to try again.');
+};
+
 const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl) => {
     const tgtLabel = (() => {
         const id = `#${target.id}`;
@@ -4394,8 +4422,8 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
     // again, the keyboard on Cancel while it is on top, and Merge forever takes no pointer
     // press for 700 ms (a double click's second press sent a second merge).
     let refusedAt = 0;
-    const refused = (err) => {
-        errEl.textContent = `Merge failed: ${err}`;
+    const refused = (err, whole) => {
+        errEl.textContent = whole ? err : `Merge failed: ${err}`;
         goBtn.disabled = false;
         cancelBtn.disabled = false;
         refusedAt = Date.now();
@@ -4421,6 +4449,14 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             });
             const j = await r.json().catch(() => ({}));
             if (!r.ok || !j.success) {
+                const left = Array.isArray(j && j.spool_errors) ? j.spool_errors : [];
+                if (left.length) {
+                    const moved = Array.isArray(j.reparented_spool_ids) ? j.reparented_spool_ids : [];
+                    const words = _mergeStoppedWords(srcId, target.id, moved, left);
+                    showToast(words, moved.length ? 'warning' : 'error', 7000);
+                    refused(words, true);
+                    return;
+                }
                 const err = (j && j.error) || `HTTP ${r.status}`;
                 showToast(`Merge failed: ${err}`, 'error', 7000);
                 refused(err);

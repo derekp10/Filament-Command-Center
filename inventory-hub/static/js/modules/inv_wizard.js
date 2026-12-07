@@ -6500,6 +6500,11 @@ const _wizardSubmitInner = async () => {
             // (`warning` sums them up for a page from before 40.7).
             const placementsReported = !isWizardEdit && data.location_results;
             if (data.warning && !placementsReported && typeof showToast === 'function') showToast(data.warning, 'warning', 7000);
+            // Group 67.5: a create that made some of its spools and not others said only
+            // "Success!"; the server's words say how many and why.
+            if (!isWizardEdit && data.create_warning && typeof showToast === 'function') {
+                showToast(data.create_warning, 'warning', 7000);
+            }
             // Group 63.1: the Save weighed the spool back into stock (or unticked Archived)
             // after it left a toolhead, and the server moved it nowhere: ask where it goes,
             // over the wizard, and show where a move put it in the Location field, so the

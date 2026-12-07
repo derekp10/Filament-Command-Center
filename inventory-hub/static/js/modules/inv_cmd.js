@@ -374,7 +374,7 @@ const _auditScanAnswer = (res, sentAt) => {
 
 // An answer no running audit gives: the audit this page believes in has gone.
 const _AUDIT_NEVER_ANSWERS = ['location', 'spool', 'assignment', 'filament', 'prusament_matched', 'prusament_new',
-    'audit_gone'];
+    'prusament_url', 'audit_gone'];
 const _noAuditAnswered = (res) => _AUDIT_NEVER_ANSWERS.includes(res.type)
     || (res.type === 'command' && res.cmd !== 'audit_scan');
 
@@ -4211,6 +4211,12 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 } else {
                     showToast(`✅ Matched ${res.filament_name || 'filament'}`, 'success', 4000);
                 }
+            } else if (res.type === 'prusament_url') {
+                // Group 67.5: a spool was matched, but its Prusament page couldn't be read
+                // (status fetch_failed). Nothing was changed; the server logged it. This
+                // answer had no branch, so the scan said nothing at all.
+                showToast(res.msg || "Couldn't read that spool's Prusament page, so nothing was changed. "
+                    + 'Check the connection and scan it again.', 'warning', 7000);
             } else if (res.type === 'prusament_new') {
                 // No existing spool matched — onboard by opening the Add wizard
                 // and driving the Step-3 per-spool Prusament scan for the first

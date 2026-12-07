@@ -567,21 +567,36 @@ console.log("🚀 Loaded Module: CONFIG");
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
-            const d = await r.json();
-            if (!d.success) {
-                window.showToast && window.showToast(`Bulk-set failed: ${d.msg || 'unknown'}`, 'error', 7000);
+            let d = null;
+            try { d = await r.json(); } catch (_) { d = null; }
+            if (!d || !d.success) {
+                // Group 67.5: the server's words. When every filament failed it toasted
+                // "Bulk-set failed: unknown"; now its msg names them and says why.
+                const why = (d && d.msg)
+                    || (d && d.failed_words && `Couldn't change ${d.failed_words}.`)
+                    || `FCC answered HTTP ${r.status}, so no tag was changed.`;
+                window.showToast && window.showToast(why, 'error', 7000);
                 return;
             }
             const verb = which === 'add' ? 'added to' : 'removed from';
-            const errMsg = d.errors && d.errors.length ? ` — ${d.errors.length} error(s)` : '';
+            const errs = d.errors || [];
+            // Group 67.5: a partial names the filaments that failed and why (it only
+            // counted them).
+            const errMsg = errs.length
+                ? ` ⚠️ Couldn't change ${d.failed_words || `${errs.length} filament(s)`}.`
+                : '';
             window.showToast && window.showToast(
                 `"${choice}" ${verb} ${d.updated} filament(s)` + (d.unchanged ? `, ${d.unchanged} unchanged` : '') + errMsg,
-                d.errors && d.errors.length ? 'warning' : 'success',
-                d.errors && d.errors.length ? 7000 : 4000,
+                errs.length ? 'warning' : 'success',
+                errs.length ? 7000 : 4000,
             );
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Bulk-set error: ${e.message || e}`, 'error', 7000);
+            // No answer: FCC may have changed some filaments, so the list is read again.
+            window.showToast && window.showToast(
+                "FCC didn't answer the bulk change, so it can't say which filaments changed: the list is read again.",
+                'error', 7000);
+            window.configAttrsScan();
         }
     };
 
@@ -792,7 +807,17 @@ console.log("🚀 Loaded Module: CONFIG");
             });
             const d = await r.json();
             if (!d.success) {
-                window.showToast && window.showToast(`Remove failed: ${d.msg || 'unknown'}`, 'error', 7000);
+                // Group 67.5 (C8): Remove hides nothing while a filament still carries the
+                // tag. Took it off some but not all: its words name the ones that kept it,
+                // and the list is read again (some filaments changed). A second Remove
+                // takes it off those, then hides it.
+                if (d.mode === 'hidden' && (d.stripped || 0) > 0) {
+                    window.showToast && window.showToast(d.msg || `"${choice}" wasn't hidden.`, 'warning', 7000);
+                    window.configAttrsScan();
+                    return;
+                }
+                window.showToast && window.showToast(d.mode === 'hidden' && d.msg ? d.msg
+                    : `Remove failed: ${d.msg || 'unknown'}`, 'error', 7000);
                 return;
             }
             const stripped = d.stripped || 0;

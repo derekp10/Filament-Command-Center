@@ -20,6 +20,7 @@ step 11 (routes_state_pulse).
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
+import html
 import json
 import threading
 
@@ -192,7 +193,7 @@ def api_filament_attributes_report():
         attr_field = next((f for f in fields if f.get("key") == "filament_attributes"), None)
         choices = list((attr_field or {}).get("choices") or [])
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman field list error: {e}"})
+        return _list_read_refusal("field list", e)
 
     try:
         f_resp = _req.get(f"{sm_url}/api/v1/filament", timeout=20)
@@ -200,7 +201,7 @@ def api_filament_attributes_report():
             return jsonify({"success": False, "msg": f"Spoolman filament list HTTP {f_resp.status_code}"})
         raw = f_resp.json() or []
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman filament list error: {e}"})
+        return _list_read_refusal("filament list", e)
 
     # 36.4 — choices FCC suppresses locally. Removing a choice for real costs a
     # full schema rebuild across every attribute-bearing record, so the default
@@ -269,6 +270,55 @@ def api_filament_attributes_report():
     })
 
 
+# Group 67.5: a write that failed with no reason on record (update_filament always sets
+# LAST_SPOOLMAN_ERROR when it fails, so only a stand-in gets here).
+_NO_REASON = "it wasn't saved, and no reason was given"
+
+
+def _esc(text):
+    """Outside text for an Activity Log line, which draws as HTML."""
+    return html.escape(str(text), quote=False)
+
+
+def _and_list(items):
+    items = list(items)
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _refused_words(raw):
+    """A refused write's words for the page (refusal_words: no address), or _NO_REASON."""
+    return spoolman_api.refusal_words(raw) if raw else _NO_REASON
+
+
+def _failures_words(errors):
+    """Which filaments failed and why, grouped by reason (Group 67.5): "#5 and #7
+    (Spoolman refused it: nope); #99 (filament not found)". Past three under one reason,
+    "12 filaments (…)": the Activity Log line lists each."""
+    groups = {}
+    for err in errors:
+        why = str(err.get('msg') or '').strip()
+        groups.setdefault(why[:-1] if why.endswith('.') else why, []).append(err.get('id'))
+    return "; ".join(
+        f"{len(ids) if len(ids) > 3 else _and_list(f'#{i}' for i in ids)}"
+        f"{' filaments' if len(ids) > 3 else ''} ({why})" for why, ids in groups.items())
+
+
+def _failures_line(errors, raws):
+    """The same, one by one, with the raw text of each refused write, for the log line."""
+    return "; ".join(f"#{err.get('id')} ({raws.get(err.get('id'), err.get('msg'))})" for err in errors)
+
+
+def _list_read_refusal(what, e):
+    """A list read that raised (Group 67.5, C9): words for the page, never Spoolman's
+    address ("Couldn't read Spoolman's field list: FCC couldn't reach Spoolman."), and
+    the raw text in hub.log. It answered f"Spoolman field list error: {e}"."""
+    state.logger.warning(f"Filament attributes: Spoolman's {what} read failed: {e}")
+    return jsonify({"success": False,
+                    "msg": f"Couldn't read Spoolman's {what}: {spoolman_api.refusal_words(str(e))}"})
+
+
 @app.route('/api/filament_attributes/bulk_set', methods=['POST'])
 def api_filament_attributes_bulk_set():
     """Apply {add: [...], remove: [...]} to filament_attributes on each
@@ -289,6 +339,12 @@ def api_filament_attributes_bulk_set():
     success: true, and an add over a 5xx-blipped read wrote the added choices
     alone over the filament's own. A read that gives no filament has its one
     hub.log line from get_filament_answer, saying what came back (rd-1).
+
+    Group 67.5: a refused write's `msg` is in refusal_words' words (no Spoolman address),
+    and the raw text is in the Activity Log's WARNING line, which names each filament
+    that failed. When nothing was processed the answer has a top-level `msg` ("Couldn't
+    change any of the 3 filaments: …"; the page toasted "Bulk-set failed: unknown"), and
+    any failure is named in `failed_words`, for the page's partial toast.
     """
     import json as _json
     payload = request.get_json(silent=True) or {}
@@ -303,7 +359,7 @@ def api_filament_attributes_bulk_set():
     add_set = {str(x) for x in add_list if str(x)}
     remove_set = {str(x) for x in remove_list if str(x)}
 
-    updated, unchanged, errors = 0, 0, []
+    updated, unchanged, errors, raws = 0, 0, [], {}
     for raw_id in ids:
         try:
             fid = int(raw_id)
@@ -337,14 +393,16 @@ def api_filament_attributes_bulk_set():
             fid, {"extra": {"filament_attributes": _json.dumps(merged)}}
         )
         if result is None:
-            errors.append({"id": fid, "msg": spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"})
+            raw = spoolman_api.LAST_SPOOLMAN_ERROR
+            errors.append({"id": fid, "msg": _refused_words(raw)})
+            raws[fid] = raw or _NO_REASON
             continue
         updated += 1
 
     state.add_log_entry(
-        f"🏷️ Filament Attributes bulk-set: +{sorted(add_set)} / -{sorted(remove_set)} "
+        f"🏷️ Filament Attributes bulk-set: +{_esc(sorted(add_set))} / -{_esc(sorted(remove_set))} "
         f"across {len(ids)} filament(s) — {updated} updated, {unchanged} unchanged, "
-        f"{len(errors)} error(s).",
+        f"{len(errors)} error(s)" + (f": {_esc(_failures_line(errors, raws))}." if errors else "."),
         "INFO" if not errors else "WARNING",
         "00ccff" if not errors else "ffaa00",
     )
@@ -354,12 +412,19 @@ def api_filament_attributes_bulk_set():
     # reports success:false so a caller reading only `success` can't mistake a
     # total failure for a win. Partial success (>=1 processed) stays True with
     # the per-id detail in errors[].
-    return jsonify({
+    out = {
         "success": updated > 0 or unchanged > 0,
         "updated": updated,
         "unchanged": unchanged,
         "errors": errors,
-    })
+    }
+    if errors:
+        out["failed_words"] = _failures_words(errors)
+    if not out["success"]:
+        # Group 67.5: the page toasted "Bulk-set failed: unknown".
+        out["msg"] = (f"Couldn't change filament {out['failed_words']}." if len(ids) == 1
+                      else f"Couldn't change any of the {len(ids)} filaments: {out['failed_words']}.")
+    return jsonify(out)
 
 
 @app.route('/api/filament_attributes/add_choice', methods=['POST'])
@@ -480,18 +545,20 @@ def _strip_choice_from_carriers(users, choice):
     instead of a full-population force_reset, and every one of them is
     individually recoverable because nothing was deleted first.
     """
-    stripped, errors = 0, []
+    stripped, errors, raws = 0, [], {}
     for fid, attrs in users:
         remaining = [a for a in attrs if a != choice]
         result = spoolman_api.update_filament(
             fid, {"extra": {"filament_attributes": json.dumps(remaining)}}
         )
         if result is None:
-            errors.append({"id": fid,
-                           "msg": spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"})
+            raw = spoolman_api.LAST_SPOOLMAN_ERROR
+            # Group 67.5: words for the page; the raw text for the caller's log line.
+            errors.append({"id": fid, "msg": _refused_words(raw)})
+            raws[fid] = raw or _NO_REASON
             continue
         stripped += 1
-    return stripped, errors
+    return stripped, errors, raws
 
 
 @app.route('/api/filament_attributes/remove_choice', methods=['POST'])
@@ -539,7 +606,7 @@ def api_filament_attributes_remove_choice():
             return jsonify({"success": False, "msg": f"Spoolman field list HTTP {ch_resp.status_code}"})
         fields = ch_resp.json() or []
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman field list error: {e}"})
+        return _list_read_refusal("field list", e)
     attr_field = next((f for f in fields if f.get("key") == "filament_attributes"), None)
     if not attr_field:
         return jsonify({"success": False, "msg": "filament_attributes field not found"})
@@ -553,7 +620,7 @@ def api_filament_attributes_remove_choice():
             return jsonify({"success": False, "msg": f"Spoolman filament list HTTP {f_resp.status_code}"})
         raw_fils = f_resp.json() or []
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman filament list error: {e}"})
+        return _list_read_refusal("filament list", e)
 
     # Transient-state guard. sweep_unused has had this since it shipped;
     # remove_choice never did, and the asymmetry was a mass-loss path: with an
@@ -590,27 +657,43 @@ def api_filament_attributes_remove_choice():
 
     # ---------------- HIDE (the default) ----------------
     if not purge:
-        stripped, errors = _strip_choice_from_carriers(users, choice)
-        if users and stripped == 0:
-            # Nothing was stripped — do NOT hide, or the tag vanishes from the
-            # UI while every record still carries it.
-            state.add_log_entry(
-                f"🏷️ Filament Attributes: could not hide {choice!r} — all "
-                f"{len(errors)} strip write(s) failed. Choice left visible.",
-                "ERROR", "ff4444",
-            )
+        stripped, errors, raws = _strip_choice_from_carriers(users, choice)
+        if errors:
+            # Nothing is hidden while a filament still carries the tag, or it vanishes
+            # from the UI while that record still has it. Group 67.5 (C8): a partial
+            # failure hid it all the same, and the filaments that failed kept a tag no
+            # picker showed. Now neither hides: the failed ones keep it, visible, and a
+            # second Remove strips only those (they are the only carriers left), then
+            # hides it.
+            failed = _failures_words(errors)
+            quoted = f"\u201c{choice}\u201d"
+            if stripped == 0:
+                state.add_log_entry(
+                    f"🏷️ Filament Attributes: could not hide {_esc(quoted)}: all {len(errors)} strip "
+                    f"write(s) failed, so it was left visible: {_esc(_failures_line(errors, raws))}.",
+                    "ERROR", "ff4444",
+                )
+                msg = f"Couldn't take {quoted} off {failed}, so it wasn't hidden."
+            else:
+                state.add_log_entry(
+                    f"🏷️ Filament Attributes: took {_esc(quoted)} off {stripped} of {len(users)} "
+                    f"filament(s), but not off {len(errors)}, so it wasn't hidden: "
+                    f"{_esc(_failures_line(errors, raws))}.",
+                    "WARNING", "ffaa00",
+                )
+                msg = (f"Took {quoted} off {stripped} of the {len(users)} filaments that had it, but not "
+                       f"off {failed}, so it wasn't hidden. Remove it again to take it off the rest "
+                       f"and hide it.")
             return jsonify({
-                "success": False, "mode": "hidden", "stripped": 0, "errors": errors,
-                "msg": f"Could not strip {choice!r} from any filament — nothing was hidden.",
+                "success": False, "mode": "hidden", "stripped": stripped, "errors": errors,
+                "failed_words": failed, "msg": msg,
             })
         hidden = attr_migration.hide_choice(choice)
         state.add_log_entry(
-            f"🏷️ Filament Attributes: hid choice {choice!r} "
+            f"🏷️ Filament Attributes: hid choice {_esc(repr(choice))} "
             f"(stripped from {stripped}/{len(users)} filament(s); Spoolman schema untouched"
-            + (f"; {len(errors)} write error(s)" if errors else "")
             + "). Reversible from the Choices Manager.",
-            "INFO" if not errors else "WARNING",
-            "00ccff" if not errors else "ffaa00",
+            "INFO", "00ccff",
         )
         return jsonify({
             "success": True,
@@ -825,7 +908,7 @@ def api_filament_attributes_sweep_unused():
             return jsonify({"success": False, "msg": f"Spoolman field list HTTP {ch_resp.status_code}"})
         fields = ch_resp.json() or []
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman field list error: {e}"})
+        return _list_read_refusal("field list", e)
     attr_field = next((f for f in fields if f.get("key") == "filament_attributes"), None)
     if not attr_field:
         return jsonify({"success": False, "msg": "filament_attributes field not found"})
@@ -837,7 +920,7 @@ def api_filament_attributes_sweep_unused():
             return jsonify({"success": False, "msg": f"Spoolman filament list HTTP {f_resp.status_code}"})
         raw_fils = f_resp.json() or []
     except Exception as e:
-        return jsonify({"success": False, "msg": f"Spoolman filament list error: {e}"})
+        return _list_read_refusal("filament list", e)
 
     # Transient-state guard: if Spoolman returns zero filaments but the
     # field exists, treat as "ask me later" rather than "everything is
