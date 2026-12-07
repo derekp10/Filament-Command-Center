@@ -8766,7 +8766,14 @@ const _wizOfferWeightRows = (row, old) => {
             if (keep && fill.keep) r.keepPick = fill.keep;
         } else if (o && !o.applied && _wizSameGrams(o.shown, shown) && _wizSameGrams(o.value, value)) {
             r.checked = o.checked;
-            if (keep && o.keepPick && can(o.keepPick)) r.keepPick = o.keepPick;
+            // A keep the person chose (`keepChosen`: the keeps' change) stays chosen; FCC's own
+            // pick is this read's, so the row's line, its two keeps and Put ticked values in the
+            // form say the same (the walk-check of 66.10, W1: after a read that made FCC's pick
+            // the grams left, the line said so and Put in kept the used grams).
+            if (keep && o.keepChosen && o.keepPick && can(o.keepPick)) {
+                r.keepPick = o.keepPick;
+                r.keepChosen = true;
+            }
             // The two keeps a person opened stay open (66.10's picture walk, walk 1).
             if (keep && o.keepOpen) r.keepOpen = true;
         }
@@ -9592,7 +9599,13 @@ const _wizOfferBind = (host) => {
         const r = row && row.offer && line ? (row.offer.rows || []).find((x) => x.key === line.getAttribute('data-offer-row')) : null;
         if (!r) return;
         if (tick) r.checked = t.checked;
-        else if (t.checked) r.keepPick = t.value === 'left' ? 'left' : 'used';      // call 1
+        else if (t.checked) {
+            r.keepPick = t.value === 'left' ? 'left' : 'used';      // call 1
+            // The person's: it stays chosen through a read of the same figures, its keeps shown
+            // (the walk-check of 66.10, W1).
+            r.keepChosen = true;
+            r.keepOpen = true;
+        }
     });
 };
 

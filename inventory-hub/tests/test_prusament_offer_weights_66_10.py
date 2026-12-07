@@ -683,3 +683,56 @@ def test_change_how_by_a_pointer_shields_the_next_press(wizard):  # noqa: F811
     assert wizard.evaluate("window.__shields") == 1
     assert _focused_value(wizard) == "used"
     assert wizard.evaluate("window.__errors") == []
+
+
+# --- The walk-check of Group 66.10 (W1): the keep put in is the keep the line says ---------
+
+def _after_a_save_read(page, diff=None):
+    """A Save that lands (a change of the person's in it), and the list's read of the spool's
+    weights after it (`diff`: what that read answers)."""
+    _weights(page, diff=diff)
+    _note(page)
+    _save_n(page, 1)
+    page.wait_for_function("(u) => (window.__fullGets || []).filter((f) => f.split('?')[0] === u).length >= 2",
+                           arg=WEIGHTS)
+    _ready(page)
+
+
+def _weight_fills(page):
+    return page.evaluate("() => (wizardState.spoolRows[0].offerFills || []).filter((f) => f.weight)"
+                         ".map((f) => [f.weight, f.keep])")
+
+
+def test_the_picks_line_is_the_keep_put_in_after_a_read_changes_fccs_pick(wizard):  # noqa: F811
+    """The walk-check of 66.10, W1 (red). The first read has no scale reading on record, so
+    FCC keeps the used grams. The person saves (in real use with a weighing in Weight &
+    Scale, whose stamp makes the next read's pick the grams left), and the line then says
+    FCC keeps the grams left; its keeps and Put ticked values in the form must say the same.
+    RED on 70dff623: the keeps showed the used grams, and Put in kept them, against the
+    line."""
+    _open_scanned(wizard)                        # DIFF: FCC's pick "used", no weighing on record
+    assert "Keeps its 500 g used, so 512 g left" in _rows(wizard)["weight:initial_weight"]["text"]
+    diff = copy.deepcopy(DIFF)
+    diff["keep"].update(default="left", basis="scale", weighed={"at": 1765000000, "how": "Edit Spool"})
+    _after_a_save_read(wizard, diff)
+    text = _rows(wizard)["weight:initial_weight"]["text"]
+    assert "Keeps its 500 g left, so 512 g used (weighed on the scale" in text, text
+    assert _radio(wizard, "left").is_checked() and not _radio(wizard, "used").is_checked()
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    assert _weight_fills(wizard) == [["initial_weight", "left"]]
+    assert "keeping its 500 g left (512 g used)" in _rows(wizard)["weight:initial_weight"]["text"]
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_keep_the_person_chose_carries_over_a_read_with_the_same_figures(wizard):  # noqa: F811
+    """W1's guard: a keep the person picked stays picked through a read of the same figures
+    whose own pick is the other keep, and Put in puts in the person's."""
+    _open_scanned(wizard)                        # FCC's pick: the used grams
+    _radio(wizard, "left").check()               # the person's: the grams left
+    _after_a_save_read(wizard)                   # the same figures, FCC's pick still "used"
+    assert _radio(wizard, "left").is_checked() and not _radio(wizard, "used").is_checked()
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)
+    assert _weight_fills(wizard) == [["initial_weight", "left"]]
+    assert wizard.evaluate("window.__errors") == []
