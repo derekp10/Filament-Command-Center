@@ -9337,6 +9337,21 @@ const _wizOfferValueHtml = (r, v, was) => {
     return `<span class="${cls}">${_wizOfferEsc(v)}</span>`;
 };
 
+// Group 66.10's picture walk (Derek, 2026-12-06, picture 5: "the resoultion is to weigh the
+// spool, and set it before. How were we to know that it was off ... It means the user has to
+// back out of the change, re-weigh it, then come back again to fix it."): a total neither keep
+// can take says what is wrong with the record and how to put it right without leaving the
+// window: a weighing here, then SAVE CHANGES, after which the list reads the spool's weights
+// again (_wizLoadWeights, after every Save that lands) and offers Prusament's total. The
+// server's `blocked_fix` ({total, why, empty}); an older FCC's answer shows its own words.
+const _wizBlockedTotalWords = (diff) => {
+    const fix = diff && diff.blocked_fix;
+    if (!fix || !fix.why || fix.total == null) return String((diff && diff.blocked) || '');
+    const weigh = "weigh it with ⚖️ Weigh from scale in Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.";
+    return `Prusament's total, ${_wizGrams(fix.total)}, isn't offered yet: ${fix.why}. `
+        + (fix.empty ? `If it isn't empty, ${weigh}` : weigh.charAt(0).toUpperCase() + weigh.slice(1));
+};
+
 const _wizOfferHtml = (offer) => {
     if (offer.state === 'loading') {
         return `<div class="fcc-wiz-offer-line">📥 Reading Prusament's page for its values…</div>`;
@@ -9364,7 +9379,7 @@ const _wizOfferHtml = (offer) => {
                 <button type="button" id="wiz-prusa-weights-retry" data-offer-focus="weights-retry"
                     class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">↻ Read its weights again</button></div>`;
     } else if (w && w.state === 'ready' && w.diff && w.diff.blocked) {
-        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline fcc-wiz-offer-wblocked">⚠️ ${_wizOfferEsc(w.diff.blocked)}</div>`;
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline fcc-wiz-offer-wblocked">⚠️ ${_wizOfferEsc(_wizBlockedTotalWords(w.diff))}</div>`;
     } else if (w && w.state === 'ready' && !w.diff && (w.why === 'archived' || w.why === 'no_figures')) {
         // Review of Group 66.10 (B4): weights FCC didn't compare are said so.
         wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline">📦 ${w.why === 'archived'

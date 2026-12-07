@@ -439,3 +439,47 @@ def test_a_refused_total_is_said_beside_the_other_weight_row(wizard):  # noqa: F
     _open_scanned(wizard, diff)
     text = _offer(wizard)["text"]
     assert "weight:spool_weight" in _rows(wizard) and "⚠️ " + REFUSED in text, text
+
+
+# --- Group 66.10's picture walk (Derek, 2026-12-06, picture 5) --------------------------------
+
+FIX = {"total": 1012.0, "empty": False,
+       "why": "this spool's record shows 1100 g used against a 1000 g total, which can't be right"}
+SAYS_FIX = ("⚠️ Prusament's total, 1012 g, isn't offered yet: this spool's record shows 1100 g used against "
+            "a 1000 g total, which can't be right. Weigh it with ⚖️ Weigh from scale in Weight & Scale below, "
+            "then press SAVE CHANGES: this list then offers Prusament's total.")
+
+
+def test_a_total_neither_keep_can_take_says_how_to_put_it_right_here(wizard):  # noqa: F811
+    """"the resoultion is to weigh the spool, and set it before. How were we to know that it
+    was off ... It means the user has to back out of the change, re-weigh it, then come back
+    again to fix it." The line says what is wrong with the record and how to put it right in
+    this window, and after a Save the list reads the weights again and offers the total, as it
+    says. RED on 430db1bb: the server's reasons only."""
+    _open_matching(wizard, {"updates": {}, "rows": [], "used": 1100.0,
+                            "remaining": {"current": -100.0, "new": -100.0}, "blocked": REFUSED,
+                            "blocked_fix": FIX})
+    text = _offer(wizard)["text"]
+    assert SAYS_FIX in text, text
+    assert "neither way of changing it works" not in text, text
+    # Weighed (the record now has 500 g used) and saved: the list reads the spool again.
+    _weights(wizard)
+    wizard.evaluate("() => { const b = document.getElementById('wiz-spool-comment'); b.value = 'weighed';"
+                    " b.dispatchEvent(new Event('input', { bubbles: true })); }")
+    _save_n(wizard, 1)
+    wizard.wait_for_function("(t) => (document.getElementById('wiz-spool-prusa-offer').innerText || '').includes(t)",
+                             arg="Spool's total")
+    assert "isn't offered" not in _offer(wizard)["text"]
+    assert len(_weight_gets(wizard)) == 2
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_fix_on_a_spool_with_nothing_left_says_if_it_isnt_empty(wizard):  # noqa: F811
+    fix = {"total": 1000.0, "empty": True,
+           "why": "this spool's record shows nothing left on it (1050 g used of its 1050 g total)"}
+    _open_matching(wizard, {"updates": {}, "rows": [], "used": 1050.0,
+                            "remaining": {"current": 0.0, "new": 0.0}, "blocked": REFUSED, "blocked_fix": fix})
+    text = _offer(wizard)["text"]
+    assert ("⚠️ Prusament's total, 1000 g, isn't offered yet: this spool's record shows nothing left on it "
+            "(1050 g used of its 1050 g total). If it isn't empty, weigh it with ⚖️ Weigh from scale in "
+            "Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.") in text, text

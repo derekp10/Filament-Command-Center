@@ -404,3 +404,34 @@ def test_the_preview_of_a_spool_spoolman_has_no_record_of(client):
 def test_the_preview_refuses_a_bad_request(client):
     r = client.get(PREVIEW, query_string={"net": 1065})
     assert r.status_code == 400 and r.get_json()["success"] is False, r.get_json()
+
+
+# --- Group 66.10's picture walk (Derek, 2026-12-06, picture 5) --------------------------------
+# "How were we to know that it was off ... It means the user has to back out of the change,
+# re-weigh it, then come back again to fix it.": a total neither keep can take says what is
+# wrong with the record, for a page to say how to put it right.
+
+@pytest.mark.parametrize("spool, net, fix", [
+    (dict(initial=1000.0, used=1100.0, fil_weight=1000.0), 1012.0,
+     {"total": 1012.0, "empty": False,
+      "why": "this spool's record shows 1100 g used against a 1000 g total, which can't be right"}),
+    (dict(initial=1050.0, used=1050.0, fil_weight=1050.0), 1000.0,
+     {"total": 1000.0, "empty": True,
+      "why": "this spool's record shows nothing left on it (1050 g used of its 1050 g total)"}),
+    (dict(initial=None, used=1100.0, fil_weight=None), 1012.0,
+     {"total": 1012.0, "empty": False,
+      "why": "this spool has no total on record, so FCC can't tell how much is left on it"}),
+    (dict(initial=3000.0, used=1100.0, fil_weight=3000.0), 1012.0,
+     {"total": 1012.0, "empty": False,
+      "why": "this spool's record shows 1100 g used and 1900 g left, which can't both be right on a 1012 g spool"}),
+], ids=["used-past-total", "nothing-left", "no-total", "both-too-big"])
+def test_a_total_neither_keep_can_take_says_whats_wrong_with_the_record(spool, net, fix):
+    """RED on 430db1bb: only the `blocked` words, which say why each keep fails."""
+    diff = _diff(_spool(**spool), net)
+    assert diff["blocked"], diff
+    assert diff["blocked_fix"] == fix, diff
+
+
+def test_an_offered_total_has_no_fix():
+    diff = _diff(_spool(initial=1000.0, used=300.0), 1012.0)
+    assert diff["blocked"] is None and "blocked_fix" not in diff, diff

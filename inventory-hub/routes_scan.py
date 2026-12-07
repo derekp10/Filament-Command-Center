@@ -1014,6 +1014,32 @@ def _pm_keep_math(used, total, new_total):
     return {"used": keep_used, "left": keep_left}
 
 
+def _pm_blocked_fix(used, total, new_total):
+    """Group 66.10's picture walk (Derek, 2026-12-06, picture 5: "How were we to know that it
+    was off ... It means the user has to back out of the change, re-weigh it, then come back
+    again to fix it."): what about the spool's record keeps both keeps from Prusament's total,
+    as a clause a page puts in its own sentence with its own way to put it right (Edit Spool's
+    list: a weighing there and SAVE CHANGES, after which the list reads the weights again):
+      {total: Prusament's total, why: the clause, empty: the record has nothing left on it}
+    """
+    g = _pm_grams
+    if total is None:
+        return {"total": new_total, "empty": False,
+                "why": "this spool has no total on record, so FCC can't tell how much is left on it"}
+    left = total - used
+    if left < -_PM_WEIGHT_TOL:
+        return {"total": new_total, "empty": False,
+                "why": f"this spool's record shows {g(used)} g used against a {g(total)} g total, "
+                       f"which can't be right"}
+    if left <= _PM_WEIGHT_TOL:
+        return {"total": new_total, "empty": True,
+                "why": f"this spool's record shows nothing left on it ({g(used)} g used of its "
+                       f"{g(total)} g total)"}
+    return {"total": new_total, "empty": False,
+            "why": f"this spool's record shows {g(used)} g used and {g(left)} g left, which can't "
+                   f"both be right on a {g(new_total)} g spool"}
+
+
 def _pm_keep_choices(sid, used, total, new_total, record=None):
     """_pm_keep_math plus the choice made for the person: the grams left when a scale gave
     them (_pm_keep_basis: "scale", FCC worked its used grams out from the old total), else
@@ -1207,6 +1233,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
     updates = {}
     rows = []
     blocked = None
+    blocked_fix = None
     keep = None
 
     # initial_weight (net / total). Refuse any correction that would leave
@@ -1224,6 +1251,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
                 math = _pm_keep_math(cur_used, eff_initial, scanned_net)
                 blocked = (f"Prusament's total, {_pm_grams(scanned_net)} g, isn't offered: neither way "
                            f"of changing it works. {math['used']['blocked']} {math['left']['blocked']}")
+                blocked_fix = _pm_blocked_fix(cur_used, eff_initial, scanned_net)
             else:
                 updates['initial_weight'] = scanned_net
                 rows.append({"key": "initial_weight", "label": "Total (net)",
@@ -1259,6 +1287,8 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
     }
     if keep is not None:
         out["keep"] = keep
+    if blocked_fix is not None:
+        out["blocked_fix"] = blocked_fix
     return out
 
 
