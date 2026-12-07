@@ -293,11 +293,18 @@ def test_an_empty_weight_typed_in_an_edit_is_sent(wiz):
     assert _save(wiz, EDIT)["spool_data"]["spool_weight"] == 190
 
 
-def test_an_edits_own_empty_weight_is_sent_as_before(wiz):
-    """A control: green on the base and on the fix."""
+def test_an_edits_own_empty_weight_is_sent_when_changed(wiz):
+    """A control: an edit's own empty weight is the spool's, and a figure typed over it is
+    sent. Was "…_is_sent_as_before", which sent the unchanged 196 as drawn: since the check
+    of Group 66.10's review fixes ([8]) an own empty weight goes only when its box changed
+    (an unchanged one is left out, and the record keeps it). A typed figure is the spool's
+    own whatever the box showed, so the open's 196 is checked first as not inherited (its
+    round 3, N7: the typed figure alone proved nothing about the open's)."""
     _open_edit(wiz, spool_wt=196.0)
     assert _badge(wiz, EMPTY_BADGE) is False
-    assert _save(wiz, EDIT)["spool_data"]["spool_weight"] == 196
+    assert wiz.evaluate("() => wizardSpoolEmptyWeightIsInherited()") is False
+    wiz.locator(EMPTY).fill("200")
+    assert _save(wiz, EDIT)["spool_data"]["spool_weight"] == 200
 
 
 def test_a_tare_entered_in_the_weigh_window_is_the_spools_own(wiz):
@@ -338,13 +345,15 @@ def _blur(page):
 
 
 def test_an_edits_own_empty_weight_is_never_overwritten_by_the_filaments(wiz):
-    """RED on the base: 205 put over the spool's own 196, and sent as its own."""
+    """RED on the base: 205 put over the spool's own 196, and sent as its own. Since the
+    check of Group 66.10's review fixes ([8]) the unchanged 196 is left out of the Save
+    (the record keeps it); it went as drawn."""
     _open_edit(wiz, spool_wt=196.0)
     wiz.locator("#wiz-fil-empty_weight").fill("205")
     _blur(wiz)
     assert (_value(wiz, EMPTY), _badge(wiz, EMPTY_BADGE)) == ("196", False)
     body = _save(wiz, EDIT)
-    assert body["spool_data"]["spool_weight"] == 196, _got(body["spool_data"], "spool_weight")
+    assert _got(body["spool_data"], "spool_weight") == "<missing>", _got(body["spool_data"], "spool_weight")
     assert body["filament_data"]["spool_weight"] == 205, body["filament_data"]
 
 
@@ -633,6 +642,7 @@ def test_a_new_manual_filament_takes_the_marks_away(wiz):
     assert (_value(wiz, EMPTY), _badge(wiz, EMPTY_BADGE)) == ("", False)
     assert "$25" not in _shown_summary(wiz), _shown_summary(wiz)
     wiz.locator("#wiz-fil-color_name").fill("Test Red")
+    wiz.locator("#wiz-fil-material").fill("PLA")      # Group 66.10 fold (i): Create waits for one
     sp = _save(wiz, CREATE)["spool_data"]
     assert "price" not in sp and "spool_weight" not in sp, sp
 

@@ -381,15 +381,20 @@ def test_spool_weight_diff_uses_filament_then_vendor_tare_fallback():
     assert app_module._compute_prusament_spool_weight_diff(matched, fil2, obj) is None
 
 
-def test_spool_weight_diff_blocks_total_below_used():
+def test_spool_weight_diff_total_below_used_keeps_the_grams_left():
     # A scanned net at/below what's already been used would zero remaining and
-    # trip Spoolman's auto-archive. Refuse it; surface a warning.
+    # trip Spoolman's auto-archive when the used grams are kept. Group 66.10, call 1:
+    # keeping the 100 g left instead (used 900) is offered alone; the old refusal
+    # stands only when neither keep can be made (test_prusament_weights_keep_66_10).
     matched = {"id": 42, "initial_weight": 1200, "used_weight": 1100, "spool_weight": 201}
     fil = {"id": 7, "weight": 1200, "spool_weight": 201, "vendor": {}}
     obj = {"weight": 1000.0, "spool_weight": 201.0}
     diff = app_module._compute_prusament_spool_weight_diff(matched, fil, obj)
-    assert "initial_weight" not in diff["updates"]
-    assert diff["blocked"] and "already used" in diff["blocked"]
+    assert diff["updates"] == {"initial_weight": 1000.0}
+    assert diff["blocked"] is None
+    assert diff["keep"]["used"]["blocked"] and "1100" in diff["keep"]["used"]["blocked"]
+    assert diff["keep"]["left"] == {"used": 900.0, "left": 100.0, "blocked": None}
+    assert diff["keep"]["default"] == "left"
 
 
 def test_prusament_scan_matched_includes_spool_weight_diff(client):
@@ -449,21 +454,23 @@ def test_spool_weight_diff_tare_falls_through_spoolman_zero_default():
     assert app_module._compute_prusament_spool_weight_diff(matched, fil2, obj) is None
 
 
-def test_spool_weight_diff_blocks_correction_that_would_empty_spool():
+def test_spool_weight_diff_correction_that_would_empty_spool_keeps_the_grams_left():
     # Legacy over-entered initial (1050) on a near-fully-used spool (used 1000):
-    # correcting the total to the true net (1000) would zero remaining and trip
-    # auto-archive — so block it rather than propose it.
+    # correcting the total to the true net (1000) keeping the used grams would zero
+    # remaining and trip auto-archive. Group 66.10, call 1: keeping its 50 g left
+    # (used 950) is offered instead.
     matched = {"id": 42, "initial_weight": 1050, "used_weight": 1000, "spool_weight": 278}
     fil = {"id": 7, "weight": 1050, "spool_weight": 278, "vendor": {}}
     obj = {"weight": 1000.0, "spool_weight": 278.0}
     diff = app_module._compute_prusament_spool_weight_diff(matched, fil, obj)
-    assert "initial_weight" not in diff["updates"]
-    assert diff["blocked"] and "archive" in diff["blocked"]
+    assert diff["updates"] == {"initial_weight": 1000.0}
+    assert diff["keep"]["used"]["blocked"] and "leave nothing" in diff["keep"]["used"]["blocked"]
+    assert diff["keep"]["left"] == {"used": 950.0, "left": 50.0, "blocked": None}
 
 
 def test_prusament_apply_weights_success(client):
     live = {"id": 42, "used_weight": 300, "initial_weight": 950, "archived": False}
-    with patch("spoolman_api.get_spool", return_value=live), \
+    with patch("spoolman_api.get_spool_answer", return_value=(live, True)), \
          patch("spoolman_api.update_spool_or_raise", return_value={"id": 42}) as upd:
         res = client.post("/api/spool/prusament_apply_weights", json={
             "spool_id": 42, "updates": {"initial_weight": 1065.0, "spool_weight": 278.0},
@@ -477,7 +484,7 @@ def test_prusament_apply_weights_success(client):
 
 def test_prusament_apply_weights_blocks_archived(client):
     live = {"id": 42, "used_weight": 300, "initial_weight": 900, "archived": True}
-    with patch("spoolman_api.get_spool", return_value=live), \
+    with patch("spoolman_api.get_spool_answer", return_value=(live, True)), \
          patch("spoolman_api.update_spool_or_raise") as upd:
         res = client.post("/api/spool/prusament_apply_weights", json={
             "spool_id": 42, "updates": {"initial_weight": 1065.0},
@@ -490,7 +497,7 @@ def test_prusament_apply_weights_blocks_would_empty_against_live_used(client):
     # TOCTOU guard: live used has risen to 1065 since the scan; applying initial
     # 1065 would zero remaining + auto-archive — refuse against the LIVE value.
     live = {"id": 42, "used_weight": 1065, "initial_weight": 1200, "archived": False}
-    with patch("spoolman_api.get_spool", return_value=live), \
+    with patch("spoolman_api.get_spool_answer", return_value=(live, True)), \
          patch("spoolman_api.update_spool_or_raise") as upd:
         res = client.post("/api/spool/prusament_apply_weights", json={
             "spool_id": 42, "updates": {"initial_weight": 1065.0},

@@ -1175,7 +1175,10 @@ def test_a_scan_typed_onto_a_reason_radio_never_saves_the_dialog(panel):
     assert page.evaluate("window.__sent") == []
     assert [s[0] for s in page.evaluate("window.__scans")] == ["57", "LOC:LR-MDB-1"]
     assert _dialog_open(page)
-    # A person's keys still work: Space picks a reason, Enter saves.
+    # A person's keys still work: Space picks a reason, Enter saves. A person's Enter comes
+    # later than a CR LF scanner's second one (enterIsAScan's 100 ms, which the reason reader
+    # marks since Group 66.10's check, round 3), so this one waits that out.
+    page.wait_for_timeout(150)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
     page.wait_for_function("() => window.__sent.length === 1")

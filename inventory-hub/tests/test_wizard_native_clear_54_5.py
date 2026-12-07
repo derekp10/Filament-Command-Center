@@ -177,7 +177,8 @@ def test_the_emptied_spool_empty_weight_is_null_although_the_filament_has_200(wi
     wiz.locator("#wiz-spool-empty_weight").fill("")
     body = _save(wiz, EDIT)
     assert _got(body["spool_data"], "spool_weight") is None, _got(body["spool_data"], "spool_weight")
-    assert body["filament_data"]["spool_weight"] == 200, body["filament_data"]   # its own box, untouched
+    # its own box, untouched: no change, so not sent (Group 66.10 fold (ii); it was sent as 200)
+    assert _got(body["filament_data"], "spool_weight") == "<missing>", body["filament_data"]
 
 
 def test_an_emptied_filament_empty_weight_is_not_refilled_from_the_brand(wiz):
@@ -199,12 +200,15 @@ def test_emptying_the_filament_empty_weight_never_clears_the_spools(wiz):
     in Edit Spool (wizardSetupFieldSync), so the spool's box went empty and its key
     was left out; now the spool's own value stays in its box and is sent as before.
     Its first half was a pin against a fix that sends every empty box as null (red
-    on such a copy of 54.5); now RED on the code before S1 too: the box emptied."""
+    on such a copy of 54.5); now RED on the code before S1 too: the box emptied.
+    Updated deliberately again by the check of Group 66.10's review fixes ([8]): an own
+    empty weight goes only when its box changed, so this unchanged one is left out (the
+    record keeps its 196), never null."""
     _open_edit(wiz)
     wiz.locator("#wiz-fil-empty_weight").fill("")
     assert _value(wiz, "#wiz-spool-empty_weight") == "196"       # the spool's own, never the filament's copy
     body = _save(wiz, EDIT)
-    assert body["spool_data"]["spool_weight"] == 196, _got(body["spool_data"], "spool_weight")
+    assert _got(body["spool_data"], "spool_weight") == "<missing>", _got(body["spool_data"], "spool_weight")
 
 
 def test_typed_then_emptied_is_null(wiz):
@@ -230,14 +234,18 @@ def test_emptied_then_retyped_is_the_number(wiz):
 
 # --- what is never a clear -------------------------------------------------------------
 
-def test_an_untouched_save_sends_what_the_boxes_show_and_no_null(wiz):
-    """Control: nothing touched, nothing cleared. Green on the base, and on the fix."""
+def test_an_untouched_save_sends_no_filament_field_and_no_null(wiz):
+    """Control: nothing touched, nothing cleared. The filament's fields are no change, so
+    Edit Spool's Save leaves them out (Group 66.10 fold (ii); before it they were sent as
+    the boxes showed them: 200, 215, 60), and the spool's go as drawn, but for its weights:
+    an own empty weight, like the total and Total Used, goes only when its box changed (the
+    check of Group 66.10's review fixes, [8]; it went as drawn, 196)."""
     _open_edit(wiz)
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
     sp, fil = body["spool_data"], body["filament_data"]
-    assert (sp["price"], sp["spool_weight"]) == (30, 196), sp
-    assert (fil["spool_weight"], fil["settings_extruder_temp"], fil["settings_bed_temp"]) == (200, 215, 60), fil
+    assert (sp["price"], _got(sp, "spool_weight")) == (30, "<missing>"), sp
+    assert [_got(fil, k) for k in ("spool_weight", "settings_extruder_temp", "settings_bed_temp")] == ["<missing>"] * 3, fil
     assert [k for k, v in sp.items() if v is None] == [], sp
     assert [k for k, v in fil.items() if v is None and not k.startswith("multi_color_")] == [], fil
 
@@ -377,7 +385,8 @@ def test_a_scanned_label_never_clears_the_bed_temperature(wiz, label):
     assert _value(wiz, "#wiz-fil-settings_bed_temp") == "60"
     assert _touched(wiz) == []
     body = _save(wiz, EDIT)
-    assert body["filament_data"]["settings_bed_temp"] == 60, _got(body["filament_data"], "settings_bed_temp")
+    # unchanged, so not sent (Group 66.10 fold (ii); it was sent as 60), and never a null
+    assert _got(body["filament_data"], "settings_bed_temp") == "<missing>", _got(body["filament_data"], "settings_bed_temp")
 
 
 @pytest.mark.parametrize("box,part,key", BOXES, ids=[b[0][1:] for b in BOXES])
@@ -488,7 +497,8 @@ def test_the_real_page_sends_null_for_an_emptied_bed_temperature(page, base_url)
     assert len(seen) == 1, seen
     fil = seen[0]["filament_data"]
     assert "settings_bed_temp" in fil and fil["settings_bed_temp"] is None, fil
-    assert fil["settings_extruder_temp"] == 215, fil                   # its neighbour, untouched
+    # its neighbour, untouched: no change, so not sent (Group 66.10 fold (ii); it was sent as 215)
+    assert "settings_extruder_temp" not in fil, fil
 
 
 # --- the server half needs nothing -------------------------------------------------------
@@ -639,7 +649,8 @@ def test_a_scale_reading_says_it_is_one(wiz):
     _open_edit_used(wiz, 100.37)
     _weigh_from_scale(wiz, "gross")
     body = _save(wiz, EDIT)
-    assert body.get("used_based_on") == {"mode": "reading"} and body["spool_data"]["used_weight"] == 130, body
+    # Group 66.10 review (A1): and that it was a scale reading (a Gross one).
+    assert body.get("used_based_on") == {"mode": "reading", "scale": True} and body["spool_data"]["used_weight"] == 130, body
 
 
 def test_the_scale_boxs_figure_is_no_reading_fcc_can_vouch_for(wiz):
@@ -786,8 +797,8 @@ def test_a_scale_reading_taken_while_the_save_is_out_keeps_its_own(wiz):
     _open_edit_used(wiz, 100.37)
     _weigh_reading(wiz, "gross", 130.0)
     posts = _gated_save(wiz, lambda: _weigh_reading(wiz, "gross", 135.0))
-    assert posts[0].get("used_based_on") == {"mode": "reading"}, posts[0]
-    assert posts[1]["spool_data"].get("used_weight") == 135 and posts[1].get("used_based_on") == {"mode": "reading"}, posts[1]
+    assert posts[0].get("used_based_on") == {"mode": "reading", "scale": True}, posts[0]
+    assert posts[1]["spool_data"].get("used_weight") == 135 and posts[1].get("used_based_on") == {"mode": "reading", "scale": True}, posts[1]
 
 
 def test_an_addition_made_while_the_save_is_out_keeps_its_base(wiz):
@@ -922,21 +933,28 @@ def test_a_late_not_moved_answer_still_takes_a_swaps_spool_and_says_why(wiz):
     assert ["error", "❌ " + msg] in _toast_list(wiz), _toast_list(wiz)
 
 
-@pytest.mark.parametrize("answer", [
-    {"success": False, "spool_saved": True, "archived_now": False,
-     "msg": "Spool saved, but filament update rejected: Spoolman refused it (test)"},
-    {"success": False, "spool_saved": False, "location_moved": False, "may_have_saved": True,
-     "msg": "Couldn't tell whether Spool #57 saved: Spoolman didn't answer in time. Check where FCC shows it, "
-            "then save again."}], ids=["spool_saved", "may_have_saved"])
-def test_a_late_answer_whose_spool_write_landed_is_never_said_not_saved(wiz, answer):
+@pytest.mark.parametrize("answer,toast", [
+    ({"success": False, "spool_saved": True, "archived_now": False,
+      "msg": "Spool saved, but filament update rejected: Spoolman refused it (test)"},
+     "Spool #57: Spool saved, but filament update rejected: Spoolman refused it (test)"),
+    ({"success": False, "spool_saved": False, "location_moved": False, "may_have_saved": True,
+      "msg": "Couldn't tell whether Spool #57 saved: Spoolman didn't answer in time. Check where FCC shows it, "
+             "then save again."},
+     "FCC couldn't tell whether all of Spool #57's changes saved: open it in Edit Spool again to check, and make "
+     "them again if they aren't there.")], ids=["spool_saved", "may_have_saved"])
+def test_a_late_answer_whose_spool_write_landed_is_never_said_not_saved(wiz, answer, toast):
     """VP3, red on 0e6db3ea ("Spool #57 wasn't saved: Spool saved, but ..."; a person told so
-    may do it again, an addition charging twice): the server's own words, the spool named."""
+    may do it again, an addition charging twice): the server's own words, the spool named. Since
+    the check of Group 66.10's review fixes, its round 3 (N3), an answer that may have landed says
+    FCC couldn't tell and to check the spool: its own "save again" would send none of those
+    changes from the form open now. Its round 4: to open it in Edit Spool again, since a form
+    open now may have been read before the write landed."""
     _open_sid(wiz, 57, 100.37)
     wiz.locator("#wiz-spool-used").fill("130")
     _save_held(wiz, answer)
     _released_in_58s_form(wiz)
     toasts = _toast_list(wiz)
-    assert ["error", "Spool #57: " + answer["msg"]] in toasts, toasts
+    assert ["error", toast] in toasts, toasts
     assert not [t for _ty, t in toasts if "wasn't saved" in t], toasts
 
 

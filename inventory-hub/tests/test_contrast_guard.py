@@ -1572,6 +1572,337 @@ def test_edit_spools_prusament_link_words_are_readable(page: Page, base_url: str
     conftest.close_wizard(page)
 
 
+def test_edit_spools_list_of_prusaments_values_is_readable(page: Page, base_url: str):
+    """Group 66.10: the list under Edit Spool's link box of the values on Prusament's page
+    that differ from the filament's (a ticked fill, an unticked overwrite with its colour
+    swatches), its buttons, and after Put ticked values in the form its "✓ in the form" rows
+    and the words line, on the wizard's dark ground. The spool, the owner check and the
+    QR's page are stubs; Apply writes nothing, every write is answered in the browser, and
+    nothing is saved. Scored from the rows box (the guard scores descendants only), the
+    words proved scored."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only
+    qr = "https://prusament.com/spool/17705/abc123def0"
+    spool = {"id": 9101, "archived": False, "extra": {}, "initial_weight": 1000.0, "used_weight": 100.0,
+             "remaining_weight": 900.0, "spool_weight": 0.0, "location": "", "registered": "2026-02-11T04:07:24Z",
+             "filament": {"id": 9102, "name": "Black (Galaxy Black)", "material": "PLA", "color_hex": "292929",
+                          "weight": 1000.0, "spool_weight": 193.0, "settings_extruder_temp": 215,
+                          "settings_bed_temp": 60, "extra": {},
+                          "vendor": {"id": 9, "name": "Prusament", "extra": {}}}}
+    template = {"name": "Prusament PLA Prusa Galaxy Black", "material": "PLA", "vendor": {"name": "Prusament"},
+                "color_name": "Prusa Galaxy Black", "color_hex": "4b4545", "weight": 1012.0,
+                "weight_is_default": False, "spool_weight": 193.0, "settings_extruder_temp": 205,
+                "settings_bed_temp": 60, "external_link": qr + "/", "purchase_link": "",
+                "extra": {"prusament_manufacturing_date": "2026-03-01", "prusament_length_m": "336",
+                          "nozzle_temp_max": "225", "bed_temp_max": "65"}}
+    _read_only(page, extra_get={
+        "/api/spool_details": spool,
+        "/api/prusament/linked_spools": {"success": True, "spool_id": "17705", "spool_hash": "abc123def0", "spools": []},
+        "/api/external/search": {"success": True, "results": [template]},
+    })
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openEditWizard === 'function'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=45_000)
+    page.evaluate("() => { window.openEditWizard(9101); }")
+    page.wait_for_function("() => wizardState.mode === 'edit_spool'"
+                           " && !document.getElementById('btn-wiz-submit').disabled", timeout=15_000)
+    conftest.wait_modal_settled(page, "wizardModal")
+    row = page.locator("[data-spool-row-idx='0'] input")
+    box = page.locator("#wiz-spool-rows-box")
+    row.fill(qr)
+    row.press("Tab")
+    page.wait_for_function("() => wizardState.spoolRows[0].status === 'linked-new'"
+                           " && !!document.getElementById('wiz-prusa-offer-apply')", timeout=10_000)
+    assert conftest.contrast_offenders(box) == []
+    scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
+    for words in ("fill", "overwrite", "#4B4545", "Nozzle Max", "Put ticked values in the form", "Not now"):
+        assert words in scored, (words, scored)
+    page.locator("#wiz-prusa-offer-apply").click()
+    page.wait_for_function("() => !!document.querySelector('#wiz-spool-prusa-offer [data-offer-applied]')", timeout=5_000)
+    assert conftest.contrast_offenders(box) == []
+    scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
+    # PIN UPDATED DELIBERATELY (66.10's picture walk, picture 2): the filament's values are
+    # put in the filament's boxes; the spool's weights wait on the list.
+    assert "in the form" in scored and "Put in the filament's boxes" in scored, scored
+    page.evaluate("() => { wizardState.isDirty = false; }")
+    conftest.close_wizard(page)
+
+
+def _prusament_list_open(page: Page, base_url: str, weights):
+    """Edit Spool on a stub spool, its link box given a QR, the list's reads answered: the
+    spool, the owner check, the QR's page and the spool's weights (`weights`, the answer to
+    GET /api/spool/prusament_weights). Every write is answered in the browser."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only
+    qr = "https://prusament.com/spool/17705/abc123def0"
+    spool = {"id": 9101, "archived": False, "extra": {}, "initial_weight": 1000.0, "used_weight": 100.0,
+             "remaining_weight": 900.0, "spool_weight": 0.0, "location": "", "registered": "2026-02-11T04:07:24Z",
+             "filament": {"id": 9102, "name": "Black (Galaxy Black)", "material": "PLA", "color_hex": "292929",
+                          "weight": 1000.0, "spool_weight": 193.0, "settings_extruder_temp": 215,
+                          "settings_bed_temp": 60, "extra": {},
+                          "vendor": {"id": 9, "name": "Prusament", "extra": {}}}}
+    template = {"name": "Prusament PLA Prusa Galaxy Black", "material": "PLA", "vendor": {"name": "Prusament"},
+                "color_name": "Prusa Galaxy Black", "color_hex": "4b4545", "weight": 1012.0,
+                "weight_is_default": False, "spool_weight": 186.0, "settings_extruder_temp": 205,
+                "settings_bed_temp": 60, "external_link": qr + "/", "purchase_link": "",
+                "extra": {"prusament_manufacturing_date": "2026-03-01", "prusament_length_m": "336",
+                          "nozzle_temp_max": "225", "bed_temp_max": "65"}}
+    _read_only(page, extra_get={
+        "/api/spool_details": spool,
+        "/api/prusament/linked_spools": {"success": True, "spool_id": "17705", "spool_hash": "abc123def0", "spools": []},
+        "/api/external/search": {"success": True, "results": [template]},
+        "/api/spool/prusament_weights": weights,
+    })
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openEditWizard === 'function'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=45_000)
+    page.evaluate("() => { window.openEditWizard(9101); }")
+    page.wait_for_function("() => wizardState.mode === 'edit_spool'"
+                           " && !document.getElementById('btn-wiz-submit').disabled", timeout=15_000)
+    conftest.wait_modal_settled(page, "wizardModal")
+    row = page.locator("[data-spool-row-idx='0'] input")
+    row.fill(qr)
+    row.press("Tab")
+    page.wait_for_function("() => { const o = (wizardState.spoolRows[0] || {}).offer;"
+                           " return wizardState.spoolRows[0].status === 'linked-new' && !!o && o.state === 'ready'"
+                           " && !!o.weights && o.weights.state !== 'loading'; }", timeout=10_000)
+    page.wait_for_timeout(100)
+    return page.locator("#wiz-spool-rows-box")
+
+
+def _scored(box, *words):
+    import conftest
+    scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
+    for w in words:
+        assert w in scored, (w, scored)
+
+
+def test_edit_spools_list_of_prusaments_weights_is_readable(page: Page, base_url: str):
+    """Group 66.10, call 1: the spool's own weight rows in Edit Spool's list of Prusament's
+    values (an overwrite with its two keeps under it, one greyed out with why, then why the
+    other was chosen; a fill showing what the spool inherits), after Put ticked values in
+    the form their "✓ at Save" and "keeping its" lines, on the wizard's dark ground. The
+    stubs and the browser answer every read and write, and nothing is saved. Scored from
+    the rows box (the guard scores descendants only), the words proved scored."""
+    import conftest
+    keep = {"default": "used", "weighed": None,
+            "used": {"used": 100.0, "left": 912.0, "blocked": None},
+            "left": {"used": None, "left": None,
+                     "blocked": "It has no total on record, so FCC can't tell how much is left on it."}}
+    weights = {"success": True, "offer": {
+        "updates": {"initial_weight": 1012.0, "spool_weight": 186.0},
+        "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
+                 {"key": "spool_weight", "label": "Empty spool (tare)", "current": 193.0, "scanned": 186.0,
+                  "from": "filament"}],
+        "used": 100.0, "remaining": {"current": 900.0, "new": 912.0}, "blocked": None, "keep": keep}}
+    box = _prusament_list_open(page, base_url, weights)
+    page.wait_for_selector("#wiz-spool-prusa-offer [data-offer-row='weight:initial_weight']", timeout=5_000)
+    # 66.10's picture walk (walk 1): FCC's pick alone, then the two keeps after Change how….
+    assert conftest.contrast_offenders(box) == []
+    _scored(box, "Keeps its 100 g used, so 912 g left", "Change how")
+    page.locator("#wiz-spool-prusa-offer [data-offer-keep-change]").click()
+    page.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']", timeout=5_000)
+    page.wait_for_timeout(750)        # the list takes no key's click for 700 ms after a press
+    assert conftest.contrast_offenders(box) == []
+    _scored(box, "Spool's total", "Spool's empty weight", "from filament", "When the total changes",
+            "Keep 100 g used", "Keep the grams left", "It has no total on record", "Chosen because")
+    page.locator("#wiz-spool-prusa-offer [data-offer-row='weight:initial_weight'] .fcc-wiz-offer-tick").check()
+    page.locator("#wiz-prusa-offer-apply").click()
+    page.wait_for_function("() => document.querySelectorAll('#wiz-spool-prusa-offer [data-offer-applied]').length >= 2",
+                           timeout=5_000)
+    assert conftest.contrast_offenders(box) == []
+    # The guard keeps an element's first 80 characters, and the list's words line starts with
+    # the filament's boxes: the line is proved scored by its start, its weights sentence read whole.
+    _scored(box, "at Save", "keeping its 100 g used", "Put in the filament's boxes")
+    words = page.locator("#wiz-spool-prusa-offer .fcc-wiz-offer-words").inner_text()
+    assert "aren't put in their boxes in Weight & Scale" in words, words
+    # 66.10's picture walk (picture 2): Weight & Scale's line of what Save writes there, its
+    # section open, and the same in its summary row (scored from its toggle).
+    toggle = page.locator("button.fcc-wiz-section-toggle[data-bs-target='#wiz-spool-weight-panel']")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    page.wait_for_function("() => document.getElementById('wiz-spool-weight-panel').classList.contains('show')"
+                           " && !document.getElementById('wiz-spool-weight-panel').classList.contains('collapsing')",
+                           timeout=5_000)
+    panel = page.locator("#wiz-spool-weight-panel")
+    # "+ Add Printed Wt (g)" (2026-03) is Bootstrap's red, about 3.4:1 here: left out by its
+    # words, as the buglist's item on Bootstrap's red on FCC's dark windows says (the full run
+    # of 2026-12-06 found it, the first run to score this section whole).
+    offenders = [o for o in conftest.contrast_offenders(panel) if "Add Printed Wt" not in (o.get("text") or "")]
+    assert offenders == [], offenders
+    _scored(panel, "At Save, from Prusament: total 1012 g (keeping 100 g used, so 912 g left)")
+    # The toggle's ▾ is left out, as in the tare case: a state glyph, older than 54.
+    offenders = [o for o in conftest.contrast_offenders(toggle)
+                 if "fcc-wiz-section-chevron" not in (o.get("className") or "")]
+    assert offenders == [], offenders
+    _scored(toggle, "at Save, from Prusament: total 1012 g")
+    page.evaluate("() => { wizardState.isDirty = false; }")
+    conftest.close_wizard(page)
+
+
+def test_edit_spools_weights_notes_are_readable(page: Page, base_url: str):
+    """Group 66.10, call 1: the list's two lines about the spool's weights, on the wizard's
+    dark ground: Prusament's total that neither keep can take (amber, ⚠️), and a read of the
+    weights that failed, with its ↻ Read its weights again. Stubs and the browser answer
+    every read and write, and nothing is saved."""
+    import conftest
+    refused = ("Prusament's total, 1012 g, isn't offered: neither way of changing it works. "
+               "Keeping its 1100 g used would leave nothing on a 1012 g spool. "
+               "Its record shows 1100 g used against a 1000 g total, so nothing is left to keep.")
+    box = _prusament_list_open(page, base_url, {"success": True, "offer": {
+        "updates": {}, "rows": [], "used": 1100.0, "remaining": {"current": -100.0, "new": -100.0},
+        "blocked": refused, "blocked_fix": {"total": 1012.0, "empty": False, "why": (
+            "this spool's record shows 1100 g used against a 1000 g total, which can't be right")}}})
+    page.wait_for_selector("#wiz-spool-prusa-offer .fcc-wiz-offer-wblocked", timeout=5_000)
+    assert conftest.contrast_offenders(box) == []
+    _scored(box, "Prusament's total, 1012 g, isn't offered yet")
+    # A read that fails: the route's 502 words, as the page shows them.
+    page.route("**/api/spool/prusament_weights*", lambda route: route.fulfill(
+        status=502, content_type="application/json",
+        body='{"success": false, "msg": "Couldn\'t read Spool #9101 from Spoolman, so its weights can\'t be compared. Try again in a moment."}'))
+    page.evaluate("() => { _wizLoadWeights(wizardState.spoolRows[0]); }")
+    page.wait_for_selector("#wiz-prusa-weights-retry", timeout=5_000)
+    assert conftest.contrast_offenders(box) == []
+    _scored(box, "Couldn't read Spool #9101", "Read its weights again")
+    page.evaluate("() => { wizardState.isDirty = false; }")
+    conftest.close_wizard(page)
+
+
+def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
+    """Group 66.10, call 1: the matched Prusament window (a dashboard scan of a spool's
+    Prusament QR) on its dark ground: the two keeps under the total (one greyed out with
+    why) and why the other was chosen, and the whole window around them: its muted words
+    ("— Spool #N", "Temps already current") and its green ones, which Bootstrap 5.3 drew
+    in its own shades there (the muted ones all but invisible) until the window joined
+    global.css's dark-container rules. Then an older FCC's answer (no keeps: the
+    Remaining line, its muted "(used … kept)" and green new figure) with temps filled
+    ("🌡️ Backfilled"). Opened with made-up answers: nothing is read or written, and each
+    is closed with Done. Review of Group 66.10 (E2): then the weight section's notice, the
+    one place an Update's answer is read (the toast layer is under the window), in its
+    error tone (Bootstrap's own red was 3.17:1 there) and its warning tone, from made-up
+    answers."""
+    import json
+    import conftest
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.promptPrusamentMatched === 'function'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=45_000)
+    res = {"type": "prusament_matched", "status": "ok", "spool_id": 9101, "filament_id": 9102,
+           "filament_name": "Prusament PLA Galaxy Black", "filled": [], "conflicts": [],
+           "spool_weight": {
+               "updates": {"initial_weight": 1065.0},
+               "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1065.0,
+                         "from": "spool"}],
+               "used": 300.0, "remaining": {"current": 700.0, "new": 765.0}, "blocked": None,
+               "keep": {"default": "used", "weighed": None,
+                        "used": {"used": 300.0, "left": 765.0, "blocked": None},
+                        "left": {"used": None, "left": None,
+                                 "blocked": "It has no total on record, so FCC can't tell how much is left on it."}}}}
+    page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
+    window_ = page.locator("#fcc-prusament-matched-overlay")
+    page.locator("#fcc-prusament-matched-overlay #pm-weight-section").wait_for(timeout=5_000)
+    # 66.10's picture walk (walk 1): FCC's pick alone, then the two keeps after Change how….
+    assert conftest.contrast_offenders(window_) == []
+    _scored(window_, "Keeps its 300 g used, so 765 g left", "Change how")
+    page.locator("#pm-keep-change").click()
+    assert conftest.contrast_offenders(window_) == []
+    _scored(window_, "When the total changes", "Keep 300 g used", "Keep the grams left",
+            "It has no total on record", "Chosen because", "Spool #9101", "Temps already current",
+            "spec differs from this spool")
+    page.locator("#pm-done").click()
+    page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
+    # An older FCC's answer: no keeps, so the Remaining line; and temps it filled.
+    older = dict(res, filled=["settings_extruder_temp"])
+    older["spool_weight"] = {k: v for k, v in res["spool_weight"].items() if k != "keep"}
+    page.evaluate("(r) => window.promptPrusamentMatched(r)", older)
+    page.locator("#fcc-prusament-matched-overlay #pm-weight-section").wait_for(timeout=5_000)
+    assert conftest.contrast_offenders(window_) == []
+    _scored(window_, "Backfilled", "Remaining", "used 300g kept", "765g")
+    page.locator("#pm-done").click()
+    apply_path = "**/api/spool/prusament_apply_weights"
+    for answer, words in (
+            ({"status": "error", "msg": "Spool #9101's weights weren't changed: Spoolman refused it: database is locked."},
+             "database is locked"),
+            ({"status": "changed", "msg": "Spool #9101's total is 1050 g now, not the 1000 g shown when you chose, "
+                                          "so nothing was changed. Look at it again and choose."},
+             "1050 g now")):
+        # One parameter: Playwright hands a two-parameter handler the request as its second.
+        page.route(apply_path, (lambda a: lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(a)))(answer))
+        page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
+        page.locator("#fcc-prusament-matched-overlay #pm-update-weights").click()
+        page.wait_for_function("() => { const n = document.querySelector('#fcc-prusament-matched-overlay #pm-weight-notice');"
+                               " return n && n.style.display !== 'none' && n.textContent.length > 0; }", timeout=5_000)
+        section = page.locator("#fcc-prusament-matched-overlay #pm-weight-section")
+        assert [o for o in conftest.contrast_offenders(section) if o.get("id") == "pm-weight-notice"] == []
+        _scored(section, words)
+        # 66.10's picture walk (walk 9): the window says the next scan waits until Done.
+        assert [o for o in conftest.contrast_offenders(window_) if o.get("id") == "pm-hold-note"] == []
+        _scored(window_, "The next scan waits until you press Done")
+        page.unroute(apply_path)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
+    # The walk check (D1): a window closed while its Update's answer is out leaves the page
+    # dimmed, its words naming the spool, until the answer comes (held here, then answered).
+    held = []
+    page.route(apply_path, lambda route: held.append(route))
+    page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
+    page.locator("#fcc-prusament-matched-overlay #pm-update-weights").click()
+    page.wait_for_function("() => !!(state.scanWaits && state.scanWaits.size)", timeout=5_000)
+    page.locator("#pm-done").click()
+    dim = page.locator("#fcc-scan-wait-overlay")
+    dim.wait_for(timeout=5_000)
+    assert conftest.contrast_offenders(dim) == []
+    # The guard keeps an element's first 80 characters: the line is proved scored by its
+    # start, its words read whole.
+    _scored(dim, "Spool #9101", "the next scan waits")
+    assert "the next scan waits for it" in dim.inner_text(), dim.inner_text()
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"status": "noop", "msg": "Nothing to update"}))
+    page.wait_for_selector("#fcc-scan-wait-overlay", state="detached", timeout=5_000)
+    page.unroute(apply_path)
+
+
+def test_the_add_wizards_density_and_material_notes_are_readable(page: Page, base_url: str):
+    """Group 66.10, calls 3 and 6 (c): New Manual Form's note under Density (a guess) and
+    its note under Material (a word that isn't one of the person's tags, with Make it a
+    tag), on the wizard's dark ground. Filled from a made-up page; every write is answered
+    in the browser, and nothing is created."""
+    import conftest
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openWizardModal === 'function'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=45_000)
+    page.evaluate("() => { window.openWizardModal(); }")
+    page.wait_for_function("() => !!document.getElementById('wiz-fil-material')", timeout=15_000)
+    conftest.wait_modal_settled(page, "wizardModal")
+    page.evaluate("() => wizardSelectType('manual')")
+    page.wait_for_function("() => !!document.getElementById('chip-container-fil-filament_attributes')", timeout=10_000)
+    # A word that is no tag of dev's list and no line in the density table.
+    page.evaluate("""() => window.applyFilamentFieldsFromTemplate({
+        name: 'Prusament PETG Zircon Grey 1kg', material: 'PETG Zircon', color_name: 'Grey',
+        color_hex: '808080', vendor: { name: 'Prusament' }, weight: 1000, weight_is_default: false,
+        spool_weight: 193, diameter: 1.75, density: 1.27, density_source: 'fcc_table', extra: {} })""")
+    page.wait_for_function("() => { const n = document.getElementById('wiz-fil-material-note');"
+                           " return !!n && n.style.display !== 'none' && !!n.querySelector('button'); }", timeout=5_000)
+    page.wait_for_function("() => { const n = document.getElementById('wiz-fil-density-note');"
+                           " return !!n && n.style.display !== 'none'; }", timeout=5_000)
+    for sel, words in (("#wiz-fil-material-note", ("isn't one of your tags", "Make it a tag")),
+                       ("#wiz-fil-density-note", ("guess",))):
+        parent = page.locator(sel).locator("xpath=..")
+        offenders = [o for o in conftest.contrast_offenders(parent)]
+        assert offenders == [], (sel, offenders)
+        _scored(parent, *words)
+    page.evaluate("() => { wizardState.isDirty = false; }")
+    conftest.close_wizard(page)
+
+
 def test_the_missing_tare_questions_offer_is_readable(page: Page, base_url: str):
     """Group 63.9(a), Derek's option 2 (2026-11-19, the Group 63 review's round 4): a
     new spool's offered empty weight is a "Use about 245 g" button beside its words,

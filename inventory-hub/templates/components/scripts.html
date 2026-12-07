@@ -44,7 +44,7 @@
 <script src="{{ url_for('static', filename='js/modules/weight_utils.js') }}?v=2"></script>
 <script src="{{ url_for('static', filename='js/modules/empty_weight_field.js') }}?v=4"></script>
 <script src="{{ url_for('static', filename='js/modules/weight_entry.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_wizard.js') }}?v=49"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_wizard.js') }}?v=52"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_details.js') }}?v=5.1"></script>
 <!-- Group 66.9: Merge manufacturers (the window and its question), opened from the manufacturer
@@ -87,7 +87,7 @@
 <script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.9"></script>
 <!-- Group 55.3: the in-app help's words, one entry per daily dialog. After
      shortcuts_registry.js, whose window.registerHelp each entry calls. -->
-<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.1"></script>
+<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.3"></script>
 <!-- Shared drag-to-park engine for the search FAB + Activity-Log pill. Must load
      before fab_drag.js, which wires both affordances to window.makeDraggablePill. -->
 <script src="{{ url_for('static', filename='js/modules/draggable_pill.js') }}?v=1.2"></script>
@@ -274,9 +274,12 @@
         // into a page as a script of its own.)
         state.scanQueue = state.scanQueue || [];
         state.scanQueueTimer = state.scanQueueTimer || null;
+        // Group 66.10's picture walk (walk 9): and while a window holds the scans for its
+        // answer (window.fccScansWait, inv_core.js: the Prusament window's Update).
         function scanFrozen() {
             const g = document.getElementById('focus-guard');
-            return (g && g.style.display === 'flex') || state.processing;
+            return (g && g.style.display === 'flex') || state.processing
+                || !!(state.scanWaits && state.scanWaits.size);
         }
         function drainScanQueue() {
             const queue = state.scanQueue;
@@ -313,6 +316,25 @@
                 auditOf: state.auditActive ? (state.auditId || true) : null });
             if (!state.scanQueueTimer) state.scanQueueTimer = setInterval(drainScanQueue, 250);
         };
+        // A scan a control reads itself (a radio marked data-fcc-scan-radio, the Low stock
+        // reasons: the accumulator below leaves a radio's keys to it) goes out as the
+        // accumulator sends one it read: now, or behind a scan being answered and any
+        // queued, stamped as it was read (Group 66.10, the check of the review's fixes,
+        // [13]: the radios called processScan straight, and two scans were out at once).
+        window.sendScanAsRead = function (text, source) {
+            const capturedAt = Date.now();
+            if (scanFrozen() || state.scanQueue.length) {
+                const weighRead = window.weighOutScanStart ? window.weighOutScanStart() : null;
+                state.scanQueue.push({ text, source, capturedAt, weighRead,
+                    auditOf: state.auditActive ? (state.auditId || true) : null });
+                if (!state.scanQueueTimer) state.scanQueueTimer = setInterval(drainScanQueue, 250);
+                drainScanQueue();
+            } else {
+                // As the radio readers sent it before (window.processScan: inv_cmd.js's own
+                // processScan on the page, and a test's stand-in where one is set).
+                (typeof window.processScan === 'function' ? window.processScan : processScan)(text, source, capturedAt);
+            }
+        };
         // Group 50.6: a person's Enter presses the button, link or [role=button]
         // it is on, as a click or Space does (it used to do nothing: every
         // Enter was cancelled below). Only where a mouse could click it now:
@@ -328,8 +350,25 @@
         // head, a Quick-Swap tile) asks it too, or its press under the dim lifts
         // the dim and lets the next scan past the queue (Group 50 review).
         function personMayPress(e, el) {
-            if (e.repeat || state.scanQueue.length) return false;
+            if (e.repeat) return false;
+            if (state.scanQueue.length && !pressFreesHeldScans(el)) return false;
             return mouseCouldReach(el);
+        }
+        // Group 66.10's picture walk (walk 9): scans that wait only for a window's answer or
+        // its Done (window.fccScansWait) wait for that window, so a person's press inside it
+        // (Done, after a refusal) is what lets them go, never one that jumps them. A scan
+        // being answered, or the focus guard, still holds every press.
+        function pressFreesHeldScans(el) {
+            const g = document.getElementById('focus-guard');
+            if ((g && g.style.display === 'flex') || state.processing) return false;
+            const waits = state.scanWaits ? Array.from(state.scanWaits) : [];
+            if (waits.some((w) => !!(w && w.el && typeof w.el.contains === 'function' && w.el.contains(el)))) return true;
+            // The walk check (D1): scans that wait only for answers whose windows are gone wait
+            // under the page's dim (inv_core.js), and on a window up over it (the next spool's)
+            // a click and a Space pressed while an Enter did nothing. A press there goes
+            // (mouseCouldReach still asks that it is the window on top).
+            return !!waits.length && waits.every((w) => !(w && w.el && w.el.isConnected))
+                && !!(el && el.closest && el.closest('[data-overlay-mount="1"]'));
         }
         // A Space asks this part only: it presses as a click does, and a press that has
         // to wait for the queue takes its turn there (window.sendInScanOrder), as a

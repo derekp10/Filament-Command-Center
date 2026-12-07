@@ -2431,6 +2431,9 @@ def _isolate_weigh_stamps_store(tmp_path, monkeypatch):
     except ImportError:  # pragma: no cover - backend not importable in this env
         return
     monkeypatch.setattr(weigh_stamps, "_STORE_PATH", str(tmp_path / "weigh_stamps.json"))
+    if hasattr(weigh_stamps, "_UNREADABLE_SAID"):
+        # Group 66.10 review (A4): a store it couldn't read is said once per process.
+        monkeypatch.setattr(weigh_stamps, "_UNREADABLE_SAID", set())
 
 
 # --- Group 38.7 — make `--offline` structurally airtight ---------------------

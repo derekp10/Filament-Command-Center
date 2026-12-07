@@ -1374,7 +1374,17 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
             if (!buf || since > 2000 || (buf.length < 2 && since >= 500)) return;
             e.preventDefault();
             e.stopImmediatePropagation();
-            if (typeof window.processScan === 'function') window.processScan(buf, elapsed < 150 ? 'barcode' : 'keyboard');
+            // A scanner set to end with CR LF sends a second Enter: it is the scan's too
+            // (window.enterIsAScan's 100 ms, as the accumulator and the keep radios' reader mark
+            // a scan's Enter). Group 66.10, its check's round 3 (older than 66.10): unmarked, that
+            // Enter found the keys gone, read as a person's, and saved the dialog.
+            const st = (typeof state !== 'undefined') ? state : window.state;
+            if (st) st.lastScanEnterAt = now;
+            // Group 66.10, the check of the review's fixes ([13], older than 66.10): in its turn,
+            // as the accumulator sends a scan it read (window.sendScanAsRead, scripts.html).
+            const source = elapsed < 150 ? 'barcode' : 'keyboard';
+            if (typeof window.sendScanAsRead === 'function') window.sendScanAsRead(buf, source);
+            else if (typeof window.processScan === 'function') window.processScan(buf, source);
             return;
         }
         if (e.key === ' ' || _PERSON_KEYS.includes(e.key)) { _radioKeys.buf = ''; return; }

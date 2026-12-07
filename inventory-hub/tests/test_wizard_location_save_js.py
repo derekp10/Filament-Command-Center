@@ -411,3 +411,78 @@ await __settle(60);
 return {{ afterRefill, afterTick, untouched: box.checked }};
 """)
     assert res["afterRefill"] is False and res["afterTick"] is True and res["untouched"] is True, res
+
+
+# --- The check of Group 66.10's review fixes, round 4 (older, Group 40.7) ---------------------
+
+def test_a_replayed_move_with_no_answer_says_fcc_couldnt_tell(tmp_path):
+    """The replay of a move the Save asked about got no answer FCC could read: it may have
+    landed, so its toast and the status line say FCC couldn't tell, never that #57 was NOT
+    moved. RED on 991ca400: "❌ #57 was NOT moved to LR-MDB-1: Failed to fetch", and "…was not
+    moved (see the error). Save again to retry"."""
+    asked = dict(PARTIAL, location_result=dict(FED, target="LR-MDB-1", slot_picked=False, feed="XL-1",
+                                               can_load=True, leaving=[]))
+    res = _run(tmp_path, f"""
+editing(57, 'LR-MDB-1');
+wizardState.pendingPlacement = {{ location: 'LR-MDB-1', slot: '1', expected_feed: 'XL-1' }};
+answerFor({{ '/api/edit_spool_wizard': [{_js(asked)}] }});
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, opts) => String(url) === '/api/smart_move'
+    ? Promise.reject(new TypeError('Failed to fetch')) : realFetch(url, opts);
+await window.wizardSubmit();
+await __settle(80);
+await click('.fcc-apc-yes');
+await __settle(80);
+return {{ toasts: toasts().map(t => t.msg), status: status() }};
+""")
+    assert any("FCC didn't answer, so #57 may or may not have moved to LR-MDB-1" in t for t in res["toasts"]), res
+    assert not any("NOT moved" in t for t in res["toasts"]), res
+    assert "tell whether #57 moved" in res["status"], res["status"]       # (its apostrophe is escaped there)
+
+
+def test_an_unassign_replayed_with_no_answer_says_fcc_couldnt_tell(tmp_path):
+    """The same for an unassign asked about (Force Location's force_unassign replay). RED on
+    991ca400: "❌ #57 was NOT unassigned: Failed to fetch"."""
+    asked = dict(PARTIAL, location_result={
+        "status": "requires_confirm", "confirm_type": "active_print",
+        "active_print": {"toolhead": "CORE1", "printer_name": "Core One", "state": "PRINTING"},
+        "msg": "Core One is PRINTING: force-unassigning from this toolhead will disrupt the print."})
+    res = _run(tmp_path, f"""
+editing(57, '');
+answerFor({{ '/api/edit_spool_wizard': [{_js(asked)}] }});
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, opts) => String(url) === '/api/manage_contents'
+    ? Promise.reject(new TypeError('Failed to fetch')) : realFetch(url, opts);
+await window.wizardSubmit();
+await __settle(80);
+await click('.fcc-apc-yes');
+await __settle(80);
+return {{ toasts: toasts().map(t => t.msg), status: status() }};
+""")
+    assert any("FCC didn't answer, so #57 may or may not have been unassigned" in t for t in res["toasts"]), res
+    assert not any("NOT unassigned" in t for t in res["toasts"]), res
+    assert "tell whether #57 moved" in res["status"], res["status"]
+
+
+def test_a_creates_replay_with_no_answer_isnt_named_as_staying_unassigned(tmp_path):
+    """A create's question whose replay got no answer: its own toast says FCC couldn't tell,
+    and the summary doesn't name the spool as staying Unassigned. RED on 991ca400: "❌ #501
+    was NOT moved to LR-MDB-1: Failed to fetch", then "#501 was created and stays Unassigned"."""
+    q = dict(FED, target="LR-MDB-1", slot_picked=False, feed="XL-1", can_load=True, leaving=[])
+    created = {"success": True, "created_spools": [501], "placed": {}, "unplaced": [501],
+               "placements_ok": False, "location_results": {"501": dict(q, spools=[501])},
+               "placement_requests": {"501": {"location": "LR-MDB-1", "slot": "1"}}}
+    res = _run(tmp_path, f"""
+creating(1, 'LR-MDB-1');
+answerFor({{ '/api/create_inventory_wizard': [{_js(created)}] }});
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, opts) => String(url) === '/api/smart_move'
+    ? Promise.reject(new TypeError('Failed to fetch')) : realFetch(url, opts);
+await window.wizardSubmit();
+await __settle(80);
+await click('.fcc-apc-yes');
+await __settle(80);
+return {{ toasts: toasts().map(t => t.msg) }};
+""")
+    assert any("FCC didn't answer, so #501 may or may not have moved to LR-MDB-1" in t for t in res["toasts"]), res
+    assert not any("stays Unassigned" in t or "NOT moved" in t for t in res["toasts"]), res

@@ -71,11 +71,14 @@ def test_edit_spool_never_saves_the_brands_weight_as_the_filaments(wiz, fil_wt):
 
 def test_a_spool_with_its_own_weight_doesnt_give_it_to_the_filament(wiz):
     """The spool's own 196 stays the spool's; the filament box shows the brand's 167
-    and isn't saved. RED: 167 written as the filament's own."""
+    and isn't saved. RED: 167 written as the filament's own. Updated deliberately by the
+    check of Group 66.10's review fixes ([8]): an own empty weight goes only when its box
+    changed, so this unchanged one is left out (the record keeps its 196); it went as drawn."""
     _open_edit(wiz, spool_wt=196.0, fil_wt=None, vendor_wt=167.0)
+    assert _value(wiz, EMPTY) == "196"
     body = _save(wiz, EDIT)
     assert _fil_weight(body) == "<missing>"
-    assert body["spool_data"]["spool_weight"] == 196
+    assert "spool_weight" not in body["spool_data"], body["spool_data"]
 
 
 @pytest.mark.parametrize("typed", ["170", "167"])
@@ -96,10 +99,15 @@ def test_an_emptied_box_is_still_a_clear(wiz):
     assert _fil_weight(_save(wiz, EDIT)) is None
 
 
-def test_the_filaments_own_weight_goes_as_before(wiz):
-    """A pin: an own 200, untouched, is sent as it is."""
+def test_the_filaments_own_weight_goes_only_when_changed(wiz):
+    """A pin: an own 200 is the filament's: untouched it is no change, and Edit Spool's
+    Save leaves it out (Group 66.10 fold (ii): it was sent as it is at every Save); typed
+    over, it goes."""
+    from test_vendor_merge_page_66_9 import _save_n
     _open_edit(wiz, spool_wt=None, fil_wt=200.0, vendor_wt=167.0)
-    assert _fil_weight(_save(wiz, EDIT)) == 200
+    assert _fil_weight(_save_n(wiz, 1)) == "<missing>"
+    wiz.locator(FIL).fill("205")
+    assert _fil_weight(_save_n(wiz, 2)) == 205
 
 
 def test_a_weight_typed_over_the_brands_reaches_the_spool_box_at_once(wiz):

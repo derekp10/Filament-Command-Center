@@ -237,8 +237,11 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
         window.wizardMarkChanged = _onDirty;
         // A dialog drawn inside the wizard (Force Location's list, from the refill
         // question's Pick a place…: Group 63 review, round 2) is no edit of the form:
-        // typing its search marked the wizard changed, and closing it asked.
-        const _inDialog = (e) => !!(e && e.target && e.target.closest && e.target.closest('.swal2-container'));
+        // typing its search marked the wizard changed, and closing it asked. Nor is a tick
+        // in Edit Spool's list of Prusament's values (Group 66.10): only putting them in the
+        // form is, and its `input` events come from the boxes themselves.
+        const _inDialog = (e) => !!(e && e.target && e.target.closest
+            && (e.target.closest('.swal2-container') || e.target.closest('#wiz-spool-prusa-offer')));
         // Group 66.2 (the grounding's 66.4 step 9): a text box that kept the focus
         // through wizardReset fires its `change` at blur, in the NEW session, and that
         // marked a fresh wizard changed (66.2's guard then asked over nothing). A typed
@@ -254,6 +257,10 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
                 wizardState.typedSinceReset.add(e.target);
             }
             _onDirty();
+            // Once no label is arriving (a person's typing: 300 ms after their last key): a
+            // label scanned into the box comes out of it again, and the warning stays
+            // (66.10's picture walk).
+            window.wizardAfterLabel(_wizMissingNoteCheck);
         });
         wizEl.addEventListener('change', (e) => {
             if (_inDialog(e)) return;
@@ -280,6 +287,28 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
         // "↩ from filament" goes (after the line above has noted the touch).
         wizEl.addEventListener('input', (e) => {
             if (e.target && e.target.id === 'wiz-spool-price') window.wizardRefreshSpoolPriceMark();
+        });
+        // Review of Group 66.10 (D2): a person's edit of the first colour (its hex box or its
+        // picker, whose own input fills the box with no event) makes the colour theirs: the
+        // edit open's #FFFFFF stand-in for a filament with no colour is then a white they
+        // chose, and Save sends it. Edit Spool's list puts its values in with an `input` too.
+        wizEl.addEventListener('input', (e) => {
+            if (_inDialog(e)) return;
+            const hex0 = document.getElementById('wiz-fil-color_hex_0');
+            if (hex0 && e.target && (e.target === hex0 || e.target === hex0.previousElementSibling)) {
+                wizardState.colorStandIn = false;
+            }
+        });
+        // Review of Group 66.10 (D5): a figure typed in Density is the person's, even one equal
+        // to FCC's, so it no longer follows the material (code that fills the box fires no
+        // input). An emptied box is filled again at the next material, as before.
+        // The walk-check of 66.10 (W2): and the note calling FCC's figure a guess goes with it
+        // (the Physical Specs row's mark too); FCC filling the box again says it again. A label
+        // scanned into the box puts both back (66.4's journal holds the note).
+        wizEl.addEventListener('input', (e) => {
+            if (!e.target || e.target.id !== 'wiz-fil-density') return;
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
         });
         wizEl.addEventListener('click', (e) => {
             const chip = e.target && e.target.closest ? e.target.closest('.dynamic-chip') : null;
@@ -704,16 +733,27 @@ const _wizEmptyWeightSummaryMark = () => {
     return source ? ` <span class="text-info">↩ from ${_wizEscape(source)}</span>` : '';
 };
 
+// Group 66.10's picture walk (Derek, 2026-12-06: "if that row is collapsed, we don't know
+// theres an issue ... We might want to mark that when the data is collapsed with a caution
+// symble or something"): a caution note inside a section is said on its summary row too,
+// which is all a closed section shows. A note is up while it is shown and holds words.
+const _wizNoteUp = (id) => {
+    const note = document.getElementById(id);
+    return !!(note && note.style.display !== 'none' && String(note.textContent || '').trim());
+};
+
 const _wizSectionSummarizers = {
     'wiz-fil-physical-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const dia = v('wiz-fil-diameter');
         const den = v('wiz-fil-density');
         const wt = v('wiz-fil-weight');
         const empty = v('wiz-fil-empty_weight');
         const parts = [];
         if (dia) parts.push(`${dia}mm Ø`);
-        if (den) parts.push(`${den} g/cm³`);
+        // The note under Density calls FCC's figure a guess (66.10's picture walk).
+        if (den) parts.push(_wizNoteUp('wiz-fil-density-note')
+            ? `<span class="text-warning">⚠ ${_wizEscape(den)} g/cm³, a guess</span>` : `${den} g/cm³`);
         if (wt) parts.push(`${wt}g net`);
         // Group 66.7: the brand's weight, marked as Weight & Scale marks the spool's (L1).
         if (empty) {
@@ -723,10 +763,10 @@ const _wizSectionSummarizers = {
         return parts.join(' · ');
     },
     'wiz-fil-color-panel': () => {
-        const name = (document.getElementById('wiz-fil-color_name')?.value || '').trim();
-        const hex0 = (document.getElementById('wiz-fil-color_hex_0')?.value || '').trim();
+        const name = String(document.getElementById('wiz-fil-color_name')?.value ?? '').trim();
+        const hex0 = String(document.getElementById('wiz-fil-color_hex_0')?.value ?? '').trim();
         const extras = Array.from(document.querySelectorAll('#wiz-fil-color-extra-container input[type="text"]'))
-            .map(el => (el.value || '').trim()).filter(Boolean);
+            .map(el => String(el.value ?? '').trim()).filter(Boolean);
         const allHexes = [hex0, ...extras].filter(h => h && h !== '#FFFFFF');
         if (!name && allHexes.length === 0) return '';
         const dir = document.getElementById('wiz-fil-color-direction')?.value || 'longitudinal';
@@ -741,7 +781,7 @@ const _wizSectionSummarizers = {
         return `<span class="d-inline-flex align-items-center">${swatch}<span class="text-light">${_wizEscape(label)}</span>${hexTag}</span>`;
     },
     'wiz-fil-temps-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const nMin = v('wiz-fil-settings_extruder_temp'), nMax = v('wiz-fil-nozzle_temp_max');
         const bMin = v('wiz-fil-settings_bed_temp'),     bMax = v('wiz-fil-bed_temp_max');
         const parts = [];
@@ -759,7 +799,7 @@ const _wizSectionSummarizers = {
         return filled === 0 ? '' : `${filled} field${filled === 1 ? '' : 's'} set`;
     },
     'wiz-spool-weight-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const empty = v('wiz-spool-empty_weight');
         const initial = v('wiz-spool-initial_weight');
         const remaining = v('wiz-spool-remaining');
@@ -772,10 +812,20 @@ const _wizSectionSummarizers = {
         // section's badge does and exactly while it shows, in the price summary's
         // look ("tare 200g ↩ from filament"; the badge's own word, filament or vendor).
         if (empty) parts.push(`tare ${empty}g${_wizEmptyWeightSummaryMark()}`);
+        // The spool's weights Edit Spool's list of Prusament's values holds for SAVE CHANGES
+        // (66.10's picture walk, picture 2): the boxes keep this spool's figures until then.
+        const atSave = _wizAtSaveWords();
+        if (atSave) parts.unshift(`<span class="text-info">${_wizEscape(atSave.summary)}</span>`);
+        // A Scale Gross reading the note under it can't use yet (63.9(c): no empty weight
+        // known), first, so a closed row shows it (66.10's picture walk).
+        const scale = v('wiz-spool-scale');
+        if (scale && _wizNoteUp('wiz-spool-scale-note')) {
+            parts.unshift(`<span class="text-warning">⚠ ${_wizEscape(scale)}g on the scale isn't used yet: enter an empty weight</span>`);
+        }
         return parts.join(' · ');
     },
     'wiz-spool-metadata-panel': () => {
-        const v = (id) => (document.getElementById(id)?.value || '').trim();
+        const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
         const price = v('wiz-spool-price');
         const comment = v('wiz-spool-comment');
         const url = v('wiz-spool-purchase_url');
@@ -1363,6 +1413,19 @@ const wizardReset = () => {
     // marks saved only what that Save carried (a change made while it was out stays one).
     wizardState.changeSeq = 0;
     wizardState.spoolBoxesFollowFilament = false;
+    // Group 66.10: Edit Spool's baseline of the filament's fields (fold (ii)), and the Net
+    // Weight FCC put in New Manual Form's box (fold (i)).
+    wizardState.filShown = null;
+    wizardState.weightFilled = null;
+    // Group 66.10, call 1: Edit Spool's weight boxes as a Save showed them, when a write of
+    // Prusament's weights after it could neither be confirmed nor read back.
+    wizardState.weightBoxesUnsure = null;
+    // Review of Group 66.10 (E5): Edit Spool's total as the open, or the last Save that
+    // landed, left it; Save sends the total only when its box differs.
+    wizardState.totalShown = null;
+    // The check of the review's fixes ([8]): and its own empty weight's (null while the box
+    // shows what the spool inherits).
+    wizardState.tareShown = null;
     wizardState.selectedFilamentId = null;
     wizardState.externalMetaData = null;
     wizardState.lockedAfterSuccess = false;
@@ -1419,6 +1482,20 @@ const wizardReset = () => {
     // normally populate them. (Group 10.1 SC round-3 fix.)
     document.getElementById('wiz-fil-diameter').value = '1.75';
     document.getElementById('wiz-fil-density').value = '1.24';
+    // Group 66.10: FCC's own figure, so the box follows the material until a figure is typed.
+    wizardState.densityFilled = '1.24';
+    wizardState.colorStandIn = false;
+    window.wizardShowDensityNote(null, '');
+    // Group 66.10 (call 5): the filament's Purchase Link the list carries (Edit Spool only).
+    const purchaseCarry = document.getElementById('wiz-fil-purchase-carry');
+    if (purchaseCarry) purchaseCarry.value = '';
+    // Group 66.10 (call 6 (c)): the note under Material.
+    const matNote = document.getElementById('wiz-fil-material-note');
+    if (matNote) {
+        matNote.innerHTML = '';
+        matNote.style.display = 'none';
+        delete matNote.dataset.forMaterial;
+    }
 
     // Group 10.1 SC round-5: reset collapse-panel classes to HTML defaults
     // so prior-session expand/collapse state doesn't bleed into the new
@@ -1837,25 +1914,221 @@ window.wizardComboboxSet = (searchId, hiddenId, value, label) => {
     }
 };
 
+// @fcc-density-table:begin
+// Group 66.10 (Derek, 2026-12-05, call 3 (b)): the page's copy of density_table.py, its table
+// (JSON) and its lookup, pinned equal by tests/test_density_table_66_10.py. Change both
+// together. fccDensityFor(material, {name, prusament}) -> {density, row, unknown}: a line's
+// words in the material or the product name (TUNGSTEN, ...) give its figure; else the
+// material's first type word (PLA, PETG, PA6, ...) with its filler (CF / GF, Carbon Fiber /
+// Glass Fiber) or a TPU's hardness (95A) where the table has that row, else the type's
+// family's, else the type's, else its family's; else the default. `prusament` picks
+// Prusament's own figure where the row has one. `unknown`: the material's words the figure
+// didn't use, as written.
+window.FCC_DENSITY_TABLE = Object.freeze({
+    "default": 1.24,
+    "rows": {
+        "PLA": [1.24, 1.24], "PLA-CF": [1.24, null], "PETG": [1.27, 1.27], "PETG-CF": [1.26, 1.27],
+        "PETG-GF": [1.27, null], "PCTG": [1.24, null], "ABS": [1.06, null], "ASA": [1.07, 1.07],
+        "ASA-CF": [1.11, null], "HIPS": [1.04, null], "TPU": [1.2, null], "TPU-95A": [1.22, 1.23],
+        "TPE": [1.24, null], "PC": [1.2, 1.22], "PC-CF": [1.36, 1.22], "PC-ABS": [1.14, null],
+        "PA": [1.1, null], "PA-CF": [1.17, null], "PA-GF": [1.22, null], "PA11-CF": [1.03, 1.11],
+        "PA12": [1.01, null], "PVA": [1.22, null], "PVB": [1.1, 1.1], "PEI": [1.27, 1.27],
+        "PP": [0.89, null], "PP-CF": [0.9, 0.91], "PP-GF": [1.05, 1.05], "WOOD": [1.23, 1.2]
+    },
+    "lines": [["TUNGSTEN", 4.0], ["MAGNETITE", 1.82], ["SPACE GRADE", 1.21]],
+    "types": ["PLA", "PETG", "PCTG", "ABS", "ASA", "HIPS", "TPU", "TPE", "PVA", "PVB", "PEI", "PC",
+              "PA", "PA6", "PA66", "PA612", "PA11", "PA12", "PP", "WOOD"],
+    "same": {"PET": "PETG", "NYLON": "PA", "FLEX": "TPU", "POLYCARBONATE": "PC"},
+    "family": {"PA6": "PA", "PA66": "PA", "PA612": "PA", "PA11": "PA", "PA12": "PA"},
+    "fillers": {"CF": "CF", "GF": "GF", "CARBON": "CF", "GLASS": "GF"},
+    "fiber_words": ["FIBER", "FIBRE"],
+    "hardness_types": ["TPU", "TPE"]
+});
+window.fccDensityFor = (material, opts = {}) => {
+    const t = window.FCC_DENSITY_TABLE;
+    const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const wordsOf = (text) => String(text == null ? '' : text).match(/[A-Za-z0-9%]+/g) || [];
+    const find = (up, seq) => {
+        for (let i = 0; i + seq.length <= up.length; i++) {
+            if (seq.every((s, k) => up[i + k] === s)) return i;
+        }
+        return -1;
+    };
+    const words = wordsOf(material);
+    const up = words.map(w => w.toUpperCase());
+    const used = words.map(() => false);
+
+    let line = null;
+    const nameUp = wordsOf(opts && opts.name).map(w => w.toUpperCase());
+    for (const [phrase, fig] of t.lines) {
+        const seq = phrase.split(' ');
+        const at = find(up, seq);
+        if (at >= 0) {
+            for (let k = at; k < at + seq.length; k++) used[k] = true;
+            const after = at + seq.length;
+            if (after < up.length && up[after].endsWith('%')) used[after] = true;
+            line = [phrase, fig];
+            break;
+        }
+        if (find(nameUp, seq) >= 0) { line = [phrase, fig]; break; }
+    }
+
+    let base = null, baseAt = null;
+    for (let i = 0; i < up.length; i++) {
+        const w2 = has(t.same, up[i]) ? t.same[up[i]] : up[i];
+        if (!used[i] && t.types.includes(w2)) { base = w2; baseAt = i; break; }
+    }
+    let fill = null, fillAt = [];
+    for (let i = 0; i < up.length; i++) {
+        const w = up[i];
+        if (used[i] || i === baseAt || !has(t.fillers, w)) continue;
+        fill = t.fillers[w];
+        fillAt = [i];
+        if ((w === 'CARBON' || w === 'GLASS') && i + 1 < up.length && t.fiber_words.includes(up[i + 1])) fillAt.push(i + 1);
+        break;
+    }
+    let hard = null, hardAt = null;
+    if (base !== null && t.hardness_types.includes(base)) {
+        for (let i = 0; i < up.length; i++) {
+            if (!used[i] && i !== baseAt && !fillAt.includes(i) && /^[0-9]{2,3}[AD]$/.test(up[i])) {
+                hard = up[i]; hardAt = i; break;
+            }
+        }
+    }
+    let absAt = null;
+    if (base === 'PC') {
+        for (let i = 0; i < up.length; i++) {
+            if (!used[i] && i !== baseAt && up[i] === 'ABS') { absAt = i; break; }
+        }
+    }
+
+    let row, density;
+    if (line !== null) {
+        row = line[0];
+        density = line[1];
+        for (const i of (baseAt !== null ? [baseAt] : []).concat(fillAt)) used[i] = true;
+    } else if (base !== null) {
+        const family = has(t.family, base) ? t.family[base] : base;
+        const tries = [];
+        if (absAt !== null) tries.push(['PC-ABS', [absAt]]);
+        if (fill) tries.push([`${base}-${fill}`, fillAt], [`${family}-${fill}`, fillAt]);
+        if (hard) tries.push([`${base}-${hard}`, [hardAt]], [`${family}-${hard}`, [hardAt]]);
+        tries.push([base, []], [family, []]);
+        const hit = tries.find(([k]) => has(t.rows, k)) || [null, []];
+        row = hit[0];
+        if (row === null) {
+            density = t.default;
+        } else {
+            const [usual, own] = t.rows[row];
+            density = (opts && opts.prusament && own !== null) ? own : usual;
+            used[baseAt] = true;
+            for (const i of hit[1]) used[i] = true;
+        }
+    } else {
+        row = null;
+        density = t.default;
+    }
+    return { density, row, unknown: words.filter((_w, i) => !used[i]) };
+};
+// @fcc-density-table:end
+
+// Group 66.10: is the Vendor box's manufacturer Prusament (whose own densities the table holds)?
+const _wizVendorIsPrusament = () => /\bprusament\b/i.test(document.getElementById('wiz-fil-vendor-search')?.value || '');
+
+// Group 66.10: the material's words FCC has no figure for, less the person's tags (a tag
+// of several words counts when all its words are there), as written; [] when none. With no
+// row at all (no type FCC knows) the figure is a guess whatever the words are.
+const _wizDensityGuessWords = (got) => {
+    const left = (got && Array.isArray(got.unknown)) ? got.unknown.slice() : [];
+    const upLeft = left.map(w => String(w).toUpperCase());
+    // The tags the form holds count too (call 6: a new tag, before Save makes it one of his).
+    const tags = (typeof _knownFilamentAttributes === 'function' ? _knownFilamentAttributes() : [])
+        .concat(_wizTagChipsHeld());
+    for (const tag of tags) {
+        const tw = String(tag).match(/[A-Za-z0-9%]+/g) || [];
+        const tu = tw.map(w => w.toUpperCase());
+        if (!tu.length || !tu.every(w => upLeft.includes(w))) continue;
+        for (const w of tu) {
+            const at = upLeft.indexOf(w);
+            if (at >= 0) { upLeft.splice(at, 1); left.splice(at, 1); }
+        }
+    }
+    return left;
+};
+
+// Group 66.10: the note under the Density box, said when the figure FCC put there is a guess
+// (a word FCC has no figure for that isn't one of the person's tags, or no type FCC knows),
+// and taken away otherwise. `got` is fccDensityFor's answer for what the Material box holds.
+window.wizardShowDensityNote = (got, material) => {
+    const note = document.getElementById('wiz-fil-density-note');
+    if (!note) return;
+    const mat = String(material || '').trim();
+    let words = '';
+    if (got && mat) {
+        const guess = _wizDensityGuessWords(got);
+        const quote = (list) => list.map(w => `"${w}"`).join(', ');
+        if (got.row === null) {
+            words = `A guess: FCC has no figure for ${quote(guess.length ? guess : [mat])}.`;
+        } else if (guess.length) {
+            words = `${got.row}'s usual figure, a guess: FCC has none for ${quote(guess)}.`;
+        }
+    }
+    note.textContent = words;
+    note.style.display = words ? '' : 'none';
+    // Its summary row says so too (66.10's picture walk).
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-fil-physical-panel');
+};
+
+// The material's type, as the table names it (its first word the table knows: PLA, PETG,
+// PA11, ...), or null.
+const _wizMaterialType = (text) => {
+    const t = window.FCC_DENSITY_TABLE || { types: [], same: {} };
+    const words = String(text == null ? '' : text).match(/[\p{L}\p{N}%]+/gu) || [];
+    for (const w of words) {
+        const u = w.toUpperCase();
+        const k = Object.prototype.hasOwnProperty.call(t.same, u) ? t.same[u] : u;
+        if (t.types.includes(k)) return k;
+    }
+    return null;
+};
+
+// Group 66.10 (call 3 (b)): the Density box follows the material from the one table only
+// while it is empty or still shows the figure FCC last put there (wizardState.densityFilled):
+// a figure the person typed, or the filament's own in Edit Spool, stays. It used to put its
+// own list's figure there at every key typed in Material, over a typed density, and its
+// `includes` rule read "PVA" as nylon and "PCTG" as PC.
 window.wizardAutoUpdateDensity = () => {
     const matInput = document.getElementById('wiz-fil-material');
     const densInput = document.getElementById('wiz-fil-density');
-
-    // Only auto-update if the user is typing a new material and hasn't manually overridden it, or if it's basically the default
-    const val = (matInput.value || '').toUpperCase();
-
-    let density = 1.24; // Default PLA
-    if (val.includes('PETG') || val.includes('PET')) density = 1.27;
-    else if (val.includes('ABS')) density = 1.04;
-    else if (val.includes('ASA')) density = 1.07;
-    else if (val.includes('TPU') || val.includes('TPE') || val.includes('FLEX')) density = 1.21;
-    else if (val.includes('NYLON') || val.includes('PA')) density = 1.14;
-    else if (val.includes('PC') || val.includes('POLYCARBONATE')) density = 1.20;
-    else if (val.includes('HIPS')) density = 1.04;
-    else if (val.includes('PVA')) density = 1.19;
-    else if (val.includes('PVB')) density = 1.08;
-
-    densInput.value = density.toFixed(2);
+    if (!matInput || !densInput) return;
+    const shown = String(densInput.value || '').trim();
+    if (shown !== '' && shown !== wizardState.densityFilled) return;
+    // Review of Group 66.10 (D4): a Prusament template's figure came from its whole material
+    // and its product name (the reader's line: Tungsten 75% from the name), and any key typed
+    // in Material turned 4.00 into PETG's 1.27. While the material is still of the template's
+    // type it is looked up as the template did; a material of another type follows its own.
+    const tpl = wizardState.externalMetaData;
+    const kind = _wizMaterialType(matInput.value);
+    const asTpl = !!(tpl && tpl.density_source === 'fcc_table' && kind && kind === _wizMaterialType(tpl.material));
+    let got;
+    if (asTpl) {
+        // The check of the review's fixes (D4): the box's words with the template's name, as
+        // before, when they name more than the type (a line, a filler, a hardness: the
+        // person's words); else the template's whole material, as the template was looked up,
+        // so a word of it that became a tag still counts: "PA11 Carbon Fiber" with Carbon Fiber
+        // a chip shows Material "PA11", and its 1.11 turned into PA's 1.10 at a key that
+        // changed nothing.
+        const fromBox = window.fccDensityFor(matInput.value, { name: tpl.name, prusament: true });
+        const typeOnly = window.fccDensityFor(kind, { name: tpl.name, prusament: true });
+        got = fromBox.row !== typeOnly.row ? fromBox
+            : window.fccDensityFor(tpl.material, { name: tpl.name, prusament: true });
+    } else {
+        got = window.fccDensityFor(matInput.value, { prusament: _wizVendorIsPrusament() });
+    }
+    const figure = got.density.toFixed(2);
+    densInput.value = figure;
+    wizardState.densityFilled = figure;
+    window.wizardShowDensityNote(got, matInput.value);
 };
 
 window.wizardSelectType = (mode, skipSearch = false) => {
@@ -1875,6 +2148,19 @@ window.wizardSelectType = (mode, skipSearch = false) => {
     spoolConfig.style.opacity = '1';
     spoolConfig.style.display = 'block';
 
+    // Group 66.10 (fold (i)): New Manual Form's Net Weight starts at a visible 1000 (most spools
+    // are 1 kg) where no template filled the form; Save never puts one in for a blank box.
+    // Existing Filament takes FCC's figure back (the weigh boxes read the filament's box).
+    {
+        const wt = document.getElementById('wiz-fil-weight');
+        if (wt && mode === 'manual' && String(wt.value || '').trim() === '' && !wizardState.externalMetaData) {
+            wt.value = '1000';
+            wizardState.weightFilled = '1000';
+        } else if (wt && mode === 'existing' && wizardState.weightFilled != null && wt.value === wizardState.weightFilled) {
+            wt.value = '';
+            wizardState.weightFilled = null;
+        }
+    }
     if (mode === 'manual') {
         dynamicArea.style.display = 'none';
         filConfig.style.display = 'block';
@@ -1901,6 +2187,7 @@ window.wizardSelectType = (mode, skipSearch = false) => {
 };
 
 window.wizardValidateSubmit = () => {
+    _wizMissingNoteCheck();      // the form changed under Create's warning (66.10's picture walk)
     const btn = document.getElementById('btn-wiz-submit');
     if (wizardState.lockedAfterSuccess || wizardState.editLoadFailed) {
         btn.disabled = true;
@@ -1931,11 +2218,17 @@ window.wizardRecheckScale = () => {
     if (scale && String(scale.value || '').trim() !== '') { window.wizardCalcUsedWeight(); return; }
     const note = document.getElementById('wiz-spool-scale-note');
     if (note) { note.textContent = ''; note.style.display = 'none'; }
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
 window.wizardCalcUsedWeight = () => {
     const note = document.getElementById('wiz-spool-scale-note');
-    const say = (words) => { if (note) { note.textContent = words; note.style.display = words ? '' : 'none'; } };
+    // The closed Weight & Scale row says what the note says (66.10's picture walk); its keyup
+    // comes after the input that drew the row.
+    const say = (words) => {
+        if (note) { note.textContent = words; note.style.display = words ? '' : 'none'; }
+        if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+    };
     const scaleWt = parseFloat(document.getElementById('wiz-spool-scale').value);
     if (isNaN(scaleWt)) { say(''); return; }
 
@@ -1980,6 +2273,8 @@ window.wizardCalcUsedWeight = () => {
     // never stamped as its weighing. Weigh from Scale's boxes take the weight capture.
     wizardState.usedRead = null;
     wizardState.usedAdd = null;
+    // The row shows the figures just worked out (they come at the box's keyup, after its input).
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
 window.wizardCalcUsedFromRemaining = () => {
@@ -2101,6 +2396,11 @@ window.wizardOpenWeightEntry = () => {
         showAutoArchive: false,  // 31.2 — archive stays a save-time decision, not a live toggle.
         onSubmit: (payload) => {
             const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+            // Group 66.10 review (A1): a Gross or Net reading whose empty weight wasn't
+            // skipped is a scale reading of the grams left (Group 65.3's rule); Set Used and
+            // a skipped empty weight are figures typed in. The Save says which, and a
+            // Prusament total correction starts on keeping the grams left only after one.
+            const readIsScale = (payload.mode === 'gross' || payload.mode === 'net') && !payload.tare_skipped;
             // Persist the tare the user entered/confirmed if the field was blank.
             const emptyEl = document.getElementById('wiz-spool-empty_weight');
             if (payload.empty_spool_weight != null &&
@@ -2116,14 +2416,26 @@ window.wizardOpenWeightEntry = () => {
                 setVal('wiz-spool-initial_weight', window.fmtGramsPrecise(payload.derived_initial));
                 setVal('wiz-spool-used', '0');
                 wizardState.usedAdd = null;
-                wizardState.usedRead = { shown: document.getElementById('wiz-spool-used').value };   // PI2
+                // The check of the review's fixes ([2]): and the total it set, so a Save that
+                // leaves Total Used out (it read 0 already) still says the total is a reading.
+                wizardState.usedRead = { shown: document.getElementById('wiz-spool-used').value, scale: readIsScale,
+                    total: document.getElementById('wiz-spool-initial_weight').value };   // PI2
             } else {
                 setVal('wiz-spool-used', window.fmtGramsPrecise(payload.used_weight));
                 // FP2 / FP3: Additive adds grams to the used weight; any other mode is a reading.
                 wizardState.usedAdd = payload.mode === 'additive'
                     ? { base: usedBase, shown: document.getElementById('wiz-spool-used').value } : null;
                 wizardState.usedRead = payload.mode === 'additive'
-                    ? null : { shown: document.getElementById('wiz-spool-used').value };          // PI2
+                    ? null : { shown: document.getElementById('wiz-spool-used').value, scale: readIsScale };   // PI2
+                // The check of Group 66.10's review fixes, its round 3 (v1-N1): a scale reading
+                // over the spool's total is saved as full (nothing used), so the Save also says
+                // what the scale read, which FCC's stamp keeps: a Prusament total's keep then
+                // doesn't start on the capped grams left as if the scale had read them.
+                const read = (readIsScale && payload.capped === 'low')
+                    ? (payload.mode === 'gross' ? Number(payload.value) - Number(payload.empty_spool_weight)
+                        : Number(payload.value))
+                    : NaN;
+                if (wizardState.usedRead && Number.isFinite(read) && read >= 0) wizardState.usedRead.read = read;
             }
             // Recompute remaining from the freshly-set net + used; clear the raw scale field.
             window.wizardCalcRemainingFromUsed();
@@ -2132,6 +2444,8 @@ window.wizardOpenWeightEntry = () => {
             // The person's reading is their change (review round 1 of Group 66, R3-05): set by
             // code, it marked nothing, and 66.2's guard started an Edit over with no question.
             if (window.wizardMarkChanged) window.wizardMarkChanged();
+            // The walk-check of 66.10 (W3): a weight of Prusament's the reading holds back says so.
+            _wizHeldCheck();
         },
     });
 };
@@ -2164,7 +2478,8 @@ window.wizardOpenWeightEntry = () => {
 // What a label's keys can change, put back:
 window.WIZ_SCAN_STATE_KEYS = ['isDirty', 'changeSeq', 'lockedAfterSuccess', 'touchedExtras', 'touchedNative',
     'spoolPriceFrom', 'spoolEmptyWeightFrom', 'spoolEmptyWeightVendorId', 'filEmptyWeightFrom',
-    'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion'];
+    'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion',
+    'densityFilled', 'colorStandIn'];
 // What they can't (set by an open, a pick, a Save or a read), or what is put back
 // another way (typedSinceReset: the scanned box's own entry). A key that changes one of
 // these all the same is noted in window.wizardScanUntracked, which the scan tests read.
@@ -2173,7 +2488,8 @@ window.WIZ_SCAN_STATE_SKIPS = ['mode', 'session', 'saving', 'prefilling', 'typed
     'extraFields', 'editSpoolId', 'editSpoolLocation', 'editFilamentOriginal',
     'editLoadFailed', 'externalMetaData', 'returnToSpoolId', 'returnToFilamentId', 'forceClose',
     'spoolBoxesFollowFilament', 'filamentLockedFromScan', 'original_used_weight', 'usedShown',
-    '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges'];
+    '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges', 'filShown', 'weightFilled',
+    'weightBoxesUnsure', 'totalShown', 'tareShown'];
 window.wizardScanUntracked = [];
 const _wizScanFields = () => {
     const wizEl = document.getElementById('wizardModal');
@@ -2199,8 +2515,9 @@ const _wizScanEq = (a, b) => {
     }
     return false;
 };
-const WIZ_SCAN_SHOWS = ['wiz-spool-empty-inherited-badge', 'wiz-spool-scale-note', 'wiz-fil-vendor-edit-btn'];
-const WIZ_SCAN_TEXTS = ['wiz-spool-empty-inherited-source', 'wiz-spool-scale-note'];
+const WIZ_SCAN_SHOWS = ['wiz-spool-empty-inherited-badge', 'wiz-spool-scale-note', 'wiz-fil-vendor-edit-btn',
+    'wiz-fil-density-note', 'wiz-fil-material-note'];
+const WIZ_SCAN_TEXTS = ['wiz-spool-empty-inherited-source', 'wiz-spool-scale-note', 'wiz-fil-density-note'];
 // Everything a key can change, each { get, set, rank }: rank 0 is put back first (the
 // Spool rows and the profile list's options, whose boxes and value come after), then the
 // boxes, then the rest. A `watch` item is never put back: a change to it is noted.
@@ -2649,6 +2966,7 @@ window.wizardMaterialSelect = (event, value) => {
         input.value = value;
         input.focus();
         if (window.wizardAutoUpdateDensity) window.wizardAutoUpdateDensity();
+        if (window.wizardMaterialNoteFollow) window.wizardMaterialNoteFollow();
     }
     const dropdown = document.getElementById('dropdown-material');
     if (dropdown) dropdown.style.display = 'none';
@@ -2765,6 +3083,19 @@ const _wizardCascadeVendorEmptyWeight = (vendor) => {
     hidden.addEventListener('change', () => {
         if (!wizardFilEmptyWeightIsInherited()) return;
         _wizFilEmptyWeightFromVendor(_wizSelectedVendor());
+    });
+})();
+
+// Group 66.10: a manufacturer picked after the material moves a density FCC put there to that
+// manufacturer's figure where the table has one (Prusament's PC Blend Carbon Fiber is 1.22,
+// the usual PC-CF 1.36). Not after a template filled the form: its figure came from more than
+// the Material box shows (the Prusament reader reads the product name: Tungsten 75%).
+(function () {
+    const hidden = document.getElementById('wiz-fil-vendor-sel');
+    if (!hidden) return;
+    hidden.addEventListener('change', () => {
+        if (wizardState.externalMetaData) return;
+        window.wizardAutoUpdateDensity();
     });
 })();
 
@@ -4197,6 +4528,8 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
             window.wizardAddMultiChoiceChip('fil', 'filament_attributes', attr);
         });
     }
+    // Group 66.10 (call 6 (c)): a word of the page's material that isn't one of his tags.
+    window.wizardShowMaterialNote();
 
     document.getElementById('wiz-fil-color_name').value = temp.color_name || temp.name || '';
 
@@ -4205,12 +4538,33 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     if (window.wizardPopulateColors) window.wizardPopulateColors(colorPayload, colorDirection);
 
     document.getElementById('wiz-fil-diameter').value = temp.diameter || temp.settings_extrusion_diameter || 1.75;
-    document.getElementById('wiz-fil-density').value = temp.density || temp.settings_density || 1.24;
+    {
+        // Group 66.10: a source's own density stays (a typed material doesn't move it); FCC's
+        // (the Prusament reader's table, or none at all) follows the material, and the note
+        // under the box says when it is a guess.
+        const densEl = document.getElementById('wiz-fil-density');
+        const own = temp.density || temp.settings_density;
+        if (own && temp.density_source !== 'fcc_table') {
+            densEl.value = own;
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
+        } else {
+            const shownMat = split.base || temp.material || '';
+            const got = (temp.density_source === 'fcc_table')
+                ? window.fccDensityFor(temp.material, { name: temp.name, prusament: true })
+                : window.fccDensityFor(shownMat, { prusament: _wizVendorIsPrusament() });
+            const fig = Number(own || got.density).toFixed(2);
+            densEl.value = fig;
+            wizardState.densityFilled = fig;
+            window.wizardShowDensityNote(got, shownMat);
+        }
+    }
     // 24.K — when the parser only DEFAULTED the net weight (weight_is_default),
     // leave the field blank with a prompt instead of prefilling a fabricated
     // 1kg, so the user supplies the real weight rather than silently inheriting
     // 1000g. A real scraped weight still prefills as before.
     const _filWeightEl = document.getElementById('wiz-fil-weight');
+    wizardState.weightFilled = null;
     if (_filWeightEl) {
         if (temp.weight_is_default) {
             _filWeightEl.value = '';
@@ -4294,6 +4648,12 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     // Group 54 review (R2-3): the template is the new filament, so a spool box that
     // follows the filament shows its empty weight now.
     window.wizardFollowFilament();
+    _wizMissingNoteCheck();      // a box the page filled (66.10's picture walk)
+    // Found at Group 66.10's picture walk (older): the section summaries kept the figures
+    // from before the fill (Physical Specs read "1.24 g/cm³" beside a Density box showing
+    // 1.27): the fill writes its boxes as code, and only a bubbling input or change redrew
+    // them, which a vendor FCC knows (wizardComboboxSet) or no vendor never sent.
+    window.wizardRefreshAllSectionSummaries();
 };
 
 // --- Group 48.4: fill a blank Slicer Profile --------------------------------------------
@@ -4416,6 +4776,55 @@ const _dropStaleProfileSuggestion = () => {
 // after the user had picked another (which drops the suggestion) was sent
 // without being added, and Spoolman refused every Save.
 window.wizardCommitSuggestedChoices = async (fPayload) => {
+    if (!(await _wizCommitNewTags(fPayload))) return false;
+    return _wizCommitProfileChoice(fPayload);
+};
+
+// Group 66.10 (call 6 (c); Derek, 2026-12-05): a tag chip marked new (a word of a page's
+// material that isn't one of his tags, put in from Edit Spool's list of Prusament's values
+// or the Add wizard's Make it a tag) joins Spoolman's list only at Save, before the filament
+// that uses it (48.4's rule): refused, nothing is saved and the status line says why. Only
+// a chip this Save sends.
+const _wizCommitNewTags = async (fPayload) => {
+    const box = _wizTagChipBox();
+    const sent = fPayload && fPayload.extra && Array.isArray(fPayload.extra.filament_attributes)
+        ? fPayload.extra.filament_attributes : [];
+    if (!box || !sent.length) return true;
+    const field = ((wizardState.extraFields || {}).filament || []).find((f) => f && f.key === 'filament_attributes');
+    const choices = () => (field && Array.isArray(field.choices) ? field.choices : []);
+    const fresh = Array.from(box.querySelectorAll('.dynamic-chip[data-selected="true"][data-new="1"]'))
+        .map((c) => String(c.getAttribute('data-value') || ''))
+        .filter((v, i, all) => v && all.indexOf(v) === i && sent.includes(v));
+    for (const v of fresh) {
+        if (!choices().some((c) => String(c).toLowerCase() === v.toLowerCase())) {
+            try {
+                const r = await fetch('/api/external/fields/add_choice', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ entity_type: 'filament', key: 'filament_attributes', new_choice: v }),
+                });
+                const d = await r.json();
+                if (!r.ok || !d || d.success === false) throw new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`);
+                if (field && Array.isArray(field.choices) && !field.choices.includes(v)) field.choices.push(v);
+            } catch (e) {
+                const msg = `Couldn't add the tag "${v}" to Spoolman's list (${(e && e.message) || e}), `
+                    + 'so nothing was saved. Take its chip away, or Save again.';
+                if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
+                const status = document.getElementById('wiz-status-msg');
+                if (status) status.innerText = msg;
+                return false;
+            }
+        }
+        // One of the list's now: an ordinary chip.
+        box.querySelectorAll('.dynamic-chip[data-new="1"]').forEach((c) => {
+            if (c.getAttribute('data-value') !== v) return;
+            c.removeAttribute('data-new');
+            c.innerHTML = `${_wizEscape(v)} &times;`;
+        });
+    }
+    return true;
+};
+
+const _wizCommitProfileChoice = async (fPayload) => {
     const sent = fPayload && fPayload.extra ? _unquoteProfile(fPayload.extra[_PROFILE_KEY]) : '';
     if (!sent || _profileChoices().some(c => c.toLowerCase() === sent.toLowerCase())) return true;
     const sel = _profileSelect();
@@ -4775,6 +5184,27 @@ window.wizardCreatePlacements = (count, location, placement = wizardState.pendin
         (picked && i > 0) ? null : Object.assign({ location: loc }, fields));
 };
 
+// The check of Group 66.10's review fixes, its round 3 (B1 / N5): where an Edit Spool Save
+// put the spool goes in the Location field only while the field still shows the place that
+// Save sent (`sent`, _wizLocKey'd): a place picked while the Save, or its weights from
+// Prusament, was out is the person's, and the next Save moves the spool there. The baseline
+// is where the spool is either way. Not keyed on the form's change count: a comment typed
+// meanwhile must not keep the field from showing the head a slot loaded, or the next Save
+// would unload it (Group 40.7 review, wizard-resave-unloads-head).
+// Its round 4 (older than 66.10): and only while the picker's choice held is the one that
+// Save sent (`placement`, null for none): another slot of the same box, picked while the Save
+// was out, was dropped. The same rule for where the Save's own write put it
+// (wizardAfterOwnWrite) and for a create's held choice.
+const _wizShowWhereSaved = (now, sent, placement = null) => {
+    const field = document.getElementById('wiz-spool-location');
+    const held = wizardState.pendingPlacement || null;
+    if ((!field || _wizLocKey(field.value) === sent) && (!held || held === placement)) {
+        wizardState.pendingPlacement = null;
+        window.wizardShowLocation(now);
+    }
+    wizardState.editSpoolLocation = _wizLocKey(now);
+};
+
 // Group 40.7 review — puts `loc` in the Location field the way the edit's
 // pre-fill does: a listed place by its "Name (ID)" label, anything else (a
 // toolhead, which the list hides) by its id, '' for Unassigned. Programmatic
@@ -5027,10 +5457,13 @@ const _wizardMoveQuestion = (answer, ctx) => {
                 document.dispatchEvent(new CustomEvent('inventory:locations-changed'));
                 end('moved', a);
             })
-            .catch((e) => {
+            .catch(() => {
+                // The check of Group 66.10's review fixes, its round 4 (older, Group 40.7): no
+                // answer FCC could read may hide a move that landed, so it never says it didn't.
                 if (typeof setProcessing === 'function') setProcessing(false);
-                showToast(`❌ #${sid} was NOT moved to ${loc}: ${(e && e.message) || 'network error'}`, 'error', 7000);
-                end('failed');
+                showToast(`FCC didn't answer, so #${sid} may or may not have moved to ${loc}: check where FCC`
+                    + ' shows it before saving again.', 'error', 7000);
+                end('failed', { lost: true });
             });
     };
     ask(answer, {
@@ -5076,10 +5509,12 @@ const _wizardUnassignQuestion = (answer, ctx) => {
                         end('failed', res);
                     }
                 })
-                .catch((e) => {
+                .catch(() => {
+                    // Round 4 (older, Group 40.7): as the move's replay, no answer is no proof.
                     if (typeof setProcessing === 'function') setProcessing(false);
-                    showToast(`❌ #${sid} was NOT unassigned: ${(e && e.message) || 'network error'}`, 'error', 7000);
-                    end('failed');
+                    showToast(`FCC didn't answer, so #${sid} may or may not have been unassigned: check where FCC`
+                        + ' shows it before saving again.', 'error', 7000);
+                    end('failed', { lost: true });
                 });
         },
         onCancel: (info) => {
@@ -5211,8 +5646,11 @@ window.wizardSettleCreatePlacements = (data, { host = null, onDone = null, pick 
         _wizardMoveQuestion(results[key], {
             spoolId: id, location: want.location, fields: want, origin: 'wizard_create', host,
             noStore: fromPick && !!pick.noStore,
-            onDone: (outcome) => {
-                if (outcome !== 'moved') unanswered.push(id);
+            onDone: (outcome, res) => {
+                // The check of Group 66.10's review fixes, its round 4 (older): a replay with no
+                // answer FCC could read said so itself (it may have landed), so it isn't named as
+                // staying Unassigned.
+                if (outcome !== 'moved' && !(res && res.lost)) unanswered.push(id);
                 next();
             },
         });
@@ -5226,10 +5664,36 @@ window.wizardSettleCreatePlacements = (data, { host = null, onDone = null, pick 
 // it was out still differs, so the next Save sends it; read from the box at the answer,
 // it was never sent). The addition or reading that Save sent is spent, and only that
 // one: a new one taken while it was out is another object, and keeps its own.
-function wizardSavedUsed(sent, addSent, readSent) {
+function wizardSavedUsed(sent, addSent, readSent, totalSent, tareSent) {
     wizardState.usedShown = sent;
+    // Review of Group 66.10 (E5): and the total's, the figure that Save's form showed.
+    if (totalSent !== undefined) wizardState.totalShown = totalSent;
+    // The check of the review's fixes ([8]): and an own empty weight's (null for one inherited).
+    if (tareSent !== undefined) wizardState.tareShown = tareSent;
     if (addSent && wizardState.usedAdd === addSent) wizardState.usedAdd = null;
     if (readSent && wizardState.usedRead === readSent) wizardState.usedRead = null;
+}
+
+// The check of the review's fixes ([7]): a Save that may have landed (no answer FCC could read,
+// or the route's `may_have_saved`) leaves the baselines of the weights it carried unknown, so
+// the next Save sends those boxes as they stand, until a Save lands (wizardSavedUsed). Kept, a
+// figure put back after such a Save matched its baseline and was left out under "Success!
+// Spool Updated.", while the lost Save may have written the other one.
+function _wizWeightsUnsure(keys) {
+    if (keys.includes('initial_weight')) wizardState.totalShown = null;
+    if (keys.includes('used_weight')) wizardState.usedShown = null;
+    if (keys.includes('spool_weight')) wizardState.tareShown = null;
+}
+
+// Group 66.9 review rounds 2-3: the link boxes such a Save sent go out at the next Save as they
+// stand (WIZ_LINK_UNSURE, which no box can equal), and only those. The check of Group 66.10's
+// review fixes, its round 3 (N1, older): marked only when no answer came, never for the route's
+// may_have_saved, so a link put back after it matched the open's and was left out.
+function _wizLinksUnsure(keys) {
+    if (!keys.length || !wizardState.linkShown) return;
+    const ls = Object.assign({}, wizardState.linkShown);
+    keys.forEach((k) => { ls[k] = WIZ_LINK_UNSURE; });
+    wizardState.linkShown = ls;
 }
 
 // A manufacturer id as it stands after this window's merges (wizardState.vendorMerges).
@@ -5251,6 +5715,129 @@ function _wizVendorMapped(id) {
 // Save was out left the deleted id there, or kept the merge's re-point over the Save's
 // own write); and the doubt of a lost answer ends only for a Save that carried a
 // manufacturer (R3W5: a Generic Save, which sends none, cleared it).
+// Group 66.10 (fold (ii)): the filament's own fields as the form shows them, for a Save
+// and for Edit Spool's baseline. A create fills a blank Color Name, Diameter, Density and
+// colour as before ('Unknown', 1.75, 1.24, FFFFFF: each box shows its figure, the name
+// aside); its material and net weight are never filled (Save waits for them, fold (i)).
+// Edit Spool fills nothing: a blank box is a null, which Save leaves out unless the person
+// emptied a box that can be cleared (Group 54.5).
+const WIZ_FIL_TOP_KEYS = ['name', 'material', 'weight', 'spool_weight', 'diameter', 'density', 'color_hex',
+    'settings_extruder_temp', 'settings_bed_temp', 'multi_color_hexes', 'multi_color_direction'];
+const _wizFilTop = (isEdit) => {
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const num = (id) => (v(id) !== '' ? parseFloat(v(id)) : null);
+    const int = (id) => (v(id) !== '' ? parseInt(v(id)) : null);
+    const colorInputs = Array.from(document.querySelectorAll('input[id^="wiz-fil-color_hex_"]'));
+    const colors = colorInputs.map(i => i.value.replace('#', '').toUpperCase()).filter(c => c.length === 6);
+    // Review of Group 66.10 (D2): the edit open's #FFFFFF stand-in for a filament with no
+    // colour is no colour while nobody has touched it (wizardState.colorStandIn): the
+    // baseline took it as the filament's white, so a white the person typed, or Edit Spool's
+    // list put in, equalled it and was never sent.
+    const standIn = isEdit && wizardState.colorStandIn === true && colorInputs.length === 1
+        && colors.length === 1 && colors[0] === 'FFFFFF';
+    const top = {
+        name: v('wiz-fil-color_name') || (isEdit ? null : 'Unknown'),
+        material: v('wiz-fil-material') || null,
+        weight: num('wiz-fil-weight'),
+        // 66.7: the brand's empty weight the box only inherits is no value of the
+        // filament's (Save leaves it out), so Edit Spool's baseline holds none: a figure
+        // typed there, the brand's own number too, is a change and goes.
+        spool_weight: (isEdit && wizardFilEmptyWeightIsInherited()) ? null : num('wiz-fil-empty_weight'),
+        diameter: v('wiz-fil-diameter') !== '' ? parseFloat(v('wiz-fil-diameter')) : (isEdit ? null : 1.75),
+        density: v('wiz-fil-density') !== '' ? parseFloat(v('wiz-fil-density')) : (isEdit ? null : 1.24),
+        color_hex: standIn ? null : (colors.length > 0 ? colors[0] : (isEdit ? null : 'FFFFFF')),
+        settings_extruder_temp: int('wiz-fil-settings_extruder_temp'),
+        settings_bed_temp: int('wiz-fil-settings_bed_temp'),
+    };
+    // Note: Spoolman 0.19.1 natively supports `multi_color_hexes`
+    if (colors.length > 1) {
+        const dir = document.getElementById('wiz-fil-color-direction');
+        top.multi_color_direction = dir ? dir.value : 'longitudinal';
+        top.multi_color_hexes = colors.join(',');
+        delete top.color_hex; // FATAL ERROR PREVENTION: Spoolman schema prevents both
+    } else {
+        top.multi_color_hexes = null;
+        top.multi_color_direction = null;
+    }
+    return top;
+};
+const _wizSameFil = (a, b) => (a === undefined ? null : a) === (b === undefined ? null : b)
+    || (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b));
+
+// Group 66.10 (fold (i)): a new filament waits for its material and its net weight, in
+// words on the status line, its box shown and given the keyboard. Save put 'PLA' and 1000
+// in for a blank one, unseen: a spool of 800 g was then counted as 1 kg.
+// The walk-check of 66.10 (N3): the words for what is missing, one box or both.
+const _wizMissingWords = (boxes) => {
+    const material = boxes.includes('wiz-fil-material');
+    const weight = boxes.includes('wiz-fil-weight');
+    if (material && weight) {
+        return "Enter the filament's material (PLA, PETG, ...) and its net weight in Physical Specs"
+            + " (1000 for a 1 kg spool) before creating it.";
+    }
+    return material ? "Enter the filament's material (PLA, PETG, ...) before creating it."
+        : "Enter the filament's net weight in Physical Specs (1000 for a 1 kg spool) before creating it.";
+};
+// The first thing a new filament still lacks for Create (its box and words), and `all` of
+// them in the form's order.
+const _wizNewFilamentMissing = () => {
+    const v = (id) => String((document.getElementById(id) || {}).value || '').trim();
+    const all = [];
+    if (!v('wiz-fil-material')) all.push('wiz-fil-material');
+    if (!(parseFloat(v('wiz-fil-weight')) > 0)) all.push('wiz-fil-weight');
+    if (!all.length) return null;
+    return { box: all[0], words: _wizMissingWords([all[0]]), all };
+};
+// Found at Group 66.10's picture walk (2026-12-06; came with fold (i)): the warning above stayed
+// after the person typed the material, or a source page filled it, until the next press of
+// Create. It goes once its box is filled, or once the form isn't a new filament's (Existing
+// Filament, Edit Spool); the next press says what is still missing. Only while the line still
+// holds that warning as written: anything written there since is left alone. From the wizard's
+// input and change, the validators and a source page's fill. A declaration (hoisted), since the
+// validators may run before this line has. _wizMissingNote is the warning as Create's press
+// wrote it ({box, html}: its box, and the line as written), so the check clears only that
+// warning, never words written since. Declared here, below the lines the load-order canary's
+// self-tests pin by number; its own run of the page's load finds no call before this line.
+let _wizMissingNote = null;
+function _wizMissingNoteCheck() {
+    const shown = _wizMissingNote;
+    if (!shown) return;
+    const msg = document.getElementById('wiz-status-msg');
+    if (!msg || msg.innerHTML !== shown.html) { _wizMissingNote = null; return; }
+    const mode = wizardState.mode;
+    const now = (mode === 'existing' || mode === 'edit_spool') ? null : _wizNewFilamentMissing();
+    // The walk-check of 66.10 (N3): while its own box is still blank the warning stays, naming
+    // what is missing now (Material emptied under the net weight's words took them away, the
+    // net weight still blank).
+    if (now && now.all.includes(shown.box)) {
+        const html = `<span class="text-danger fw-bold">⚠ ${_wizEsc(_wizMissingWords(now.all))}</span>`;
+        if (html !== shown.html) {
+            msg.innerHTML = html;
+            shown.html = msg.innerHTML;
+        }
+        return;
+    }
+    msg.innerHTML = '';
+    _wizMissingNote = null;
+}
+const _wizShowBox = (id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const panel = box.closest && box.closest('.collapse');
+    if (panel && !panel.classList.contains('show')) {
+        if (window.bootstrap && window.bootstrap.Collapse) {
+            bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).show();
+        } else {
+            panel.classList.add('show');
+        }
+    }
+    setTimeout(() => { try { box.focus(); } catch (_) { /* gone */ } }, 0);
+};
+
+// Review of Group 66.10 (D3): `fPayload` is what the Save SENT. A field it left out
+// (unchanged, or emptied where emptying is no clear) keeps what the window's record holds,
+// as Spoolman keeps it: from the form, an emptied Material or the hex box's stand-in was
+// recorded as the filament's, and the next QR's link check and Edit Spool's list read it.
 function wizardSavedFilament(origSent, shown, fPayload) {
     if (!fPayload || !origSent) return;
     const cur = wizardState.editFilamentOriginal || origSent;
@@ -5269,14 +5856,17 @@ function wizardSavedFilament(origSent, shown, fPayload) {
         if (!has(k)) return;
         if (sentExtra[k] === window.FCC_DELETE_EXTRA) delete extra[k]; else extra[k] = sentExtra[k];
     });
-    const next = Object.assign({}, cur, {
-        name: fPayload.name || '',
-        material: fPayload.material || '',
-        color_hex: String(fPayload.color_hex || '').replace(/^#/, '').toLowerCase(),
-        multi_color_hexes: String(fPayload.multi_color_hexes || '').replace(/[#\s]/g, '').toLowerCase(),
-        multi_color_direction: String(fPayload.multi_color_direction || '').toLowerCase(),
-        extra,
-    });
+    const sentTop = (k) => Object.prototype.hasOwnProperty.call(fPayload, k);
+    const next = Object.assign({}, cur, { extra });
+    if (sentTop('name')) next.name = fPayload.name || '';
+    if (sentTop('material')) next.material = fPayload.material || '';
+    if (sentTop('color_hex')) next.color_hex = String(fPayload.color_hex || '').replace(/^#/, '').toLowerCase();
+    if (sentTop('multi_color_hexes')) {
+        next.multi_color_hexes = String(fPayload.multi_color_hexes || '').replace(/[#\s]/g, '').toLowerCase();
+    }
+    if (sentTop('multi_color_direction')) {
+        next.multi_color_direction = String(fPayload.multi_color_direction || '').toLowerCase();
+    }
     if (shown != null) {
         next.vendor_id = _wizVendorMapped(shown);
         wizardState.vendorUnsure = false;
@@ -5298,6 +5888,18 @@ function wizardSavedLinks(sent) {
 // 3, R3W3: every box went out as drawn, and an old link was written over the canonical
 // one a dashboard scan had saved meanwhile).
 const WIZ_LINK_UNSURE = '\u0000unsure';
+
+// Group 66.10 (fold (ii)): the same for the filament's own fields. A Save whose filament
+// answer was lost, or that got no answer FCC could read, may have written what it carried:
+// each field it sent takes the unsure mark as its baseline (WIZ_LINK_UNSURE, which no box
+// can equal), so the next Save sends that field as the box shows it, a change back
+// included, until a Save carrying it lands (its baseline is then what it sent).
+const _wizFilUnsure = (keys) => {
+    if (!keys || !keys.length || !wizardState.filShown) return;
+    const base = Object.assign({}, wizardState.filShown);
+    keys.forEach((k) => { base[k] = WIZ_LINK_UNSURE; });
+    wizardState.filShown = base;
+};
 
 // A Save's own 3 s step: a create's "Make a change to add more" note, and an edit's "clear
 // the status, free Save" (its success, and an answered move's). It acts only for its own
@@ -5365,7 +5967,10 @@ const _wizardSubmitInner = async () => {
     let answered = false;
     let vendorSentId = null;
     let linkKeysSent = [];
+    let filTopSent = [];
+    let weightKeysSent = [];      // the check of the review's fixes ([7])
     let linkAtSave = null;
+    let offerAtSave = [];
     let seqAtSave = 0;
     try {
         const qty = parseInt(getVal('wiz-spool-qty')) || 1;
@@ -5407,15 +6012,22 @@ const _wizardSubmitInner = async () => {
         // Group 64 fix review 3 (TP5): what Total Used showed when this Save went out,
         // the figure its baseline becomes once the spool's write lands.
         const usedBoxSent = getVal('wiz-spool-used');
+        const totalBoxSent = getVal('wiz-spool-initial_weight');   // review of 66.10 (E5)
+        // The check of the review's fixes ([8]): and what the empty weight's box showed, the
+        // spool's own (null while it showed what the spool inherits).
+        const tareBoxSent = (isWizardEdit && wizardSpoolEmptyWeightIsInherited()) ? null
+            : getVal('wiz-spool-empty_weight');
         // Fix review 4 (UP4): what this Save sent. Fix review 5 (VP1): and the filament as
         // the form opened it, which the label check compares against in any session.
         const usedAddSent = wizardState.usedAdd;
         const usedReadSent = wizardState.usedRead;
         const filOrigSent = wizardState.editFilamentOriginal;
-        const usedBasedOn = (usedSent && wizardState.usedAdd && getVal('wiz-spool-used') === wizardState.usedAdd.shown)
+        let usedBasedOn = (usedSent && wizardState.usedAdd && getVal('wiz-spool-used') === wizardState.usedAdd.shown)
             ? { mode: 'additive', used: wizardState.usedAdd.base }
             : (usedSent && wizardState.usedRead && getVal('wiz-spool-used') === wizardState.usedRead.shown)
-                ? { mode: 'reading' } : null;
+                ? Object.assign({ mode: 'reading', scale: wizardState.usedRead.scale === true },
+                    Number.isFinite(wizardState.usedRead.read) ? { read: wizardState.usedRead.read } : {})
+                : null;
 
         // Purchase Link (Spool Extra)
         const purchaseUrl = document.getElementById('wiz-spool-purchase_url')?.value?.trim();
@@ -5473,8 +6085,50 @@ const _wizardSubmitInner = async () => {
         // cross-inherit below then reads the filament's box, then the brand, where
         // that value came from. New spools and clones take it as their own (L34).
         if (isWizardEdit && wizardSpoolEmptyWeightIsInherited()) delete sp_payload.spool_weight;
+        // Group 66.10, call 1: after a write of Prusament's weights that FCC couldn't confirm
+        // and couldn't read back (_wizReadBackWeights), a weight box still showing what it
+        // showed then may be older than the spool: it isn't sent, so the record keeps what it
+        // holds. A box the person changed since goes as typed.
+        const weightsUnsure = isWizardEdit ? wizardState.weightBoxesUnsure : null;
+        if (weightsUnsure) {
+            if (getVal('wiz-spool-initial_weight') === weightsUnsure.initial) delete sp_payload.initial_weight;
+            if (getVal('wiz-spool-empty_weight') === weightsUnsure.tare) delete sp_payload.spool_weight;
+            if (getVal('wiz-spool-used') === weightsUnsure.used) delete sp_payload.used_weight;
+        }
+        // Review of Group 66.10 (E5): the total goes only when its box changed since the open
+        // or the last Save that landed (wizardState.totalShown), as Total Used does. Sent as
+        // drawn from a form opened before the dashboard corrected the total keeping the grams
+        // left (a write of the total and the used grams together), it wrote the old total
+        // back and kept the new used grams: grams the spool never had, unsaid.
+        if (isWizardEdit && wizardState.totalShown != null && getVal('wiz-spool-initial_weight') === wizardState.totalShown) {
+            delete sp_payload.initial_weight;
+        }
+        // The check of the review's fixes ([8]): an own empty weight goes the same way, only when
+        // its box changed since the open or the last Save or weights write that landed
+        // (wizardState.tareShown; a box showing what the spool inherits has none, and Group
+        // 54.8's rule above decides it). Sent as drawn from Edit Spool opened again while
+        // Prusament's empty weight was being written, a comment's Save wrote the old figure back.
+        // The empty-weight cross-inherit below still reads the spool's own figure, sent or not
+        // (Derek, 2026-11-25: the spool's own empty weight goes to a filament that has none).
+        const spoolOwnTare = sp_payload.spool_weight;
+        if (isWizardEdit && wizardState.tareShown != null && getVal('wiz-spool-empty_weight') === wizardState.tareShown) {
+            delete sp_payload.spool_weight;
+        }
+        // The check of the review's fixes ([2]): a reading that set the total (Weigh from Scale's
+        // unknown-net path: what is on the spool becomes its total, Total Used 0) is a reading
+        // while both boxes still show it, though Total Used, unchanged, isn't sent: FCC stamps
+        // it, so a Prusament total's keep can start on the grams the scale read.
+        const readAtSave = wizardState.usedRead;
+        if (!usedBasedOn && isWizardEdit && 'initial_weight' in sp_payload && readAtSave && readAtSave.total != null
+                && getVal('wiz-spool-initial_weight') === readAtSave.total && getVal('wiz-spool-used') === readAtSave.shown) {
+            usedBasedOn = { mode: 'reading', scale: readAtSave.scale === true, derived: true };
+        }
 
         let f_payload = null;
+        // Group 66.10 (fold (ii)): the filament's fields as the form showed them at this Save
+        // (the top-level ones read from the boxes, and the whole payload before Edit Spool
+        // left the unchanged ones out).
+        let topAtSave = null;
         // The manufacturer the Vendor box showed at this Save (Group 66.9 review): Edit
         // Spool leaves an unchanged one out of f_payload, and the label diff still compares
         // what the box showed, so an unchanged one reads as no change.
@@ -5486,23 +6140,19 @@ const _wizardSubmitInner = async () => {
         } else {
             if (wizardState.mode === 'edit_spool') {
                 target_fid = wizardState.selectedFilamentId; // Pass through ID so backend knows which Filament to update
+            } else {
+                // Group 66.10 (fold (i)): never a stand-in material or net weight.
+                const missing = _wizNewFilamentMissing();
+                if (missing) {
+                    msg.innerHTML = `<span class="text-danger fw-bold">⚠ ${_wizEsc(missing.words)}</span>`;
+                    _wizMissingNote = { box: missing.box, html: msg.innerHTML };
+                    _wizShowBox(missing.box);
+                    window.wizardUpdateSubmitGate();      // R6W2: the validators decide
+                    return;
+                }
             }
-            // Hex Parsing for Multiple Colors
-            const colorInputs = Array.from(document.querySelectorAll('input[id^="wiz-fil-color_hex_"]'));
-            const colors = colorInputs.map(i => i.value.replace('#', '').toUpperCase()).filter(c => c.length === 6);
-
-            f_payload = {
-                name: getVal('wiz-fil-color_name') || 'Unknown',
-                material: getVal('wiz-fil-material') || 'PLA',
-                weight: getVal('wiz-fil-weight') !== "" ? parseFloat(getVal('wiz-fil-weight')) : 1000,
-                spool_weight: getVal('wiz-fil-empty_weight') !== "" ? parseFloat(getVal('wiz-fil-empty_weight')) : null,
-                diameter: getVal('wiz-fil-diameter') !== "" ? parseFloat(getVal('wiz-fil-diameter')) : 1.75,
-                density: getVal('wiz-fil-density') !== "" ? parseFloat(getVal('wiz-fil-density')) : 1.24,
-                color_hex: colors.length > 0 ? colors[0] : 'FFFFFF',
-                settings_extruder_temp: getVal('wiz-fil-settings_extruder_temp') !== "" ? parseInt(getVal('wiz-fil-settings_extruder_temp')) : null,
-                settings_bed_temp: getVal('wiz-fil-settings_bed_temp') !== "" ? parseInt(getVal('wiz-fil-settings_bed_temp')) : null,
-                extra: {}
-            };
+            topAtSave = _wizFilTop(isWizardEdit);
+            f_payload = Object.assign({}, topAtSave, { extra: {} });
 
             // Spoolman extras of type "text" must arrive as JSON-quoted strings
             // (`"245"` — 5 bytes including literal quote chars). spoolman_api's
@@ -5544,7 +6194,7 @@ const _wizardSubmitInner = async () => {
                     ? (wizardState.vendors || []).find(v => String(v.id) === String(selectedVendorId))
                     : null;
                 const resolved = resolveEmptySpoolWeight({
-                    spoolWt: sp_payload.spool_weight,
+                    spoolWt: spoolOwnTare,
                     filamentWt: f_payload.spool_weight,
                     vendor,
                 });
@@ -5563,15 +6213,6 @@ const _wizardSubmitInner = async () => {
                 delete f_payload.spool_weight;
             }
 
-            // Note: Spoolman 0.19.1 natively supports `multi_color_hexes` 
-            if (colors.length > 1) {
-                f_payload.multi_color_direction = document.getElementById('wiz-fil-color-direction').value;
-                f_payload.multi_color_hexes = colors.join(',');
-                delete f_payload.color_hex; // FATAL ERROR PREVENTION: Spoolman schema prevents both
-            } else {
-                f_payload.multi_color_hexes = null;
-                f_payload.multi_color_direction = null;
-            }
             // Extract Custom Dynamic Fields (Standard and Checkboxes)
             document.querySelectorAll('.dynamic-extra-field').forEach(el => {
                 const key = el.getAttribute('data-key');
@@ -5607,6 +6248,14 @@ const _wizardSubmitInner = async () => {
             // A chip field whose chips were all removed sent nothing above, and a
             // key left out keeps its old list (2026-10-21): on edit, clear it.
             if (isWizardEdit) window.wizardClearEmptyChipFields(f_payload.extra);
+            // Group 66.10 (call 5): the filament's Purchase Link from Edit Spool's list of
+            // Prusament's values, carried in a hidden box of its own (the filament's Purchase
+            // Link box has been hidden since Group 10.4): sent only once the list put a value
+            // there, or took one back after a Save carried it (a blank one is a clear).
+            if (isWizardEdit && wizardExtraTouched('fil', 'purchase_url')) {
+                const carried = String(getVal('wiz-fil-purchase-carry') || '').trim();
+                f_payload.extra.purchase_url = carried ? carried : window.FCC_DELETE_EXTRA;
+            }
 
             // Vendor selection. The ➕ button now opens the Vendor Edit modal
             // in create mode and auto-selects the new vendor on save, so by the
@@ -5651,6 +6300,35 @@ const _wizardSubmitInner = async () => {
                 else if (f_payload[k] === null && k !== 'multi_color_hexes' && k !== 'multi_color_direction'
                          && !wizardNativeCleared('fil', k)) delete f_payload[k];
             });
+            // Group 66.10 (fold (ii)): Edit Spool sends a filament field only when it changed
+            // since the open, or since the last Save that landed (wizardState.filShown). Sent
+            // as drawn, the boxes' stand-ins reached the filament: the hex box's #FFFFFF over
+            // a filament with no colour (R-N1), 1000 g over one with no net weight. A field the
+            // Save changes itself (the spool's own empty weight going to a filament with none)
+            // differs from the box, so it still goes. What the form showed, all of it, is what
+            // the baseline reads (topAtSave); the label check and the window's record of the
+            // filament read what the Save sends (review of Group 66.10, D3).
+            if (isWizardEdit && wizardState.filShown) {
+                const base = wizardState.filShown;
+                // Review of Group 66.10 (D1): Spoolman checks a filament's colours and their
+                // direction together (a gradient's colours with no direction, or a direction
+                // with no colours, is refused, and the whole filament write with it), so when
+                // either changed both go, with the single colour when it goes back to one, as
+                // Edit Filament sends them.
+                const multiChanged = ['multi_color_hexes', 'multi_color_direction'].some((k) =>
+                    Object.prototype.hasOwnProperty.call(f_payload, k) && !_wizSameFil(f_payload[k], base[k]));
+                const COLOUR_KEYS = ['color_hex', 'multi_color_hexes', 'multi_color_direction'];
+                WIZ_FIL_TOP_KEYS.forEach((k) => {
+                    if (!Object.prototype.hasOwnProperty.call(f_payload, k)) return;
+                    if (multiChanged && COLOUR_KEYS.includes(k)) return;
+                    // A box the person emptied is a clear (Group 54.5), sent whatever the
+                    // baseline says: an inherited empty weight's baseline is none.
+                    if (f_payload[k] === null && wizardNativeCleared('fil', k)) return;
+                    if (_wizSameFil(f_payload[k], base[k])) delete f_payload[k];
+                });
+                if (f_payload.extra && !Object.keys(f_payload.extra).length) delete f_payload.extra;
+                filTopSent = WIZ_FIL_TOP_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(f_payload, k));
+            }
         }
 
         // Per-spool overrides from the Step-3 Prusament scan rows. When at least
@@ -5739,7 +6417,38 @@ const _wizardSubmitInner = async () => {
         const row0AtSave = isWizardEdit ? (wizardState.spoolRows || [])[0] : null;
         linkAtSave = row0AtSave && row0AtSave.linkValue
             && (row0AtSave.status === 'linked-new' || row0AtSave.status === 'refused') ? row0AtSave.linkValue : null;
+        // Group 66.10: the values the row's list put in that this Save carries (the whole
+        // filament form goes out): once it lands they are the filament's, and the row's ✕
+        // no longer takes them back. One put in while it is out stays the row's. Each one
+        // carried is marked `sent`: a take-back before that Save lands, or after its answer
+        // was lost, keeps its mark, so the next Save clears what this one may have written
+        // (review of Group 66.10, F2).
+        offerAtSave = row0AtSave && Array.isArray(row0AtSave.offerFills) ? row0AtSave.offerFills.slice() : [];
+        offerAtSave.forEach((f) => { f.sent = true; });
+        // Call 1: the spool's weights the list holds go once this Save's edit has landed, and
+        // the boxes they may change as this Save sent them (a box changed since stays the
+        // person's).
+        // The walk-check of 66.10 (W3): one whose box this Save changes from what the list read
+        // (the used grams or the total for a total, the empty weight for its own; or a scale
+        // reading, which FCC stamps as a weighing) isn't posted: the server would refuse it as
+        // changed. This Save writes the person's figure; once it lands, those it held no
+        // longer wait (_wizDropHeldWeights) and the list reads the spool again.
+        const sentWeights = { reading: !!(usedBasedOn && usedBasedOn.mode === 'reading') };
+        if ('used_weight' in sp_payload) sentWeights.used = sp_payload.used_weight;
+        if ('initial_weight' in sp_payload) sentWeights.total = sp_payload.initial_weight;
+        if ('spool_weight' in sp_payload) sentWeights.tare = sp_payload.spool_weight;
+        const heldAtSave = isWizardEdit ? _wizHeldWeights(offerAtSave, sentWeights) : new Map();
+        const weightsHeldAtSave = offerAtSave.filter((f) => heldAtSave.has(f));
+        const weightsAtSave = offerAtSave.filter((f) => f.weight && !heldAtSave.has(f));
+        // Review of Group 66.10 (B3): the QR those weights came from (their answer's words go
+        // on that QR's list only).
+        const qrAtSave = row0AtSave && row0AtSave.offer ? row0AtSave.offer.key : null;
+        const boxesAtSave = {
+            initial: getVal('wiz-spool-initial_weight'), used: getVal('wiz-spool-used'), tare: getVal('wiz-spool-empty_weight'),
+        };
         seqAtSave = wizardState.changeSeq || 0;
+        weightKeysSent = ['initial_weight', 'used_weight', 'spool_weight']
+            .filter((k) => Object.prototype.hasOwnProperty.call(sp_payload, k));
         posted = true;
         const res = await fetch(endpoint, {
             method: 'POST',
@@ -5759,12 +6468,14 @@ const _wizardSubmitInner = async () => {
         // label chip) only in the session that sent it: one opened since for another
         // spool took #57's figures as its own. What is about the spool itself (a move's
         // toast, the scan buffer, a refill's question, a create's placements) still runs.
-        const sameForm = wizardState.session === session;
+        let sameForm = wizardState.session === session;     // read again after the weights post (B1)
         const editSid = isWizardEdit ? (payload.spool_id != null ? payload.spool_id : wizardState.editSpoolId)
             : wizardState.editSpoolId;
         const savedLoc = _wizLocKey(sp_payload.location);
 
         if (data.success || partial) {
+            // The walk-check of 66.10 (W3): the spool's write landed with the person's figures.
+            if (isWizardEdit) _wizDropHeldWeights(row0AtSave, weightsHeldAtSave, sameForm);
             // A partial save leaves the Location unsaved, so closing still warns.
             // A change made while the Save was out stays one (review round 4, R4W4).
             if (sameForm) wizardState.isDirty = partial || (wizardState.changeSeq || 0) !== seqAtSave;
@@ -5793,14 +6504,15 @@ const _wizardSubmitInner = async () => {
             // after it left a toolhead, and the server moved it nowhere: ask where it goes,
             // over the wizard, and show where a move put it in the Location field, so the
             // next Save moves nothing (wizardAfterOwnWrite, below).
-            if (isWizardEdit) wizardAfterOwnWrite(data, editSid, wizModal);
+            if (isWizardEdit) wizardAfterOwnWrite(data, editSid, wizModal, sameForm ? { loc: savedLoc, placement } : null);
             // Group 64 review (S3): the box shows what this Save wrote, so the next
             // Save in this session sends it only if it changes again.
-            if (isWizardEdit && sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent);
+            if (isWizardEdit && sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent, totalBoxSent, tareBoxSent);
             // Group 66.9 review round 2: the manufacturer's and the links' baselines are what
             // this Save sent (its filament write ran before any move, so a partial landed it).
             if (isWizardEdit && sameForm) {
                 wizardSavedFilament(filOrigSent, vendorShown, f_payload);
+                if (topAtSave) wizardState.filShown = topAtSave;
                 wizardSavedLinks(linksSent);
             }
             // Review round 1 (R4-02): the spool's link is saved; the row says so. Only the
@@ -5809,6 +6521,12 @@ const _wizardSubmitInner = async () => {
             // change: the form is still changed while the row waits for a Save). It reads
             // linked only when the Product Link this Save sent holds the QR (round 5, R5W4).
             if (isWizardEdit && sameForm) {
+                // Group 66.10: the filament's write landed (a partial one too: it runs before
+                // any move), so the values the list put in that it carried are saved. Before the
+                // link row settles, which redraws the list. (A filament write Spoolman refused
+                // settles nothing: below, spool_saved alone.) The spool's weights it carried
+                // are sent next (call 1), and settle by their own answer.
+                window.wizardSettlePrusaOffer(offerAtSave.filter((f) => !f.weight));
                 window.wizardSettleLinkRow(linkAtSave, linksSent.product_url);
                 const row0 = (wizardState.spoolRows || [])[0];
                 if (row0 && row0.status === 'linked-new') wizardState.isDirty = true;
@@ -5827,22 +6545,25 @@ const _wizardSubmitInner = async () => {
                 // a second Save stored the spool back in it, unloading the head.
                 const now = Object.prototype.hasOwnProperty.call(data, 'location_now') ? data.location_now
                     : (savedLoc ? ((lr && typeof lr === 'object' && lr.auto_deployed_to) || savedLoc) : '');
-                if (sameForm) {
-                    wizardState.pendingPlacement = null;
-                    window.wizardShowLocation(now);
-                    wizardState.editSpoolLocation = _wizLocKey(now);
-                }
+                if (sameForm) _wizShowWhereSaved(now, savedLoc, placement);      // rounds 3 and 4 (N5)
                 document.dispatchEvent(new CustomEvent('inventory:locations-changed'));
             }
             // Group 40.7 review: a create used the held choice up. The field shows
             // its place again (the box, or the printer whose head it was), so
             // the next create opens the picker instead of reusing a slot label
             // ("— LR-MDB-1 slot 2") it would no longer send.
-            if (!isWizardEdit && sameForm && placement && _wizLocKey(placement.location) === savedLoc) {
+            // Only while that choice is still the one held (the check of Group 66.10's review
+            // fixes, its round 4, older): a place picked while the create was out was replaced.
+            if (!isWizardEdit && sameForm && placement && _wizLocKey(placement.location) === savedLoc
+                    && wizardState.pendingPlacement === placement) {
                 wizardState.pendingPlacement = null;
                 window.wizardShowLocation(placement.via || placement.location);
             }
-            if (!partial && sameForm) wizardState.pendingPlacement = null;
+            // A choice held that isn't the one this Save sent, picked while it was out (another
+            // place, round 3; another slot of the same box, round 4), is the person's next one.
+            if (!partial && sameForm && wizardState.pendingPlacement === placement) {
+                wizardState.pendingPlacement = null;
+            }
             // 17.3 follow-up: render queue-label chips into the dedicated
             // `wiz-postcreate-actions` row in the modal footer (alongside
             // Cancel + Create Inventory) so subsequent status-message
@@ -5870,13 +6591,25 @@ const _wizardSubmitInner = async () => {
                 const orig = filOrigSent;
                 // 25.3 — shared diff (includes original_color now); see
                 // window.wizardBuildFilamentLabelDiff.
-                const shownPayload = (vendorShown != null && f_payload.vendor_id == null)
-                    ? Object.assign({}, f_payload, { vendor_id: vendorShown }) : f_payload;
+                // Review of Group 66.10 (D3): what the filament holds once this write
+                // lands, its record as this Save's form opened it with each field the Save
+                // sent laid over it. A field the Save left out (unchanged, or emptied where
+                // emptying is no clear) keeps what Spoolman holds: diffed from the form, an
+                // emptied Material, Color Name or hex, and an untouched Save of a filament
+                // with no colour (the hex box's #FFFFFF stand-in), said "You changed …" and
+                // flagged every spool's label, though nothing was written.
+                const held = Object.assign({}, orig, {
+                    extra: Object.assign({}, orig.extra || {}, f_payload.extra || {}),
+                });
+                ['name', 'material', 'vendor_id', 'color_hex', 'multi_color_hexes', 'multi_color_direction']
+                    .forEach((k) => {
+                        if (Object.prototype.hasOwnProperty.call(f_payload, k)) held[k] = f_payload[k];
+                    });
                 const { changedNative, changedExtras } =
-                    window.wizardBuildFilamentLabelDiff(orig, shownPayload);
+                    window.wizardBuildFilamentLabelDiff(orig, held);
                 window._maybePromptLabelReprint(
                     target_fid,
-                    f_payload.name || `Filament #${target_fid}`,
+                    held.name || `Filament #${target_fid}`,
                     changedNative, changedExtras, orig.extra,
                 );
             }
@@ -5902,6 +6635,35 @@ const _wizardSubmitInner = async () => {
                 }
             }
 
+            // Group 66.10, call 1: the spool's weights the list held for this Save, now that
+            // its edit landed. The Save is on its way until they are answered: a second Save
+            // sent meanwhile would write the form's old total back over them. With none, the
+            // list reads the spool's weights again (this Save may have changed them).
+            // Review of Group 66.10 (B3): only the weights the row still holds: a ✕ on the row,
+            // or another QR in its box, while the edit was out took them back (they were
+            // written all the same, and put in the boxes).
+            const weightsNow = (isWizardEdit && row0AtSave)
+                ? weightsAtSave.filter((f) => Array.isArray(row0AtSave.offerFills) && row0AtSave.offerFills.includes(f))
+                : [];
+            if (isWizardEdit && weightsNow.length) {
+                const got = await _wizPostPrusaWeights(editSid, weightsNow, { session, boxes: boxesAtSave, qr: qrAtSave });
+                // Review of Group 66.10 (B1): the form may have been closed and opened for another
+                // spool while the weights were answered (it read "Success!", so the close asked
+                // nothing): every step from here reads the session again. They read the one
+                // from before the answer, so #57's place, label chip and words went into #58's
+                // form, and #58's next Save moved #58 to #57's place. The steps that change the
+                // form (the move's place, the label chip, "+ Add Printed Wt" emptied) run before
+                // this post (the check of the review's fixes): after it, they went over a form
+                // the person kept editing meanwhile, and the move's place replaced one picked then
+                // (the next Save moved nothing, under "Success!").
+                sameForm = wizardState.session === session;
+                if (got !== 'saved' && sameForm && !partial) {
+                    msg.innerHTML = `<span class="text-warning fw-bold">Spool Updated, but not its weights from Prusament: the list under its QR says why.</span>`;
+                }
+            } else if (isWizardEdit && sameForm) {
+                const row0w = (wizardState.spoolRows || [])[0];
+                if (row0w && row0w.offer && row0w.offer.weights) _wizLoadWeights(row0w);
+            }
             // Keep modal open across all modes so user can rapidly create subsequent items —
             // but don't let them accidentally re-submit the same spools. After a non-edit
             // success, clear the per-spool scan URLs + reset bulk quantity to 1 + leave
@@ -5958,8 +6720,13 @@ const _wizardSubmitInner = async () => {
                 const lr = data.location_result;
                 const asks = lr && typeof lr === 'object' && lr.status === 'requires_confirm' && !data.stale_page;
                 if (typeof showToast === 'function') {
+                    // The check of the review's fixes, its round 4 (older, VP2): a form opened
+                    // again shows where the spool still is, so a Save there moves nothing unless
+                    // the place is chosen again: the words name it, as the Save sent it.
+                    const place = savedLoc ? String(sp_payload.location).trim() : 'Unassigned';
                     showToast(asks
-                        ? `Saved your other changes to #${editSid}, but it was not moved: open it in Edit Spool and Save again to move it.`
+                        ? `Saved your other changes to #${editSid}, but it wasn't moved to ${place}: open it in`
+                          + ` Edit Spool and choose ${place} again to move it.`
                         : `❌ ${data.msg || `Saved your other changes, but #${editSid} was not moved.`}`,
                         asks ? 'warning' : 'error', 7000);
                 }
@@ -5985,13 +6752,12 @@ const _wizardSubmitInner = async () => {
                                 const row0 = (wizardState.spoolRows || [])[0];
                                 wizardState.isDirty = (wizardState.changeSeq || 0) !== seqAtSave
                                     || !!(row0 && row0.status === 'linked-new');
-                                wizardState.pendingPlacement = null;
                                 // Group 40.7 review (wizard-resave-unloads-head): where
                                 // the answered move put it (the head its slot loaded, or
-                                // the place itself), so a second Save moves nothing.
+                                // the place itself), so a second Save moves nothing; over
+                                // a place picked meanwhile, only the baseline (round 3, B1).
                                 const now = savedLoc ? ((res && res.auto_deployed_to) || savedLoc) : '';
-                                window.wizardShowLocation(now);
-                                wizardState.editSpoolLocation = _wizLocKey(now);
+                                _wizShowWhereSaved(now, savedLoc, placement);
                             }
                             if (newest) msg.innerHTML = `<span class="text-success fw-bold">Success! Spool Updated.</span>`;
                             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
@@ -6009,7 +6775,10 @@ const _wizardSubmitInner = async () => {
                                     + ((info && info.tail) || '')
                                 : outcome === 'cancelled'
                                     ? `Saved your other changes. #${editSid} was not moved: Save again to move it.`
-                                    : `Saved your other changes, but #${editSid} was not moved (see the error). Save again to retry.`;
+                                    : (res && res.lost)
+                                        ? `Saved your other changes, but FCC couldn't tell whether #${editSid} moved: check`
+                                          + ' where FCC shows it before saving again.'
+                                        : `Saved your other changes, but #${editSid} was not moved (see the error). Save again to retry.`;
                             msg.innerHTML = `<span class="text-${outcome === 'cancelled' ? 'warning' : 'danger'}">${_wizEsc(why)}</span>`;
                             window.wizardUpdateSubmitGate();      // R6W2: the validators decide
                         }
@@ -6032,9 +6801,16 @@ const _wizardSubmitInner = async () => {
                 // Fix review 4 (UP5): the form shows another spool now. Fix review 5 (VP3): an
                 // answer whose spool write landed (the filament's refused) says the server's
                 // own words, never that the spool wasn't saved (a person told so does it again).
-                // Its own words whatever they say (a lost answer's "Couldn't tell whether
-                // Spool #57 saved" too), as the form's status line would have shown them.
-                showToast(data.msg
+                // Its own words whatever they say, as the form's status line would have shown
+                // them, but for an answer that may have landed (the spool's write or the
+                // filament's): the check of Group 66.10's review fixes, its round 3 (N3), found
+                // its words saying "Save again", while the form open now, read afresh or
+                // another spool's, holds none of those changes, so a Save sends none of them.
+                const mayHave = isWizardEdit && (data.may_have_saved || data.filament_may_have_saved);
+                showToast(mayHave
+                    ? `FCC couldn't tell whether all of Spool #${editSid}'s changes saved: open it in Edit`
+                      + " Spool again to check, and make them again if they aren't there."
+                    : data.msg
                     ? `${isWizardEdit ? `Spool #${editSid}` : 'New spool(s)'}: ${data.msg}`
                     : `${isWizardEdit ? `Spool #${editSid} wasn't saved` : "The new spool(s) weren't created"}: `
                       + 'see the Activity Log', 'error', 7000);
@@ -6047,19 +6823,28 @@ const _wizardSubmitInner = async () => {
                     const box = document.getElementById('wiz-spool-archived');
                     if (box) box.checked = !!data.archived_now;
                 }
-                wizardAfterOwnWrite(data, editSid, wizModal);
+                wizardAfterOwnWrite(data, editSid, wizModal, sameForm ? { loc: savedLoc, placement } : null);
+                // The walk-check of 66.10 (W3): as after a Save that landed.
+                _wizDropHeldWeights(row0AtSave, weightsHeldAtSave, sameForm);
                 // Group 64 fix review 2 (CP6): the spool's own write landed, its Total Used
                 // with it, so the box shows what is saved (S3's rule, which only a Save that
                 // succeeded kept): the retry sends the used weight only if it changes again,
                 // never this one over a print's charge that landed in between, nor a second
                 // weighing's stamp.
-                if (sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent);
+                if (sameForm) wizardSavedUsed(usedBoxSent, usedAddSent, usedReadSent, totalBoxSent, tareBoxSent);
                 // Group 66.9 review round 2: the links went with the spool's write (R2X-3),
                 // and the row says so (round 3, R3W2: it still read "Links at Save", its ✕
                 // put the boxes back, and the next Save cleared the saved links).
                 if (sameForm) {
                     wizardSavedLinks(linksSent);
                     window.wizardSettleLinkRow(linkAtSave, linksSent.product_url);
+                }
+                // The walk-check of 66.10 (N2): and the list reads the spool's weights again, as
+                // after a Save that landed (a weighing this Save carried may let it offer a total
+                // it couldn't, as its line says).
+                if (sameForm) {
+                    const row0w = (wizardState.spoolRows || [])[0];
+                    if (row0w && row0w.offer && row0w.offer.weights) _wizLoadWeights(row0w);
                 }
             }
             // The filament's answer was lost (it may have landed): the next Save sends the
@@ -6068,6 +6853,15 @@ const _wizardSubmitInner = async () => {
             // spool, answers spool_saved false, and its doubt went unnoticed).
             if (isWizardEdit && sameForm && data.filament_may_have_saved && vendorSentId != null) {
                 wizardState.vendorUnsure = true;
+            }
+            // Group 66.10 (fold (ii)): and every field of its own this Save carried.
+            if (isWizardEdit && sameForm && data.filament_may_have_saved) _wizFilUnsure(filTopSent);
+            // The check of the review's fixes ([7]): the route couldn't tell whether the spool's
+            // write landed (its answer was lost): the weights it carried, as after no answer, and
+            // (its round 3, N1) the link boxes it carried.
+            if (isWizardEdit && sameForm && data.may_have_saved) {
+                _wizWeightsUnsure(weightKeysSent);
+                _wizLinksUnsure(linkKeysSent);
             }
         }
     } catch (e) {
@@ -6113,11 +6907,9 @@ const _wizardSubmitInner = async () => {
         // whatever the boxes show: its manufacturer (vendorUnsure) and its link boxes.
         if (editAtSave && posted && !answered) {
             if (vendorSentId != null) wizardState.vendorUnsure = true;
-            if (linkKeysSent.length && wizardState.linkShown) {
-                const ls = Object.assign({}, wizardState.linkShown);
-                linkKeysSent.forEach((k) => { ls[k] = WIZ_LINK_UNSURE; });
-                wizardState.linkShown = ls;
-            }
+            _wizFilUnsure(filTopSent);         // Group 66.10 (fold (ii))
+            _wizWeightsUnsure(weightKeysSent);  // the check of the review's fixes ([7])
+            _wizLinksUnsure(linkKeysSent);
         }
     }
 };
@@ -6157,14 +6949,24 @@ window.wizardSubmit = async () => {
 // which sends the field, moved the spool back: onto its head, unloading the spool
 // loaded there since. Where a move the question made landed (the head a slot loaded,
 // the slot's box, the place) goes in the field too, so a second Save moves nothing.
-const wizardAfterOwnWrite = (data, editSid, wizModal) => {
+// The check of Group 66.10's review fixes, its round 4 (N5's class, older: Group 63's code):
+// in the form the Save belongs to (`sent`: {loc, placement}, the place and the picker's
+// choice it sent), where its own write put the spool goes in the field only while the field
+// still shows that place (_wizShowWhereSaved's rule): a place picked while it was out was
+// replaced (the field read Unassigned after an archive), and the next Save moved nothing.
+// The baseline follows the spool either way.
+const wizardAfterOwnWrite = (data, editSid, wizModal, sent = null) => {
     const showHere = (where) => {
         if (String(wizardState.editSpoolId) !== String(editSid)) return;
         window.wizardShowLocation(where || '');
         wizardState.editSpoolLocation = _wizLocKey(where || '');
     };
     if (!data.location_moved && Object.prototype.hasOwnProperty.call(data, 'location_now')) {
-        showHere(data.location_now);
+        if (sent && String(wizardState.editSpoolId) === String(editSid)) {
+            _wizShowWhereSaved(data.location_now || '', sent.loc, sent.placement);
+        } else {
+            showHere(data.location_now);
+        }
     }
     if (data.refill_ask && typeof data.refill_ask === 'object' && typeof window.askRefillPlace === 'function') {
         window.askRefillPlace(editSid, data.refill_ask, { host: wizModal, onMoved: (where) => showHere(where) });
@@ -6479,10 +7281,18 @@ window.openEditWizard = async (spoolId) => {
             let colorPayload = f.multi_color_hexes || (f.extra && f.extra.color_hexes) || f.color_hex || 'FFFFFF';
             let colorDirection = f.multi_color_direction || (f.extra && f.extra.multi_color_direction) || 'longitudinal';
             if (window.wizardPopulateColors) window.wizardPopulateColors(colorPayload, colorDirection);
+            // Review of Group 66.10 (D2): #FFFFFF drawn for a filament with no colour is a
+            // stand-in, no colour of its own, until a person touches it.
+            wizardState.colorStandIn = !(f.multi_color_hexes || (f.extra && f.extra.color_hexes) || f.color_hex);
             
             document.getElementById('wiz-fil-diameter').value = f.diameter || 1.75;
             document.getElementById('wiz-fil-density').value = f.density || 1.24;
-            document.getElementById('wiz-fil-weight').value = f.weight || 1000;
+            // Group 66.10: the filament's own density stays when its material is edited, and
+            // a filament with no net weight shows none (it showed a made-up 1000).
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
+            document.getElementById('wiz-fil-weight').value = (Number(f.weight) > 0) ? f.weight : '';
+            wizardState.weightFilled = null;
             {
                 // The filament's own empty weight, else its brand's (blank and 0 are none),
                 // marked "↩ from vendor" (Group 66.7): Save leaves the brand's out, so the
@@ -6562,6 +7372,11 @@ window.openEditWizard = async (spoolId) => {
                 window.wizardSetSpoolEmptyWeightInherited(value, source, d.filament?.vendor);
             }
             document.getElementById('wiz-spool-initial_weight').value = d.initial_weight !== null ? d.initial_weight : "";
+            wizardState.totalShown = document.getElementById('wiz-spool-initial_weight').value;
+            // The check of the review's fixes ([8]): an own empty weight's baseline too (none while
+            // the box shows what the spool inherits).
+            wizardState.tareShown = wizardSpoolEmptyWeightIsInherited() ? null
+                : document.getElementById('wiz-spool-empty_weight').value;
             // buglist L51: format the prefilled used to the PRECISE tier so it
             // (a) doesn't show float noise like "150.40000001" and (b) reconciles
             // with the remaining field derived by wizardCalcRemainingFromUsed below.
@@ -6579,6 +7394,13 @@ window.openEditWizard = async (spoolId) => {
             // Group 10.4 smart fallback (same as clone path above).
             wizardApplyPurchaseLinkFallback(d.extra?.purchase_url, d.filament?.extra?.purchase_url);
             wizardApplyProductLinkFallback(d.extra?.product_url, d.filament?.extra?.product_url);
+            // Group 66.10 (call 5): the filament's own Purchase Link, which the list of
+            // Prusament's values compares and may carry to Save (its box is hidden).
+            const filPurchaseCarry = document.getElementById('wiz-fil-purchase-carry');
+            if (filPurchaseCarry) {
+                const fx = (d.filament && d.filament.extra) || {};
+                filPurchaseCarry.value = String(fx.purchase_url == null ? '' : fx.purchase_url).replace(/^"+|"+$/g, '').trim();
+            }
             // What the link boxes showed, for Save (review round 1 of Group 66, R3-03).
             wizardState.linkShown = {
                 purchase_url: (document.getElementById('wiz-spool-purchase_url') || {}).value || '',
@@ -6603,6 +7425,8 @@ window.openEditWizard = async (spoolId) => {
                 });
             }
 
+            // Group 66.10 (fold (ii)): what the filament's boxes show now is what Save compares.
+            wizardState.filShown = _wizFilTop(true);
             document.getElementById('wiz-status-msg').innerHTML = `<span class="text-success">Editing Spool #${spoolId}.</span>`;
             submitBtn.disabled = false;
             if (window.wizardApplyCollapseDefaults) window.wizardApplyCollapseDefaults('edit');
@@ -6652,6 +7476,27 @@ const _knownFilamentAttributes = () => {
 // multi-word attrs like "Carbon Fiber" win over their substrings.
 // Word-boundary aware so the match is exact ("PE" won't pull from
 // "PETG"). Anything left after attrs are stripped is the base material.
+// What a tag's words leave in a material goes with them (the review of Group 66.10, C4, and
+// the check of its fixes, rounds 3 and 4): brackets left empty or holding only separators
+// ("PETG (Carbon Fiber, Matte)" left "PETG ( , )"), a separator a gone word doubled, left just
+// inside a bracket or at either end, and a bracket left open at the end or closed at the start
+// ("PETG (Carbon Fiber" left "PETG ("). A '+' stays (PLA+), and so does a hyphen inside a word.
+// splitMaterialAndAttributes and Make it a tag share it. Read only while code runs.
+const _wizTidyMaterialRest = (text) => {
+    let rest = String(text == null ? '' : text);
+    for (let was = null; was !== rest;) {
+        was = rest;
+        rest = rest
+            .replace(/([,/;&|])(?:\s*[,/;&|])+/g, '$1')
+            .replace(/([(\[{])[\s,/;&|]+/g, '$1')
+            .replace(/[\s,/;&|]+([)\]}])/g, '$1')
+            .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ')
+            .replace(/[(\[{]\s*$/, ' ')
+            .replace(/^\s*[)\]}]/, ' ');
+    }
+    return rest.replace(/^[\s,/;&|-]+|[\s,/;&|-]+$/g, '');
+};
+
 window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
     if (!rawMaterial) return { base: '', attrs: [] };
     const list = Array.isArray(knownAttrs) ? knownAttrs : [];
@@ -6667,9 +7512,244 @@ window.splitMaterialAndAttributes = (rawMaterial, knownAttrs) => {
             matched.push(attr);
         }
     }
-    const base = remaining.trim().replace(/\s+/g, ' ');
+    // The check of Group 66.10's review fixes, its round 3 (N4, older): brackets a tag leaves
+    // empty go with it, as Make it a tag's do (C4): "PETG (Carbon Fiber)" left "PETG ( )" in
+    // Material, which Create saved. Round 4: and the separators it leaves (_wizTidyMaterialRest).
+    const base = _wizTidyMaterialRest(remaining).trim().replace(/\s+/g, ' ');
     return { base, attrs: matched };
 };
+
+// Group 66.10 (call 6; Derek, 2026-12-05): a material's words as tags. `tags`: his tags
+// (Spoolman's Filament Attributes list) the material names, matched as
+// splitMaterialAndAttributes matches them (longest first, whole words, any case), in the
+// order the material names them. `unknown`: each run of words that is neither the
+// material's type (its first word density_table names a type: PLA, PETG, PA11, ...) nor
+// one of his tags, as the material writes it ("PETG Tungsten 75%": "Tungsten 75%"); a tag
+// or the type between two words keeps them apart. A material whose type FCC can't find
+// gives no unknown words: it can't tell which word is the material.
+window.fccMaterialTagWords = (material, known) => {
+    const text = ` ${String(material == null ? '' : material)} `;
+    const list = (Array.isArray(known) ? known : []).filter((k) => String(k || '').trim());
+    let masked = text;
+    const found = [];
+    [...list].sort((a, b) => String(b).length - String(a).length).forEach((tag) => {
+        const esc = String(tag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Review of Group 66.10 (C4): any letter or digit is part of a word, as below.
+        // The check of the review's fixes (C4): and a mark written apart from its letter.
+        const hit = new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])${esc}(?=$|[^\\p{L}\\p{M}\\p{N}])`, 'iu').exec(masked);
+        if (!hit) return;
+        const at = hit.index + hit[1].length;
+        const len = hit[0].length - hit[1].length;
+        masked = masked.slice(0, at) + ' '.repeat(len) + masked.slice(at + len);
+        found.push({ tag: String(tag), at });
+    });
+    const tags = found.sort((a, b) => a.at - b.at).map((f) => f.tag);
+    const t = window.FCC_DENSITY_TABLE || { types: [], same: {} };
+    const toks = [];
+    // Review of Group 66.10 (C4): any letter (é, Ü, Ñ) or digit. On ASCII alone a word was
+    // cut at its first other letter: "PLA Café" offered "Caf", and Make it a tag left
+    // Material "PLA é" and put "Caf" in Spoolman's list.
+    // The check of the review's fixes (C4): and a mark written apart from its letter ("Cafe" and
+    // a combining accent: "Cafe" went into Spoolman's list, the accent stayed in Material).
+    const re = /[\p{L}\p{M}\p{N}%]+/gu;
+    let m;
+    while ((m = re.exec(masked))) toks.push({ w: m[0], at: m.index, end: m.index + m[0].length });
+    const typeAt = toks.findIndex((k) => {
+        const u = k.w.toUpperCase();
+        return t.types.includes(Object.prototype.hasOwnProperty.call(t.same, u) ? t.same[u] : u);
+    });
+    const unknown = [];
+    if (typeAt < 0) return { tags, unknown };
+    let run = null;
+    // A run that opens a bracket takes its closing one (C4: "Tungsten 75% (high-flow" lost it).
+    const count = (s, re2) => (s.match(re2) || []).length;
+    const close = () => {
+        if (!run) return;
+        let end = run.end;
+        while (count(text.slice(run.at, end), /[([{]/g) > count(text.slice(run.at, end), /[)\]}]/g)
+               && /[)\]}]/.test(text.charAt(end))) end++;
+        unknown.push(text.slice(run.at, end));
+        run = null;
+    };
+    // The check of the review's fixes (C4): a bracket closed in a run that didn't open it ends the
+    // run there ("PLA (Recycled) Sparkle": "Recycled" and "Sparkle", where "Recycled) Sparkle"
+    // went into Spoolman's list and "PLA (" stayed in Material).
+    const stray = (s) => {
+        let depth = 0;
+        for (const ch of s) {
+            if ('([{'.includes(ch)) depth += 1;
+            else if (')]}'.includes(ch) && (depth -= 1) < 0) return true;
+        }
+        return false;
+    };
+    toks.forEach((k, i) => {
+        if (i === typeAt) { close(); return; }
+        // A tag between two words ends the run (the mask differs from the text there).
+        if (run && (masked.slice(run.end, k.at) !== text.slice(run.end, k.at) || stray(text.slice(run.at, k.at)))) close();
+        if (run) run.end = k.end; else run = { at: k.at, end: k.end };
+    });
+    close();
+    return { tags, unknown };
+};
+
+// The words of `material` that aren't one of his tags, each with the tag it becomes: his
+// own when validateNewChoice finds one close to it ("Carbon Fibre": Carbon Fiber), else the
+// word as a new tag. A word it refuses (under 3 characters, punctuation at an end) is none.
+const _wizUnknownTagWords = (material, known) => {
+    const out = [];
+    (window.fccMaterialTagWords(material, known).unknown || []).forEach((word) => {
+        const v = typeof window.validateNewChoice === 'function'
+            ? window.validateNewChoice(word, known) : { ok: true, canonical: String(word).trim() };
+        if (!v || !v.ok) return;
+        out.push({ word, tag: v.suggestion || v.canonical, isNew: !v.suggestion });
+    });
+    return out;
+};
+
+// --- THE ADD WIZARD'S NOTE UNDER MATERIAL (Group 66.10, call 6 (c)) ---
+// Derek, 2026-12-05: "now using prusament QR codes is the go to standard for new prusament
+// spools, as well as new filaments I don't already own, so we may see some new tags there,
+// or the parcer might have issues if it's a meterial it's not seen before." A source page's
+// material has his tags taken out (splitMaterialAndAttributes); what is left went into the
+// filament's material unseen. While Material holds what the page gave, the note says which
+// of its words aren't his tags, read from the page's own text (so a tag between two words
+// keeps them apart), each with a button: Make it a tag moves the word out of Material into
+// a tag chip marked new, which joins Spoolman's list only at Save (_wizCommitNewTags); Use
+// your Carbon Fiber tag moves a word close to one of his tags into that tag's chip.
+window.wizardShowMaterialNote = () => {
+    const note = document.getElementById('wiz-fil-material-note');
+    const box = document.getElementById('wiz-fil-material');
+    if (!note || !box) return;
+    const temp = wizardState.externalMetaData;
+    const shown = box.value;
+    note.dataset.forMaterial = shown;
+    const held = _wizTagChipsHeld().map((v) => v.toLowerCase());
+    // No tags field on the page (Spoolman's field list not read, or no such field): no chip
+    // to move a word into, so nothing to offer.
+    const words = (temp && wizardState.mode !== 'edit_spool' && _wizTagChipBox())
+        ? _wizUnknownTagWords(temp.material, _knownFilamentAttributes())
+            .filter((w) => shown.includes(w.word) && !held.includes(w.tag.toLowerCase()))
+        : [];
+    if (!words.length) {
+        note.innerHTML = '';
+        note.style.display = 'none';
+        return;
+    }
+    const q = (s) => `"${_wizEscape(s)}"`;
+    const who = String((temp.vendor && temp.vendor.name) || 'The page').trim();
+    const lines = words.map((w) => {
+        const said = w.isNew ? `${q(w.word)} isn't one of your tags.` : `${q(w.word)} is close to your tag ${q(w.tag)}.`;
+        const label = w.isNew ? 'Make it a tag' : `Use your ${_wizEscape(w.tag)} tag`;
+        return `<div class="fcc-wiz-matnote-line">${said} <button type="button"
+                class="btn btn-sm btn-outline-info fcc-wiz-matnote-btn" data-word="${_wizEscape(w.word)}"
+                data-tag="${_wizEscape(w.tag)}" data-new="${w.isNew ? '1' : ''}">${label}</button></div>`;
+    }).join('');
+    note.innerHTML = `<div>${_wizEscape(who)} calls it ${q(String(temp.material || '').trim())}.</div>${lines}`;
+    note.style.display = '';
+};
+
+// The note shows only while Material holds what it was said for: a box the person changed
+// is theirs (and the text back as it was shows it again).
+window.wizardMaterialNoteFollow = () => {
+    const note = document.getElementById('wiz-fil-material-note');
+    const box = document.getElementById('wiz-fil-material');
+    if (!note || !box) return;
+    note.style.display = (note.innerHTML && box.value === note.dataset.forMaterial) ? '' : 'none';
+};
+
+// The density note again after a word left Material: the figure stays (it came from the
+// page's whole material and its product name), and a word now a tag is no guess.
+const _wizDensityNoteAgain = () => {
+    const temp = wizardState.externalMetaData;
+    const densEl = document.getElementById('wiz-fil-density');
+    const matEl = document.getElementById('wiz-fil-material');
+    if (!temp || !densEl || !matEl) return;
+    if (wizardState.densityFilled == null || String(densEl.value || '').trim() !== wizardState.densityFilled) return;
+    const got = (temp.density_source === 'fcc_table')
+        ? window.fccDensityFor(temp.material, { name: temp.name, prusament: true })
+        : window.fccDensityFor(matEl.value, { prusament: _wizVendorIsPrusament() });
+    window.wizardShowDensityNote(got, matEl.value);
+};
+
+// Make it a tag (or Use your X tag): the word leaves Material and its tag's chip is put in,
+// marked new for a new tag, as the person's change. A box changed since the note was said
+// is left alone.
+window.wizardMaterialWordToTag = (word, tag, isNew) => {
+    const box = document.getElementById('wiz-fil-material');
+    const note = document.getElementById('wiz-fil-material-note');
+    if (!box || !note || !word || !tag || box.value !== note.dataset.forMaterial) return;
+    const at = box.value.indexOf(word);
+    if (at < 0) return;
+    // The check of the review's fixes (C4): brackets the word leaves empty go with it ("PETG
+    // (Tungsten 75%)" left "PETG ( )").
+    const rest = `${box.value.slice(0, at)} ${box.value.slice(at + word.length)}`;
+    box.value = _wizTidyMaterialRest(rest).replace(/\s+/g, ' ').trim();
+    if (!_wizTagChipsHeld().some((v) => v.toLowerCase() === tag.toLowerCase())) _wizAddTagChip(tag, isNew, false);
+    if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add('fil:filament_attributes');
+    if (window.wizardMarkChanged) window.wizardMarkChanged();
+    _wizDensityNoteAgain();
+    window.wizardShowMaterialNote();
+    // The keyboard goes to the note's next button, else to Material.
+    const next = note.style.display !== 'none' ? note.querySelector('.fcc-wiz-matnote-btn') : null;
+    if (next) next.focus(); else box.focus();
+    // The note shrank under the pointer: a double click's second press reaches nothing.
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
+};
+
+// Review of Group 66.10 (C2): Make it a tag hands the keyboard to the note's next button,
+// so a double Enter or Space pressed that one too, and the next word became a new tag
+// nobody chose (it joins Spoolman's list at Create). A pointer's second press is shielded
+// (fccShieldNextPress); a key's click (detail 0) on a note button does nothing for 700 ms
+// after a note button press, the offer list's rule (KB1, WIZ_OFFER_KEY_PRESS_MS).
+let _wizMatNotePressAt = 0;
+let _wizMatNoteByKey = false;
+let _wizMatNoteHeld = '';      // the key the guard below held off (its repeats are held too)
+document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('#wiz-fil-material-note .fcc-wiz-matnote-btn') : null;
+    if (!b) return;
+    if (e.detail === 0 && _wizMatNotePressAt && Date.now() - _wizMatNotePressAt < WIZ_OFFER_KEY_PRESS_MS) {
+        e.preventDefault();
+        return;
+    }
+    _wizMatNotePressAt = Date.now();
+    _wizMatNoteByKey = e.detail === 0;
+    _wizMatNoteHeld = '';
+    window.wizardMaterialWordToTag(b.getAttribute('data-word'), b.getAttribute('data-tag'),
+        b.getAttribute('data-new') === '1');
+});
+// The check of the review's fixes, its round 4 (came with C2): a pointer's press is the
+// person's next act, so it ends the hold below too: after a key's press on a Make it a tag
+// that wasn't the last (the keyboard goes to the next one), a click into Material and a Space
+// under 700 ms lost the Space.
+['pointerdown', 'mousedown'].forEach((type) => document.addEventListener(type, () => {
+    _wizMatNoteByKey = false;
+    _wizMatNoteHeld = '';
+}, true));
+
+// The check of the review's fixes (C2): Make it a tag on the last word hands the keyboard to
+// Material (no button is left), and the second key of a double Enter or Space acted there: a
+// Space left "PETG " (a second material, unseen, at Create), an Enter picked the first entry
+// of Material's list. Only the key right after a key's press on a note button is looked at:
+// an Enter or a Space on Material under 700 ms after the press does nothing (the double
+// press's second key, and that key's repeats while it is held), and any other key ends the
+// hold. Its round 3 (N2): the hold asked whether a scan was arriving, from the scan
+// accumulator's buffer, which skips a text box's keys, so every Space and Enter in Material
+// was held off for 700 ms: a label holding a Space, scanned there, lost it and its scan, and
+// Material kept "PETGLOC:SHELF2". A scan's first key is never an Enter or a Space.
+document.addEventListener('keydown', (e) => {
+    if (!_wizMatNoteByKey) return;
+    const fresh = !!_wizMatNotePressAt && Date.now() - _wizMatNotePressAt < WIZ_OFFER_KEY_PRESS_MS;
+    const onBox = !!(e.target && e.target.id === 'wiz-fil-material');
+    const again = _wizMatNoteHeld ? (e.repeat && e.key === _wizMatNoteHeld) : (e.key === 'Enter' || e.key === ' ');
+    if (!fresh || !onBox || !again) {
+        _wizMatNoteByKey = false;
+        _wizMatNoteHeld = '';
+        return;
+    }
+    _wizMatNoteHeld = e.key;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+}, true);
 
 // Material match strategy, in order of preference:
 //   1. Strip known attributes off the parser side, exact-match the
@@ -6882,6 +7962,10 @@ window.wizardClearSpoolRow = (idx) => {
         window.wizardRenderSpoolRowBadge(idx);
         window.wizardRenderLinkNote();
         window.wizardUpdateSubmitGate();
+        // The ✕ (or the refused badge's own ✗) stays under the pointer: a double click's
+        // second press cleared the waiting link too, and with it every value its list put in
+        // (review of Group 66.10, KB3).
+        if (window.fccShieldNextPress) window.fccShieldNextPress();
     } else {
         if (input) input.value = '';
         window.wizardScanSpoolRow(idx, '');
@@ -7145,6 +8229,9 @@ window.wizardRenderLinkNote = () => {
     const words = row && row.linkNote ? row.linkNote : '';
     el.textContent = words;
     el.style.display = words ? '' : 'none';
+    // Group 66.10: the list of Prusament's values belongs to the row's link, so every
+    // change of the row's status that redraws its note redraws the list too.
+    if (window.wizardRenderPrusaOffer) window.wizardRenderPrusaOffer();
 };
 
 // Put back what an earlier link of this row filled in (each box only while it still
@@ -7173,7 +8260,9 @@ const _wizUndoLink = (row) => {
 };
 
 // Does the QR's product disagree with the spool's filament? Words when it clearly does.
-const _wizLinkMismatch = (temp, sid) => {
+// `tail` ends the sentence (Group 66.10's list, for a spool linked to the QR already, says
+// why it lists nothing instead of asking for another scan).
+const _wizLinkMismatch = (temp, sid, tail) => {
     const orig = wizardState.editFilamentOriginal || {};
     const vendorName = (() => {
         const v = (wizardState.vendors || []).find((x) => String(x.id) === String(orig.vendor_id));
@@ -7182,7 +8271,7 @@ const _wizLinkMismatch = (temp, sid) => {
     const qrVendor = (temp.vendor && temp.vendor.name) || 'Prusament';
     const qrWhat = `${qrVendor} ${temp.material || ''} ${temp.color_name || temp.name || ''}`.replace(/\s+/g, ' ').trim();
     const ourWhat = `${vendorName} ${orig.material || ''} ${orig.name || ''}`.replace(/\s+/g, ' ').trim();
-    const say = `That QR is ${qrWhat}, and #${sid} is ${ourWhat}: scan #${sid}'s own QR.`;
+    const say = `That QR is ${qrWhat}, and #${sid} is ${ourWhat}${tail || `: scan #${sid}'s own QR.`}`;
     if (vendorName && _normalizeStr(vendorName) !== _normalizeStr(qrVendor)) return say;
     if (orig.material && temp.material && !_materialMatches(_normalizeStr(orig.material), _normalizeStr(temp.material))) return say;
     // Colours by their words (review round 1 of Group 66, R4-06): Derek's Prusament filaments
@@ -7325,7 +8414,19 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     const token = row.linkToken = (row.linkToken || 0) + 1;
     // An earlier link's fills are put back only once this one is decided (R5-01): a ✕ (no
     // text) now; a new link right before its own fills; a refusal leaves them as they were.
-    if (!url) _wizUndoLink(row);
+    if (!url) {
+        // The list belongs to the link it was read for: a link waiting for Save that this
+        // empty check takes back (a refusal over it, or a newer check on its way, then the box
+        // emptied by hand) takes its list's values back too, as ✕ then ✕ does (review of
+        // Group 66.10, F3: they stayed in the form with no list to say so).
+        const waitingOffer = !!(row.linkValue && row.offer && row.offer.key === _wizQrKey(row.linkValue));
+        _wizUndoLink(row);
+        // Group 66.10: ✕ on the row's link takes back what its list put in, too. ✕ on a
+        // refused scan clears only that scan: what an earlier QR's list put in stays the
+        // person's (no longer the row's to take back), and the list goes.
+        if (row.status === 'linked' || row.status === 'linked-new' || waitingOffer) _wizUndoOffer(row);
+        _wizDropOffer(row);
+    }
     row.url = url;
     row.override = null;           // an edit never sends a spool override
     const done = (status, msg, note) => {
@@ -7361,7 +8462,12 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     const productBox = document.getElementById('wiz-spool-product_url');
     const shown = productBox ? productBox.value.trim() : '';
     const own = row.linkValue && shown === row.linkValue ? '' : shown;
-    if (own && _wizLinkHolds(own, pid, hash)) return done('linked', 'Already linked to this QR', '');
+    if (own && _wizLinkHolds(own, pid, hash)) {
+        done('linked', 'Already linked to this QR', '');
+        // Group 66.10: its page is read for the list all the same (Save is never held for it).
+        _wizLoadOffer(row, canonical, token);
+        return;
+    }
     if (own) {
         return done('refused', 'Its Product Link holds another link',
             `#${sid}'s 📄 Product Link holds another link. Clear it first if this QR is #${sid}'s.`);
@@ -7411,15 +8517,20 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     // "Links at Save").
     const nowShown = productBox ? productBox.value.trim() : '';
     const nowOwn = row.linkValue && nowShown === row.linkValue ? '' : nowShown;
-    if (nowOwn && _wizLinkHolds(nowOwn, pid, hash)) return done('linked', 'Already linked to this QR', '');
+    if (nowOwn && _wizLinkHolds(nowOwn, pid, hash)) {
+        _wizSetOffer(row, canonical, temp);         // Group 66.10: the page is read already
+        return done('linked', 'Already linked to this QR', '');
+    }
     if (nowOwn) {
         return done('refused', 'Its Product Link holds another link',
             `#${sid}'s 📄 Product Link holds another link. Clear it first if this QR is #${sid}'s.`);
     }
 
     // Link: the QR's own link, and the spool's blank Prusament details, as if typed. An
-    // earlier link of this row goes first (its boxes back as they were).
+    // earlier link of this row goes first (its boxes back as they were), and so does what
+    // its list of Prusament's values put in (Group 66.10), unless it was this QR's.
     _wizUndoLink(row);
+    if (!row.offer || row.offer.key !== _wizQrKey(canonical)) _wizUndoOffer(row);
     const o = window.extractSpoolFieldsFromTemplate(temp) || {};
     const ex = o.extra || {};
     const unq = (v) => String(v == null ? '' : v).replace(/^"|"$/g, '');
@@ -7442,11 +8553,1421 @@ window.wizardLinkPrusament = async (idx, rawUrl) => {
     const bits = [];
     if (o.initial_weight !== undefined) bits.push(`${o.initial_weight} g of filament`);
     if (o.spool_weight !== undefined) bits.push(`${o.spool_weight} g empty`);
-    const weights = bits.length ? `Prusament says ${bits.join(', ')}. ` : '';
-    const linkNote = `${weights}To use its weights, Save and close the wizard, then scan this QR on the dashboard: FCC checks them against the spool first.`;
+    // Group 66.10, call 1: the list below offers them now (it said to Save, close the wizard
+    // and scan the QR on the dashboard).
+    const linkNote = bits.length
+        ? `Prusament says ${bits.join(', ')}: where they differ from this spool's, the list below offers them.` : '';
     row.linkedText = url;          // what a refusal's ✕ goes back to (R3-05)
     row.linkedNote = linkNote;
+    _wizSetOffer(row, canonical, temp);             // Group 66.10
     return done('linked-new', 'Links at Save', linkNote);
+};
+
+// --- EDIT SPOOL'S PRUSAMENT BOX LISTS PRUSAMENT'S VALUES (Group 66.10) ---
+// Derek at Group 66's picture walk (2026-11-25): "The intent of some of these was to allow
+// me to paste/scann the link into the field, and then get all the proper data from prusa's
+// website (Color included)." The box above links the spool and never touched its filament,
+// so an older filament kept the colour another site gave it. Now, once the box links the QR
+// (or finds the spool linked to it already), it lists the values on Prusament's page that
+// differ from what the filament's boxes show: the colour hex, the four temperatures, the
+// filament's product link when it has none (computeFilamentBackfillDiff never offers one over
+// another link, which may be another spool's QR of the same product; the Add wizard's
+// matcher finds the filament by it), and
+// Prusament's colour name for Original Color (Derek, 2026-11-30: "the Galaxy black goes into
+// the original color name"; never the Color Name, which holds his own "Black (Galaxy
+// Black)": the colour family first, so Spoolman's list sorts and filters by it). A blank
+// box's row is ticked and a differing one unticked, as Edit Filament's import picks
+// (Original Color too: "Ticked when empty is fine"). Put ticked values in the form puts each
+// in its box as typing would (an `input` event: the form is changed, the box counts as the
+// person's, the hex's picker follows), so SAVE CHANGES writes them with the rest of the
+// filament; nothing is written before Save. Derek's answers of 2026-12-05 to the calls left
+// out at first: the filament's Purchase Link is a row too (the store page, carried to Save
+// in a hidden box: the wizard shows no filament Purchase Link); the material stays out (the
+// link checks it, by its words; call 2 (a)); so do the diameter and density FCC's reader
+// gives (1.75, and density_table.py's figure). The list is worked out again when the person changes one of its
+// boxes, so a row says what the box holds; a box changed unseen since the list was drawn
+// keeps what it shows, and Apply says so. The row's ✕
+// takes back what Apply put in (each box only while it still shows it), and so does a link
+// of another QR; a landed Save keeps what it carried (the filament's now). A tick, Not now
+// and Show are no edit of the form (the wizard's listeners skip the list: `_inDialog`).
+// The list lives on row 0 (`offer`, `offerFills`): no wizardState key is added.
+const WIZ_PRUSA_OFFER = [
+    // [computeFilamentBackfillDiff's key, the filament box, its label]
+    ['color_hex', 'wiz-fil-color_hex_0', 'Color (Hex)'],
+    ['extra.original_color', 'wiz_fil_ef_original_color', 'Original Color'],
+    ['settings_extruder_temp', 'wiz-fil-settings_extruder_temp', 'Nozzle Min (°C)'],
+    ['extra.nozzle_temp_max', 'wiz-fil-nozzle_temp_max', 'Nozzle Max (°C)'],
+    ['settings_bed_temp', 'wiz-fil-settings_bed_temp', 'Bed Min (°C)'],
+    ['extra.bed_temp_max', 'wiz-fil-bed_temp_max', 'Bed Max (°C)'],
+    ['extra.product_url', 'wiz_fil_ef_product_url', 'Product Page Link'],
+    // Call 5 (Derek, 2026-12-05): the filament's Purchase Link, carried in a hidden box.
+    ['extra.purchase_url', 'wiz-fil-purchase-carry', 'Purchase Link'],
+];
+
+// A dynamic extra's label is its field's name in Spoolman, as the form shows it.
+const _wizOfferLabel = (key, fallback) => {
+    if (key !== 'extra.original_color' && key !== 'extra.product_url' && key !== 'extra.purchase_url') return fallback;
+    const f = ((wizardState.extraFields || {}).filament || []).find((x) => x && x.key === key.slice(6));
+    return (f && f.name) || fallback;
+};
+
+// What the filament's boxes show, read as computeFilamentBackfillDiff reads a record. The
+// hex box's #FFFFFF is the open's stand-in for a filament with no colour, not a value.
+const _wizFilamentFromBoxes = () => {
+    const shown = (id) => {
+        const el = document.getElementById(id);
+        return el ? String(el.value == null ? '' : el.value).trim() : '';
+    };
+    const orig = wizardState.editFilamentOriginal || {};
+    let hex = shown('wiz-fil-color_hex_0').replace(/^#/, '');
+    // Review of Group 66.10 (D2): only while nobody has touched it (a white the person typed
+    // is a colour).
+    if (wizardState.colorStandIn === true && hex.toUpperCase() === 'FFFFFF'
+        && document.querySelectorAll('input[id^="wiz-fil-color_hex_"]').length === 1) hex = '';
+    return {
+        color_hex: hex,
+        settings_extruder_temp: shown('wiz-fil-settings_extruder_temp'),
+        settings_bed_temp: shown('wiz-fil-settings_bed_temp'),
+        extra: {
+            nozzle_temp_max: shown('wiz-fil-nozzle_temp_max'),
+            bed_temp_max: shown('wiz-fil-bed_temp_max'),
+            product_url: shown('wiz_fil_ef_product_url'),
+        },
+    };
+};
+
+// The rows of Prusament's values (`tpl`, as FCC's reader gives them) that differ from the
+// filament's boxes: [{key, boxId, label, shown, value, kind, checked}], `shown` what the box
+// showed (Apply leaves a box that shows anything else), `value` what Apply puts in it.
+window.wizardPrusamentOffer = (tpl) => {
+    if (!tpl || typeof window.computeFilamentBackfillDiff !== 'function') return [];
+    const diff = window.computeFilamentBackfillDiff(_wizFilamentFromBoxes(), tpl, _knownFilamentAttributes());
+    const silent = diff.silent || {};
+    const differ = new Set((diff.mismatches || []).map((m) => m.key));
+    const multi = document.querySelectorAll('#wiz-fil-color-extra-container input[id^="wiz-fil-color_hex_"]').length > 0;
+    const unq = (v) => String(v == null ? '' : v).replace(/^"+|"+$/g, '').trim();
+    const rows = [];
+    for (const [key, boxId, fallback] of WIZ_PRUSA_OFFER) {
+        const el = document.getElementById(boxId);
+        if (!el) continue;
+        let kind;
+        let value;
+        if (key === 'extra.original_color') {
+            // Its own rule: the diff writes the colour name over any other silently (the Add
+            // wizard's backfill); here a name already there is the person's, so unticked.
+            value = String(tpl.color_name || '').trim();
+            const held = String(el.value == null ? '' : el.value).trim();
+            if (!value || held === value) continue;
+            kind = held ? 'overwrite' : 'fill';
+        } else if (key === 'extra.purchase_url') {
+            // Call 5 (Derek, 2026-12-05): Prusa's spools now carry NFC tags, so an older
+            // filament may still link to the store page of the version without one, and an
+            // old link may stop working one day. Only the store page Prusament's page links
+            // to, never the QR's own page (the diff's fallback); a slash apart is the same
+            // page.
+            value = String(tpl.purchase_link || '').trim();
+            const held = unq(el.value);
+            const page = (u) => String(u || '').replace(/\/+$/, '');
+            if (!value || (held && page(held) === page(value))) continue;
+            kind = held ? 'overwrite' : 'fill';
+        } else {
+            const fill = Object.prototype.hasOwnProperty.call(silent, key);
+            if (!fill && !differ.has(key)) continue;
+            if (key === 'color_hex') {
+                if (multi) continue;                // a gradient's colours aren't one hex
+                const n = window.normalizeHex ? window.normalizeHex(tpl.color_hex) : null;
+                if (!n) continue;
+                value = n.toUpperCase();            // '#4B4545', as the wizard writes a hex
+            } else if (key === 'extra.product_url') {
+                value = String(tpl.external_link || '').trim();
+            } else if (key.startsWith('extra.')) {
+                value = unq((tpl.extra || {})[key.slice(6)]);
+            } else {
+                value = unq(tpl[key]);
+            }
+            if (!value) continue;
+            // A number box empties itself for anything but a number, and an emptied box the
+            // person "changed" is a clear at Save: a "225-235" would have wiped the filament's
+            // own temperature. FCC's reader gives whole numbers (external_parsers.temp_pair
+            // splits a "Min-Max" text); this guards a value from anywhere else.
+            if (el.type === 'number' && !/^-?\d+(\.\d+)?$/.test(value)) continue;
+            kind = fill ? 'fill' : 'overwrite';
+        }
+        rows.push({ key, boxId, label: _wizOfferLabel(key, fallback), shown: el.value, value, kind,
+            checked: kind === 'fill' });
+    }
+    return rows.concat(_wizOfferTagRows(tpl));
+};
+
+// Call 6 (Derek, 2026-12-05): the tags Prusament's material words imply that the filament's
+// chips lack, each a row of its own and an addition only (a chip the filament has is never
+// taken away). One of his tags the material names (b) is ticked; a word that isn't one of
+// his tags (c) is an unticked "+ Tungsten 75% (new tag)", or his tag close to it, unticked,
+// the row saying what Prusament wrote. Each row's box is the chip it adds (`chip`).
+const _wizTagChipBox = () => document.getElementById('chip-container-fil-filament_attributes');
+const _wizTagChipsHeld = () => {
+    const box = _wizTagChipBox();
+    return box ? Array.from(box.querySelectorAll('.dynamic-chip[data-selected="true"]'))
+        .map((c) => String(c.getAttribute('data-value') || '')) : [];
+};
+const _wizOfferTagRows = (tpl) => {
+    if (!_wizTagChipBox() || !tpl) return [];
+    const known = _knownFilamentAttributes();
+    const held = new Set(_wizTagChipsHeld().map((v) => v.toLowerCase()));
+    const rows = [];
+    const listed = (v) => held.has(v.toLowerCase()) || rows.some((r) => r.value.toLowerCase() === v.toLowerCase());
+    const add = (value, kind, checked, said) => {
+        if (listed(value)) return;
+        rows.push({ key: `${kind === 'new' ? 'newtag' : 'tag'}:${value}`, boxId: `chip:${value}`, chip: value,
+            label: kind === 'new' ? `the new tag ${value}` : `the ${value} tag`, shown: '', value, kind, checked,
+            said: said || '' });
+    };
+    window.fccMaterialTagWords(tpl.material, known).tags.forEach((tag) => add(tag, 'add', true));
+    _wizUnknownTagWords(tpl.material, known).forEach((w) => {
+        if (w.isNew) add(w.tag, 'new', false);
+        else add(w.tag, 'add', false, w.word);
+    });
+    return rows;
+};
+
+// A chip of the filament's tags, as the multi-select draws one; `isNew` marks one that
+// isn't on Spoolman's list yet (it joins at Save: _wizCommitNewTags), `fromOffer` one the
+// list of Prusament's values put in (its ✕ takes it back).
+const _wizAddTagChip = (value, isNew, fromOffer) => {
+    const box = _wizTagChipBox();
+    if (!box) return null;
+    box.insertAdjacentHTML('beforeend', `<span class="badge rounded-pill text-bg-primary border border-primary cursor-pointer dynamic-chip"
+                           onclick="this.remove()"
+                           data-key="filament_attributes"
+                           data-selected="true"${fromOffer ? ' data-offer-fill="1"' : ''}${isNew ? ' data-new="1"' : ''}
+                           data-value="${_wizEscape(value)}">${_wizEscape(value)}${isNew ? ' (new)' : ''} &times;</span>`);
+    return box.lastElementChild;
+};
+
+// Call 1 (Derek, 2026-12-05): this spool's own weights from Prusament's page, each a row of
+// the list: its total and its empty spool weight, as the server works them out for the
+// spool as Spoolman has it now (GET /api/spool/prusament_weights, the dashboard scan's own
+// diff: routes_scan._compute_prusament_spool_weight_diff). A blank one is a ticked fill, a
+// different one an unticked overwrite. The total's row offers its two keeps (rule (c): keep
+// the used grams or the grams left, window.fccPrusaKeepWords), starting on the server's
+// pick. Derek: "We should make sure we don't overwrite the existing used filament if for
+// some reason it was assumed to just be a base 1kg". They never go into the form's boxes (a
+// total sent with the form's Total Used can be older than a print charged since the window
+// opened): Put ticked values in the form keeps them on the row (`row.offerFills`, `weight`),
+// and once SAVE CHANGES lands they go to /api/spool/prusament_apply_weights, which reads the
+// spool again and writes nothing for one whose total or empty weight changed since the list
+// read it (`expected`).
+const WIZ_PRUSA_WEIGHTS = [
+    // [the server's key, the row's label]
+    ['initial_weight', "Spool's total"],
+    ['spool_weight', "Spool's empty weight"],
+];
+const _wizGrams = (v) => `${Math.round(Number(v) * 10) / 10} g`;
+const _wizSameGrams = (a, b) => (a == null && b == null)
+    || (a != null && b != null && Math.abs(Number(a) - Number(b)) < 0.01);
+const _wizSameStamp = (a, b) => (a == null && b == null)
+    || (a != null && b != null && Math.abs(Number(a) - Number(b)) <= 0.001);
+
+// The weight rows of the last read. One put in that no Save has sent (a `weight` entry of
+// `row.offerFills`) stays put in while the read still offers the same change against the
+// same figure (and its keep can still be made); otherwise it goes, and the row offers the
+// spool as it is now. While a read is on its way, and after one that failed, the last
+// one's rows stay, and so does what was put in: a failed read says nothing about the spool
+// (dropped, a write FCC couldn't confirm was never sent again), and the Save that sends it
+// has the server check the spool first (`expected`).
+const _wizOfferWeightRows = (row, old) => {
+    const w = row.offer && row.offer.weights;
+    if (!w || w.state !== 'ready') {
+        const waiting = new Set((row.offerFills || []).filter((f) => f.weight).map((f) => f.id));
+        return Array.from(old.values()).filter((o) => o.weight && (!o.applied || waiting.has(o.key)));
+    }
+    const diff = w.diff && Array.isArray(w.diff.rows) ? w.diff : null;
+    const fills = (row.offerFills || []).filter((f) => f.weight);
+    const rows = [];
+    for (const [key, label] of WIZ_PRUSA_WEIGHTS) {
+        const d = diff ? diff.rows.find((x) => x && x.key === key) : null;
+        const value = d ? Number(d.scanned) : NaN;
+        if (!d || !Number.isFinite(value) || value <= 0) continue;
+        const shown = d.current == null || !Number.isFinite(Number(d.current)) ? null : Number(d.current);
+        // A figure the spool only inherits (its filament's, its maker's) is a fill of its own
+        // blank one; only its own is overwritten (`from`, routes_scan._pm_from).
+        const from = typeof d.from === 'string' ? d.from : (shown == null ? null : 'spool');
+        const keep = key === 'initial_weight' && diff.keep && diff.keep.used && diff.keep.left ? diff.keep : null;
+        const can = (pick) => !keep || !(keep[pick] && keep[pick].blocked);
+        // Review of Group 66.10 (B2): a total's keep is worked out against the used grams this
+        // read found; the post names them, and a fill chosen against others no longer waits.
+        const used = key === 'initial_weight' && diff.used != null && Number.isFinite(Number(diff.used))
+            ? Number(diff.used) : null;
+        // The check of the review's fixes (B2): and the weighing it was chosen against (the
+        // server's stamp, `keep.weighed`: null for none; undefined from an FCC that doesn't say).
+        const weighedAt = keep && Object.prototype.hasOwnProperty.call(keep, 'weighed')
+            ? (keep.weighed && Number.isFinite(Number(keep.weighed.at)) ? Number(keep.weighed.at) : null) : undefined;
+        const r = { key: `weight:${key}`, boxId: `weight:${key}`, weight: key, label, shown, from, value, used, weighedAt,
+            kind: from === 'spool' ? 'overwrite' : 'fill', keep, keepPick: keep ? window.fccPrusaKeepWords(keep, _wizGrams).pick : null };
+        r.checked = r.kind === 'fill';
+        const fill = fills.find((f) => f.id === r.key);
+        const o = old.get(r.key);
+        if (fill && _wizSameGrams(fill.current, shown) && _wizSameGrams(fill.value, value) && can(fill.keep || 'used')
+                && (fill.used == null || used == null || Math.abs(Number(fill.used) - used) <= 1)
+                && (fill.weighedAt === undefined || weighedAt === undefined || _wizSameStamp(fill.weighedAt, weighedAt))) {
+            r.applied = true;
+            if (keep && fill.keep) r.keepPick = fill.keep;
+        } else if (o && !o.applied && _wizSameGrams(o.shown, shown) && _wizSameGrams(o.value, value)) {
+            r.checked = o.checked;
+            // A keep the person chose (`keepChosen`: the keeps' change) stays chosen; FCC's own
+            // pick is this read's, so the row's line, its two keeps and Put ticked values in the
+            // form say the same (the walk-check of 66.10, W1: after a read that made FCC's pick
+            // the grams left, the line said so and Put in kept the used grams).
+            if (keep && o.keepChosen && o.keepPick && can(o.keepPick)) {
+                r.keepPick = o.keepPick;
+                r.keepChosen = true;
+            }
+            // The two keeps a person opened stay open (66.10's picture walk, walk 1).
+            if (keep && o.keepOpen) r.keepOpen = true;
+        }
+        rows.push(r);
+    }
+    row.offerFills = (row.offerFills || []).filter((f) => !f.weight || rows.some((r) => r.applied && r.key === f.id));
+    return rows;
+};
+
+// The read of the spool's weights for the list's page (`offer.tpl`, as FCC's reader gives
+// it). An answer after the list moved on (another QR, a reset, another read) draws nothing.
+let _wizWeightsSeq = 0;
+const _wizLoadWeights = async (row) => {
+    const offer = row && row.offer;
+    if (!offer || offer.state !== 'ready' || !offer.tpl) return;
+    const tpl = offer.tpl;
+    const sid = wizardState.editSpoolId;
+    const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    const q = new URLSearchParams({ id: String(sid) });
+    if (num(tpl.weight) != null) q.set('net', String(num(tpl.weight)));
+    if (num(tpl.spool_weight) != null) q.set('tare', String(num(tpl.spool_weight)));
+    if (tpl.weight_is_default) q.set('net_default', '1');
+    if (!q.has('net') && !q.has('tare')) {
+        // Nothing to compare (review of Group 66.10, B4): never said to match.
+        offer.weights = { state: 'ready', diff: null, note: '', seq: 0, why: 'no_figures' };
+        return;
+    }
+    const seq = ++_wizWeightsSeq;
+    offer.weights = Object.assign({}, offer.weights || {}, { state: 'loading', seq, note: '' });
+    const session = wizardState.session;
+    const stale = () => wizardState.session !== session || String(wizardState.editSpoolId) !== String(sid)
+        || wizardState.mode !== 'edit_spool' || (wizardState.spoolRows || [])[0] !== row
+        || !row.offer || !row.offer.weights || row.offer.weights.seq !== seq;
+    let d = null;
+    try {
+        const r = await fetch(`/api/spool/prusament_weights?${q.toString()}`);
+        d = await r.json();
+    } catch (_) { d = null; }
+    if (stale()) return;
+    // Its rows are worked out with the list's: never while a label is arriving (Group 66.4).
+    await window.wizardAfterLabel();
+    if (stale()) return;
+    const w = row.offer.weights;
+    if (d && d.success) {
+        w.state = 'ready';
+        w.diff = d.offer && typeof d.offer === 'object' ? d.offer : null;
+        // Why the server offers nothing (review of Group 66.10, B4): "same", "archived" or
+        // "no_figures"; only "same" is a match.
+        w.why = w.diff ? null : (typeof d.why === 'string' ? d.why : null);
+        w.note = '';
+    } else {
+        w.state = 'unread';
+        w.diff = null;
+        w.note = (d && d.msg) || `FCC couldn't read Spool #${sid}'s weights, so it can't compare them with Prusament's. Try again in a moment.`;
+    }
+    try {
+        _wizOfferRecompute(row);
+    } catch (err) {
+        console.error('Prusament values list', err);
+    }
+    // The walk-check of 66.10 (N4): a post FCC got no answer to said Save sends them again;
+    // once a read finds nothing of theirs waits (the write had landed), that is no longer so.
+    if (w.state === 'ready' && row.offer.resendWords && row.offer.words === row.offer.resendWords
+            && !(row.offerFills || []).some((f) => f.weight)) {
+        row.offer.words = '';
+        row.offer.resendWords = null;
+    }
+    window.wizardRenderPrusaOffer();
+};
+
+// Still the window a weights post or read-back was made for.
+const _wizSameWeightsForm = (sid, session) => wizardState.session === session
+    && wizardState.mode === 'edit_spool' && String(wizardState.editSpoolId) === String(sid);
+
+// After a weights post that didn't say it landed (a lost answer may hide a write that did;
+// `changed` means someone else changed the spool): the spool's record read again, and its
+// total, used weight and own empty weight shown in each box that still shows what it showed
+// at Save (a box the person changed since keeps theirs). The edit Save sends the total and
+// an own empty weight as drawn, so without this the next Save wrote the old figures back
+// over the write. A read that fails, or answers no record of the spool, marks those boxes
+// unsure (`wizardState.weightBoxesUnsure`): the next Save leaves out each one still showing
+// what it showed, so the record keeps what it holds. Never throws.
+const _wizReadBackWeights = async (sid, ctx) => {
+    let rec = null;
+    try {
+        const r = await fetch(`/api/spool_details?id=${encodeURIComponent(sid)}`);
+        const d = await r.json();
+        // Spoolman's 404 or 5xx body comes back as it is: only the spool's own record counts.
+        rec = d && typeof d === 'object' && String(d.id) === String(sid) ? d : null;
+    } catch (_) { rec = null; }
+    await window.wizardAfterLabel();
+    if (!_wizSameWeightsForm(sid, ctx.session)) return;
+    try {
+        if (!rec) {
+            wizardState.weightBoxesUnsure = Object.assign({}, ctx.boxes);
+            return;
+        }
+        // A total or empty weight of 0 or none is no figure of its own (FCC's cascade): its
+        // box shows the one the spool inherits, as the open drew it.
+        const own = (v) => (v != null && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+        const used = rec.used_weight == null || !Number.isFinite(Number(rec.used_weight)) ? null : Number(rec.used_weight);
+        _wizShowSavedWeights({ initial_weight: own(rec.initial_weight), used_weight: used,
+            spool_weight: own(rec.spool_weight) }, ctx.boxes);
+    } catch (err) {
+        console.error('Prusament weights', err);
+    }
+};
+
+// What the list held for a Save, sent once its edit landed: the figures it offers, the keep
+// chosen and what the list showed (`expected`). Its answer is said in a toast and on the
+// list; the form then shows what the spool holds (the write's own figures, else a read of
+// the spool: _wizReadBackWeights), and the list reads the spool again. Never throws.
+// Answers 'saved', 'refused' (the server wrote nothing on purpose) or 'failed' (no answer,
+// or an error: they wait for the next Save, which `expected` makes safe to send again).
+const _wizPostPrusaWeights = async (sid, fills, ctx) => {
+    const updates = {};
+    const expected = {};
+    let keep = null;
+    for (const f of fills) {
+        updates[f.weight] = f.value;
+        expected[f.weight] = f.current == null ? null : f.current;
+        if (f.weight === 'initial_weight' && f.keep) keep = f.keep;
+        // Review of Group 66.10 (B2): a total's keep was chosen against the used grams the list
+        // read. The server writes nothing when they moved since (a scale reading in this
+        // Save, a print's charge, a weighing elsewhere), and the list asks again.
+        if (f.weight === 'initial_weight' && f.used != null) expected.used_weight = f.used;
+        // The check of the review's fixes (B2): and the weighing it was chosen against (null for
+        // none). A weighing since (a scale reading saved in this Save, one within a gram of the
+        // record that the used grams can't show) refuses the change, and the list asks again.
+        if (f.weight === 'initial_weight' && f.keep && f.weighedAt !== undefined) expected.weighed_at = f.weighedAt;
+    }
+    const body = { spool_id: sid, updates, expected };
+    if (keep) body.keep = keep;
+    let d = null;
+    try {
+        const r = await fetch('/api/spool/prusament_apply_weights', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        d = await r.json();
+    } catch (_) { d = null; }
+    await window.wizardAfterLabel();
+    const named = (m) => (String(m).includes(`#${sid}`) ? String(m) : `Spool #${sid}: ${m}`);
+    let outcome;
+    let words;
+    let kept = '';
+    if (d && d.status === 'success') {
+        outcome = 'saved';
+        kept = (d.keep === 'left' && d.left != null) ? `, kept its ${_wizGrams(d.left)} left`
+            : ((d.keep === 'used' && d.used != null) ? `, kept its ${_wizGrams(d.used)} used` : '');
+        words = `Saved Prusament's weights for Spool #${sid}${kept}.`;
+    } else if (d && (d.status === 'blocked' || d.status === 'changed' || d.status === 'noop')) {
+        outcome = 'refused';
+        words = named(d.msg || "Prusament's weights weren't saved.");
+    } else {
+        outcome = 'failed';
+        words = d && (d.msg || d.error)
+            ? named(d.msg || d.error)
+            : `FCC didn't answer, so Spool #${sid}'s weights from Prusament may or may not have changed. Save sends them again (FCC checks the spool first).`;
+    }
+    try {
+        if (outcome === 'saved') {
+            if (typeof showToast === 'function') showToast(`📦 Updated Spool #${sid}'s weights from its Prusament page${kept}`, 'success', 4000);
+            if (_wizSameWeightsForm(sid, ctx.session)) _wizShowSavedWeights(d.updates || {}, ctx.boxes);
+            document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
+        } else if (outcome === 'refused') {
+            if (typeof showToast === 'function') showToast(words, 'warning', 8000);
+        } else {
+            if (typeof showToast === 'function') showToast(words, 'error', 7000);
+            if (window.logClientEvent) window.logClientEvent(`❌ ${_wizEscape(words)}`, 'ERROR');   // B6
+        }
+    } catch (err) {
+        console.error('Prusament weights', err);
+    }
+    // Anything but a write that landed: the form shows the spool as Spoolman has it now.
+    if (outcome !== 'saved' && _wizSameWeightsForm(sid, ctx.session)) await _wizReadBackWeights(sid, ctx);
+    const row = _wizSameWeightsForm(sid, ctx.session) ? _wizOfferRow() : null;
+    // Review of Group 66.10 (B3): only the list of the QR these weights came from: another
+    // QR's list, put on the row meanwhile, holds nothing of theirs.
+    if (row && (ctx.qr == null || (row.offer && row.offer.key === ctx.qr))) {
+        try {
+            // Saved or refused: they no longer wait. Failed: they wait for the next Save.
+            if (outcome !== 'failed') row.offerFills = (row.offerFills || []).filter((f) => !fills.includes(f));
+            else if (window.wizardMarkChanged) window.wizardMarkChanged();
+            if (row.offer) {
+                row.offer.words = words;
+                // The walk-check of 66.10 (N4): words saying Save sends them again, to take away
+                // once a read finds nothing of theirs waits (_wizLoadWeights).
+                row.offer.resendWords = (outcome === 'failed' && !(d && (d.msg || d.error))) ? words : null;
+                _wizLoadWeights(row);
+                _wizOfferRecompute(row);
+                window.wizardRenderPrusaOffer();
+            }
+        } catch (err) {
+            console.error('Prusament values list', err);
+        }
+    }
+    return outcome;
+};
+
+// The form shows what the weights' write did (or what a read of the spool found), so the
+// next Save sends none of the old figures back (it sends the total and the empty weight as
+// drawn, and Total Used when it changed from usedShown). A box the person changed since the
+// Save went out keeps theirs. The boxes then show what the spool holds: none is unsure.
+const _wizShowSavedWeights = (u, boxes) => {
+    wizardState.weightBoxesUnsure = null;
+    const box = (id) => document.getElementById(id);
+    const still = (el, k) => !!el && (!boxes || el.value === boxes[k]);
+    const tot = box('wiz-spool-initial_weight');
+    if (u.initial_weight != null && still(tot, 'initial')) tot.value = String(u.initial_weight);
+    // Review of Group 66.10 (E5): the spool holds it now, so the next Save sends a total only
+    // when its box differs (a figure the person typed meanwhile still goes).
+    if (u.initial_weight != null) wizardState.totalShown = String(u.initial_weight);
+    const used = box('wiz-spool-used');
+    if (u.used_weight != null && still(used, 'used')) {
+        used.value = window.fmtGramsPrecise(u.used_weight);
+        wizardState.usedShown = used.value;
+        wizardState.original_used_weight = Number(u.used_weight) || 0;
+    }
+    const tare = box('wiz-spool-empty_weight');
+    if (u.spool_weight != null && still(tare, 'tare')) window.wizardSetSpoolEmptyWeightInherited(u.spool_weight, 'spool');
+    // The check of the review's fixes ([8]): the spool holds it now, as the total above.
+    if (u.spool_weight != null) wizardState.tareShown = String(u.spool_weight);
+    window.wizardCalcRemainingFromUsed();
+};
+
+// The list worked out again against the boxes (a re-read, a landed Save): a row whose box
+// now shows Prusament's value drops out, a tick the person set on an unchanged row is kept,
+// and a value put in that no Save has carried yet stays listed as in the form.
+const _wizOfferRecompute = (row) => {
+    const offer = row.offer;
+    if (!offer || !offer.tpl || offer.state !== 'ready') return;
+    const pending = new Set((row.offerFills || []).map((f) => f.id));
+    const old = new Map((offer.rows || []).map((r) => [r.key, r]));
+    const fresh = new Map(window.wizardPrusamentOffer(offer.tpl).map((r) => [r.key, r]));
+    const rows = [];
+    for (const [key] of WIZ_PRUSA_OFFER) {
+        const f = fresh.get(key);
+        const o = old.get(key);
+        if (f) {
+            if (o && !o.applied && o.value === f.value && o.shown === f.shown) f.checked = o.checked;
+            rows.push(f);
+        } else if (o && o.applied && pending.has(o.boxId)) {
+            rows.push(o);
+        }
+    }
+    // Call 6: the tag rows, in the list's order, then each put in that no Save has carried.
+    for (const f of fresh.values()) {
+        if (!f.chip) continue;
+        const o = old.get(f.key);
+        if (o && !o.applied && o.value === f.value) f.checked = o.checked;
+        rows.push(f);
+    }
+    for (const o of old.values()) {
+        if (o.chip && o.applied && pending.has(o.boxId) && !fresh.has(o.key)) rows.push(o);
+    }
+    // Call 1: then the spool's own weights.
+    offer.rows = rows.concat(_wizOfferWeightRows(row, old));
+};
+
+// The list for `canonical` (the QR's own link) from its page, `tpl`. A page of another
+// product (the filament's maker, material or colour words disagree) lists nothing, and says
+// why: a spool linked to it already gets here with no link check of its own.
+// Never throws: it runs inside the link's own check (a throw there left the row "pending"
+// and Save held), so a list FCC couldn't work out says so, with ↻ Read it again.
+const _wizSetOffer = (row, canonical, tpl) => {
+    const key = _wizQrKey(canonical);
+    if (row.offer && row.offer.key !== key) _wizDropOffer(row);
+    const prev = row.offer && row.offer.key === key ? row.offer : null;
+    // Call 1: the spool's weights already read for the same figures stay (a read on its way
+    // goes on: its answer finds them here).
+    const fig = (t) => [t && t.weight, t && t.spool_weight, !!(t && t.weight_is_default)].join('|');
+    const weights = prev && prev.weights && prev.tpl && fig(prev.tpl) === fig(tpl) ? prev.weights : null;
+    row.offer = { key, url: canonical, tpl, state: 'ready', rows: prev ? prev.rows || [] : [],
+        words: '', note: '', hidden: !!(prev && prev.hidden), weights };
+    try {
+        const other = _wizLinkMismatch(tpl, wizardState.editSpoolId, ', so FCC lists none of its values.');
+        if (other) {
+            row.offer.state = 'other';
+            row.offer.note = other;
+            row.offer.rows = [];
+            row.offer.weights = null;
+            return;
+        }
+        _wizOfferRecompute(row);
+    } catch (err) {
+        console.error('Prusament values list', err);
+        row.offer.state = 'unread';
+        row.offer.rows = [];
+        row.offer.note = "FCC couldn't work out Prusament's values for this filament. Try again in a moment.";
+    }
+    if (row.offer.state === 'ready' && !row.offer.weights) _wizLoadWeights(row);
+};
+
+// A spool linked to the QR already: its page is read for the list alone (66.3 read none),
+// never holding Save. Its own "↻ Read it again", because the box checks nothing for the same
+// QR scanned again. An answer after the wizard moved on (another spool, a new scan, ✕, a
+// reset) draws nothing.
+const _wizLoadOffer = async (row, canonical, token) => {
+    const key = _wizQrKey(canonical);
+    if (row.offer && row.offer.key !== key) _wizDropOffer(row);
+    row.offer = Object.assign({ rows: [], words: '', hidden: false }, row.offer || {},
+        { key, url: canonical, state: 'loading', note: '' });
+    window.wizardRenderPrusaOffer();
+    const session = wizardState.session;
+    const sid = wizardState.editSpoolId;
+    const stale = () => wizardState.session !== session || String(wizardState.editSpoolId) !== String(sid)
+        || wizardState.mode !== 'edit_spool' || (wizardState.spoolRows || [])[0] !== row
+        || row.linkToken !== token || !row.offer || row.offer.key !== key;
+    let tpl = null;
+    try {
+        const r = await fetch(`/api/external/search?source=prusament&q=${encodeURIComponent(canonical)}`);
+        const d = await r.json();
+        tpl = d && d.success && Array.isArray(d.results) ? d.results[0] || null : null;
+    } catch (_) { /* no answer: said below */ }
+    if (stale()) return;
+    // Its rows read the boxes: never while a label is arriving in one (Group 66.4).
+    await window.wizardAfterLabel();
+    if (stale()) return;
+    if (tpl) {
+        _wizSetOffer(row, canonical, tpl);
+    } else {
+        row.offer.state = 'unread';
+        row.offer.note = "FCC couldn't read this spool's Prusament page, so it can't list its values. Try again in a moment.";
+    }
+    window.wizardRenderPrusaOffer();
+};
+
+// The values the list put in stay in their boxes, the person's now: the row no longer
+// takes them back, and the list goes.
+const _wizDropOffer = (row) => {
+    row.offerFills = [];
+    row.offer = null;
+};
+
+// Apply's and the take-back's own `input` events: the list's redraw on a person's edit
+// (below, after wizardRenderPrusaOffer) skips them, or it would work the list out halfway
+// through Apply's loop.
+let _wizOfferQuiet = 0;
+
+// The spool boxes a filament box mirrors into (its 🔗 twins: Original Color on dev's fields).
+const _wizOfferTwins = (el) => {
+    const key = el && el.classList && el.classList.contains('sync-source-fil') ? el.getAttribute('data-key') : '';
+    if (!key) return [];
+    return Array.from(document.querySelectorAll('.wizard-sync-btn.active-sync'))
+        .filter((b) => b.getAttribute('data-linked-fil-key') === key)
+        .map((b) => document.getElementById(`wiz_spool_ef_${b.getAttribute('data-sync-target')}`))
+        .filter(Boolean);
+};
+
+// A number box that showed blank over a stored value it couldn't show (an older text such as
+// "225-235" in a max temperature): a clear sent for it would wipe that value (Group 66's
+// R3-03), so a take-back never keeps its mark.
+const _wizOfferHidesStored = (f) => {
+    const el = document.getElementById(f.id);
+    if (!el || el.type !== 'number' || String(f.before == null ? '' : f.before).trim() !== '') return false;
+    const key = f.touch ? String(f.touch.key || '').replace(/^fil:/, '') : '';
+    const raw = key ? ((wizardState.editFilamentOriginal || {}).extra || {})[key] : null;
+    return String(raw == null ? '' : raw).replace(/^"+|"+$/g, '').trim() !== '';
+};
+
+// Take back what the list put in, last first, each box only while it still shows the value
+// put there (a box the person changed since stays theirs): the box is as it was (a person's
+// change, so the form is changed: `input`, as Apply's), and so is each 🔗 twin Apply's value
+// reached (its mirror would copy the filament's old value over the spool's own: review of
+// Group 66.10, F1). Apply's mark goes, except for a value a Save carried (`sent`: still on
+// its way, or its answer lost): that Save may have written it, so the next Save must clear
+// it, as _wizUndoLink keeps the link's (Group 66.9's R5W2; review of 66.10, F2).
+const _wizUndoOffer = (row) => {
+    const fills = (row.offerFills || []).slice().reverse();
+    row.offerFills = [];
+    _wizOfferQuiet++;
+    try {
+        for (const f of fills) {
+            if (f.weight) continue;       // Call 1: a weight never went into a box: it just goes
+            if (f.chip) {
+                // Call 6: the chip it put in, while it is still there (one the person took
+                // away since stays away), as the person's change.
+                const box = _wizTagChipBox();
+                const chip = box ? Array.from(box.querySelectorAll('.dynamic-chip[data-offer-fill="1"]'))
+                    .find((c) => c.getAttribute('data-value') === f.chip) : null;
+                if (chip) {
+                    chip.remove();
+                    if (window.wizardMarkChanged) window.wizardMarkChanged();
+                }
+                // Review of Group 66.10 (C1): Apply's mark goes only while the chips are as
+                // they were before it put this one in. A chip the person took away or added
+                // since is their change, and the next Save must send it (a list they emptied
+                // is a clear): the mark went whatever they did, and Save sent no tags.
+                const chipsKey = (l) => (l || []).map((v) => String(v).toLowerCase()).sort().join('\u0000');
+                const asBefore = !Array.isArray(f.heldBefore) || chipsKey(_wizTagChipsHeld()) === chipsKey(f.heldBefore);
+                if (f.touch && !f.sent && asBefore && wizardState[f.touch.set] instanceof Set) {
+                    wizardState[f.touch.set].delete(f.touch.key);
+                }
+                continue;
+            }
+            const el = document.getElementById(f.id);
+            if (!el || el.value !== f.value) continue;
+            const twins = (f.twins || []).filter((t) => {
+                const n = document.getElementById(t.id);
+                return n && n.value === t.value;
+            });
+            el.value = f.before;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            // Review of Group 66.10 (D2): the hex box back to the open's stand-in is no colour
+            // again (the `input` above made it one).
+            if (f.standIn !== undefined) wizardState.colorStandIn = f.standIn;
+            for (const t of twins) {
+                const n = document.getElementById(t.id);
+                if (n) n.value = t.before;
+            }
+            const keep = f.sent && !_wizOfferHidesStored(f);
+            if (f.touch && !keep && wizardState[f.touch.set] instanceof Set) wizardState[f.touch.set].delete(f.touch.key);
+        }
+    } finally {
+        _wizOfferQuiet--;
+    }
+};
+
+// The mark a person's edit of the box leaves (54.5's plain boxes, the extras' set), which
+// Apply's `input` adds: Undo takes back only the one Apply added.
+const _wizOfferTouchOf = (boxId) => {
+    if (boxId === 'wiz-fil-purchase-carry') return { set: 'touchedExtras', key: 'fil:purchase_url' };
+    if (Object.prototype.hasOwnProperty.call(WIZ_NATIVE_CLEARABLE, boxId)) {
+        return { set: 'touchedNative', key: WIZ_NATIVE_CLEARABLE[boxId] };
+    }
+    const el = document.getElementById(boxId);
+    const k = el && el.classList && el.classList.contains('dynamic-extra-field') ? el.getAttribute('data-key') : '';
+    return k ? { set: 'touchedExtras', key: `fil:${k}` } : null;
+};
+
+const _wizOfferRow = () => (wizardState.mode === 'edit_spool' ? (wizardState.spoolRows || [])[0] : null);
+
+// Put ticked values in the form.
+window.wizardApplyPrusaOffer = () => {
+    const row = _wizOfferRow();
+    const offer = row && row.offer;
+    if (!offer || offer.state !== 'ready') return;
+    const ticked = (offer.rows || []).filter((r) => !r.applied && r.checked);
+    if (!ticked.length) {
+        offer.words = 'Tick a value first.';
+        window.wizardRenderPrusaOffer();
+        return;
+    }
+    if (!Array.isArray(row.offerFills)) row.offerFills = [];
+    const put = [];
+    const putNew = [];
+    const putWeights = [];
+    const kept = [];
+    const refused = [];
+    _wizOfferQuiet++;
+    try {
+        for (const r of ticked) {
+            if (r.weight) {
+                // Call 1: a weight waits on its row for Save (never in a box), with its keep.
+                row.offerFills = row.offerFills.filter((f) => f.id !== r.key);
+                const keep = r.keep ? (r.keepPick === 'left' ? 'left' : 'used') : null;
+                row.offerFills.push({ id: r.key, weight: r.weight, value: r.value, current: r.shown, keep,
+                    used: r.weight === 'initial_weight' && keep ? r.used : null,
+                    weighedAt: r.weight === 'initial_weight' && keep ? r.weighedAt : undefined });
+                r.applied = true;
+                if (keep) r.keepPick = keep;
+                putWeights.push(r.label);
+                if (window.wizardMarkChanged) window.wizardMarkChanged();
+                continue;
+            }
+            if (r.chip) {
+                // Call 6: a tag row puts in its chip (marked new for a new tag), unless the
+                // person put that tag in meanwhile.
+                if (!_wizTagChipBox()) { refused.push(r.label); continue; }
+                if (_wizTagChipsHeld().some((v) => v.toLowerCase() === r.value.toLowerCase())) {
+                    kept.push(r.label);
+                    continue;
+                }
+                const tk = 'fil:filament_attributes';
+                const touch = wizardState.touchedExtras instanceof Set && !wizardState.touchedExtras.has(tk)
+                    ? { set: 'touchedExtras', key: tk } : null;
+                const heldBefore = _wizTagChipsHeld();          // C1: the take-back compares
+                _wizAddTagChip(r.value, r.kind === 'new', true);
+                if (wizardState.touchedExtras instanceof Set) wizardState.touchedExtras.add(tk);
+                if (window.wizardMarkChanged) window.wizardMarkChanged();
+                row.offerFills.push({ id: r.boxId, chip: r.value, value: r.value, touch, heldBefore });
+                r.applied = true;
+                put.push(r.label);
+                if (r.kind === 'new') putNew.push(r.value);
+                continue;
+            }
+            const el = document.getElementById(r.boxId);
+            if (!el || el.value !== r.shown) { kept.push(r.label); continue; }      // the person's edit wins
+            const t = _wizOfferTouchOf(r.boxId);
+            const set = t ? wizardState[t.set] : null;
+            const touch = t && set instanceof Set && !set.has(t.key) ? t : null;
+            const before = el.value;
+            const twins = _wizOfferTwins(el).map((n) => ({ id: n.id, before: n.value }));
+            // D2: the hex box's stand-in flag as it was, for a take-back.
+            const standIn = r.boxId === 'wiz-fil-color_hex_0' ? wizardState.colorStandIn : undefined;
+            el.value = r.value;
+            // A box that didn't take the value (a number box empties itself) is put back, with
+            // no event: counted as the person's, an emptied box is a clear at Save.
+            if (el.value !== String(r.value)) {
+                el.value = before;
+                refused.push(r.label);
+                continue;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            // The carried Purchase Link's box is no .dynamic-extra-field (nothing shows it), so
+            // the touched set hears nothing from it: Apply marks it, and Save sends it.
+            if (touch && r.boxId === 'wiz-fil-purchase-carry') wizardState.touchedExtras.add(touch.key);
+            // What the 🔗 mirror put in each twin, so a take-back knows the twin is still Apply's.
+            for (const tw of twins) {
+                const n = document.getElementById(tw.id);
+                tw.value = n ? n.value : tw.before;
+            }
+            row.offerFills.push({ id: r.boxId, before, value: el.value, touch, twins, standIn });
+            r.applied = true;
+            put.push(r.label);
+        }
+    } finally {
+        _wizOfferQuiet--;
+    }
+    const words = [];
+    if (put.length) {
+        words.push(`Put in the filament's boxes: ${put.join(', ')}. SAVE CHANGES writes ${put.length === 1 ? 'it' : 'them'}`
+            + ' to the filament, for every spool of it.');
+    }
+    if (putNew.length) {
+        words.push(putNew.length === 1
+            ? `"${putNew[0]}" joins Spoolman's list of tags when you save.`
+            : `${putNew.map((v) => `"${v}"`).join(', ')} join Spoolman's list of tags when you save.`);
+    }
+    if (putWeights.length) {
+        // 66.10's picture walk (Derek, 2026-12-06, picture 2: "the form ... does have spots for
+        // weight, so the wording is confusing"): said plainly, since Weight & Scale has boxes
+        // for them, which keep the spool's figures until Save.
+        const one = putWeights.length === 1;
+        words.push(`${putWeights.join(' and ')} ${one ? "isn't put in its box" : "aren't put in their boxes"} in Weight & Scale:`
+            + ` SAVE CHANGES writes ${one ? 'it' : 'them'} to this spool alone, after your other changes,`
+            + ' so a print charged meanwhile still counts.');
+    }
+    if (kept.length) words.push(`Left as you changed ${kept.length === 1 ? 'it' : 'them'}: ${kept.join(', ')}.`);
+    if (refused.length) {
+        words.push(refused.length === 1
+            ? `FCC couldn't put in Prusament's value for ${refused[0]}: left as it was.`
+            : `FCC couldn't put in Prusament's values for ${refused.join(', ')}: left as they were.`);
+    }
+    offer.words = words.join(' ');
+    window.wizardRenderPrusaOffer();
+    // The list shrank under the pointer: a double click's second press reaches nothing.
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
+};
+
+// A landed Save carried `carried` (the fills when it was built): those are the filament's
+// now, so ✕ no longer takes them back, and the list keeps what wasn't used.
+window.wizardSettlePrusaOffer = (carried) => {
+    const row = _wizOfferRow();
+    if (!row) return;
+    const saved = new Set(carried || []);
+    row.offerFills = (row.offerFills || []).filter((f) => !saved.has(f));
+    // The list is worked out again from the boxes: never while a label is arriving in one
+    // (Group 66.4), and only for the row still on screen.
+    const redo = () => {
+        if (_wizOfferRow() !== row) return;
+        if (row.offer && row.offer.state === 'ready') {
+            row.offer.words = '';
+            try {
+                _wizOfferRecompute(row);
+            } catch (err) {
+                console.error('Prusament values list', err);
+                row.offer.state = 'unread';
+                row.offer.rows = [];
+                row.offer.note = "FCC couldn't work out Prusament's values for this filament. Try again in a moment.";
+            }
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
+};
+
+const _wizOfferEsc = (s) => _wizEscape(String(s == null ? '' : s));
+
+// One value as the row shows it: a colour with its swatch, an empty box as "(empty)".
+const _wizOfferValueHtml = (r, v, was) => {
+    const cls = was ? 'fcc-wiz-offer-was' : 'fcc-wiz-offer-now';
+    if (v === '' || v == null) return `<span class="${cls}">(empty)</span>`;
+    if (r.key === 'color_hex') {
+        const n = window.normalizeHex ? window.normalizeHex(v) : null;
+        const sw = n && window.makeSwatchHtml ? window.makeSwatchHtml(n.slice(1), 'longitudinal', { size: 14 }) : '';
+        return `<span class="${cls}">${sw}${_wizOfferEsc(n ? n.toUpperCase() : v)}</span>`;
+    }
+    return `<span class="${cls}">${_wizOfferEsc(v)}</span>`;
+};
+
+// Group 66.10's picture walk (Derek, 2026-12-06, picture 5: "the resoultion is to weigh the
+// spool, and set it before. How were we to know that it was off ... It means the user has to
+// back out of the change, re-weigh it, then come back again to fix it."): a total neither keep
+// can take says what is wrong with the record and how to put it right without leaving the
+// window: a weighing here, then SAVE CHANGES, after which the list reads the spool's weights
+// again (_wizLoadWeights, after every Save that lands) and offers Prusament's total. The
+// server's `blocked_fix` ({total, why, empty}); an older FCC's answer shows its own words.
+const _wizBlockedTotalWords = (diff) => {
+    const fix = diff && diff.blocked_fix;
+    if (!fix || !fix.why || fix.total == null) return String((diff && diff.blocked) || '');
+    const weigh = "weigh it with ⚖️ Weigh from scale in Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.";
+    // The walk-check of 66.10 (N1): a record wrong in any of these ways may be on an empty
+    // spool, so every case says "If it isn't empty" (only `fix.empty` did).
+    return `Prusament's total, ${_wizGrams(fix.total)}, isn't offered yet: ${fix.why}. If it isn't empty, ${weigh}`;
+};
+
+const _wizOfferHtml = (offer) => {
+    if (offer.state === 'loading') {
+        return `<div class="fcc-wiz-offer-line">📥 Reading Prusament's page for its values…</div>`;
+    }
+    if (offer.state === 'unread') {
+        return `<div class="fcc-wiz-offer-line">${_wizOfferEsc(offer.note)}</div>
+            <div class="fcc-wiz-offer-buttons"><button type="button" id="wiz-prusa-offer-retry" data-offer-focus="retry"
+                class="btn btn-sm btn-outline-info">↻ Read it again</button></div>`;
+    }
+    if (offer.state === 'other') return `<div class="fcc-wiz-offer-line">${_wizOfferEsc(offer.note)}</div>`;
+    const rows = offer.rows || [];
+    // The walk-check of 66.10 (W3): a weight this Save holds back says so after the list's words.
+    const rowNow = _wizOfferRow();
+    const fillsW = rowNow && Array.isArray(rowNow.offerFills) ? rowNow.offerFills.filter((f) => f.weight) : [];
+    const held = _wizHeldWeights(fillsW);
+    const heldSaid = _wizHeldWords(held);
+    const heldBy = (r) => {
+        const f = r.applied ? fillsW.find((x) => x.id === r.key) : null;
+        return f ? held.get(f) || null : null;
+    };
+    const words = `<div id="wiz-prusa-offer-words" role="status" class="fcc-wiz-offer-words">${_wizOfferEsc(
+        [offer.words, heldSaid && heldSaid.sentence].filter(Boolean).join(' '))}</div>`;
+    // Call 1: how the read of the spool's own weights went. While one is on its way the last
+    // one's rows stay, so "Reading…" shows only with none; a read that failed says so with
+    // its own ↻, beside the rows it left too (they may be out of date, and what was put in
+    // still waits); a total Prusament gives that neither keep can take says why it isn't
+    // offered (the server's words, as the dashboard shows them).
+    const w = offer.weights;
+    const hasW = rows.some((r) => r.weight);
+    let wLine = '';
+    if (w && w.state === 'loading' && !hasW) {
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline">📦 Reading this spool's weights…</div>`;
+    } else if (w && w.state === 'unread') {
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline">📦 ${_wizOfferEsc(w.note)}${hasW ? ' The weight rows above are from the last read.' : ''}
+                <button type="button" id="wiz-prusa-weights-retry" data-offer-focus="weights-retry"
+                    class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">↻ Read its weights again</button></div>`;
+    } else if (w && w.state === 'ready' && w.diff && w.diff.blocked) {
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline fcc-wiz-offer-wblocked">⚠️ ${_wizOfferEsc(_wizBlockedTotalWords(w.diff))}</div>`;
+    } else if (w && w.state === 'ready' && !w.diff && (w.why === 'archived' || w.why === 'no_figures')) {
+        // Review of Group 66.10 (B4): weights FCC didn't compare are said so.
+        wLine = `<div class="fcc-wiz-offer-line fcc-wiz-offer-wline">📦 ${w.why === 'archived'
+            ? "This spool is archived, so FCC didn't compare its weights with Prusament's."
+            : "Prusament's page gives no weights to compare with this spool's."}</div>`;
+    }
+    const hasFil = rows.some((r) => !r.weight);
+    // Whose values the rows are: the filament's (every spool of it) and this spool's own.
+    const whose = hasFil && hasW ? "this filament's and this spool's weights" : (hasW ? "this spool's weights" : "this filament's");
+    if (!rows.length) {
+        const same = w && w.state === 'ready' && !(w.diff && w.diff.blocked) && (!!w.diff || w.why === 'same')
+            ? "this filament's and this spool's weights" : "this filament's";
+        return `<div class="fcc-wiz-offer-line">✓ Prusament's values match ${same}.</div>${wLine}${words}`;
+    }
+    const open = rows.filter((r) => !r.applied);
+    if (offer.hidden) {
+        const what = open.length
+            ? `${open.length} of Prusament's values ${open.length === 1 ? 'differs' : 'differ'} from ${whose}.`
+            : (hasFil && hasW ? "The filament's values are in its boxes, and the spool's weights wait for SAVE CHANGES."
+                : (hasFil ? "Prusament's values are in the form." : "Prusament's weights wait for SAVE CHANGES."));
+        return `<div class="fcc-wiz-offer-line">📥 ${what}${heldSaid ? ` ${_wizOfferEsc(heldSaid.sentence)}` : ''} <button type="button" id="wiz-prusa-offer-show"
+            data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
+    }
+    const lines = rows.map((r) => {
+        if (r.weight) return _wizOfferWeightLine(r, heldBy(r));
+        if (r.chip) return _wizOfferTagLine(r);
+        const fill = r.kind === 'fill';
+        const pick = r.applied
+            ? '<span class="fcc-wiz-offer-done">✓ in the form</span>'
+            : `<input type="checkbox" class="form-check-input fcc-wiz-offer-tick" data-offer-focus="${_wizOfferEsc(r.key)}"${r.checked ? ' checked' : ''}>`;
+        const tag = `<span class="badge fcc-wiz-offer-tag ${fill ? 'fcc-wiz-offer-tag-fill' : 'fcc-wiz-offer-tag-over'}">${fill ? 'fill' : 'overwrite'}</span>`;
+        const was = fill ? '' : r.shown;
+        return `<div class="fcc-wiz-offer-row" data-offer-row="${_wizOfferEsc(r.key)}" data-offer-kind="${r.kind}"${r.applied ? ' data-offer-applied' : ''}>
+                <label class="fcc-wiz-offer-pick">${pick}${tag}<span class="fcc-wiz-offer-field">${_wizOfferEsc(r.label)}</span></label>
+                <span class="fcc-wiz-offer-vals">${_wizOfferValueHtml(r, was, true)} → ${_wizOfferValueHtml(r, r.value, false)}</span>
+            </div>`;
+    }).join('');
+    // The heading names the step that puts a value in: a ticked row alone is not in the form,
+    // and SAVE CHANGES pressed after "what you tick goes in" saved none of them (review of
+    // Group 66.10, R-66.10-2). Call 1: a spool's weight goes to this spool alone.
+    const where = hasFil && hasW ? "the filament's to the filament, for every spool of it, and the weights to this spool alone"
+        : (hasW ? 'them to this spool alone' : 'them to the filament, for every spool of it');
+    // 66.10's picture walk (picture 2): the spool's weights wait on this list, never in
+    // Weight & Scale's boxes, and the heading says so.
+    const waits = "The spool's weights wait on this list, not in Weight & Scale's boxes.";
+    const head = open.length
+        ? `📥 Prusament's page differs from ${whose}. Tick the ones you want and press Put ticked values in the form: SAVE CHANGES then writes ${where}.${hasW ? ` ${waits}` : ''}`
+        : (hasW && !hasFil
+            ? "📥 Prusament's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes them to this spool alone, after your other changes."
+            : (hasW
+                ? `📥 The filament's values are in its boxes, and the spool's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes ${where}.`
+                : `📥 Prusament's values are in the form: SAVE CHANGES writes ${where}.`));
+    return `<div class="fcc-wiz-offer-head">${head}</div>
+        <div class="fcc-wiz-offer-rows">${lines}</div>${wLine}
+        <div class="fcc-wiz-offer-buttons">
+            ${open.length ? '<button type="button" id="wiz-prusa-offer-apply" data-offer-focus="apply" class="btn btn-sm btn-info">Put ticked values in the form</button>' : ''}
+            <button type="button" id="wiz-prusa-offer-hide" data-offer-focus="hide" class="btn btn-sm btn-outline-light">Not now</button>
+        </div>${words}`;
+};
+
+// Call 6: a tag row reads "+ Carbon Fiber", "+ Tungsten 75% (new tag)", or one of his close
+// to Prusament's word, "+ Carbon Fiber (Prusament says "Carbon Fibre")".
+const _wizOfferTagLine = (r) => {
+    const pick = r.applied
+        ? '<span class="fcc-wiz-offer-done">✓ in the form</span>'
+        : `<input type="checkbox" class="form-check-input fcc-wiz-offer-tick" data-offer-focus="${_wizOfferEsc(r.key)}"${r.checked ? ' checked' : ''}>`;
+    const isNew = r.kind === 'new';
+    const tag = `<span class="badge fcc-wiz-offer-tag ${isNew ? 'fcc-wiz-offer-tag-over' : 'fcc-wiz-offer-tag-fill'}">${isNew ? 'new' : 'add'}</span>`;
+    const what = isNew ? `+ ${r.value} (new tag)`
+        : (r.said ? `+ ${r.value} (Prusament says "${r.said}")` : `+ ${r.value}`);
+    return `<div class="fcc-wiz-offer-row" data-offer-row="${_wizOfferEsc(r.key)}" data-offer-kind="${r.kind}"${r.applied ? ' data-offer-applied' : ''}>
+                <label class="fcc-wiz-offer-pick">${pick}${tag}<span class="fcc-wiz-offer-field">Tags</span></label>
+                <span class="fcc-wiz-offer-vals"><span class="fcc-wiz-offer-now">${_wizOfferEsc(what)}</span></span>
+            </div>`;
+};
+
+// Call 1: a weight row reads "Spool's total 1000 g → 1012 g"; the total's has its two keeps
+// under it (the server's pick first chosen, a keep that can't be made greyed out with why,
+// then why the pick was made), and once put in, the keep it waits with.
+const _wizOfferWeightLine = (r, heldBy = null) => {
+    const fill = r.kind === 'fill';
+    // The walk-check of 66.10 (W3): one this Save holds back isn't written at it.
+    const pick = r.applied
+        ? (heldBy ? '<span class="fcc-wiz-offer-keep-blocked">not at this Save</span>'
+            : '<span class="fcc-wiz-offer-done">✓ at Save</span>')
+        : `<input type="checkbox" class="form-check-input fcc-wiz-offer-tick" data-offer-focus="${_wizOfferEsc(r.key)}"${r.checked ? ' checked' : ''}>`;
+    const tag = `<span class="badge fcc-wiz-offer-tag ${fill ? 'fcc-wiz-offer-tag-fill' : 'fcc-wiz-offer-tag-over'}">${fill ? 'fill' : 'overwrite'}</span>`;
+    // What the spool has now: its own figure, one it inherits ("186 g ↩ from filament", the
+    // empty-weight badge's words), or none.
+    const was = r.shown == null ? ''
+        : (r.from && r.from !== 'spool' ? `${_wizGrams(r.shown)} ↩ from ${r.from}` : _wizGrams(r.shown));
+    let keepHtml = '';
+    if (r.keep) {
+        const k = r.keep;
+        if (r.applied && heldBy) {
+            // Held at this Save (W3): it keeps nothing at it.
+        } else if (r.applied) {
+            const c = k[r.keepPick === 'left' ? 'left' : 'used'];
+            const said = r.keepPick === 'left'
+                ? `keeping its ${_wizGrams(c.left)} left (${_wizGrams(c.used)} used)`
+                : `keeping its ${_wizGrams(c.used)} used (${_wizGrams(c.left)} left)`;
+            keepHtml = `<div class="fcc-wiz-offer-keep-said">${_wizOfferEsc(said)}</div>`;
+        } else if (!r.keepOpen && window.fccPrusaKeepWords(k, _wizGrams).said) {
+            // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the keep
+            // picked, as one plain line saying why; Change how… shows the two keeps.
+            const said = window.fccPrusaKeepWords(k, _wizGrams).said;
+            keepHtml = `<div class="fcc-wiz-offer-keep-said fcc-wiz-offer-keep-pick">${_wizOfferEsc(said)}
+                <button type="button" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline" data-offer-keep-change
+                    data-offer-focus="keep-change">Change how…</button></div>`;
+        } else {
+            const kw = window.fccPrusaKeepWords(k, _wizGrams);
+            const one = (value, words, c) => {
+                const off = !!c.blocked;
+                return `<div class="form-check">
+                    <input class="form-check-input" type="radio" name="wiz-prusa-keep" id="wiz-prusa-keep-${value}" value="${value}"
+                        data-fcc-scan-radio data-offer-focus="keep-${value}"${(value === r.keepPick && !off) ? ' checked' : ''}${off ? ' disabled' : ''}>
+                    <label class="form-check-label" for="wiz-prusa-keep-${value}">${_wizOfferEsc(words)}</label>
+                    ${off ? `<div class="fcc-wiz-offer-keep-blocked">${_wizOfferEsc(c.blocked)}</div>` : ''}
+                </div>`;
+            };
+            keepHtml = `<fieldset class="fcc-wiz-offer-keep">
+                    <legend>When the total changes:</legend>
+                    ${one('used', kw.used, k.used)}${one('left', kw.left, k.left)}
+                    ${kw.why ? `<div class="fcc-wiz-offer-keep-why">${_wizOfferEsc(kw.why)}</div>` : ''}
+                </fieldset>`;
+        }
+    }
+    return `<div class="fcc-wiz-offer-row" data-offer-row="${_wizOfferEsc(r.key)}" data-offer-kind="${r.kind}"${r.applied ? ' data-offer-applied' : ''}>
+                <label class="fcc-wiz-offer-pick">${pick}${tag}<span class="fcc-wiz-offer-field">${_wizOfferEsc(r.label)}</span></label>
+                <span class="fcc-wiz-offer-vals">${_wizOfferValueHtml(r, was, true)} → ${_wizOfferValueHtml(r, _wizGrams(r.value), false)}</span>
+                ${keepHtml}
+            </div>`;
+};
+
+// A key's press of a list button hands the keyboard on, or redraws under it.
+const WIZ_OFFER_KEY_PRESS_MS = 700;
+
+// Its clicks and ticks, bound once on the list's own box.
+const _wizOfferBind = (host) => {
+    if (host._fccOfferBound || typeof host.addEventListener !== 'function') return;
+    host._fccOfferBound = true;
+    const focusOn = (sel) => { const n = host.querySelector(sel); if (n && typeof n.focus === 'function') n.focus(); };
+    // Review of Group 66.10 (KB1): a list button pressed from the keyboard hands the keyboard
+    // to another control (Show to the first tick, Not now to Show, Apply to Not now), so a
+    // double Enter or Space pressed that one too: it ticked an overwrite row, or opened and
+    // hid the list again. The mouse's double click has fccShieldNextPress; a key's click
+    // (detail 0) on the list does nothing for 700 ms after a button press there.
+    let handedAt = 0;
+    host.addEventListener('click', (e) => {
+        if (e.detail !== 0 || !handedAt || Date.now() - handedAt >= WIZ_OFFER_KEY_PRESS_MS) return;
+        const t = e.target && e.target.closest ? e.target.closest('button, .fcc-wiz-offer-tick, input[name="wiz-prusa-keep"]') : null;
+        if (!t || !host.contains(t)) return;
+        e.preventDefault();               // a tick's toggle too
+        e.stopImmediatePropagation();
+    }, true);
+    host.addEventListener('click', (e) => {
+        const b = e.target && e.target.closest ? e.target.closest('button') : null;
+        if (!b || !host.contains(b)) return;
+        const row = _wizOfferRow();
+        const offer = row && row.offer;
+        if (!offer) return;
+        handedAt = Date.now();
+        if (b.id === 'wiz-prusa-offer-apply') {
+            window.wizardApplyPrusaOffer();
+            if (!host.contains(document.activeElement)) focusOn('#wiz-prusa-offer-apply, #wiz-prusa-offer-hide');
+        } else if (b.id === 'wiz-prusa-offer-hide' || b.id === 'wiz-prusa-offer-show') {
+            offer.hidden = b.id === 'wiz-prusa-offer-hide';
+            window.wizardRenderPrusaOffer();
+            focusOn(offer.hidden ? '#wiz-prusa-offer-show' : '[data-offer-focus]');
+            if (window.fccShieldNextPress) window.fccShieldNextPress();
+        } else if (b.id === 'wiz-prusa-offer-retry') {
+            _wizLoadOffer(row, offer.url, row.linkToken);
+            // A quick answer draws ticks where the button was.
+            if (window.fccShieldNextPress) window.fccShieldNextPress();
+        } else if (b.id === 'wiz-prusa-weights-retry') {
+            // Call 1: the spool's weights read again.
+            _wizLoadWeights(row);
+            window.wizardRenderPrusaOffer();
+            if (window.fccShieldNextPress) window.fccShieldNextPress();
+        } else if (b.hasAttribute('data-offer-keep-change')) {
+            // 66.10's picture walk (walk 1): Change how… shows the total's two keeps, the
+            // keyboard on the one picked. They come where the button was, so a pointer's press
+            // shields the next: a double click's second press changes no keep (a key's press
+            // has no second press: the check of the review's fixes, [10]).
+            const line = b.closest('[data-offer-row]');
+            const r = line ? (offer.rows || []).find((x) => x.key === line.getAttribute('data-offer-row')) : null;
+            if (r) {
+                r.keepOpen = true;
+                window.wizardRenderPrusaOffer();
+                focusOn('input[name="wiz-prusa-keep"]:checked');
+                if (e.detail > 0 && window.fccShieldNextPress) window.fccShieldNextPress();
+            }
+        }
+    });
+    host.addEventListener('change', (e) => {
+        const t = e.target;
+        if (!t || !t.closest) return;
+        const tick = !!(t.classList && t.classList.contains('fcc-wiz-offer-tick'));
+        const keep = t.name === 'wiz-prusa-keep';
+        if (!tick && !keep) return;
+        const row = _wizOfferRow();
+        const line = t.closest('[data-offer-row]');
+        const r = row && row.offer && line ? (row.offer.rows || []).find((x) => x.key === line.getAttribute('data-offer-row')) : null;
+        if (!r) return;
+        if (tick) r.checked = t.checked;
+        else if (t.checked) {
+            r.keepPick = t.value === 'left' ? 'left' : 'used';      // call 1
+            // The person's: it stays chosen through a read of the same figures, its keeps shown
+            // (the walk-check of 66.10, W1).
+            r.keepChosen = true;
+            r.keepOpen = true;
+        }
+    });
+};
+
+// Group 66.10's picture walk (Derek, 2026-12-06, picture 2: "the form ... does have spots for
+// weight, so the wording is confusing"; his pick, "Reword + note"): the spool's weights the
+// list holds for SAVE CHANGES never go in Weight & Scale's boxes (the Save writes them once its
+// edit lands, so a print charged meanwhile still counts), so Weight & Scale says what Save
+// will write there: its line while open (#wiz-spool-prusa-at-save), its summary row while
+// closed. From exactly what the Save posts: the weights the row holds (row.offerFills), each
+// total with the keep it waits with (its applied row's figures).
+const _wizAtSaveWords = () => {
+    const row = _wizOfferRow();
+    const fills = row && Array.isArray(row.offerFills) ? row.offerFills.filter((f) => f.weight) : [];
+    // The walk-check of 66.10 (W3): a weight this Save holds back is said so instead.
+    const held = _wizHeldWeights(fills);
+    const parts = [];
+    const short = [];
+    for (const [key] of WIZ_PRUSA_WEIGHTS) {
+        const f = fills.find((x) => x.weight === key);
+        if (!f || !Number.isFinite(Number(f.value)) || held.has(f)) continue;
+        if (key !== 'initial_weight') {
+            parts.push(`empty weight ${_wizGrams(f.value)}`);
+            short.push(`empty weight ${_wizGrams(f.value)}`);
+            continue;
+        }
+        const r = row.offer && Array.isArray(row.offer.rows) ? row.offer.rows.find((x) => x.key === f.id) : null;
+        const c = f.keep && r && r.keep ? r.keep[f.keep === 'left' ? 'left' : 'used'] : null;
+        const known = !!c && c.used != null && c.left != null;
+        const kept = !known ? '' : (f.keep === 'left'
+            ? ` (keeping ${_wizGrams(c.left)} left, so ${_wizGrams(c.used)} used)`
+            : ` (keeping ${_wizGrams(c.used)} used, so ${_wizGrams(c.left)} left)`);
+        parts.push(`total ${_wizGrams(f.value)}${kept}`);
+        short.push(`total ${_wizGrams(f.value)}`);
+    }
+    const heldSaid = _wizHeldWords(held);
+    if (!parts.length && !heldSaid) return null;
+    if (!parts.length) return { line: `📦 ${heldSaid.sentence}`, summary: `📦 at Save: ${heldSaid.short}` };
+    return {
+        line: `📦 At Save, from Prusament: ${parts.join(', ')}. The boxes below show this spool's figures until then.`
+            + (heldSaid ? ` ${heldSaid.sentence}` : ''),
+        summary: `📦 at Save, from Prusament: ${short.join(', ')}` + (heldSaid ? `; ${heldSaid.short}` : ''),
+    };
+};
+const _wizRenderAtSave = () => {
+    const said = _wizAtSaveWords();
+    _wizHeldShown = _wizHeldKey();
+    const el = document.getElementById('wiz-spool-prusa-at-save');
+    if (el) {
+        const words = said ? said.line : '';
+        if (el.textContent !== words) el.textContent = words;
+        el.style.display = words ? '' : 'none';
+    }
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+};
+
+// The walk-check of Group 66.10 (W3). A weight the list holds for SAVE CHANGES is posted after
+// the Save's edit with what the list read (`expected`: the total and empty weight it showed,
+// and for a total the used grams and the weighing its keep was chosen against). A Save that
+// changes one of those itself (Total Used or Spool Net Wt for the total, Spool Weight for the
+// empty weight, or a scale reading, which FCC stamps as a weighing) had that weight refused as
+// `changed`, a warning for the person's own change, while the words said Save would write
+// Prusament's. Such a weight is held: the words say this Save writes the person's figure, the
+// Save doesn't post it, and once the Save lands the list reads the spool again and offers
+// Prusament's again. The server's check stays the backstop (a filament field the spool's total
+// or empty weight inherits, changed in the same Save, isn't seen here).
+const WIZ_WEIGHT_TOL_G = 1;      // the server's _PM_WEIGHT_TOL
+
+// What the next Save sends of Weight & Scale's three boxes, by Save's own rules (Edit Spool: a
+// box goes when it changed since the open or the last Save that landed, not while it still
+// shows what an unconfirmed weights write left, and an empty weight the spool only inherits
+// never goes; an emptied total goes as nothing), and whether it is a scale reading.
+const _wizWeightBoxesSent = () => {
+    const sent = { reading: false };
+    if (wizardState.mode !== 'edit_spool') return sent;
+    const val = (id) => { const el = document.getElementById(id); return el ? el.value : null; };
+    const unsure = wizardState.weightBoxesUnsure;
+    const used = val('wiz-spool-used');
+    if (used != null && !(wizardState.usedShown != null && used === wizardState.usedShown)
+            && !(unsure && used === unsure.used)) {
+        const n = used === '' ? 0 : parseFloat(used);
+        if (!Number.isNaN(n)) sent.used = n;
+    }
+    const total = val('wiz-spool-initial_weight');
+    if (total != null && total !== '' && !(wizardState.totalShown != null && total === wizardState.totalShown)
+            && !(unsure && total === unsure.initial)) {
+        const n = parseFloat(total);
+        if (!Number.isNaN(n)) sent.total = n;
+    }
+    const tare = val('wiz-spool-empty_weight');
+    if (tare != null && !wizardSpoolEmptyWeightIsInherited() && !(unsure && tare === unsure.tare)
+            && !(wizardState.tareShown != null && tare === wizardState.tareShown)) {
+        if (tare === '') {
+            if (wizardNativeCleared('spool', 'spool_weight')) sent.tare = null;
+        } else {
+            const n = parseFloat(tare);
+            if (!Number.isNaN(n)) sent.tare = n;
+        }
+    }
+    // A reading as Save tells it (`used_based_on`): Total Used set by one and sent, or a total
+    // one set while both boxes show it; never an addition.
+    const add = wizardState.usedAdd;
+    const read = wizardState.usedRead;
+    const additive = 'used' in sent && !!add && used === add.shown;
+    if (!additive && read && used === read.shown
+            && ('used' in sent || ('total' in sent && read.total != null && total === read.total))) {
+        sent.reading = true;
+    }
+    return sent;
+};
+
+// The weights of `fills` that a Save sending `sent` (_wizWeightBoxesSent's shape) holds back,
+// each with the boxes that hold it, by the server's rule (routes_scan._pm_moved_since_shown,
+// _pm_weighed_since_shown).
+const _wizHeldWeights = (fills, sent = _wizWeightBoxesSent()) => {
+    const held = new Map();
+    const moved = (now, shown) => shown == null || !Number.isFinite(Number(shown))
+        || Math.abs(Number(now) - Number(shown)) > WIZ_WEIGHT_TOL_G;
+    for (const [key] of WIZ_PRUSA_WEIGHTS) {
+        const f = (fills || []).find((x) => x && x.weight === key);
+        if (!f) continue;
+        const boxes = [];
+        if (key === 'initial_weight') {
+            // A reading is stamped as a weighing, which a keep chosen before it is checked
+            // against, even within a gram.
+            const stamped = !!sent.reading && !!f.keep && f.weighedAt !== undefined;
+            if ('used' in sent && ((f.used != null && moved(sent.used, f.used)) || stamped)) boxes.push('Total Used Wt');
+            if ('total' in sent && (moved(sent.total, f.current) || (stamped && !('used' in sent)))) boxes.push('Spool Net Wt');
+        } else if ('tare' in sent && (sent.tare == null ? wizardState.tareShown != null : moved(sent.tare, f.current))) {
+            boxes.push('Spool Weight');
+        }
+        if (boxes.length) held.set(f, boxes);
+    }
+    return held;
+};
+
+// The words for what is held, or null: a sentence for the line and the list, a short form for
+// Weight & Scale's closed row.
+const _wizHeldWords = (held) => {
+    if (!held || !held.size) return null;
+    const boxes = [];
+    const what = [];
+    held.forEach((bs, f) => {
+        bs.forEach((b) => { if (!boxes.includes(b)) boxes.push(b); });
+        what.push(f.weight === 'initial_weight' ? 'total' : 'empty weight');
+    });
+    const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+    const one = what.length === 1;
+    const theirs = `Prusament's ${list(what)}`;
+    return {
+        sentence: `You changed ${list(boxes)} since the list read the spool, so this Save writes your`
+            + ` ${boxes.length === 1 ? 'figure' : 'figures'}, not ${theirs}; once it lands, the list offers`
+            + ` ${one ? 'it' : 'them'} again if ${one ? 'it still differs' : 'they still differ'}.`,
+        short: `your ${list(boxes)}, not ${theirs}`,
+    };
+};
+
+// What is held, as a key: a change that holds a weight, or frees one, draws the list and
+// Weight & Scale's line again at once (the closed row is drawn at every change anyway).
+let _wizHeldShown = '';
+const _wizHeldKey = () => {
+    const row = _wizOfferRow();
+    const fills = row && Array.isArray(row.offerFills) ? row.offerFills.filter((f) => f.weight) : [];
+    if (!fills.length) return '';
+    return Array.from(_wizHeldWeights(fills)).map(([f, bs]) => `${f.id}:${bs.join('+')}`).join('|');
+};
+const _wizHeldCheck = () => {
+    try {
+        if (_wizHeldKey() !== _wizHeldShown) window.wizardRenderPrusaOffer();
+    } catch (err) {
+        console.error('Prusament values list', err);
+    }
+};
+let _wizHeldQueued = false;
+document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t || !t.closest || !t.closest('#wizardModal') || wizardState.mode !== 'edit_spool' || _wizHeldQueued) return;
+    _wizHeldQueued = true;
+    const check = () => { _wizHeldQueued = false; _wizHeldCheck(); };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(check); else check();
+});
+
+// A Save landed with the person's figures: the weights it held no longer wait (they would be
+// refused), and the list is worked out again until its read of the spool comes.
+const _wizDropHeldWeights = (row, held, sameForm) => {
+    if (!row || !held || !held.length) return;
+    row.offerFills = (row.offerFills || []).filter((f) => !held.includes(f));
+    if (!sameForm || _wizOfferRow() !== row || !row.offer) return;
+    try {
+        _wizOfferRecompute(row);
+    } catch (err) {
+        console.error('Prusament values list', err);
+    }
+    window.wizardRenderPrusaOffer();
+};
+
+// Drawn under the row's note, while the row holds the QR the list was read for and it is
+// linked (or links at Save). The keyboard stays on the control it was on.
+window.wizardRenderPrusaOffer = () => {
+    // Weight & Scale's line follows the weights the row holds, whether or not the list is drawn.
+    _wizRenderAtSave();
+    const host = document.getElementById('wiz-spool-prusa-offer');
+    if (!host) return;
+    _wizOfferBind(host);
+    _wizOfferWatchChips();
+    const row = _wizOfferRow();
+    const offer = row && row.offer;
+    const live = !!offer && (row.status === 'linked' || row.status === 'linked-new') && _wizQrKey(row.url) === offer.key;
+    if (!live) {
+        host.innerHTML = '';
+        host.style.display = 'none';
+        return;
+    }
+    // The keyboard in the list (on one of its controls, or on the list itself while a page
+    // read redraws it with none: Read it again) stays in it: on the same control when it is
+    // drawn again, else the list's first, else the list (review of Group 66.10, KB2: after
+    // Read it again it went to the page, and the wizard's keys did nothing).
+    const act = document.activeElement;
+    const inList = !!act && (act === host || host.contains(act));
+    const kept = inList && act !== host ? act.getAttribute('data-offer-focus') : null;
+    host.innerHTML = _wizOfferHtml(offer);
+    host.style.display = '';
+    if (inList) {
+        const all = Array.from(host.querySelectorAll('[data-offer-focus]'));
+        const again = kept ? all.find((n) => n.getAttribute('data-offer-focus') === kept) : null;
+        const to = again || all[0] || host;
+        if (to !== document.activeElement && typeof to.focus === 'function') to.focus();
+    }
+};
+
+// Review of Group 66.10 (F4, R-W3): the list is worked out again when the person changes one
+// of its boxes (or the hex's picker), so a row says what the box holds: a value Apply put in
+// that the person then changed is no longer "✓ in the form" (an emptied one said Prusament's
+// value was going in while Save cleared it), and a box changed before Apply turns its row
+// into an unticked overwrite. Never while a label may be arriving (its keys are put back:
+// Group 66.4), never for Apply's or a take-back's own events, and once per pause in typing.
+let _wizOfferRedoQueued = false;
+document.addEventListener('input', (e) => {
+    if (_wizOfferQuiet) return;
+    const t = e.target;
+    if (!t) return;
+    const id = t.type === 'color' && t.nextElementSibling ? t.nextElementSibling.id : t.id;
+    if (!id || !WIZ_PRUSA_OFFER.some(([, boxId]) => boxId === id)) return;
+    const row = _wizOfferRow();
+    if (!row || !row.offer || row.offer.state !== 'ready' || _wizOfferRedoQueued) return;
+    _wizOfferRedoQueued = true;
+    const redo = () => {
+        _wizOfferRedoQueued = false;
+        if (_wizOfferRow() !== row || !row.offer || row.offer.state !== 'ready') return;
+        try {
+            _wizOfferRecompute(row);
+        } catch (err) {
+            console.error('Prusament values list', err);
+            return;
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
+});
+
+// Call 6: the tag rows follow the filament's chips. A chip put in or taken away by any path
+// (a click on it, Backspace, its list, the ➕, Make it a tag, Apply's own) works the list
+// out again once it is there or gone, so a row never offers a tag the filament has, nor
+// says "in the form" of a chip taken away. One observer, on the chips' box the list was
+// last drawn against (the box is drawn again with the extras).
+let _wizOfferChipsBox = null;
+let _wizOfferChipsQueued = false;
+const _wizOfferChipsObserver = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const row = _wizOfferRow();
+    if (!row || !row.offer || row.offer.state !== 'ready' || _wizOfferChipsQueued) return;
+    _wizOfferChipsQueued = true;
+    const redo = () => {
+        _wizOfferChipsQueued = false;
+        if (_wizOfferRow() !== row || !row.offer || row.offer.state !== 'ready') return;
+        try {
+            _wizOfferRecompute(row);
+        } catch (err) {
+            console.error('Prusament values list', err);
+            return;
+        }
+        window.wizardRenderPrusaOffer();
+    };
+    if (window.wizardAfterLabel) window.wizardAfterLabel(redo); else redo();
+}) : null;
+const _wizOfferWatchChips = () => {
+    const box = _wizTagChipBox();
+    if (!_wizOfferChipsObserver || box === _wizOfferChipsBox) return;
+    _wizOfferChipsObserver.disconnect();
+    _wizOfferChipsBox = box;
+    if (box) _wizOfferChipsObserver.observe(box, { childList: true });
 };
 
 // --- A NEW PRUSAMENT SPOOL'S QR WHILE THE WIZARD IS OPEN (Group 66.2) ---

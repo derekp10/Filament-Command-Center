@@ -54,6 +54,8 @@ Adding a new parser:
 import requests
 import re
 import json
+import math
+import density_table
 import state
 import config_loader
 import urllib.parse
@@ -129,6 +131,86 @@ class SpoolmanParser(BaseParser):
         except Exception as e:
             state.logger.error(f"SpoolmanParser Error: {e}")
             return []
+
+# Group 66.10 (Derek, 2026-12-01: "We should convert text values (Min-Max) into
+# valid min max values and use where we can"): a temperature as an outside source
+# writes it, one figure or a range. A unit is °C, ° C, ºC, C or a bare °;
+# Fahrenheit isn't read (no guessing at a conversion).
+_TEMP_FIG = r"(\d+(?:\.\d+)?)"
+_TEMP_UNIT = r"(?:\s*[°º]\s*C?|\s*C)?"
+_TEMP_ONE_RE = re.compile(r"^\s*" + _TEMP_FIG + _TEMP_UNIT + r"\s*$", re.I)
+_TEMP_RANGE_RE = re.compile(r"^\s*" + _TEMP_FIG + _TEMP_UNIT + r"\s*(?:-|–|—|~|to)\s*"
+                            + _TEMP_FIG + _TEMP_UNIT + r"\s*$", re.I)
+_TEMP_PLUS_MINUS_RE = re.compile(r"^\s*" + _TEMP_FIG + _TEMP_UNIT + r"\s*(?:±|\+/-|\+-)\s*"
+                                 + _TEMP_FIG + _TEMP_UNIT + r"\s*$", re.I)
+
+
+# No filament prints at 1000 °C: a figure that high is a misread, and Spoolman's
+# whole-number field would refuse the whole write over it.
+_TEMP_CEILING = 1000
+
+
+def _whole_degrees(fig):
+    """A figure as whole degrees, rounded half up; None for one that isn't above 0 once
+    rounded (0.4 is no figure) or isn't under _TEMP_CEILING."""
+    try:
+        v = float(fig)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    r = int(math.floor(v + 0.5))
+    return r if 0 < r < _TEMP_CEILING else None
+
+
+def _temp_span(raw):
+    """One temperature as a source gives it -> (low, high, ranged), or None.
+
+    A number, or a text holding one figure ("215", "215 °C") or a range
+    ("205-225", "205 – 225 °C", "205 to 225", "215 ± 10"): whole degrees
+    Celsius, rounded half up, a range's ends in order. Anything else is no
+    figure: words, Fahrenheit, under 0.5 or 1000 and up, true / false, a
+    list or a dict."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        v = _whole_degrees(raw)
+        return (v, v, False) if v is not None else None
+    if not isinstance(raw, str):
+        return None
+    m = _TEMP_ONE_RE.match(raw)
+    if m:
+        v = _whole_degrees(m.group(1))
+        return (v, v, False) if v is not None else None
+    m = _TEMP_RANGE_RE.match(raw)
+    if m:
+        a, b = _whole_degrees(m.group(1)), _whole_degrees(m.group(2))
+        if a is None or b is None:
+            return None
+        return (min(a, b), max(a, b), True)
+    m = _TEMP_PLUS_MINUS_RE.match(raw)
+    if m:
+        mid, half = float(m.group(1)), float(m.group(2))
+        lo, hi = _whole_degrees(mid - half), _whole_degrees(mid + half)
+        if lo is None or hi is None:
+            return None
+        return (lo, hi, True)
+    return None
+
+
+def temp_pair(lo_raw, hi_raw):
+    """A source's (min, max) temperatures as whole numbers, each None when it gives none.
+
+    Each may be a number or a text (`_temp_span`). A range given for the min gives
+    the min its low end, and the max its high end when there is no figure for the
+    max; a range given for the max gives the max its high end, and the min its low
+    end when there is no figure for the min. So "215-230" as the only nozzle
+    temperature is a min of 215 and a max of 230."""
+    lo, hi = _temp_span(lo_raw), _temp_span(hi_raw)
+    tmin = lo[0] if lo else (hi[0] if hi and hi[2] else None)
+    tmax = hi[1] if hi else (lo[1] if lo and lo[2] else None)
+    return tmin, tmax
+
 
 def prusament_profile(fil):
     """Group 48.4 (Derek, 2026-10-19: "source that from the site"): the
@@ -209,23 +291,35 @@ class PrusamentParser(BaseParser):
             net_weight = raw_weight if raw_weight is not None else 1000
             spool_g = data.get("spool_weight", 0)
             
-            # Typical physical props (defaults if missing)
+            # Group 66.10: each temperature as a whole number or none, a "Min-Max"
+            # text split into the min and the max (temp_pair). Spoolman's
+            # temperatures are whole numbers: a text there had the dashboard
+            # scan's whole filament write refused, and a number box drew it blank.
+            he_min, he_max = temp_pair(fil.get("he_min"), fil.get("he_max"))
+            hb_min, hb_max = temp_pair(fil.get("hb_min"), fil.get("hb_max"))
+
+            # Prusament's page gives no diameter or density. Group 66.10 (Derek, call 3 (b)):
+            # the density comes from FCC's one table (density_table.py, Prusament's own
+            # figures, by line where a line differs: PETG Tungsten 75% is 4.0), found from
+            # the material and the product name; it was PETG 1.27, ABS 1.04, else 1.24 by the
+            # exact material. A page with no material leaves it blank (it was "Unknown",
+            # which the wizard put in the Material box and Save sent as the material).
             diameter = 1.75
-            density = 1.24 # Typical PLA placeholder, could map based on material type later
-            if fil.get("material", "").upper() == "PETG": density = 1.27
-            elif fil.get("material", "").upper() == "ABS": density = 1.04
-            
+            material = " ".join(str(fil.get("material") or "").split())
+            density = density_table.density_for(material, name=fil.get("name") or "", prusament=True)["density"]
+
             # Map into the expected generic schema
             standard_obj = {
                 "id": str(data.get("ff_goods_id", "prusament")),
                 "name": fil.get("name", "Prusament Filament"),
-                "material": fil.get("material", "Unknown"),
+                "material": material,
                 "vendor": {"name": "Prusament"},
                 "weight": float(net_weight),
                 "weight_is_default": raw_weight is None,
                 "spool_weight": float(spool_g),
                 "diameter": float(diameter),
                 "density": float(density),
+                "density_source": "fcc_table",
                 "color_hex": color_hex,
                 "color_name": fil.get("color_name", ""),
                 "external_link": query,
@@ -235,8 +329,8 @@ class PrusamentParser(BaseParser):
                 # from): the wizard fills a blank Slicer Profile with it.
                 "slicer_profile": prusament_profile(fil),
                 "slicer_profile_source": "prusament.com",
-                "settings_extruder_temp": fil.get("he_min") if fil.get("he_min") else None,
-                "settings_bed_temp": fil.get("hb_min") if fil.get("hb_min") else None,
+                "settings_extruder_temp": he_min,
+                "settings_bed_temp": hb_min,
                 "extra": {
                     "prusament_manufacturing_date": data.get("manufacture_date", ""),
                     # Spoolman registers prusament_length_m as a TEXT extra, so
@@ -244,8 +338,8 @@ class PrusamentParser(BaseParser):
                     # matched-scan path ("Value is not a string"). The wizard path
                     # already wraps it; this aligns the parser with the field type.
                     "prusament_length_m": str(data.get("length", 0)),
-                    **({"nozzle_temp_max": str(fil.get("he_max"))} if fil.get("he_max") else {}),
-                    **({"bed_temp_max": str(fil.get("hb_max"))} if fil.get("hb_max") else {}),
+                    **({"nozzle_temp_max": str(he_max)} if he_max is not None else {}),
+                    **({"bed_temp_max": str(hb_max)} if hb_max is not None else {}),
                 }
             }
             return [standard_obj]

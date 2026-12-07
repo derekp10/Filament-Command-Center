@@ -2702,6 +2702,17 @@ const _installLocEditorEnterToSave = () => {
             run = null;
             let scan;
             if (!keys.length) {
+                // A scanner set to end with CR LF sends a second Enter right after the
+                // scan's, which the accumulator marked (state.lastScanEnterAt, the 100 ms of
+                // window.enterIsAScan): it is the scan's too, and presses nothing. Nothing was
+                // typed on the control since and the buffer is empty, so it read as a
+                // person's: it saved the form, or pressed the focused Cancel (the check of
+                // Group 66.10's review fixes, round 4; older, Group 61's rule).
+                const st = scanState();
+                if (st && st.lastScanEnterAt && now - st.lastScanEnterAt < 100) {
+                    e.preventDefault();
+                    return;
+                }
                 scan = (window.isScannerBurst && window.isScannerBurst()) || payload(scanBuf().trim());
             } else if (tag === 'SELECT') {
                 scan = burstAt(keys, now) || payload(textOf(keys))

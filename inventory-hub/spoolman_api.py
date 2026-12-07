@@ -3268,6 +3268,9 @@ def _build_location_match(s, target_loc_upper, check_unassigned=False):
         # 24.K — expose initial_weight so the printer-status bar can scale fill to
         # the spool's OWN capacity instead of a hard-coded 1000g denominator.
         'initial_weight': s.get('initial_weight'),
+        # Group 66.10 fold (iii): the bar's whole, by the server's capacity rule (its own
+        # total, else its filament's net weight; None when neither is known), never 1000.
+        'capacity': effective_initial_weight(s),
         'details': info.get('details', {})
     }
 

@@ -347,9 +347,14 @@ window.armedClick = armedClick;
             if (type === 'dblclick') eating = 0;
         }, true);
     });
+    // Group 66.10, the check of the review's fixes ([10]): the shield ends QUESTION_ARM_MS
+    // after the press, however late the call comes. It restarted the time at the call, so
+    // an answer that closed a window 650 ms after its press shielded a person's next click
+    // at that spot up to 1.35 s after it: a double click's second press starts under
+    // QUESTION_ARM_MS after its first.
     window.fccShieldNextPress = () => {
         const now = Date.now();
-        if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last, { at: now });
+        if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last);
     };
 })();
 
@@ -379,6 +384,73 @@ window.fccHoldScans = (question) => {
     document.addEventListener('fcc:overlay-closed', onClosed);
     return release;
 };
+
+// --- A WINDOW WAITING FOR ITS ANSWER HOLDS THE NEXT SCAN (Group 66.10's picture walk) ---
+// Derek, 2026-12-06 (walk 9: "Wait for each answer", then "Hold on a refusal"): the
+// dashboard's Prusament window said an earlier spool's answer on the next spool's window,
+// which read as the spool on screen. A window whose answer is on its way, or whose refusal
+// is up, holds the scans: while any hold stands, a scan read waits in the scan queue, in
+// the order read (scripts.html's scanFrozen), and goes out once every hold is released. A
+// person's press inside the holding window `el` still goes while scans wait
+// (personMayPress): it is what frees them. Returns release() (a second call does nothing).
+// The walk check (D1): a hold whose window is gone (closed, or replaced by the next spool's
+// window, while its answer was on its way) still holds the scans until that answer comes,
+// but with nothing on screen they waited unseen, an Enter or a Space on the page did
+// nothing, and a click acted at once, ahead of the scans read before it. So while such a
+// hold stands the page is dimmed, as a scan being answered dims it (the processing dim's
+// layer and look, setProcessing below), its words naming what it waits for
+// (`opts.waiting`): under every window, so one that is up (the next spool's) stays usable
+// over it, and under the toasts, so the answer's toast is read. It goes once no such hold
+// is left. A window removed without its fcc:overlay-closed shows it at the next change.
+const _paintScanWaits = () => {
+    const waits = (state.scanWaits instanceof Set) ? Array.from(state.scanWaits) : [];
+    const gone = waits.filter((w) => !(w && w.el && w.el.isConnected));
+    let dim = document.getElementById('fcc-scan-wait-overlay');
+    if (!gone.length) {
+        if (dim) dim.remove();
+        return;
+    }
+    if (!dim) {
+        dim = document.createElement('div');
+        dim.id = 'fcc-scan-wait-overlay';
+        dim.style.cssText = 'position:fixed; top:0; left:0; width:100%; height:100%;'
+            + ' background:rgba(0,0,0,0.5); z-index:9999;';
+        document.body.appendChild(dim);
+    }
+    let label = dim.querySelector('.fcc-scan-wait-label');
+    if (!label) {
+        label = document.createElement('div');
+        label.className = 'fcc-scan-wait-label';
+        label.setAttribute('role', 'status');
+        label.style.cssText = 'position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);'
+            + ' width:max-content; max-width:min(36rem, 90vw); text-align:center;'
+            + ' background:#1f3b57; color:#cfe6ff; border:1px solid #5ba7e8; padding:10px 18px;'
+            + ' border-radius:18px; font-weight:bold; font-size:1.05rem;';
+        dim.appendChild(label);
+    }
+    label.textContent = '';
+    gone.forEach((w) => {
+        const line = document.createElement('div');
+        line.textContent = (w && w.waiting) || "⏳ Waiting for FCC's answer: the next scan waits for it.";
+        label.appendChild(line);
+    });
+};
+window.fccScansWait = (el, opts = {}) => {
+    if (!(state.scanWaits instanceof Set)) state.scanWaits = new Set();
+    const wait = { el, waiting: (opts && opts.waiting) ? String(opts.waiting) : '' };
+    state.scanWaits.add(wait);
+    _paintScanWaits();
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        if (state.scanWaits instanceof Set) state.scanWaits.delete(wait);
+        _paintScanWaits();
+    };
+};
+// A window closing: drawn once the close's own listeners have run (a hold the window frees
+// as it closes is gone by then, so nothing flashes).
+document.addEventListener('fcc:overlay-closed', () => { Promise.resolve().then(_paintScanWaits); });
 
 // --- A SPOOL AS A COLOUR TILE (Group 58; Derek, 2026-11-03) ---
 // The audit panel's look for a spool in a list nobody presses: Done's question and the
@@ -1769,6 +1841,127 @@ window.fccFilamentAttrs = (raw) => {
     if (typeof parsed === 'number') return splitText(raw);
     return [];
 };
+
+// --- A PRUSAMENT TOTAL CORRECTION'S TWO KEEPS, IN WORDS (Group 66.10, call 1) ---
+// Derek's rule (c), 2026-12-05: a spool's total corrected from its Prusament page keeps
+// its used grams or its grams left (they can't both stay). The server works both out and
+// picks one (`keep`, routes_scan._pm_keep_choices: the grams left when a scale gave them,
+// else the used grams), and the two screens that offer it (the dashboard's matched
+// window, Edit Spool's list of Prusament's values) say them in these words: each keep's
+// line, and why the one picked for the person was picked. The why follows `keep.basis`
+// (Group 66.10 review, A1 / A2): "scale" (FCC's last weighing of it was a scale reading
+// whose grams left still stand), "typed" (its weight was last edited by hand: Set Used, or
+// a reading saved with its empty weight skipped), "moved" (its grams left changed since
+// it was weighed, in a way FCC can't place), "capped" (the scale read more than its total,
+// so FCC could only record it as full: the check of the review's fixes, its round 3) or
+// "none" (no scale reading on record; `weighed` is then null). An answer from an FCC before `basis` reads as "scale" when it
+// carries a weighing, else "none", as it was worded then. A keep picked only because the
+// other can't be made says no why: the greyed-out one says its reason. `grams` writes a
+// weight ("765 g"). Read only while code runs: no top-level name of its own.
+window.fccPrusaKeepWords = (keep, grams) => {
+    const used = `Keep ${grams(keep.used.used)} used` + (keep.used.blocked ? '' : `: ${grams(keep.used.left)} left`);
+    const left = (keep.left.left == null) ? 'Keep the grams left'
+        : `Keep ${grams(keep.left.left)} left` + (keep.left.blocked ? '' : `: ${grams(keep.left.used)} used`);
+    const pick = keep.default === 'left' ? 'left' : 'used';
+    const basis = keep.basis || (keep.weighed ? 'scale' : 'none');
+    const stamp = keep.weighed || {};
+    const how = stamp.how || 'a weigh screen';
+    const at = Number(stamp.at);
+    let when = '';
+    if (Number.isFinite(at) && at > 0) {
+        try {
+            when = new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+        } catch (_) { when = ''; }
+    }
+    const on = `on ${how}` + (when ? ` (${when})` : '');
+    let why = '';
+    if (pick === 'left' && basis === 'scale' && !keep.left.blocked) {
+        why = `Chosen because it was weighed ${on}, so its grams left came from the scale.`;
+    } else if (pick === 'used' && !keep.used.blocked) {
+        if (basis === 'none') why = 'Chosen because FCC has no scale reading of it on record.';
+        else if (basis === 'typed') why = `Chosen because its weight was last edited by hand, ${on}, not read off a scale.`;
+        else if (basis === 'moved') why = `Chosen because its grams left changed after it was weighed ${on}, in a way FCC can't place.`;
+        else if (basis === 'capped') why = `Chosen because the scale read more than its total when it was weighed ${on}, so FCC could only record it as full.`;
+    }
+    // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the screens
+    // show the keep picked alone, as one plain line saying why (`said`), and "Change how…"
+    // shows the two keeps above (walk 3: "Keeps its 999.6 g used, so 12.4 g left (FCC has no
+    // scale reading of it on record)."). A keep picked only because the other can't be made
+    // says the other's reason instead.
+    const c = keep[pick] || {};
+    let said = '';
+    if (!c.blocked && c.used != null && c.left != null) {
+        const keeps = pick === 'left'
+            ? `Keeps its ${grams(c.left)} left, so ${grams(c.used)} used`
+            : `Keeps its ${grams(c.used)} used, so ${grams(c.left)} left`;
+        let because = '';
+        if (pick === 'left' && basis === 'scale') because = `weighed on the scale${when ? `, ${when}` : ''}`;
+        else if (pick === 'used') {
+            if (basis === 'none') because = 'FCC has no scale reading of it on record';
+            else if (basis === 'typed') because = 'its weight was last edited by hand, not read off a scale';
+            else if (basis === 'moved') because = "its grams left changed after it was weighed, in a way FCC can't place";
+            else if (basis === 'capped') because = 'the scale read more than its total, so FCC could only record it as full';
+        }
+        const other = keep[pick === 'left' ? 'used' : 'left'] || {};
+        said = because ? `${keeps} (${because}).` : (other.blocked ? `${keeps}. ${other.blocked}` : `${keeps}.`);
+    }
+    return { used, left, pick, why, said };
+};
+
+// --- A SCAN TYPED ON A RADIO (Group 66.10 review, B5 / E1) ---
+// The scan accumulator (scripts.html) leaves every key typed on a radio to the radio, so a
+// label scanned while one had the keyboard (a keep choice of a Prusament total, right
+// after a click on it) was lost, with nothing said. A radio marked `data-fcc-scan-radio`
+// reads its own scans, as the Low stock reasons do (inv_stock.js, whose comment says why
+// each rule is there): characters typed on it and then Enter are a scan, sent to the scan
+// path; a person's keys stay the radio's (the arrows and Space choose, and an Enter on its
+// own, or after one key typed 500 ms or more before it, is a person's). A Space while the
+// keys typed hold a ':' or '/' is the label's (a place id may hold a Space); a key a person
+// moves with, any other Space, a click, and a pause over 2 s start afresh.
+(() => {
+    const keys = { buf: '', first: 0, last: 0 };
+    const PERSON = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+        'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
+    const onRadio = (t) => !!(t && t.matches && t.matches('input[type="radio"][data-fcc-scan-radio]'));
+    document.addEventListener('keydown', (e) => {
+        if (!onRadio(e.target)) { keys.buf = ''; return; }
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const now = Date.now();
+        const fresh = !!keys.buf && now - keys.last <= 2000;
+        if (e.key === 'Enter') {
+            const buf = fresh ? keys.buf : '';
+            const elapsed = now - keys.first;
+            const since = now - keys.last;
+            keys.buf = '';
+            if (!buf.trim() || (buf.length < 2 && since >= 500)) return;      // a person's Enter
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            // A scanner set to end with CR LF sends a second Enter: it is the scan's too.
+            const st = (typeof state !== 'undefined') ? state : window.state;
+            if (st) st.lastScanEnterAt = now;
+            // The check of the review's fixes ([13]): in its turn, as the accumulator sends a
+            // scan it read (scripts.html, window.sendScanAsRead): straight to processScan, it
+            // went out while the scan before it was still answered, and a slot label could be
+            // answered before the spool scanned just before it (Group 57 review, round 11).
+            const source = elapsed < 150 ? 'barcode' : 'keyboard';
+            if (typeof window.sendScanAsRead === 'function') window.sendScanAsRead(buf.trim(), source);
+            else if (typeof window.processScan === 'function') window.processScan(buf.trim(), source);
+            return;
+        }
+        if (e.key === ' ' && fresh && /[:/]/.test(keys.buf)) {
+            e.preventDefault();
+            keys.buf += ' ';
+            keys.last = now;
+            return;
+        }
+        if (e.key === ' ' || PERSON.includes(e.key)) { keys.buf = ''; return; }
+        if (e.key.length !== 1) return;
+        if (!fresh) { keys.buf = ''; keys.first = now; }
+        keys.buf += e.key;
+        keys.last = now;
+    }, true);
+    document.addEventListener('pointerdown', () => { keys.buf = ''; }, true);
+})();
 
 // --- INITIALIZATION HELPERS ---
 const acquireLock = async () => {

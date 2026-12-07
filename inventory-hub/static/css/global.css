@@ -538,22 +538,38 @@ body {
 .text-bg-dark .text-muted,
 .text-bg-dark .text-secondary,
 [class*="bg-black"] .text-muted,
-[class*="bg-black"] .text-secondary {
+[class*="bg-black"] .text-secondary,
+/* Group 66.10: the matched Prusament window (a dashboard scan of a spool's Prusament QR)
+   is a mountOverlay panel with its own dark ground (#1e1e1e, its weights section
+   #2a2a2a), which none of the containers above name, so its muted and green words were
+   drawn in Bootstrap 5.3's own shades: its muted ones (rgba(33,37,41,.75)) all but
+   invisible, its green ones under 4.5:1. */
+#fcc-prusament-matched-overlay .text-muted,
+#fcc-prusament-matched-overlay .text-secondary {
     color: #aaa !important; /* ~6.6:1 on #212529 */
 }
 .bg-dark .text-success,
 .modal-content .text-success,
 .modal-body .text-success,
 .text-bg-dark .text-success,
-[class*="bg-black"] .text-success {
+[class*="bg-black"] .text-success,
+#fcc-prusament-matched-overlay .text-success {
     color: #4ade80 !important; /* ~8:1 on #212529, still clearly green */
 }
 .bg-dark .text-primary,
 .modal-content .text-primary,
 .modal-body .text-primary,
 .text-bg-dark .text-primary,
-[class*="bg-black"] .text-primary {
+[class*="bg-black"] .text-primary,
+#fcc-prusament-matched-overlay .text-primary {
     color: #60a5fa !important; /* ~7:1 on #212529, still clearly blue */
+}
+/* Review of Group 66.10 (E2): the matched window's weight notice says an answer the toast
+   layer under the window can't (a refusal, an unsure or lost answer) in red, which was
+   Bootstrap 5.3's rgb(220,53,69), 3.17:1 on the section's #2a2a2a. Only this window: a
+   new red for every dark container is a look of its own (Derek's standing order). */
+#fcc-prusament-matched-overlay .text-danger {
+    color: #ff6b6b !important; /* ~5.2:1 on #2a2a2a, the red Printer Status's ATTENTION uses */
 }
 
 /* When a bind-picker row becomes kb-active (bg-info cyan + text-dark),
@@ -1170,6 +1186,10 @@ body {
 .fcc-wiz-section-summary {
     flex: 1 1 0;
     min-width: 0;
+    /* Its words take no pointer, so a click on them is the toggle's (Group 66.10's picture
+       walk): a box's blur draws every row again (wizardRefreshSectionSummary), and the word
+       under the pointer, replaced before the mouse came up, lost the click. */
+    pointer-events: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1521,6 +1541,85 @@ body {
 .fcc-wiz-hint {
     font-size: var(--fcc-fs-small) !important;
 }
+/* Group 66.10: Edit Spool's list of Prusament's values for the filament
+   (inv_wizard.js, wizardRenderPrusaOffer). Light text on its dark box; the fill and
+   overwrite tags carry their own dark text (Bootstrap's bg-success with text-dark,
+   Edit Filament's import tags, read 3.4:1). */
+.fcc-wiz-offer {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid #3d6f80;
+    border-radius: 6px;
+    background: #10191d;
+    color: #e8e8e8;
+    font-size: var(--fcc-fs-small);
+}
+.fcc-wiz-offer-head { color: #a8e4ff; margin-bottom: 0.35rem; }
+.fcc-wiz-offer-line { color: #e8e8e8; }
+/* Its rows are list rows (the standing order's 14.4 px), and a row's label shrinks to the
+   list's width: at a phone's width with Large or Extra Large text, 15rem ran past the
+   list's border (review of Group 66.10, R-66.10-4 and -10). */
+.fcc-wiz-offer-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.75rem;
+    padding: 0.15rem 0;
+    font-size: var(--fcc-fs-row);
+}
+.fcc-wiz-offer-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+    min-width: min(15rem, 100%);
+    max-width: 100%;
+    cursor: pointer;
+}
+.fcc-wiz-offer-pick .form-check-input { margin: 0; flex-shrink: 0; }
+.fcc-wiz-offer-field { color: #fff; font-weight: 600; }
+.fcc-wiz-offer-vals { min-width: 0; overflow-wrap: anywhere; color: #e8e8e8; }
+.fcc-wiz-offer-was { color: #cfcfcf; }
+.fcc-wiz-offer-now { color: #fff; }
+.fcc-wiz-offer-tag { font-size: var(--fcc-fs-label); font-weight: normal; }
+.fcc-wiz-offer-tag-fill { background: #5fd49a; color: #06180e; }
+.fcc-wiz-offer-tag-over { background: #ffc107; color: #1a1300; }
+.fcc-wiz-offer-done { color: #7ee2a8; font-size: var(--fcc-fs-label); }
+.fcc-wiz-offer-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.45rem; }
+.fcc-wiz-offer-inline { margin-left: 0.35rem; }
+.fcc-wiz-offer-words { color: #ffe08a; margin-top: 0.35rem; }
+.fcc-wiz-offer-words:empty { display: none; }
+/* Group 66.10, call 1: the spool's total row's two keeps, on lines of their own under it,
+   and the keep a put-in total waits with. */
+.fcc-wiz-offer-keep {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0 0 0.15rem 1.6rem;
+    padding: 0;
+    border: 0;
+}
+.fcc-wiz-offer-keep legend {
+    float: none;
+    width: auto;
+    margin: 0 0 0.1rem;
+    padding: 0;
+    font-size: var(--fcc-fs-small);
+    color: #e8e8e8;
+}
+.fcc-wiz-offer-keep .form-check { margin: 0; min-height: 0; }
+.fcc-wiz-offer-keep .form-check-label { color: #fff; }
+.fcc-wiz-offer-keep .form-check-input:disabled ~ .form-check-label { opacity: 0.75; }
+.fcc-wiz-offer-keep-blocked { color: #ffe08a; font-size: var(--fcc-fs-small); }
+.fcc-wiz-offer-keep-why { color: #e8e8e8; font-size: var(--fcc-fs-small); margin-top: 0.1rem; }
+.fcc-wiz-offer-keep-said {
+    flex-basis: 100%;
+    margin-left: 1.6rem;
+    color: #e8e8e8;
+    font-size: var(--fcc-fs-small);
+}
+.fcc-wiz-offer-wline { margin-top: 0.3rem; }
+/* Prusament's total that neither keep can take: why it isn't offered. */
+.fcc-wiz-offer-line.fcc-wiz-offer-wblocked { color: #ffe08a; }
 
 /* ========================================= */
 /* LOCATION MANAGER COMPONENT STYLES         */
@@ -2734,6 +2833,13 @@ body {
     height: 100%;
     background: #0dcaf0;
     transition: width 0.25s;
+}
+/* Group 66.10's picture walk (Derek, 2026-12-06: "Leaving it blank just reads that it's full,
+   and nothing is wrong"): a bar FCC can't fill (no total known, or a total of 0 g) is striped
+   orange across its whole width, never a fill (a solid amber is a spool under 100 g), and
+   its hover and its tile's say why (inv_printer_status.js, _barWords). */
+.fcc-ps-th-bar[data-capacity] {
+    background: repeating-linear-gradient(135deg, #fd7e14 0 4px, rgba(0, 0, 0, 0.45) 4px 8px);
 }
 .fcc-ps-th-body {
     border-radius: 4px;

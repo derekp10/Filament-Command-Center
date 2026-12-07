@@ -2970,12 +2970,23 @@ window.promptPrusamentMatched = (res) => {
                 : `<button id="pm-update-temps" class="btn btn-sm btn-warning w-100 mt-2">Update to Prusament's spec</button>`}
         </div>` : '';
 
-    // L200 — spool weight-field corrections (total / tare), confirm-gated.
-    // used_weight is preserved server-side; remaining is recomputed from the
-    // corrected total. The `remaining` preview line makes the recompute
-    // explicit so the user sees exactly what the print history maps to.
+    // L200 — spool weight-field corrections (total / tare), confirm-gated. Since Group
+    // 66.10 a total's correction keeps the spool's used grams (the server writes the total
+    // alone) or its grams left (it moves the used weight with the total, in the same
+    // write), as the keep below chooses. An older FCC's answer (no keep) keeps the used
+    // grams, and its `remaining` preview line shows the grams left worked out again.
     const sw = res.spool_weight || null;
     const g = (v) => (v === null || v === undefined) ? '—' : `${Math.round(Number(v))}g`;
+    // Review of Group 66.10 (E6): tenths, as Edit Spool's list and the server's reasons, so
+    // a greyed-out keep's label never disagrees with the reason under it.
+    const gw = (v) => `${Math.round(Number(v) * 10) / 10} g`;
+    // Group 66.10, call 1 (Derek's rule (c), 2026-12-05): a total change keeps either the
+    // spool's used grams or its grams left, both shown under the total (`sw.keep`),
+    // starting on the server's choice (the grams left after a scale reading of them that
+    // still stands, else the used grams: the review's A1 / A2) and saying why; one that can't be made is greyed out with its
+    // reason. An answer from an older FCC (no `keep`) keeps the used grams, its
+    // remaining line drawn as before.
+    const keep = (sw && sw.keep && sw.keep.used && sw.keep.left) ? sw.keep : null;
     let weightHtml = '';
     if (sw && (sw.rows && sw.rows.length || sw.blocked)) {
         const rowLines = (sw.rows || []).map(r => `
@@ -2983,7 +2994,7 @@ window.promptPrusamentMatched = (res) => {
                 <span>${esc(r.label)}</span>
                 <span><span style="color:#adb5bd;">${g(r.current)}</span> &rarr; <span class="text-info fw-bold">${g(r.scanned)}</span></span>
             </div>`).join('');
-        const remLine = sw.remaining ? `
+        const remLine = (sw.remaining && !keep) ? `
             <div class="d-flex justify-content-between small text-light border-top border-secondary mt-1 pt-1">
                 <span>Remaining <span class="text-muted">(used ${g(sw.used)} kept)</span></span>
                 <span><span style="color:#adb5bd;">${g(sw.remaining.current)}</span> &rarr; <span class="text-success fw-bold">${g(sw.remaining.new)}</span></span>
@@ -2991,6 +3002,36 @@ window.promptPrusamentMatched = (res) => {
         // Group 66.2 (the grounding's C5): held while this very spool is open in Edit
         // Spool, whose next Save would write its old weights back over the correction.
         const heldByWizard = !!(sw.rows && sw.rows.length && editingThis);
+        let keepHtml = '';
+        // The walk check of 66.10's picture walk (D5): while Edit Spool holds the spool no keep
+        // is shown. Nothing can be updated here then, so FCC's pick read as what would happen;
+        // and the scan after the wizard closes works the keep out again, from the spool as its
+        // Save left it.
+        if (keep && !heldByWizard) {
+            // The words are Edit Spool's list's too (window.fccPrusaKeepWords, inv_core.js).
+            const kw = window.fccPrusaKeepWords(keep, gw);
+            const pick = kw.pick;
+            const one = (value, words, c) => {
+                const off = !!c.blocked;
+                return `<div class="form-check mb-0">
+                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}" data-fcc-scan-radio${(value === pick && !off) ? ' checked' : ''}${off ? ' disabled' : ''}>
+                    <label class="form-check-label small text-light" for="pm-keep-${value}">${esc(words)}</label>
+                    ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
+                </div>`;
+            };
+            // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the keep
+            // picked, as one plain line saying why; Change how… shows the two keeps, hidden till
+            // then (the one checked is what Update sends either way).
+            const changeBtn = `<button type="button" id="pm-keep-change" class="btn btn-sm btn-outline-info py-0 ms-1">Change how…</button>`;
+            const pickLine = kw.said ? `<div id="pm-keep-pick" class="small text-light border-top border-secondary mt-1 pt-1">${esc(kw.said)}
+                ${changeBtn}</div>` : '';
+            keepHtml = `${pickLine}<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1"${pickLine ? ' hidden' : ''}>
+                <legend class="small text-light mb-1" style="font-size: var(--fcc-fs-small); float: none;">When the total changes:</legend>
+                ${one('used', kw.used, keep.used)}
+                ${one('left', kw.left, keep.left)}
+                ${kw.why ? `<div class="small text-light mt-1">${esc(kw.why)}</div>` : ''}
+            </fieldset>`;
+        }
         const blockedLine = sw.blocked
             ? `<div class="text-warning small mt-1">⚠️ ${esc(sw.blocked)}</div>`
             : (heldByWizard ? `<div class="text-warning small mt-1">⚠️ ${esc(heldWords)}</div>` : '');
@@ -3001,7 +3042,9 @@ window.promptPrusamentMatched = (res) => {
                 <div class="text-success small mb-1">📦 Prusament's spec differs from this spool's weights:</div>
                 ${rowLines}
                 ${remLine}
+                ${keepHtml}
                 ${blockedLine}
+                <div id="pm-weight-notice" class="small mt-1" role="alert" style="display:none;"></div>
                 ${applyBtn}
             </div>`;
     }
@@ -3014,6 +3057,7 @@ window.promptPrusamentMatched = (res) => {
             ${filledHtml}
             ${conflictHtml}
             ${weightHtml}
+            <div id="pm-hold-note" class="small mt-1 text-info" role="status" style="display:none;"></div>
             <div class="d-flex gap-2 mt-2">
                 <button id="pm-queue-label" class="btn btn-sm btn-outline-info flex-fill">🏷️ Queue label</button>
                 <button id="pm-done" class="btn btn-sm btn-secondary flex-fill">Done</button>
@@ -3030,20 +3074,47 @@ window.promptPrusamentMatched = (res) => {
     });
     const ov = handle.element;
     const close = () => { try { handle.cleanup(); } catch (_) { /* noop */ } };
+    // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
+    // takes a section away from under the pointer, shields the next press, so the second
+    // press of a double click reaches nothing behind it (Group 62.3's rule). Only while the
+    // window is up: an answer that comes after it is gone shields nothing, and an Escape is
+    // no press. The check of the review's fixes ([10]): only a pointer's press (a click with
+    // a count, `detail`): a key's click has no second press, and shielded, a click a person
+    // made on the window's words just before an Enter on Done went nowhere.
+    const byPointer = (e) => !!(e && e.detail > 0);
+    const shield = () => { if (ov.isConnected && window.fccShieldNextPress) window.fccShieldNextPress(); };
+    const closeByPress = (e) => { if (byPointer(e)) shield(); close(); };
 
     const doneBtn = ov.querySelector('#pm-done');
-    if (doneBtn) doneBtn.onclick = close;
+    if (doneBtn) doneBtn.onclick = closeByPress;
+
+    // Group 66.10's picture walk (walk 1): Change how… shows the two keeps in the pick's line's
+    // place, the keyboard on the one checked. They come where the button was, so a pointer's
+    // press shields the next: a double click's second press changes no keep.
+    const changeBtn = ov.querySelector('#pm-keep-change');
+    if (changeBtn) changeBtn.onclick = (e) => {
+        const fs = ov.querySelector('#pm-keep');
+        if (!fs) return;
+        fs.hidden = false;
+        const line = ov.querySelector('#pm-keep-pick');
+        if (line) line.remove();
+        const to = fs.querySelector('input[name="pm-keep"]:checked:not(:disabled)')
+            || fs.querySelector('input[name="pm-keep"]:not(:disabled)');
+        if (to) to.focus();
+        if (byPointer(e)) shield();
+    };
 
     const queueBtn = ov.querySelector('#pm-queue-label');
-    if (queueBtn) queueBtn.onclick = () => {
+    if (queueBtn) queueBtn.onclick = (e) => {
         if (typeof window.addToQueueWithToast === 'function') {
             window.addToQueueWithToast({ id: sid, type: 'spool', display: name });
         }
-        close();
+        closeByPress(e);
     };
 
     const updateBtn = ov.querySelector('#pm-update-temps');
-    if (updateBtn) updateBtn.onclick = () => {
+    if (updateBtn) updateBtn.onclick = (e) => {
+        const pointer = byPointer(e);
         const data = { extra: {} };
         conflicts.forEach(c => {
             if (c.native) data[c.field] = Number(c.scanned);
@@ -3060,8 +3131,10 @@ window.promptPrusamentMatched = (res) => {
                 showToast(`🌡️ Updated ${conflicts.length} temp(s) on ${name} to Prusament's spec`, 'success', 4000);
                 const section = ov.querySelector('#pm-temp-section');
                 if (section && ov.querySelector('#pm-update-weights')) {
+                    if (pointer) shield();
                     section.remove();   // leave the weight-correction section actionable
                 } else {
+                    if (pointer) shield();
                     close();
                 }
             } else {
@@ -3077,46 +3150,186 @@ window.promptPrusamentMatched = (res) => {
     };
 
     // L200 — apply the spool weight corrections. Sends the backend's computed
-    // `updates` (used-preserving — never includes used_weight) to the dedicated
+    // `updates` (the total and the empty weight: never the used weight, which the route
+    // moves itself for a keep of the grams left, Group 66.10) to the dedicated
     // /api/spool/prusament_apply_weights, which RE-VALIDATES against the live
     // spool (refuses if it would archive/unassign or resurrect the spool) and
     // surfaces LAST_SPOOLMAN_ERROR on reject. Closes only the weight section if
     // a temp-conflict section is still pending, so a spool needing both fixes
     // isn't forced into a second scan.
     const weightBtn = ov.querySelector('#pm-update-weights');
+    // Group 66.10, call 1: the toast layer is under this window, so what an answer says
+    // is said on the weight section too.
+    // Group 66.10's picture walk (Derek, 2026-12-06, walk 9: "Wait for each answer", then
+    // "Hold on a refusal"): an Update holds the next scan until its answer is in, so each
+    // answer is said on its own spool's window. A second Prusament scan used to open its
+    // window in this one's place while the answer was on its way, and the answer was said
+    // there on a line of its own (#pm-late-notices: review of Group 66.10, E9), which read
+    // as the spool on screen ("I read it as that current spool on first glance"). A success
+    // frees the scans at once; a refusal, or no answer, keeps this window up with its words,
+    // and the scans wait until it closes (Done, Escape, or any close), which it says
+    // (#pm-hold-note). A window closed while its answer is on its way frees them when the
+    // answer comes, its words then a toast (and the Activity Log line below).
+    const toneClass = (tone) => (tone === 'error' ? 'text-danger' : (tone === 'success' ? 'text-success' : 'text-warning'));
+    const sayOnWeights = (msg, tone) => {
+        if (!ov.isConnected) return;
+        const n = ov.querySelector('#pm-weight-notice');
+        if (!n) return;
+        n.textContent = msg || '';
+        n.className = `small mt-1 ${toneClass(tone)}`;
+        n.style.display = msg ? '' : 'none';
+    };
+    // An answer for a window that is gone (closed while it was on its way): its toast may be
+    // under another window, so the Activity Log hears it too, unless the server wrote a line
+    // of its own (`logged`).
+    const logLate = (d, msg, level) => {
+        if (!ov.isConnected && !(d && d.logged) && window.logClientEvent) {
+            window.logClientEvent(`${level === 'ERROR' ? '❌' : '⚠️'} ${esc(msg)}`, level);
+        }
+    };
+    const named = (m) => (String(m).includes(`#${sid}`) ? String(m) : `Spool #${sid}: ${m}`);
     if (weightBtn && sw && sw.updates && Object.keys(sw.updates).length) {
-        weightBtn.onclick = () => {
+        let releaseScans = null;
+        let answering = false;
+        const freeScans = () => { const r = releaseScans; releaseScans = null; if (r) r(); };
+        // The walk check (D3, point 3): while the answer is out the window says the next scan
+        // waits for it (it said nothing until the answer came); after a refusal, until Done.
+        const WAIT_WORDS = "The next scan waits for FCC's answer.";
+        const DONE_WORDS = 'The next scan waits until you press Done.';
+        const holdNote = (words) => {
+            const n = ov.querySelector('#pm-hold-note');
+            if (!n) return;
+            n.textContent = words || '';
+            n.style.display = words ? '' : 'none';
+        };
+        // Any close: Done, Escape, Queue label, a success's own close. An answer still on
+        // its way frees the scans when it comes.
+        const onClosed = (ev) => {
+            if (!ev || !ev.detail || ev.detail.element !== ov) return;
+            document.removeEventListener('fcc:overlay-closed', onClosed);
+            if (!answering) freeScans();
+        };
+        document.addEventListener('fcc:overlay-closed', onClosed);
+        weightBtn.onclick = (e) => {
+            const pointer = byPointer(e);
             weightBtn.disabled = true;
             weightBtn.textContent = 'Updating…';
-            fetch('/api/spool/prusament_apply_weights', {
+            sayOnWeights('');
+            holdNote(WAIT_WORDS);
+            answering = true;
+            // The walk check (D1): what the page's dim says if this window goes before the answer.
+            if (!releaseScans && window.fccScansWait) releaseScans = window.fccScansWait(ov, {
+                waiting: `⏳ Waiting for FCC's answer to Spool #${sid}'s weight update: the next scan waits for it.`,
+            });
+            // Group 66.10, call 1: the keep chosen, and the total and empty weight this
+            // window showed, which the server checks the spool still has before it writes.
+            const body = { spool_id: sid, updates: sw.updates };
+            if (keep) {
+                const chosen = ov.querySelector('input[name="pm-keep"]:checked');
+                body.keep = chosen ? chosen.value : (keep.default === 'left' ? 'left' : 'used');
+            }
+            const expected = {};
+            (sw.rows || []).forEach((r) => {
+                if (r && (r.key === 'initial_weight' || r.key === 'spool_weight')) {
+                    expected[r.key] = (r.current === undefined) ? null : r.current;
+                }
+            });
+            // Review of Group 66.10 (B2): a total's keep was chosen against the used grams this
+            // window showed; the server writes nothing when they moved since (a print charged,
+            // a weighing elsewhere), as Edit Spool's list sends them.
+            if (sw.updates.initial_weight != null && sw.used != null && isFinite(Number(sw.used))) {
+                expected.used_weight = Number(sw.used);
+            }
+            // The check of the review's fixes (B2): and the weighing it was chosen against (null
+            // for none), as Edit Spool's list sends it: a weighing since, even one within a gram
+            // of the record, refuses the change.
+            if (sw.updates.initial_weight != null && keep) {
+                expected.weighed_at = (keep.weighed && keep.weighed.at != null) ? keep.weighed.at : null;
+            }
+            if (Object.keys(expected).length) body.expected = expected;
+            // Review of Group 66.10 (E8): an answer that never came, and one FCC couldn't read
+            // (not JSON), may hide a write that landed: the toast says what the notice says, and
+            // the Activity Log hears it (the server wrote nothing it could). Only those: an
+            // error while an answer is shown is no lost answer.
+            // With a time limit (walk 9): the scans wait for this answer.
+            window.fetchT('/api/spool/prusament_apply_weights', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ spool_id: sid, updates: sw.updates }),
-            }).then(r => r.json()).then(d => {
-                if (d && d.status === 'success') {
-                    showToast(`📦 Updated weights on Spool #${sid} from Prusament scan`, 'success', 4000);
+                body: JSON.stringify(body),
+            }, 30000).then(
+                (r) => r.json().then((d) => d, () => ({ __unread: "FCC's answer couldn't be read" })),
+                () => ({ __unread: "FCC didn't answer" }),
+            ).then(d => {
+                answering = false;
+                const gone = !ov.isConnected;
+                // A refusal, or no answer: the scans wait until this window closes, which it
+                // says; a window already gone frees them now.
+                const holdOn = () => { if (gone) freeScans(); else holdNote(DONE_WORDS); };
+                if (d && d.__unread) {
+                    const msg = `${d.__unread}, so Spool #${sid}'s weights may or may not have changed. Scan its QR again to see them.`;
+                    showToast(msg, 'error', 7000);
+                    sayOnWeights(msg, 'error');
+                    if (window.logClientEvent) window.logClientEvent(`⚠️ ${esc(msg)}`, 'WARNING');
+                    weightBtn.disabled = false;     // a second press is checked against the spool first
+                    weightBtn.textContent = '📦 Update spool weights';
+                    holdOn();
+                } else if (d && d.status === 'success') {
+                    const kept = (d.keep === 'left' && d.left != null) ? `, kept its ${gw(d.left)} left`
+                        : ((d.keep === 'used' && d.used != null) ? `, kept its ${gw(d.used)} used` : '');
+                    showToast(`📦 Updated Spool #${sid}'s weights from its Prusament page${kept}`, 'success', 4000);
                     // Nudge the live surfaces (buffer / details) to repaint with
                     // the corrected remaining without waiting for the next pulse.
                     try { document.dispatchEvent(new CustomEvent('inventory:sync-pulse')); } catch (_) { /* noop */ }
-                    const section = ov.querySelector('#pm-weight-section');
-                    if (section && ov.querySelector('#pm-update-temps')) {
-                        section.remove();   // leave the temp-conflict section actionable
-                    } else {
-                        close();
+                    // A window already gone: its toast says it, and the server's own line is in
+                    // the Activity Log.
+                    if (!gone) {
+                        const section = ov.querySelector('#pm-weight-section');
+                        if (pointer) shield();
+                        if (section && ov.querySelector('#pm-update-temps')) {
+                            section.remove();   // leave the temp-conflict section actionable
+                        } else {
+                            close();
+                        }
                     }
-                } else if (d && d.status === 'blocked') {
-                    // Live re-validation refused (archived / would-archive). Not an
-                    // error — surface the reason and disable the button.
-                    showToast(d.msg || 'Weight update not applied', 'warning', 8000);
+                    holdNote('');
+                    freeScans();                // a success goes straight on (walk 9)
+                } else if (d && (d.status === 'blocked' || d.status === 'changed' || d.status === 'noop')) {
+                    // Live re-validation refused (archived / would-archive), the spool's
+                    // total, empty weight or used grams are no longer what this window
+                    // showed (Group 66.10), or it holds them already. Not an error: say why
+                    // and leave the button off, a new scan shows the spool as it is now.
+                    const msg = named(d.msg || 'Weight update not applied');
+                    showToast(msg, 'warning', 8000);
+                    sayOnWeights(msg, 'warning');
+                    // The server writes no Activity Log line for these but `changed` (its answer
+                    // says `logged`): one whose window is gone is logged here (review of Group
+                    // 66.10, E9).
+                    logLate(d, msg, 'WARNING');
                     weightBtn.textContent = 'Not applied';
+                    // The walk check (D3, point 2): nothing to change refuses nothing, so the
+                    // scans go on at once, the window saying why above; a refusal holds them.
+                    if (d.status === 'noop') {
+                        holdNote('');
+                        freeScans();
+                    } else {
+                        holdOn();
+                    }
                 } else {
-                    showToast((d && (d.msg || d.error)) || 'Weight update rejected', 'error', 7000);
+                    const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
+                    showToast(msg, 'error', 7000);
+                    sayOnWeights(msg, 'error');
+                    // The check of the review's fixes (E9): an error the server logged nothing of
+                    // (a spool it couldn't read, its own failure) is logged when its window is gone.
+                    logLate(d, msg, 'ERROR');
                     weightBtn.disabled = false;
                     weightBtn.textContent = '📦 Update spool weights';
+                    holdOn();
                 }
-            }).catch(() => {
-                showToast('Weight update failed (network)', 'error', 7000);
-                weightBtn.disabled = false;
-                weightBtn.textContent = '📦 Update spool weights';
+            }).catch((err) => {
+                // Never leave the scans waiting on a page error.
+                console.error('Prusament weights', err);
+                answering = false;
+                holdNote('');
+                freeScans();
             });
         };
     }
