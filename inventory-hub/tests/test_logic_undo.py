@@ -76,8 +76,14 @@ def mock_locations():
         # one-spool head.
         import locations_db as _real_locations_db
         for _name in ("norm_slot", "box_slot_claims", "place_capacity", "holds_one_spool_place",
-                      "head_holds_one_spool", "known_room_of"):
+                      "head_holds_one_spool", "known_room_of", "usable_rows"):
             setattr(mock_db, _name, getattr(_real_locations_db, _name))
+        # Group 67.6: the engine reads the file through load_locations_checked
+        # ((rows, None), or (None, why) for a file it couldn't read). A mock's answer
+        # unpacked to nothing; this one answers the stand-in's rows, as the real one
+        # answers load_locations_list's.
+        mock_db.load_locations_checked.side_effect = lambda: (
+            _real_locations_db.usable_rows(mock_db.load_locations_list()), None)
         yield mock_db
 
 @pytest.fixture
