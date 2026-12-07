@@ -2830,6 +2830,13 @@ body {
     background: #0dcaf0;
     transition: width 0.25s;
 }
+/* Group 66.10's picture walk (Derek, 2026-12-06: "Leaving it blank just reads that it's full,
+   and nothing is wrong"): a bar FCC can't fill (no total known, or a total of 0 g) is striped
+   orange across its whole width, never a fill (a solid amber is a spool under 100 g), and
+   its hover and its tile's say why (inv_printer_status.js, _barWords). */
+.fcc-ps-th-bar[data-capacity] {
+    background: repeating-linear-gradient(135deg, #fd7e14 0 4px, rgba(0, 0, 0, 0.45) 4px 8px);
+}
 .fcc-ps-th-body {
     border-radius: 4px;
     padding: 4px 6px;

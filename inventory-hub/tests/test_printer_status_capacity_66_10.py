@@ -109,7 +109,12 @@ def test_the_bar_is_a_share_of_the_spools_total(widget):
     assert bars["ZC-2"]["width"] == "40%", bars          # was 30%: 300 of an assumed 1000
     assert bars["ZC-4"]["width"] == "100%", bars
     for th in ("ZC-1", "ZC-2", "ZC-4"):
-        assert not bars[th]["unknown"] and bars[th]["title"] == "", bars
+        assert not bars[th]["unknown"] and not bars[th]["capacity"], bars
+    # Group 66.10's picture walk: every bar says what it is a share of (RED on 430db1bb: no title).
+    assert bars["ZC-1"]["title"] == "The bar shows 250 g left of its 500 g total.", bars
+    assert bars["ZC-2"]["title"] == ("The bar shows 300 g left of 750 g, its filament's net weight "
+                                     "(the spool has no total of its own)."), bars
+    assert bars["ZC-4"]["title"] == "The bar shows 600 g left of its 500 g total.", bars
 
 
 def test_a_spool_with_no_total_known_gets_no_fill_and_says_why(widget):
@@ -120,6 +125,7 @@ def test_a_spool_with_no_total_known_gets_no_fill_and_says_why(widget):
     assert bars["ZC-3"]["unknown"], bars
     assert "total" in bars["ZC-3"]["title"] and "1000" not in bars["ZC-3"]["title"], bars
     assert "none of its own" in bars["ZC-3"]["title"], bars
+    assert bars["ZC-3"]["title"].startswith("The bar can't show how much is left: "), bars
 
 
 def test_a_spool_whose_total_is_0_g_says_so(widget):
@@ -130,7 +136,7 @@ def test_a_spool_whose_total_is_0_g_says_so(widget):
     bars = widget.evaluate(BARS_JS)
     assert bars["ZC-5"]["width"] == "0%", bars
     assert bars["ZC-5"]["capacity"] == "zero", bars
-    assert bars["ZC-5"]["title"] == ("This spool's total is 0 g, so the bar shows nothing. "
+    assert bars["ZC-5"]["title"] == ("The bar can't show how much is left: this spool's total is 0 g. "
                                      "Set its total in Edit Spool."), bars
 
 
@@ -142,3 +148,52 @@ def test_a_change_of_total_alone_redraws_the_bar(widget):
         for th in FLEET["ZZ Capacity"]["toolheads"]]}}
     _feed(widget, fleet)
     assert widget.evaluate(BARS_JS)["ZC-2"]["width"] == "50%"     # 300 of 600, the grams unchanged
+
+
+# --- Group 66.10's picture walk (Derek, 2026-12-06) ------------------------------------------
+# "Leaving it blank just reads that it's full, and nothing is wrong": a bar FCC can't fill is
+# striped orange across its width, and the tile's own hover says what the bar is a share of.
+
+LOOK_JS = """() => Object.fromEntries(Array.from(document.querySelectorAll(
+    '#printer-status-widget .fcc-ps-th[data-toolhead]')).map((t) => {
+        const bar = t.querySelector('.fcc-ps-th-bar');
+        const cs = getComputedStyle(bar);
+        return [t.dataset.toolhead, {image: cs.backgroundImage, tile: t.getAttribute('title') || ''}];
+    }))"""
+
+
+def test_a_bar_fcc_cant_fill_is_striped_orange(widget):
+    """RED on 430db1bb: the track stayed its faint grey, which read as nothing wrong."""
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    look = widget.evaluate(LOOK_JS)
+    for th in ("ZC-3", "ZC-5"):
+        assert "repeating-linear-gradient" in look[th]["image"], look
+        assert "rgb(253, 126, 20)" in look[th]["image"], look
+    for th in ("ZC-1", "ZC-2", "ZC-4"):
+        assert look[th]["image"] == "none", look
+
+
+def test_the_tiles_hover_says_what_the_bar_shows(widget):
+    """The bar is 6 px tall, so its own hover is hard to find: the tile's says it too.
+    RED on 430db1bb."""
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    look = widget.evaluate(LOOK_JS)
+    assert "250g remaining. The bar shows 250 g left of its 500 g total. Click to open ZC-1" in look["ZC-1"]["tile"], look
+    assert "The bar can't show how much is left: FCC doesn't know this spool's total" in look["ZC-3"]["tile"], look
+    assert "this spool's total is 0 g. Set its total in Edit Spool. Click to open ZC-5" in look["ZC-5"]["tile"], look
+
+
+def test_a_total_that_becomes_the_spools_own_redraws_the_words(widget):
+    """The same grams, now the spool's own total instead of its filament's: the words follow
+    (the render hash counts where the total comes from). RED on 430db1bb."""
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    _feed(widget, FLEET)
+    fleet = {"ZZ Capacity": {**FLEET["ZZ Capacity"], "toolheads": [
+        dict(th, item=dict(th["item"], initial_weight=750)) if th["id"] == "ZC-2" else th
+        for th in FLEET["ZZ Capacity"]["toolheads"]]}}
+    _feed(widget, fleet)
+    bars = widget.evaluate(BARS_JS)
+    assert bars["ZC-2"]["width"] == "40%", bars
+    assert bars["ZC-2"]["title"] == "The bar shows 300 g left of its 750 g total.", bars

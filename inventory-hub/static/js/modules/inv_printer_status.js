@@ -262,10 +262,29 @@
         const n = _capacityRaw(it);
         return (isFinite(n) && n > 0) ? n : null;
     };
-    // The render hash's part: a total of 0 g and no total draw different titles (D6).
+    // The total is the filament's net weight: the item says so by a null `initial_weight`
+    // beside its `capacity` (an older FCC's item has no `capacity`, and reads its own).
+    const _capacityFromFilament = (it) => !!it && Object.prototype.hasOwnProperty.call(it, 'capacity')
+        && (it.initial_weight === null || it.initial_weight === undefined || it.initial_weight === '');
+    // The render hash's part: a total of 0 g and no total draw different titles (D6), and so
+    // does a total that is the filament's (Group 66.10's picture walk).
     const _capacityKey = (it) => {
         const n = _capacityRaw(it);
-        return isFinite(n) ? String(Math.round(n * 10) / 10) : 'none';
+        return isFinite(n) ? String(Math.round(n * 10) / 10) + (_capacityFromFilament(it) ? 'f' : '') : 'none';
+    };
+    // Group 66.10's picture walk (Derek, 2026-12-06: "it should be noted somewhere that the
+    // progress bar on those are based on total weight, and if it isn't available, it should
+    // mention that"): what the bar is a share of, in its hover and its tile's.
+    const _grams = (n) => `${Math.round(Number(n) * 10) / 10} g`;
+    const _barWords = (it, weight, capacity, rawCap) => {
+        if (capacity !== null) {
+            return _capacityFromFilament(it)
+                ? `The bar shows ${_grams(weight)} left of ${_grams(capacity)}, its filament's net weight (the spool has no total of its own).`
+                : `The bar shows ${_grams(weight)} left of its ${_grams(capacity)} total.`;
+        }
+        return isFinite(rawCap)
+            ? `The bar can't show how much is left: this spool's total is ${_grams(rawCap)}. Set its total in Edit Spool.`
+            : "The bar can't show how much is left: FCC doesn't know this spool's total (it has none of its own, and its filament has no net weight). Set its total in Edit Spool.";
     };
 
     // Group 42.4 — a toolhead holds one spool (Derek: "If looking at the
@@ -402,12 +421,14 @@
         const capacity = _capacity(it);
         const pct = capacity === null ? 0 : Math.max(0, Math.min(100, (weight / capacity) * 100));
         // Review of Group 66.10 (D6): a total of 0 g is a total (the server's rule keeps an
-        // own 0), and its title says so, never that the spool has none of its own.
+        // own 0), and its title says so, never that the spool has none of its own. Group
+        // 66.10's picture walk (Derek: "Leaving it blank just reads that it's full, and
+        // nothing is wrong"): a bar FCC can't fill is striped orange (global.css,
+        // .fcc-ps-th-bar[data-capacity]), and every bar says what it is a share of.
         const rawCap = _capacityRaw(it);
-        const barUnknown = capacity !== null ? ''
-            : (isFinite(rawCap)
-                ? ` data-capacity="zero" title="This spool's total is ${Math.round(rawCap * 10) / 10} g, so the bar shows nothing. Set its total in Edit Spool."`
-                : ` data-capacity="unknown" title="FCC doesn't know this spool's total (it has none of its own, and its filament has no net weight), so the bar shows nothing. Set its total in Edit Spool."`);
+        const barWords = _barWords(it, weight, capacity, rawCap);
+        const barAttrs = (capacity !== null ? '' : ` data-capacity="${isFinite(rawCap) ? 'zero' : 'unknown'}"`)
+            + ` title="${_esc(barWords)}"`;
         const barColor = _weightPalette(weight);
         const chipHtml = window.SpoolCardBuilder
             ? window.SpoolCardBuilder.buildCard(it, 'printer-status', {})
@@ -431,8 +452,8 @@
             <div class="fcc-ps-th${unboundCls}" ${positionAttr}
                  data-spool-id="${it.id}"
                  style="cursor:pointer;${unboundBorder}"
-                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${Math.round(weight)}g remaining. Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
-                <div class="fcc-ps-th-bar"${barUnknown}>
+                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${Math.round(weight)}g remaining. ${_esc(barWords)} Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
+                <div class="fcc-ps-th-bar"${barAttrs}>
                     <div class="fcc-ps-th-bar-fill" style="width:${pct}%; background:${barColor};"></div>
                 </div>
                 <div class="fcc-ps-th-body" style="background:${bodyBg};">

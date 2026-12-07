@@ -319,9 +319,17 @@ def test_the_hover_text_still_names_the_spool_in_full(widget):
 
     PIN UPDATED DELIBERATELY (Group 50.3, 2026-10-29): it also says what a
     click does. It said "click to Quick-Swap", but a click opens the head in
-    the Location Manager (what it holds, and its Quick-Swap slots)."""
+    the Location Manager (what it holds, and its Quick-Swap slots).
+
+    PIN UPDATED DELIBERATELY (Group 66.10's picture walk, 2026-12-06; Derek: "it should be
+    noted somewhere that the progress bar on those are based on total weight, and if it
+    isn't available, it should mention that"): it also says what the bar is a share of."""
     tiles = _tiles(widget, "Standard")
     tail = "Click to open {0}: what it holds, and its Quick-Swap slots."
-    assert tiles["ZT-4"]["title"] == f"ZT-4 — #9604 {LONG} — 0g remaining. " + tail.format("ZT-4"), tiles["ZT-4"]
-    assert tiles["ZT-2"]["title"] == "ZT-2 — #9602 Transition Spool — 1000g remaining. " + tail.format("ZT-2")
-    assert tiles["ZT-3"]["title"] == "ZT-3 — #9603 — 0g remaining. " + tail.format("ZT-3"), tiles["ZT-3"]
+    assert tiles["ZT-4"]["title"] == (f"ZT-4 — #9604 {LONG} — 0g remaining. "
+                                      "The bar shows 0 g left of its 1000 g total. " + tail.format("ZT-4")), tiles["ZT-4"]
+    assert tiles["ZT-2"]["title"] == ("ZT-2 — #9602 Transition Spool — 1000g remaining. "
+                                      "The bar shows 1000 g left of its 1000 g total. " + tail.format("ZT-2"))
+    assert tiles["ZT-3"]["title"] == ("ZT-3 — #9603 — 0g remaining. The bar can't show how much is left: FCC "
+                                      "doesn't know this spool's total (it has none of its own, and its filament "
+                                      "has no net weight). Set its total in Edit Spool. " + tail.format("ZT-3")), tiles["ZT-3"]
