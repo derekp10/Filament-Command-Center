@@ -260,8 +260,16 @@ def _read_record(kind, rid):
         outcome = 'gone' if isinstance(rec, dict) else 'unread'
     else:
         outcome = 'none'
-    _READ_OUTCOMES.last = {**(getattr(_READ_OUTCOMES, 'last', None) or {}), kind: (_id_key(rid), outcome)}
+    _note_read(kind, rid, outcome)
     return rec, answered, what
+
+
+def _note_read(kind, rid, outcome):
+    """Notes how this thread's read of `kind` `rid` went, for read_outcome. Kinds:
+    'spool' and 'filament' (_read_record), and 'legacy' (Group 67.6: the legacy-id
+    lookups, keyed by the legacy id, 'gone' when Spoolman answered and nothing
+    holds that id)."""
+    _READ_OUTCOMES.last = {**(getattr(_READ_OUTCOMES, 'last', None) or {}), kind: (_id_key(rid), outcome)}
 
 
 def _id_key(rid):
@@ -3686,23 +3694,41 @@ def find_spools_by_legacy_id(legacy_id):
     Used by `find_spool_by_legacy_id` for backward-compatible
     single-id callers, and by `resolve_scan` to detect the ambiguous
     case (same legacy id mapped to multiple spools — Item 3.6).
+
+    Group 67.6: how the lookup went is noted for read_outcome('legacy',
+    legacy_id): 'record' (found spools), 'gone' (Spoolman answered, and no
+    filament holds the id), 'unread' (an answer FCC couldn't use: an error
+    status, or a body that isn't the list), 'none' (no answer). Its [] then
+    reads as "couldn't read" where it was read as "not found".
     """
     sm_url, _ = config_loader.get_api_urls()
     legacy_id = str(legacy_id).strip()
+    stage = 'none'
     try:
         fil_resp = requests.get(f"{sm_url}/api/v1/filament", timeout=5)
+        stage = 'unread'
+        if not fil_resp.ok:
+            state.logger.warning(f"Legacy Spool Lookup: the filament list answered "
+                                 f"HTTP {fil_resp.status_code}: {_log_body(fil_resp)}")
+            _note_read('legacy', legacy_id, 'unread')
+            return []
         target_filament_id = None
-        if fil_resp.ok:
-            for fil in parse_inbound_data(fil_resp.json()):
-                ext = str(fil.get('external_id', '')).strip().replace('"', '')
-                if ext == legacy_id:
-                    target_filament_id = fil['id']
-                    break
+        for fil in parse_inbound_data(fil_resp.json()):
+            ext = str(fil.get('external_id', '')).strip().replace('"', '')
+            if ext == legacy_id:
+                target_filament_id = fil['id']
+                break
         if not target_filament_id:
+            _note_read('legacy', legacy_id, 'gone')
             return []
 
+        stage = 'none'
         spool_resp = requests.get(f"{sm_url}/api/v1/spool", timeout=5)
+        stage = 'unread'
         if not spool_resp.ok:
+            state.logger.warning(f"Legacy Spool Lookup: the spool list answered "
+                                 f"HTTP {spool_resp.status_code}: {_log_body(spool_resp)}")
+            _note_read('legacy', legacy_id, 'unread')
             return []
 
         non_empty = []
@@ -3715,9 +3741,11 @@ def find_spools_by_legacy_id(legacy_id):
                     empty.append(spool)
         non_empty.sort(key=lambda s: s.get('id', 0))
         empty.sort(key=lambda s: s.get('id', 0))
+        _note_read('legacy', legacy_id, 'record' if (non_empty or empty) else 'gone')
         return non_empty + empty
     except Exception as e:
         state.logger.error(f"Legacy Spool Lookup Error: {e}")
+        _note_read('legacy', legacy_id, stage)
         return []
 
 
@@ -3737,17 +3765,30 @@ def find_spool_by_legacy_id(legacy_id, strict_mode=False):
     return None
 
 def find_filament_by_legacy_id(legacy_id):
-    """Finds a filament definition directly by legacy ID."""
+    """Finds a filament definition directly by legacy ID. Group 67.6: how the
+    lookup went is noted for read_outcome('legacy', legacy_id), as in
+    find_spools_by_legacy_id, so its None reads as "couldn't read" where it was
+    read as "not found"."""
     sm_url, _ = config_loader.get_api_urls()
     legacy_id = str(legacy_id).strip()
+    stage = 'none'
     try:
         resp = requests.get(f"{sm_url}/api/v1/filament", timeout=5)
+        stage = 'unread'
         if resp.ok:
             for fil in parse_inbound_data(resp.json()):
                 ext = str(fil.get('external_id', '')).strip().replace('"','')
                 if ext == legacy_id:
+                    _note_read('legacy', legacy_id, 'record')
                     return fil['id']
-    except Exception as e: state.logger.error(f"Legacy Filament Lookup Error: {e}")
+            _note_read('legacy', legacy_id, 'gone')
+            return None
+        state.logger.warning(f"Legacy Filament Lookup: the filament list answered "
+                             f"HTTP {resp.status_code}: {_log_body(resp)}")
+        _note_read('legacy', legacy_id, 'unread')
+    except Exception as e:
+        state.logger.error(f"Legacy Filament Lookup Error: {e}")
+        _note_read('legacy', legacy_id, stage)
     return None
 
 def hex_to_rgb(hex_str):

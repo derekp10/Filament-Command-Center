@@ -2118,7 +2118,19 @@ def api_identify_scan():
     if res.get('type') == 'assignment':
         target = str(res.get('location', '')).strip().upper()
         slot = str(res.get('slot', '')).strip()
-        loc_list = locations_db.load_locations_list()
+        # Group 67.6 (C12): read as resolve_scan reads it. A file FCC couldn't read
+        # answered an HTML 500 (one that isn't valid JSON) or "invalid target" for
+        # a place that exists (one the disk refused: it read as no locations), and
+        # a hand-edited row with no LocationID raised out of the map below.
+        loc_list, loc_unread = locations_db.load_locations_checked()
+        if loc_list is None:
+            state.logger.warning(f"Slot scan {target}:SLOT:{slot}: couldn't read the "
+                                 f"locations file: {loc_unread}")
+            state.add_log_entry(
+                f"⚠️ Slot scan <b>{html.escape(target, quote=False)}</b> slot "
+                f"{html.escape(slot, quote=False)} did nothing: FCC couldn't read the "
+                f"locations file.", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": logic.LOCATIONS_UNREAD_SLOT_SCAN})
         loc_info_map = {row['LocationID'].upper(): row for row in loc_list}
         tgt_info = loc_info_map.get(target)
 

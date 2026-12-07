@@ -5,6 +5,7 @@ import contextlib
 import shutil
 import tempfile
 import threading
+import time
 import state  # type: ignore
 
 # ---------------------------------------------------------------------------
@@ -190,6 +191,76 @@ def forget_read_failure():
     """Clears last_read_failed() before a read whose answer will be checked, so an
     earlier failed read on this thread is never taken for this one's."""
     _LAST_READ.failed = False
+
+
+# Group 67.6: a reader that keys rows by id skips a row it can't key, and says so in
+# hub.log at most once every 10 minutes (the dashboard's heartbeat reads every few
+# seconds).
+_BAD_ROWS_EVERY_S = 600.0
+_bad_rows_said_at = None
+
+
+def usable_rows(rows):
+    """The rows of a locations list a reader can key by id: dicts whose LocationID
+    is text (Group 67.6). A hand-edited row with no LocationID, or one holding a
+    number, raised out of every reader that keys rows by `row['LocationID'].upper()`:
+    an HTML 500 for every move, and for any scan of a word. The rows it skips are
+    named in hub.log by their place in the file, counting from 1, at most once every
+    10 minutes. A blank LocationID is text, and stays."""
+    global _bad_rows_said_at
+    good, bad = [], []
+    for n, row in enumerate(rows if isinstance(rows, list) else [], 1):
+        if isinstance(row, dict) and isinstance(row.get('LocationID'), str):
+            good.append(row)
+        else:
+            bad.append(n)
+    if bad:
+        now = time.monotonic()
+        if _bad_rows_said_at is None or now - _bad_rows_said_at >= _BAD_ROWS_EVERY_S:
+            _bad_rows_said_at = now
+            shown = ", ".join(str(n) for n in bad[:10]) + (" …" if len(bad) > 10 else "")
+            state.logger.warning(
+                f"locations.json: {len(bad)} row(s) have no LocationID FCC can read "
+                f"(row {shown}), so FCC skips them. Fix them in the file by hand.")
+    return good
+
+
+def load_locations_checked():
+    """(rows, None) or (None, why): locations.json read for a reader that mustn't
+    take a file it couldn't read for one holding no locations (Group 67.6): a scan
+    of a location's id, the slot-label scan, the move engine. A file that isn't
+    valid JSON raises out of load_locations_list (LocationsCorruptError), and one
+    the disk refused comes back as [] with last_read_failed(); either answers
+    (None, why), `why` for hub.log. The rows are usable_rows'. A stand-in for
+    load_locations_list in a test is called as the real one is."""
+    forget_read_failure()
+    try:
+        rows = load_locations_list()
+    except Exception as e:
+        return None, " ".join(f"{type(e).__name__}: {e}".split())
+    if last_read_failed():
+        return None, "the file couldn't be opened (hub.log's JSON Read Error line says why)"
+    return usable_rows(rows), None
+
+
+def _unreadable_prior():
+    """Why a save mustn't replace locations.json, or None (Group 67.6). FCC's last
+    read of it on this thread failed (load_locations_list answered [] for a file the
+    disk refused, and the list being saved may have been built from that), or the
+    file is there but can't be read now. Either way the save could replace rows FCC
+    never read: a read-modify-write that adds one row to that [] would leave the file
+    holding only that row. A file that isn't there reads as None, and so does one
+    that isn't valid JSON: load_locations_list raises for it before any save that
+    read it, and a save that read nothing (a repair) may replace it."""
+    if last_read_failed():
+        return "FCC's read of it just before this save failed"
+    try:
+        if os.path.exists(JSON_FILE):
+            with open(JSON_FILE, 'rb') as f:
+                f.read()
+    except OSError as e:
+        return " ".join(f"it can't be read ({type(e).__name__}: {e})".split())
+    return None
 
 
 def load_locations_list():
@@ -434,6 +505,16 @@ def save_locations_list(new_list):
     # ignore the result are unaffected, but a migration can now log honestly
     # instead of claiming success after a silent save failure.
     if not new_list:
+        return False
+
+    # Group 67.6: never replace a file FCC couldn't read. load_locations_list
+    # answers [] for one the disk refused, so a read-modify-write that adds a row
+    # would leave the file holding only that row.
+    unread = _unreadable_prior()
+    if unread:
+        state.logger.critical(
+            f"🚫 locations.json save REFUSED — {unread}, so this save could replace "
+            f"locations FCC never read. No changes written.")
         return False
 
     # Group-34 Phase 0 — write-time orphan guard. Refuse to persist a row that
@@ -2259,7 +2340,7 @@ def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
             if other_up and other_up in reverse and not is_printer_sentinel(other_up):
                 warnings.append((
                     reverse[other_up][0], other_up,
-                    f"already bound by {other['LocationID']} slot {other_slot}"
+                    f"already bound by {other.get('LocationID') or 'a box with no LocationID'} slot {other_slot}"
                 ))
 
     # isinstance, not `or {}`: `dict("some string")` raised ValueError. A non-dict

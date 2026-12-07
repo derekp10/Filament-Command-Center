@@ -975,6 +975,37 @@ def _resolve_legacy_spool_lookup(legacy_id):
     return {'type': 'ambiguous', 'legacy_id': str(legacy_id), 'candidates': candidates}
 
 
+# Group 67.6: the words for a check FCC couldn't make. hub.log keeps what went wrong
+# (the locations file's own error, or what Spoolman answered).
+LOCATIONS_UNREAD_SCAN = ("Couldn't read the locations file, so FCC couldn't check that scan. "
+                         "Scan it again in a moment.")
+LOCATIONS_UNREAD_SLOT_SCAN = ("Couldn't read the locations file, so nothing was moved. "
+                              "Scan it again in a moment.")
+LOCATIONS_UNREAD_MOVE = "Couldn't read the locations file, so nothing was moved. Try again in a moment."
+
+
+def _scan_text_for_log(text, most=80):
+    """A scan's text for an Activity Log line: one line, at most `most` characters,
+    escaped (the log is HTML)."""
+    t = " ".join(str(text).split())
+    return html.escape(t if len(t) <= most else t[:most] + "…", quote=False)
+
+
+def _scan_unread(shown, text):
+    """resolve_scan's answer when Spoolman couldn't say what a scanned id names
+    (Group 67.6): the read of a spool, a filament or a legacy id got no answer, or
+    one FCC couldn't use. It went on to the next guess, so a Spoolman that didn't
+    answer read as "ID Not Found", and a spool's number whose read failed could open
+    the filament of that number. `shown` names it in the words ("57", "legacy id
+    39", "that link"); one escaped WARNING Activity Log line."""
+    state.add_log_entry(
+        f"⚠️ A scan of {_scan_text_for_log(text)} did nothing: FCC couldn't check it "
+        f"with Spoolman.", "WARNING", "ffaa00")
+    return {'type': 'error',
+            'msg': f"Couldn't check {shown} with Spoolman, so FCC can't tell what it is. "
+                   f"Scan it again in a moment."}
+
+
 def resolve_scan(text):
     text = text.strip().strip('"').strip("'")
     decoded = urllib.parse.unquote(text)
@@ -1055,9 +1086,13 @@ def resolve_scan(text):
     # 4. EXPLICIT LEGACY ID (Manual Override)
     if upper_text.startswith("LEGACY:") or upper_text.startswith("LEG:") or upper_text.startswith("OLD:"):
         clean_id = upper_text.split(":")[-1].strip()
+        # Group 67.6: a lookup that couldn't read Spoolman says so (_scan_unread).
+        spoolman_api.forget_read_outcomes()
         result = _resolve_legacy_spool_lookup(clean_id)
         if result is not None:
             return result
+        if spoolman_api.couldnt_read('legacy', clean_id):
+            return _scan_unread(f"legacy id {clean_id}", text)
         # A legacy id can map to a FILAMENT that currently has no spools (e.g.
         # every spool used up + archived, or never created). Surface the
         # filament instead of dead-ending — mirrors the pure-number branch's
@@ -1065,6 +1100,8 @@ def resolve_scan(text):
         fid = spoolman_api.find_filament_by_legacy_id(clean_id)
         if fid:
             return {'type': 'filament', 'id': fid}
+        if spoolman_api.couldnt_read('legacy', clean_id):
+            return _scan_unread(f"legacy id {clean_id}", text)
         return {'type': 'error', 'msg': f'Legacy Spool ID {clean_id} not found'}
 
     # 5. DIRECT SPOOL ID
@@ -1108,15 +1145,22 @@ def resolve_scan(text):
 
     # 6. LEGACY / URL PARSING
     if any(x in text.lower() for x in ['http', 'www.', '.com', 'google', '/', '\\', '{', '}', '[', ']']):
+        # Group 67.6: a lookup that couldn't read Spoolman says so (_scan_unread),
+        # never "Unknown/Invalid Link".
+        spoolman_api.forget_read_outcomes()
         m = re.search(r'range=(\d+)', decoded, re.IGNORECASE)
         legacy_candidate = m.group(1) if m else None
         if legacy_candidate:
             result = _resolve_legacy_spool_lookup(legacy_candidate)
             if result is not None:
                 return result
+            if spoolman_api.couldnt_read('legacy', legacy_candidate):
+                return _scan_unread("that link", text)
         result = _resolve_legacy_spool_lookup(text)
         if result is not None:
             return result
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread("that link", text)
         # Spool lookup came up empty. A legacy id can map to a FILAMENT that
         # currently has no spools (Derek 2026-06-02 — a Google-Sheets `range=`
         # link dead-ended with "unknown error" because the filament had zero
@@ -1126,35 +1170,60 @@ def resolve_scan(text):
             fid = spoolman_api.find_filament_by_legacy_id(legacy_candidate)
             if fid:
                 return {'type': 'filament', 'id': fid}
+            if spoolman_api.couldnt_read('legacy', legacy_candidate):
+                return _scan_unread("that link", text)
         return {'type': 'error', 'msg': 'Unknown/Invalid Link'}
 
     # 7. PURE NUMBER SCAN (Priority Stack)
     if text.isdigit():
+        # Group 67.6: each guess whose read couldn't tell stops the scan with
+        # "couldn't check" (_scan_unread). Going on read a Spoolman that didn't
+        # answer as "ID Not Found", and a spool's number whose read failed could
+        # open the filament of that number. Spoolman's 404 goes on to the next.
+        spoolman_api.forget_read_outcomes()
         # Priority 1: Direct Spool ID
         spool_check = spoolman_api.get_spool(text)
         if spool_check and spool_check.get('id'):
             return {'type': 'spool', 'id': int(text)}
+        if spoolman_api.couldnt_read('spool', text):
+            return _scan_unread(text, text)
 
         # Priority 2: Direct Filament ID
         fil_check = spoolman_api.get_filament(text)
         if fil_check and fil_check.get('id'):
             return {'type': 'filament', 'id': int(text)}
+        if spoolman_api.couldnt_read('filament', text):
+            return _scan_unread(text, text)
 
         # Priority 3: Legacy Spool
         result = _resolve_legacy_spool_lookup(text)
         if result is not None:
             return result
-        
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread(text, text)
+
         # Priority 4: Legacy Filament
         fid = spoolman_api.find_filament_by_legacy_id(text)
         if fid: return {'type': 'filament', 'id': fid}
-        
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread(text, text)
+
         return {'type': 'error', 'msg': 'ID Not Found'}
-        
+
     # 8. LEGACY LOCATION FALLBACK (Len > 2)
     # Only accepts a "random string" if it matches a known location in DB.
     if len(text) > 2:
-        loc_list = locations_db.load_locations_list()
+        # Group 67.6: a file FCC couldn't read says so (one that isn't valid JSON
+        # answered an HTML 500, and one the disk refused read as no locations:
+        # "Unknown Code" for a place that exists), and a hand-edited row with no
+        # LocationID is skipped (it raised: an HTML 500 for any stray word).
+        loc_list, loc_unread = locations_db.load_locations_checked()
+        if loc_list is None:
+            state.logger.warning(f"Scan {text[:80]!r}: couldn't read the locations file: {loc_unread}")
+            state.add_log_entry(
+                f"⚠️ A scan of {_scan_text_for_log(text)} did nothing: FCC couldn't read the "
+                f"locations file to check it.", "WARNING", "ffaa00")
+            return {'type': 'error', 'msg': LOCATIONS_UNREAD_SCAN}
         valid_ids = {row['LocationID'].upper() for row in loc_list}
         valid_ids.add("UNASSIGNED") # [ALEX FIX] Allow the virtual Unassigned bucket
         valid_ids.add("UNKNOWN")    # 18.1 — virtual UNKNOWN bucket (physically lost)
@@ -1969,8 +2038,20 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     picked_slot = _norm_slot(picked_slot) or None
     expected_feed = None if expected_feed is None else _feed_token(expected_feed)
     cfg = config_loader.load_config()
+    # Group 67.6: the locations file comes first, read so that a file FCC couldn't
+    # read refuses the move here, before any read or write (one the disk refused
+    # read as no locations, so a move onto a head went on as if it were a plain
+    # place; one that isn't valid JSON raised: an HTML 500), and a hand-edited row
+    # with no LocationID is skipped (it raised out of the map below on every move).
+    loc_list, loc_unread = locations_db.load_locations_checked()
+    if loc_list is None:
+        state.logger.warning(f"Move to {target}: couldn't read the locations file: {loc_unread}")
+        state.add_log_entry(
+            f"⚠️ Move to {html.escape(target or 'UNASSIGNED', quote=False)} refused: FCC couldn't "
+            f"read the locations file. Nothing was moved.", "WARNING", "ffaa00")
+        return {"status": "error", "blocked_reason": "locations_unread",
+                "msg": LOCATIONS_UNREAD_MOVE, "failures": {}}
     printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
-    loc_list = locations_db.load_locations_list()
     loc_info_map = {row['LocationID'].upper(): row for row in loc_list}
 
     # Group 41.9: a non-numeric item names a LOCATION and expands to its spools.

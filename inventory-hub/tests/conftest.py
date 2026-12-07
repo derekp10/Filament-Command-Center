@@ -2441,18 +2441,35 @@ def _fresh_read_log_limiter():
     """Group 67.1 (C2): spoolman_api's read helpers write their hub.log line about one
     spool or filament at most once a minute, from a process-wide record. Each test
     starts with none, so a line one test caused can't silence the same id's line in
-    the next. Host-side only, as above."""
+    the next. Host-side only, as above.
+
+    Group 67.6: and each test starts with no read noted on this thread. pytest runs
+    every test on one thread, so a failed locations read one test caused
+    (locations_db.last_read_failed, which a save now refuses after) or a read
+    outcome it left (spoolman_api.read_outcome) would reach the next; and the
+    skipped-row line (locations_db.usable_rows, once every 10 minutes) is said
+    afresh."""
     try:
         import spoolman_api  # type: ignore
+        import locations_db  # type: ignore
     except ImportError:  # pragma: no cover - backend not importable in this env
         yield
         return
     lines = getattr(spoolman_api, "_READ_LINES", None)
-    if isinstance(lines, dict):
-        lines.clear()
+
+    def _fresh():
+        if isinstance(lines, dict):
+            lines.clear()
+        if hasattr(spoolman_api, "forget_read_outcomes"):
+            spoolman_api.forget_read_outcomes()
+        if hasattr(locations_db, "forget_read_failure"):
+            locations_db.forget_read_failure()
+        if hasattr(locations_db, "_bad_rows_said_at"):
+            locations_db._bad_rows_said_at = None
+
+    _fresh()
     yield
-    if isinstance(lines, dict):
-        lines.clear()
+    _fresh()
 
 
 # --- Group 38.7 — make `--offline` structurally airtight ---------------------

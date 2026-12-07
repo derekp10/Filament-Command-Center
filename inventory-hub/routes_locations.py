@@ -56,6 +56,7 @@ def build_locations_response(spools=None):
     reads the spool list once for all its sections); None reads it here.
     Spoolman is read only after locations.json loads, so a corrupt file answers
     its 500 without touching Spoolman."""
+    locations_db.forget_read_failure()
     try:
         local_rows = locations_db.load_locations_list()
     except locations_db.LocationsCorruptError as e:
@@ -69,6 +70,16 @@ def build_locations_response(spools=None):
             "col": e.decode_error.colno,
             "msg": e.decode_error.msg,
         }), 500
+    # Group 67.6: a file the disk refused came back as no rows, the symptom above
+    # by another road (the table drew only Spoolman's own locations). Answered as
+    # the corrupt file is: the page keeps the table it has. hub.log has the error.
+    if locations_db.last_read_failed():
+        return jsonify({"error": "locations_unread",
+                        "msg": "Couldn't read the locations file."}), 500
+    # And a hand-edited row with no LocationID is skipped, by the one rule every
+    # reader keys rows by (usable_rows names it in hub.log): it raised here, an
+    # HTML 500 for every load of the dashboard.
+    local_rows = locations_db.usable_rows(local_rows)
     local_map = {str(row['LocationID']).upper(): row for row in local_rows}
     
     # 1. Fetch native Spoolman Locations
@@ -372,8 +383,12 @@ def _api_save_location_locked(old_id, new_entry):
     current_list = locations_db.load_locations_list()
     old_row = None
     if old_id:
-        old_row = next((r for r in current_list if r.get('LocationID') == old_id), None)
-        current_list = [row for row in current_list if row['LocationID'] != old_id]
+        # Group 67.6: a hand-edited row with no LocationID (or one that isn't a
+        # dict) raised here, so no location could be saved; it stays in the file.
+        old_row = next((r for r in current_list
+                        if isinstance(r, dict) and r.get('LocationID') == old_id), None)
+        current_list = [row for row in current_list
+                        if not (isinstance(row, dict) and row.get('LocationID') == old_id)]
 
     # L271 Phase 5 (review #7): reject a create/rename onto an id that already
     # exists — current_list has the row's own (old) id removed, so any remaining
