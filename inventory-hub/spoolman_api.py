@@ -946,9 +946,19 @@ def _refill_ask(sid, place, rows):
 
 def _back_in_stock_warning(sid, remaining, why):
     """Group 42.3c's words for a refilled spool that couldn't go where it was (its
-    grams left out when there is no reading: an untick)."""
-    grams = (f" ({remaining:.0f} g)" if isinstance(remaining, (int, float)) and not isinstance(remaining, bool)
-             and remaining == remaining else "")
+    grams left out when there is no reading: an untick). Under 1 g it says "less than
+    1 g", and at 0 g or below "0 g": rounded to a whole number, a refill to 0.3 g read
+    "back in stock (0 g)" of a spool FCC had just put back for having filament left,
+    and an untick 0.3 g over its total "(-0 g)" (2026-12-05 check, older; the load
+    refusal's under-1 g words, logic.py, had the same rounding)."""
+    if not isinstance(remaining, (int, float)) or isinstance(remaining, bool) or remaining != remaining:
+        grams = ""
+    elif remaining <= 0:
+        grams = " (0 g)"
+    elif remaining < 1:
+        grams = " (less than 1 g)"
+    else:
+        grams = f" ({remaining:.0f} g)"
     return (f"#{sid} is back in stock{grams}, but {why}, so it is Unassigned — "
             f"scan it to where you put it.")
 
