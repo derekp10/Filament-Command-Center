@@ -3003,24 +3003,26 @@ window.promptPrusamentMatched = (res) => {
         // Spool, whose next Save would write its old weights back over the correction.
         const heldByWizard = !!(sw.rows && sw.rows.length && editingThis);
         let keepHtml = '';
-        if (keep) {
+        // The walk check of 66.10's picture walk (D5): while Edit Spool holds the spool no keep
+        // is shown. Nothing can be updated here then, so FCC's pick read as what would happen;
+        // and the scan after the wizard closes works the keep out again, from the spool as its
+        // Save left it.
+        if (keep && !heldByWizard) {
             // The words are Edit Spool's list's too (window.fccPrusaKeepWords, inv_core.js).
             const kw = window.fccPrusaKeepWords(keep, gw);
             const pick = kw.pick;
             const one = (value, words, c) => {
                 const off = !!c.blocked;
                 return `<div class="form-check mb-0">
-                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}" data-fcc-scan-radio${(value === pick && !off) ? ' checked' : ''}${(off || heldByWizard) ? ' disabled' : ''}>
+                    <input class="form-check-input" type="radio" name="pm-keep" id="pm-keep-${value}" value="${value}" data-fcc-scan-radio${(value === pick && !off) ? ' checked' : ''}${off ? ' disabled' : ''}>
                     <label class="form-check-label small text-light" for="pm-keep-${value}">${esc(words)}</label>
                     ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
                 </div>`;
             };
             // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the keep
             // picked, as one plain line saying why; Change how… shows the two keeps, hidden till
-            // then (the one checked is what Update sends either way). While Edit Spool holds the
-            // spool there is nothing to change (no Update), so the line has no Change how….
-            const changeBtn = heldByWizard ? ''
-                : `<button type="button" id="pm-keep-change" class="btn btn-sm btn-outline-info py-0 ms-1">Change how…</button>`;
+            // then (the one checked is what Update sends either way).
+            const changeBtn = `<button type="button" id="pm-keep-change" class="btn btn-sm btn-outline-info py-0 ms-1">Change how…</button>`;
             const pickLine = kw.said ? `<div id="pm-keep-pick" class="small text-light border-top border-secondary mt-1 pt-1">${esc(kw.said)}
                 ${changeBtn}</div>` : '';
             keepHtml = `${pickLine}<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1"${pickLine ? ' hidden' : ''}>

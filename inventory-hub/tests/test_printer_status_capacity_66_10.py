@@ -180,7 +180,10 @@ def test_the_tiles_hover_says_what_the_bar_shows(widget):
     widget.set_viewport_size({"width": 1600, "height": 1300})
     _feed(widget, FLEET)
     look = widget.evaluate(LOOK_JS)
-    assert "250g remaining. The bar shows 250 g left of its 500 g total. Click to open ZC-1" in look["ZC-1"]["tile"], look
+    # PIN UPDATED DELIBERATELY (the walk check of 66.10's picture walk, D4): the grams left
+    # once, in the bar's words (the tile said "250g remaining." before them too).
+    assert "ZC-1 — #8201 Test — The bar shows 250 g left of its 500 g total. Click to open ZC-1" in look["ZC-1"]["tile"], look
+    assert "remaining" not in look["ZC-1"]["tile"], look
     assert "The bar can't show how much is left: FCC doesn't know this spool's total" in look["ZC-3"]["tile"], look
     assert "this spool's total is 0 g. Set its total in Edit Spool. Click to open ZC-5" in look["ZC-5"]["tile"], look
 
@@ -197,3 +200,24 @@ def test_a_total_that_becomes_the_spools_own_redraws_the_words(widget):
     bars = widget.evaluate(BARS_JS)
     assert bars["ZC-2"]["width"] == "40%", bars
     assert bars["ZC-2"]["title"] == "The bar shows 300 g left of its 750 g total.", bars
+
+
+# --- The walk check of 66.10's picture walk (2026-12-06, D4) ----------------------------------
+
+def test_the_tiles_hover_gives_the_grams_left_once_as_its_chip_shows_them(widget):
+    """The tile's hover gave the grams left twice ("250g remaining." and "The bar shows 249.6
+    g left of its 500 g total."), and the tenths went stale: the render hash counts whole
+    grams, so 249.5 after a 0.1 g charge drew nothing and the words kept 249.6. Now once,
+    whole, as the tile's chip shows them. RED on 70dff623."""
+    widget.set_viewport_size({"width": 1600, "height": 1300})
+    tail = " Click to open ZC-1: what it holds, and its Quick-Swap slots."
+    for grams, shown in ((249.6, 250), (249.5, 250), (249.4, 249)):
+        _feed(widget, {"ZZ Capacity": {**FLEET["ZZ Capacity"], "toolheads": [
+            dict(th, item=dict(th["item"], remaining_weight=grams)) if th["id"] == "ZC-1" else th
+            for th in FLEET["ZZ Capacity"]["toolheads"]]}})
+        words = f"The bar shows {shown} g left of its 500 g total."
+        assert widget.evaluate(BARS_JS)["ZC-1"]["title"] == words, grams
+        assert widget.evaluate(LOOK_JS)["ZC-1"]["tile"] == f"ZC-1 — #8201 Test — {words}{tail}", grams
+        chip = widget.evaluate("() => document.querySelector("
+                               "'#printer-status-widget .fcc-ps-th[data-toolhead=ZC-1] .fcc-ps-chip .ms-auto').textContent")
+        assert chip.strip() == f"{shown}g", (grams, chip)

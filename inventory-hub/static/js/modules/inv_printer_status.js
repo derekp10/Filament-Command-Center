@@ -276,11 +276,15 @@
     // progress bar on those are based on total weight, and if it isn't available, it should
     // mention that"): what the bar is a share of, in its hover and its tile's.
     const _grams = (n) => `${Math.round(Number(n) * 10) / 10} g`;
+    // The walk check (D4): the grams left whole, as the tile's chip shows them and the render
+    // hash counts them, so the words never go stale between redraws; the tile's own hover
+    // says them only here (it said "250g remaining." before them too).
+    const _gramsLeft = (n) => `${Math.round(Number(n))} g`;
     const _barWords = (it, weight, capacity, rawCap) => {
         if (capacity !== null) {
             return _capacityFromFilament(it)
-                ? `The bar shows ${_grams(weight)} left of ${_grams(capacity)}, its filament's net weight (the spool has no total of its own).`
-                : `The bar shows ${_grams(weight)} left of its ${_grams(capacity)} total.`;
+                ? `The bar shows ${_gramsLeft(weight)} left of ${_grams(capacity)}, its filament's net weight (the spool has no total of its own).`
+                : `The bar shows ${_gramsLeft(weight)} left of its ${_grams(capacity)} total.`;
         }
         return isFinite(rawCap)
             ? `The bar can't show how much is left: this spool's total is ${_grams(rawCap)}. Set its total in Edit Spool.`
@@ -452,7 +456,7 @@
             <div class="fcc-ps-th${unboundCls}" ${positionAttr}
                  data-spool-id="${it.id}"
                  style="cursor:pointer;${unboundBorder}"
-                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${Math.round(weight)}g remaining. ${_esc(barWords)} Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
+                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${_esc(barWords)} Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
                 <div class="fcc-ps-th-bar"${barAttrs}>
                     <div class="fcc-ps-th-bar-fill" style="width:${pct}%; background:${barColor};"></div>
                 </div>

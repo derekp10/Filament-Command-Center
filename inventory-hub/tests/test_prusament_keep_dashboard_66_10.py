@@ -179,16 +179,22 @@ def test_change_how_by_a_pointer_shields_the_next_press(wiz):  # noqa: F811
     assert wiz.evaluate("window.__shields") == 1
 
 
-def test_a_held_window_says_the_pick_with_nothing_to_change(wiz):  # noqa: F811
-    """RED on <base>. While the spool is open in Edit Spool nothing is offered to update, so the
-    pick's line has no Change how… (pressed, it showed two greyed-out keeps and left the
-    keyboard on the page)."""
+def test_a_held_window_shows_no_keep(wiz):  # noqa: F811
+    """While the spool is open in Edit Spool nothing is offered to update, so no keep is shown:
+    the total's row and why the window holds it.
+
+    PIN UPDATED DELIBERATELY (the walk check of 66.10's picture walk, 2026-12-06, D5): the
+    window said FCC's pick there ("Keeps its 300 g used, so 765 g left …"), which read as what
+    would happen, though nothing could be updated; the scan after the wizard closes works the
+    keep out again from the spool as its Save left it. RED on 70dff623. (Before the walk, a
+    Change how… there showed two greyed-out keeps and left the keyboard on the page.)"""
     from test_wizard_prusament_guard_66_2 import _open_edit
     _open_edit(wiz)
     _open(wiz, _res(sid=57))
     text = _section(wiz)
-    assert "Keeps its 300 g used, so 765 g left (FCC has no scale reading of it on record)." in text, text
-    assert "#57 is open in the wizard" in text, text
+    assert "Keeps its" not in text and "When the total changes" not in text, text
+    assert wiz.locator("#pm-keep-pick").count() == 0 and wiz.locator("#pm-keep").count() == 0
+    assert "Total (net)" in text and "#57 is open in the wizard" in text, text
     assert wiz.locator("#pm-keep-change").count() == 0
     assert wiz.locator("#pm-update-weights").count() == 0
     assert wiz.evaluate("window.__errors") == []
