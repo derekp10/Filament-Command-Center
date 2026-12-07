@@ -1697,6 +1697,12 @@ def test_edit_spools_list_of_prusaments_weights_is_readable(page: Page, base_url
         "used": 100.0, "remaining": {"current": 900.0, "new": 912.0}, "blocked": None, "keep": keep}}
     box = _prusament_list_open(page, base_url, weights)
     page.wait_for_selector("#wiz-spool-prusa-offer [data-offer-row='weight:initial_weight']", timeout=5_000)
+    # 66.10's picture walk (walk 1): FCC's pick alone, then the two keeps after Change how….
+    assert conftest.contrast_offenders(box) == []
+    _scored(box, "Keeps its 100 g used, so 912 g left", "Change how")
+    page.locator("#wiz-spool-prusa-offer [data-offer-keep-change]").click()
+    page.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']", timeout=5_000)
+    page.wait_for_timeout(750)        # the list takes no key's click for 700 ms after a press
     assert conftest.contrast_offenders(box) == []
     _scored(box, "Spool's total", "Spool's empty weight", "from filament", "When the total changes",
             "Keep 100 g used", "Keep the grams left", "It has no total on record", "Chosen because")
@@ -1788,6 +1794,10 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
     window_ = page.locator("#fcc-prusament-matched-overlay")
     page.locator("#fcc-prusament-matched-overlay #pm-weight-section").wait_for(timeout=5_000)
+    # 66.10's picture walk (walk 1): FCC's pick alone, then the two keeps after Change how….
+    assert conftest.contrast_offenders(window_) == []
+    _scored(window_, "Keeps its 300 g used, so 765 g left", "Change how")
+    page.locator("#pm-keep-change").click()
     assert conftest.contrast_offenders(window_) == []
     _scored(window_, "When the total changes", "Keep 300 g used", "Keep the grams left",
             "It has no total on record", "Chosen because", "Spool #9101", "Temps already current",

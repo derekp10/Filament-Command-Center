@@ -3015,7 +3015,15 @@ window.promptPrusamentMatched = (res) => {
                     ${off ? `<div class="small text-warning">${esc(c.blocked)}</div>` : ''}
                 </div>`;
             };
-            keepHtml = `<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1">
+            // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the keep
+            // picked, as one plain line saying why; Change how… shows the two keeps, hidden till
+            // then (the one checked is what Update sends either way). While Edit Spool holds the
+            // spool there is nothing to change (no Update), so the line has no Change how….
+            const changeBtn = heldByWizard ? ''
+                : `<button type="button" id="pm-keep-change" class="btn btn-sm btn-outline-info py-0 ms-1">Change how…</button>`;
+            const pickLine = kw.said ? `<div id="pm-keep-pick" class="small text-light border-top border-secondary mt-1 pt-1">${esc(kw.said)}
+                ${changeBtn}</div>` : '';
+            keepHtml = `${pickLine}<fieldset id="pm-keep" class="border-top border-secondary mt-1 pt-1"${pickLine ? ' hidden' : ''}>
                 <legend class="small text-light mb-1" style="font-size: var(--fcc-fs-small); float: none;">When the total changes:</legend>
                 ${one('used', kw.used, keep.used)}
                 ${one('left', kw.left, keep.left)}
@@ -3077,6 +3085,22 @@ window.promptPrusamentMatched = (res) => {
 
     const doneBtn = ov.querySelector('#pm-done');
     if (doneBtn) doneBtn.onclick = closeByPress;
+
+    // Group 66.10's picture walk (walk 1): Change how… shows the two keeps in the pick's line's
+    // place, the keyboard on the one checked. They come where the button was, so a pointer's
+    // press shields the next: a double click's second press changes no keep.
+    const changeBtn = ov.querySelector('#pm-keep-change');
+    if (changeBtn) changeBtn.onclick = (e) => {
+        const fs = ov.querySelector('#pm-keep');
+        if (!fs) return;
+        fs.hidden = false;
+        const line = ov.querySelector('#pm-keep-pick');
+        if (line) line.remove();
+        const to = fs.querySelector('input[name="pm-keep"]:checked:not(:disabled)')
+            || fs.querySelector('input[name="pm-keep"]:not(:disabled)');
+        if (to) to.focus();
+        if (byPointer(e)) shield();
+    };
 
     const queueBtn = ov.querySelector('#pm-queue-label');
     if (queueBtn) queueBtn.onclick = (e) => {

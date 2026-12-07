@@ -46,7 +46,7 @@ import pytest
 import conftest
 from test_enter_presses_buttons_50_6 import _accumulator
 from test_matched_window_review_66_10 import BEHIND, BOOTSTRAP_TONES, GLOBAL_CSS, _logs
-from test_prusament_keep_dashboard_66_10 import APPLY, SW, _open, _res, _update
+from test_prusament_keep_dashboard_66_10 import APPLY, SW, _open, _radio, _res, _update
 from test_slow_scan_slash_js import URL, _later, _place, _seen, _type, scan_page  # noqa: F401  (the fixture)
 from test_wizard_prusament_guard_66_2 import wiz  # noqa: F401  (the fixture)
 
@@ -321,7 +321,7 @@ def test_a_scan_typed_on_a_keep_radio_waits_its_turn(wiz):  # noqa: F811
     _open(wiz, _res())
     wiz.add_script_tag(content=_accumulator())
     wiz.evaluate(HOLD_SCANS)
-    wiz.locator("#pm-weight-section input[name='pm-keep'][value='left']").focus()
+    _radio(wiz, "left").focus()                    # shown by Change how… (66.10's picture walk)
     _keys(wiz, list("ID:57") + ["Enter"])
     wiz.wait_for_function("() => window.__scanPosts.length === 1")
     _keys(wiz, list("LOC:SHELF-1") + ["Enter"])

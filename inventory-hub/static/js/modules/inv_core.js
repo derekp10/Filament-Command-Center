@@ -1816,7 +1816,29 @@ window.fccPrusaKeepWords = (keep, grams) => {
         else if (basis === 'moved') why = `Chosen because its grams left changed after it was weighed ${on}, in a way FCC can't place.`;
         else if (basis === 'capped') why = `Chosen because the scale read more than its total when it was weighed ${on}, so FCC could only record it as full.`;
     }
-    return { used, left, pick, why };
+    // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the screens
+    // show the keep picked alone, as one plain line saying why (`said`), and "Change how…"
+    // shows the two keeps above (walk 3: "Keeps its 999.6 g used, so 12.4 g left (FCC has no
+    // scale reading of it on record)."). A keep picked only because the other can't be made
+    // says the other's reason instead.
+    const c = keep[pick] || {};
+    let said = '';
+    if (!c.blocked && c.used != null && c.left != null) {
+        const keeps = pick === 'left'
+            ? `Keeps its ${grams(c.left)} left, so ${grams(c.used)} used`
+            : `Keeps its ${grams(c.used)} used, so ${grams(c.left)} left`;
+        let because = '';
+        if (pick === 'left' && basis === 'scale') because = `weighed on the scale${when ? `, ${when}` : ''}`;
+        else if (pick === 'used') {
+            if (basis === 'none') because = 'FCC has no scale reading of it on record';
+            else if (basis === 'typed') because = 'its weight was last edited by hand, not read off a scale';
+            else if (basis === 'moved') because = "its grams left changed after it was weighed, in a way FCC can't place";
+            else if (basis === 'capped') because = 'the scale read more than its total, so FCC could only record it as full';
+        }
+        const other = keep[pick === 'left' ? 'used' : 'left'] || {};
+        said = because ? `${keeps} (${because}).` : (other.blocked ? `${keeps}. ${other.blocked}` : `${keeps}.`);
+    }
+    return { used, left, pick, why, said };
 };
 
 // --- A SCAN TYPED ON A RADIO (Group 66.10 review, B5 / E1) ---

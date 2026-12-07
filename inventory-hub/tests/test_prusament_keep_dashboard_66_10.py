@@ -49,7 +49,14 @@ def _section(page):
     return page.locator("#pm-weight-section").inner_text()
 
 
+def _keeps(page):
+    """Change how… pressed, when the window shows FCC's pick alone (66.10's picture walk,
+    walk 1: the two keeps show only then)."""
+    page.evaluate("() => { const b = document.querySelector('#pm-keep-change'); if (b) b.click(); }")
+
+
 def _radio(page, value):
+    _keeps(page)
     return page.locator(f"#pm-weight-section input[name='pm-keep'][value='{value}']")
 
 
@@ -61,9 +68,12 @@ def _update(page):
 
 def test_the_matched_window_offers_both_keeps_and_says_why_it_chose(wiz):  # noqa: F811
     _open(wiz, _res())
+    # PIN UPDATED DELIBERATELY (66.10's picture walk, walk 1): FCC's pick alone, then the two
+    # keeps once Change how… is pressed.
+    assert "Keeps its 300 g used, so 765 g left (FCC has no scale reading of it on record)." in _section(wiz)
+    assert _radio(wiz, "used").is_checked() and not _radio(wiz, "left").is_checked()
     text = _section(wiz)
     assert "Keep 300 g used: 765 g left" in text and "Keep 700 g left: 365 g used" in text, text
-    assert _radio(wiz, "used").is_checked() and not _radio(wiz, "left").is_checked()
     assert "Chosen because FCC has no scale reading of it on record." in text, text
     assert wiz.evaluate("window.__errors") == []
 
@@ -126,3 +136,59 @@ def test_an_answer_with_no_keep_draws_and_sends_as_before(wiz):  # noqa: F811
     assert "765g" in text and "pm-keep" not in wiz.locator("#pm-weight-section").inner_html(), text
     body = _update(wiz)
     assert "keep" not in body and body["updates"] == {"initial_weight": 1065.0}, body
+
+
+# --- Picture walk (Derek, 2026-12-06, walk 1): FCC's pick alone, and "Change how…" ---------
+
+def test_the_matched_window_shows_fccs_pick_alone_until_change_how(wiz):  # noqa: F811
+    """RED on <base>: both keeps were drawn every time."""
+    _open(wiz, _res())
+    text = _section(wiz)
+    assert "Keeps its 300 g used, so 765 g left (FCC has no scale reading of it on record)." in text, text
+    assert "Change how…" in text, text
+    assert "Keep 300 g used: 765 g left" not in text and "When the total changes" not in text, text
+    wiz.locator("#pm-keep-change").click()
+    text = _section(wiz)
+    assert "Keep 300 g used: 765 g left" in text and "Keep 700 g left: 365 g used" in text, text
+    assert "Keeps its" not in text and "Change how" not in text, text
+    assert wiz.evaluate("() => document.activeElement ? document.activeElement.value : null") == "used"
+    assert wiz.evaluate("window.__errors") == []
+
+
+def test_update_with_the_keeps_unopened_sends_fccs_pick(wiz):  # noqa: F811
+    """Guard: the hidden keeps still send the one picked."""
+    wiz.evaluate("(u) => { window.__answers[u] = { status: 'success', updates: { initial_weight: 1065 },"
+                 " keep: 'used', used: 300, left: 765 }; }", APPLY)
+    _open(wiz, _res())
+    body = _update(wiz)
+    assert body["keep"] == "used", body
+
+
+def test_change_how_by_a_pointer_shields_the_next_press(wiz):  # noqa: F811
+    """RED on <base>. The keeps come where the button was: a double click's second press
+    must change no keep; a key's press has no second press."""
+    wiz.evaluate("() => { window.__shields = 0; const f = window.fccShieldNextPress;"
+                 " window.fccShieldNextPress = (...a) => { window.__shields += 1; return f && f(...a); }; }")
+    _open(wiz, _res())
+    wiz.locator("#pm-keep-change").click()
+    assert wiz.evaluate("window.__shields") == 1
+    _open(wiz, _res())
+    wiz.locator("#pm-keep-change").focus()
+    wiz.keyboard.press("Enter")
+    wiz.wait_for_function("() => !document.getElementById('pm-keep').hidden")
+    assert wiz.evaluate("window.__shields") == 1
+
+
+def test_a_held_window_says_the_pick_with_nothing_to_change(wiz):  # noqa: F811
+    """RED on <base>. While the spool is open in Edit Spool nothing is offered to update, so the
+    pick's line has no Change how… (pressed, it showed two greyed-out keeps and left the
+    keyboard on the page)."""
+    from test_wizard_prusament_guard_66_2 import _open_edit
+    _open_edit(wiz)
+    _open(wiz, _res(sid=57))
+    text = _section(wiz)
+    assert "Keeps its 300 g used, so 765 g left (FCC has no scale reading of it on record)." in text, text
+    assert "#57 is open in the wizard" in text, text
+    assert wiz.locator("#pm-keep-change").count() == 0
+    assert wiz.locator("#pm-update-weights").count() == 0
+    assert wiz.evaluate("window.__errors") == []

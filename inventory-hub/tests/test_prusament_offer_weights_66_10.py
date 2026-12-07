@@ -112,7 +112,23 @@ def _only(page, *keys):
     })""", list(keys))
 
 
+KEEP_CHANGE = "#wiz-spool-prusa-offer [data-offer-keep-change]"
+
+
+def _keeps(page):
+    """Change how… pressed, when the row shows FCC's pick alone (66.10's picture walk, walk 1:
+    the two keeps show only then), as a pointer's click: the list takes no key's click for
+    700 ms after a button press there (review of Group 66.10, KB1), so a test that pressed
+    one just before would lose a key's. The shield its press leaves is waited out."""
+    if page.evaluate("(s) => { const b = document.querySelector(s); if (!b) return false;"
+                     " b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));"
+                     " return true; }", KEEP_CHANGE):
+        page.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']")
+        page.wait_for_timeout(750)
+
+
 def _radio(page, value):
+    _keeps(page)
     return page.locator(f"#wiz-spool-prusa-offer input[name='wiz-prusa-keep'][value='{value}']")
 
 
@@ -161,8 +177,12 @@ def test_the_spools_weights_are_rows_of_their_own_with_both_keeps(wizard):  # no
     assert tare and (tare["kind"], tare["checked"]) == ("fill", True), rows
     assert "186 g ↩ from filament" in tare["text"] and "193 g" in tare["text"], tare
     assert "1000 g" in total["text"] and "1012 g" in total["text"], total
-    assert "Keep 500 g used: 512 g left" in total["text"] and "Keep 500 g left: 512 g used" in total["text"], total
+    # PIN UPDATED DELIBERATELY (66.10's picture walk, walk 1): FCC's pick alone, then the two
+    # keeps once Change how… is pressed.
+    assert "Keeps its 500 g used, so 512 g left (FCC has no scale reading of it on record)." in total["text"], total
     assert _radio(wizard, "used").is_checked() and not _radio(wizard, "left").is_checked()
+    total = _rows(wizard)["weight:initial_weight"]
+    assert "Keep 500 g used: 512 g left" in total["text"] and "Keep 500 g left: 512 g used" in total["text"], total
     assert "Chosen because FCC has no scale reading of it on record." in total["text"], total
     # Read for this spool, with the page's figures as FCC's reader gave them.
     url = _weight_gets(wizard)[0]
@@ -583,4 +603,83 @@ def test_a_list_of_weights_alone_says_they_wait_on_it(wizard):  # noqa: F811
     assert ("📥 Prusament's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes them"
             " to this spool alone, after your other changes.") in _offer(wizard)["text"]
     assert _at_save(wizard)["shown"] is True
+    assert wizard.evaluate("window.__errors") == []
+
+
+# --- Picture walk (Derek, 2026-12-06, walk 1): FCC's pick alone, and "Change how…" ---------
+# "Only FCC's pick (Recommended)": one plain line saying what FCC keeps and why, plus a
+# small "Change how…" that shows the two keeps as before, for the rare case he knows better.
+
+def _focused_value(page):
+    return page.evaluate("() => document.activeElement ? document.activeElement.value || null : null")
+
+
+def test_the_list_shows_fccs_pick_alone_until_change_how(wizard):  # noqa: F811
+    """RED on <base>: both keeps were drawn every time."""
+    _open_scanned(wizard)
+    total = _rows(wizard)["weight:initial_weight"]
+    assert ("Keeps its 500 g used, so 512 g left (FCC has no scale reading of it on record). Change how…"
+            in total["text"]), total
+    assert "When the total changes" not in total["text"] and "Chosen because" not in total["text"], total
+    assert wizard.locator("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']").count() == 0
+    wizard.locator(KEEP_CHANGE).click()
+    wizard.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']")
+    total = _rows(wizard)["weight:initial_weight"]
+    assert "Keep 500 g used: 512 g left" in total["text"] and "Keep 500 g left: 512 g used" in total["text"], total
+    assert "Chosen because FCC has no scale reading of it on record." in total["text"], total
+    assert "Keeps its" not in total["text"] and "Change how" not in total["text"], total
+    assert _focused_value(wizard) == "used"                      # the keyboard on the pick
+    # They stay open through a redraw, and through a read of the same figures.
+    wizard.evaluate("() => window.wizardRenderPrusaOffer()")
+    wizard.evaluate("() => _wizLoadWeights(wizardState.spoolRows[0])")
+    _ready(wizard)
+    assert wizard.locator("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']").count() == 2
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_the_picks_line_says_a_scale_weighing_and_its_day(wizard):  # noqa: F811
+    """RED on <base>. Weighed on the scale: the grams left, and the day."""
+    diff = copy.deepcopy(DIFF)
+    diff["keep"].update(default="left", basis="scale", weighed={"at": 1763600000, "how": "the Quick-Weigh"})
+    _open_scanned(wizard, diff)
+    when = wizard.evaluate("() => new Date(1763600000 * 1000).toLocaleDateString(undefined,"
+                           " { year: 'numeric', month: 'short', day: 'numeric' })")
+    text = _rows(wizard)["weight:initial_weight"]["text"]
+    assert f"Keeps its 500 g left, so 512 g used (weighed on the scale, {when})." in text, text
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_pick_the_other_keep_cant_make_says_the_others_reason(wizard):  # noqa: F811
+    """RED on <base>."""
+    diff = copy.deepcopy(DIFF)
+    diff["keep"] = {"default": "left", "weighed": None,
+                    "used": {"used": 1100.0, "left": -88.0,
+                             "blocked": "Keeping its 1100 g used would leave nothing on a 1012 g spool."},
+                    "left": {"used": 912.0, "left": 100.0, "blocked": None}}
+    _open_scanned(wizard, diff)
+    text = _rows(wizard)["weight:initial_weight"]["text"]
+    assert ("Keeps its 100 g left, so 912 g used. Keeping its 1100 g used would leave nothing on a 1012 g"
+            " spool.") in text, text
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_change_how_by_a_pointer_shields_the_next_press(wizard):  # noqa: F811
+    """RED on <base>. The keeps come where the button was: a double click's second press must
+    change no keep; a key's press has no second press (the check of the review's fixes, [10]:
+    shielded, a click a person made just before it went nowhere)."""
+    _open_scanned(wizard)
+    wizard.evaluate("() => { window.__shields = 0; const f = window.fccShieldNextPress;"
+                    " window.fccShieldNextPress = (...a) => { window.__shields += 1; return f && f(...a); }; }")
+    wizard.locator(KEEP_CHANGE).click()
+    wizard.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']")
+    assert wizard.evaluate("window.__shields") == 1
+    # Folded again, as a new list is, then pressed from the keyboard.
+    wizard.evaluate("() => { (wizardState.spoolRows[0].offer.rows || []).forEach((r) => { r.keepOpen = false; });"
+                    " window.wizardRenderPrusaOffer(); }")
+    wizard.wait_for_timeout(750)           # the list takes no key's click for 700 ms after a press
+    wizard.locator(KEEP_CHANGE).focus()
+    wizard.keyboard.press("Enter")
+    wizard.wait_for_selector("#wiz-spool-prusa-offer input[name='wiz-prusa-keep']")
+    assert wizard.evaluate("window.__shields") == 1
+    assert _focused_value(wizard) == "used"
     assert wizard.evaluate("window.__errors") == []

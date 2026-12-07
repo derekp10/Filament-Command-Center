@@ -192,3 +192,55 @@ def test_a_reading_its_total_didnt_cap_says_nothing_of_it(wiz, payload):  # noqa
     _weigh(wiz, payload)
     body = _save(wiz, EDIT)
     assert "read" not in (body.get("used_based_on") or {}), body.get("used_based_on")
+
+
+# --- Picture walk (Derek, 2026-12-06, walk 1): the pick's own line (`said`) ------------------
+# "Only FCC's pick (Recommended)": the screens show the keep FCC picked as one plain line
+# saying what it keeps and why, and "Change how…" shows the two keeps above. RED on <base>:
+# the helper had no `said`.
+
+PICK = "Keeps its 300 g used, so 765 g left"
+
+
+@pytest.mark.parametrize("basis,stamp,because", [
+    ("none", None, "FCC has no scale reading of it on record"),
+    (None, None, "FCC has no scale reading of it on record"),
+    ("typed", dict(STAMP, scale=False, left=None), "its weight was last edited by hand, not read off a scale"),
+    ("moved", STAMP, "its grams left changed after it was weighed, in a way FCC can't place"),
+    ("capped", dict(STAMP, left=1000.0, read=1012.0),
+     "the scale read more than its total, so FCC could only record it as full"),
+], ids=["none", "an older FCC's answer", "typed", "moved", "capped"])
+@needs_node
+def test_a_kept_used_weight_says_what_it_keeps_and_why(tmp_path, basis, stamp, because):
+    keep = _keep(weighed=stamp, basis=basis)
+    if basis is None:
+        keep.pop("basis")
+    out = _words(tmp_path, keep)
+    assert out.get("said") == f"{PICK} ({because}).", out
+
+
+@needs_node
+def test_kept_grams_left_say_the_scale_and_its_day(tmp_path):
+    out = _words(tmp_path, _keep(default="left", basis="scale", weighed=STAMP))
+    assert re.fullmatch(r"Keeps its 700 g left, so 365 g used \(weighed on the scale, [^()]+\)\.",
+                        out.get("said") or ""), out
+    out = _words(tmp_path, _keep(default="left", basis="scale", weighed={"how": "the Quick-Weigh"}))
+    assert out.get("said") == "Keeps its 700 g left, so 365 g used (weighed on the scale).", out
+
+
+@needs_node
+def test_a_pick_the_other_keep_cant_make_says_the_others_reason(tmp_path):
+    blocked = "Its record has only 0.5 g left on it, too little to keep."
+    out = _words(tmp_path, _keep(basis="scale", weighed=STAMP,
+                                 left={"used": None, "left": 0.5, "blocked": blocked}))
+    assert out.get("said") == f"{PICK}. {blocked}", out
+    out = _words(tmp_path, _keep(default="left", basis="none",
+                                 used={"used": 300.0, "left": None, "blocked": "Keeping it leaves nothing."}))
+    assert out.get("said") == "Keeps its 700 g left, so 365 g used. Keeping it leaves nothing.", out
+
+
+@needs_node
+def test_a_pick_that_cant_be_made_says_nothing_so_both_keeps_show(tmp_path):
+    out = _words(tmp_path, _keep(used={"used": 300.0, "left": None, "blocked": "Keeping it leaves nothing."}))
+    assert out.get("said") == "", out
+    assert "said" in out

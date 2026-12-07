@@ -36,7 +36,7 @@ import copy
 from pathlib import Path
 
 import conftest
-from test_prusament_keep_dashboard_66_10 import APPLY, SW, _open, _res, _update
+from test_prusament_keep_dashboard_66_10 import APPLY, SW, _keeps, _open, _res, _update
 from test_wizard_prusament_guard_66_2 import _toasts, wiz  # noqa: F401  (the fixture)
 
 GLOBAL_CSS = Path(__file__).resolve().parent.parent / "static" / "css" / "global.css"
@@ -218,6 +218,8 @@ def test_the_keeps_grams_are_tenths_as_in_edit_spool(wiz):  # noqa: F811
     wiz.evaluate("(u) => { window.__answers[u] = { status: 'success', updates: { initial_weight: 1065 },"
                  " keep: 'left', used: 364.6, left: 700.4 }; }", APPLY)
     _open(wiz, _res(sw))
+    assert "Keeps its 299.6 g used, so 765.4 g left" in wiz.locator("#pm-weight-section").inner_text()
+    _keeps(wiz)                                     # Change how… (66.10's picture walk, walk 1)
     text = wiz.locator("#pm-weight-section").inner_text()
     assert "Keep 299.6 g used: 765.4 g left" in text and "Keep 700.4 g left: 364.6 g used" in text, text
     wiz.locator("#pm-weight-section input[name='pm-keep'][value='left']").check()

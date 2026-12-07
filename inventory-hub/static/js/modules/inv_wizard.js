@@ -8767,6 +8767,8 @@ const _wizOfferWeightRows = (row, old) => {
         } else if (o && !o.applied && _wizSameGrams(o.shown, shown) && _wizSameGrams(o.value, value)) {
             r.checked = o.checked;
             if (keep && o.keepPick && can(o.keepPick)) r.keepPick = o.keepPick;
+            // The two keeps a person opened stay open (66.10's picture walk, walk 1).
+            if (keep && o.keepOpen) r.keepOpen = true;
         }
         rows.push(r);
     }
@@ -9487,6 +9489,13 @@ const _wizOfferWeightLine = (r) => {
                 ? `keeping its ${_wizGrams(c.left)} left (${_wizGrams(c.used)} used)`
                 : `keeping its ${_wizGrams(c.used)} used (${_wizGrams(c.left)} left)`;
             keepHtml = `<div class="fcc-wiz-offer-keep-said">${_wizOfferEsc(said)}</div>`;
+        } else if (!r.keepOpen && window.fccPrusaKeepWords(k, _wizGrams).said) {
+            // Group 66.10's picture walk (Derek, 2026-12-06, walk 1: "Only FCC's pick"): the keep
+            // picked, as one plain line saying why; Change how… shows the two keeps.
+            const said = window.fccPrusaKeepWords(k, _wizGrams).said;
+            keepHtml = `<div class="fcc-wiz-offer-keep-said fcc-wiz-offer-keep-pick">${_wizOfferEsc(said)}
+                <button type="button" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline" data-offer-keep-change
+                    data-offer-focus="keep-change">Change how…</button></div>`;
         } else {
             const kw = window.fccPrusaKeepWords(k, _wizGrams);
             const one = (value, words, c) => {
@@ -9557,6 +9566,19 @@ const _wizOfferBind = (host) => {
             _wizLoadWeights(row);
             window.wizardRenderPrusaOffer();
             if (window.fccShieldNextPress) window.fccShieldNextPress();
+        } else if (b.hasAttribute('data-offer-keep-change')) {
+            // 66.10's picture walk (walk 1): Change how… shows the total's two keeps, the
+            // keyboard on the one picked. They come where the button was, so a pointer's press
+            // shields the next: a double click's second press changes no keep (a key's press
+            // has no second press: the check of the review's fixes, [10]).
+            const line = b.closest('[data-offer-row]');
+            const r = line ? (offer.rows || []).find((x) => x.key === line.getAttribute('data-offer-row')) : null;
+            if (r) {
+                r.keepOpen = true;
+                window.wizardRenderPrusaOffer();
+                focusOn('input[name="wiz-prusa-keep"]:checked');
+                if (e.detail > 0 && window.fccShieldNextPress) window.fccShieldNextPress();
+            }
         }
     });
     host.addEventListener('change', (e) => {

@@ -35,6 +35,7 @@ import copy
 
 from test_enter_presses_buttons_50_6 import _accumulator
 from test_prusament_keep_dashboard_66_10 import _open as _open_matched
+from test_prusament_keep_dashboard_66_10 import _radio as _pm_radio
 from test_prusament_keep_dashboard_66_10 import _res
 from test_prusament_offer_66_10 import HOLD, OTHER_QR, TEMPLATE, _apply, _clear_row, _details, _offer, _open, _scan
 from test_prusament_offer_weights_66_10 import (APPLY_W, DIFF, EDIT, LANDED_LEFT, MATCHING, MATCHING_EXTRA,
@@ -199,7 +200,8 @@ def test_a_read_that_finds_the_used_grams_moved_drops_what_waits(wizard):  # noq
     _ready(wizard)
     row = _rows(wizard)["weight:initial_weight"]
     assert not row["applied"], row
-    assert "Keep 470 g used" in row["text"], row
+    # PIN UPDATED DELIBERATELY (66.10's picture walk, walk 1): the pick's own line.
+    assert "Keeps its 470 g used, so 542 g left" in row["text"], row
     assert not [f for f in wizard.evaluate("() => (wizardState.spoolRows[0].offerFills || []).map((f) => f.id)")
                 if f.startswith("weight:")]
 
@@ -337,7 +339,7 @@ def test_a_persons_keys_on_the_keep_choice_are_still_its_own(wizard):  # noqa: F
 def test_a_label_scanned_on_the_dashboards_keep_choice_reaches_the_scan_path(wiz):  # noqa: F811
     _open_matched(wiz, _res())
     _with_accumulator(wiz)
-    wiz.locator("#pm-weight-section input[name='pm-keep'][value='left']").focus()
+    _pm_radio(wiz, "left").focus()                 # shown by Change how… (66.10's picture walk)
     _type(wiz, list("ID:58") + ["Enter"])
     assert [s[0] for s in wiz.evaluate("() => window.__scans")] == ["ID:58"]
 
