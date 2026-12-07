@@ -1448,7 +1448,13 @@ def _pre_edit_read_refusal(spool_id, first):
     spool with ID 57 found."} and a 500's {"message": "database is locked"}
     alike. Only that second kind is asked again, through get_spool_answer, which
     says whether Spoolman answered "no such spool" (a dict with no id). A read
-    with no answer isn't repeated: the edit has already waited for it."""
+    with no answer isn't repeated: the edit has already waited for it.
+
+    Group 67.1: get_spool now answers the record or None, so a 404 comes back as
+    None too; the read's own outcome (spoolman_api.read_outcome) says it was
+    Spoolman's 404. A stand-in that hands back an error body is still asked again."""
+    if first is None and spoolman_api.read_outcome('spool', spool_id) == 'gone':
+        return f"There is no Spool {spool_id} in Spoolman."
     if isinstance(first, dict):
         rec, answered = spoolman_api.get_spool_answer(spool_id)
         if answered and isinstance(rec, dict) and rec.get('id') is None:
@@ -1528,6 +1534,7 @@ def api_edit_spool_wizard():
         # Update Spool First
         if spool_data:
             # Prevent 500 errors by only passing actual changes to Spoolman
+            spoolman_api.forget_read_outcomes()   # Group 67.1: _pre_edit_read_refusal asks why
             original_spool = spoolman_api.get_spool(spool_id)
             if _is_spool_record(original_spool, spool_id):
                 dirty_spool_data = {}

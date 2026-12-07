@@ -620,7 +620,8 @@ window.__respond = (url, method) => {
     const id = url.split('/').pop();
     if ((D.fail || []).includes(id)) return { fail: true };
     const hit = (D.spools || {})[id];
-    if (!hit) return { status: 404, body: { success: false, msg: 'Spool not found' } };
+    // The route's own 404 words (Group 67.1), which the box shows.
+    if (!hit) return { status: 404, body: { success: false, msg: `There is no spool #${id} in Spoolman.` } };
     return Object.assign({ delay: (D.delays || {})[id] || 0 }, hit);
   }
   return { body: {} };
@@ -797,7 +798,8 @@ def test_a_box_it_cannot_read_says_so_in_plain_words(tmp_path):
         colour = MUTED if got["input"] == "" else AMBER
         assert (got["said"], got["color"]) == (UNREAD[got["input"]], colour), got
     assert res["lookedForUnread"] == [], "nothing it can't read is looked up"
-    assert res["missing"] == {"said": "FCC couldn't find spool #999.", "color": AMBER}, res["missing"]
+    # Group 67.1: the route's own words, never "couldn't find" for every answer.
+    assert res["missing"] == {"said": "There is no spool #999 in Spoolman.", "color": AMBER}, res["missing"]
     assert res["failed"] == {"said": "Couldn't look up #77: FCC didn't answer.", "color": AMBER}, res["failed"]
     assert res["retried"] == 2, "an Enter after a lookup FCC didn't answer tries again"
     assert res["posted"] == [], res["posted"]

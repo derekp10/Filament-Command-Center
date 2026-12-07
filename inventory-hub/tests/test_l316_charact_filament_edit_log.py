@@ -137,13 +137,15 @@ def test_edit_log_empty_payload_renders_no_fields_fallback():
 
 
 def test_edit_log_non_dict_before_does_not_raise():
-    """before=None (get_filament failed / returned nothing) must not crash —
-    every old value renders as the empty-set symbol. A crash here would turn
-    a COMMITTED Spoolman write into a success:false response."""
+    """before=None (get_filament failed / returned nothing) must not crash. A
+    crash here would turn a COMMITTED Spoolman write into a success:false
+    response. Group 67.1 changed the words on purpose: an old value it didn't
+    read is never drawn as the empty-set symbol; the line says the before wasn't
+    read and gives what each field was set to."""
     msg = app_module._format_filament_edit_log(9, None, {"name": "X", "extra": {"k": "v"}})
     assert msg == (
-        "✏️ Filament #9 edited — "
-        "extra.k: ∅ → v · name: ∅ → X"
+        "✏️ Filament #9 edited (before not read) — "
+        "extra.k → v · name → X"
     )
 
 
