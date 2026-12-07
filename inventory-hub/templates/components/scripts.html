@@ -362,7 +362,13 @@
             const g = document.getElementById('focus-guard');
             if ((g && g.style.display === 'flex') || state.processing) return false;
             const waits = state.scanWaits ? Array.from(state.scanWaits) : [];
-            return waits.some((w) => !!(w && w.el && typeof w.el.contains === 'function' && w.el.contains(el)));
+            if (waits.some((w) => !!(w && w.el && typeof w.el.contains === 'function' && w.el.contains(el)))) return true;
+            // The walk check (D1): scans that wait only for answers whose windows are gone wait
+            // under the page's dim (inv_core.js), and on a window up over it (the next spool's)
+            // a click and a Space pressed while an Enter did nothing. A press there goes
+            // (mouseCouldReach still asks that it is the window on top).
+            return !!waits.length && waits.every((w) => !(w && w.el && w.el.isConnected))
+                && !!(el && el.closest && el.closest('[data-overlay-mount="1"]'));
         }
         // A Space asks this part only: it presses as a click does, and a press that has
         // to wait for the queue takes its turn there (window.sendInScanOrder), as a

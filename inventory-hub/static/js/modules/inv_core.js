@@ -393,17 +393,64 @@ window.fccHoldScans = (question) => {
 // the order read (scripts.html's scanFrozen), and goes out once every hold is released. A
 // person's press inside the holding window `el` still goes while scans wait
 // (personMayPress): it is what frees them. Returns release() (a second call does nothing).
-window.fccScansWait = (el) => {
+// The walk check (D1): a hold whose window is gone (closed, or replaced by the next spool's
+// window, while its answer was on its way) still holds the scans until that answer comes,
+// but with nothing on screen they waited unseen, an Enter or a Space on the page did
+// nothing, and a click acted at once, ahead of the scans read before it. So while such a
+// hold stands the page is dimmed, as a scan being answered dims it (the processing dim's
+// layer and look, setProcessing below), its words naming what it waits for
+// (`opts.waiting`): under every window, so one that is up (the next spool's) stays usable
+// over it, and under the toasts, so the answer's toast is read. It goes once no such hold
+// is left. A window removed without its fcc:overlay-closed shows it at the next change.
+const _paintScanWaits = () => {
+    const waits = (state.scanWaits instanceof Set) ? Array.from(state.scanWaits) : [];
+    const gone = waits.filter((w) => !(w && w.el && w.el.isConnected));
+    let dim = document.getElementById('fcc-scan-wait-overlay');
+    if (!gone.length) {
+        if (dim) dim.remove();
+        return;
+    }
+    if (!dim) {
+        dim = document.createElement('div');
+        dim.id = 'fcc-scan-wait-overlay';
+        dim.style.cssText = 'position:fixed; top:0; left:0; width:100%; height:100%;'
+            + ' background:rgba(0,0,0,0.5); z-index:9999;';
+        document.body.appendChild(dim);
+    }
+    let label = dim.querySelector('.fcc-scan-wait-label');
+    if (!label) {
+        label = document.createElement('div');
+        label.className = 'fcc-scan-wait-label';
+        label.setAttribute('role', 'status');
+        label.style.cssText = 'position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);'
+            + ' width:max-content; max-width:min(36rem, 90vw); text-align:center;'
+            + ' background:#1f3b57; color:#cfe6ff; border:1px solid #5ba7e8; padding:10px 18px;'
+            + ' border-radius:18px; font-weight:bold; font-size:1.05rem;';
+        dim.appendChild(label);
+    }
+    label.textContent = '';
+    gone.forEach((w) => {
+        const line = document.createElement('div');
+        line.textContent = (w && w.waiting) || "⏳ Waiting for FCC's answer: the next scan waits for it.";
+        label.appendChild(line);
+    });
+};
+window.fccScansWait = (el, opts = {}) => {
     if (!(state.scanWaits instanceof Set)) state.scanWaits = new Set();
-    const wait = { el };
+    const wait = { el, waiting: (opts && opts.waiting) ? String(opts.waiting) : '' };
     state.scanWaits.add(wait);
+    _paintScanWaits();
     let released = false;
     return () => {
         if (released) return;
         released = true;
         if (state.scanWaits instanceof Set) state.scanWaits.delete(wait);
+        _paintScanWaits();
     };
 };
+// A window closing: drawn once the close's own listeners have run (a hold the window frees
+// as it closes is gone by then, so nothing flashes).
+document.addEventListener('fcc:overlay-closed', () => { Promise.resolve().then(_paintScanWaits); });
 
 // --- A SPOOL AS A COLOUR TILE (Group 58; Derek, 2026-11-03) ---
 // The audit panel's look for a spool in a list nobody presses: Done's question and the

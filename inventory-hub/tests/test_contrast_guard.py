@@ -1843,6 +1843,29 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
         page.unroute(apply_path)
         page.keyboard.press("Escape")
         page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
+    # The walk check (D1): a window closed while its Update's answer is out leaves the page
+    # dimmed, its words naming the spool, until the answer comes (held here, then answered).
+    held = []
+    page.route(apply_path, lambda route: held.append(route))
+    page.evaluate("(r) => window.promptPrusamentMatched(r)", res)
+    page.locator("#fcc-prusament-matched-overlay #pm-update-weights").click()
+    page.wait_for_function("() => !!(state.scanWaits && state.scanWaits.size)", timeout=5_000)
+    page.locator("#pm-done").click()
+    dim = page.locator("#fcc-scan-wait-overlay")
+    dim.wait_for(timeout=5_000)
+    assert conftest.contrast_offenders(dim) == []
+    # The guard keeps an element's first 80 characters: the line is proved scored by its
+    # start, its words read whole.
+    _scored(dim, "Spool #9101", "the next scan waits")
+    assert "the next scan waits for it" in dim.inner_text(), dim.inner_text()
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"status": "noop", "msg": "Nothing to update"}))
+    page.wait_for_selector("#fcc-scan-wait-overlay", state="detached", timeout=5_000)
+    page.unroute(apply_path)
 
 
 def test_the_add_wizards_density_and_material_notes_are_readable(page: Page, base_url: str):

@@ -3190,11 +3190,15 @@ window.promptPrusamentMatched = (res) => {
         let releaseScans = null;
         let answering = false;
         const freeScans = () => { const r = releaseScans; releaseScans = null; if (r) r(); };
-        const holdNote = (on) => {
+        // The walk check (D3, point 3): while the answer is out the window says the next scan
+        // waits for it (it said nothing until the answer came); after a refusal, until Done.
+        const WAIT_WORDS = "The next scan waits for FCC's answer.";
+        const DONE_WORDS = 'The next scan waits until you press Done.';
+        const holdNote = (words) => {
             const n = ov.querySelector('#pm-hold-note');
             if (!n) return;
-            n.textContent = on ? 'The next scan waits until you press Done.' : '';
-            n.style.display = on ? '' : 'none';
+            n.textContent = words || '';
+            n.style.display = words ? '' : 'none';
         };
         // Any close: Done, Escape, Queue label, a success's own close. An answer still on
         // its way frees the scans when it comes.
@@ -3209,9 +3213,12 @@ window.promptPrusamentMatched = (res) => {
             weightBtn.disabled = true;
             weightBtn.textContent = 'Updating…';
             sayOnWeights('');
-            holdNote(false);
+            holdNote(WAIT_WORDS);
             answering = true;
-            if (!releaseScans && window.fccScansWait) releaseScans = window.fccScansWait(ov);
+            // The walk check (D1): what the page's dim says if this window goes before the answer.
+            if (!releaseScans && window.fccScansWait) releaseScans = window.fccScansWait(ov, {
+                waiting: `⏳ Waiting for FCC's answer to Spool #${sid}'s weight update: the next scan waits for it.`,
+            });
             // Group 66.10, call 1: the keep chosen, and the total and empty weight this
             // window showed, which the server checks the spool still has before it writes.
             const body = { spool_id: sid, updates: sw.updates };
@@ -3254,7 +3261,7 @@ window.promptPrusamentMatched = (res) => {
                 const gone = !ov.isConnected;
                 // A refusal, or no answer: the scans wait until this window closes, which it
                 // says; a window already gone frees them now.
-                const holdOn = () => { if (gone) freeScans(); else holdNote(true); };
+                const holdOn = () => { if (gone) freeScans(); else holdNote(DONE_WORDS); };
                 if (d && d.__unread) {
                     const msg = `${d.__unread}, so Spool #${sid}'s weights may or may not have changed. Scan its QR again to see them.`;
                     showToast(msg, 'error', 7000);
@@ -3281,6 +3288,7 @@ window.promptPrusamentMatched = (res) => {
                             close();
                         }
                     }
+                    holdNote('');
                     freeScans();                // a success goes straight on (walk 9)
                 } else if (d && (d.status === 'blocked' || d.status === 'changed' || d.status === 'noop')) {
                     // Live re-validation refused (archived / would-archive), the spool's
@@ -3295,7 +3303,14 @@ window.promptPrusamentMatched = (res) => {
                     // 66.10, E9).
                     logLate(d, msg, 'WARNING');
                     weightBtn.textContent = 'Not applied';
-                    holdOn();
+                    // The walk check (D3, point 2): nothing to change refuses nothing, so the
+                    // scans go on at once, the window saying why above; a refusal holds them.
+                    if (d.status === 'noop') {
+                        holdNote('');
+                        freeScans();
+                    } else {
+                        holdOn();
+                    }
                 } else {
                     const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
                     showToast(msg, 'error', 7000);
@@ -3311,6 +3326,7 @@ window.promptPrusamentMatched = (res) => {
                 // Never leave the scans waiting on a page error.
                 console.error('Prusament weights', err);
                 answering = false;
+                holdNote('');
                 freeScans();
             });
         };
