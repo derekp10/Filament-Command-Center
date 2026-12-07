@@ -354,3 +354,51 @@ def test_a_pages_fill_redraws_the_physical_specs_summary(wizard, vendor):
     summary = wizard.evaluate(PHYSICAL)
     assert "1.27 g/cm³" in summary and "193g tare" in summary, summary
     assert wizard.evaluate("window.__errors") == []
+
+
+# --- Picture walk (Derek, 2026-12-06): a closed section says when it holds a caution ---------
+# "if that row is collapsed, we don't know theres an issue ... We might want to mark that when
+# the data is collapsed with a caution symble or something."
+
+WEIGHT_ROW = ("() => (document.querySelector('button.fcc-wiz-section-toggle[data-bs-target$=wiz-spool-weight-panel]"
+              " .fcc-wiz-section-summary') || {}).innerHTML || ''")
+PHYSICAL_HTML = PHYSICAL.replace(".textContent", ".innerHTML")
+# The row is drawn the same open or closed (wizardRefreshSectionSummary), and closed it is
+# all the section shows; this harness has no Bootstrap Collapse or CSS, so the tests read it.
+
+
+def test_a_closed_physical_specs_row_says_the_density_is_a_guess(wizard):
+    """The note under Density says FCC's figure is a guess; closed, the section showed
+    "1.27 g/cm³" with no sign of it. RED on 430db1bb."""
+    _open_new_filament(wizard)
+    wizard.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", TEMPLATE_ZIRCON)
+    assert wizard.locator("#wiz-fil-density-note").is_visible()
+    row = wizard.evaluate(PHYSICAL)
+    assert "⚠ 1.27 g/cm³, a guess" in row, row
+    assert 'class="text-warning"' in wizard.evaluate(PHYSICAL_HTML)
+    # A material FCC knows the figure for: the note goes, and the row's mark with it.
+    wizard.locator("#wiz-fil-material").fill("PLA")
+    assert not wizard.locator("#wiz-fil-density-note").is_visible()
+    row = wizard.evaluate(PHYSICAL)
+    assert "⚠" not in row and "a guess" not in row and "1.24 g/cm³" in row, row
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_closed_weight_and_scale_row_says_a_scale_reading_isnt_used(wizard):
+    """With no empty weight known, a Scale Gross reading works out nothing and the note under
+    it says why; closed, the section showed nothing of it. RED on 430db1bb."""
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-empty_weight").fill("")
+    wizard.locator("#wiz-spool-empty_weight").fill("")
+    wizard.locator("#wiz-spool-scale").press_sequentially("875", delay=20)
+    assert wizard.locator("#wiz-spool-scale-note").is_visible()
+    row = wizard.evaluate(WEIGHT_ROW)
+    assert "⚠ 875g on the scale isn't used yet: enter an empty weight" in row, row
+    assert 'class="text-warning"' in row, row
+    # An empty weight typed: the reading is worked out, the note goes, and so does the mark.
+    wizard.locator("#wiz-spool-empty_weight").press_sequentially("200", delay=20)
+    assert not wizard.locator("#wiz-spool-scale-note").is_visible()
+    row = wizard.evaluate(WEIGHT_ROW)
+    assert "⚠" not in row and "on the scale" not in row, row
+    assert "g left" in row, row
+    assert wizard.evaluate("window.__errors") == []

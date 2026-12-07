@@ -728,6 +728,15 @@ const _wizEmptyWeightSummaryMark = () => {
     return source ? ` <span class="text-info">↩ from ${_wizEscape(source)}</span>` : '';
 };
 
+// Group 66.10's picture walk (Derek, 2026-12-06: "if that row is collapsed, we don't know
+// theres an issue ... We might want to mark that when the data is collapsed with a caution
+// symble or something"): a caution note inside a section is said on its summary row too,
+// which is all a closed section shows. A note is up while it is shown and holds words.
+const _wizNoteUp = (id) => {
+    const note = document.getElementById(id);
+    return !!(note && note.style.display !== 'none' && String(note.textContent || '').trim());
+};
+
 const _wizSectionSummarizers = {
     'wiz-fil-physical-panel': () => {
         const v = (id) => String(document.getElementById(id)?.value ?? '').trim();
@@ -737,7 +746,9 @@ const _wizSectionSummarizers = {
         const empty = v('wiz-fil-empty_weight');
         const parts = [];
         if (dia) parts.push(`${dia}mm Ø`);
-        if (den) parts.push(`${den} g/cm³`);
+        // The note under Density calls FCC's figure a guess (66.10's picture walk).
+        if (den) parts.push(_wizNoteUp('wiz-fil-density-note')
+            ? `<span class="text-warning">⚠ ${_wizEscape(den)} g/cm³, a guess</span>` : `${den} g/cm³`);
         if (wt) parts.push(`${wt}g net`);
         // Group 66.7: the brand's weight, marked as Weight & Scale marks the spool's (L1).
         if (empty) {
@@ -796,6 +807,12 @@ const _wizSectionSummarizers = {
         // section's badge does and exactly while it shows, in the price summary's
         // look ("tare 200g ↩ from filament"; the badge's own word, filament or vendor).
         if (empty) parts.push(`tare ${empty}g${_wizEmptyWeightSummaryMark()}`);
+        // A Scale Gross reading the note under it can't use yet (63.9(c): no empty weight
+        // known), first, so a closed row shows it (66.10's picture walk).
+        const scale = v('wiz-spool-scale');
+        if (scale && _wizNoteUp('wiz-spool-scale-note')) {
+            parts.unshift(`<span class="text-warning">⚠ ${_wizEscape(scale)}g on the scale isn't used yet: enter an empty weight</span>`);
+        }
         return parts.join(' · ');
     },
     'wiz-spool-metadata-panel': () => {
@@ -2049,6 +2066,8 @@ window.wizardShowDensityNote = (got, material) => {
     }
     note.textContent = words;
     note.style.display = words ? '' : 'none';
+    // Its summary row says so too (66.10's picture walk).
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-fil-physical-panel');
 };
 
 // The material's type, as the table names it (its first word the table knows: PLA, PETG,
@@ -2190,11 +2209,17 @@ window.wizardRecheckScale = () => {
     if (scale && String(scale.value || '').trim() !== '') { window.wizardCalcUsedWeight(); return; }
     const note = document.getElementById('wiz-spool-scale-note');
     if (note) { note.textContent = ''; note.style.display = 'none'; }
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
 window.wizardCalcUsedWeight = () => {
     const note = document.getElementById('wiz-spool-scale-note');
-    const say = (words) => { if (note) { note.textContent = words; note.style.display = words ? '' : 'none'; } };
+    // The closed Weight & Scale row says what the note says (66.10's picture walk); its keyup
+    // comes after the input that drew the row.
+    const say = (words) => {
+        if (note) { note.textContent = words; note.style.display = words ? '' : 'none'; }
+        if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+    };
     const scaleWt = parseFloat(document.getElementById('wiz-spool-scale').value);
     if (isNaN(scaleWt)) { say(''); return; }
 
@@ -2239,6 +2264,8 @@ window.wizardCalcUsedWeight = () => {
     // never stamped as its weighing. Weigh from Scale's boxes take the weight capture.
     wizardState.usedRead = null;
     wizardState.usedAdd = null;
+    // The row shows the figures just worked out (they come at the box's keyup, after its input).
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
 window.wizardCalcUsedFromRemaining = () => {
