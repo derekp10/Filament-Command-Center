@@ -36,8 +36,15 @@ sentence's subject), a field whose label another kind of record's field shares i
 with the records that carry it, the start keeps the fields it found missing for the
 re-check's last pass, and the guards the review asked for.
 
+The check of those fixes (2026-12-07): the red line ends with what puts its fields right,
+as the save's line does: a restart for a field FCC adds itself, FCC's update for one only
+its setup script adds (the update runs that script, then restarts FCC; no restart alone
+sets such a field up), and both when both are missing. And a refused field FCC adds
+itself is kept for the re-check's last pass as well.
+
 On the repo's Spoolman fake, with field registration (POST /api/v1/field/<entity>/<key>)
-added here. RED on 71cc0c80, or on 212cc0f6 (D1 made louder), where the case says so.
+added here. RED on 71cc0c80, on 212cc0f6 (D1 made louder) or on 9ad1caeb (the review of
+D1's fixes), where the case says so.
 """
 from __future__ import annotations
 
@@ -69,7 +76,12 @@ START = "When FCC started, "
 RED_TAIL = "Restarting FCC tries again; the server log (hub.log) has the details."
 CHECKS_AGAIN = "It checks again once Spoolman answers, and says here what it finds."
 LABEL_TAIL = "Saves still work: only Spoolman's own label is out of date."
-LOG_TAIL = "The server log (hub.log) has the details."     # a setup-script field alone: no restart adds it
+# A setup-script field alone: no restart adds it, FCC's update does (the check of the
+# review of D1); with FCC's own fields beside it, the update and then a restart.
+SCRIPT_TAIL = "Running FCC's update again sets it up; the server log (hub.log) has the details."
+SCRIPT_TAILS = "Running FCC's update again sets them up; the server log (hub.log) has the details."
+BOTH_TAIL = ("Running FCC's update again sets up the ones FCC can't add, and FCC tries the others again when "
+             "it starts; the server log (hub.log) has the details.")
 REAL_ADD_LOG_ENTRY = state.add_log_entry    # the real one, read before any test stands in for it
 
 
@@ -187,6 +199,9 @@ def test_fields_refused_for_different_reasons_are_named_with_each(sm):
         "Bed Temp Max (Spoolman refused it: name too long); Pre-Box Location (system) (Spoolman refused it: "
         f"A field named &lt;b&gt;that&lt;/b&gt; &amp; more exists). {RED_TAIL}"))], sm.lines
     assert ("spool", "fcc_pre_box_location") not in _registered(sm)
+    # Kept for the re-check's last pass, FCC's own fields as well (a guard, the check of the
+    # review of D1: only setup-script fields were seen kept).
+    assert [item[2] for item in spoolman_api._FIELD_RECHECK["missing"]] == ["bed_temp_max", "fcc_pre_box_location"]
 
 
 def test_a_refused_field_is_an_error_in_the_server_log_with_spoolmans_full_answer(sm):
@@ -222,12 +237,13 @@ def test_the_red_line_reaches_the_server_log_as_an_error_too(sm, monkeypatch):
 
 def test_a_setup_script_field_that_isnt_there_is_red_and_never_posted(sm):
     """FCC can't set a choice field up with its choices (the setup script reads them from
-    its lists), so it says so and leaves it. RED on 71cc0c80: never checked."""
+    its lists), so it says so and leaves it. RED on 71cc0c80: never checked. RED on
+    9ad1caeb: nothing said what sets them up."""
     _all_but(sm, ("spool", "spool_type"), ("filament", "filament_attributes"))
     spoolman_api.ensure_required_extras()
     assert sm.lines == [("ERROR", (
         f"🛑 {START}2 of its fields weren't set up in Spoolman, so every save that uses one of them fails: "
-        f"Spool Type, Filament Attributes (FCC can't add them: the update's setup script does). {LOG_TAIL}"))], sm.lines
+        f"Spool Type, Filament Attributes (FCC can't add them: the update's setup script does). {SCRIPT_TAILS}"))], sm.lines
     assert sm.posts == [], "FCC never sets up a setup-script field"
     # The review of D1: kept for the re-check's last pass. RED on 212cc0f6: not kept.
     assert [item[2] for item in spoolman_api._FIELD_RECHECK["missing"]] == ["spool_type", "filament_attributes"]
@@ -297,7 +313,7 @@ def test_one_field_is_said_in_the_singular(sm):
 
 
 def test_a_label_spoolman_kept_is_a_warning_and_the_field_counts_as_set_up(sm):
-    """(b). RED on 508843bc: no line."""
+    """(b). RED on 508843bc: no line. RED on 212cc0f6: "of its fields" (the review of D1)."""
     sm.fields = _fields(prusament_manufacturing_date="Prusament <Manufacturing> Date")
     sm.script("POST", "/api/v1/field/spool/prusament_manufacturing_date", (500, {"message": "database is locked"}))
     spoolman_api.ensure_required_extras()
@@ -319,7 +335,8 @@ def test_a_label_rename_with_no_answer_is_still_set_up(sm):
 
 def test_each_kind_has_its_own_line_and_the_red_one_comes_last(sm):
     """The Activity Log shows its newest line first: the red one is written last, so it
-    sits on top. RED on 71cc0c80: one WARNING line for all of them."""
+    sits on top. RED on 71cc0c80: one WARNING line for all of them. RED on 212cc0f6: "of
+    its fields" (the review of D1); on 9ad1caeb: nothing said what sets up Is Refill."""
     sm.fields = _fields(website="Website")
     for entity, key in (("spool", "fcc_pre_audit_location"), ("filament", "bed_temp_max"), ("spool", "is_refill")):
         sm.drop(entity, key)
@@ -333,7 +350,7 @@ def test_each_kind_has_its_own_line_and_the_red_one_comes_last(sm):
         ("WARNING", f"⚠️ {START}Spoolman kept the old label for 1 of FCC's fields: Vendor Website (it reads "
                     f"“Website” there; Spoolman refused it: name too long). {LABEL_TAIL}"),
         ("ERROR", f"🛑 {START}1 of its fields wasn't set up in Spoolman, so every save that uses it fails: Is "
-                  f"Refill (FCC can't add it: the update's setup script does). {LOG_TAIL}"),
+                  f"Refill (FCC can't add it: the update's setup script does). {SCRIPT_TAIL}"),
     ], sm.lines
 
 
@@ -349,25 +366,28 @@ def test_a_stand_in_that_answers_none_says_nothing(sm, monkeypatch):
 
 def test_a_label_two_kinds_of_record_share_is_named_with_the_records_that_carry_it(sm):
     """Needs Label Print is a spool field and a filament field, each set up by the update's
-    setup script alone. RED on 212cc0f6: "Needs Label Print, Needs Label Print"."""
+    setup script alone. RED on 212cc0f6: "Needs Label Print, Needs Label Print"; on
+    9ad1caeb: nothing said what sets them up."""
     _all_but(sm, ("spool", "needs_label_print"), ("filament", "needs_label_print"))
     spoolman_api.ensure_required_extras()
     assert sm.lines == [("ERROR", (
         f"🛑 {START}2 of its fields weren't set up in Spoolman, so every save that uses one of them fails: "
         f"Needs Label Print on spools, Needs Label Print on filaments (FCC can't add them: the update's setup "
-        f"script does). {LOG_TAIL}"))], sm.lines
+        f"script does). {SCRIPT_TAILS}"))], sm.lines
 
 
 def test_a_field_fcc_adds_and_one_only_the_setup_script_adds_are_named_with_each(sm):
-    """CLAUDE.md's example, word for word: a restart tries again for the field FCC adds
-    itself. A guard (the review of D1, B10)."""
+    """CLAUDE.md's example, word for word: FCC's update sets up the field only its setup
+    script adds, and FCC tries the one it adds itself again when it starts. RED on
+    9ad1caeb: "Restarting FCC tries again", which sets up no Spool Type (the check of the
+    review of D1)."""
     _all_but(sm, ("filament", "bed_temp_max"), ("spool", "spool_type"))
     sm.script("POST", "/api/v1/field/filament/bed_temp_max", (422, {"detail": "name too long"}))
     spoolman_api.ensure_required_extras()
     assert sm.lines == [("ERROR", (
         f"🛑 {START}2 of its fields weren't set up in Spoolman, so every save that uses one of them fails: "
         f"Bed Temp Max (Spoolman refused it: name too long); Spool Type (FCC can't add it: the update's setup "
-        f"script does). {RED_TAIL}"))], sm.lines
+        f"script does). {BOTH_TAIL}"))], sm.lines
 
 
 def test_setup_script_fields_whose_list_couldnt_be_read_are_info_never_red(sm):

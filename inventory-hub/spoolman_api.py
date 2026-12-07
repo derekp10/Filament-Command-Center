@@ -182,8 +182,10 @@ def refusal_words(text):
     "Spoolman's address".
     Group 67's D1 (Derek, 2026-12-07): a save refused for an extra field Spoolman doesn't
     know names the field: "Spoolman refused it: FCC's field “Pre-Box Location (system)”
-    isn't set up in Spoolman. Restart FCC: …" (by its label, _FCC_EXTRA_FIELD_LABELS), or
-    "Spoolman refused it: it has no field named “old_notes”." for a key that isn't FCC's.
+    isn't set up in Spoolman. Restart FCC: …" (by its label, _FCC_EXTRA_FIELD_LABELS), "…
+    Run FCC's update again: …" for a field only the update's setup script adds (the review
+    of D1: no restart sets one up; _unknown_field_words), or "Spoolman refused it: it has
+    no field named “old_notes”." for a key that isn't FCC's.
     Only for what a person reads: the log line a failed write leaves keeps the full text."""
     s = str(text or '').strip()
     if PREMERGE_READ_REFUSAL in s:
@@ -3393,8 +3395,15 @@ _FIELDS_ON_RECHECK = "When FCC checked again once Spoolman answered, "
 # words it): FCC checks that the field is there, and never posts it (setup_fields.py
 # sets up a choice field with its choices, and container_slot's type).
 _SCRIPT_ADDS = "\x00the update's setup script"
+# What the red line says puts it right, as the save's line does: a restart for a field FCC
+# sets up itself, FCC's update for one only its setup script adds (the update runs that
+# script, then restarts FCC; a restart alone sets up no such field: the check of the review
+# of D1, where the line said "Restarting FCC tries again" over Spool Type, and nothing at
+# all when only such fields were missing).
 _FIELDS_RED_TAIL = "Restarting FCC tries again; the server log (hub.log) has the details."
-_FIELDS_LOG_TAIL = "The server log (hub.log) has the details."
+_FIELDS_SCRIPT_TAIL = "Running FCC's update again sets {it} up; the server log (hub.log) has the details."
+_FIELDS_BOTH_TAIL = ("Running FCC's update again sets up the ones FCC can't add, and FCC tries the others again "
+                     "when it starts; the server log (hub.log) has the details.")
 
 
 def _fields_found():
@@ -3511,9 +3520,10 @@ def _say_fields(found, when):
     each kind, written in an order that leaves the red one on top (the log shows its newest
     line first): the fields FCC couldn't check (INFO; their names when there are three at
     most, else their reasons), those it set up (INFO), the labels Spoolman kept (WARNING),
-    and the fields that aren't set up (ERROR). Its outside text is escaped (Spoolman's
-    words, its own label for a field); FCC's labels are its own. Returns whether it said
-    anything."""
+    and the fields that aren't set up (ERROR, ending with what puts them right: a restart,
+    or FCC's update for a field only its setup script adds). Its outside text is escaped
+    (Spoolman's words, its own label for a field); FCC's labels are its own. Returns
+    whether it said anything."""
     esc = state.esc
     said = False
     unsure, added = found["unsure"], found["added"]
@@ -3543,7 +3553,13 @@ def _say_fields(found, when):
         said = True
     if missing:
         n = len(missing)
-        tail = _FIELDS_RED_TAIL if any(w != _SCRIPT_ADDS for _n, w in missing) else _FIELDS_LOG_TAIL
+        scripts = sum(1 for _n, w in missing if w == _SCRIPT_ADDS)
+        if not scripts:
+            tail = _FIELDS_RED_TAIL
+        elif scripts == n:
+            tail = _FIELDS_SCRIPT_TAIL.format(it="it" if n == 1 else "them")
+        else:
+            tail = _FIELDS_BOTH_TAIL
         state.add_log_entry(
             f"🛑 {when}{n} of its fields {'wasn' if n == 1 else 'weren'}'t set up in Spoolman, so every save "
             f"that uses {'it' if n == 1 else 'one of them'} fails: {_named_by_reason(missing)}. {tail}",
