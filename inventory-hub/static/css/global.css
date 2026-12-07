@@ -1186,6 +1186,10 @@ body {
 .fcc-wiz-section-summary {
     flex: 1 1 0;
     min-width: 0;
+    /* Its words take no pointer, so a click on them is the toggle's (Group 66.10's picture
+       walk): a box's blur draws every row again (wizardRefreshSectionSummary), and the word
+       under the pointer, replaced before the mouse came up, lost the click. */
+    pointer-events: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

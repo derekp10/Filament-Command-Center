@@ -402,3 +402,34 @@ def test_a_closed_weight_and_scale_row_says_a_scale_reading_isnt_used(wizard):
     assert "⚠" not in row and "on the scale" not in row, row
     assert "g left" in row, row
     assert wizard.evaluate("window.__errors") == []
+
+
+GLOBAL_CSS = __import__("pathlib").Path(__file__).resolve().parent.parent / "static" / "css" / "global.css"
+WEIGHT_TOGGLE = "button.fcc-wiz-section-toggle[data-bs-target='#wiz-spool-weight-panel']"
+
+
+def test_a_click_on_a_rows_words_right_after_a_box_changed_reaches_its_toggle(wizard):
+    """Found taking the picture walk's after-pictures: a click on a section row's words (the
+    caution above) right after a box in the wizard was changed. The box's blur fires
+    `change`, which draws every row again, so the word under the pointer was replaced before
+    the mouse came up, and Chromium dropped the click: the section stayed open. The row's
+    words take no pointer (global.css), so the click is the toggle's. This harness has no
+    Bootstrap Collapse, so the test counts the toggle's clicks; the real page's CSS is added.
+    RED on 3c4b407e."""
+    wizard.add_style_tag(path=str(GLOBAL_CSS))
+    _open_new_filament(wizard)
+    wizard.locator("#wiz-fil-empty_weight").fill("")
+    wizard.locator("#wiz-spool-empty_weight").fill("")
+    wizard.evaluate("""(sel) => { window.__toggleClicks = 0;
+        document.querySelector(sel).addEventListener('click', () => { window.__toggleClicks += 1; }); }""",
+                    WEIGHT_TOGGLE)
+    wizard.locator("#wiz-spool-scale").press_sequentially("875", delay=20)
+    words = wizard.locator(f"{WEIGHT_TOGGLE} .fcc-wiz-section-summary .text-warning")
+    box = words.bounding_box()
+    assert box and box["width"] > 0 and box["height"] > 0, box
+    # Near the words' start, where they show (the row cuts a long one with "…").
+    wizard.mouse.click(box["x"] + min(box["width"] / 2, 40), box["y"] + box["height"] / 2)
+    assert wizard.evaluate("window.__toggleClicks") == 1
+    # The press took the keyboard from the box (its blur is what drew the row again).
+    assert wizard.evaluate("() => document.activeElement !== document.getElementById('wiz-spool-scale')")
+    assert wizard.evaluate("window.__errors") == []
