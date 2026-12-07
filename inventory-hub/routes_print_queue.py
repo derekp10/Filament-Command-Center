@@ -270,7 +270,15 @@ def api_flag_spool_labels(fid):
                 flagged.append(sid)
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or 'unknown'
-                errors.append({'id': sid, 'error': err})
+                # The review of Group 67 (A5): in words (refusal_words, no Spoolman
+                # address), and whether the mark may have landed all the same (its answer
+                # was lost): the page said "Spoolman refused the change" of every one.
+                words = str(spoolman_api.refusal_words(err) if spoolman_api.LAST_SPOOLMAN_ERROR
+                            else "Spoolman gave no reason.").strip()
+                errors.append({'id': sid, 'error': err,
+                               'words': words if words.endswith(('.', '!', '?')) else words + '.',
+                               'may_have_saved': bool(spoolman_api.LAST_SPOOLMAN_ERROR)
+                               and spoolman_api.write_may_have_landed(err)})
                 state.logger.warning(f"flag_spool_labels: spool {sid} update failed: {err}")
         if flagged:
             state.add_log_entry(

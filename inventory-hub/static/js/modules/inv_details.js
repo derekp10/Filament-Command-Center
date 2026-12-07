@@ -872,7 +872,8 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                             Swal.fire({
                                 target: document.getElementById('filamentModal') || document.body,
                                 icon: 'error',
-                                title: 'Save failed',
+                                // The review of Group 67 (B4): a lost answer may have landed.
+                                title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
                                 text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
                                 background: '#1e1e1e', color: '#fff',
                             });
@@ -1017,7 +1018,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
                     Swal.fire({
                         target: document.getElementById('filamentModal') || document.body,
                         icon: 'error',
-                        title: 'Save failed',
+                        // The review of Group 67 (B4): a lost answer may have landed.
+                        title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
                         text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
                         background: '#1e1e1e', color: '#fff',
                     });
@@ -2369,7 +2371,9 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
             });
             const d = await r.json();
             filOk = !!(d && d.success);
-            if (!filOk) showToast(`Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
+            // The review of Group 67 (B4): one whose answer was lost says FCC couldn't tell.
+            if (!filOk) showToast(d && d.may_have_saved && d.msg ? d.msg
+                : `Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
         } catch (e) {
             showToast(`Save error: ${e.message || e}`, 'error', 7000);
         }
@@ -3682,7 +3686,10 @@ const _editfilOpenModal = (fil) => {
                         }
                     }
                 } else {
-                    showErr(`Couldn't create vendor "${pendingNewVendorName}": ${(vd && vd.msg) || 'unknown'}`, 'editfil-tab-basic-btn');
+                    // The review of Group 67 (B1, B6): the server's words name the manufacturer and
+                    // say why (it read "Couldn't create vendor "X": Couldn't create manufacturer "X": …"),
+                    // and a create whose answer was lost says FCC couldn't tell.
+                    showErr((vd && vd.msg) || `Couldn't create manufacturer "${pendingNewVendorName}".`, 'editfil-tab-basic-btn');
                     return;
                 }
             }
@@ -3719,7 +3726,10 @@ const _editfilOpenModal = (fil) => {
                     _maybePromptLabelReprint(fil.id, dispName, payload, dirtyExtras, rawExtra);
                 }
             } else {
-                showErr(`${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
+                // The review of Group 67 (B1, B4): an answer FCC lost may have landed, and its
+                // words say so, never "failed".
+                showErr(d && d.may_have_saved && d.msg ? d.msg
+                    : `${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
             }
         } catch (e) {
             showErr(`${isCreate ? 'Create' : 'Update'} error: ${e.message || e}`);
@@ -3899,11 +3909,23 @@ const _maybePromptLabelReprint = (filId, displayName, changed, dirtyExtras, rawE
                 if (Array.isArray(d.flagged) && d.flagged.length) {
                     say(`Marked ${d.flagged.length} spool label(s) out of date.`, 'info', 4000);
                 }
-                const failed = (Array.isArray(d.errors) ? d.errors : []).map(e => e && e.id).filter(id => id != null);
-                if (failed.length) {
-                    say(`Couldn't mark ${failed.map(id => '#' + id).join(', ')} as needing a new label: `
-                        + 'Spoolman refused the change.', 'warning', 7000);
-                }
+                // The review of Group 67 (A5): each spool's own words (the route's), and a mark
+                // whose answer was lost may have landed, so it says FCC couldn't tell. An older
+                // FCC's answer, with no words, keeps the old ones.
+                const groups = new Map();
+                (Array.isArray(d.errors) ? d.errors : []).filter(e => e && e.id != null).forEach((e) => {
+                    const unsure = e.may_have_saved === true;
+                    const words = String(e.words || 'Spoolman refused the change.').trim();
+                    const key = `${unsure ? 1 : 0}|${words}`;
+                    if (!groups.has(key)) groups.set(key, { unsure, words, ids: [] });
+                    groups.get(key).ids.push('#' + e.id);
+                });
+                groups.forEach(({ unsure, words, ids }) => {
+                    say(unsure
+                        ? `FCC couldn't tell whether ${ids.join(', ')} ${ids.length === 1 ? 'was' : 'were'} marked as `
+                          + `needing a new label: ${words}`
+                        : `Couldn't mark ${ids.join(', ')} as needing a new label: ${words}`, 'warning', 7000);
+                });
             })
             .catch(() => say(`Filament #${filId} was saved, but FCC didn't answer when it marked its spools' `
                 + 'labels for a reprint.', 'warning', 7000));

@@ -179,11 +179,12 @@ _LAST_READ = threading.local()
 
 def last_read_failed():
     """Whether this thread's last load_locations_list() answered [] because the
-    file couldn't be read (the disk refusing it), not because it holds no rows
-    (Group 63 review, K35: a refill read the [] as "no such head" and put a spool
-    back in stock on its head). A caller that must fail safe calls
-    forget_read_failure() just before its read and asks right after it; a
-    stand-in for load_locations_list never sets it."""
+    file couldn't be read (the disk refusing it, or, since the review of Group 67
+    (A2), a root that isn't a list), not because it holds no rows (Group 63
+    review, K35: a refill read the [] as "no such head" and put a spool back in
+    stock on its head). A caller that must fail safe calls forget_read_failure()
+    just before its read and asks right after it; a stand-in for
+    load_locations_list never sets it."""
     return bool(getattr(_LAST_READ, 'failed', False))
 
 
@@ -191,6 +192,7 @@ def forget_read_failure():
     """Clears last_read_failed() before a read whose answer will be checked, so an
     earlier failed read on this thread is never taken for this one's."""
     _LAST_READ.failed = False
+    _LAST_READ.why = None
 
 
 # Group 67.6: a reader that keys rows by id skips a row it can't key, and says so in
@@ -239,7 +241,8 @@ def load_locations_checked():
     except Exception as e:
         return None, " ".join(f"{type(e).__name__}: {e}".split())
     if last_read_failed():
-        return None, "the file couldn't be opened (hub.log's JSON Read Error line says why)"
+        return None, (getattr(_LAST_READ, 'why', None)
+                      or "the file couldn't be opened (hub.log's JSON Read Error line says why)")
     return usable_rows(rows), None
 
 
@@ -266,8 +269,11 @@ def _unreadable_prior():
 def load_locations_list():
     """Loads location configurations from the JSON file.
 
-    Returns [] only when the file legitimately doesn't exist or has a
-    non-list root (a fresh-install or schema-mismatch shape). On a real
+    Returns [] when the file legitimately doesn't exist, and when it can't be
+    read (the disk refusing it, or a root that isn't a list, a hand edit that
+    wrapped the list in an object: the review of Group 67, A2), those two with
+    last_read_failed() set, so a reader that must fail safe refuses and a save
+    built from the [] is refused (_unreadable_prior). On a real
     JSON parse failure (corrupt file from a manual edit gone wrong, etc.)
     we propagate as LocationsCorruptError so the operator sees the
     failure on the very first request — silently returning [] previously
@@ -278,6 +284,7 @@ def load_locations_list():
     _ensure_runtime_migration()
     _ensure_json_migration()
     _LAST_READ.failed = False
+    _LAST_READ.why = None
 
     if not os.path.exists(JSON_FILE):
         return []
@@ -299,6 +306,15 @@ def load_locations_list():
     # Ensure we always return a list
     if isinstance(data, list):
         return data
+    # The review of Group 67 (A2): a root that isn't a list holds rows FCC can't read,
+    # so it is a failed read, never "no locations": it read as an empty file, the
+    # readers 67.6 guarded took every place for unknown, and a save of that [] plus one
+    # new row left the file holding only that row. Still [] (Group 63's contract).
+    kind = type(data).__name__
+    state.logger.error(f"locations.json at {JSON_FILE} holds a JSON {kind}, not a list of locations: "
+                       f"FCC reads it as unreadable and won't save over it. Fix the file.")
+    _LAST_READ.failed = True
+    _LAST_READ.why = f"it holds a JSON {kind} where a list of locations should be"
     return []
 
 

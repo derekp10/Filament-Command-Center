@@ -872,10 +872,13 @@ window.saveFeedsSection = () => {
         state.lastLocRenderHash = null;
         if (window.refreshManageView) window.refreshManageView(locId);
     }, () => {
-        // Only the request itself: an error drawing the saved order isn't "no answer".
-        const why = "FCC didn't answer, so the slot order wasn't saved.";
+        // Only the request itself: an error drawing the saved order isn't "no answer". The
+        // review of Group 67 (B5): with no answer FCC can't tell whether it was saved, and
+        // saving it again is safe (it sets the order, whatever it was); (B3) the place id is
+        // outside text in an Activity Log line, which draws as HTML.
+        const why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again.";
         slotOrderNotSaved(why);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${locId}: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');
     }).catch((e) => { console.error(e); });
 
     fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
@@ -913,10 +916,15 @@ window.saveFeedsSection = () => {
         .catch(e => {
             console.error(e);
             status.className = 'flex-grow-1 fw-bold text-danger';
-            status.innerText = "FCC didn't answer, so the feeds weren't saved.";
-            showToast(`❌ FCC didn't answer, so the feeds for ${locId} weren't saved.`, 'error', 7000);
+            // The review of Group 67 (B5): with no answer FCC can't tell whether they were
+            // saved, and saving again is safe (the Save sends every slot's feed); (B3) the
+            // place id and the error's words escaped for the Activity Log.
+            status.innerText = "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.";
+            showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. Save again to send them again.`, 'error', 7000);
+            const _e = window.escHtml || String;
             if (window.logClientEvent) window.logClientEvent(
-                `❌ Feeds save network error for ${locId}: ${e && e.message ? e.message : 'connection failed'}`,
+                `❌ Feeds for ${_e(locId)}: FCC didn't answer, so it can't tell whether they were saved `
+                + `(${_e(e && e.message ? e.message : 'connection failed')}).`,
                 'ERROR'
             );
         })
@@ -1496,7 +1504,11 @@ window.handleSlotInteraction = (slot) => {
         const why = `Spoolman didn't answer for ${locId}, so FCC can't tell what's in slot ${slot}: `
             + `nothing was moved. Try again in a few seconds`;
         showToast(`⚠️ ${why}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot ${slot} of ${locId} ignored: ${why}`, 'WARNING');
+        // The review of Group 67 (B3): the place id is outside text in an Activity Log line.
+        if (window.logClientEvent) {
+            window.logClientEvent(`⚠️ Slot ${slot} of ${(window.escHtml || String)(locId)} ignored: `
+                + (window.escHtml || String)(why), 'WARNING');
+        }
         return;
     }
     if (state.heldSpools.length > 0) {
@@ -1793,8 +1805,9 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
         setProcessing(false);
         settle();
         showToast(`❌ #${spoolIdStr} → ${loc} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-        if (window.logClientEvent) window.logClientEvent(
-            `❌ Assign #${spoolIdStr} → ${loc} got no answer: ${(e && e.message) || 'network error'}`, 'ERROR');
+        if (window.logClientEvent) window.logClientEvent(      // the review of Group 67 (B3): escaped
+            `❌ Assign #${spoolIdStr} → ${(window.escHtml || String)(loc)} got no answer: `
+            + (window.escHtml || String)((e && e.message) || 'network error'), 'ERROR');
     };
     const _postManageAdd = (payload, prior) => window.fetchT('/api/manage_contents', {
         method: 'POST',
@@ -1893,7 +1906,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                       + `another spool holds it now (or the box has no such slot). Scan #${spoolIdStr}, then the label `
                       + `of where it really is, to fix its record`
                     : null;
-                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${why}.`, 'WARNING');
+                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(why)}.`, 'WARNING');
                 if (res.blocked_reason === 'occupant_changed' || filledMeanwhile) {
                     // Group 51.7: the slot holds another spool than the Swap /
                     // Overwrite prompt named (or than the empty tile showed: none).
@@ -1904,7 +1917,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                           + `moved: the slots have been redrawn`
                         : (failedWhy || res.msg || `${loc} slot ${finalSlot} holds another spool now`);
                     showToast(`⚠️ ${msg}`, 'warning', 7000);
-                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${msg}.`, 'WARNING');
+                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(msg)}.`, 'WARNING');
                     refreshManageView((document.getElementById('manage-loc-id') || {}).value || loc);
                 } else {
                     showToast(why ? `❌ ${why}`
@@ -2091,9 +2104,21 @@ window.manualAddSpool = () => {
     }
     setProcessing(true);
     window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: val, source: 'keyboard' }) })
-        .then(r => r.json())
+        // The review of Group 67 (A6): only a request that got no answer is "FCC didn't
+        // answer". An answer that isn't JSON (an error page) came from FCC or a proxy, and
+        // an error in this page's own handling comes after the lookup (the spool may be in
+        // the buffer already). Either of the first two keeps what was typed, to try again.
+        .then(async (r) => {
+            try { return await r.json(); } catch (e) {
+                return { __notRead: `FCC answered HTTP ${r.status}, so ${val} wasn't looked up. Try again in a moment.` };
+            }
+        }, () => ({ __notRead: `FCC didn't answer, so ${val} wasn't looked up. Try again in a moment.` }))
         .then(res => {
             setProcessing(false);
+            if (res && res.__notRead) {
+                showToast(res.__notRead, 'error', 7000);
+                return;
+            }
             document.getElementById('manual-spool-id').value = "";
             document.getElementById('manual-spool-id').focus();
             if (res.type === 'spool') {
@@ -2111,9 +2136,11 @@ window.manualAddSpool = () => {
             else if (res.type === 'error') showToast(res.msg || "Invalid Code", 'error', 7000);
             else showToast(res.msg || "Invalid Code", 'warning', 7000);
         })
-        .catch(() => {
+        .catch((e) => {
+            console.error(e);
             setProcessing(false);
-            showToast(`FCC didn't answer, so ${val} wasn't looked up. Try again in a moment.`, 'error', 7000);
+            showToast(`FCC answered, but this page hit an error showing what it found for ${val}: check the `
+                + 'scan buffer before adding it again.', 'error', 7000);
         });
 };
 

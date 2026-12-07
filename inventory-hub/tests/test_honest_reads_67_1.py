@@ -268,6 +268,8 @@ ROWS = [
      "toolheads": [{"location_id": f"XL-{n}", "position": n - 1} for n in (1, 2)]},
     *[{"LocationID": f"XL-{n}", "Type": "Tool Head", "Max Spools": "1", "parent_id": "XL"} for n in (1, 2)],
     {"LocationID": "CR-SHELF", "Type": "Shelf", "Max Spools": "12", "parent_id": "LR"},
+    {"LocationID": "LR-MDB-1", "Type": "Dryer Box", "Max Spools": "4", "parent_id": "LR",
+     "extra": {"slot_targets": {"1": "XL-1"}}},
 ]
 
 
@@ -315,6 +317,30 @@ def test_a_deleted_spool_alone_is_not_moved_and_says_why():
     assert res["status"] == "error" and sm.writes == [], res
     assert res["msg"] == "Not moved: #57 isn't in Spoolman any more. Take it out of the scan buffer.", res
     assert res["failures"] == {"57": GONE_WORDS}, res["failures"]
+
+
+@pytest.mark.parametrize("slot", [{}, {"picked_slot": "3"}], ids=["slotless", "picked_slot"])
+def test_a_deleted_spool_alone_into_a_box_says_why_too(slot):
+    """The review of Group 67 (A1): one spool moving into a multi-slot Dryer Box with no
+    slot (or the picker's free slot) is read at step 3, to pick its slot, before step 4,
+    and a 404 there said "couldn't read #57 from Spoolman to pick a slot in LR-MDB-1".
+    RED on ae9e6595."""
+    sm = FakeSpoolman({}, error_answers={57: (404, GONE_57)})
+    res = run_move(sm, probe=IDLE, store=LocationsStore(ROWS), printer_map=PRINTER_MAP,
+                   target="LR-MDB-1", raw_spools=[57], origin="buffer", **slot)
+    assert res["status"] == "error" and sm.writes == [], res
+    assert res["msg"] == "Not moved: #57 isn't in Spoolman any more. Take it out of the scan buffer.", res
+    assert res["failures"] == {"57": GONE_WORDS}, res["failures"]
+
+
+@pytest.mark.parametrize("reply", [(500, LOCKED), TIMEOUT], ids=["server_500", "no_answer"])
+def test_a_spool_fcc_couldnt_read_alone_into_a_box_still_says_couldnt_read(reply):
+    """The control: a read that may work next time keeps its words."""
+    sm = FakeSpoolman({}, error_answers={57: reply})
+    res = run_move(sm, probe=IDLE, store=LocationsStore(ROWS), printer_map=PRINTER_MAP,
+                   target="LR-MDB-1", raw_spools=[57], origin="buffer")
+    assert res["status"] == "error" and sm.writes == [], res
+    assert res["msg"] == "Not moved: couldn't read #57 from Spoolman to pick a slot in LR-MDB-1.", res
 
 
 @pytest.mark.parametrize("reply", [(500, LOCKED), TIMEOUT], ids=["server_500", "no_answer"])

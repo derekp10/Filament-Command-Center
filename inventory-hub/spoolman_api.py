@@ -2974,12 +2974,15 @@ _FIELD_NOTES = threading.local()
 
 def last_field_note():
     """What this thread's last ensure_extra_field call said beyond its answer (Group
-    67.3): {'why': words} with a False (why the field isn't registered, in
-    refusal_words' words), {'label_kept': Spoolman's own label, 'why': words} with a
-    True whose label rename Spoolman refused or didn't answer (the field is
-    registered, and saves work; only its label in Spoolman is out of date), {} for
-    the rest. None when no call has set it since forget_field_note(), as for a
-    test's stand-in."""
+    67.3): {'why': words} with a False whose field isn't registered (Spoolman refused
+    the register, or it never reached Spoolman, after a read showed the field missing;
+    in refusal_words' words); {'why': words, 'unsure': True} with a False FCC can't
+    place (the review of Group 67, B2: the field list couldn't be read and the register
+    didn't settle it, or the register's answer was lost, so the field may well be
+    there); {'label_kept': Spoolman's own label, 'why': words} with a True whose label
+    rename Spoolman refused or didn't answer (the field is registered, and saves work;
+    only its label in Spoolman is out of date); {} for the rest. None when no call has
+    set it since forget_field_note(), as for a test's stand-in."""
     return getattr(_FIELD_NOTES, 'last', None)
 
 
@@ -3003,10 +3006,13 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     Group 67.3: last_field_note() says why a False is one, and names a label
     Spoolman kept for a True. A label rename that raised (no answer) is such a
     True: the field is there. It used to fall through to the except below and
-    answer False, as if the field weren't registered.
+    answer False, as if the field weren't registered. The review of Group 67 (B2):
+    a False is "not registered" only when a read showed the field missing; with the
+    list unread, or the register's answer lost, the note says FCC can't tell.
     """
     _FIELD_NOTES.last = {}
     sm_url, _ = config_loader.get_api_urls()
+    listed = False      # True once a read of the field list showed the field missing
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
@@ -3051,6 +3057,7 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                             'label_kept': existing_field.get('name'),
                             'why': refusal_words(f"HTTP {upd.status_code}: {(upd.text or '')[:400]}")}
                 return True
+            listed = True
         payload = {"name": name, "field_type": field_type}
         if field_type == "choice":
             payload["multi_choice"] = bool(multi)
@@ -3067,10 +3074,20 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
             f"Could not register Spoolman extra field {entity_type}/{key}: "
             f"HTTP {post_r.status_code} — {post_r.text[:200]}"
         )
-        _FIELD_NOTES.last = {'why': refusal_words(f"HTTP {post_r.status_code}: {(post_r.text or '')[:400]}")}
+        why = refusal_words(f"HTTP {post_r.status_code}: {(post_r.text or '')[:400]}")
+        # Refused after a read that showed the field missing: it isn't registered. With
+        # the list unread (an error answered there too), FCC can't tell (B2).
+        _FIELD_NOTES.last = {'why': why} if listed else {'why': why, 'unsure': True}
     except Exception as e:
         state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
-        _FIELD_NOTES.last = {'why': refusal_words(str(e))}
+        # The review of Group 67 (B2): a field list FCC couldn't read, or a register whose
+        # answer was lost (it may have landed), leaves FCC unable to tell whether the
+        # field is there, and it most likely is: a field stays registered once it is.
+        # Only a register that never reached Spoolman, after a read that showed the
+        # field missing, leaves it unregistered for certain.
+        why = refusal_words(str(e))
+        sure = listed and not write_may_have_landed(str(e))
+        _FIELD_NOTES.last = {'why': why} if sure else {'why': why, 'unsure': True}
     return False
 
 
@@ -3133,53 +3150,69 @@ def ensure_required_extras():
     doesn't know, until FCC registers it at its next start.
 
     Group 67.3 (Derek's D1, built on its default: (a) with (b)): it reads each
-    field's answer, and when one wasn't registered, or Spoolman kept an old label,
-    it writes ONE WARNING Activity Log line naming each field by its label and
-    saying why (_startup_fields_words). Only hub.log said so before, so every move
-    refused with "Unknown extra field" after a release that added a field (FCC up
-    a few seconds before Spoolman) came with nothing on the dashboard to say why.
-    A normal start writes nothing. A stand-in for ensure_extra_field that answers
-    None leaves no note and counts as neither."""
-    unregistered, labels_kept = [], []
+    field's answer, and when one wasn't registered, FCC couldn't tell whether it is,
+    or Spoolman kept an old label, it writes ONE WARNING Activity Log line naming each
+    field by its label and saying why (_startup_fields_words). Only hub.log said so
+    before, so every move refused with "Unknown extra field" after a release that
+    added a field (FCC up a few seconds before Spoolman) came with nothing on the
+    dashboard to say why. A normal start writes nothing. A stand-in for
+    ensure_extra_field that answers None leaves no note and counts as neither."""
+    found = {'unregistered': [], 'unsure': [], 'labels_kept': []}
     for key, name, ftype in REQUIRED_FILAMENT_EXTRAS:
         forget_field_note()
-        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("filament", key, name, ftype))
+        _note_startup_field(found, name, ensure_extra_field("filament", key, name, ftype))
     for key, name, ftype in REQUIRED_SPOOL_EXTRAS:
         forget_field_note()
-        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("spool", key, name, ftype))
+        _note_startup_field(found, name, ensure_extra_field("spool", key, name, ftype))
     for key, name, ftype in REQUIRED_VENDOR_EXTRAS:
         forget_field_note()
-        _note_startup_field(unregistered, labels_kept, name, ensure_extra_field("vendor", key, name, ftype))
-    if unregistered or labels_kept:
-        state.add_log_entry(_startup_fields_words(unregistered, labels_kept), "WARNING", "ffaa00")
+        _note_startup_field(found, name, ensure_extra_field("vendor", key, name, ftype))
+    if any(found.values()):
+        state.add_log_entry(_startup_fields_words(found), "WARNING", "ffaa00")
 
 
-def _note_startup_field(unregistered, labels_kept, name, ok):
+def _note_startup_field(found, name, ok):
     note = last_field_note() or {}
     why = str(note.get('why') or '').strip().rstrip('.')
     if ok is False:
-        unregistered.append((name, why))
+        found['unsure' if note.get('unsure') else 'unregistered'].append((name, why))
     elif ok and note.get('label_kept') is not None:
-        labels_kept.append((name, str(note.get('label_kept')), why))
+        found['labels_kept'].append((name, str(note.get('label_kept')), why))
 
 
-def _startup_fields_words(unregistered, labels_kept):
+def _named_by_reason(pairs):
+    """Fields that failed for the same reason share it: "Pre-Box Location (system),
+    Excluded From Low Stock (Spoolman didn't answer in time)". Escaped: a field's own
+    label is FCC's, the reason is Spoolman's words."""
+    groups = {}
+    for name, why in pairs:
+        groups.setdefault(why, []).append(name)
+    return "; ".join(", ".join(state.esc(n) for n in names) + (f" ({state.esc(why)})" if why else "")
+                     for why, names in groups.items())
+
+
+def _startup_fields_words(found):
     """The one startup line (Group 67.3), its outside text escaped (Spoolman's words
-    and its own label for a field); FCC's labels are its own. Fields that failed for
-    the same reason share it: "Pre-Box Location (system), Excluded From Low Stock
-    (Spoolman didn't answer in time)"."""
+    and its own label for a field); FCC's labels are its own. The review of Group 67
+    (B2): a field FCC couldn't check (Spoolman didn't answer the read, or the
+    register's answer was lost) is never told as unregistered: it most likely is
+    registered (a field stays registered once it is), and the line says what to do if
+    a save is refused, where it used to say all ten "weren't registered" whenever FCC
+    started before Spoolman."""
     esc = state.esc
     parts = []
+    unregistered, unsure, labels_kept = found['unregistered'], found['unsure'], found['labels_kept']
     if unregistered:
-        groups = {}
-        for name, why in unregistered:
-            groups.setdefault(why, []).append(name)
-        listed = "; ".join(", ".join(esc(n) for n in names) + (f" ({esc(why)})" if why else "")
-                           for why, names in groups.items())
         n = len(unregistered)
         parts.append(f"{n} of FCC's fields {'wasn' if n == 1 else 'weren'}'t registered in Spoolman: "
-                     f"{listed}. Spoolman refuses a save that carries one until FCC registers it at its "
-                     f"next start.")
+                     f"{_named_by_reason(unregistered)}. Spoolman refuses a save that carries one until FCC "
+                     f"registers it at its next start.")
+    if unsure:
+        n = len(unsure)
+        parts.append(f"{'FCC' if parts else 'it'} couldn't tell whether {n} of its fields "
+                     f"{'is' if n == 1 else 'are'} registered in Spoolman: {_named_by_reason(unsure)}. A field "
+                     f"stays registered once it is, so only one new in this version of FCC can be missing: if "
+                     f"a save is refused with \u201cUnknown extra field\u201d, restart FCC once Spoolman answers.")
     if labels_kept:
         listed = "; ".join(f"{esc(name)} (it reads \u201c{esc(old)}\u201d there"
                            + (f"; {esc(why)}" if why else "") + ")"

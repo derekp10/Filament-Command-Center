@@ -291,9 +291,11 @@ HOW_IT_FAILS = {
         "line, which no page reads): check res.get(\"success\") and pass res (its msg, in "
         "words) back to the page"),
     "ensure_extra_field": (
-        "returns False when the field isn't registered and Spoolman refused it or didn't "
-        "answer, with one hub.log WARNING and no Activity Log line, and sets no "
-        "LAST_SPOOLMAN_ERROR; spoolman_api.last_field_note() says why ({'why': words}), and "
+        "returns False when the field isn't registered (Spoolman refused it) or when FCC "
+        "can't tell (Spoolman didn't answer the read, or the register's answer was lost), "
+        "with one hub.log WARNING and no Activity Log line, and sets no "
+        "LAST_SPOOLMAN_ERROR; spoolman_api.last_field_note() says why ({'why': words}, with "
+        "'unsure': True when FCC can't tell), and "
         "names the label Spoolman kept for a True whose label update it refused "
         "({'label_kept': ...}): check the result and say so yourself, naming the field, in "
         "a log line (state.add_log_entry(..., \"WARNING\", \"ffaa00\"), as "

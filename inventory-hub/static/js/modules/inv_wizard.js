@@ -6800,7 +6800,19 @@ const _wizardSubmitInner = async () => {
 
         } else {
             if (sameForm) {
-                msg.innerHTML = `<span class="text-danger">Error: ${_wizEsc(data.msg)}</span>`;
+                // The review of Group 67 (B1): a create whose answer was lost may have made the
+                // filament or its spools, and one that made the filament but no spool keeps it:
+                // either way Create pressed again would make them twice, so it waits for a
+                // change, as after a success (Group 66.9 review round 4's rule for no answer).
+                const createKept = !isWizardEdit && (data.may_have_saved === true || data.filament_made === true);
+                if (createKept) {
+                    clearTimeout(_wizLockNoteTimer);      // no Save's delayed note writes over these words
+                    _wizLockNoteTimer = null;
+                    wizardState.lockedAfterSuccess = true;
+                    msg.innerHTML = `<span class="text-danger">${_wizEsc(data.msg)} Create stays off until you change something in the form.</span>`;
+                } else {
+                    msg.innerHTML = `<span class="text-danger">Error: ${_wizEsc(data.msg)}</span>`;
+                }
                 window.wizardUpdateSubmitGate();      // R6W2: the validators decide
             } else if (typeof showToast === 'function') {
                 // Fix review 4 (UP5): the form shows another spool now. Fix review 5 (VP3): an

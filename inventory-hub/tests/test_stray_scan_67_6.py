@@ -369,6 +369,67 @@ def test_a_new_location_through_the_route_never_wipes_the_file(locs, refuse_read
     assert _ids_on_disk(locs) == ["BOX-1", "SHELF-1", "SHELF-2"]
 
 
+WRAPPED = {"locations": ["the rows, wrapped by a hand edit"]}
+
+
+def test_a_file_whose_root_isnt_a_list_reads_as_unreadable(locs, logged):
+    """The review of Group 67 (A2). RED on ae9e6595: ([], None), "no locations"."""
+    locs.write_text(json.dumps(WRAPPED), encoding="utf-8")
+    assert locations_db.load_locations_checked() == (
+        None, "it holds a JSON dict where a list of locations should be")
+
+
+def test_a_save_built_from_a_file_whose_root_isnt_a_list_is_refused(locs, logged):
+    """The review of Group 67 (A2). RED on ae9e6595: the save answered True and the
+    file held only the new row."""
+    locs.write_text(json.dumps(WRAPPED), encoding="utf-8")
+    rows = locations_db.load_locations_list()
+    assert rows == [] and locations_db.last_read_failed() is True
+    rows.append({"LocationID": "SHELF-9", "Name": "New", "Type": "Shelf"})
+    assert locations_db.save_locations_list(rows) is False
+    assert json.loads(locs.read_text(encoding="utf-8")) == WRAPPED
+
+
+def test_a_word_scan_with_a_file_whose_root_isnt_a_list_says_couldnt_read(locs, logged):
+    """The review of Group 67 (A2). RED on ae9e6595: "Unknown Code (Use LOC: prefix)" for
+    a place that exists."""
+    locs.write_text(json.dumps(WRAPPED), encoding="utf-8")
+    assert logic.resolve_scan("SHELF-1") == {"type": "error", "msg": UNREAD_SCAN}
+
+
+UNREAD_DELETE = "Couldn't read the locations file, so SHELF-1 wasn't deleted. Try again in a moment."
+UNREAD_PICKER = ("Couldn't read the locations file, so the picker can't show where this goes. "
+                 "Try again in a moment.")
+
+
+@pytest.fixture(params=["refused", "wrapped", "corrupt"])
+def unread_file(request, locs, monkeypatch):
+    """locations.json FCC can't read: the disk refuses it, its root isn't a list, or it
+    isn't valid JSON."""
+    if request.param == "refused":
+        request.getfixturevalue("refuse_reads")
+    else:
+        locs.write_text(json.dumps(WRAPPED) if request.param == "wrapped" else CORRUPT, encoding="utf-8")
+    return request.param
+
+
+def test_delete_location_with_an_unreadable_file_says_couldnt_read(locs, unread_file, client, logged):
+    """The review of Group 67 (A4). RED on ae9e6595: 409 "SHELF-1 isn't a saved location"
+    (refused, wrapped), and an HTML 500 (corrupt)."""
+    lines, _warnings = logged
+    r = client.delete("/api/locations?id=SHELF-1")
+    assert (r.status_code, r.get_json()) == (502, {"success": False, "msg": UNREAD_DELETE, "error": UNREAD_DELETE})
+    assert lines == [(f"⚠️ Delete refused: {UNREAD_DELETE}", "WARNING")], lines
+
+
+def test_the_slot_picker_with_an_unreadable_file_says_couldnt_read(locs, unread_file, client, logged):
+    """The review of Group 67 (A4). RED on ae9e6595: 404 "BOX-1 isn't in the location
+    list" (refused, wrapped), and an HTML 500 (corrupt)."""
+    r = client.get("/api/placement_options?location=BOX-1")
+    assert r.status_code == 502, r.get_data(as_text=True)[:200]
+    assert r.get_json() == {"error": "locations_unread", "location": "BOX-1", "msg": UNREAD_PICKER}
+
+
 def test_a_save_after_a_good_read_still_saves(locs, logged):
     """Not red: the guard refuses only a file it couldn't read."""
     rows = locations_db.load_locations_list()

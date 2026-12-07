@@ -618,13 +618,26 @@ def api_delete_location():
     if not target: return jsonify({"success": False, "msg": "No location id provided."}), 400
     confirm_active = request.args.get('confirm_active_print', '').strip().lower() in ('1', 'true', 'yes')
 
-    current = locations_db.load_locations_list()
+    # The review of Group 67 (A4): a locations file FCC couldn't read (the disk refused
+    # it, its root isn't a list, or it isn't valid JSON, which raised an HTML 500) is no
+    # "isn't a saved location": the delete is refused below, nothing read or written.
+    locations_db.forget_read_failure()
+    try:
+        current = locations_db.load_locations_list()
+        unread = "its read failed (hub.log's line before this says why)" if locations_db.last_read_failed() else None
+    except Exception as e:
+        current, unread = [], " ".join(f"{type(e).__name__}: {e}".split())
     _t_u = target.upper()
     # Group 41.3 / 41.9 — the two built-in lists are not locations.
     if _t_u in ('UNASSIGNED', 'UNKNOWN'):
         name = "Unassigned" if _t_u == 'UNASSIGNED' else "Unknown (Physically Lost)"
         msg = f"{name} is a built-in list, not a location, so it can't be deleted."
         return jsonify({"success": False, "msg": msg, "error": msg}), 400
+    if unread:
+        state.logger.warning(f"Delete of {target} refused: FCC couldn't read locations.json: {unread}")
+        msg = f"Couldn't read the locations file, so {target} wasn't deleted. Try again in a moment."
+        state.add_log_entry(f"⚠️ Delete refused: {state.esc(msg)}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg, "error": msg}), 502
     _guard_row = next(
         (r for r in current if isinstance(r, dict) and str(r.get('LocationID', '')).strip().upper() == _t_u),
         None)  # an API caller's lowercase id must not slip past the guards

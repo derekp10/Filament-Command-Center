@@ -41,9 +41,17 @@ if (ANSWER === '__reject__') {
                                                                      : plain(u, o));
   globalThis.fetchT = globalThis.fetch;
 }
+if (ANSWER === '__html__') {
+  const plain = globalThis.fetch;
+  globalThis.fetch = (u, o) => (String(u) === '/api/identify_scan'
+    ? Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <')) })
+    : plain(u, o));
+  globalThis.fetchT = globalThis.fetch;
+}
 %s
 await __settle(60);
 return { toasts: __rec.toasts, held: state.heldSpools.map((s) => s.id),
+         typed: (document.getElementById('manual-spool-id') || {}).value,
          scans: __rec.fetches.filter((f) => f.url === '/api/identify_scan').map((f) => f.body.text) };
 """ % (json.dumps(answer), body)
     res = run_js(tmp_path, MODULES, scenario)
@@ -70,6 +78,27 @@ def test_the_add_by_number_box_says_when_fcc_didnt_answer(tmp_path):
                "document.getElementById('manual-spool-id').value = '57'; window.manualAddSpool();")
     assert [(t["msg"], t["type"], t["duration"]) for t in res["toasts"]] == [
         ("FCC didn't answer, so 57 wasn't looked up. Try again in a moment.", "error", 7000)], res
+
+
+def test_the_add_by_number_box_says_an_error_page_is_an_answer(tmp_path):
+    """The review of Group 67 (A6). RED on ae9e6595: "FCC didn't answer" of an answer."""
+    res = _run(tmp_path, "__html__",
+               "document.getElementById('manual-spool-id').value = '57'; window.manualAddSpool();")
+    assert [(t["msg"], t["type"], t["duration"]) for t in res["toasts"]] == [
+        ("FCC answered HTTP 502, so 57 wasn't looked up. Try again in a moment.", "error", 7000)], res
+    assert res["typed"] == "57", "what was typed stays, to try again"
+
+
+def test_an_error_after_the_spool_was_added_is_no_unanswered_lookup(tmp_path):
+    """The review of Group 67 (A6). RED on ae9e6595: "FCC didn't answer, so 57 wasn't
+    looked up" of a spool it had just put in the buffer."""
+    res = _run(tmp_path, {"type": "spool", "id": 57, "display": "#57", "color": "123456"},
+               "window.renderBuffer = () => { throw new Error('boom'); };"
+               "document.getElementById('manual-spool-id').value = '57'; window.manualAddSpool();")
+    assert res["held"] == [57], res
+    assert [(t["msg"], t["type"]) for t in res["toasts"]] == [
+        ("FCC answered, but this page hit an error showing what it found for 57: check the scan buffer "
+         "before adding it again.", "error")], res
 
 
 def test_a_good_pick_still_takes_the_spool(tmp_path):

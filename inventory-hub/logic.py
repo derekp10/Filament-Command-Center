@@ -2245,6 +2245,16 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # (Group 40 review): a blip turned "store it off its head" into a
             # silent load onto another head.
             mover = _spool_record(spools[0]) if box_feeds else None
+            if box_feeds and mover is None and spoolman_api.read_outcome('spool', spools[0]) == 'gone':
+                # The review of Group 67 (A1): a spool Spoolman answers 404 for is told as step
+                # 4 tells it (the review of 67.1, F2), never "couldn't read": that read will
+                # never work, and the words sent the person to try again.
+                g = spools[0]
+                failures[str(g)] = f"#{g} isn't in Spoolman any more: take it out of the scan buffer"
+                state.add_log_entry(f"⚠️ Not moved to <b>{state.esc(target)}</b>: #{g} isn't in Spoolman "
+                                    f"any more.", "WARNING", "ffaa00")
+                return {"status": "error", "failures": failures,
+                        "msg": f"Not moved: #{g} isn't in Spoolman any more. Take it out of the scan buffer."}
             if box_feeds and mover is None:
                 why = f"couldn't read #{spools[0]} from Spoolman to pick a slot in {target}"
                 for sid in spools:

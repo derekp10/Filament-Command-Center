@@ -6,9 +6,11 @@ bindings write: Group 38.6a). putSlotOrder never read its answer: a 400 changed 
 cached order (state.allLocations) and redrew the box turned just the same, and a
 request that got no answer was swallowed. Now a refusal keeps the cached order, says
 the server's words under what the bindings save said (#feeds-status) and in a 7 s
-error toast; no answer says "FCC didn't answer, so the slot order wasn't saved." with
-a WARNING log line from the page (the server logs its own refusals). The Feeds
-save's own toasts are 7 s too, and its no-answer words are plain.
+error toast; no answer says FCC can't tell whether the slot order was saved (the review
+of Group 67, B5: it said "wasn't saved", of a write that may have landed), with a WARNING
+log line from the page (the server logs its own refusals). The Feeds save's own toasts
+are 7 s too, and its no-answer words are plain and say the same. The page's log lines
+escape the place id (B3: the Activity Log draws them as HTML).
 
 The task file asked for an `isolated_page` test; this drives the same module under
 node, which runs under --offline with no browser. RED on 508843bc where the case
@@ -17,6 +19,7 @@ says so. The server half is tests/test_slot_order_words_67_3.py.
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import pytest
 
@@ -31,12 +34,13 @@ REFUSED = {"status": 400, "body": {"error": "invalid_request", "location": "LR-M
 ORDER_OK = {"status": 200, "body": {"location": "LR-MDB-1", "order": "rtl"}}
 
 
-def _run(tmp_path, bindings, slot_order):
-    scenario = """
+def _run(tmp_path, bindings, slot_order, loc="LR-MDB-1", prelude=""):
+    scenario = prelude + """
 const ANSWERS = %s;
-document.getElementById('manage-loc-id').value = 'LR-MDB-1';
+const LOC = %s;
+document.getElementById('manage-loc-id').value = LOC;
 document.getElementById('query:input[name="feeds-slot-order"]:checked').value = 'rtl';
-state.allLocations = [{ LocationID: 'LR-MDB-1', Type: 'Dryer Box', extra: { slot_order: 'ltr' } }];
+state.allLocations = [{ LocationID: LOC, Type: 'Dryer Box', extra: { slot_order: 'ltr' } }];
 let redrawn = 0;
 window.refreshManageView = () => { redrawn += 1; };
 const plain = globalThis.fetch;
@@ -61,11 +65,11 @@ const st = document.getElementById('feeds-status');
 return { status: st.innerText, cls: st.className, toasts: __rec.toasts, logs: __rec.logs,
          order: state.allLocations[0].extra.slot_order, redrawn,
          sent: __rec.fetches.map((f) => [f.method, f.url]) };
-""" % json.dumps({"bindings": bindings, "slot_order": slot_order})
+""" % (json.dumps({"bindings": bindings, "slot_order": slot_order}), json.dumps(loc))
     res = run_js(tmp_path, MODULES, scenario)
     assert res["unhandled"] == [], res["unhandled"]
-    assert res["sent"] == [["PUT", "/api/dryer_box/LR-MDB-1/bindings"],
-                           ["PUT", "/api/dryer_box/LR-MDB-1/slot_order"]], res["sent"]
+    assert res["sent"] == [["PUT", f"/api/dryer_box/{quote(loc, safe='')}/bindings"],
+                           ["PUT", f"/api/dryer_box/{quote(loc, safe='')}/slot_order"]], res["sent"]
     return res
 
 
@@ -94,9 +98,10 @@ def test_a_refused_order_keeps_the_old_order_and_says_why_for_7_s(tmp_path):
 
 
 def test_an_order_with_no_answer_says_so(tmp_path):
-    """RED on 508843bc: swallowed (`.catch(() => {})`)."""
+    """RED on 508843bc: swallowed (`.catch(() => {})`). RED on ae9e6595 (B5): "wasn't
+    saved", of a write that may have landed."""
     res = _run(tmp_path, SAVED, "__reject__")
-    why = "FCC didn't answer, so the slot order wasn't saved."
+    why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again."
     assert res["order"] == "ltr" and res["redrawn"] == 0, res
     assert res["status"] == f"✅ Saved 1 binding(s)\n⚠️ {why}", res["status"]
     assert _toasts(res)[-1] == (f"❌ {why}", "error", 7000), res
@@ -123,11 +128,33 @@ def test_both_refused_stays_red_with_both_said(tmp_path):
 
 
 def test_a_feeds_save_with_no_answer_says_so_plainly_for_7_s(tmp_path):
-    """RED on 508843bc: "Feeds save — network error" for 5 s."""
+    """RED on 508843bc: "Feeds save — network error" for 5 s. RED on ae9e6595 (B5):
+    "weren't saved", of a write that may have landed."""
     res = _run(tmp_path, "__reject__", ORDER_OK)
-    assert res["status"] == "FCC didn't answer, so the feeds weren't saved.", res["status"]
-    assert _toasts(res) == [("❌ FCC didn't answer, so the feeds for LR-MDB-1 weren't saved.", "error", 7000)], res
+    assert res["status"] == ("FCC didn't answer, so it can't tell whether the feeds were saved. "
+                             "Save again to send them again."), res["status"]
+    assert _toasts(res) == [("❌ FCC didn't answer, so it can't tell whether the feeds for LR-MDB-1 were saved. "
+                             "Save again to send them again.", "error", 7000)], res
+    assert [(entry["msg"], entry["level"]) for entry in res["logs"]] == [
+        ("❌ Feeds for LR-MDB-1: FCC didn't answer, so it can't tell whether they were saved (Failed to fetch).",
+         "ERROR")], res["logs"]
     assert res["order"] == "rtl", "the slot order still goes after it (Group 38.6a), and was saved"
+
+
+# inv_core.js's escHtml (the driver loads inv_loc_mgr.js alone, for its own showToast).
+ESC = """window.escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+"""
+
+
+def test_a_place_id_with_markup_is_escaped_in_the_pages_log_lines(tmp_path):
+    """B3. RED on ae9e6595: the id went into the Activity Log as HTML (a LocationID may
+    hold '&' or '<')."""
+    res = _run(tmp_path, "__reject__", "__reject__", loc="A&B<s>", prelude=ESC)
+    assert [entry["msg"] for entry in res["logs"]] == [
+        "❌ Feeds for A&amp;B&lt;s&gt;: FCC didn't answer, so it can't tell whether they were saved (Failed to fetch).",
+        "⚠️ Slot order for A&amp;B&lt;s&gt;: FCC didn't answer, so it can't tell whether the slot order was "
+        "saved. Save again to send it again."], res["logs"]
 
 
 def test_a_feeds_answer_that_isnt_json_is_no_network_error(tmp_path):

@@ -13,8 +13,18 @@ is there whatever its label rename did (a rename that got no answer answered Fal
 and says the rest in spoolman_api.last_field_note(). The write-site canary's
 ALLOWED_DISCARDS entry for these three calls is gone (tests/test_spoolman_write_sites.py).
 
+The review of Group 67 (B2): a field FCC couldn't check (Spoolman didn't answer the
+read of its field list, or the register's answer was lost and may have landed) is never
+told as unregistered. With FCC started before Spoolman (the case D1 was built for) the
+line said all ten "weren't registered", and that saves carrying them are refused, though
+every one had been registered for months: a field stays registered once it is. Such a
+field is said apart: FCC couldn't tell, and what to do if a save is refused. Only a
+register Spoolman refused, or one that never reached it, after a read that showed the
+field missing, is "wasn't registered".
+
 On the repo's Spoolman fake, with field registration (POST /api/v1/field/<entity>/<key>)
-added here. RED on 508843bc where the case says so.
+added here. RED on 508843bc where the case says so, and on ae9e6595 (the branch before
+the review) where it says so.
 """
 from __future__ import annotations
 
@@ -43,6 +53,8 @@ UNREACHED = requests.exceptions.ConnectionError(
 SLOW = requests.exceptions.ReadTimeout(
     "HTTPConnectionPool(host='spoolman.test', port=7913): Read timed out. (read timeout=5)")
 TAIL = "Spoolman refuses a save that carries one until FCC registers it at its next start."
+UNSURE = ("A field stays registered once it is, so only one new in this version of FCC can be missing: if a "
+          "save is refused with “Unknown extra field”, restart FCC once Spoolman answers.")
 
 
 class FieldFake(SpoolmanHTTPFake):
@@ -102,15 +114,18 @@ def test_a_normal_start_registers_every_field_and_says_nothing(sm):
     assert sm.posts == [] and sm.lines == [], "every field there: nothing posted, nothing said"
 
 
-def test_a_spoolman_that_isnt_up_yet_is_one_line_naming_every_field(sm):
-    """RED on 508843bc: hub.log only."""
+def test_a_spoolman_that_isnt_up_yet_is_one_line_saying_fcc_couldnt_tell(sm):
+    """RED on 508843bc: hub.log only. RED on ae9e6595 (B2): every field "weren't
+    registered", and saves carrying one refused, though FCC never read the list."""
     for entity in ("filament", "spool", "vendor"):
         n = sum(1 for e, *_ in ALL if e == entity)
         sm.script("GET", f"/api/v1/field/{entity}", *[UNREACHED] * n)
     spoolman_api.ensure_required_extras()
     names = ", ".join(name for _, _, name, _ in ALL)
-    assert sm.lines == [("WARNING", f"⚠️ When FCC started, {len(ALL)} of FCC's fields weren't registered in "
-                                    f"Spoolman: {names} (FCC couldn't reach Spoolman). {TAIL}")], sm.lines
+    assert sm.lines == [("WARNING", f"⚠️ When FCC started, it couldn't tell whether {len(ALL)} of its fields "
+                                    f"are registered in Spoolman: {names} (FCC couldn't reach Spoolman). "
+                                    f"{UNSURE}")], sm.lines
+    assert "registered in Spoolman:" in sm.lines[0][1] and "weren't registered" not in sm.lines[0][1]
     assert "spoolman.test" not in sm.lines[0][1], "no address in what a person reads"
 
 
@@ -118,14 +133,54 @@ def test_fields_refused_for_different_reasons_are_named_with_each(sm):
     """RED on 508843bc: no line."""
     sm.script("POST", "/api/v1/field/spool/fcc_pre_box_location",
               (400, {"message": "A field named <b>that</b> & more exists"}))
+    sm.script("POST", "/api/v1/field/filament/bed_temp_max", (422, {"detail": "name too long"}))
+    spoolman_api.ensure_required_extras()
+    assert sm.lines == [("WARNING", (
+        "⚠️ When FCC started, 2 of FCC's fields weren't registered in Spoolman: Bed Temp Max (Spoolman "
+        "refused it: name too long); Pre-Box Location (system) (Spoolman refused it: A field named "
+        f"&lt;b&gt;that&lt;/b&gt; &amp; more exists). {TAIL}"))], sm.lines
+    assert ("spool", "fcc_pre_box_location") not in _registered(sm)
+    assert ("filament", "nozzle_temp_max") in _registered(sm), "the rest were registered"
+
+
+def test_a_register_whose_answer_was_lost_is_one_fcc_couldnt_tell(sm):
+    """RED on ae9e6595 (B2): a register that may have landed was "wasn't registered"."""
+    sm.script("POST", "/api/v1/field/spool/fcc_pre_box_location",
+              (400, {"message": "A field named <b>that</b> & more exists"}))
     sm.script("POST", "/api/v1/field/vendor/website", SLOW)
     spoolman_api.ensure_required_extras()
     assert sm.lines == [("WARNING", (
-        "⚠️ When FCC started, 2 of FCC's fields weren't registered in Spoolman: Pre-Box Location "
-        "(system) (Spoolman refused it: A field named &lt;b&gt;that&lt;/b&gt; &amp; more exists); "
-        f"Vendor Website (Spoolman didn't answer in time). {TAIL}"))], sm.lines
-    assert ("spool", "fcc_pre_box_location") not in _registered(sm)
-    assert ("filament", "nozzle_temp_max") in _registered(sm), "the rest were registered"
+        "⚠️ When FCC started, 1 of FCC's fields wasn't registered in Spoolman: Pre-Box Location (system) "
+        "(Spoolman refused it: A field named &lt;b&gt;that&lt;/b&gt; &amp; more exists). "
+        f"{TAIL} FCC couldn't tell whether 1 of its fields is registered in Spoolman: Vendor Website "
+        f"(Spoolman didn't answer in time). {UNSURE}"))], sm.lines
+
+
+def test_a_register_that_never_reached_spoolman_after_a_read_is_not_registered(sm):
+    """The read showed the field missing, and the register never reached Spoolman (it
+    stopped answering between the two): that field isn't registered, for certain."""
+    sm.script("POST", "/api/v1/field/vendor/website", UNREACHED)
+    spoolman_api.ensure_required_extras()
+    assert sm.lines == [("WARNING", (
+        "⚠️ When FCC started, 1 of FCC's fields wasn't registered in Spoolman: Vendor Website "
+        f"(FCC couldn't reach Spoolman). {TAIL}"))], sm.lines
+
+
+def test_a_field_list_answered_with_an_error_is_one_fcc_couldnt_check(sm):
+    """The list answered 503 and the register 503 too: FCC never saw the list, so it
+    can't tell. RED on ae9e6595 (B2): no 'unsure', so the line said "wasn't registered"."""
+    sm.script("GET", "/api/v1/field/vendor", (503, {"message": "database is locked"}))
+    sm.script("POST", "/api/v1/field/vendor/website", (503, {"message": "database is locked"}))
+    assert spoolman_api.ensure_extra_field("vendor", "website", "Vendor Website", "text") is False
+    note = spoolman_api.last_field_note()
+    assert note.get("unsure") is True and "database is locked" in note["why"], note
+
+
+def test_a_field_list_answered_with_an_error_then_a_register_that_lands_is_registered(sm):
+    sm.script("GET", "/api/v1/field/vendor", (503, {"message": "database is locked"}))
+    spoolman_api.ensure_required_extras()
+    assert ("vendor", "website") in _registered(sm)
+    assert sm.lines == []
 
 
 def test_one_field_is_said_in_the_singular(sm):
@@ -164,10 +219,10 @@ def test_both_kinds_go_in_the_one_line(sm):
     sm.script("POST", "/api/v1/field/vendor/website", (422, {"detail": [{"msg": "name too long"}]}))
     spoolman_api.ensure_required_extras()
     assert sm.lines == [("WARNING", (
-        "⚠️ When FCC started, 1 of FCC's fields wasn't registered in Spoolman: Pre-Audit Location (system) "
-        f"(Spoolman didn't answer in time). {TAIL} Spoolman kept the old label for 1 of FCC's fields: "
-        "Vendor Website (it reads “Website” there; Spoolman refused it: name too long). Saves "
-        "still work: only Spoolman's own label is out of date."))], sm.lines
+        "⚠️ When FCC started, it couldn't tell whether 1 of its fields is registered in Spoolman: "
+        f"Pre-Audit Location (system) (Spoolman didn't answer in time). {UNSURE} Spoolman kept the old "
+        "label for 1 of FCC's fields: Vendor Website (it reads “Website” there; Spoolman refused it: "
+        "name too long). Saves still work: only Spoolman's own label is out of date."))], sm.lines
 
 
 def test_a_stand_in_that_answers_none_says_nothing(sm, monkeypatch):

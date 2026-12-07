@@ -33,6 +33,7 @@ import sys
 from unittest.mock import patch
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -240,6 +241,29 @@ def test_the_label_flag_flags_the_filaments_spools_in_stock(client, wire):
     r = client.post("/api/filament/12/flag_spool_labels")
     assert r.get_json()["success"] is True and r.get_json()["flagged"] == [57]
     assert {eid for ent, eid, _b in fake.patches if ent == "spool"} == {57}
+
+
+def test_a_spool_the_label_flag_couldnt_mark_is_said_in_words(client, wire):
+    """The review of Group 67 (A5). RED on ae9e6595: the raw text alone."""
+    fake, _logged = wire(_fake())
+    fake.fields["spool"] = [{"key": "needs_label_print", "field_type": "boolean", "name": "x"},
+                            {"key": "product_url", "field_type": "text", "name": "y"}]
+    fake.script("PATCH", "/api/v1/spool/57", (500, {"message": "database is locked"}))
+    [err] = client.post("/api/filament/12/flag_spool_labels").get_json()["errors"]
+    assert (err["id"], err["words"], err["may_have_saved"]) == (
+        57, "Spoolman refused it: database is locked.", False), err
+    assert err["error"].startswith("HTTP 500"), "the raw text stays"
+
+
+def test_a_mark_whose_answer_was_lost_may_have_landed(client, wire):
+    """The review of Group 67 (A5). RED on ae9e6595: no `may_have_saved`."""
+    fake, _logged = wire(_fake())
+    fake.fields["spool"] = [{"key": "needs_label_print", "field_type": "boolean", "name": "x"},
+                            {"key": "product_url", "field_type": "text", "name": "y"}]
+    fake.lose_answer[("PATCH", "/api/v1/spool/57")] = requests.exceptions.ReadTimeout("Read timed out.")
+    [err] = client.post("/api/filament/12/flag_spool_labels").get_json()["errors"]
+    assert (err["id"], err["may_have_saved"]) == (57, True), err
+    assert err["words"] == "Spoolman didn't answer in time.", err
 
 
 @pytest.mark.parametrize("how", ["list_reads_fail", "down"])

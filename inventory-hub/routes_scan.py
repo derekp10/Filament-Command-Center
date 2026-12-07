@@ -416,6 +416,22 @@ def api_update_filament():
         # WHY the update was rejected (invalid field, bad vendor_id, etc.)
         # instead of showing an opaque "rejected" message.
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "No response body"
+        if spoolman_api.LAST_SPOOLMAN_ERROR and spoolman_api.write_may_have_landed(err):
+            # The review of Group 67 (B4): its answer was lost and reading it back didn't
+            # settle it (update_filament's own read-back, C6), so it may yet land: never
+            # "rejected". Saving again sends the same changes.
+            why = str(spoolman_api.refusal_words(err) or '').strip()
+            why = why if why.endswith(('.', '!', '?')) else why + '.'
+            words = f"FCC couldn't tell whether filament #{fid}'s changes saved: {why} Save again to send them again."
+            state.add_log_entry(f"⚠️ {state.esc(words)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "may_have_saved": True, "msg": words})
+        if spoolman_api.LAST_SPOOLMAN_ERROR and not err.startswith("HTTP "):
+            # The review of Group 67 (B4): FCC's own refusal before sending, or a write that
+            # never reached Spoolman: nothing was written, Spoolman refused nothing, and the
+            # raw text carried Spoolman's address. An answered refusal keeps its old words.
+            state.logger.warning(f"/api/update_filament #{fid} not sent: {err}")
+            return jsonify({"success": False,
+                            "msg": f"Filament #{fid} wasn't updated: {spoolman_api.refusal_words(err)}"})
         return jsonify({"success": False, "msg": f"Spoolman rejected update: {err}"})
 
     # 27.8 — the write COMMITTED. Format+log the audit line in its OWN guarded

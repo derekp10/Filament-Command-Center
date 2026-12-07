@@ -198,7 +198,16 @@ def test_merge_doesnt_open_without_the_filament_list(win):
      "Couldn't mark #9 as needing a new label: Spoolman refused the change."),
     ("__reject__",
      "Filament #7 was saved, but FCC didn't answer when it marked its spools' labels for a reprint."),
-], ids=["list_unread", "a_spool_refused", "no_answer"])
+    # The review of Group 67 (A5): each spool's own words. RED on ae9e6595: "Spoolman refused
+    # the change." of every one, a mark that may have landed included.
+    ({"success": True, "flagged": [], "errors": [
+        {"id": 9, "error": "x", "words": "Spoolman refused it: database is locked.", "may_have_saved": False},
+        {"id": 10, "error": "x", "words": "Spoolman refused it: database is locked.", "may_have_saved": False}]},
+     "Couldn't mark #9, #10 as needing a new label: Spoolman refused it: database is locked."),
+    ({"success": True, "flagged": [], "errors": [
+        {"id": 9, "error": "x", "words": "Spoolman didn't answer in time.", "may_have_saved": True}]},
+     "FCC couldn't tell whether #9 was marked as needing a new label: Spoolman didn't answer in time."),
+], ids=["list_unread", "a_spool_refused", "no_answer", "in_words", "answer_lost"])
 def test_a_label_field_change_says_what_it_couldnt_mark(isolated_page, answer, said):
     """RED on dev: each was dropped (`.catch(() => {})`, and only `flagged` read)."""
     page = load(isolated_page, {"/api/filament/7/flag_spool_labels": answer})

@@ -93,7 +93,7 @@ def api_create_filament():
         return jsonify({"success": False, "msg": "Material is required."}), 400
     try:
         created = spoolman_api.create_filament(data)
-        if created and created.get('id') is not None:
+        if isinstance(created, dict) and created.get('id') is not None:
             state.add_log_entry(
                 f"➕ Filament #{created['id']} created ({_esc_log(data.get('material', ''))}: "
                 f"{_esc_log(data.get('name', ''))})",
@@ -106,6 +106,13 @@ def api_create_filament():
         # hub.log.
         err = spoolman_api.LAST_SPOOLMAN_ERROR
         state.logger.warning(f"Filament create refused: {err or '(no reason given)'}")
+        if _create_may_have_landed(created, err):
+            # The review of Group 67 (B1): its answer was lost, so it may be in Spoolman.
+            # Told "Couldn't create", a person created it again, and there were two.
+            return jsonify({"success": False, "may_have_saved": True,
+                            "msg": "FCC couldn't tell whether the filament was created: "
+                                   + _lost_create_words(err, "filament")
+                                   + " Search for it before creating it again."}), 502
         return jsonify({"success": False, "msg": "Couldn't create the filament: " + (
             _sentence(spoolman_api.refusal_words(err)) if err
             else "Spoolman didn't create it, and gave no reason.")}), 500
@@ -161,13 +168,21 @@ def api_create_vendor():
                         "existing": {"id": existing.get('id'), "name": ex_name}}), 409
     try:
         created = spoolman_api.create_vendor(data)
-        if created and created.get('id') is not None:
+        if isinstance(created, dict) and created.get('id') is not None:
             state.add_log_entry(f"➕ Vendor '{esc_name}' created", "SUCCESS", "00ff00")
             return jsonify({"success": True, "vendor": created})
         # Surface Spoolman's rejection when create_vendor returned None. Group 67.5: in
         # words (no Spoolman address), the raw text in hub.log.
         err = spoolman_api.LAST_SPOOLMAN_ERROR
         state.logger.warning(f"Vendor create '{name}' refused: {err or '(no reason given)'}")
+        if _create_may_have_landed(created, err):
+            # The review of Group 67 (B1): its answer was lost, so it may be in Spoolman. A
+            # second try is safe: the name check above finds it then (409, `existing`).
+            return jsonify({"success": False, "may_have_saved": True,
+                            "msg": f'FCC couldn\'t tell whether manufacturer "{name}" was created: '
+                                   + _lost_create_words(err, "manufacturer")
+                                   + " Try again in a minute: if it was created, FCC finds it then "
+                                     "instead of making a second."}), 502
         return jsonify({"success": False, "msg": f'Couldn\'t create manufacturer "{name}": ' + (
             _sentence(spoolman_api.refusal_words(err)) if err
             else "Spoolman didn't create it, and gave no reason.")}), 500
@@ -181,6 +196,54 @@ def _sentence(words):
     """`words` ending as a sentence, for an answer that says more after them (Group 67.5)."""
     words = str(words or '').strip()
     return words if words.endswith(('.', '!', '?')) else words + '.'
+
+
+def _create_may_have_landed(created, err):
+    """The review of Group 67 (B1): a create that gave no record may have made one all the
+    same: Spoolman answered yes with no record in its answer, or its answer was lost
+    (spoolman_api.write_may_have_landed: a read timeout, a dropped connection, an answer
+    that isn't JSON). A refusal Spoolman answered, and one that never reached it, made
+    nothing."""
+    if created is not None:
+        return True
+    return bool(err) and spoolman_api.write_may_have_landed(err)
+
+
+def _lost_create_words(err, what):
+    """Why FCC can't tell whether a create landed, as a sentence."""
+    return (_sentence(spoolman_api.refusal_words(err)) if err
+            else f"Spoolman answered, but with no {what} in its answer.")
+
+
+def _spools_maybe_created_words(fid, made_filament, n_ok, lost, refusals):
+    """The review of Group 67 (B1): a wizard create's words when FCC couldn't tell whether
+    some of its new spools were created (their answers were lost): how many it made for
+    sure, how many it can't place, how many Spoolman refused, and to search before adding
+    more, so none is made twice. `lost` and `refusals` hold each failed create's
+    LAST_SPOOLMAN_ERROR."""
+    k, m = len(lost), len(refusals)
+    asked = n_ok + k + m
+    lost_why = _lost_create_words(lost[-1], "spool")
+    refused_why = (_sentence(spoolman_api.refusal_words(refusals[-1])) if m and refusals[-1]
+                   else "Spoolman didn't create it, and gave no reason.")
+    if n_ok:
+        refused = (f" {'One' if m == 1 else m} {'was' if m == 1 else 'were'} not created: {refused_why}"
+                   if m else "")
+        return (f"{n_ok} of the {asked} new spools {'was' if n_ok == 1 else 'were'} created, and FCC "
+                f"couldn't tell whether {'one more was' if k == 1 else f'{k} more were'}: {lost_why}"
+                f"{refused} Search for filament #{fid}'s spools before adding more, so none is made twice.")
+    if m:
+        which = f"{k} of the {asked} new spools {'was' if k == 1 else 'were'}"
+        refused = (f" The other {'one was' if m == 1 else f'{m} were'} not created: {refused_why}")
+    else:
+        which = "the new spool was" if k == 1 else f"the {k} new spools were"
+        refused = ""
+    if made_filament:
+        return (f"Filament #{fid} is saved, but FCC couldn't tell whether {which} created: {lost_why}"
+                f"{refused} Search for #{fid}'s spools before adding more, and choose #{fid} under "
+                f"Existing Filament to add them, so nothing is made twice.")
+    return (f"FCC couldn't tell whether {which} created: {lost_why}{refused} Search for filament "
+            f"#{fid}'s spools before adding more, so none is made twice.")
 
 
 def _esc_log(v):
@@ -286,6 +349,21 @@ def api_update_vendor(vid):
         return jsonify(out)
     except spoolman_api.SpoolmanRejection as e:
         err = str(e) or "Spoolman rejected the vendor edit."
+        if str(e) and spoolman_api.write_may_have_landed(str(e)):
+            # The review of Group 67 (B4): its answer was lost and reading it back didn't
+            # settle it (update_vendor's own read-back, C6), so it may yet land: never
+            # "rejected". Saving again sends the same changes.
+            words = (f"FCC couldn't tell whether manufacturer #{vid}'s changes saved: "
+                     f"{_sentence(spoolman_api.refusal_words(err))} Save again to send them again.")
+            state.add_log_entry(f"⚠️ {html.escape(words, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "may_have_saved": True, "msg": words}), 502
+        if str(e) and not err.startswith("HTTP "):
+            # The review of Group 67 (B4): never sent (FCC's own refusal, or Spoolman
+            # unreachable): in words, with no Spoolman address; the raw text in hub.log.
+            state.logger.warning(f"Vendor #{vid} edit not sent: {err}")
+            words = f"Manufacturer #{vid} wasn't saved: {spoolman_api.refusal_words(err)}"
+            state.add_log_entry(f"❌ {html.escape(words, quote=False)}", "ERROR", "ff4444")
+            return jsonify({"success": False, "msg": words}), 400
         state.add_log_entry(
             f"❌ Vendor #{vid} edit rejected — {html.escape(err, quote=False)}",
             "ERROR", "ff4444",
@@ -1051,6 +1129,15 @@ def api_create_inventory_wizard():
                 # said "Failed to create new Filament in Spoolman.", whatever the reason.
                 err = spoolman_api.LAST_SPOOLMAN_ERROR
                 state.logger.warning(f"Wizard create: the new filament was refused: {err or '(no reason given)'}")
+                if _create_may_have_landed(new_fil, err):
+                    # The review of Group 67 (B1): its answer was lost, so it may be in
+                    # Spoolman, and Create pressed again would make it twice.
+                    words = ("FCC couldn't tell whether the filament was created: "
+                             + _lost_create_words(err, "filament")
+                             + " Search for it before creating it again: if it is there, choose it under "
+                               "Existing Filament to add its spools.")
+                    state.add_log_entry("⚠️ Wizard: " + html.escape(words, quote=False), "WARNING", "ffaa00")
+                    return jsonify({"success": False, "may_have_saved": True, "msg": words})
                 return jsonify({"success": False, "msg": "Couldn't create the filament: " + (
                     _sentence(spoolman_api.refusal_words(err)) if err
                     else "Spoolman didn't create it, and gave no reason.")})
@@ -1087,6 +1174,7 @@ def api_create_inventory_wizard():
             # needs_label_print).
             created = []   # (index into spool_iter, new spool id), for the placements
             refusals = []  # Group 67.5: each failed create's LAST_SPOOLMAN_ERROR, in order
+            lost = []      # the review of Group 67 (B1): each create whose answer was lost, likewise
             for index, override in enumerate(spool_iter):
                 payload = dict(spool_data)
                 if override:
@@ -1103,9 +1191,10 @@ def api_create_inventory_wizard():
                     created_spool_ids.append(new_spool['id'])
                     created.append((index, new_spool['id']))
                 else:
-                    # Group 67.5: with its reason (it logged only that one failed).
+                    # Group 67.5: with its reason (it logged only that one failed). The
+                    # review of Group 67 (B1): one whose answer was lost may have made it.
                     err = spoolman_api.LAST_SPOOLMAN_ERROR
-                    refusals.append(err)
+                    (lost if _create_may_have_landed(new_spool, err) else refusals).append(err)
                     state.logger.error(f"Wizard create: new spool {index + 1} of {len(spool_iter)} for "
                                        f"filament #{filament_id} wasn't created: {err or '(no reason given)'}")
 
@@ -1117,16 +1206,31 @@ def api_create_inventory_wizard():
             # user only notices the missing spools much later. Group 67.5: in
             # words; a filament this request made is named, so it isn't made twice
             # (Create, pressed again, makes another).
-            if len(created_spool_ids) == 0:
+            if lost:
+                # The review of Group 67 (B1): a spool whose answer was lost may be in
+                # Spoolman, so it is never told as one that wasn't made (Create, pressed
+                # again, made it twice).
+                create_warning = _spools_maybe_created_words(
+                    filament_id, made_filament, len(created_spool_ids), lost, refusals)
+                state.add_log_entry("⚠️ Wizard: " + html.escape(create_warning, quote=False),
+                                    "WARNING", "ffaa00")
+                if not created_spool_ids:
+                    return jsonify({"success": False, "may_have_saved": True, "filament_id": filament_id,
+                                    "created_spools": [], "filament_made": made_filament,
+                                    "msg": create_warning})
+            elif len(created_spool_ids) == 0:
+                # The review of Group 67 (B1): `filament_made`, so the page keeps Create off
+                # (pressed again, it made the filament twice).
                 return jsonify({
                     "success": False,
                     "filament_id": filament_id,
                     "created_spools": [],
+                    "filament_made": made_filament,
                     "msg": (f"Filament #{filament_id} is saved, but no spool was created: {why} Choose "
                             f"#{filament_id} under Existing Filament to add its spools, so the filament "
                             f"isn't made twice." if made_filament else f"No spool was created: {why}"),
                 })
-            if refusals:
+            elif refusals:
                 # Group 67.5: some were made and some weren't; it answered success alone.
                 asked = len(created_spool_ids) + len(refusals)
                 create_warning = f"Only {len(created_spool_ids)} of the {asked} new spools were created: {why}"
@@ -1139,7 +1243,7 @@ def api_create_inventory_wizard():
             "filament_id": filament_id,
             "created_spools": created_spool_ids
         }
-        if spool_data and refusals:
+        if spool_data and (refusals or lost):
             out["create_warning"] = create_warning
         if spool_data and (isinstance(data.get('placements'), list) or any(wants)):
             out.update(_place_created(created, wants, data))
