@@ -1913,6 +1913,11 @@ window.ejectSpool = (sid, loc, pickup) => {
                         if (window.renderBuffer) window.renderBuffer();
                         renderManagerNav();
                     }
+                } else if (res && res.type === 'error') {
+                    // Review of Group 67.1 (doors-F4): the scan's own words ("There is
+                    // no spool #57 in Spoolman.", "Couldn't read spool #57 ...") were
+                    // dropped, and the press did nothing visible.
+                    showToast(res.msg || `#${sid} couldn't be picked up.`, 'error', 7000);
                 }
             })
             .catch((e) => { console.error(e); showToast("Pickup failed", "error", 7000); })
@@ -2068,9 +2073,16 @@ window.manualAddSpool = () => {
                     showToast("Added to Buffer");
                 }
             } else if (res.type === 'filament') openFilamentDetails(res.id);
-            else showToast(res.msg || "Invalid Code", 'warning');
+            // Review of Group 67.1 (doors-F4): a scan's error ("There is no spool #57 in
+            // Spoolman.", "Couldn't read spool #57 ...") is an error toast that stays
+            // 7 s, not a 2 s warning.
+            else if (res.type === 'error') showToast(res.msg || "Invalid Code", 'error', 7000);
+            else showToast(res.msg || "Invalid Code", 'warning', 7000);
         })
-        .catch(() => setProcessing(false));
+        .catch(() => {
+            setProcessing(false);
+            showToast(`FCC didn't answer, so ${val} wasn't looked up. Try again in a moment.`, 'error', 7000);
+        });
 };
 
 // L298 Phase 2 — the Location-Manager entry into Bulk Moves. ARMS a session

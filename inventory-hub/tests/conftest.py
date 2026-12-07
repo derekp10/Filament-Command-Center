@@ -2462,6 +2462,12 @@ def _fresh_read_log_limiter():
             lines.clear()
         if hasattr(spoolman_api, "forget_read_outcomes"):
             spoolman_api.forget_read_outcomes()
+        # Review of 67.1 (tests-T2): and no write's leftovers on this thread either,
+        # update_spool's read of a spool before its write (archived_before_write)
+        # and a lost answer's verdict (take_unanswered).
+        for slot in ("_before_write_slot", "_unanswered_slot"):
+            if callable(getattr(spoolman_api, slot, None)):
+                getattr(spoolman_api, slot)().clear()
         if hasattr(locations_db, "forget_read_failure"):
             locations_db.forget_read_failure()
         if hasattr(locations_db, "_bad_rows_said_at"):

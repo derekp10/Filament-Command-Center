@@ -353,9 +353,30 @@ _READ_LINES = {}                    # (kind, id) -> time.monotonic() of its last
 _READ_LINES_LOCK = threading.Lock()
 
 
+@contextlib.contextmanager
+def guessing():
+    """Reads made inside it are guesses (review of Group 67.1, F4): resolve_scan's
+    bare number is tried as a spool, then as a filament, so Spoolman's 404 is the
+    expected answer to a wrong guess, and a scan of a filament's number wrote two
+    hub.log WARNINGs about records nobody asked for. Inside it a 404's line is INFO,
+    and it leaves the once-a-minute limiter alone, so a later read of that record by a
+    door still says what came back. Any other answer that isn't the record keeps its
+    WARNING: a 5xx, another 4xx, a body that isn't JSON, no answer."""
+    was = getattr(_READ_OUTCOMES, 'guessing', False)
+    _READ_OUTCOMES.guessing = True
+    try:
+        yield
+    finally:
+        _READ_OUTCOMES.guessing = was
+
+
 def _log_read(kind, rid, what):
     """The read helpers' one hub.log WARNING line for a read of `kind` `rid` that gave
-    no record, saying what came back: at most once a minute per record (C2)."""
+    no record, saying what came back: at most once a minute per record (C2). Inside
+    guessing(), Spoolman's 404 is an INFO line instead, outside the limiter."""
+    if getattr(_READ_OUTCOMES, 'guessing', False) and read_outcome(kind, rid) == 'gone':
+        state.logger.info(f"Read of {kind} {rid} from Spoolman gave no {kind} (a guess): {what}")
+        return
     try:
         key = (kind, int(str(rid).strip()))
     except (TypeError, ValueError):

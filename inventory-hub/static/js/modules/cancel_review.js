@@ -2447,6 +2447,11 @@
             if (inp._fccLook !== seq || card.isConnected === false) return;
             const s = r.ok && j && j.success !== false ? j.data : null;
             if (!s || s.id == null || Number(s.id) !== id) {
+                // Review of Group 67.1 (doors-F2): only Spoolman's 404 is final. A read
+                // that reached no spool ("Couldn't read spool #57 ... Try again in a
+                // moment.") is looked up again at the next Enter or scan, as a lookup
+                // FCC got no answer to is.
+                if (!r.ok && r.status !== 404) inp._fccLooked = null;
                 const why = j && j.success === false && typeof j.msg === 'string' && j.msg ? j.msg : '';
                 setBoxInfo(info, why || `FCC couldn't find spool #${id}.`, true);
                 setRowRemaining(card, line, '');

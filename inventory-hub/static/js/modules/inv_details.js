@@ -304,6 +304,10 @@ const openFilamentDetails = (fid, silent = false) => {
 
             if (!d || !d.id) {
                 if (!silent) setProcessing(false);
+                // Review of Group 67.1 (doors-F3): a background refresh with the same
+                // answer as the last says nothing more, as the spool window's does: a
+                // filament FCC couldn't read raised a 7 s toast at every heartbeat.
+                if (silent && skipInfoRender) return;
                 showToast((d && d.error) || "Filament Data Missing!", "error", 7000);
                 return;
             }
@@ -1059,8 +1063,17 @@ window.moveSpoolFromCard = (spoolId, from) => {
         if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${why})` : ''}.`, 'WARNING');
     };
     (window.fetchT || fetch)(`/api/spool_details?id=${encodeURIComponent(sid)}`)
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => (r.ok ? r.json() : (r.status === 404 ? r.json().then(
+            b => ({ gone: (b && typeof b.error === 'string' && b.error) || `There is no spool #${sid} in Spoolman.` }),
+            () => ({ gone: `There is no spool #${sid} in Spoolman.` })) : null)))
         .then(d => {
+            // Review of Group 67.1 (tests-T6): Spoolman's 404 is said as the route says
+            // it, never "couldn't read"; a 502 or no answer still reads as that.
+            if (d && d.gone) {
+                showToast(`⚠️ ${d.gone} Nothing was opened.`, 'warning', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${d.gone}`, 'WARNING');
+                return;
+            }
             if (!d || String(d.id) !== sid) { unread(); return; }
             if (from === 'search' && window.SearchEngine && window.SearchEngine.offcanvas) {
                 try { window.SearchEngine.offcanvas.hide(); } catch (_) { /* noop */ }

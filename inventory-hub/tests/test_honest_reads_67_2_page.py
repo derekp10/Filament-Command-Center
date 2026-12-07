@@ -223,3 +223,30 @@ def test_the_log_pill_says_when_fcc_didnt_answer(isolated_page, answer):
     assert ("FCC didn't answer, so the Activity Log couldn't be shown. Try again in a moment."
             in _toasts(page)), _toasts(page)
     assert errors(page) == []
+
+
+# ---------------------------------------------------------------------------
+# Review of Group 67.1 (doors-F3): the filament window's refresh
+# ---------------------------------------------------------------------------
+
+def test_a_filament_the_refresh_cant_read_is_said_once_not_at_every_heartbeat(win):
+    """The window refreshes its filament at every heartbeat (silently). A filament FCC
+    couldn't read raised the same 7 s error toast each time, as long as the window
+    stayed open; the spool window says an answer the same as the last only once.
+    RED on 508843bc: three toasts."""
+    _open(win)
+    gone = "Couldn't read filament #12 from Spoolman. Try again in a moment."
+    win.evaluate("(g) => { window.__answers['/api/filament_details'] = {__status: 502, __body: {error: g}}; }", gone)
+    for _ in range(3):
+        n = win.evaluate("() => window.__fetches.filter((f) => f.url.startsWith('/api/filament_details')).length")
+        win.evaluate("() => openFilamentDetails(12, true)")
+        win.wait_for_function("(n) => window.__fetches.filter((f) => f.url.startsWith('/api/filament_details'))"
+                              ".length > n", arg=n)
+        win.wait_for_timeout(80)
+    assert _toasts(win).count(gone) == 1, _toasts(win)
+    other = "There is no filament #12 in Spoolman."
+    win.evaluate("(g) => { window.__answers['/api/filament_details'] = {__status: 404, __body: {error: g}}; }", other)
+    win.evaluate("() => openFilamentDetails(12, true)")
+    win.wait_for_timeout(150)
+    assert _toasts(win).count(other) == 1, "a different answer is said"
+    assert errors(win) == []

@@ -286,6 +286,50 @@ def test_the_move_engine_never_moves_a_spool_it_read_as_an_error_body(target, re
     assert "could not read #57 from Spoolman" in res["msg"]
 
 
+GONE_WORDS = "#57 isn't in Spoolman any more: take it out of the scan buffer"
+
+
+def test_a_deleted_spool_in_the_buffer_holds_back_no_other_spool():
+    """Review of 67.1 (F2): Spoolman's 404 for one buffered spool refused the whole
+    move ("could not read #57"), so a spool deleted in Spoolman blocked every move of
+    the scan buffer it sat in, and the words said nothing of why. Before 67.1 its
+    error body read as a record and only its own write failed. A spool that isn't in
+    Spoolman is on no head: it gets its own failure, saying so, and the rest move.
+    RED on 508843bc: nothing moved."""
+    sm = FakeSpoolman({58: {"location": "", "extra": {}}, 59: {"location": "", "extra": {}}},
+                      error_answers={57: (404, GONE_57)})
+    res = run_move(sm, probe=IDLE, store=LocationsStore(ROWS), printer_map=PRINTER_MAP,
+                   target="CR-SHELF", raw_spools=[57, 58, 59], origin="buffer")
+    assert res["status"] == "success", res
+    assert sm.direct_at("CR-SHELF") == [58, 59]
+    assert sorted(sid for sid, _data in sm.writes) == [58, 59], "nothing is written for #57"
+    assert res["failures"] == {"57": GONE_WORDS}, res["failures"]
+
+
+def test_a_deleted_spool_alone_is_not_moved_and_says_why():
+    """Review of 67.1 (F2): with nothing else to move, the move is refused in words
+    that say the spool isn't in Spoolman, never that FCC couldn't read it."""
+    sm = FakeSpoolman({}, error_answers={57: (404, GONE_57)})
+    res = run_move(sm, probe=IDLE, store=LocationsStore(ROWS), printer_map=PRINTER_MAP,
+                   target="CR-SHELF", raw_spools=[57], origin="buffer")
+    assert res["status"] == "error" and sm.writes == [], res
+    assert res["msg"] == "Not moved: #57 isn't in Spoolman any more. Take it out of the scan buffer.", res
+    assert res["failures"] == {"57": GONE_WORDS}, res["failures"]
+
+
+@pytest.mark.parametrize("reply", [(500, LOCKED), TIMEOUT], ids=["server_500", "no_answer"])
+def test_a_deleted_spool_beside_one_fcc_couldnt_read_still_moves_nothing(reply):
+    """A spool FCC couldn't read still refuses the whole move (it may be leaving a
+    printing head); the deleted one's failure says it isn't in Spoolman."""
+    sm = FakeSpoolman({59: {"location": "", "extra": {}}}, error_answers={57: (404, GONE_57), 58: reply})
+    res = run_move(sm, probe=IDLE, store=LocationsStore(ROWS), printer_map=PRINTER_MAP,
+                   target="CR-SHELF", raw_spools=[57, 58, 59], origin="buffer")
+    assert res["status"] == "error" and sm.writes == [], res
+    assert "could not read #58 from Spoolman" in res["msg"], res
+    assert res["failures"]["57"] == GONE_WORDS, res["failures"]
+    assert res["failures"]["58"] == "could not read the spool from Spoolman", res["failures"]
+
+
 @pytest.fixture
 def client():
     flask_app.config["TESTING"] = True
@@ -342,12 +386,12 @@ SCAN_ANSWERS = [
 @pytest.mark.parametrize("name, reply", SCAN_ANSWERS, ids=[c[0] for c in SCAN_ANSWERS])
 def test_a_spool_scan_fcc_couldnt_read_says_so_and_does_nothing(client, scan_fake, text, name, reply):
     scan_fake.script("GET", "/api/v1/spool/57", reply, reply)
-    before = list(state.GLOBAL_BUFFER)
     d = client.post("/api/identify_scan", json={"text": text, "source": "barcode"}).get_json()
+    # An error answer, never type "spool": the page adds a scanned spool's card from
+    # that answer (the route itself never touches the buffer).
     assert d == {"type": "error", "msg": "Couldn't read spool #57 from Spoolman, so the scan did nothing. "
                                          "Scan it again in a moment."}, d
     assert scan_fake.patches == [], "no label is written"
-    assert state.GLOBAL_BUFFER == before
     warn = [m for m, lv in scan_fake.logged if lv == "WARNING"]
     assert any("Couldn't read spool #57 from Spoolman" in m for m in warn), scan_fake.logged
 
@@ -379,6 +423,29 @@ def test_a_scan_of_a_deleted_filament_is_not_found(client, scan_fake):
 def test_a_good_spool_scan_still_joins_as_the_spool(client, scan_fake):
     d = client.post("/api/identify_scan", json={"text": "ID:57", "source": "keyboard"}).get_json()
     assert d["type"] == "spool" and d["id"] == 57 and d["location"] == "SHELF-1", d
+
+
+def test_a_bare_numbers_wrong_guess_is_no_warning(client, scan_fake, hub):
+    """Review of 67.1 (F4): a bare number is tried as a spool, then as a filament, so
+    Spoolman's 404 for the wrong guess is expected; it wrote a hub.log WARNING about
+    a record nobody asked for. It is an INFO line now, outside the once-a-minute
+    limit, so a door's read of that record right after still says what came back.
+    RED on 508843bc: a WARNING."""
+    d = client.post("/api/identify_scan", json={"text": "12", "source": "keyboard"}).get_json()
+    assert d["type"] == "filament" and d["id"] == 12, d
+    about = _about(hub, "spool", 12)
+    assert about and all(lv == "INFO" for lv, _line in about), about
+    spoolman_api.get_spool(12)
+    assert [lv for lv, _line in _about(hub, "spool", 12)][-1] == "WARNING", hub
+
+
+def test_a_bare_numbers_guess_that_gets_no_record_still_warns(client, scan_fake, hub):
+    """Only Spoolman's 404 is a quiet guess: a 5xx is still a WARNING (and the scan
+    says it couldn't check the number, Group 67.6)."""
+    scan_fake.script("GET", "/api/v1/spool/57", (500, LOCKED))
+    d = client.post("/api/identify_scan", json={"text": "57", "source": "keyboard"}).get_json()
+    assert d["type"] == "error", d
+    assert [lv for lv, _line in _about(hub, "spool", 57)] == ["WARNING"], hub
 
 
 def test_the_outcome_of_an_earlier_read_is_never_this_ones(answer, hub):
@@ -463,10 +530,11 @@ def test_the_record_routes_still_answer_the_record(client, door_fake, kind, rid)
 
 
 @pytest.mark.parametrize("kind, rid", [("spool", 57), ("filament", 12)])
-def test_the_details_routes_say_why_in_error(client, door_fake, kind, rid):
+@pytest.mark.parametrize("name, reply", UNREAD, ids=UNREAD_IDS)
+def test_the_details_routes_say_why_in_error(client, door_fake, kind, rid, name, reply):
     ok = client.get(f"/api/{kind}_details?id={rid}")
     assert ok.status_code == 200 and ok.get_json()["id"] == rid
-    door_fake.script("GET", f"/api/v1/{kind}/{rid}", (500, LOCKED))
+    door_fake.script("GET", f"/api/v1/{kind}/{rid}", reply)
     unread = client.get(f"/api/{kind}_details?id={rid}")
     assert unread.status_code == 502
     assert unread.get_json() == {"error": f"Couldn't read {kind} #{rid} from Spoolman. Try again in a moment."}
@@ -501,6 +569,31 @@ def test_delete_spool_still_deletes_and_escapes_its_name(client, door_fake):
     assert r.get_json() == {"success": True, "deleted_spool_id": 57}
     [line] = [m for m, _lv in door_fake.logged if "Deleted Spool" in m]
     assert "Silk &lt;Gold&gt; &amp;" in line and "<Gold>" not in line
+
+
+def test_a_label_batch_never_prints_a_row_from_an_answer_that_isnt_the_spool(client, door_fake, monkeypatch,
+                                                                               tmp_path):
+    """Review of 67.1 (tests-T3): the label CSV made a row of whatever get_spool handed
+    back, so Spoolman's 404 or 5xx body became a label, "Unknown ... 0g" with a good QR,
+    and its message one of the row's columns. Only a spool's own record is a row now
+    (the batch saying which it skipped is Group 70.1's). RED on c35c9f17."""
+    import csv
+    import io
+    import labels_csv
+    for sid in (61, 62, 63):
+        door_fake.add("spool", sid, filament={"id": 12, "name": "Galaxy Black"}, location="SHELF-1", extra={})
+    door_fake.script("GET", "/api/v1/spool/61", (500, LOCKED))
+    door_fake.script("GET", "/api/v1/spool/62", (401, PROXY_401))
+    door_fake.script("GET", "/api/v1/spool/63", TIMEOUT)
+    monkeypatch.setattr(labels_csv.config_loader, "load_config",
+                        lambda: {"print_settings": {"csv_path": str(tmp_path / "labels.csv")}})
+    d = client.post("/api/print_batch_csv",
+                    json={"ids": [57, 60, 61, 62, 63], "mode": "spool", "clear_old": True}).get_json()
+    assert d["success"] is True and d["count"] == 1, d
+    text = (tmp_path / "labels_spool.csv").read_text(encoding="utf-8")
+    assert [r["ID"] for r in csv.DictReader(io.StringIO(text))] == ["57"], text
+    for words in ("database is locked", "Not authenticated", "No spool with ID", "message", "detail"):
+        assert words not in text, (words, text)
 
 
 @pytest.mark.parametrize("route", ["mark_printed", "set_flag"])

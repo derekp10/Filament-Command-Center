@@ -1181,15 +1181,18 @@ def resolve_scan(text):
         # answer as "ID Not Found", and a spool's number whose read failed could
         # open the filament of that number. Spoolman's 404 goes on to the next.
         spoolman_api.forget_read_outcomes()
-        # Priority 1: Direct Spool ID
-        spool_check = spoolman_api.get_spool(text)
+        # Priority 1: Direct Spool ID. Both reads are guesses (review of 67.1, F4):
+        # Spoolman's 404 for a wrong one is an INFO line in hub.log, not a WARNING.
+        with spoolman_api.guessing():
+            spool_check = spoolman_api.get_spool(text)
         if spool_check and spool_check.get('id'):
             return {'type': 'spool', 'id': int(text)}
         if spoolman_api.couldnt_read('spool', text):
             return _scan_unread(text, text)
 
         # Priority 2: Direct Filament ID
-        fil_check = spoolman_api.get_filament(text)
+        with spoolman_api.guessing():
+            fil_check = spoolman_api.get_filament(text)
         if fil_check and fil_check.get('id'):
             return {'type': 'filament', 'id': int(text)}
         if spoolman_api.couldnt_read('filament', text):
@@ -2340,11 +2343,21 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     moving_records: typing.Dict[str, typing.Any] = {}
     if not every_head_covered:
         unreadable = []
+        gone = []
         here_count = 0
+        spoolman_api.forget_read_outcomes()
         for sid in spools:
             rec = spoolman_api.get_spool(sid)
             if not rec:
-                unreadable.append(str(sid))
+                # Review of Group 67.1 (F2): a spool Spoolman answers 404 for is on no
+                # head, so it is no reason to hold back the rest. Before 67.1 its error
+                # body read as a record and the write loop failed it alone; read as
+                # "couldn't read", it refused every move of the scan buffer it sat in.
+                # Anything else that isn't the record still refuses the move.
+                if spoolman_api.read_outcome('spool', sid) == 'gone':
+                    gone.append(sid)
+                else:
+                    unreadable.append(str(sid))
                 continue
             moving_records[str(sid)] = rec
             here = str(rec.get('location') or '').strip().upper()
@@ -2352,17 +2365,37 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 here_count += 1
             if here and here != target and here in printer_map:
                 sources.setdefault(here, []).append(int(sid))
-        all_here = here_count == len(spools)
+        gone_words = {str(g): f"#{g} isn't in Spoolman any more: take it out of the scan buffer"
+                      for g in gone}
         if unreadable:
             names = ", ".join(f"#{u}" for u in unreadable)
             for sid in spools:
-                failures[str(sid)] = ("could not read the spool from Spoolman" if str(sid) in unreadable
-                                      else f"not moved: could not read {names} from Spoolman")
+                failures[str(sid)] = gone_words.get(str(sid)) or (
+                    "could not read the spool from Spoolman" if str(sid) in unreadable
+                    else f"not moved: could not read {names} from Spoolman")
             state.add_log_entry(
                 f"❌ Not moved to <b>{target}</b>: could not read {names} from Spoolman, so FCC "
                 f"can't tell whether it is leaving a printing head", "ERROR", "ff4444")
             return {"status": "error", "msg": f"Not moved: could not read {names} from Spoolman.",
                     "failures": failures}
+        if gone:
+            failures.update(gone_words)
+            gone_names = _and_list(f"#{g}" for g in gone)
+            spools = [s for s in spools if str(s) not in gone_words]
+            where = html.escape(str(target or 'UNASSIGNED'), quote=False)
+            if not spools:
+                state.add_log_entry(
+                    f"⚠️ Not moved to <b>{where}</b>: {gone_names} "
+                    f"{'is' if len(gone) == 1 else 'are'}n't in Spoolman any more.", "WARNING", "ffaa00")
+                return {"status": "error", "failures": failures,
+                        "msg": (f"Not moved: {gone_names} {'is' if len(gone) == 1 else 'are'}n't in "
+                                f"Spoolman any more. Take {'it' if len(gone) == 1 else 'them'} out of "
+                                f"the scan buffer.")}
+            state.add_log_entry(
+                f"⚠️ {gone_names} {'is' if len(gone) == 1 else 'are'}n't in Spoolman any more, so "
+                f"{'it was' if len(gone) == 1 else 'they were'}n't moved to <b>{where}</b>; the "
+                f"rest go on.", "WARNING", "ffaa00")
+        all_here = here_count == len(spools)
 
     # Step 4 (Group 51 review, engine-1; Derek, 2026-10-20): an archived spool is
     # never left archived on a head. A move's write doesn't un-archive one (51.1),
@@ -2889,7 +2922,9 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # request's) stale error to this one — reintroducing exactly the
             # mis-attribution this map exists to remove. The rule is "read it
             # ADJACENT to the failing call"; this call has no error channel.
-            failures[str(sid)] = "could not read the spool from Spoolman"
+            # Review of 67.1 (F2): Spoolman's 404 says so, from this read's outcome.
+            failures[str(sid)] = ("isn't in Spoolman any more" if spoolman_api.read_outcome('spool', sid) == 'gone'
+                                  else "could not read the spool from Spoolman")
             continue
         current_loc = spool_data.get('location', '').strip().upper()
         undo_record['moves'][sid] = current_loc
@@ -7494,6 +7529,11 @@ def get_live_spools_data(spool_ids, spools=None):
                 spool_data, answered = spoolman_api.get_spool_answer(sid)
                 if not answered:
                     break
+                # Review of Group 67.1 (F3): only the spool's own record is drawn.
+                # Spoolman's 404 answers a dict with no id, which drew a deleted
+                # spool's card as "#? [No Filament Data]"; it keeps what it shows.
+                if not spoolman_api.is_record_of(spool_data, sid):
+                    continue
             elif spool_data is None:
                 spool_data = spoolman_api.get_spool(sid)
             if spool_data:
