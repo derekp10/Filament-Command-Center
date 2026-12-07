@@ -807,6 +807,10 @@ const _wizSectionSummarizers = {
         // section's badge does and exactly while it shows, in the price summary's
         // look ("tare 200g ↩ from filament"; the badge's own word, filament or vendor).
         if (empty) parts.push(`tare ${empty}g${_wizEmptyWeightSummaryMark()}`);
+        // The spool's weights Edit Spool's list of Prusament's values holds for SAVE CHANGES
+        // (66.10's picture walk, picture 2): the boxes keep this spool's figures until then.
+        const atSave = _wizAtSaveWords();
+        if (atSave) parts.unshift(`<span class="text-info">${_wizEscape(atSave.summary)}</span>`);
         // A Scale Gross reading the note under it can't use yet (63.9(c): no empty weight
         // known), first, so a closed row shows it (66.10's picture walk).
         const scale = v('wiz-spool-scale');
@@ -9272,7 +9276,7 @@ window.wizardApplyPrusaOffer = () => {
     }
     const words = [];
     if (put.length) {
-        words.push(`Put in the form: ${put.join(', ')}. SAVE CHANGES writes ${put.length === 1 ? 'it' : 'them'}`
+        words.push(`Put in the filament's boxes: ${put.join(', ')}. SAVE CHANGES writes ${put.length === 1 ? 'it' : 'them'}`
             + ' to the filament, for every spool of it.');
     }
     if (putNew.length) {
@@ -9281,8 +9285,13 @@ window.wizardApplyPrusaOffer = () => {
             : `${putNew.map((v) => `"${v}"`).join(', ')} join Spoolman's list of tags when you save.`);
     }
     if (putWeights.length) {
-        words.push(`${putWeights.join(' and ')}: SAVE CHANGES writes ${putWeights.length === 1 ? 'it' : 'them'}`
-            + ' to this spool alone, after its other changes.');
+        // 66.10's picture walk (Derek, 2026-12-06, picture 2: "the form ... does have spots for
+        // weight, so the wording is confusing"): said plainly, since Weight & Scale has boxes
+        // for them, which keep the spool's figures until Save.
+        const one = putWeights.length === 1;
+        words.push(`${putWeights.join(' and ')} ${one ? "isn't put in its box" : "aren't put in their boxes"} in Weight & Scale:`
+            + ` SAVE CHANGES writes ${one ? 'it' : 'them'} to this spool alone, after your other changes,`
+            + ' so a print charged meanwhile still counts.');
     }
     if (kept.length) words.push(`Left as you changed ${kept.length === 1 ? 'it' : 'them'}: ${kept.join(', ')}.`);
     if (refused.length) {
@@ -9398,7 +9407,8 @@ const _wizOfferHtml = (offer) => {
     if (offer.hidden) {
         const what = open.length
             ? `${open.length} of Prusament's values ${open.length === 1 ? 'differs' : 'differ'} from ${whose}.`
-            : (hasFil ? "Prusament's values are in the form." : "Prusament's weights wait for SAVE CHANGES.");
+            : (hasFil && hasW ? "The filament's values are in its boxes, and the spool's weights wait for SAVE CHANGES."
+                : (hasFil ? "Prusament's values are in the form." : "Prusament's weights wait for SAVE CHANGES."));
         return `<div class="fcc-wiz-offer-line">📥 ${what} <button type="button" id="wiz-prusa-offer-show"
             data-offer-focus="show" class="btn btn-sm btn-outline-info fcc-wiz-offer-inline">Show</button></div>`;
     }
@@ -9421,11 +9431,16 @@ const _wizOfferHtml = (offer) => {
     // Group 66.10, R-66.10-2). Call 1: a spool's weight goes to this spool alone.
     const where = hasFil && hasW ? "the filament's to the filament, for every spool of it, and the weights to this spool alone"
         : (hasW ? 'them to this spool alone' : 'them to the filament, for every spool of it');
+    // 66.10's picture walk (picture 2): the spool's weights wait on this list, never in
+    // Weight & Scale's boxes, and the heading says so.
+    const waits = "The spool's weights wait on this list, not in Weight & Scale's boxes.";
     const head = open.length
-        ? `📥 Prusament's page differs from ${whose}. Tick the ones you want and press Put ticked values in the form: SAVE CHANGES then writes ${where}.`
+        ? `📥 Prusament's page differs from ${whose}. Tick the ones you want and press Put ticked values in the form: SAVE CHANGES then writes ${where}.${hasW ? ` ${waits}` : ''}`
         : (hasW && !hasFil
-            ? "📥 Prusament's weights wait for SAVE CHANGES, which writes them to this spool alone."
-            : `📥 Prusament's values are in the form: SAVE CHANGES writes ${where}.`);
+            ? "📥 Prusament's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes them to this spool alone, after your other changes."
+            : (hasW
+                ? `📥 The filament's values are in its boxes, and the spool's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes ${where}.`
+                : `📥 Prusament's values are in the form: SAVE CHANGES writes ${where}.`));
     return `<div class="fcc-wiz-offer-head">${head}</div>
         <div class="fcc-wiz-offer-rows">${lines}</div>${wLine}
         <div class="fcc-wiz-offer-buttons">
@@ -9559,9 +9574,57 @@ const _wizOfferBind = (host) => {
     });
 };
 
+// Group 66.10's picture walk (Derek, 2026-12-06, picture 2: "the form ... does have spots for
+// weight, so the wording is confusing"; his pick, "Reword + note"): the spool's weights the
+// list holds for SAVE CHANGES never go in Weight & Scale's boxes (the Save writes them once its
+// edit lands, so a print charged meanwhile still counts), so Weight & Scale says what Save
+// will write there: its line while open (#wiz-spool-prusa-at-save), its summary row while
+// closed. From exactly what the Save posts: the weights the row holds (row.offerFills), each
+// total with the keep it waits with (its applied row's figures).
+const _wizAtSaveWords = () => {
+    const row = _wizOfferRow();
+    const fills = row && Array.isArray(row.offerFills) ? row.offerFills.filter((f) => f.weight) : [];
+    const parts = [];
+    const short = [];
+    for (const [key] of WIZ_PRUSA_WEIGHTS) {
+        const f = fills.find((x) => x.weight === key);
+        if (!f || !Number.isFinite(Number(f.value))) continue;
+        if (key !== 'initial_weight') {
+            parts.push(`empty weight ${_wizGrams(f.value)}`);
+            short.push(`empty weight ${_wizGrams(f.value)}`);
+            continue;
+        }
+        const r = row.offer && Array.isArray(row.offer.rows) ? row.offer.rows.find((x) => x.key === f.id) : null;
+        const c = f.keep && r && r.keep ? r.keep[f.keep === 'left' ? 'left' : 'used'] : null;
+        const known = !!c && c.used != null && c.left != null;
+        const kept = !known ? '' : (f.keep === 'left'
+            ? ` (keeping ${_wizGrams(c.left)} left, so ${_wizGrams(c.used)} used)`
+            : ` (keeping ${_wizGrams(c.used)} used, so ${_wizGrams(c.left)} left)`);
+        parts.push(`total ${_wizGrams(f.value)}${kept}`);
+        short.push(`total ${_wizGrams(f.value)}`);
+    }
+    if (!parts.length) return null;
+    return {
+        line: `📦 At Save, from Prusament: ${parts.join(', ')}. The boxes below show this spool's figures until then.`,
+        summary: `📦 at Save, from Prusament: ${short.join(', ')}`,
+    };
+};
+const _wizRenderAtSave = () => {
+    const said = _wizAtSaveWords();
+    const el = document.getElementById('wiz-spool-prusa-at-save');
+    if (el) {
+        const words = said ? said.line : '';
+        if (el.textContent !== words) el.textContent = words;
+        el.style.display = words ? '' : 'none';
+    }
+    if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+};
+
 // Drawn under the row's note, while the row holds the QR the list was read for and it is
 // linked (or links at Save). The keyboard stays on the control it was on.
 window.wizardRenderPrusaOffer = () => {
+    // Weight & Scale's line follows the weights the row holds, whether or not the list is drawn.
+    _wizRenderAtSave();
     const host = document.getElementById('wiz-spool-prusa-offer');
     if (!host) return;
     _wizOfferBind(host);

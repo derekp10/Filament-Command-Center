@@ -1621,7 +1621,9 @@ def test_edit_spools_list_of_prusaments_values_is_readable(page: Page, base_url:
     page.wait_for_function("() => !!document.querySelector('#wiz-spool-prusa-offer [data-offer-applied]')", timeout=5_000)
     assert conftest.contrast_offenders(box) == []
     scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(box, min_ratio=100))
-    assert "in the form" in scored and "Put in the form" in scored, scored
+    # PIN UPDATED DELIBERATELY (66.10's picture walk, picture 2): the filament's values are
+    # put in the filament's boxes; the spool's weights wait on the list.
+    assert "in the form" in scored and "Put in the filament's boxes" in scored, scored
     page.evaluate("() => { wizardState.isDirty = false; }")
     conftest.close_wizard(page)
 
@@ -1703,7 +1705,23 @@ def test_edit_spools_list_of_prusaments_weights_is_readable(page: Page, base_url
     page.wait_for_function("() => document.querySelectorAll('#wiz-spool-prusa-offer [data-offer-applied]').length >= 2",
                            timeout=5_000)
     assert conftest.contrast_offenders(box) == []
-    _scored(box, "at Save", "keeping its 100 g used")
+    _scored(box, "at Save", "keeping its 100 g used", "aren't put in their boxes in Weight & Scale")
+    # 66.10's picture walk (picture 2): Weight & Scale's line of what Save writes there, its
+    # section open, and the same in its summary row (scored from its toggle).
+    toggle = page.locator("button.fcc-wiz-section-toggle[data-bs-target='#wiz-spool-weight-panel']")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    page.wait_for_function("() => document.getElementById('wiz-spool-weight-panel').classList.contains('show')"
+                           " && !document.getElementById('wiz-spool-weight-panel').classList.contains('collapsing')",
+                           timeout=5_000)
+    panel = page.locator("#wiz-spool-weight-panel")
+    assert conftest.contrast_offenders(panel) == []
+    _scored(panel, "At Save, from Prusament: total 1012 g (keeping 100 g used, so 912 g left)")
+    # The toggle's ▾ is left out, as in the tare case: a state glyph, older than 54.
+    offenders = [o for o in conftest.contrast_offenders(toggle)
+                 if "fcc-wiz-section-chevron" not in (o.get("className") or "")]
+    assert offenders == [], offenders
+    _scored(toggle, "at Save, from Prusament: total 1012 g")
     page.evaluate("() => { wizardState.isDirty = false; }")
     conftest.close_wizard(page)
 

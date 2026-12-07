@@ -483,3 +483,104 @@ def test_a_fix_on_a_spool_with_nothing_left_says_if_it_isnt_empty(wizard):  # no
     assert ("⚠️ Prusament's total, 1000 g, isn't offered yet: this spool's record shows nothing left on it "
             "(1050 g used of its 1050 g total). If it isn't empty, weigh it with ⚖️ Weigh from scale in "
             "Weight & Scale below, then press SAVE CHANGES: this list then offers Prusament's total.") in text, text
+
+
+# --- Picture walk (Derek, 2026-12-06, picture 2): the weights wait on the list, and Weight &
+# Scale says what Save writes there ---------------------------------------------------------
+# "the form ... does have spots for weight, so the wording is confusing"; his pick, "Reword +
+# note": the list says plainly that the spool's weights aren't put in Weight & Scale's boxes,
+# and Weight & Scale says what SAVE CHANGES will write there, open (its line) or closed (its
+# summary row, drawn the same either way: this harness has no Bootstrap Collapse).
+
+AT_SAVE = ("() => { const n = document.getElementById('wiz-spool-prusa-at-save');"
+           " return n ? { shown: n.style.display !== 'none', text: n.textContent.replace(/\\s+/g, ' ').trim() } : null; }")
+WEIGHT_SUMMARY = ("() => (document.querySelector('button.fcc-wiz-section-toggle[data-bs-target$=wiz-spool-weight-panel]"
+                  " .fcc-wiz-section-summary') || {}).innerHTML || ''")
+WAITS = "The spool's weights wait on this list, not in Weight & Scale's boxes."
+
+
+def _at_save(page):
+    return page.evaluate(AT_SAVE)
+
+
+def _tick_all(page):
+    page.evaluate("() => document.querySelectorAll('#wiz-spool-prusa-offer .fcc-wiz-offer-tick')"
+                  ".forEach((cb) => { if (!cb.checked) cb.click(); })")
+
+
+def test_put_in_the_form_says_the_weights_wait_and_weight_and_scale_says_what_save_writes(wizard):  # noqa: F811
+    """RED on 31b18cfd: the words named no box, Weight & Scale said nothing, and its closed
+    row showed only the spool's old figures."""
+    _open_scanned(wizard)
+    assert _at_save(wizard) == {"shown": False, "text": ""}
+    assert WAITS in _offer(wizard)["text"]
+    _only(wizard, "weight:initial_weight", "weight:spool_weight")
+    _radio(wizard, "left").check()
+    _apply(wizard)
+    offer = _offer(wizard)
+    assert ("Spool's total and Spool's empty weight aren't put in their boxes in Weight & Scale: SAVE CHANGES"
+            " writes them to this spool alone, after your other changes, so a print charged meanwhile still"
+            " counts.") in offer["words"], offer
+    assert WAITS in offer["text"], offer
+    assert _at_save(wizard) == {"shown": True, "text": (
+        "📦 At Save, from Prusament: total 1012 g (keeping 500 g left, so 512 g used), empty weight 193 g."
+        " The boxes below show this spool's figures until then.")}
+    summary = wizard.evaluate(WEIGHT_SUMMARY)
+    assert '<span class="text-info">📦 at Save, from Prusament: total 1012 g, empty weight 193 g</span>' in summary, summary
+    # The boxes keep the spool's figures until Save.
+    assert _box(wizard, "wiz-spool-initial_weight") == "1000" and _box(wizard, "wiz-spool-used") == "500"
+    # Once Save has written them nothing waits: the line and the summary's words go.
+    _apply_answer(wizard, LANDED_LEFT)
+    _save_n(wizard, 1)
+    wizard.wait_for_function("() => document.getElementById('wiz-spool-prusa-at-save').style.display === 'none'")
+    assert "at Save" not in wizard.evaluate(WEIGHT_SUMMARY)
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_the_at_save_line_says_the_keep_and_goes_with_a_take_back(wizard):  # noqa: F811
+    """RED on 31b18cfd."""
+    _open_scanned(wizard)
+    _only(wizard, "weight:initial_weight")
+    _apply(wizard)                                   # the server's pick: keep the used grams
+    assert _at_save(wizard) == {"shown": True, "text": (
+        "📦 At Save, from Prusament: total 1012 g (keeping 500 g used, so 512 g left)."
+        " The boxes below show this spool's figures until then.")}
+    assert ("Spool's total isn't put in its box in Weight & Scale: SAVE CHANGES writes it to this spool alone,"
+            " after your other changes, so a print charged meanwhile still counts.") in _offer(wizard)["words"]
+    assert "📦 at Save, from Prusament: total 1012 g</span>" in wizard.evaluate(WEIGHT_SUMMARY)
+    # The row's ✕ takes the waiting weights back: nothing waits for Save.
+    _clear_row(wizard)
+    assert _at_save(wizard) == {"shown": False, "text": ""}
+    assert "at Save" not in wizard.evaluate(WEIGHT_SUMMARY)
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_with_everything_put_in_the_heading_says_where_each_kind_waits(wizard):  # noqa: F811
+    """RED on 31b18cfd: it said "Prusament's values are in the form" with the weights on the list."""
+    _open_scanned(wizard)
+    _tick_all(wizard)
+    _apply(wizard)
+    offer = _offer(wizard)
+    assert ("📥 The filament's values are in its boxes, and the spool's weights wait on this list, not in"
+            " Weight & Scale's boxes: SAVE CHANGES writes the filament's to the filament, for every spool"
+            " of it, and the weights to this spool alone.") in offer["text"], offer
+    assert offer["words"].startswith("Put in the filament's boxes: "), offer
+    wizard.wait_for_timeout(750)                     # a press shields the next for 700 ms
+    wizard.locator("#wiz-prusa-offer-hide").click()
+    assert ("The filament's values are in its boxes, and the spool's weights wait for SAVE CHANGES."
+            in _offer(wizard)["text"])
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_list_of_weights_alone_says_they_wait_on_it(wizard):  # noqa: F811
+    """RED on 31b18cfd. The filament matches Prusament's page; only the weights differ."""
+    _open_matching(wizard, copy.deepcopy(DIFF))
+    text = _offer(wizard)["text"]
+    assert ("📥 Prusament's page differs from this spool's weights. Tick the ones you want and press Put ticked"
+            " values in the form: SAVE CHANGES then writes them to this spool alone. " + WAITS) in text, text
+    _tick_all(wizard)
+    _apply(wizard)
+    assert ("📥 Prusament's weights wait on this list, not in Weight & Scale's boxes: SAVE CHANGES writes them"
+            " to this spool alone, after your other changes.") in _offer(wizard)["text"]
+    assert _at_save(wizard)["shown"] is True
+    assert wizard.evaluate("window.__errors") == []
