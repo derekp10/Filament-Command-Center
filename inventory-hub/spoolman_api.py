@@ -1431,7 +1431,7 @@ def _release_box_on_archive(sid, data, existing, pre_archived):
             return
         if locations_db.detach_single_slot_box(box, head):
             why = "was archived empty" if archive_edge else "was weighed back into stock off it"
-            state.add_log_entry(f"🔓 {box} detached from {head} — its spool #{sid} {why}", "INFO")
+            state.add_log_entry(f"🔓 {box} detached from {head} — its spool #{sid} {state.esc(why)}", "INFO")
     except Exception as e:
         state.logger.warning(f"42.1b archive-edge box release skipped for #{sid}: {e}")
 
@@ -3168,7 +3168,7 @@ def _startup_fields_words(unregistered, labels_kept):
     and its own label for a field); FCC's labels are its own. Fields that failed for
     the same reason share it: "Pre-Box Location (system), Excluded From Low Stock
     (Spoolman didn't answer in time)"."""
-    esc = lambda s: html.escape(str(s), quote=False)  # noqa: E731
+    esc = state.esc
     parts = []
     if unregistered:
         groups = {}
@@ -3584,8 +3584,8 @@ def _choice_refused(new_choices, field, raw, words=None):
     named, verb = _choices_named(new_choices)
     if words is None:
         words = f"{named} {verb} added to {field}: {refusal_words(raw)}"
-    esc = lambda x: html.escape(str(x), quote=False)  # noqa: E731
-    state.add_log_entry(f"⚠️ {esc(named)} {verb} added to Spoolman's {esc(field)} list: {esc(raw)}",
+    state.add_log_entry(f"⚠️ {state.esc(named)} {verb} added to Spoolman's {state.esc(field)} list: "
+                        f"{state.esc(raw)}",
                         "WARNING", "ffaa00")
     return {"success": False, "msg": words}
 

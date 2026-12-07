@@ -78,7 +78,7 @@ def api_put_config():
         if saved:
             state.add_log_entry(f"⚙️ Config updated: {', '.join(saved)}", "INFO")
         return jsonify(result)
-    state.add_log_entry(f"⚙️ Config save failed: {result.get('error')}", "ERROR", "ff4444")
+    state.add_log_entry(f"⚙️ Config save failed: {state.esc(result.get('error'))}", "ERROR", "ff4444")
     return jsonify(result), 400
 
 
@@ -162,7 +162,7 @@ def api_config_import():
         # a genuine write/IO fault -> 500.
         err = result.get('error') or ''
         code = 409 if err.startswith('refusing to save') else 500
-        state.add_log_entry(f"⚙️ Config import failed: {err}", "ERROR", "ff4444")
+        state.add_log_entry(f"⚙️ Config import failed: {state.esc(err)}", "ERROR", "ff4444")
         return jsonify({"ok": False, "error": err, "ignored": ignored}), code
     state.add_log_entry(
         f"⚙️ Config imported ({len(result.get('saved') or [])} settings, {len(ignored)} ignored)", "INFO")
@@ -276,8 +276,8 @@ _NO_REASON = "it wasn't saved, and no reason was given"
 
 
 def _esc(text):
-    """Outside text for an Activity Log line, which draws as HTML."""
-    return html.escape(str(text), quote=False)
+    """Outside text for an Activity Log line, which draws as HTML (state.esc)."""
+    return state.esc(text)
 
 
 def _and_list(items):
@@ -451,7 +451,7 @@ def api_filament_attributes_add_choice():
             res['hidden_choices'] = attr_migration.unhide_choice(choice)
             res['unhidden'] = True
         state.add_log_entry(
-            f"🏷️ Filament Attributes: {'un-hid' if was_hidden else 'added'} choice {choice!r}",
+            f"🏷️ Filament Attributes: {'un-hid' if was_hidden else 'added'} choice {state.esc(choice)!r}",
             "INFO", "00ccff"
         )
     return jsonify(res)
@@ -753,7 +753,7 @@ def api_filament_attributes_remove_choice():
             # exists to prevent: every attribute-bearing record stripped, and
             # the only durable copy of what to write back deleted with it.
             state.add_log_entry(
-                f"⚠ Filament Attributes: schema DELETE outcome UNKNOWN ({e}) — the "
+                f"⚠ Filament Attributes: schema DELETE outcome UNKNOWN ({state.esc(e)}) — the "
                 f"field may already be gone. Recovery data kept at {snap_path}. "
                 f"Check Spoolman before retrying.",
                 "ERROR", "ff4444",
@@ -772,8 +772,8 @@ def api_filament_attributes_remove_choice():
             )
             if not post_r.ok:
                 state.add_log_entry(
-                    f"⚠ Filament Attributes: deleted field for {choice!r} removal "
-                    f"but POST recreate failed ({post_r.status_code}): {post_r.text[:200]}. "
+                    f"⚠ Filament Attributes: deleted field for {state.esc(choice)!r} removal "
+                    f"but POST recreate failed ({post_r.status_code}): {state.esc(post_r.text[:200])}. "
                     f"Re-run setup_fields.py to restore the schema.",
                     "ERROR", "ff4444",
                 )
@@ -785,7 +785,7 @@ def api_filament_attributes_remove_choice():
                 })
         except Exception as e:
             state.add_log_entry(
-                f"⚠ Filament Attributes: schema POST error during {choice!r} removal: {e} — "
+                f"⚠ Filament Attributes: schema POST error during {state.esc(choice)!r} removal: {state.esc(e)} — "
                 f"re-run setup_fields.py to restore.",
                 "ERROR", "ff4444",
             )
@@ -817,7 +817,7 @@ def api_filament_attributes_remove_choice():
     level = "INFO" if not restore_failures else "ERROR"
     color = "00ccff" if not restore_failures else "ff4444"
     state.add_log_entry(
-        f"🏷️ Filament Attributes: purged choice {choice!r} from the schema "
+        f"🏷️ Filament Attributes: purged choice {state.esc(choice)!r} from the schema "
         f"(stripped from {len(users)} filament(s); restored {restored}/{len(payloads)} "
         f"attribute-bearing records"
         + (f", {recovered} confirmed by re-read after a reported failure" if recovered else "")
@@ -857,7 +857,7 @@ def api_filament_attributes_unhide_choice():
         return jsonify({"success": False, "msg": "choice is required"}), 400
     hidden = attr_migration.unhide_choice(choice)
     state.add_log_entry(
-        f"🏷️ Filament Attributes: un-hid choice {choice!r}.", "INFO", "00ccff"
+        f"🏷️ Filament Attributes: un-hid choice {state.esc(choice)!r}.", "INFO", "00ccff"
     )
     return jsonify({"success": True, "hidden_choices": hidden})
 
@@ -1018,7 +1018,7 @@ def api_filament_attributes_sweep_unused():
             # exists to prevent: every attribute-bearing record stripped, and
             # the only durable copy of what to write back deleted with it.
             state.add_log_entry(
-                f"⚠ Filament Attributes: schema DELETE outcome UNKNOWN ({e}) — the "
+                f"⚠ Filament Attributes: schema DELETE outcome UNKNOWN ({state.esc(e)}) — the "
                 f"field may already be gone. Recovery data kept at {snap_path}. "
                 f"Check Spoolman before retrying.",
                 "ERROR", "ff4444",
@@ -1038,7 +1038,7 @@ def api_filament_attributes_sweep_unused():
             if not post_r.ok:
                 state.add_log_entry(
                     f"⚠ Filament Attributes: sweep deleted field but POST recreate failed "
-                    f"({post_r.status_code}): {post_r.text[:200]}. Re-run setup_fields.py to restore.",
+                    f"({post_r.status_code}): {state.esc(post_r.text[:200])}. Re-run setup_fields.py to restore.",
                     "ERROR", "ff4444",
                 )
                 return jsonify({
@@ -1052,7 +1052,7 @@ def api_filament_attributes_sweep_unused():
             # network blip here left the schema MISSING with no trace anywhere
             # but the HTTP response — which the frontend drops into a toast.
             state.add_log_entry(
-                f"⚠ Filament Attributes: schema POST error during sweep: {e} — "
+                f"⚠ Filament Attributes: schema POST error during sweep: {state.esc(e)} — "
                 f"re-run setup_fields.py to restore.",
                 "ERROR", "ff4444",
             )
@@ -1073,7 +1073,7 @@ def api_filament_attributes_sweep_unused():
         attr_migration.clear_recovery_snapshot(snap_path)
 
     state.add_log_entry(
-        f"🧹 Filament Attributes: swept {len(unused)} unused choice(s): {unused} "
+        f"🧹 Filament Attributes: swept {len(unused)} unused choice(s): {state.esc(unused)} "
         f"(restored {restored}/{len(payloads)} attribute-bearing records"
         + (f", {recovered} confirmed by re-read after a reported failure" if recovered else "")
         + (f"; ⚠️ LOST filament_attributes on filament(s) {lost_ids} — recovery payload in "

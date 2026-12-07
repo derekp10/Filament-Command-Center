@@ -63,8 +63,9 @@ def _esc(text):
     """Free text for an Activity Log line: a print's filename, an exception. The
     log's lines land in the page's innerHTML (CLAUDE.md "Activity Log messages are
     HTML"), so a filename with `<` or `&` drew wrong (Group 56.4). Escaped where
-    each line is built; what the ledger and review records store stays raw."""
-    return html.escape(str(text), quote=False)
+    each line is built; what the ledger and review records store stays raw. Since
+    Group 67.4 it is state.esc, FCC's one escaper."""
+    return state.esc(text)
 
 
 class CompletionMayHaveCharged(Exception):
@@ -582,7 +583,7 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
                         # and heads, "Auto-deducted 7.4g from Spool #96" didn't say where.
                         state.add_log_entry(
                             f"✔️ {printer_name} {str(loc_id).upper()}: auto-deducted {actual_g:.1f}g "
-                            f"from Spool #{sid} ({label}) {tail}",
+                            f"from Spool #{sid} ({_esc(label)}) {tail}",
                             "SUCCESS", info['color'])
                         details.append({"sid": sid, "grams": actual_g, "remaining": new_remaining,
                                         "toolhead": str(loc_id).upper(), "position": toolhead_idx})

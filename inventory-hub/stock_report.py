@@ -609,17 +609,17 @@ def exclude_filament(fid, reason, note='', today=None):
     # (the delete sentinel: see the module docstring).
     extra = {EXCLUDE_KEY: json.dumps(label), EXCLUDE_AT_KEY: json.dumps(at),
              EXCLUDE_NOTE_KEY: json.dumps(note) if note else spoolman_api.DELETE_EXTRA_SENTINEL}
-    name = html.escape(" ".join(filament_names(fil)), quote=False)
+    name = " ".join(filament_names(fil))
     res = spoolman_api.update_filament(int(fid), {"extra": extra})
     if res is None:
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the change"
         if _exclusion_now(fid) != marked:
-            state.add_log_entry(f"❌ Couldn't exclude {name} from Low and Out: "
+            state.add_log_entry(f"❌ Couldn't exclude {state.esc(name)} from Low and Out: "
                                 f"{html.escape(str(err), quote=False)}", "ERROR", "ff4444")
             raise ExclusionError(502, "write_failed", f"Spoolman didn't save it: {err}")
         state.logger.warning(f"Exclude: filament {fid}'s write reported {err!r} but landed")
-    why = f"{label}: {html.escape(note, quote=False)}" if note else label
-    state.add_log_entry(f"🔕 Excluded {name} from Low and Out ({why})", "INFO", _log_colour(fil))
+    why = f"{label}: {note}" if note else label
+    state.add_log_entry(f"🔕 Excluded {state.esc(name)} from Low and Out ({state.esc(why)})", "INFO", _log_colour(fil))
     out = {"filament_id": int(fid), "display": _display(fil), "excluded": marked, "was": was}
     # An old note Spoolman kept (spoolman_api logged it): said, not a failure.
     if isinstance(res, dict) and res.get('fcc_uncleared_note'):
@@ -640,13 +640,13 @@ def include_again(fid):
     if not any(_plain(extra_now.get(k)) for k in EXCLUDE_KEYS):
         return {"filament_id": int(fid), "display": _display(fil), "excluded": None,
                 "was": None, "changed": False}
-    name = html.escape(" ".join(filament_names(fil)), quote=False)
+    name = " ".join(filament_names(fil))
     extra = {k: spoolman_api.DELETE_EXTRA_SENTINEL for k in EXCLUDE_KEYS}
     res = spoolman_api.update_filament(int(fid), {"extra": extra})
     if res is None:
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the change"
         if _exclusion_now(fid) is not None:
-            state.add_log_entry(f"❌ Couldn't include {name} again: {html.escape(str(err), quote=False)}",
+            state.add_log_entry(f"❌ Couldn't include {state.esc(name)} again: {html.escape(str(err), quote=False)}",
                                 "ERROR", "ff4444")
             raise ExclusionError(502, "write_failed", f"Spoolman didn't save it: {err}")
         state.logger.warning(f"Include again: filament {fid}'s write reported {err!r} but landed")
@@ -655,7 +655,7 @@ def include_again(fid):
         raise ExclusionError(502, "not_cleared",
                              res.get('fcc_uncleared_note') or "Spoolman kept the exclusion: try again.")
     it_was = f" (it was excluded: {html.escape(was['reason'], quote=False)})" if was else ''
-    state.add_log_entry(f"↩️ {name} is included in Low and Out again{it_was}", "INFO", _log_colour(fil))
+    state.add_log_entry(f"↩️ {state.esc(name)} is included in Low and Out again{it_was}", "INFO", _log_colour(fil))
     return {"filament_id": int(fid), "display": _display(fil), "excluded": None,
             "was": was, "changed": True}
 

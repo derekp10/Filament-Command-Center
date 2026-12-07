@@ -305,11 +305,11 @@ def api_put_printer_creds():
         rows, changed = locations_db.set_printer_credentials(rows, name, ip, api_key)
         if changed:
             if not locations_db.save_locations_list(rows):
-                state.add_log_entry(f"🔐 Printer connection save FAILED for {name}", "ERROR", "ff4444")
+                state.add_log_entry(f"🔐 Printer connection save FAILED for {state.esc(name)}", "ERROR", "ff4444")
                 return jsonify({"ok": False, "error": "could not persist printer connection"}), 500
             # 29.B2 — only log the "updated" INFO line on an ACTUAL change; a no-op
             # PUT with identical creds no longer emits a misleading "updated" entry.
-            state.add_log_entry(f"🔐 Printer connection updated for {name}", "INFO")
+            state.add_log_entry(f"🔐 Printer connection updated for {state.esc(name)}", "INFO")
     return jsonify({"ok": True, "error": None})
 
 
@@ -330,9 +330,9 @@ def _put_printer_creds_by_id(rows, loc_id, ip, api_key_in):
     rows, changed = locations_db.set_printer_credentials_by_id(rows, loc_id, ip, api_key)
     if changed:
         if not locations_db.save_locations_list(rows):
-            state.add_log_entry(f"🔐 Printer connection save FAILED for {label}", "ERROR", "ff4444")
+            state.add_log_entry(f"🔐 Printer connection save FAILED for {state.esc(label)}", "ERROR", "ff4444")
             return jsonify({"ok": False, "error": "could not persist printer connection"}), 500
-        state.add_log_entry(f"🔐 Printer connection updated for {label}", "INFO")
+        state.add_log_entry(f"🔐 Printer connection updated for {state.esc(label)}", "INFO")
     return jsonify({"ok": True, "error": None})
 
 
@@ -1191,14 +1191,14 @@ def api_quickswap_return():
                 dest = _return_choice(rows, loc_list, head, spool_id, spool_data, box, choice, read)
     except _ReturnReadError as e:
         msg = f"couldn't read {e.box} from Spoolman ({e.err}), so nothing was moved — try again"
-        state.add_log_entry(f"❌ Return: Spool #{spool_id} off <b>{head}</b>: {msg}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Return: Spool #{spool_id} off <b>{head}</b>: {state.esc(msg)}", "ERROR", "ff4444")
         return jsonify({"action": "return_failed", **keys, "spool": spool_id, "box": e.box,
                         "error": msg}), 409
 
     if dest.get('no_binding'):
         why = dest.get('note') or ''
         state.add_log_entry(
-            f"⚠️ Return: Spool #{spool_id} off <b>{head}</b> not moved: {why}" if why else
+            f"⚠️ Return: Spool #{spool_id} off <b>{head}</b> not moved: {state.esc(why)}" if why else
             f"⚠️ Return: {head} has no bound dryer box slot and no physical_source — can't return",
             "WARNING", "ffaa00"
         )

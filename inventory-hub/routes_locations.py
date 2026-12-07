@@ -718,7 +718,7 @@ def api_delete_location():
         if result["toolhead_pruned_from"]:
             bits.append(f"pruned from {', '.join(str(p) for p in result['toolhead_pruned_from'])}")
         detail = "; ".join(bits) if bits else "nothing referenced it"
-        state.add_log_entry(f"🗑️ Deleted toolhead {target} — {detail}", "WARNING")
+        state.add_log_entry(f"🗑️ Deleted toolhead {state.esc(target)} — {detail}", "WARNING")
         return jsonify({"success": True, "cascade": result, "msg": f"Deleted toolhead {target}: {detail}."})
 
     # Non-toolhead delete (box, cart, shelf, an emptied Room). Group 41.3:
@@ -740,7 +740,7 @@ def api_delete_location():
         contents = spoolman_api.get_spools_at_location_detailed_strict(target)
     except Exception as e:
         msg = f"Couldn't read {target} from Spoolman, so it was NOT deleted ({e}). Try again."
-        state.add_log_entry(f"❌ {msg}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ {state.esc(msg)}", "ERROR", "ff4444")
         return jsonify({"success": False, "msg": msg, "error": msg}), 502
     printer_map = locations_db.get_active_printer_map()
     rows_by_id = {str(r.get('LocationID', '')).strip().upper(): r for r in current if isinstance(r, dict)}
@@ -768,7 +768,7 @@ def api_delete_location():
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             errors.append(f"#{sid} ({err})")
-            state.add_log_entry(f"❌ Deleting {target}: Spool #{sid} not {done}: {err}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ Deleting {state.esc(target)}: Spool #{sid} not {done}: {state.esc(err)}", "ERROR", "ff4444")
     if errors:
         msg = _not_deleted(target, f"{', '.join(errors)} could not be updated. Fix that and delete it again.",
                            unassigned=unassigned, trails_cleared=trails_cleared)
@@ -800,7 +800,7 @@ def api_delete_location():
     if skipped_loaded:
         bits.append(f"{len(skipped_loaded)} loaded on a head left in place")
     detail = "; ".join(bits) if bits else "it held no spools"
-    state.add_log_entry(f"🗑️ Deleted: {target} — {detail}", "WARNING")
+    state.add_log_entry(f"🗑️ Deleted: {state.esc(target)} — {detail}", "WARNING")
     return jsonify({"success": True, "unassigned": unassigned, "trails_cleared": trails_cleared,
                     "skipped_loaded": skipped_loaded, "msg": f"Deleted {target}: {detail}."})
 
@@ -830,13 +830,13 @@ def api_delete_spool(sid):
     label = f"#{sid}"
     fil = snapshot.get('filament') or {}
     if fil.get('name'):
-        label = f"#{sid} ({html.escape(str(fil.get('name')), quote=False)})"
+        label = f"#{sid} ({fil.get('name')})"
     if not spoolman_api.delete_spool(sid):
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-        state.add_log_entry(f"❌ Failed to delete Spool {label}: {html.escape(str(err), quote=False)}",
+        state.add_log_entry(f"❌ Failed to delete Spool {state.esc(label)}: {html.escape(str(err), quote=False)}",
                             "ERROR", "ff4444")
         return jsonify({"success": False, "error": err}), 502
-    state.add_log_entry(f"🗑️ Deleted Spool {label}", "WARNING", "ff8800")
+    state.add_log_entry(f"🗑️ Deleted Spool {state.esc(label)}", "WARNING", "ff8800")
     return jsonify({"success": True, "deleted_spool_id": sid})
 
 

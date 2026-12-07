@@ -1784,7 +1784,8 @@ def _move_write(sid, target, new_extra, unarchive=False):
                 != str(new_extra.get(k) or '').strip().strip('"')):
             return False
     state.add_log_entry(
-        f"⚠️ Spoolman answered an error moving Spool #{sid} -> {target or 'Unassigned'} ({err or 'no detail'}), "
+        f"⚠️ Spoolman answered an error moving Spool #{sid} -> {state.esc(target or 'Unassigned')} "
+        f"({state.esc(err or 'no detail')}), "
         f"but a re-read shows it there: counted as moved.", "WARNING", "ffaa00")
     return True
 
@@ -2066,7 +2067,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         name = str(item).strip().strip('"').upper()
         if not str(item).isdigit() and name in ('', 'UNASSIGNED', 'UNKNOWN'):
             state.add_log_entry(
-                f"⚠️ Move to {target or 'UNASSIGNED'} refused: {name or 'a blank'} isn't a "
+                f"⚠️ Move to {state.esc(target or 'UNASSIGNED')} refused: {state.esc(name or 'a blank')} isn't a "
                 f"spool or a place to move spools from. Nothing was moved.", "WARNING", "ffaa00")
             return {"status": "error",
                     "msg": f"{name or 'A blank item'} isn't a spool or a location to move from. Nothing was moved."}
@@ -2225,7 +2226,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 why = f"couldn't read {target} from Spoolman to pick a free slot ({_pick_err})"
                 for sid in spools:
                     failures[str(sid)] = why
-                state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {why}", "ERROR", "ff4444")
+                state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {state.esc(why)}", "ERROR", "ff4444")
                 return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
             # slot -> the other spools that hold it, directly or as the slot a
             # deployed spool came from. Its own slot: where it sits in the box,
@@ -2245,7 +2246,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 why = f"couldn't read #{spools[0]} from Spoolman to pick a slot in {target}"
                 for sid in spools:
                     failures[str(sid)] = why
-                state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {why}", "ERROR", "ff4444")
+                state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {state.esc(why)}", "ERROR", "ff4444")
                 return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
             moving_from = str((mover or {}).get('location') or '').strip().strip('"').upper()
 
@@ -2282,7 +2283,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                         why = f"{target} has no slot {picked_slot} any more, so nothing moved — try again"
                     for sid in spools:
                         failures[str(sid)] = why
-                    state.add_log_entry(f"⚠️ Not moved: {why}.", "WARNING", "ffaa00")
+                    state.add_log_entry(f"⚠️ Not moved: {state.esc(why)}.", "WARNING", "ffaa00")
                     return {"status": "error", "blocked_reason": "picked_slot_taken",
                             "msg": f"Not moved: {why}.", "failures": failures}
             else:
@@ -2291,7 +2292,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 except Exception as _pick_err:
                     for sid in spools:
                         failures[str(sid)] = str(_pick_err)
-                    state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {_pick_err}", "ERROR", "ff4444")
+                    state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {_pick_err}", "ERROR", "ff4444")
                     return {"status": "error", "msg": f"Not moved: {_pick_err}.", "failures": failures}
             if pick:
                 target_slot = pick
@@ -2374,7 +2375,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     "could not read the spool from Spoolman" if str(sid) in unreadable
                     else f"not moved: could not read {names} from Spoolman")
             state.add_log_entry(
-                f"❌ Not moved to <b>{target}</b>: could not read {names} from Spoolman, so FCC "
+                f"❌ Not moved to <b>{state.esc(target)}</b>: could not read {names} from Spoolman, so FCC "
                 f"can't tell whether it is leaving a printing head", "ERROR", "ff4444")
             return {"status": "error", "msg": f"Not moved: could not read {names} from Spoolman.",
                     "failures": failures}
@@ -2443,7 +2444,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             why = "; ".join(whys)
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
             return {"status": "error", "blocked_reason": "archived", "msg": f"Not loaded: {why}.",
                     "failures": failures}
 
@@ -2464,7 +2465,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for sid in spools:
                 failures[str(sid)] = why
                 state.add_log_entry(
-                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {target} — {why}",
+                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {state.esc(target)} — {state.esc(why)}",
                     "ERROR", "ff4444")
             return None, {"status": "error", "msg": f"Not loaded: {why}.", "failures": failures}
         return residents_now, None
@@ -2488,7 +2489,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                f"pick again")
         for sid in spools:
             failures[str(sid)] = why
-        state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+        state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
         return {"status": "error", "blocked_reason": "residents_changed", "msg": f"Not loaded: {why}.",
                 "failures": failures}
 
@@ -2594,7 +2595,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for _sid in spools:
                 failures[str(_sid)] = why
             state.add_log_entry(
-                f"❌ Not moved to <b>{target}</b> slot {target_slot}: {why}, so FCC can't tell "
+                f"❌ Not moved to <b>{state.esc(target)}</b> slot {target_slot}: {state.esc(why)}, so FCC can't tell "
                 f"whether {bound_th} (the toolhead that slot feeds) runs a spool from elsewhere",
                 "ERROR", "ff4444")
             return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
@@ -2697,7 +2698,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                                        printer_map, loc_info_map)
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"❌ Not moving {_and_list('#' + str(s) for s in spools)}: {why}",
+            state.add_log_entry(f"❌ Not moving {_and_list('#' + str(s) for s in spools)}: {state.esc(why)}",
                                 "ERROR", "ff4444")
             return {"status": "error", "blocked_reason": "slot_claimed", "msg": f"Not moved: {why}.",
                     "failures": failures}
@@ -2800,7 +2801,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 why += f"To load it, use {target}'s Quick-Swap ({g_box} slot {g_slot})"
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
             return {"status": "error", "blocked_reason": "head_fed", "msg": f"Not loaded: {why}.",
                     "failures": failures}
 
@@ -2875,12 +2876,12 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 swapped_filed[str(rid)] = str(_eject_report.get('filed') or '')
                 _filed = swapped_filed[str(rid)]
                 state.add_log_entry(
-                    f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {target} into the scan buffer"
+                    f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {state.esc(target)} into the scan buffer"
                     f"{f' (filed back in {_filed})' if _filed else ''}: it came "
                     f"from {swap_slot[0]} slot {_norm_slot(swap_slot[1])}, which "
                     f"{_and_list('#' + str(s) for s in spools)} now takes", "WARNING")
             else:
-                state.add_log_entry(f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {target}", "WARNING")
+                state.add_log_entry(f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {state.esc(target)}", "WARNING")
         if swapped_out:
             to_buffer, _added = _put_in_buffer(swapped_out, off_head=target, filed=swapped_filed)
             # Only what the move added (Group 40.2 review): a spool the user had
@@ -2891,7 +2892,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for sid in spools:
                 failures[str(sid)] = f"{target} still holds {held}"
                 state.add_log_entry(
-                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {target} — it still holds {held}",
+                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {state.esc(target)} — it still holds {held}",
                     "ERROR", "ff4444")
             if undo_record['ejections']:
                 # Nothing was loaded, but some residents were unloaded: keep that
@@ -2959,8 +2960,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 failures[str(sid)] = (f"couldn't read {target} from Spoolman to check slot "
                                       f"{target_slot} ({_slot_err})")
                 state.add_log_entry(
-                    f"❌ Not moving Spool #{sid} into {target} slot {target_slot}: couldn't read "
-                    f"{target} from Spoolman ({_slot_err})", "ERROR", "ff4444")
+                    f"❌ Not moving Spool #{sid} into {state.esc(target)} slot {target_slot}: couldn't read "
+                    f"{state.esc(target)} from Spoolman ({_slot_err})", "ERROR", "ff4444")
                 continue
             if expected_occupant is not None and not slot_was_picked:
                 # Group 51.7: the user chose Swap / Overwrite for the spool the
@@ -3059,7 +3060,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if _out is None:
                         unseat_failed = (f"couldn't read #{existing['id']} from Spoolman to swap it out of "
                                          f"slot {target_slot}")
-                        state.add_log_entry(f"❌ Not swapping #{existing['id']} out of {target} slot "
+                        state.add_log_entry(f"❌ Not swapping #{existing['id']} out of {state.esc(target)} slot "
                                             f"{target_slot}: couldn't read it from Spoolman", "ERROR", "ff4444")
                         break
                     _snap = {k: (_out.get('extra') or {}).get(k, '') for k in spoolman_api.SYSTEM_MANAGED_EXTRAS}
@@ -3068,7 +3069,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if not _landed_out:
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to swap Spool #{existing['id']} out of {target} slot {target_slot}: {err}",
+                            f"❌ Failed to swap Spool #{existing['id']} out of {state.esc(target)} slot {target_slot}: {state.esc(err)}",
                             "ERROR", "ff4444")
                         unseat_failed = f"couldn't swap #{existing['id']} out of slot {target_slot}: {err}"
                         break
@@ -3076,7 +3077,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     _ftxt = _filed_text(_floc, _fslot, loc_info_map)
                     displaced_out.append((existing['id'], _ftxt))
                     state.add_log_entry(
-                        f"✋ Swapped #{existing['id']} out of {target} slot {target_slot} into the scan buffer; "
+                        f"✋ Swapped #{existing['id']} out of {state.esc(target)} slot {target_slot} into the scan buffer; "
                         + (f"FCC files it back in {_ftxt}, where it sat before that slot." if _ftxt else
                            "it is Unassigned until it is scanned somewhere (FCC has no record of where it "
                            "sat before that slot)."), "WARNING")
@@ -3093,7 +3094,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if not spoolman_api.update_spool(existing['id'], {'extra': _merged_extra}):
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to unseat Spool #{existing['id']} from slot: {err}",
+                            f"❌ Failed to unseat Spool #{existing['id']} from slot: {state.esc(err)}",
                             "ERROR", "ff4444"
                         )
                         unseat_failed = f"couldn't unseat #{existing['id']} from slot {target_slot}: {err}"
@@ -3101,7 +3102,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             if unseat_failed:
                 failures[str(sid)] = unseat_failed
                 state.add_log_entry(
-                    f"❌ Not moving Spool #{sid} into {target} slot {target_slot}: {unseat_failed}",
+                    f"❌ Not moving Spool #{sid} into {state.esc(target)} slot {target_slot}: {state.esc(unseat_failed)}",
                     "ERROR", "ff4444")
                 continue
 
@@ -3134,7 +3135,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             unarchived.append({"id": sid, "left_g": round(_left, 1), "head": target})
             state.add_log_entry(
                 f"📤 #{sid} was archived with {_left:.0f} g left on its record: FCC un-archived it to "
-                f"load it onto {target}. Weigh it if that's off.", "WARNING", "ffaa00")
+                f"load it onto {state.esc(target)}. Weigh it if that's off.", "WARNING", "ffaa00")
 
         # PRINTER MOVE
         if target in printer_map:
@@ -3214,7 +3215,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                                       f"(the user's choice)")
                 else:
                     state.add_log_entry(
-                        f"⚠️ #{sid} -> {target}: not recorded as from {_r_box} slot {_r_slot}, which another "
+                        f"⚠️ #{sid} -> {state.esc(target)}: not recorded as from {_r_box} slot {_r_slot}, which another "
                         f"spool took meanwhile (or couldn't be read): no box slot recorded", "WARNING", "ffaa00")
             elif not current_source_meaningful:
                 # Group 40.0d (Derek's D3 rule, "one is pre-selected only when
@@ -3245,7 +3246,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     state.logger.info(f"🔗 Reverse-binding skipped for #{sid}: {_why_none}.")
 
             if _move_write(sid, target, new_extra, unarchive=_unarchive):
-                state.add_log_entry(f"🖨️ {info['text']} -> {target}", "INFO", info['color'])
+                state.add_log_entry(f"🖨️ {info['text']} -> {state.esc(target)}", "INFO", info['color'])
                 if _unarchive:
                     _note_unarchived()
                 if _recorded_here:
@@ -3257,7 +3258,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 try:
                     _att, _ad = locations_db.attach_single_slot_box_to_toolhead(current_loc, target)
                     if _att and _ad != "already attached":
-                        state.add_log_entry(f"🔗 Single-slot box auto-attached → {target} ({_ad})", "INFO")
+                        state.add_log_entry(f"🔗 Single-slot box auto-attached → {state.esc(target)} ({_ad})", "INFO")
                 except Exception as _ae:
                     state.logger.warning(f"20.2 box auto-attach skipped: {_ae}")
             else:
@@ -3268,7 +3269,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to slot Spool #{sid} -> {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to slot Spool #{sid} -> {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # DRYER MOVE
@@ -3283,12 +3284,12 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
 
             if _move_write(sid, target, new_extra):
                 slot_txt = f" [Slot {seat_slot}]" if seat_slot else ""
-                state.add_log_entry(f"📦 {info['text']} -> Dryer {target}{slot_txt}", "INFO", info['color'])
+                state.add_log_entry(f"📦 {info['text']} -> Dryer {state.esc(target)}{slot_txt}", "INFO", info['color'])
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to move Spool #{sid} -> Dryer {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to move Spool #{sid} -> Dryer {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # GENERIC MOVE
@@ -3315,14 +3316,14 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     new_extra['fcc_pre_audit_location'] = ""
 
             if _move_write(sid, target, new_extra, unarchive=_unarchive):
-                state.add_log_entry(f"🚚 {info['text']} -> {target}", "INFO", info['color'])
+                state.add_log_entry(f"🚚 {info['text']} -> {state.esc(target)}", "INFO", info['color'])
                 if _unarchive:
                     _note_unarchived()
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to move Spool #{sid} -> {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to move Spool #{sid} -> {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # Group 42.1 (step 6 of the pre-write contract): a spool that left a head
@@ -3338,7 +3339,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 try:
                     _att, _ad = locations_db.attach_single_slot_box_to_toolhead(follow_box, target, steal=False)
                     if _att and _ad != "already attached":
-                        state.add_log_entry(f"🔗 {follow_box} follows its spool #{sid} to {target}", "INFO")
+                        state.add_log_entry(f"🔗 {follow_box} follows its spool #{sid} to {state.esc(target)}", "INFO")
                 except Exception as _fe:
                     state.logger.warning(f"42.6 box follow skipped: {_fe}")
 
@@ -3397,7 +3398,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 f"{target} slot {target_slot} is bound to {bound_th}, which isn't a toolhead — "
                 f"fix it in {target}'s 🔗 Slot → Toolhead Feeds")
             state.add_log_entry(
-                f"⚠️ Spool #{sid} is in <b>{target}:SLOT:{target_slot}</b> but was NOT deployed → "
+                f"⚠️ Spool #{sid} is in <b>{state.esc(target)}:SLOT:{target_slot}</b> but was NOT deployed → "
                 f"<b>{bound_th}</b>: {auto_deploy_skipped[str(sid)]}", "WARNING", "ffaa00")
     if bound_toolhead:
         th = str(bound_toolhead).upper()
@@ -3475,7 +3476,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     auto_deployed.append(sid)
                     state.add_log_entry(
                         f"⚡ Auto-deployed Spool #{sid}{_spool_brand_color_suffix(sid)} → <b>{th}</b> "
-                        f"(source: {target}:SLOT:{target_slot})",
+                        f"(source: {state.esc(target)}:SLOT:{target_slot})",
                         "SUCCESS", "00ff00"
                     )
                 else:
@@ -3483,8 +3484,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                         chained_failures.get(str(sid)) or chained.get('msg') or "not deployed")
         for sid, why in auto_deploy_skipped.items():
             state.add_log_entry(
-                f"⚠️ Spool #{sid} is in <b>{target}:SLOT:{target_slot}</b> but was NOT "
-                f"deployed → <b>{th}</b>: {why}",
+                f"⚠️ Spool #{sid} is in <b>{state.esc(target)}:SLOT:{target_slot}</b> but was NOT "
+                f"deployed → <b>{th}</b>: {state.esc(why)}",
                 "WARNING", "ffaa00"
             )
 
@@ -4507,7 +4508,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
             f"❌ Failed to take Spool #{spool_id} off {current_location or 'its location'} "
-            f"into the scan buffer: {err}", "ERROR", "ff4444")
+            f"into the scan buffer: {state.esc(err)}", "ERROR", "ff4444")
         return False
 
     # Where it goes: its saved home, else the homeless fallback (Group 39.6's
@@ -4604,7 +4605,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
             return True
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
-            f"❌ Failed to return Spool #{spool_id} -> {saved_source}: {err}", "ERROR", "ff4444"
+            f"❌ Failed to return Spool #{spool_id} -> {saved_source}: {state.esc(err)}", "ERROR", "ff4444"
         )
     else:
         target_loc = dest['target']
@@ -4624,7 +4625,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
             return True
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
-            f"❌ Failed to eject Spool #{spool_id}: {err}", "ERROR", "ff4444"
+            f"❌ Failed to eject Spool #{spool_id}: {state.esc(err)}", "ERROR", "ff4444"
         )
     return False
 
@@ -4793,7 +4794,7 @@ def perform_force_unassign(spool_id, confirm_active_print=False):
         return True
     err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
     state.add_log_entry(
-        f"❌ Failed to force-unassign Spool #{spool_id}: {err}", "ERROR", "ff4444"
+        f"❌ Failed to force-unassign Spool #{spool_id}: {state.esc(err)}", "ERROR", "ff4444"
     )
     return False
 
@@ -5548,7 +5549,7 @@ def perform_undo(expected_id=None):
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             failed.append(f"#{sid} ({err})")
-            state.add_log_entry(f"❌ Undo: failed to restore Spool #{sid} → {loc or 'UNASSIGNED'}: {err}",
+            state.add_log_entry(f"❌ Undo: failed to restore Spool #{sid} → {loc or 'UNASSIGNED'}: {state.esc(err)}",
                                 "ERROR", "ff4444")
     # [ALEX FIX] Revert Smart Ejections — same canonical write surface so a
     # rejection is surfaced rather than silently dropped (a location-only PATCH
@@ -5581,7 +5582,7 @@ def perform_undo(expected_id=None):
             failed.append(f"#{ejected_sid} ({err})")
             state.add_log_entry(
                 f"❌ Undo: failed to restore ejected Spool #{ejected_sid} → "
-                f"{original_loc or 'UNASSIGNED'}: {err}", "ERROR", "ff4444")
+                f"{original_loc or 'UNASSIGNED'}: {state.esc(err)}", "ERROR", "ff4444")
 
     # Swap option C: a stored spool a Swap took out of its slot (filed back where
     # it sat before, and put in the scan buffer) goes back into that slot, after
@@ -5605,7 +5606,7 @@ def perform_undo(expected_id=None):
                 why = f"{d_box} could not be read from Spoolman ({_d_err})"
         if why:
             failed.append(f"#{d_sid} ({why})")
-            state.add_log_entry(f"❌ Undo: not putting Spool #{d_sid} back in {d_box} slot {d_slot} — {why}",
+            state.add_log_entry(f"❌ Undo: not putting Spool #{d_sid} back in {d_box} slot {d_slot} — {state.esc(why)}",
                                 "ERROR", "ff4444")
             continue
         d_cur = spoolman_api.get_spool(d_sid) or {}
@@ -5615,7 +5616,7 @@ def perform_undo(expected_id=None):
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             failed.append(f"#{d_sid} ({err})")
-            state.add_log_entry(f"❌ Undo: failed to put Spool #{d_sid} back in {d_box} slot {d_slot}: {err}",
+            state.add_log_entry(f"❌ Undo: failed to put Spool #{d_sid} back in {d_box} slot {d_slot}: {state.esc(err)}",
                                 "ERROR", "ff4444")
 
     # Group 40, the same-slot swap: a spool the move took off its head into the
@@ -5833,8 +5834,9 @@ def new_audit_id():
 
 def _audit_esc(value):
     """Activity Log messages are HTML; every audit line carries outside text
-    (a place's id, a spool's name, Spoolman's words) through this."""
-    return html.escape(str(value), quote=False)
+    (a place's id, a spool's name, Spoolman's words) through this: state.esc, FCC's
+    one escaper (Group 67.4)."""
+    return state.esc(value)
 
 
 def audit_where(location, slot=''):

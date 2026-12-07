@@ -515,75 +515,10 @@ def test_a_cancel_given_up_after_the_retry_window_still_records_and_warns(logs):
 # 56.4 — filenames are escaped in every deduct / monitor log line              #
 # --------------------------------------------------------------------------- #
 
-_ESCAPES = {"_esc", "print_deduct._esc", "html.escape", "_state_said"}
-# Outside text besides a filename: an exception, Spoolman's error body and the
-# review's refusal reasons built from them (56.4 and its reviews), and a printer's
-# state as the probe read it (Group 65 review, PR2: `cur`, `last`; print_monitor's
-# _state_said is FCC's words or the state escaped).
-_FREE_TEXT_NAMES = {"e", "err", "exc", "why", "cur", "last"}
-
-
-def _is_escape(node):
-    return isinstance(node, ast.Call) and ast.unparse(node.func) in _ESCAPES
-
-
-def _free_text(node):
-    """Whether `node` is outside text: a filename, an exception or error name, or
-    Spoolman's last error body."""
-    if isinstance(node, ast.Name) and (node.id in _FREE_TEXT_NAMES or "filename" in node.id):
-        return True
-    if isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
-        text = ast.unparse(node)
-        return "filename" in text or "LAST_SPOOLMAN_ERROR" in text
-    return False
-
-
-def _unescaped_free_text(source, name):
-    """(offenders, checked): every piece of outside text put into an add_log_entry
-    message must go through an escape. A message may be an f-string, a +, % or
-    .format() build, written in the call or held in a variable the same function
-    assigns (=, +=, annotated) and then logs. `checked` counts every escape and
-    every offender seen, so a canary that sees nothing can't pass."""
-    tree = ast.parse(source)
-    offenders, checked = set(), set()
-
-    def visit(node):
-        if _is_escape(node):
-            checked.add((name, node.lineno, ast.unparse(node)))
-            return
-        if isinstance(node, ast.FormattedValue):
-            visit(node.value)
-            return
-        if _free_text(node):
-            text = ast.unparse(node)
-            checked.add((name, node.lineno, text))
-            offenders.add(f"{name}:{node.lineno}: {text}")
-            return
-        for child in ast.iter_child_nodes(node):
-            visit(child)
-
-    for fn in ast.walk(tree):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        assigns = {}
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Assign):
-                targets, value = node.targets, node.value
-            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and node.value is not None:
-                targets, value = [node.target], node.value
-            else:
-                continue
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    assigns.setdefault(target.id, []).append(value)
-        for node in ast.walk(fn):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "add_log_entry" and node.args):
-                continue
-            msg = node.args[0]
-            for expr in (assigns.get(msg.id, []) if isinstance(msg, ast.Name) else [msg]):
-                visit(expr)
-    return sorted(offenders), checked
+# The rule lives in tests/test_activity_log_escaped.py since Group 67.4, which holds every
+# backend module to it; these two tests keep Group 56's own cases and the five deduct and
+# monitor modules' floor.
+from test_activity_log_escaped import unescaped_free_text as _unescaped_free_text  # noqa: E402
 
 
 def test_the_escape_canary_catches_raw_outside_text():

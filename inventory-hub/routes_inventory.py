@@ -188,7 +188,7 @@ def _esc_log(v):
     notes or website went in unescaped). Falsy stays falsy, for the "(empty)" fallback."""
     if v is None or v == '':
         return ''
-    return html.escape(str(v), quote=False)
+    return state.esc(v)
 
 
 def _format_vendor_edit_log(vid, before, data, uncleared=()):
@@ -943,7 +943,7 @@ def _place_created(created, wants, data):
                                                 placement=dict(want, auto_deploy=False) if keep else want,
                                                 origin='wizard_create', keep_archived=keep)
         except Exception as e:   # the spool exists: report it, never fail the create
-            state.add_log_entry(f"❌ New spool #{sid} was not placed in {loc}: {e}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ New spool #{sid} was not placed in {loc}: {state.esc(e)}", "ERROR", "ff4444")
             moved, result, stale = False, {"status": "error", "msg": f"the move crashed ({e})"}, None
         results[str(sid)] = result
         tried[str(sid)] = {k: want[k] for k in _PLACEMENT_KEYS if want.get(k) is not None}
@@ -1968,7 +1968,7 @@ def api_edit_spool_wizard():
                         keep_archived=keep_archived)
                 except Exception as e:   # the other edits are saved: say so
                     state.add_log_entry(f"❌ Wizard edit: #{spool_id} was not moved to "
-                                        f"{new_location or 'Unassigned'}: {e}", "ERROR", "ff4444")
+                                        f"{new_location or 'Unassigned'}: {state.esc(e)}", "ERROR", "ff4444")
                     moved, result, stale = False, {"status": "error", "msg": f"the move crashed ({e})"}, None
             out.update(spool_saved=True, location_moved=moved, location_result=result)
             if isinstance(result, dict) and result.get('to_buffer'):

@@ -303,12 +303,14 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
     unread = before is None
 
     def _short(v):
+        """A value as the line shows it, cut to 60 characters, then escaped (Group 67.4:
+        a typed name or note; the Activity Log draws its lines as HTML)."""
         if v is None or v == "":
             return "∅"
         if isinstance(v, list):
-            return "[" + ", ".join(str(x) for x in v) + "]"
+            return state.esc("[" + ", ".join(str(x) for x in v) + "]")
         s = str(v)
-        return s if len(s) <= 60 else s[:57] + "…"
+        return state.esc(s if len(s) <= 60 else s[:57] + "…")
 
     before_extra = (before.get('extra') if isinstance(before, dict) else {}) or {}
 
@@ -533,7 +535,7 @@ def api_manage_contents():
             contents = spoolman_api.get_spools_at_location_detailed_strict(loc_id)
         except Exception as e:
             state.add_log_entry(
-                f"❌ Eject All on {loc_id}: couldn't read it from Spoolman ({e}), so nothing was ejected",
+                f"❌ Eject All on {loc_id}: couldn't read it from Spoolman ({state.esc(e)}), so nothing was ejected",
                 "ERROR", "ff4444")
             return jsonify({"success": False,
                             "msg": f"Couldn't read {loc_id} from Spoolman, so nothing was ejected. Try again."})
@@ -1555,7 +1557,7 @@ def _handle_prusament_url_scan(res):
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             state.add_log_entry(
-                f"⚠️ Couldn't refresh Prusament metadata on spool #{sid}: {err}",
+                f"⚠️ Couldn't refresh Prusament metadata on spool #{sid}: {state.esc(err)}",
                 "WARNING", "ffaa00",
             )
 
@@ -1985,7 +1987,7 @@ def api_identify_scan():
             items = spoolman_api.get_spools_at_location_detailed_strict(lid)
         except Exception as e:
             why = f"couldn't read {lid} from Spoolman ({e})"
-            state.add_log_entry(f"⚠️ 🔎 {lid}: {why}", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ 🔎 {lid}: {state.esc(why)}", "WARNING", "ffaa00")
             return jsonify({"type": "location", "id": lid, "display": f"LOC: {lid}",
                             "contents": [], "contents_error": why})
         state.add_log_entry(f"🔎 {lid}: {len(items)} item(s)")
@@ -2087,7 +2089,7 @@ def api_identify_scan():
                         # for FIL:126 silent-fail.
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to verify Filament #{fid} label: {err}", "ERROR", "ff4444"
+                            f"❌ Failed to verify Filament #{fid} label: {state.esc(err)}", "ERROR", "ff4444"
                         )
                 else:
                     # L128 follow-up (2026-05-15): see spool branch — reverted
@@ -2159,7 +2161,7 @@ def api_identify_scan():
         if not tgt_info or tgt_type not in container_types:
             found_type = tgt_info.get('Type') if tgt_info else 'missing'
             state.add_log_entry(
-                f"❌ Slot scan target <b>{target}</b> invalid (type={found_type}) — scan dropped",
+                f"❌ Slot scan target <b>{state.esc(target)}</b> invalid (type={state.esc(found_type)}) — scan dropped",
                 "ERROR", "ff0000"
             )
             return jsonify({
@@ -2180,7 +2182,7 @@ def api_identify_scan():
             slot_num = 0
         if max_slots > 0 and (slot_num < 1 or slot_num > max_slots):
             state.add_log_entry(
-                f"❌ Slot <b>{slot}</b> out of range for {target} (has {max_slots} slots) — scan dropped",
+                f"❌ Slot <b>{state.esc(slot)}</b> out of range for {state.esc(target)} (has {max_slots} slots) — scan dropped",
                 "ERROR", "ff0000"
             )
             return jsonify({
@@ -2209,7 +2211,7 @@ def api_identify_scan():
                 named_id = 0
             if named_id <= 0:
                 state.add_log_entry(
-                    f"❌ Load into <b>{target}:SLOT:{slot}</b> refused — bad spool id {named!r}",
+                    f"❌ Load into <b>{state.esc(target)}:SLOT:{slot}</b> refused — bad spool id {named!r}",
                     "ERROR", "ff4444")
                 return jsonify({
                     "type": "assignment",
@@ -2274,7 +2276,7 @@ def api_identify_scan():
             }), 200
         if isinstance(move_result, dict) and move_result.get('status') == 'requires_confirm':
             state.add_log_entry(
-                f"⚠️ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b> waits for a confirm: "
+                f"⚠️ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b> waits for a confirm: "
                 f"{move_result.get('msg')}", "WARNING", "ffaa00")
             # Every key of the engine's question (Group 40.3): a fixed list here
             # silently dropped what a replay needs (`feed`, `slot_picked`,
@@ -2303,7 +2305,7 @@ def api_identify_scan():
             # error: the engine already wrote its WARNING line.
             if not (isinstance(move_result, dict) and move_result.get('blocked_reason') == 'picked_slot_taken'):
                 state.add_log_entry(
-                    f"❌ Spool #{spool_id} was NOT loaded into <b>{target}:SLOT:{slot}</b> — {move_failed}",
+                    f"❌ Spool #{spool_id} was NOT loaded into <b>{state.esc(target)}:SLOT:{slot}</b> — {move_failed}",
                     "ERROR", "ff4444"
                 )
             return jsonify({
@@ -2340,11 +2342,11 @@ def api_identify_scan():
         suffix = f" ({remaining} still in buffer)" if remaining else ""
         if auto_deployed_to:
             log_msg = (
-                f"✅ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b> "
+                f"✅ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b> "
                 f"→ <b>{auto_deployed_to}</b>{suffix}"
             )
         else:
-            log_msg = f"✅ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b>{suffix}"
+            log_msg = f"✅ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b>{suffix}"
         state.add_log_entry(log_msg, "SUCCESS", "00ff00")
         return jsonify({
             "type": "assignment",
