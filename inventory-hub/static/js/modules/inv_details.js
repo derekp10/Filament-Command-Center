@@ -81,7 +81,8 @@ const openSpoolDetails = (id, silent = false) => {
             if (typeof state !== 'undefined') state.lastSpoolDetailsHash = contentHash;
             // -----------------------
 
-            if (!d || !d.id) { showToast("Details Data Missing!", "error"); return; }
+            // Group 67.1: the route says why in `error` (no such spool, or FCC couldn't read it).
+            if (!d || !d.id) { showToast((d && d.error) || "Details Data Missing!", "error", 7000); return; }
 
             // --- 1. Basic Info ---
             const fil = d.filament || {}; // Safe access
@@ -301,7 +302,11 @@ const openFilamentDetails = (fid, silent = false) => {
             }
             // ------------------------------
 
-            if (!d || !d.id) { if (!silent) setProcessing(false); showToast("Filament Data Missing!", "error"); return; }
+            if (!d || !d.id) {
+                if (!silent) setProcessing(false);
+                showToast((d && d.error) || "Filament Data Missing!", "error", 7000);
+                return;
+            }
 
             if (!skipInfoRender) {
                 // --- Populate Basic Details ---

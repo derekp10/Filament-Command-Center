@@ -2436,6 +2436,25 @@ def _isolate_weigh_stamps_store(tmp_path, monkeypatch):
         monkeypatch.setattr(weigh_stamps, "_UNREADABLE_SAID", set())
 
 
+@pytest.fixture(autouse=True)
+def _fresh_read_log_limiter():
+    """Group 67.1 (C2): spoolman_api's read helpers write their hub.log line about one
+    spool or filament at most once a minute, from a process-wide record. Each test
+    starts with none, so a line one test caused can't silence the same id's line in
+    the next. Host-side only, as above."""
+    try:
+        import spoolman_api  # type: ignore
+    except ImportError:  # pragma: no cover - backend not importable in this env
+        yield
+        return
+    lines = getattr(spoolman_api, "_READ_LINES", None)
+    if isinstance(lines, dict):
+        lines.clear()
+    yield
+    if isinstance(lines, dict):
+        lines.clear()
+
+
 # --- Group 38.7 — make `--offline` structurally airtight ---------------------
 #
 # The collection-time gate skips by FIXTURE NAME, which is the right primary

@@ -156,9 +156,11 @@ def test_delete_spool_rejection_fallback_error_when_no_spoolman_body(monkeypatch
 
 def test_delete_spool_missing_returns_404_no_delete_attempt(monkeypatch):
     """28.B3 FIX — get_spool -> None (nonexistent / unreadable) now fails CLOSED:
-    a 404 {'success': False, 'error': 'Spool not found'} is returned, delete_spool
-    is NEVER attempted (no blind delete on a blip), and a WARNING/ff8800 log
-    names the missing id."""
+    a 404 is returned, delete_spool is NEVER attempted (no blind delete on a blip),
+    and a WARNING/ff8800 log names the missing id. Group 67.1 changed the words on
+    purpose: "There is no spool #42 in Spoolman." (a stand-in for get_spool reads
+    as Spoolman's 404; a read that reached no spool answers 502, pinned in
+    test_honest_reads_67_1.py)."""
     client = app_module.app.test_client()
     delete_calls = []
     monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: None)
@@ -171,7 +173,7 @@ def test_delete_spool_missing_returns_404_no_delete_attempt(monkeypatch):
     r = client.delete("/api/spool/42")
 
     assert r.status_code == 404
-    assert r.get_json() == {"success": False, "error": "Spool not found"}
+    assert r.get_json() == {"success": False, "error": "There is no spool #42 in Spoolman."}
     assert delete_calls == []  # fail-closed: no delete attempted
     msg, args, _ = calls[0]
     assert "Delete Spool #42: not found" in msg

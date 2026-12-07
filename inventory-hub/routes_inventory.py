@@ -298,25 +298,45 @@ def api_filaments():
         state.logger.error(f"API Error fetching filaments: {e}")
     return jsonify({"success": False, "filaments": []})
 
+def _record_or_why(kind, rid):
+    """Group 67.1: record `rid` of `kind` ('spool' / 'filament') from Spoolman, as
+    (record, None, 200), or (None, words, status): Spoolman's 404 is "There is no
+    spool #57 in Spoolman." (404); a read that reached no record (a 5xx, an auth
+    proxy's 401, a body FCC can't read, no answer) is "Couldn't read spool #57 from
+    Spoolman. Try again in a moment." (502), never "not found". hub.log has the read
+    helper's own line saying what came back."""
+    spoolman_api.forget_read_outcomes()
+    read = spoolman_api.get_spool if kind == 'spool' else spoolman_api.get_filament
+    rec = read(rid)
+    if rec:
+        return rec, None, 200
+    if spoolman_api.couldnt_read(kind, rid):
+        return None, f"Couldn't read {kind} #{rid} from Spoolman. Try again in a moment.", 502
+    return None, f"There is no {kind} #{rid} in Spoolman.", 404
+
+
 @app.route('/api/filaments/<int:filament_id>', methods=['GET'])
 def api_get_filament(filament_id):
-    """Fetches a specific filament to read its details."""
+    """Fetches a specific filament to read its details: {success, data}, or
+    {success: false, msg} in words (404 for no such filament, 502 for a read that
+    reached none; Group 67.1)."""
     try:
-        data = spoolman_api.get_filament(filament_id)
+        data, why, status = _record_or_why('filament', filament_id)
         if data:
             return jsonify({"success": True, "data": data})
-        return jsonify({"success": False, "msg": "Filament not found"}), 404
+        return jsonify({"success": False, "msg": why}), status
     except Exception as e:
         return jsonify({"success": False, "msg": str(e)}), 500
 
 @app.route('/api/spools/<int:spool_id>', methods=['GET'])
 def api_get_spool(spool_id):
-    """Fetches a specific spool to read its complete filament mapping."""
+    """Fetches a specific spool to read its complete filament mapping: {success,
+    data}, or {success: false, msg} in words (404 / 502; Group 67.1)."""
     try:
-        spool = spoolman_api.get_spool(spool_id)
+        spool, why, status = _record_or_why('spool', spool_id)
         if spool:
             return jsonify({"success": True, "data": spool})
-        return jsonify({"success": False, "msg": "Spool not found"}), 404
+        return jsonify({"success": False, "msg": why}), status
     except Exception as e:
         return jsonify({"success": False, "msg": str(e)}), 500
 
@@ -1133,9 +1153,10 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
     Shared by every manual weight funnel — the generic /api/spool/update and
     the wizard edit-spool save — so "all manual weight adjustments display a
     breakdown" holds consistently. Best-effort: a log failure never breaks the
-    caller's response. Skips silently when `pre` (the pre-update snapshot) is
-    missing — a transient get_spool blip — rather than logging fabricated
-    0.0g "before" values. Callers gate on a weight field actually being dirty
+    caller's response. A `pre` (the pre-update snapshot) that isn't the spool's
+    own record (a get_spool blip) gives no made-up 0.0g "before" values: the line
+    says "(before not read)" (Group 67.1; it used to skip the line, so a save
+    after a blip left no line at all). Callers gate on a weight field actually being dirty
     so non-weight edits never reach here. The L200 Prusament correction has its
     own dedicated log and does NOT route through this.
 
@@ -1155,8 +1176,6 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
     WARNING when the spool's filament just went under `low_stock_g`, or out of
     stock), which runs off the request thread and can't fail the caller.
     """
-    if not pre:
-        return
     try:
         def _wf(d, k):
             v = (d or {}).get(k)
@@ -1168,7 +1187,8 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
         total_note = (f"  [total {old_init:.1f}g ➔ {new_init:.1f}g]"
                       if own and abs(old_init - new_init) >= 0.05 else "")
         color = (spoolman_api.format_spool_display(post) or {}).get('color', '888888')
-        used_note = (f"(used {old_used:.1f}g ➔ {new_used:.1f}g)" if own else f"(used {new_used:.1f}g)")
+        used_note = (f"(used {old_used:.1f}g ➔ {new_used:.1f}g)" if own
+                     else f"(used {new_used:.1f}g; before not read)")
         measured = _weighed_g(weigh)
         if measured is not None:
             line = f"⚖️ Weighed — Spool #{spool_id}: {measured:.1f} g left " + (
@@ -2270,6 +2290,8 @@ def api_spool_update():
 
         if not spool_id or not updates:
             return jsonify({"status": "error", "msg": "Missing id or updates"})
+        # Group 67.1: what the page asked, before update_spool adds its own keys.
+        asked_archived = isinstance(updates, dict) and updates.get('archived') is True
 
         # Group 64.2 (1): a weight save holds the spool's write lock from its read to
         # its write, as a print's charge does, so neither lands inside the other.
@@ -2465,7 +2487,16 @@ def api_spool_update():
             _stamp_weighing(spool_id, data, updates, stamp_at, res)
 
         post_archived = bool(res.get('archived', False))
-        auto_archived = (not pre_archived) and post_archived
+        if _is_spool_record(pre, spool_id):
+            auto_archived = (not pre_archived) and post_archived
+        else:
+            # Group 67.1: with no "before" (this route's read reached no spool), a
+            # blank `pre` read as "not archived before" called a spool archived long
+            # ago archived by this save. update_spool's own read says what it was;
+            # with none either, the request's own `archived: true` (the weigh-out
+            # fallback's) is this save archiving it.
+            was = spoolman_api.archived_before_write(spool_id)
+            auto_archived = post_archived and (not was if was is not None else asked_archived)
         needs_prompt = False
         filament_id = None
         if auto_archived:

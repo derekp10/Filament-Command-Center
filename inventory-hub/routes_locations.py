@@ -800,17 +800,26 @@ def api_delete_spool(sid):
     # with 404 instead of blindly attempting the delete and surfacing a Spoolman
     # rejection as a 502. Fail-closed also avoids a blind delete on a transient
     # get_spool blip.
+    # Group 67.1: only Spoolman's 404 is "no such spool"; a read that reached no spool
+    # (a 5xx, an auth proxy's 401, a body FCC can't read, no answer) deletes nothing
+    # and says so (502), never "not found".
+    spoolman_api.forget_read_outcomes()
     snapshot = spoolman_api.get_spool(sid)
     if snapshot is None:
+        if spoolman_api.couldnt_read('spool', sid):
+            msg = f"Couldn't read spool #{sid}, so nothing was deleted."
+            state.add_log_entry(f"⚠️ Delete Spool #{sid}: {msg}", "WARNING", "ff8800")
+            return jsonify({"success": False, "error": msg}), 502
         state.add_log_entry(f"⚠️ Delete Spool #{sid}: not found in Spoolman", "WARNING", "ff8800")
-        return jsonify({"success": False, "error": "Spool not found"}), 404
+        return jsonify({"success": False, "error": f"There is no spool #{sid} in Spoolman."}), 404
     label = f"#{sid}"
     fil = snapshot.get('filament') or {}
     if fil.get('name'):
-        label = f"#{sid} ({fil.get('name')})"
+        label = f"#{sid} ({html.escape(str(fil.get('name')), quote=False)})"
     if not spoolman_api.delete_spool(sid):
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-        state.add_log_entry(f"❌ Failed to delete Spool {label}: {err}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Failed to delete Spool {label}: {html.escape(str(err), quote=False)}",
+                            "ERROR", "ff4444")
         return jsonify({"success": False, "error": err}), 502
     state.add_log_entry(f"🗑️ Deleted Spool {label}", "WARNING", "ff8800")
     return jsonify({"success": True, "deleted_spool_id": sid})
@@ -2326,21 +2335,50 @@ def api_loose_spools():
     return jsonify({"read_ok": True, "read_error": None, "count": count, "places": ordered})
 
 
+def _details_id(raw):
+    """A details route's `id`, as a number, or None (Group 67.1: a raw id never goes
+    into words, and Spoolman's 422 for one that isn't a number is no "couldn't read")."""
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _details_answer(kind, raw):
+    """The record, or {error: <words>} with 404 (Spoolman has no such record, or the
+    id isn't a number) or 502 (a read that reached no record). The pages test `d.id`,
+    so they read the error answer as no record, and show `error` (Group 67.1)."""
+    rid = _details_id(raw)
+    if rid is None:
+        return None, (jsonify({"error": f"There is no {kind} with that number in Spoolman."}), 404)
+    spoolman_api.forget_read_outcomes()
+    read = spoolman_api.get_spool if kind == 'spool' else spoolman_api.get_filament
+    rec = read(rid)
+    if isinstance(rec, dict):
+        return rec, None
+    if spoolman_api.couldnt_read(kind, rid):
+        return None, (jsonify({"error": f"Couldn't read {kind} #{rid} from Spoolman. Try again in a moment."}), 502)
+    return None, (jsonify({"error": f"There is no {kind} #{rid} in Spoolman."}), 404)
+
+
 @app.route('/api/spool_details', methods=['GET'])
 def api_spool_details():
     sid = request.args.get('id')
     if not sid: return jsonify({})
-    rec = spoolman_api.get_spool(sid)
-    if isinstance(rec, dict):
-        # Group 58, section 8: the spool window says which audit lost it.
-        lost = spoolman_api.audit_lost_from(rec.get('location'), rec.get('extra'))
-        if lost:
-            rec['lost_from'] = lost
+    rec, refusal = _details_answer('spool', sid)
+    if refusal:
+        return refusal
+    # Group 58, section 8: the spool window says which audit lost it.
+    lost = spoolman_api.audit_lost_from(rec.get('location'), rec.get('extra'))
+    if lost:
+        rec['lost_from'] = lost
     return jsonify(rec)
 
 @app.route('/api/filament_details', methods=['GET'])
 def api_filament_details():
     fid = request.args.get('id')
     if not fid: return jsonify({})
-    return jsonify(spoolman_api.get_filament(fid))
+    rec, refusal = _details_answer('filament', fid)
+    return refusal or jsonify(rec)
 

@@ -223,8 +223,15 @@ def api_backfill_spool_weights(fid):
     included so old empty-weight references stay accurate.
     """
     try:
+        # Group 67.1: only Spoolman's 404 is "not found"; a read that reached no
+        # filament says so, before anything else is read or written.
+        spoolman_api.forget_read_outcomes()
         fil = spoolman_api.get_filament(fid)
         if not fil:
+            if spoolman_api.couldnt_read('filament', fid):
+                return jsonify({"success": False,
+                                "msg": f"Couldn't read filament #{fid} from Spoolman, so no spool was changed. "
+                                       "Try again in a moment."}), 502
             return jsonify({"success": False, "msg": f"Filament #{fid} not found."}), 404
 
         def _positive(v):

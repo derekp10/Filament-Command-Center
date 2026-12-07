@@ -219,81 +219,216 @@ class SpoolmanRejection(Exception):
         self.message = message or LAST_SPOOLMAN_ERROR or "Spoolman rejected the request"
         super().__init__(self.message)
 
-def get_spool(sid):
-    sm_url, _ = config_loader.get_api_urls()
+def is_record_of(rec, rid):
+    """`rec` is record `rid`'s own (Group 67.1, C1): a dict whose `id` is `rid`,
+    compared as numbers ("0057" is 57, as Spoolman reads its own path), never a bool
+    (True == 1 in Python) and never a fraction. Spoolman's 404 and 5xx bodies are
+    dicts with no id, and so is an auth proxy's 401."""
+    if not isinstance(rec, dict):
+        return False
+    got = rec.get('id')
+    if got is None or isinstance(got, bool):
+        return False
+    if isinstance(got, float) and not got.is_integer():
+        return False
     try:
-        return parse_inbound_data(requests.get(f"{sm_url}/api/v1/spool/{sid}", timeout=3).json())
-    except: return None
+        return int(got) == int(str(rid).strip())
+    except (TypeError, ValueError):
+        return False
+
+
+def _read_record(kind, rid):
+    """One read of Spoolman's `kind` record `rid` ('spool' or 'filament'), behind
+    get_spool / get_filament and their *_answer forms (Group 67.1). Answers
+    (rec, answered, what):
+      (record, True, None)   record `rid`'s own (is_record_of).
+      (gone, True, what)     Spoolman's 404: "answered, no such record". `gone` is a
+                             dict with no id (Spoolman's {"message": …}), never
+                             empty. Only a 404 says that (C2).
+      (None, True, what)     answered, unreadable: a 5xx whatever its body, any other
+                             4xx (an auth proxy's 401, a 422), a body that isn't
+                             JSON, a 2xx that isn't record `rid`'s own.
+      (None, False, what)    no answer (no connection, a timeout).
+    `what` says what came back, for the helpers' one hub.log line (_log_read): the
+    status and the start of the body (_log_body), or, when Spoolman didn't answer,
+    the address asked and the exception's class and text (requests' words name the
+    address for a timeout or a refused connection, but not for a dropped one)."""
+    rec, answered, what = _read_record_once(kind, rid)
+    if is_record_of(rec, rid):
+        outcome = 'record'
+    elif answered:
+        outcome = 'gone' if isinstance(rec, dict) else 'unread'
+    else:
+        outcome = 'none'
+    _READ_OUTCOMES.last = {**(getattr(_READ_OUTCOMES, 'last', None) or {}), kind: (_id_key(rid), outcome)}
+    return rec, answered, what
+
+
+def _id_key(rid):
+    try:
+        return int(str(rid).strip())
+    except (TypeError, ValueError):
+        return str(rid)
+
+
+# Group 67.1: how this thread's last read of each kind went, for a door that called
+# plain get_spool / get_filament and got None (read_outcome). Per thread, one entry
+# per kind: a Flask request is one thread, and a door asks right after its own read.
+_READ_OUTCOMES = threading.local()
+
+
+def read_outcome(kind, rid):
+    """How this thread's last read of `kind` ('spool' / 'filament') `rid` went, for a
+    door that got None from get_spool / get_filament and must say why (Group 67.1):
+      'record'  it was the record,
+      'gone'    Spoolman's 404: there is no such record,
+      'unread'  Spoolman answered something that isn't the record (a 5xx, another
+                4xx, a body that isn't JSON or isn't that record's),
+      'none'    Spoolman didn't answer,
+      None      this thread's last read of that kind was of another record, or
+                there was none (a test's stand-in for get_spool reads nothing).
+    The doors read the plain helpers so the tests that stand in for them keep
+    working; a door treats None as Spoolman's 404, its old words."""
+    last = (getattr(_READ_OUTCOMES, 'last', None) or {}).get(kind)
+    if not last or last[0] != _id_key(rid):
+        return None
+    return last[1]
+
+
+def couldnt_read(kind, rid):
+    """True when this thread's last read of `kind` `rid` reached Spoolman's answer but
+    not the record, or no answer at all: the door says "couldn't read", never "not
+    found" (Group 67.1). False for Spoolman's 404, a record, or a read not made here."""
+    return read_outcome(kind, rid) in ('unread', 'none')
+
+
+def forget_read_outcomes():
+    """Clear this thread's read outcomes: a door calls it before its own read, so an
+    outcome left by an earlier read of the same record on this thread (a Flask
+    worker thread serves many requests) is never read as this one's."""
+    _READ_OUTCOMES.last = {}
+
+
+def _read_record_once(kind, rid):
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/{kind}/{rid}"
+    try:
+        resp = requests.get(url, timeout=3)
+    except Exception as e:
+        return None, False, f"no answer from {url} (" + " ".join(f"{type(e).__name__}: {e}".split()) + ")"
+    status = getattr(resp, 'status_code', None)
+    # A test's stand-in may carry no status: read as a 2xx. requests' own answers
+    # always carry one.
+    numeric = isinstance(status, int) and not isinstance(status, bool)
+    if numeric and status >= 500:
+        return None, True, f"HTTP {status}: {_log_body(resp)}"
+    try:
+        body = parse_inbound_data(resp.json())
+    except Exception:
+        return None, True, f"HTTP {status}, not JSON: {_log_body(resp)}"
+    if numeric and status == 404:
+        gone = {k: v for k, v in body.items() if k != 'id'} if isinstance(body, dict) else {}
+        return (gone or {"message": f"No {kind} with ID {rid} found."}), True, f"HTTP 404: {_log_body(resp)}"
+    if numeric and not 200 <= status < 300:
+        return None, True, f"HTTP {status}: {_log_body(resp)}"
+    if is_record_of(body, rid):
+        return body, True, None
+    return None, True, f"HTTP {status}, not {kind} {rid}'s record: {_log_body(resp)}"
+
+
+# Group 67.1 (C2): a read helper's hub.log line about one record is written at most
+# once a minute. The buffer refresh reads its spools every 5 s, and the spool and
+# filament windows read theirs at every sync pulse, so a deleted record left on
+# screen would otherwise write a line each time. Cleared between tests (conftest).
+_READ_LINE_EVERY_S = 60.0
+_READ_LINES = {}                    # (kind, id) -> time.monotonic() of its last line
+_READ_LINES_LOCK = threading.Lock()
+
+
+def _log_read(kind, rid, what):
+    """The read helpers' one hub.log WARNING line for a read of `kind` `rid` that gave
+    no record, saying what came back: at most once a minute per record (C2)."""
+    try:
+        key = (kind, int(str(rid).strip()))
+    except (TypeError, ValueError):
+        key = (kind, str(rid))
+    now = time.monotonic()
+    with _READ_LINES_LOCK:
+        last = _READ_LINES.get(key)
+        if last is not None and now - last < _READ_LINE_EVERY_S:
+            return
+        if len(_READ_LINES) >= 1000:
+            for old in [k for k, t in _READ_LINES.items() if now - t >= _READ_LINE_EVERY_S]:
+                del _READ_LINES[old]
+        _READ_LINES[key] = now
+    state.logger.warning(f"Read of {kind} {rid} from Spoolman gave no {kind}: {what}")
+
+
+def get_spool(sid):
+    """Spool `sid`'s own record (parsed), or None for anything else (Group 67.1, C1):
+    Spoolman's 404 or 5xx body, any other 4xx, a body that isn't JSON or isn't that
+    spool's, or no answer. It handed back Spoolman's body whatever the status, so the
+    callers that test only the answer's truth (about 25) read a 404's {"message": "No
+    spool with ID 57 found."} or a 500's {"message": "database is locked"} as a spool:
+    the move engine's step 4 asked nothing about a spool leaving a printing head, and
+    a deleted spool's scan joined the buffer as "#? [No Filament Data]". A caller
+    that must tell "no such spool" from "couldn't read" uses get_spool_answer. A read
+    that gave no spool leaves one hub.log line (_log_read)."""
+    rec, _answered, what = _read_record('spool', sid)
+    if what:
+        _log_read('spool', sid, what)
+    return rec if is_record_of(rec, sid) else None
 
 
 def get_spool_answer(sid):
-    """`get_spool`, saying whether Spoolman answered at all (Group 57 review,
-    round 2): (what get_spool returns, True) when it answered, a body that isn't
-    JSON included (None then: a record Spoolman can't send); (None, False) when
-    it didn't (no connection, a timeout). The dashboard's buffer refresh stops
-    reading one spool at a time only on the second kind.
-
-    A 5xx is the first kind whatever its body says (Group 58 review): "answered,
-    not a spool". Its JSON error body used to read as a truthy dict with no id, which
-    every caller here takes for a deleted spool, and Undo dropped the spool for
-    good. It stays True, never False: one broken record must not stop the refresh
-    of the spools after it."""
-    sm_url, _ = config_loader.get_api_urls()
-    try:
-        resp = requests.get(f"{sm_url}/api/v1/spool/{sid}", timeout=3)
-    except Exception:
-        return None, False
-    status = getattr(resp, 'status_code', None)
-    if isinstance(status, int) and status >= 500:
-        return None, True
-    try:
-        return parse_inbound_data(resp.json()), True
-    except Exception:
-        return None, True
+    """`get_spool`, saying what happened (Group 57 review, round 2; Group 67.1 made it
+    get_filament_answer's twin, C2):
+      (record, True)  spool `sid`'s own record.
+      (gone, True)    Spoolman's 404: a dict with no id, "answered, no such spool".
+      (None, True)    answered, unreadable: a 5xx whatever its body (Group 58 review:
+                      its JSON error body read as a deleted spool, and Undo dropped
+                      the spool for good), any other 4xx (an auth proxy's 401 is no
+                      deleted spool), a body that isn't JSON, a 2xx that isn't that
+                      spool's record.
+      (None, False)   no answer (no connection, a timeout). The dashboard's buffer
+                      refresh stops reading one spool at a time only on this kind:
+                      one broken record must not stop the refresh of the rest.
+    A caller tests the record with is_record_of (or its id), and a 404 as a dict with
+    no id. A read that gave no spool leaves one hub.log WARNING line saying what came
+    back, at most once a minute per spool (_log_read); a caller logs nothing more
+    about the read."""
+    rec, answered, what = _read_record('spool', sid)
+    if what:
+        _log_read('spool', sid, what)
+    return rec, answered
 
 
 def get_filament_answer(fid):
     """`get_filament`, saying what happened (Group 53 review): get_spool_answer's
     contract, so the two read alike.
-      (record, True)  Spoolman answered with JSON. A 404's body is a dict with no
-                      id: "answered, no such filament".
-      (None, True)    a 5xx, whatever its body, or a body that isn't JSON:
-                      "answered, unreadable".
+      (record, True)  filament `fid`'s own record.
+      (gone, True)    Spoolman's 404: a dict with no id, "answered, no such filament".
+      (None, True)    answered, unreadable: a 5xx whatever its body, any other 4xx
+                      (Group 67.1, C2), a body that isn't JSON, a 2xx that isn't
+                      that filament's record.
       (None, False)   it didn't answer (no connection, a timeout).
-    The record is the filament only when it is a dict whose `id` is `fid`: the
-    caller checks. get_filament hands back Spoolman's body whatever the status, so a
+    The record is the filament only when it is a dict whose `id` is `fid`: the caller
+    checks. get_filament used to hand back Spoolman's body whatever the status, so a
     404's {"message": "No filament with ID 99 found."} and a 500's {"message":
     "database is locked"} read as truthy filaments (Merge Filament went on past a
     missing source, bulk_set counted a deleted filament "unchanged", and the
     Prusament scan read every temp as blank and filled them all).
 
-    Every answer that isn't filament `fid`'s record (by that same test, a 404
-    included) leaves ONE hub.log WARNING line saying what came back (Group 53
-    review, rd-1): the status and the start of the body (_log_body), or, when
-    Spoolman didn't answer, the address asked and the exception's class and text
-    (requests' words name the address for a timeout or a refused connection, but
-    not for a connection Spoolman dropped). Only this helper sees those: its
-    callers logged "couldn't read filament 9: None". A caller logs nothing more
-    about the read."""
-    sm_url, _ = config_loader.get_api_urls()
-    url = f"{sm_url}/api/v1/filament/{fid}"
-    try:
-        resp = requests.get(url, timeout=3)
-    except Exception as e:
-        _log_no_filament(fid, f"no answer from {url} (" + " ".join(f"{type(e).__name__}: {e}".split()) + ")")
-        return None, False
-    status = getattr(resp, 'status_code', None)
-    if isinstance(status, int) and status >= 500:
-        _log_no_filament(fid, f"HTTP {status}: {_log_body(resp)}")
-        return None, True
-    try:
-        rec = parse_inbound_data(resp.json())
-    except Exception:
-        _log_no_filament(fid, f"HTTP {status}, not JSON: {_log_body(resp)}")
-        return None, True
-    if not (isinstance(rec, dict) and rec.get('id') == fid):
-        _log_no_filament(fid, f"HTTP {status}: {_log_body(resp)}")
-    return rec, True
+    Every answer that isn't filament `fid`'s record (a 404 included) leaves one
+    hub.log WARNING line saying what came back (Group 53 review, rd-1), at most once
+    a minute per filament (Group 67.1): the status and the start of the body
+    (_log_body), or, when Spoolman didn't answer, the address asked and the
+    exception's class and text. Only this helper sees those: its callers logged
+    "couldn't read filament 9: None". A caller logs nothing more about the read."""
+    rec, answered, what = _read_record('filament', fid)
+    if what:
+        _log_read('filament', fid, what)
+    return rec, answered
 
 
 # How much of an answer's body a read's hub.log line keeps (Group 53 review, rd-1).
@@ -311,11 +446,6 @@ def _log_body(resp):
     if not text:
         return "(empty body)"
     return text if len(text) <= _READ_LOG_BODY_MAX else text[:_READ_LOG_BODY_MAX] + "…"
-
-
-def _log_no_filament(fid, what):
-    """get_filament_answer's one hub.log line for a read that gave no filament."""
-    state.logger.warning(f"Read of filament {fid} from Spoolman gave no filament: {what}")
 
 
 def get_all_spools(allow_archived=True):
@@ -620,10 +750,16 @@ def get_all_locations():
         return []
 
 def get_filament(fid):
-    """Fetches a specific filament definition."""
-    sm_url, _ = config_loader.get_api_urls()
-    try: return parse_inbound_data(requests.get(f"{sm_url}/api/v1/filament/{fid}", timeout=3).json())
-    except: return None
+    """Filament `fid`'s own record (parsed), or None for anything else (Group 67.1,
+    C1): get_spool's rule for a filament. It handed back Spoolman's body whatever the
+    status, so a deleted filament's label-CSV row read "Unknown … 0g" with Spoolman's
+    message in a column, and the weight backfill answered a 500 with "no inheritable
+    weight". A caller that must tell "no such filament" from "couldn't read" uses
+    get_filament_answer. A read that gave no filament leaves one hub.log line."""
+    rec, _answered, what = _read_record('filament', fid)
+    if what:
+        _log_read('filament', fid, what)
+    return rec if is_record_of(rec, fid) else None
 
 def sanitize_outbound_data(data):
     """Ensures extra fields are properly formatted as JSON strings for Spoolman."""
@@ -1392,6 +1528,9 @@ def update_spool(sid, data, archive_on_empty=True):
         existing = get_spool(sid) or {}
         # A record FCC read has an id (review R1-1, above).
         read_ok = isinstance(existing, dict) and existing.get('id') is not None
+        # Group 67.1: whether the spool was archived before this write, for a caller
+        # whose own read of it failed (archived_before_write).
+        _before_write_slot()[str(sid)] = bool(existing.get('archived', False)) if read_ok else None
 
         # [ALEX FIX] Ensure used_weight never crashes SQLAlchemy due to constraint by artificially capping to initial_weight
         if 'used_weight' in data:
@@ -1575,6 +1714,21 @@ def _unanswered_slot():
     if slot is None:
         slot = _UNANSWERED.by_sid = {}
     return slot
+
+
+def _before_write_slot():
+    slot = getattr(_UNANSWERED, 'archived_before', None)
+    if slot is None:
+        slot = _UNANSWERED.archived_before = {}
+    return slot
+
+
+def archived_before_write(sid):
+    """Whether spool `sid` was archived just before this thread's last update_spool
+    of it, from update_spool's own read: True / False, or None when that read gave
+    no spool (or this thread hasn't written it). Group 67.1: /api/spool/update's
+    `auto_archived` for a save whose own read of the spool failed, taken once."""
+    return _before_write_slot().pop(str(sid), None)
 
 
 def take_unanswered(sid):

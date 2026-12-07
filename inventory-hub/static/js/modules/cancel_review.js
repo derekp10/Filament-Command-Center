@@ -2428,9 +2428,9 @@
             setBoxInfo(info, '…');
             let r = null;
             try {
-                // /api/spools/<id> answers {success, data: spool}; a spool it has no
-                // record of answers 404 (or Spoolman's {message} as data, with no
-                // id), and so does a Spoolman that didn't answer.
+                // /api/spools/<id> answers {success, data: spool}; a spool Spoolman has
+                // no record of answers 404, and a read that reached none 502, each
+                // {success: false, msg} in words (Group 67.1).
                 r = await fetch(`/api/spools/${id}`);
             } catch (err) {
                 if (inp._fccLook !== seq) return;
@@ -2440,11 +2440,15 @@
                 return;
             }
             let j = null;
-            if (r.ok) { try { j = await r.json(); } catch (_) { j = null; } }
+            // Group 67.1: a 404 or a 502 says why in its `msg` ("There is no spool #57
+            // in Spoolman." / "Couldn't read spool #57 from Spoolman. ..."), so it is
+            // read whatever the status.
+            try { j = await r.json(); } catch (_) { j = null; }
             if (inp._fccLook !== seq || card.isConnected === false) return;
-            const s = j && j.success !== false ? j.data : null;
+            const s = r.ok && j && j.success !== false ? j.data : null;
             if (!s || s.id == null || Number(s.id) !== id) {
-                setBoxInfo(info, `FCC couldn't find spool #${id}.`, true);
+                const why = j && j.success === false && typeof j.msg === 'string' && j.msg ? j.msg : '';
+                setBoxInfo(info, why || `FCC couldn't find spool #${id}.`, true);
                 setRowRemaining(card, line, '');
                 return;
             }

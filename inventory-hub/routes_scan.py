@@ -295,8 +295,12 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
     Always emits an `old → new` entry for each requested field even when
     they appear equal — the user explicitly asked for these to be visible
     so a no-op PATCH still tells the story (rather than collapsing into
-    a bare key list with no values, which the user reported as unhelpful)."""
+    a bare key list with no values, which the user reported as unhelpful).
+
+    `before` None means it couldn't be read (Group 67.1): each field then says only
+    what it was set to, and the line says "(before not read)", never "∅ → new"."""
     parts = []
+    unread = before is None
 
     def _short(v):
         if v is None or v == "":
@@ -317,8 +321,11 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
                 if spoolman_api._is_delete_sentinel(new):
                     # 23.4 — render a blank-to-clear as a real deletion rather
                     # than leaking the internal delete-sentinel token.
-                    parts.append(f"extra.{ek}: {_short(old)} → "
-                                 f"{'(not cleared)' if ek in uncleared else '(cleared)'}")
+                    cleared = '(not cleared)' if ek in uncleared else '(cleared)'
+                    parts.append(f"extra.{ek} → {cleared}" if unread
+                                 else f"extra.{ek}: {_short(old)} → {cleared}")
+                elif unread:
+                    parts.append(f"extra.{ek} → {_short(new)}")
                 elif old == new:
                     parts.append(f"extra.{ek}: {_short(old)} (unchanged)")
                 else:
@@ -326,13 +333,17 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
             continue
         old = before.get(key) if isinstance(before, dict) else None
         new = requested.get(key)
-        if old == new:
+        if unread:
+            parts.append(f"{key} → {_short(new)}")
+        elif old == new:
             parts.append(f"{key}: {_short(old)} (unchanged)")
         else:
             parts.append(f"{key}: {_short(old)} → {_short(new)}")
 
     if not parts:
         return f"✏️ Filament #{fid} edited (no fields)"
+    if unread:
+        return f"✏️ Filament #{fid} edited (before not read) — " + " · ".join(parts)
     return f"✏️ Filament #{fid} edited — " + " · ".join(parts)
 
 
@@ -386,7 +397,9 @@ def api_update_filament():
     # entry can show concrete before→after values per field. Older code
     # only logged which keys changed, leaving the user with no audit
     # trail of what the value actually went from/to.
-    before = spoolman_api.get_filament(fid) or {}
+    # Group 67.1: None when it couldn't be read (the line then says "(before not
+    # read)", never a made-up "∅ → new"); get_filament gives the record or None.
+    before = spoolman_api.get_filament(fid)
     try:
         updated = spoolman_api.update_filament(fid, data)
     except Exception as e:
@@ -1953,7 +1966,10 @@ def api_identify_scan():
         return jsonify({"type": "location", "id": lid, "display": f"LOC: {lid}", "contents": items})
         
     if res['type'] == 'spool':
-        sid = res['id']; data = spoolman_api.get_spool(sid)
+        sid = res['id']
+        # Group 67.1: why a read gave no spool is asked right after it (read_outcome).
+        spoolman_api.forget_read_outcomes()
+        data = spoolman_api.get_spool(sid)
         label_already_verified = False  # response flag — see L128 at _verify_spool_label
         if data:
             label_already_verified = _verify_spool_label(sid, data, source, text) == 'already'
@@ -1998,6 +2014,15 @@ def api_identify_scan():
                 state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
             return jsonify(answer)
 
+        # Group 67.1: a read that reached no spool (a 5xx, an auth proxy's 401, a body
+        # FCC can't read, no answer) is no deleted spool: it says so, and the scan did
+        # nothing (no label written, no buffer card). Only Spoolman's 404 is "not found".
+        if spoolman_api.couldnt_read('spool', sid):
+            msg = (f"Couldn't read spool #{sid} from Spoolman, so the scan did nothing. "
+                   "Scan it again in a moment.")
+            state.add_log_entry(f"❌ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": msg})
+
         # 27.10 — unknown/deleted spool id (get_spool -> None): the branch above
         # was skipped, so return a renderable scan-failure payload (the frontend
         # toasts res.type=='error') + a WARNING log, instead of falling through
@@ -2009,6 +2034,7 @@ def api_identify_scan():
 
     if res['type'] == 'filament':
         fid = res['id']
+        spoolman_api.forget_read_outcomes()
         data = spoolman_api.get_filament(fid)
         label_already_verified = False  # response flag — see L128 (spool branch)
         if data:
@@ -2047,6 +2073,13 @@ def api_identify_scan():
 
             name = data.get('name', 'Unknown Filament')
             return jsonify({"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified})
+
+        # Group 67.1: as the spool branch, a read that reached no filament is said so.
+        if spoolman_api.couldnt_read('filament', fid):
+            msg = (f"Couldn't read filament #{fid} from Spoolman, so the scan did nothing. "
+                   "Scan it again in a moment.")
+            state.add_log_entry(f"❌ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": msg})
 
         # 27.10 — unknown/deleted filament id (get_filament -> None): same
         # renderable scan-failure contract as the spool branch, instead of
