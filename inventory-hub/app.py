@@ -397,4 +397,10 @@ if __name__ == '__main__':
                 f"printer-creds check raised at boot (monitor still starting): "
                 f"{_creds_boot_err}")
         print_monitor._start_cancel_monitor()
+        # Group 67's D1 (Derek, 2026-12-07): a field ensure_required_extras couldn't check
+        # (Spoolman wasn't answering yet) is checked again once Spoolman answers, and said.
+        try:
+            spoolman_api.start_field_recheck()
+        except Exception as _recheck_err:
+            state.logger.warning(f"FCC's re-check of its Spoolman fields didn't start: {_recheck_err}")
     app.run(host='0.0.0.0', port=8000, use_reloader=_dev, debug=False)

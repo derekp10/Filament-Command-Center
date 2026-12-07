@@ -2472,6 +2472,14 @@ def _fresh_read_log_limiter():
             locations_db.forget_read_failure()
         if hasattr(locations_db, "_bad_rows_said_at"):
             locations_db._bad_rows_said_at = None
+        # Group 67's D1: the red line for a save refused for a field Spoolman doesn't know
+        # is said once every 10 minutes per field, and it wakes the fields' re-check.
+        said = getattr(spoolman_api, "_UNKNOWN_FIELD_SAID", None)
+        if isinstance(said, dict):
+            said.clear()
+        wake = getattr(spoolman_api, "_FIELD_RECHECK_WAKE", None)
+        if wake is not None:
+            wake.clear()
 
     _fresh()
     yield

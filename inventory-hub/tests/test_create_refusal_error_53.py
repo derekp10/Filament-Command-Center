@@ -55,8 +55,9 @@ def test_a_refused_filament_create_answers_its_own_refusal(client):
     assert r.status_code == 500
     body = r.get_json()
     assert body['success'] is False
-    # Group 67.5: in words (refusal_words), never Spoolman's raw answer
-    assert body['msg'] == "Couldn't create the filament: Spoolman refused it: Unknown extra field 'colour_code'."
+    # Group 67.5: in words (refusal_words), never Spoolman's raw answer; since Group 67's
+    # D1 a field Spoolman doesn't know is named as one
+    assert body['msg'] == "Couldn't create the filament: Spoolman refused it: it has no field named “colour_code”."
 
 
 @pytest.mark.parametrize('create, data', [

@@ -39,7 +39,8 @@ import state  # noqa: E402
 from test_l316_charact_filament_edit_log import _direct_scan, _parsed_obj, _spools_read, _URL  # noqa: E402
 
 REFUSED = 'HTTP 400: {"message": "Unknown extra field \'colour_code\'"}'
-REFUSED_WORDS = "Spoolman refused it: Unknown extra field 'colour_code'"
+# Group 67's D1: refusal_words names a field Spoolman doesn't know (its quotes taken off).
+REFUSED_WORDS = "Spoolman refused it: it has no field named “colour_code”"
 UNREACHED = ("HTTPConnectionPool(host='192.168.1.29', port=7913): Max retries exceeded with url: "
              "/api/v1/spool (Caused by NewConnectionError('Failed to establish a new connection'))")
 

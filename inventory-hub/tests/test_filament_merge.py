@@ -656,9 +656,12 @@ class TestMergeAgainstSpoolman:
         assert body["error"] == "Some spools could not be re-parented; source filament left in place."
         assert body["reparented_spool_ids"] == [101]
         assert body["spool_errors"] == [
-            {"spool_id": 102, "error": "Spoolman refused it: Unknown extra field 'colour'"}]
+            {"spool_id": 102, "error": "Spoolman refused it: it has no field named “colour”."}]
         assert fake.deletes == [] and 7 in fake.records["filament"]
-        [(line, level)] = logged
+        # Group 67's D1: the write helper's red line names the field, then the merge's own.
+        [(said, said_level), (line, level)] = logged
+        assert said_level == "ERROR" and said.startswith(
+            "🛑 Spoolman refused a save: it has no field named “colour”, so every save")
         assert level == "ERROR" and "HTTP 400" in line and "Unknown extra field 'colour'" in line
 
     @pytest.mark.parametrize("outcome", ["merged", "reparent refused", "delete refused"])

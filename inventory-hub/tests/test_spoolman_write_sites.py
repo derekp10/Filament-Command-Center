@@ -27,19 +27,22 @@ Three checks:
      isn't there or has no choices, a refused POST or an exception, each with
      one WARNING Activity Log line since Group 67.5: a route that drops it
      still answers success over a choice never added), ensure_extra_field (False when
-     it couldn't register a field, with one hub.log WARNING and no
+     it couldn't register a field, with one hub.log line, an ERROR for a field that
+     isn't set up, and no
      LAST_SPOOLMAN_ERROR: the record helpers' shape), and FCC's own write
      wrappers (WRAPPER_WRITERS, below). Left out: the `_or_raise` forms
      (RAISING_UPDATES), which raise, and the two field-schema helpers that
-     return nothing on any path (RETURNS_NOTHING: ensure_required_extras and
-     ensure_filament_attributes_cleaned), which leave a caller no result to
+     return nothing on any path (RETURNS_NOTHING: ensure_required_extras,
+     ensure_filament_attributes_cleaned, and since Group 67's D1 _check_fcc_fields,
+     recheck_fields and start_field_recheck), which leave a caller no result to
      check. A direct HTTP call is outside it too, because its failure is the
      caller's own check of the response.
      ALLOWED_DISCARDS names each site whose calls drop such a result on
      purpose, with how many and why: today none (Group 67.3 took out the boot
      registration's, ensure_required_extras' three ensure_extra_field calls,
-     which now read each answer and say what failed in one Activity Log
-     line). A site with more thrown-away calls than its entry allows has
+     which now read each answer; since Group 67's D1 the one call in
+     _check_fcc_fields does, and the start says what failed in the Activity
+     Log, a field that isn't set up in red). A site with more thrown-away calls than its entry allows has
      every one of them reported.
      Only those three shapes of a thrown-away result (a bare statement, an
      awaited one, `_ =`) are seen, and only on a call the
@@ -200,6 +203,8 @@ CREATES_AND_DELETES = frozenset({
 FIELD_SCHEMA_WRITERS = frozenset({
     "ensure_extra_field", "update_extra_field_choices",
     "ensure_filament_attributes_cleaned", "ensure_required_extras",
+    # Group 67's D1: the check of FCC's fields at its start and once Spoolman answers.
+    "_check_fcc_fields", "recheck_fields", "start_field_recheck",
 })
 WRITE_FUNCTIONS = RECORD_UPDATES | RAISING_UPDATES | CREATES_AND_DELETES | FIELD_SCHEMA_WRITERS
 
@@ -250,7 +255,8 @@ _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
 # update_extra_field_choices (a refused field-list read, a key that isn't there or
 # has no choices, a refused POST; each one WARNING Activity Log line since Group
 # 67.5, but the route that drops it answers success all the same), False from
-# ensure_extra_field (one hub.log WARNING and no LAST_SPOOLMAN_ERROR, the record
+# ensure_extra_field (one hub.log line, an ERROR for a field that isn't set up, and no
+# LAST_SPOOLMAN_ERROR: the record
 # helpers' shape), and each wrapper's shape in WRAPPER_WRITERS. A call may drop
 # such a result only where ALLOWED_DISCARDS says so.
 FAILS_BY_RETURN_VALUE = (RECORD_UPDATES | CREATES_AND_DELETES
@@ -264,7 +270,8 @@ FAILS_BY_RETURN_VALUE = (RECORD_UPDATES | CREATES_AND_DELETES
 # test_every_write_helper_is_checked_raises_or_returns_nothing keeps every write
 # helper in exactly one of FAILS_BY_RETURN_VALUE, RAISING_UPDATES and this set, and
 # each of these free of a `return <value>`.
-RETURNS_NOTHING = frozenset({"ensure_required_extras", "ensure_filament_attributes_cleaned"})
+RETURNS_NOTHING = frozenset({"ensure_required_extras", "ensure_filament_attributes_cleaned",
+                             "_check_fcc_fields", "recheck_fields", "start_field_recheck"})
 # Check 3: these sites must carry a doc anchor that CLAUDE.md's write-surface
 # section holds: every record update, and since Group 67.7 (C11) every create,
 # delete and field-schema call, so a new write of any of those kinds can't land
@@ -291,15 +298,17 @@ HOW_IT_FAILS = {
         "line, which no page reads): check res.get(\"success\") and pass res (its msg, in "
         "words) back to the page"),
     "ensure_extra_field": (
-        "returns False when the field isn't registered (Spoolman refused it) or when FCC "
-        "can't tell (Spoolman didn't answer the read, or the register's answer was lost), "
-        "with one hub.log WARNING and no Activity Log line, and sets no "
-        "LAST_SPOOLMAN_ERROR; spoolman_api.last_field_note() says why ({'why': words}, with "
-        "'unsure': True when FCC can't tell), and "
-        "names the label Spoolman kept for a True whose label update it refused "
-        "({'label_kept': ...}): check the result and say so yourself, naming the field, in "
-        "a log line (state.add_log_entry(..., \"WARNING\", \"ffaa00\"), as "
-        "ensure_required_extras does) or in an answer the page toasts at 7 s"),
+        "returns False when the field isn't registered (Spoolman refused it, or the register "
+        "never reached it, after a read showed the field missing: one hub.log ERROR naming "
+        "what FCC sent and all Spoolman said) or when FCC can't tell (Spoolman didn't answer "
+        "the read, or the register's answer was lost: one hub.log WARNING), with no Activity "
+        "Log line, and sets no LAST_SPOOLMAN_ERROR; spoolman_api.last_field_note() says why "
+        "({'why': words}, with 'unsure': True when FCC can't tell), names the label Spoolman "
+        "kept for a True whose label update it refused ({'label_kept': ...}) and marks a field "
+        "it set up ({'added': True}): check the result and say so yourself, naming the field, "
+        "in a log line (a field that isn't set up in red, state.add_log_entry(..., \"ERROR\", "
+        "\"ff4444\"), as _check_fcc_fields and _say_fields do) or in an answer the page toasts "
+        "at 7 s"),
     "logic._move_write": (
         f"{WRAPPER_WRITERS['logic._move_write']}, with no log line: {_READ_LAST_ERROR}"),
     "logic._swap_out_write": (
@@ -366,6 +375,7 @@ Site = collections.namedtuple("Site", "module function callee line discarded")
 WRITE_SITES = {
     # --- app.py: the startup field registration, under __main__ ---
     ("app.py", "<module>", "ensure_required_extras"): (1, 'The startup field registration'),
+    ("app.py", "<module>", "start_field_recheck"): (1, 'The startup field registration'),
     ("app.py", "<module>", "ensure_filament_attributes_cleaned"): (1, 'the boot clean-up of filament attributes'),
 
     # --- attr_migration.py: the restore loop after a filament_attributes
@@ -517,7 +527,10 @@ WRITE_SITES = {
     ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP DELETE field"): (1, 'ensure_filament_attributes_cleaned'),
     ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP POST field"): (1, 'ensure_filament_attributes_cleaned'),
     ("spoolman_api.py", "ensure_filament_attributes_cleaned", "attr_migration.restore_extras"): (1, 'ensure_filament_attributes_cleaned'),
-    ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field"): (3, 'ensure_required_extras'),
+    ("spoolman_api.py", "_check_fcc_fields", "ensure_extra_field"): (1, '_check_fcc_fields'),
+    ("spoolman_api.py", "ensure_required_extras", "_check_fcc_fields"): (1, 'ensure_required_extras'),
+    ("spoolman_api.py", "recheck_fields", "_check_fcc_fields"): (1, 'recheck_fields'),
+    ("spoolman_api.py", "start_field_recheck", "recheck_fields (as a value)"): (1, 'start_field_recheck'),
     ("spoolman_api.py", "update_extra_field_choices", "HTTP POST field"): (1, 'update_extra_field_choices'),
     ("spoolman_api.py", "update_filament", "HTTP PATCH filament"): (1, None),
     ("spoolman_api.py", "update_filament_or_raise", "update_filament"): (1, "update_filament_or_raise"),

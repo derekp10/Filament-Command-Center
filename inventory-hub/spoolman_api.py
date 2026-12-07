@@ -81,6 +81,10 @@ LAST_SPOOLMAN_ERROR = None
 _HTTP_REFUSAL_RE = re.compile(r"HTTP (\d{3}):\s*(.*)\Z", re.S)
 # The words a person reads are kept short: the full text stays in the log line.
 _REFUSAL_WORDS_MAX = 200
+# Spoolman's refusal of a save that carries an extra field it doesn't know (0.27.1, read on
+# dev on 2026-12-07: {"message":"Unknown extra field <key>."}; the repo's fake puts "Invalid
+# extra field: " in front). Group 67's D1: such a refusal names the field.
+_UNKNOWN_FIELD_RE = re.compile(r"\bUnknown extra field:?\s+(\S+?)\.?\s*\Z")
 # requests' own words for a Spoolman it couldn't reach, or that took too long (str(e)).
 _NO_ANSWER_MARKS = ("Read timed out", "ReadTimeout")
 # What a write says when the read it merges against failed (update_spool, update_filament,
@@ -176,6 +180,10 @@ def refusal_words(text):
     (requests' InvalidURL, MissingSchema, InvalidSchema) -> where to put it right in
     Settings; and in any other text, and in what Spoolman itself said, an address reads
     "Spoolman's address".
+    Group 67's D1 (Derek, 2026-12-07): a save refused for an extra field Spoolman doesn't
+    know names the field: "Spoolman refused it: FCC's field “Pre-Box Location (system)”
+    isn't set up in Spoolman. Restart FCC: …" (by its label, _FCC_EXTRA_FIELD_LABELS), or
+    "Spoolman refused it: it has no field named “old_notes”." for a key that isn't FCC's.
     Only for what a person reads: the log line a failed write leaves keeps the full text."""
     s = str(text or '').strip()
     if PREMERGE_READ_REFUSAL in s:
@@ -183,6 +191,9 @@ def refusal_words(text):
     m = _HTTP_REFUSAL_RE.match(s)
     if m:
         said = _without_address(_refusal_said(m.group(2).strip()))
+        unknown = _unknown_field_in(said)
+        if unknown:
+            return _unknown_field_words(unknown)
         return f"Spoolman refused it: {said}" if said else f"Spoolman refused it (HTTP {m.group(1)})."
     if any(mark in s for mark in _NO_ANSWER_MARKS):
         return "Spoolman didn't answer in time."
@@ -232,6 +243,79 @@ def _refusal_said(body):
     if '<' in body:
         return ''
     return short(body)
+
+
+# Group 67's D1 (2): a save Spoolman refused for a field it doesn't know is said in the
+# Activity Log at most once every 10 minutes per field (a move of 20 spools is one line).
+_UNKNOWN_FIELD_SAY_EVERY_S = 600.0
+_UNKNOWN_FIELD_SAID = {}          # field key -> time.monotonic() of its last line
+_UNKNOWN_FIELD_LOCK = threading.Lock()
+
+
+def _fcc_field_label(key):
+    """FCC's label for one of its extra fields (whichever entity's), or None."""
+    for labels in _FCC_EXTRA_FIELD_LABELS.values():
+        if key in labels:
+            return labels[key]
+    return None
+
+
+def _unknown_field_words(key):
+    """refusal_words' words for a save Spoolman refused for a field it doesn't know."""
+    label = _fcc_field_label(key)
+    if label:
+        return (f"Spoolman refused it: FCC's field \u201c{label}\u201d isn't set up in Spoolman. Restart "
+                f"FCC: when it starts it sets up what it can, and the Activity Log says what's still missing.")
+    return f"Spoolman refused it: it has no field named \u201c{key}\u201d."
+
+
+def _unknown_field_in(said):
+    """The field a refusal's words name as one Spoolman doesn't know, its quotes taken
+    off, or None."""
+    m = _UNKNOWN_FIELD_RE.search(said or '')
+    key = m.group(1).strip("'\"\u2018\u2019\u201c\u201d") if m else ''
+    return key or None
+
+
+def _unknown_field_key(err):
+    """The field a refusal (LAST_SPOOLMAN_ERROR's shape) names as one Spoolman doesn't
+    know, or None."""
+    m = _HTTP_REFUSAL_RE.match(str(err or '').strip())
+    return _unknown_field_in(_refusal_said(m.group(2).strip())) if m else None
+
+
+def _say_unknown_field(err):
+    """Group 67's D1 (Derek, 2026-12-07: a field that isn't set up "probably should be a
+    bigger issue and be brought to the attention both in the activity log, and in the
+    server logs"): a save Spoolman refused for a field it doesn't know is ONE red Activity
+    Log line (add_log_entry copies it to hub.log at ERROR), written by the write helper
+    itself (update_spool, update_filament, update_vendor and the three creates), so every
+    door says it; at most once every 10 minutes per field, since the Activity Log keeps its
+    last 50 lines and the start's line can be gone by then. It also cuts short a pause of
+    FCC's re-check of its fields (recheck_fields), when one is waiting for Spoolman.
+    Never raises."""
+    try:
+        key = _unknown_field_key(err)
+        if not key:
+            return
+        _FIELD_RECHECK_WAKE.set()
+        now = time.monotonic()
+        with _UNKNOWN_FIELD_LOCK:
+            last = _UNKNOWN_FIELD_SAID.get(key)
+            if last is not None and now - last < _UNKNOWN_FIELD_SAY_EVERY_S:
+                return
+            _UNKNOWN_FIELD_SAID[key] = now
+        label = _fcc_field_label(key)
+        if label:
+            msg = (f"🛑 Spoolman refused a save: FCC's field \u201c{state.esc(label)}\u201d isn't set up in "
+                   f"Spoolman, so every save that uses it fails. Restart FCC: when it starts it sets up what it "
+                   f"can, and says here what's still missing. The server log (hub.log) has Spoolman's answer.")
+        else:
+            msg = (f"🛑 Spoolman refused a save: it has no field named \u201c{state.esc(key)}\u201d, so every save "
+                   f"that uses that field fails. The server log (hub.log) has Spoolman's answer.")
+        state.add_log_entry(msg, "ERROR", "ff4444")
+    except Exception as e:  # never stops the write's own answer
+        state.logger.warning(f"Couldn't say which field Spoolman refused: {e}")
 
 
 class SpoolmanRejection(Exception):
@@ -1705,6 +1789,7 @@ def update_spool(sid, data, archive_on_empty=True):
         err_body = r.text
         state.logger.error(f"Failed to update spool {sid}: {r.status_code} - {err_body}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error updating spool {sid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -1893,6 +1978,7 @@ def create_spool(data):
             return r.json()
         state.logger.error(f"Failed to create spool: {r.status_code} - {r.text}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error creating spool: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2117,6 +2203,33 @@ _FCC_EXTRA_FIELD_TYPES = {
     'vendor': {'website': 'text'},
 }
 _FCC_MULTI_CHOICE_EXTRAS = frozenset({('filament', 'filament_attributes')})
+# Group 67's D1: each of FCC's fields by the label setup_fields.py and FCC's start give it,
+# so a save refused for one and FCC's start name it as Spoolman's own pages do.
+# tests/test_fields_said_67_d1.py keeps it in step with setup_fields.py and the
+# REQUIRED_*_EXTRAS below, key for key with _FCC_EXTRA_FIELD_TYPES.
+_FCC_EXTRA_FIELD_LABELS = {
+    'spool': {
+        'physical_source': 'Physical Source', 'physical_source_slot': 'Physical Source Slot',
+        'container_slot': 'Container / MMU Slot', 'fcc_pre_archive_location': 'Pre-Archive Location (system)',
+        'fcc_pre_audit_location': 'Pre-Audit Location (system)',
+        'fcc_pre_box_location': 'Pre-Box Location (system)', 'needs_label_print': 'Needs Label Print',
+        'is_refill': 'Is Refill', 'spool_temp': 'Temp Resistance', 'product_url': 'Product Page Link',
+        'purchase_url': 'Purchase Link', 'spool_type': 'Spool Type',
+        'prusament_manufacturing_date': 'Manufacturing Date', 'prusament_length_m': 'Length (m)',
+    },
+    'filament': {
+        'filament_attributes': 'Filament Attributes', 'shore_hardness': 'Shore Hardness',
+        'slicer_profile': 'Slicer Profile', 'needs_label_print': 'Needs Label Print',
+        'sample_printed': 'Sample Printed', 'product_url': 'Product Page Link', 'purchase_url': 'Purchase Link',
+        'sheet_link': 'Sheet Row Link', 'price_total': 'Price (w/ Tax)', 'original_color': 'Original Color',
+        'drying_temp': 'Drying Temp', 'drying_time': 'Drying Time', 'flush_multiplier': 'Flush Multiplier',
+        'nozzle_temp_max': 'Nozzle Temp Max', 'bed_temp_max': 'Bed Temp Max',
+        'multi_color_direction': 'Multi-Color Direction', 'fcc_stock_excluded': 'Excluded From Low Stock',
+        'fcc_stock_excluded_note': 'Excluded From Low Stock: Note',
+        'fcc_stock_excluded_at': 'Excluded From Low Stock: Since',
+    },
+    'vendor': {'website': 'Vendor Website'},
+}
 
 
 def _extra_is_blank(value):
@@ -2575,6 +2688,7 @@ def update_filament(fid, data):
         err_body = r.text
         state.logger.error(f"Failed to update filament {fid}: {r.status_code} - {err_body}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error updating filament {fid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2612,6 +2726,7 @@ def create_filament(data):
             return r.json()
         state.logger.error(f"Failed to create filament: {r.status_code} - {r.text}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error creating filament: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2805,6 +2920,7 @@ def create_vendor(data):
         err_body = r.text
         state.logger.error(f"Failed to create vendor: {r.status_code} - {err_body}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error creating vendor: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2872,6 +2988,7 @@ def update_vendor(vid, data):
         err_body = r.text
         state.logger.error(f"Failed to update vendor {vid}: {r.status_code} - {err_body}")
         LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        _say_unknown_field(LAST_SPOOLMAN_ERROR)
     except Exception as e:
         state.logger.error(f"API Error updating vendor {vid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2981,8 +3098,9 @@ def last_field_note():
     didn't settle it, or the register's answer was lost, so the field may well be
     there); {'label_kept': Spoolman's own label, 'why': words} with a True whose label
     rename Spoolman refused or didn't answer (the field is registered, and saves work;
-    only its label in Spoolman is out of date); {} for the rest. None when no call has
-    set it since forget_field_note(), as for a test's stand-in."""
+    only its label in Spoolman is out of date); {'added': True} with a True when FCC set
+    the field up after a read showed it missing (Group 67's D1); {} for the rest. None
+    when no call has set it since forget_field_note(), as for a test's stand-in."""
     return getattr(_FIELD_NOTES, 'last', None)
 
 
@@ -3013,6 +3131,7 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     _FIELD_NOTES.last = {}
     sm_url, _ = config_loader.get_api_urls()
     listed = False      # True once a read of the field list showed the field missing
+    payload = None
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
@@ -3066,20 +3185,33 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
         post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
         if post_r.status_code in (200, 201):
             state.logger.info(f"Spoolman extra field registered: {entity_type}/{key}")
+            if listed:
+                # Group 67's D1: FCC set it up. Only after a read that showed it missing:
+                # Spoolman's POST of a field adds it or updates it, so with the list
+                # unread it may have been there all along.
+                _FIELD_NOTES.last = {'added': True}
             return True
         # 400 "already exists" is also fine — race with a parallel install.
         if post_r.status_code == 400 and "already exists" in (post_r.text or ""):
             return True
-        state.logger.warning(
-            f"Could not register Spoolman extra field {entity_type}/{key}: "
-            f"HTTP {post_r.status_code} — {post_r.text[:200]}"
-        )
         why = refusal_words(f"HTTP {post_r.status_code}: {(post_r.text or '')[:400]}")
-        # Refused after a read that showed the field missing: it isn't registered. With
-        # the list unread (an error answered there too), FCC can't tell (B2).
-        _FIELD_NOTES.last = {'why': why} if listed else {'why': why, 'unsure': True}
+        if listed:
+            # Refused after a read that showed the field missing: it isn't set up, and
+            # every save that carries it fails. Group 67's D1: an ERROR line with what
+            # FCC sent and all Spoolman said, for whoever puts it right.
+            state.logger.error(
+                f"FCC's field {entity_type}/{key} ({name}) isn't set up in Spoolman: Spoolman refused to add "
+                f"it. FCC sent POST /api/v1/field/{entity_type}/{key} {json.dumps(payload)}; Spoolman "
+                f"answered HTTP {post_r.status_code}: {(post_r.text or '')[:2000]}")
+            _FIELD_NOTES.last = {'why': why}
+        else:
+            # With the list unread (an error answered there too), FCC can't tell (B2).
+            state.logger.warning(
+                f"Could not register Spoolman extra field {entity_type}/{key}: "
+                f"HTTP {post_r.status_code} — {post_r.text[:200]}"
+            )
+            _FIELD_NOTES.last = {'why': why, 'unsure': True}
     except Exception as e:
-        state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
         # The review of Group 67 (B2): a field list FCC couldn't read, or a register whose
         # answer was lost (it may have landed), leaves FCC unable to tell whether the
         # field is there, and it most likely is: a field stays registered once it is.
@@ -3087,6 +3219,13 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
         # field missing, leaves it unregistered for certain.
         why = refusal_words(str(e))
         sure = listed and not write_may_have_landed(str(e))
+        if sure:
+            state.logger.error(
+                f"FCC's field {entity_type}/{key} ({name}) isn't set up in Spoolman: FCC's request to add it "
+                f"never reached Spoolman ({e}). FCC sent POST /api/v1/field/{entity_type}/{key} "
+                f"{json.dumps(payload)}.")
+        else:
+            state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
         _FIELD_NOTES.last = {'why': why} if sure else {'why': why, 'unsure': True}
     return False
 
@@ -3132,6 +3271,15 @@ REQUIRED_SPOOL_EXTRAS = [
     # SYSTEM_MANAGED_EXTRAS, and Spoolman rejects a whole PATCH carrying an
     # unregistered extra, so startup must register this before the first move.
     ("fcc_pre_box_location", "Pre-Box Location (system)", "text"),
+    # Group 67's D1 (2026-12-07): the rest of SYSTEM_MANAGED_EXTRAS, for the same reason.
+    # They were the update's setup script's alone (setup_fields.py still sets them up,
+    # container_slot's type migration included), so with that script failed every move
+    # was refused. tests/test_fields_said_67_d1.py keeps SYSTEM_MANAGED_EXTRAS inside
+    # this list.
+    ("fcc_pre_archive_location", "Pre-Archive Location (system)", "text"),
+    ("container_slot", "Container / MMU Slot", "text"),
+    ("physical_source", "Physical Source", "text"),
+    ("physical_source_slot", "Physical Source Slot", "text"),
 ]
 
 # Vendor extras the Manufacturer/Vendor Edit modal V1 writes (Group 6.2).
@@ -3144,40 +3292,144 @@ REQUIRED_VENDOR_EXTRAS = [
 
 
 def ensure_required_extras():
-    """Register any missing Edit-Filament + per-spool-scan + vendor extras
-    with Spoolman. Called once at Flask startup. A failure doesn't block the
-    app: FCC starts, and Spoolman refuses a save that carries a field it
-    doesn't know, until FCC registers it at its next start.
+    """Set up FCC's fields in Spoolman at FCC's start (app.py's __main__), and say how it
+    went. A failure doesn't block the app.
 
-    Group 67.3 (Derek's D1, built on its default: (a) with (b)): it reads each
-    field's answer, and when one wasn't registered, FCC couldn't tell whether it is,
-    or Spoolman kept an old label, it writes ONE WARNING Activity Log line naming each
-    field by its label and saying why (_startup_fields_words). Only hub.log said so
-    before, so every move refused with "Unknown extra field" after a release that
-    added a field (FCC up a few seconds before Spoolman) came with nothing on the
-    dashboard to say why. A normal start writes nothing. A stand-in for
-    ensure_extra_field that answers None leaves no note and counts as neither."""
-    found = {'unregistered': [], 'unsure': [], 'labels_kept': []}
-    for key, name, ftype in REQUIRED_FILAMENT_EXTRAS:
-        forget_field_note()
-        _note_startup_field(found, name, ensure_extra_field("filament", key, name, ftype))
-    for key, name, ftype in REQUIRED_SPOOL_EXTRAS:
-        forget_field_note()
-        _note_startup_field(found, name, ensure_extra_field("spool", key, name, ftype))
-    for key, name, ftype in REQUIRED_VENDOR_EXTRAS:
-        forget_field_note()
-        _note_startup_field(found, name, ensure_extra_field("vendor", key, name, ftype))
-    if any(found.values()):
-        state.add_log_entry(_startup_fields_words(found), "WARNING", "ffaa00")
+    Group 67.3 read each field's answer. Group 67's D1, revised at Derek's word
+    (2026-12-07: a field that isn't set up "probably should be a bigger issue and be
+    brought to the attention both in the activity log, and in the server logs"): it sets
+    up each field of the REQUIRED_*_EXTRAS lists that is missing (every
+    SYSTEM_MANAGED_EXTRAS key among them), checks that each of FCC's other fields, which
+    only the update's setup script (setup_fields.py) adds, is there, and says what it
+    found in the Activity Log, a line for each kind, the red one written last so it sits
+    on top (_say_fields):
+      * a field that isn't set up: a red (ERROR) line, and an ERROR server-log line for
+        each field (what FCC sent and all Spoolman said, or what the setup script adds),
+        since Spoolman refuses every save that carries it;
+      * a field FCC set up itself: an INFO line (only after a read showed it missing:
+        Spoolman's POST of a field is an upsert);
+      * a label Spoolman kept: a WARNING line (saves still work);
+      * a field FCC couldn't check (Spoolman wasn't answering yet: TrueNAS can start FCC
+        first): an INFO line, and the field waits for start_field_recheck, which checks
+        it again once Spoolman answers. Never red: a field stays set up once it is (the
+        review of Group 67, B2). When Spoolman doesn't answer a first read of its spool
+        fields, every field waits so, and nothing more is tried.
+    A normal start writes nothing. A stand-in for ensure_extra_field that answers None
+    leaves no note and counts as neither. Returns nothing (the write-site canary's
+    RETURNS_NOTHING)."""
+    found = _fields_found()
+    items = _fields_to_check()
+    spool_fields = _read_field_keys("spool")
+    if spool_fields[0] is None:
+        # Spoolman isn't answering: nothing is tried, and every field waits for the
+        # re-check (a try of each would hold FCC's start up to 5 s apiece).
+        why = str(spool_fields[1] or "").strip().rstrip(".")
+        found["unsure"] = [(item[3], why) for item in items]
+        found["pending"] = list(items)
+    else:
+        _check_fcc_fields(items, found, lists={"spool": spool_fields})
+    _FIELD_RECHECK["unchecked"] = list(found["pending"])
+    _say_fields(found, _FIELDS_AT_START)
 
 
-def _note_startup_field(found, name, ok):
-    note = last_field_note() or {}
-    why = str(note.get('why') or '').strip().rstrip('.')
-    if ok is False:
-        found['unsure' if note.get('unsure') else 'unregistered'].append((name, why))
-    elif ok and note.get('label_kept') is not None:
-        found['labels_kept'].append((name, str(note.get('label_kept')), why))
+# How FCC's lines about its fields begin, at its start and at the re-check.
+_FIELDS_AT_START = "When FCC started, "
+_FIELDS_ON_RECHECK = "When FCC checked again once Spoolman answered, "
+# The reason given for a field only the update's setup script adds (_named_by_reason
+# words it): FCC checks that the field is there, and never posts it (setup_fields.py
+# sets up a choice field with its choices, and container_slot's type).
+_SCRIPT_ADDS = "\x00the update's setup script"
+_FIELDS_RED_TAIL = "Restarting FCC tries again; the server log (hub.log) has the details."
+_FIELDS_LOG_TAIL = "The server log (hub.log) has the details."
+
+
+def _fields_found():
+    """What a check of FCC's fields found (_check_fcc_fields fills it, _say_fields says
+    it): labels set up, (label, why) FCC couldn't check, (label, Spoolman's label, why)
+    kept, (label, why) not set up, and the items still to check (pending)."""
+    return {"added": [], "unsure": [], "labels_kept": [], "missing": [], "pending": []}
+
+
+def _fields_to_check():
+    """Every one of FCC's fields, as (kind, entity, key, label, type): kind "add" for the
+    REQUIRED_*_EXTRAS, which FCC sets up itself (filament, spool, vendor, each in its
+    list's order), then "check" for the rest of _FCC_EXTRA_FIELD_TYPES, which only the
+    update's setup script adds."""
+    items = []
+    for entity, required in (("filament", REQUIRED_FILAMENT_EXTRAS), ("spool", REQUIRED_SPOOL_EXTRAS),
+                             ("vendor", REQUIRED_VENDOR_EXTRAS)):
+        items.extend(("add", entity, key, name, ftype) for key, name, ftype in required)
+    own = {(item[1], item[2]) for item in items}
+    for entity, keys in _FCC_EXTRA_FIELD_TYPES.items():
+        for key, ftype in keys.items():
+            if (entity, key) not in own:
+                items.append(("check", entity, key, _FCC_EXTRA_FIELD_LABELS.get(entity, {}).get(key, key), ftype))
+    return items
+
+
+def _read_field_keys(entity, quiet=False):
+    """The keys of Spoolman's `entity` fields: (keys, None), or (None, why), in
+    refusal_words' words, when FCC couldn't read the list (one hub.log WARNING unless
+    `quiet`)."""
+    sm_url, _ = config_loader.get_api_urls()
+    try:
+        r = requests.get(f"{sm_url}/api/v1/field/{entity}", timeout=5)
+        if r.ok:
+            fields = r.json()
+            if isinstance(fields, list):
+                return {f.get("key") for f in fields if isinstance(f, dict)}, None
+            why = "Spoolman's answer couldn't be read."
+        else:
+            why = refusal_words(f"HTTP {r.status_code}: {(r.text or '')[:400]}")
+    except Exception as e:
+        why = refusal_words(str(e))
+    if not quiet:
+        state.logger.warning(f"Couldn't read Spoolman's {entity} field list: {why}")
+    return None, why
+
+
+def _check_fcc_fields(items, found, lists=None):
+    """Check each of `items` (_fields_to_check's shape) in Spoolman: set up an "add" field
+    that is missing (ensure_extra_field, its answer read), and look for a "check" field in
+    its entity's field list (read once per entity, or given in `lists` as
+    {entity: (keys, why)}). What it finds goes into `found` (_fields_found), the items
+    FCC couldn't check into its "pending", for the re-check; a field that isn't set up is
+    an ERROR server-log line here or in ensure_extra_field. Returns nothing (the
+    write-site canary's RETURNS_NOTHING): its caller says `found`."""
+    lists = {} if lists is None else lists
+    pending = found["pending"]
+    for item in items:
+        kind, entity, key, label, ftype = item
+        if kind == "add":
+            forget_field_note()
+            ok = ensure_extra_field(entity, key, label, ftype)
+            note = last_field_note() or {}
+            why = str(note.get("why") or "").strip().rstrip(".")
+            if ok is False:
+                if note.get("unsure"):
+                    found["unsure"].append((label, why))
+                    pending.append(item)
+                else:
+                    found["missing"].append((label, why))
+            elif ok:
+                if note.get("added"):
+                    found["added"].append(label)
+                if note.get("label_kept") is not None:
+                    found["labels_kept"].append((label, str(note.get("label_kept")), why))
+            continue
+        if entity not in lists:
+            lists[entity] = _read_field_keys(entity)
+        keys, unread = lists[entity]
+        if keys is None:
+            found["unsure"].append((label, str(unread or "").strip().rstrip(".")))
+            pending.append(item)
+        elif key not in keys:
+            found["missing"].append((label, _SCRIPT_ADDS))
+            state.logger.error(
+                f"FCC's field {entity}/{key} ({label}) isn't in Spoolman, and FCC doesn't add it itself: "
+                f"setup-and-rebuild/setup_fields.py does, at every update (a {ftype} field"
+                f"{', with its choices' if ftype == 'choice' else ''}). Spoolman refuses every save that "
+                f"carries it until it is there.")
 
 
 def _named_by_reason(pairs):
@@ -3187,40 +3439,130 @@ def _named_by_reason(pairs):
     groups = {}
     for name, why in pairs:
         groups.setdefault(why, []).append(name)
-    return "; ".join(", ".join(state.esc(n) for n in names) + (f" ({state.esc(why)})" if why else "")
-                     for why, names in groups.items())
+    named = []
+    for why, names in groups.items():
+        if why == _SCRIPT_ADDS:
+            why = f"FCC can't add {'it' if len(names) == 1 else 'them'}: the update's setup script does"
+        named.append(", ".join(state.esc(n) for n in names) + (f" ({state.esc(why)})" if why else ""))
+    return "; ".join(named)
 
 
-def _startup_fields_words(found):
-    """The one startup line (Group 67.3), its outside text escaped (Spoolman's words
-    and its own label for a field); FCC's labels are its own. The review of Group 67
-    (B2): a field FCC couldn't check (Spoolman didn't answer the read, or the
-    register's answer was lost) is never told as unregistered: it most likely is
-    registered (a field stays registered once it is), and the line says what to do if
-    a save is refused, where it used to say all ten "weren't registered" whenever FCC
-    started before Spoolman."""
+def _say_fields(found, when):
+    """What a check of FCC's fields found, in the Activity Log (Group 67's D1): a line for
+    each kind, written in an order that leaves the red one on top (the log shows its newest
+    line first): the fields FCC couldn't check (INFO; their names when there are three at
+    most, else their reasons), those it set up (INFO), the labels Spoolman kept (WARNING),
+    and the fields that aren't set up (ERROR). Its outside text is escaped (Spoolman's
+    words, its own label for a field); FCC's labels are its own. Returns whether it said
+    anything."""
     esc = state.esc
-    parts = []
-    unregistered, unsure, labels_kept = found['unregistered'], found['unsure'], found['labels_kept']
-    if unregistered:
-        n = len(unregistered)
-        parts.append(f"{n} of FCC's fields {'wasn' if n == 1 else 'weren'}'t registered in Spoolman: "
-                     f"{_named_by_reason(unregistered)}. Spoolman refuses a save that carries one until FCC "
-                     f"registers it at its next start.")
+    said = False
+    unsure, added = found["unsure"], found["added"]
+    labels_kept, missing = found["labels_kept"], found["missing"]
     if unsure:
         n = len(unsure)
-        parts.append(f"{'FCC' if parts else 'it'} couldn't tell whether {n} of its fields "
-                     f"{'is' if n == 1 else 'are'} registered in Spoolman: {_named_by_reason(unsure)}. A field "
-                     f"stays registered once it is, so only one new in this version of FCC can be missing: if "
-                     f"a save is refused with \u201cUnknown extra field\u201d, restart FCC once Spoolman answers.")
+        if n <= 3:
+            what = f": {_named_by_reason(unsure)}"
+        else:
+            whys = list(dict.fromkeys(w for _n, w in unsure if w))
+            what = f" ({'; '.join(esc(w) for w in whys)})" if whys else ""
+        state.add_log_entry(
+            f"ℹ️ {when}it couldn't check whether {n} of its fields {'is' if n == 1 else 'are'} set up in "
+            f"Spoolman{what}. It checks again once Spoolman answers, and says here what it finds.", "INFO")
+        said = True
+    if added:
+        state.add_log_entry(
+            f"ℹ️ {when}it set up {len(added)} of its fields that Spoolman didn't have: "
+            f"{', '.join(esc(n) for n in added)}.", "INFO")
+        said = True
     if labels_kept:
-        listed = "; ".join(f"{esc(name)} (it reads \u201c{esc(old)}\u201d there"
-                           + (f"; {esc(why)}" if why else "") + ")"
-                           for name, old, why in labels_kept)
-        n = len(labels_kept)
-        parts.append(f"Spoolman kept the old label for {n} of FCC's fields: {listed}. Saves still work: "
-                     f"only Spoolman's own label is out of date.")
-    return "⚠️ When FCC started, " + " ".join(parts)
+        listed = "; ".join(f"{esc(n)} (it reads \u201c{esc(old)}\u201d there" + (f"; {esc(w)}" if w else "") + ")"
+                           for n, old, w in labels_kept)
+        state.add_log_entry(
+            f"⚠️ {when}Spoolman kept the old label for {len(labels_kept)} of its fields: {listed}. Saves still "
+            f"work: only Spoolman's own label is out of date.", "WARNING", "ffaa00")
+        said = True
+    if missing:
+        n = len(missing)
+        tail = _FIELDS_RED_TAIL if any(w != _SCRIPT_ADDS for _n, w in missing) else _FIELDS_LOG_TAIL
+        state.add_log_entry(
+            f"🛑 {when}{n} of its fields {'wasn' if n == 1 else 'weren'}'t set up in Spoolman, so every save "
+            f"that uses {'it' if n == 1 else 'one of them'} fails: {_named_by_reason(missing)}. {tail}",
+            "ERROR", "ff4444")
+        said = True
+    return said
+
+
+# Group 67's D1 (3): the fields FCC couldn't check at its start, checked again once
+# Spoolman answers, on a thread of their own (start_field_recheck, from app.py's __main__
+# in the serving process only: nothing starts it at import).
+_FIELD_RECHECK = {"started": False, "unchecked": []}
+_FIELD_RECHECK_LOCK = threading.Lock()
+# Set by a save Spoolman refused for a field it doesn't know (_say_unknown_field):
+# Spoolman is answering, so the re-check need not wait out its pause.
+_FIELD_RECHECK_WAKE = threading.Event()
+# Its pauses before each pass, in seconds; the last repeats until every field is checked.
+_FIELD_RECHECK_WAITS_S = (15, 30, 60, 120, 300)
+
+
+def fields_unchecked():
+    """The fields FCC hasn't been able to check yet (_fields_to_check's shape), a copy."""
+    return list(_FIELD_RECHECK.get("unchecked") or [])
+
+
+def start_field_recheck():
+    """Start the re-check of the fields FCC couldn't check at its start, on a daemon thread
+    named "fcc-field-recheck": once per process, and only with a field to check
+    (_FIELD_RECHECK["started"] says whether it did). Called from app.py's __main__, in the
+    serving process only. Returns nothing: the re-check says its own outcome."""
+    with _FIELD_RECHECK_LOCK:
+        items = list(_FIELD_RECHECK.get("unchecked") or [])
+        if _FIELD_RECHECK.get("started") or not items:
+            return
+        _FIELD_RECHECK["started"] = True
+    threading.Thread(target=recheck_fields, args=(items,), name="fcc-field-recheck", daemon=True).start()
+
+
+def recheck_fields(items, waits=None, wait=None):
+    """Check `items` again (Group 67's D1 (3): a field FCC couldn't check at its start is no
+    alarm; FCC checks it on its own once Spoolman answers). Each pass waits its pause
+    (`waits`, else _FIELD_RECHECK_WAITS_S with its last pause repeated; a refused save cuts
+    a pause short through _FIELD_RECHECK_WAKE), tries nothing while Spoolman doesn't answer
+    a read of its spool fields, then checks each field still unchecked as the start does,
+    and says what that pass found (_say_fields: a field it set up, a label kept, a field
+    that isn't set up in red). A field whose answer was lost again waits for the next pass.
+    Once every field is checked with nothing said, one line says they all were set up.
+    Given `waits`, it stops after the last of them (tests). Never raises."""
+    pending = list(items or [])
+    if not pending:
+        return
+    wait = wait or _FIELD_RECHECK_WAKE.wait
+    said = False
+    turn = 0
+    try:
+        while pending:
+            if waits is None:
+                pause = _FIELD_RECHECK_WAITS_S[min(turn, len(_FIELD_RECHECK_WAITS_S) - 1)]
+            elif turn < len(waits):
+                pause = waits[turn]
+            else:
+                return
+            turn += 1
+            wait(pause)
+            _FIELD_RECHECK_WAKE.clear()
+            spool_fields = _read_field_keys("spool", quiet=True)
+            if spool_fields[0] is None:
+                continue                    # Spoolman isn't answering yet: nothing tried
+            found = _fields_found()
+            _check_fcc_fields(pending, found, lists={"spool": spool_fields})
+            pending = found["pending"]
+            _FIELD_RECHECK["unchecked"] = list(pending)
+            found["unsure"] = []            # checked again at the next pass, and said then
+            said = _say_fields(found, _FIELDS_ON_RECHECK) or said
+        if not said:
+            state.add_log_entry(f"✅ {_FIELDS_ON_RECHECK}every one of its fields was set up in Spoolman.", "INFO")
+    except Exception as e:
+        state.logger.error(f"FCC's re-check of its Spoolman fields stopped: {e}")
 
 
 # --- CHOICE CLEANUP (auto-run at app startup, idempotent) -------------------
