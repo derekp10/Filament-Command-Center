@@ -204,8 +204,9 @@ def api_get_spools_by_filament():
     spools, why = spoolman_api.read_filament_spools(fid, allow_archived=allow_archived)
     if why:
         if why['kind'] == 'bad_id':
-            return jsonify({"read_ok": False, "error": why['words']}), 400
-        return jsonify({"read_ok": False,
+            return jsonify({"read_ok": False, "error": why['words'], "why": why['words']}), 400
+        # `why`, the reason alone, for a page that says whose spools itself.
+        return jsonify({"read_ok": False, "why": why['words'],
                         "error": f"Couldn't read filament #{fid}'s spools: {why['words']}"}), 502
     return jsonify(spools)
 

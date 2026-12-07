@@ -366,6 +366,23 @@ body {
     border-radius: 4px;
     padding: 0 5px;
 }
+/* Group 67.2: the filament window's spool count after a spool list FCC couldn't
+   read keeps its last number with a "?" and a dashed edge (the counts' stale look
+   above), its tooltip saying why; the notice above the list is Group 52's
+   read-notice look (#manage-read-notice), in the window's small text. */
+#fil-spool-count[data-read="failed"] {
+    border: 1px dashed currentColor;
+}
+.fcc-fil-read-notice {
+    background: #2b2200;
+    color: #ffd54a;
+    border: 1px solid #ffd54a;
+    border-radius: 6px;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    font-weight: bold;
+    font-size: var(--fcc-fs-small);
+}
 @media (max-width: 991.98px) {
     .navbar {
         height: auto;

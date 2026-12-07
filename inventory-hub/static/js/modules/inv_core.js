@@ -3369,8 +3369,13 @@ window.logPillNotice = (msg) => {
 window.openLogPillOverlay = () => {
     // Snapshot the latest logs and render them in a mountOverlay so the
     // panel sits above any modal stack. Closing marks every entry as seen.
-    fetch('/api/logs').then(r => r.json()).then(d => {
-        const logs = (d && d.logs) || [];
+    // Group 67.2: a read that fails says so (7 s), and marks nothing seen; it had
+    // no catch, so with FCC not answering a tap opened nothing and said nothing.
+    const notRead = () => showToast("FCC didn't answer, so the Activity Log couldn't be shown. "
+        + 'Try again in a moment.', 'error', 7000);
+    fetch('/api/logs').then(r => (r.ok ? r.json().catch(() => null) : null)).then(d => {
+        if (!d || !Array.isArray(d.logs)) { notRead(); return; }
+        const logs = d.logs;
         if (logs.length) {
             _writeLastSeenTime(logs[0].time || '');
             // The newest stamp, wherever its line sits (the review of Group 62: two lines
@@ -3413,7 +3418,7 @@ window.openLogPillOverlay = () => {
         // Hide the pill now that the user has acknowledged.
         const pill = document.getElementById('fcc-log-pill');
         if (pill) pill.style.display = 'none';
-    });
+    }, notRead);
 };
 
 // L28 root cause: this poll fired on a 5s heartbeat without an in-flight
