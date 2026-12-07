@@ -497,7 +497,8 @@ def test_the_real_page_sends_null_for_an_emptied_bed_temperature(page, base_url)
     assert len(seen) == 1, seen
     fil = seen[0]["filament_data"]
     assert "settings_bed_temp" in fil and fil["settings_bed_temp"] is None, fil
-    assert fil["settings_extruder_temp"] == 215, fil                   # its neighbour, untouched
+    # its neighbour, untouched: no change, so not sent (Group 66.10 fold (ii); it was sent as 215)
+    assert "settings_extruder_temp" not in fil, fil
 
 
 # --- the server half needs nothing -------------------------------------------------------
