@@ -471,6 +471,25 @@ def test_an_untick_at_nothing_left_in_a_box_slot_another_spool_claims_goes_unass
     assert sm.spools[57]["location"] == "" and sm.spools[57]["extra"]["container_slot"] == ""
 
 
+@pytest.mark.parametrize("used, write, grams", [
+    (1000, {"used_weight": 999.7}, "less than 1 g"),
+    (1000.3, {"archived": False}, "0 g"),
+], ids=["refill-to-0.3-g", "untick-0.3-g-over"])
+def test_the_warning_never_rounds_under_1_g_to_a_whole_number(logs, used, write, grams):
+    """2026-12-05 check (older than its branch): the warning rounded the grams left to
+    a whole number, so a refill to 0.3 g read "back in stock (0 g)" of a spool FCC had
+    just put back in stock for having filament left, and an untick of one 0.3 g over
+    its total read "(-0 g)". Under 1 g it says "less than 1 g", at 0 g or below
+    "0 g". RED on 5b9367c0 (and origin/dev 072fee6b): "(0 g)" and "(-0 g)"."""
+    sm = WeightWireSpoolman(_spool("LR-MDB-1", archived=True, used=used, container_slot="2"))
+    ctx, _r, _d = _wire(sm, residents={"LR-MDB-1": [
+        {"id": 12, "location": "LR-MDB-1", "is_ghost": False, "slot": "2"}]})
+    out = _write(sm, ctx, write)
+    assert out["fcc_warning"] == (f"#57 is back in stock ({grams}), but LR-MDB-1 slot 2 now holds #12, so it is "
+                                  "Unassigned — scan it to where you put it."), out
+    assert sm.spools[57]["archived"] is False and sm.spools[57]["location"] == "", sm.spools[57]
+
+
 def test_control_an_untick_at_nothing_left_unassigned_stays_unassigned(logs):
     """Control (Claude's call 3): Unassigned, an untick at 0 g uses its note up and
     moves nowhere, asking nothing."""
