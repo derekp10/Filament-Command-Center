@@ -2348,6 +2348,10 @@ def api_spool_update():
                 res = spoolman_api.update_spool(spool_id, updates)
             else:
                 res = spoolman_api.update_spool(spool_id, updates, archive_on_empty=False)
+            # Group 67.1: what update_spool's own read found, taken now: the
+            # take-off below writes the spool again, and its read (the spool
+            # archived by then) would stand for "before this save" (review of 67.1).
+            was_before_write = spoolman_api.archived_before_write(spool_id)
             # Group 64 fix review (FS3): stamped inside the lock, so a print's charge
             # waiting on this save finds the stamp with the new weight.
             stamped = bool(res) and _stamp_weighing(spool_id, data, updates, stamp_at, res)
@@ -2502,7 +2506,7 @@ def api_spool_update():
             # ago archived by this save. update_spool's own read says what it was;
             # with none either, the request's own `archived: true` (the weigh-out
             # fallback's) is this save archiving it.
-            was = spoolman_api.archived_before_write(spool_id)
+            was = was_before_write
             auto_archived = post_archived and (not was if was is not None else asked_archived)
         needs_prompt = False
         filament_id = None

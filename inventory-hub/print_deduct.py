@@ -190,28 +190,24 @@ def api_get_multi_spool_filaments():
 # --- NEW ROUTE: Fetch Active Spools for a specific Filament ---
 @app.route('/api/spools_by_filament', methods=['GET'])
 def api_get_spools_by_filament():
-    fid = request.args.get('id')
-    if not fid: return jsonify([])
-    
+    """Every spool of filament `id` (archived ones too with `allow_archived=true`),
+    as a bare list. Group 67.2: a list FCC couldn't read answers 502
+    {read_ok: false, error: <words>}, never [] (the filament window said "No
+    spools found" with a count of 0, and Delete this filament… lost its "will also
+    delete N spools" line), through the one strict per-filament read
+    (spoolman_api.read_filament_spools: by `filament.id`, every entry a spool of
+    this filament)."""
+    fid = str(request.args.get('id') or '').strip()
     allow_archived = request.args.get('allow_archived', 'false').lower() == 'true'
-    
-    sm_url, _ = config_loader.get_api_urls()
-    try:
-        # Get spools filtered by filament_id
-        # We ask Spoolman directly: "Give me all spools for Filament ID X"
-        sm_req_url = f"{sm_url}/api/v1/spool?filament_id={fid}"
-        if allow_archived:
-            sm_req_url += "&allow_archived=true"
-        resp = requests.get(sm_req_url, timeout=5)
-        if resp.ok:
-            if allow_archived:
-                spools = resp.json()
-            else:
-                spools = [s for s in resp.json() if not s.get('archived')]
-            return jsonify(spools)
-        return jsonify([])
-    except:
-        return jsonify([])
+    if not fid:
+        return jsonify({"read_ok": False, "error": "No filament was named."}), 400
+    spools, why = spoolman_api.read_filament_spools(fid, allow_archived=allow_archived)
+    if why:
+        if why['kind'] == 'bad_id':
+            return jsonify({"read_ok": False, "error": why['words']}), 400
+        return jsonify({"read_ok": False,
+                        "error": f"Couldn't read filament #{fid}'s spools: {why['words']}"}), 502
+    return jsonify(spools)
 
 
 @app.route('/api/backfill_spool_weights/<int:fid>', methods=['POST'])
@@ -251,11 +247,15 @@ def api_backfill_spool_weights(fid):
                 "msg": "No inheritable empty-spool weight on this filament or its vendor — set one on the filament or the vendor first."
             }), 400
 
-        sm_url, _ = config_loader.get_api_urls()
-        resp = requests.get(f"{sm_url}/api/v1/spool?filament_id={fid}&allow_archived=true", timeout=5)
-        if not resp.ok:
-            return jsonify({"success": False, "msg": "Failed to fetch spools from Spoolman."}), 502
-        spools = resp.json() or []
+        # Group 67.2: the one strict per-filament read (by `filament.id`, never the
+        # deprecated `filament_id` alias, which Spoolman answers with every spool once
+        # it stops knowing it; every entry a spool of this filament), so this writes
+        # to no other filament's spool and a list FCC couldn't read writes nothing.
+        spools, why = spoolman_api.read_filament_spools(fid, allow_archived=True)
+        if why:
+            return jsonify({"success": False,
+                            "msg": (f"Couldn't list filament #{fid}'s spools: {why['words']} No spool was "
+                                    + ("changed; try again in a moment." if why['retry'] else "changed."))}), 502
 
         updated_ids = []
         skipped = 0

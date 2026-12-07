@@ -1404,8 +1404,17 @@ def _handle_prusament_url_scan(res):
     # because _pm_norm doesn't fold case and stored hashes are lowercase hex.
     # Group 66.3: the needle rule and the match are shared with Edit Spool's link
     # check (/api/prusament/linked_spools), so both read one rule.
-    linked = _spools_linked_to(spoolman_api.get_all_spools(allow_archived=True),
-                               _prusament_needles(spool_id, spool_hash))
+    # Group 67.2: a spool list FCC couldn't read is no "not in inventory yet": read
+    # as one, scanning the QR of a spool already owned opened the Add wizard to
+    # onboard it a second time.
+    spools, why = spoolman_api.read_spool_list(allow_archived=True)
+    if spools is None:
+        msg = ("FCC couldn't read the spool list from Spoolman, so it couldn't tell whether this "
+               "Prusament spool is in inventory. Scan it again in a moment.")
+        state.add_log_entry(f"⚠️ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+        state.logger.warning(f"Prusament scan: the spool list couldn't be read: {why}")
+        return jsonify({"type": "error", "msg": msg})
+    linked = _spools_linked_to(spools, _prusament_needles(spool_id, spool_hash))
     matched = linked[0] if linked else None
 
     if not matched:
@@ -1545,9 +1554,18 @@ def _handle_prusament_url_scan(res):
     # --- Differ-suggest gate: only prompt when no unarchived spools remain ---
     suggest = []
     if conflicts:
-        siblings = spoolman_api.get_spools_for_filament(fid) or []
-        active = [s for s in siblings if not s.get('archived')]
-        if active:
+        # Group 67.2: a list FCC couldn't read is no "no spool in use": read as one,
+        # the scan offered to overwrite the temps of a filament in use. It offers
+        # nothing then, and says why.
+        siblings, why = spoolman_api.read_filament_spools(fid)
+        active = [s for s in (siblings or []) if not s.get('archived')]
+        if why:
+            state.add_log_entry(
+                f"ℹ️ Prusament scan: filament #{fid} has differing temps available, but FCC couldn't "
+                f"list its spools ({html.escape(why['words'].rstrip('.'), quote=False)}) — not prompting",
+                "INFO", "00ccff",
+            )
+        elif active:
             state.add_log_entry(
                 f"ℹ️ Prusament scan: filament #{fid} has differing temps available, but "
                 f"{len(active)} active spool(s) are in use — not prompting",

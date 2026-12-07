@@ -38,6 +38,19 @@ import spoolman_api  # noqa: E402
 SENTINEL = spoolman_api.DELETE_EXTRA_SENTINEL
 
 
+def _spools_read(spools):
+    """read_spool_list's stand-in: the spool list as read. Group 67.2 reads the
+    Prusament match through it, so a list FCC couldn't read is never "not in
+    inventory yet"."""
+    return patch("spoolman_api.read_spool_list", return_value=(spools, None))
+
+
+def _filament_spools_read(spools):
+    """read_filament_spools's stand-in: the filament's spools as read (Group 67.2's
+    one strict per-filament read, which replaced get_spools_for_filament)."""
+    return patch("spoolman_api.read_filament_spools", return_value=(spools, None))
+
+
 @pytest.fixture
 def client():
     app_module.app.config["TESTING"] = True
@@ -314,7 +327,7 @@ def test_prusament_temps_write_rejection_returns_error_payload_and_skips_spool_w
     blank_fil = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
                  "settings_bed_temp": None, "extra": {}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
          patch("spoolman_api.update_filament_or_raise",
                side_effect=spoolman_api.SpoolmanRejection("HTTP 400: nope")), \
@@ -345,9 +358,9 @@ def test_prusament_spool_extras_write_failure_warns_with_spoolman_body():
                "extra": {"product_url": f"https://prusament.com/spool/?spoolId={_HASH}"},
                "filament": {"id": 7}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(_FIL_SYNCED, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[]), \
+         _filament_spools_read([]), \
          patch("spoolman_api.update_filament_or_raise") as upd_fil, \
          patch("spoolman_api.update_spool", return_value=None) as upd_spool, \
          patch.object(app_module.spoolman_api, "LAST_SPOOLMAN_ERROR",
@@ -387,9 +400,9 @@ def test_prusament_product_url_upgrade_skips_when_already_canonical():
                          "prusament_length_m": "330"},
                "filament": {"id": 7}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(_FIL_SYNCED, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[]), \
+         _filament_spools_read([]), \
          patch("spoolman_api.update_filament_or_raise") as upd_fil, \
          patch("spoolman_api.update_spool") as upd_spool, \
          patch.object(app_module.state, "add_log_entry") as log:
@@ -418,9 +431,9 @@ def test_prusament_product_url_upgrade_skips_when_stored_has_trailing_slash():
                          "prusament_length_m": "330"},
                "filament": {"id": 7}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(_FIL_SYNCED, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[]), \
+         _filament_spools_read([]), \
          patch("spoolman_api.update_filament_or_raise") as upd_fil, \
          patch("spoolman_api.update_spool") as upd_spool, \
          patch.object(app_module.state, "add_log_entry") as log:

@@ -834,14 +834,40 @@ def api_delete_filament(fid):
     Spoolman refuses to delete a filament that still has child spools, so
     cascade is the only correct path from the UI side. Triggered from the
     buried Delete action in the filament details modal — the frontend
-    enforces the double-confirm and the "type CONFIRM" cascade prompt."""
-    snapshot = spoolman_api.get_filament(fid) or {}
+    enforces the double-confirm and the "type CONFIRM" cascade prompt.
+
+    Group 67.2: nothing is deleted until FCC has read both the filament (only
+    Spoolman's 404 is "there is no filament #12"; any other answer that isn't
+    the filament is "couldn't read") and its spools, archived ones included,
+    through the one strict per-filament read (spoolman_api.read_filament_spools).
+    A list FCC couldn't read used to be "no spools", and the delete went straight
+    on to the filament. Archived spools are deleted with the others (C4): the
+    page's warning has always counted them, and left in place they kept the
+    filament from being deleted, the delete half done."""
+    spoolman_api.forget_read_outcomes()
+    snapshot = spoolman_api.get_filament(fid)
+    if not snapshot:
+        if spoolman_api.couldnt_read('filament', fid):
+            msg = f"Couldn't read filament #{fid} from Spoolman, so nothing was deleted. Try again in a moment."
+            state.add_log_entry(f"⚠️ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "error": msg}), 502
+        return jsonify({"success": False, "error": f"There is no filament #{fid} in Spoolman."}), 404
     fil_label = f"#{fid}"
     if snapshot.get('name'):
         fil_label = f"#{fid} ({snapshot.get('name')})"
+    # The Activity Log is HTML: the name is Spoolman's free text.
+    fil_html = html.escape(fil_label, quote=False)
 
-    children = spoolman_api.get_spools_for_filament(fid)
+    children, why = spoolman_api.read_filament_spools(fid, allow_archived=True)
+    if why:
+        msg = (f"Couldn't list filament #{fid}'s spools: {why['words']} Nothing was deleted"
+               + ("; try again in a moment." if why['retry'] else "."))
+        state.add_log_entry(f"⚠️ Filament {fil_html} wasn't deleted: {html.escape(msg, quote=False)}",
+                            "WARNING", "ffaa00")
+        return jsonify({"success": False, "error": msg}), 502
+
     deleted_spool_ids = []
+    deleted_archived = 0
     spool_errors = []
     for s in children:
         sid = s.get('id')
@@ -849,9 +875,11 @@ def api_delete_filament(fid):
             continue
         if spoolman_api.delete_spool(sid):
             deleted_spool_ids.append(sid)
+            deleted_archived += 1 if s.get('archived') else 0
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-            state.add_log_entry(f"❌ Cascade delete: failed to delete Spool #{sid} (parent Filament {fil_label}): {err}",
+            state.add_log_entry(f"❌ Cascade delete: failed to delete Spool #{sid} (parent Filament {fil_html}): "
+                                f"{html.escape(str(err), quote=False)}",
                                 "ERROR", "ff4444")
             spool_errors.append({"spool_id": sid, "error": err})
             # 28.B2 — stop on the FIRST child failure ('abort' should abort):
@@ -872,7 +900,8 @@ def api_delete_filament(fid):
 
     if not spoolman_api.delete_filament(fid):
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-        state.add_log_entry(f"❌ Failed to delete Filament {fil_label}: {err}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Failed to delete Filament {fil_html}: {html.escape(str(err), quote=False)}",
+                            "ERROR", "ff4444")
         return jsonify({
             "success": False,
             "error": err,
@@ -880,12 +909,13 @@ def api_delete_filament(fid):
         }), 502
 
     if deleted_spool_ids:
+        archived_words = f", {deleted_archived} of them archived" if deleted_archived else ""
         state.add_log_entry(
-            f"🗑️ Deleted Filament {fil_label} (cascade: {len(deleted_spool_ids)} child spool(s))",
+            f"🗑️ Deleted Filament {fil_html} (cascade: {len(deleted_spool_ids)} child spool(s){archived_words})",
             "WARNING", "ff8800",
         )
     else:
-        state.add_log_entry(f"🗑️ Deleted Filament {fil_label}", "WARNING", "ff8800")
+        state.add_log_entry(f"🗑️ Deleted Filament {fil_html}", "WARNING", "ff8800")
     return jsonify({
         "success": True,
         "deleted_filament_id": fid,
@@ -928,53 +958,18 @@ def _merge_filament(fid, role):
     }), 502)
 
 
-def _merge_source_spools(r, src_fid):
-    """Spoolman's answer to Merge Filament's spool-list read, as (spools, None),
-    or (None, (detail for hub.log, the answer's error)) when the merge must not
-    go on (Group 53.2, and the Group 53 review, D1 / D2):
-      - a refusal, in Spoolman's words (refusal_words), and "try again" only for a
-        5xx: a 4xx comes back the same;
-      - an answer FCC can't read: a body that isn't JSON, JSON that isn't a list,
-        or an entry that isn't a spool record: a dict whose `id` is an int (not a
-        bool), with a `filament` object whose `id` is one. The re-parent loop
-        skipped an entry with no id, so [{"name": "x"}] merged nothing and then
-        deleted the source;
-      - a spool of another filament. Spoolman ignores a query parameter it
-        doesn't know and answers every spool, which the merge would all have
-        re-parented onto the target."""
-    if not r.ok:
-        status = r.status_code
-        detail = f"HTTP {status}: {(r.text or '')[:400]}"
-        words = _sentence(spoolman_api.refusal_words(detail))
-        retry = _MERGE_RETRY if isinstance(status, int) and status >= 500 else " Nothing was merged."
-        return None, (detail, f"Could not list source spools: {words}{retry}")
-    try:
-        listed = r.json()
-    except ValueError as e:
-        # What came back, not only where parsing stopped (Group 53 review, rd-1).
-        return None, (f"its answer isn't JSON ({e}): HTTP {r.status_code}: {(r.text or '')[:400]}",
-                      _MERGE_LIST_UNREAD)
-    if not isinstance(listed, list):
-        return None, (f"its answer isn't a list of spools: {str(listed)[:200]}", _MERGE_LIST_UNREAD)
-    foreign = []
-    for s in listed:
-        fil = s.get('filament') if isinstance(s, dict) else None
-        if not (isinstance(s, dict) and _int_id(s.get('id'))
-                and isinstance(fil, dict) and _int_id(fil.get('id'))):
-            return None, (f"its answer holds an entry that isn't a spool record: {str(s)[:200]}",
-                          _MERGE_LIST_UNREAD)
-        if fil['id'] != src_fid:
-            foreign.append((s['id'], fil['id']))
-    if foreign:
-        (sid, fid), more = foreign[0], len(foreign) - 1
-        others = (f" (and {more} more spool{'' if more == 1 else 's'} of "
-                  f"{'another filament' if more == 1 else 'other filaments'})") if more else ""
-        return None, (
-            "its answer holds other filaments' spools: "
-            + ", ".join(f"#{s} (filament {f})" for s, f in foreign[:20]) + (" …" if len(foreign) > 20 else ""),
-            f"Spoolman listed spool #{sid} under filament #{src_fid}, but it belongs to filament "
-            f"#{fid}{others}. Nothing was merged.")
-    return listed, None
+def _merge_list_refusal(why):
+    """Merge Filament's answer for a spool list FCC couldn't read
+    (spoolman_api.read_filament_spools's `why`; Group 53.2 and its review, D1 /
+    D2): Spoolman's refusal in its words, "try again in a moment" only where
+    trying again may help (no answer, a 5xx, an answer it couldn't read); a
+    spool of another filament named (Spoolman answers every spool to a query
+    parameter it doesn't know, which the merge would all have re-parented)."""
+    if why['kind'] == 'foreign':
+        return f"{why['words']} Nothing was merged."
+    if why['kind'] == 'unread':
+        return _MERGE_LIST_UNREAD
+    return f"Could not list source spools: {why['words']}" + (_MERGE_RETRY if why['retry'] else " Nothing was merged.")
 
 
 @app.route('/api/filament/<int:src_fid>/merge_into/<int:dst_fid>', methods=['POST'])
@@ -1018,28 +1013,17 @@ def api_merge_filament(src_fid, dst_fid):
     # follow it to the target so we can safely delete the source. By
     # `filament.id`, as stock_report reads it: Spoolman deprecated the
     # `filament_id` alias (Group 53 review, D1).
-    sm_url, _ = config_loader.get_api_urls()
-    list_url = f"{sm_url}/api/v1/spool?filament.id={src_fid}&allow_archived=true"
-    try:
-        r = requests.get(list_url, timeout=5)
-        children, unread = _merge_source_spools(r, src_fid)
-    except Exception as e:
-        # Spoolman didn't answer: its words (refusal_words), never requests', which
-        # name its address (Group 53 review, D2). hub.log keeps them, with the
-        # address asked: requests' words lack it for a connection Spoolman dropped.
-        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid} from {list_url}: {e}")
-        return jsonify({
-            "success": False,
-            "error": f"Could not list source spools: {_sentence(spoolman_api.refusal_words(str(e)))}{_MERGE_RETRY}",
-        }), 502
-    if unread:
-        # Group 53.2: a refused or unreadable list is not "no spools". Read as
-        # one, the merge went straight on to delete the source filament, and
-        # only Spoolman's refusal to delete a filament that still has spools
-        # kept them.
-        detail, error = unread
-        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid}: {detail}")
-        return jsonify({"success": False, "error": error}), 502
+    # Group 67.2: through the one strict per-filament read Merge's own rules
+    # became (spoolman_api.read_filament_spools). Group 53.2: a refused or
+    # unreadable list is not "no spools". Read as one, the merge went straight on
+    # to delete the source filament, and only Spoolman's refusal to delete a
+    # filament that still has spools kept them. hub.log keeps what came back,
+    # with the address asked when Spoolman didn't answer (requests' words lack it
+    # for a connection Spoolman dropped); the answer says it in words.
+    children, why = spoolman_api.read_filament_spools(src_fid, allow_archived=True, log=False)
+    if why:
+        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid}: {why['detail']}")
+        return jsonify({"success": False, "error": _merge_list_refusal(why)}), 502
 
     reparented_spool_ids = []
     spool_errors = []
@@ -1298,7 +1282,7 @@ def _merge_vendor_end(vid, also=None):
 def _vendor_filaments(vid, label):
     """Every filament Spoolman files under manufacturer `vid`, as (filaments, None),
     or (None, (detail for hub.log, the answer's words, the bare reason)) when the
-    merge must not go on. Merge Filament's rules (_merge_source_spools): a refusal in
+    merge must not go on. Merge Filament's rules (spoolman_api.read_filament_spools): a refusal in
     Spoolman's words, "try again" only for a 5xx; an answer FCC can't read; and an
     entry that isn't one of this manufacturer's filaments, because Spoolman answers
     EVERY filament to a query parameter it doesn't know (on dev, ?vendor.id= is

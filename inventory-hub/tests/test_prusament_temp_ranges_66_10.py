@@ -24,6 +24,19 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import app as app_module  # noqa: E402
 import external_parsers  # noqa: E402
 
+
+def _spools_read(spools):
+    """read_spool_list's stand-in: the spool list as read. Group 67.2 reads the
+    Prusament match through it, so a list FCC couldn't read is never "not in
+    inventory yet"."""
+    return patch("spoolman_api.read_spool_list", return_value=(spools, None))
+
+
+def _filament_spools_read(spools):
+    """read_filament_spools's stand-in: the filament's spools as read (Group 67.2's
+    one strict per-filament read, which replaced get_spools_for_filament)."""
+    return patch("spoolman_api.read_filament_spools", return_value=(spools, None))
+
 URL = "https://prusament.com/spool/17705/5b1a183b26/"
 
 
@@ -146,9 +159,9 @@ def test_the_dashboard_scan_fills_a_blank_filament_from_a_split_range():
     blank = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
              "settings_bed_temp": None, "extra": {"product_url": URL}}
     with patch("requests.get", return_value=_page(he_min="215-230", hb_min="60", hb_max="60-70")), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[matched]), \
+         _filament_spools_read([matched]), \
          patch("spoolman_api.update_spool", return_value={"id": 42}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}) as upd:
         res = client.post("/api/identify_scan", json={"text": URL, "source": "barcode"}).get_json()

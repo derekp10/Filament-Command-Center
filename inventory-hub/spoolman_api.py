@@ -1517,6 +1517,8 @@ def update_spool(sid, data, archive_on_empty=True):
     clears = {}   # how the extras this write clears are written (_plan_extra_clears)
     # Group 63.5: a lost answer's verdict is this write's, never an earlier one's.
     _unanswered_slot().pop(str(sid), None)
+    # Group 67.1: and so is what its read found (archived_before_write).
+    _before_write_slot().pop(str(sid), None)
     try:
         # [ALEX FIX] Intercept "UNASSIGNED" and coerce into empty string for Spoolman API
         if 'location' in data and isinstance(data['location'], str):
@@ -1727,7 +1729,10 @@ def archived_before_write(sid):
     """Whether spool `sid` was archived just before this thread's last update_spool
     of it, from update_spool's own read: True / False, or None when that read gave
     no spool (or this thread hasn't written it). Group 67.1: /api/spool/update's
-    `auto_archived` for a save whose own read of the spool failed, taken once."""
+    `auto_archived` for a save whose own read of the spool failed, taken once,
+    right after the write it is about: update_spool clears it as each write
+    starts, so a later write of the same spool (the save's own take-off) puts its
+    own read there."""
     return _before_write_slot().pop(str(sid), None)
 
 
@@ -2436,23 +2441,109 @@ def delete_filament(fid):
     return False
 
 
-def get_spools_for_filament(fid):
-    """Returns all spool dicts whose filament.id matches `fid`. Used by the
-    cascade-delete path so the UI can show the user how many child spools
-    will be deleted alongside the parent filament."""
-    sm_url, _ = config_loader.get_api_urls()
+def _as_sentence(words):
+    """`words` ending as a sentence, for an answer that says more after them."""
+    words = str(words or '').strip()
+    return words if words.endswith(('.', '!', '?')) else words + '.'
+
+
+def _spool_record_ids(entry):
+    """(spool id, its filament id) for a list entry that is a spool record: a dict
+    whose `id` is an int, not a bool (True is an int), with a `filament` object
+    whose `id` is one. None for anything else."""
+    def _int_id(v):
+        return isinstance(v, int) and not isinstance(v, bool)
+    fil = entry.get('filament') if isinstance(entry, dict) else None
+    if isinstance(entry, dict) and _int_id(entry.get('id')) and isinstance(fil, dict) and _int_id(fil.get('id')):
+        return entry['id'], fil['id']
+    return None
+
+
+SPOOL_LIST_UNREAD_WORDS = "Spoolman's answer couldn't be read."
+
+
+def read_filament_spools(fid, allow_archived=False, log=True):
+    """Group 67.2 (C3): every spool Spoolman lists under filament `fid` (archived
+    ones too with `allow_archived`), as (spools, None), or (None, why) when FCC
+    couldn't read the list. A list FCC couldn't read is never "no spools": read as
+    one, Delete this filament went straight on to delete the filament, the
+    filament window said "No spools found", the label flag flagged nothing and
+    answered success, and the Prusament scan offered to overwrite the temps of a
+    filament in use.
+
+    One rule for every per-filament spool list, Merge Filament's (Group 53.2):
+    by `filament.id`, never the deprecated `filament_id` alias (Spoolman answers
+    every spool to a query name it doesn't know), and every entry a spool record
+    of that filament (a dict whose `id` is an int, with a `filament` object whose
+    `id` is `fid`). Without `allow_archived` an archived spool listed anyway is
+    left out.
+
+    `why` is a dict:
+      kind:    'none' (no answer), 'refused' (an HTTP error), 'unread' (a body
+               that isn't JSON, JSON that isn't a list, an entry that isn't a
+               spool record), 'foreign' (a spool of another filament) or
+               'bad_id' (`fid` isn't a number; nothing was asked);
+      status:  the HTTP status, or None;
+      words:   a sentence a person can read (refusal_words: no address, no JSON);
+      retry:   whether trying again may help: False for a 4xx, a foreign spool
+               and a bad id;
+      detail:  what came back, for hub.log (the address asked when there was no
+               answer);
+      foreign: [(spool id, its filament id), ...] for 'foreign'.
+    With `log` (the default) one hub.log WARNING says what came back; a caller
+    that writes its own line (Merge, whose line names the merge) passes False."""
+    def _unread(kind, detail, words, status=None, retry=True, foreign=None):
+        if log:
+            state.logger.warning(f"Couldn't read the spools of filament {fid} from Spoolman: {detail}")
+        return None, {'kind': kind, 'status': status, 'words': words, 'retry': retry,
+                      'detail': detail, 'foreign': list(foreign or [])}
+
     try:
-        r = requests.get(f"{sm_url}/api/v1/spool", timeout=5)
-        if not r.ok:
-            return []
-        out = []
-        for s in (r.json() or []):
-            if (s.get('filament') or {}).get('id') == fid:
-                out.append(s)
-        return out
+        want = int(str(fid).strip())
+    except (TypeError, ValueError):
+        return _unread('bad_id', f"{fid!r} isn't a filament number", "That isn't a filament number.",
+                       retry=False)
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/spool?filament.id={want}" + ("&allow_archived=true" if allow_archived else "")
+    try:
+        r = requests.get(url, timeout=5)
     except Exception as e:
-        state.logger.error(f"API Error listing spools for filament {fid}: {e}")
-        return []
+        return _unread('none', f"no answer from {url}: {e}", _as_sentence(refusal_words(str(e))))
+    status = getattr(r, 'status_code', None)
+    if not r.ok:
+        detail = f"HTTP {status}: {(r.text or '')[:400]}"
+        return _unread('refused', detail, _as_sentence(refusal_words(detail)), status=status,
+                       retry=isinstance(status, int) and status >= 500)
+    try:
+        listed = r.json()
+    except ValueError as e:
+        # What came back, not only where parsing stopped (Group 53 review, rd-1).
+        return _unread('unread', f"its answer isn't JSON ({e}): HTTP {status}: {(r.text or '')[:400]}",
+                       SPOOL_LIST_UNREAD_WORDS, status=status)
+    if not isinstance(listed, list):
+        return _unread('unread', f"its answer isn't a list of spools: {str(listed)[:200]}",
+                       SPOOL_LIST_UNREAD_WORDS, status=status)
+    foreign = []
+    for entry in listed:
+        ids = _spool_record_ids(entry)
+        if ids is None:
+            return _unread('unread', f"its answer holds an entry that isn't a spool record: {str(entry)[:200]}",
+                           SPOOL_LIST_UNREAD_WORDS, status=status)
+        if ids[1] != want:
+            foreign.append(ids)
+    if foreign:
+        (sid, other), more = foreign[0], len(foreign) - 1
+        others = (f" (and {more} more spool{'' if more == 1 else 's'} of "
+                  f"{'another filament' if more == 1 else 'other filaments'})") if more else ""
+        return _unread(
+            'foreign',
+            "its answer holds other filaments' spools: "
+            + ", ".join(f"#{s} (filament {f})" for s, f in foreign[:20]) + (" …" if len(foreign) > 20 else ""),
+            f"Spoolman listed spool #{sid} under filament #{want}, but it belongs to filament #{other}{others}.",
+            status=status, retry=False, foreign=foreign)
+    if not allow_archived:
+        listed = [s for s in listed if not s.get('archived')]
+    return listed, None
 
 
 def get_vendors():

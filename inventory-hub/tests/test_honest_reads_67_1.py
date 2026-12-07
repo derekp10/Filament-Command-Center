@@ -582,3 +582,21 @@ def test_a_save_that_archives_is_still_said_with_no_before(client, door_fake):
     assert d["status"] == "success", d
     assert door_fake.records["spool"][57]["archived"] is True
     assert d["auto_archived"] is True
+
+
+def test_a_save_that_archives_blind_and_is_taken_off_its_place_is_still_said(client, door_fake):
+    """Review of 67.1 (found by two reviewers): with neither this route's read nor
+    update_spool's own, the weigh-out fallback's `archived: true` archives the
+    spool where it stands, and the save's take-off writes it again. That second
+    write's own read (the spool archived now) must not stand for what it was
+    before this save: the answer said auto_archived false, and the empty-weight
+    prompt never came."""
+    door_fake.script("GET", "/api/v1/spool/57",
+                     (500, LOCKED),        # the route's own read
+                     (500, LOCKED))        # update_spool's own read
+    d = client.post("/api/spool/update",
+                    json={"id": 57, "updates": {"used_weight": 1000, "archived": True}}).get_json()
+    assert d["status"] == "success", d
+    rec = door_fake.records["spool"][57]
+    assert rec["archived"] is True and rec["location"] == "", rec
+    assert d["auto_archived"] is True, d

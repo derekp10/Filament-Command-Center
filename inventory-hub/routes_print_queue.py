@@ -13,6 +13,7 @@ sibling preservation).
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
+import html
 import requests  # type: ignore
 
 import state  # type: ignore
@@ -250,7 +251,15 @@ def api_flag_spool_labels(fid):
             fid_int = int(fid)
         except (TypeError, ValueError):
             return jsonify({"success": False, "msg": "Invalid filament id"})
-        spools = spoolman_api.get_spools_for_filament(fid_int) or []
+        # Group 67.2: a list FCC couldn't read is no "no spools": read as one, this
+        # flagged nothing and answered success, and the reprint reminders were lost
+        # unseen. The page shows the words (7 s), and the Activity Log keeps them.
+        spools, why = spoolman_api.read_filament_spools(fid_int)
+        if why:
+            msg = (f"Filament #{fid_int} was saved, but FCC couldn't list its spools to mark their "
+                   f"labels for a reprint: {why['words']}")
+            state.add_log_entry(f"⚠️ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "msg": msg, "flagged": [], "errors": []})
         flagged, errors = [], []
         for s in spools:
             if s.get('archived'):
