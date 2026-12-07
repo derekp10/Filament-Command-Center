@@ -433,3 +433,47 @@ def test_a_click_on_a_rows_words_right_after_a_box_changed_reaches_its_toggle(wi
     # The press took the keyboard from the box (its blur is what drew the row again).
     assert wizard.evaluate("() => document.activeElement !== document.getElementById('wiz-spool-scale')")
     assert wizard.evaluate("window.__errors") == []
+
+
+# --- The walk-check of Group 66.10 (W2): a typed density is no guess ----------------------
+
+def test_a_typed_density_drops_the_guess_and_fcc_filling_it_again_says_it_again(wizard):
+    """The walk-check of 66.10, W2. A figure typed in Density is the person's (review D5), so
+    the note calling FCC's figure a guess goes, and so does the Physical Specs row's mark.
+    Emptied and filled by FCC again, the note comes back. RED on 70dff623: the note and the
+    row's "⚠ 1.30 g/cm³, a guess" stayed under the person's own figure."""
+    _open_new_filament(wizard)
+    wizard.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", TEMPLATE_ZIRCON)
+    assert "a guess" in _note(wizard)
+    wizard.locator("#wiz-fil-density").fill("1.30")
+    assert _note(wizard) == ""
+    row = wizard.evaluate(PHYSICAL)
+    assert "1.30 g/cm³" in row and "⚠" not in row and "a guess" not in row, row
+    # Emptied, then FCC fills it from the material again (the page's Zircon still unknown to
+    # FCC): a guess again, said again.
+    wizard.locator("#wiz-fil-density").fill("")
+    wizard.locator("#wiz-fil-material").fill("PETG")
+    assert _density(wizard) == "1.27"
+    assert "a guess" in _note(wizard), _note(wizard)
+    assert "⚠ 1.27 g/cm³, a guess" in wizard.evaluate(PHYSICAL)
+    assert wizard.evaluate("window.__errors") == []
+
+
+def test_a_label_scanned_into_density_leaves_the_guess_as_it_was(wizard):
+    """W2's guard: a label scanned into the Density box goes to the scan path, and the box,
+    FCC's figure, its note and the row's mark are as they were (66.4's put-back)."""
+    from test_wizard_native_clear_54_5 import _scan_into
+    wizard.evaluate("() => { window.__scans = []; window.processScan = (t, s) => { window.__scans.push(t); }; }")
+    _open_new_filament(wizard)
+    wizard.evaluate("(t) => window.applyFilamentFieldsFromTemplate(t)", TEMPLATE_ZIRCON)
+    note = _note(wizard)
+    assert "a guess" in note
+    _scan_into(wizard, "#wiz-fil-density", "ID:57")
+    wizard.wait_for_timeout(700)
+    assert wizard.evaluate("() => window.__scans") == ["ID:57"]
+    assert _density(wizard) == "1.27"
+    assert _note(wizard) == note
+    assert wizard.evaluate("() => wizardState.densityFilled") == "1.27"
+    assert "⚠ 1.27 g/cm³, a guess" in wizard.evaluate(PHYSICAL)
+    assert wizard.evaluate("window.__errors") == []
+    assert wizard.evaluate("() => window.wizardScanUntracked") == []

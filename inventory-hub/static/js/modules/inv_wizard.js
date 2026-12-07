@@ -302,8 +302,13 @@ window.wizardSetFilEmptyWeightInherited = (value, source) => {
         // Review of Group 66.10 (D5): a figure typed in Density is the person's, even one equal
         // to FCC's, so it no longer follows the material (code that fills the box fires no
         // input). An emptied box is filled again at the next material, as before.
+        // The walk-check of 66.10 (W2): and the note calling FCC's figure a guess goes with it
+        // (the Physical Specs row's mark too); FCC filling the box again says it again. A label
+        // scanned into the box puts both back (66.4's journal holds the note).
         wizEl.addEventListener('input', (e) => {
-            if (e.target && e.target.id === 'wiz-fil-density') wizardState.densityFilled = null;
+            if (!e.target || e.target.id !== 'wiz-fil-density') return;
+            wizardState.densityFilled = null;
+            window.wizardShowDensityNote(null, '');
         });
         wizEl.addEventListener('click', (e) => {
             const chip = e.target && e.target.closest ? e.target.closest('.dynamic-chip') : null;
