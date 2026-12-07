@@ -74,8 +74,10 @@
 <script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=3.7"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_weigh_out.js') }}?v=2.12"></script>
 
-<!-- Phase 3: Quick-Swap + keyboard shortcuts registry. Must load after
-     inv_loc_mgr.js since it hooks into state.printerMap. -->
+<!-- Phase 3: Quick-Swap. It reads state.printerMap (cached by inv_loc_mgr.js's
+     fetchPrinterMap) when it draws its grid, never while it loads, so the order
+     is no load-time need (tests/test_load_order_canary_js.py checks those); kept
+     after inv_loc_mgr.js all the same. The shortcuts registry is its own tag below. -->
 <script src="{{ url_for('static', filename='js/modules/inv_quickswap.js') }}?v=1.6"></script>
 <!-- Group 40.1: the shared slot picker (box / printer / return). After inv_cmd.js
      (processScan calls window.routePickerScan at scan time) and before

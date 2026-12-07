@@ -54,8 +54,10 @@ Three checks:
      "## Spool / Filament write surfaces" to "### Weight-entry surfaces"):
      normally the enclosing function's name, or its endpoint as the table
      writes it. A site of update_spool / update_filament / update_vendor or
-     their `_or_raise` forms must carry one; any other site's anchor is
-     optional, and checked when it is given. A write helper's or a wrapper's
+     their `_or_raise` forms must carry one, and since Group 67.7 (C11) so
+     must a create, a delete and a field-schema helper's (NEEDS_DOC_ANCHOR);
+     an HTTP line's (the helpers' own included) and a wrapper's call's anchor
+     is optional, and checked when it is given. A write helper's or a wrapper's
      own name names what a site calls, and the section may hold it for other
      sites, so it anchors only a site inside that very function. The check is
      a substring test over the whole
@@ -264,8 +266,11 @@ FAILS_BY_RETURN_VALUE = (RECORD_UPDATES | CREATES_AND_DELETES
 # each of these free of a `return <value>`.
 RETURNS_NOTHING = frozenset({"ensure_required_extras", "ensure_filament_attributes_cleaned"})
 # Check 3: these sites must carry a doc anchor that CLAUDE.md's write-surface
-# section holds. Every other site's anchor is optional, and checked when given.
-NEEDS_DOC_ANCHOR = RECORD_UPDATES | RAISING_UPDATES
+# section holds: every record update, and since Group 67.7 (C11) every create,
+# delete and field-schema call, so a new write of any of those kinds can't land
+# without a row. Every other site's anchor is optional (an HTTP line, the helpers'
+# own included, and a wrapper's call), and checked when given.
+NEEDS_DOC_ANCHOR = RECORD_UPDATES | RAISING_UPDATES | CREATES_AND_DELETES | FIELD_SCHEMA_WRITERS
 
 # What check 2's message says about each helper it can report: how the helper
 # reports a failed write, and what its caller must do with that.
@@ -352,14 +357,14 @@ Site = collections.namedtuple("Site", "module function callee line discarded")
 # registered unnoticed. It is a substring test over the whole section: a row
 # deleted while its anchor still appears elsewhere there (another row's notes,
 # or the prose) is not seen. Every update_spool / update_filament /
-# update_vendor site, and every `_or_raise` one, has an anchor; a create,
-# delete, field-schema, HTTP or wrapper site has one where the section already
-# names its function, else None.
+# update_vendor site, every `_or_raise` one, and every create, delete and
+# field-schema one (Group 67.7) has an anchor; an HTTP or wrapper site has one
+# where the section names its function, else None.
 # ---------------------------------------------------------------------------
 WRITE_SITES = {
     # --- app.py: the startup field registration, under __main__ ---
-    ("app.py", "<module>", "ensure_required_extras"): (1, None),
-    ("app.py", "<module>", "ensure_filament_attributes_cleaned"): (1, None),
+    ("app.py", "<module>", "ensure_required_extras"): (1, 'The startup field registration'),
+    ("app.py", "<module>", "ensure_filament_attributes_cleaned"): (1, 'the boot clean-up of filament attributes'),
 
     # --- attr_migration.py: the restore loop after a filament_attributes
     #     schema rebuild PATCHes each record's WHOLE extras dict back ---
@@ -417,19 +422,19 @@ WRITE_SITES = {
     ("routes_config_attrs.py", "api_filament_attributes_bulk_set", "update_filament"):
         (1, "api_filament_attributes_bulk_set"),
     ("routes_config_attrs.py", "api_filament_attributes_add_choice", "update_extra_field_choices"):
-        (1, None),
+        (1, "api_filament_attributes_add_choice"),
     # Purge and Sweep Unused rebuild the field: DELETE it, POST it back, then
     # attr_migration.restore_extras. The DELETE wipes the extra on every record.
-    # No row describes the rebuild (the section's remove_choice row is the HIDE
-    # path), so its sites have no anchor.
-    ("routes_config_attrs.py", "api_filament_attributes_remove_choice", "HTTP DELETE field"): (1, None),
-    ("routes_config_attrs.py", "api_filament_attributes_remove_choice", "HTTP POST field"): (1, None),
+    # The schema rebuild's row describes them (Group 67.7; the remove_choice row
+    # above it is the HIDE path).
+    ("routes_config_attrs.py", "api_filament_attributes_remove_choice", "HTTP DELETE field"): (1, 'api_filament_attributes_remove_choice'),
+    ("routes_config_attrs.py", "api_filament_attributes_remove_choice", "HTTP POST field"): (1, 'api_filament_attributes_remove_choice'),
     ("routes_config_attrs.py", "api_filament_attributes_remove_choice", "attr_migration.restore_extras"):
-        (1, None),
-    ("routes_config_attrs.py", "api_filament_attributes_sweep_unused", "HTTP DELETE field"): (1, None),
-    ("routes_config_attrs.py", "api_filament_attributes_sweep_unused", "HTTP POST field"): (1, None),
+        (1, "api_filament_attributes_remove_choice"),
+    ("routes_config_attrs.py", "api_filament_attributes_sweep_unused", "HTTP DELETE field"): (1, 'api_filament_attributes_sweep_unused'),
+    ("routes_config_attrs.py", "api_filament_attributes_sweep_unused", "HTTP POST field"): (1, 'api_filament_attributes_sweep_unused'),
     ("routes_config_attrs.py", "api_filament_attributes_sweep_unused", "attr_migration.restore_extras"):
-        (1, None),
+        (1, "api_filament_attributes_sweep_unused"),
     # The HIDE path, the default.
     ("routes_config_attrs.py", "api_filament_attributes_remove_choice",
      "routes_config_attrs._strip_choice_from_carriers"): (1, "/api/filament_attributes/remove_choice"),
@@ -441,31 +446,31 @@ WRITE_SITES = {
 
     # --- routes_inventory.py: the wizard, vendors, creates, /api/spool/update ---
     ("routes_inventory.py", "_take_archived_off", "update_spool"): (1, "_take_archived_off"),
-    ("routes_inventory.py", "api_create_filament", "create_filament"): (1, None),
+    ("routes_inventory.py", "api_create_filament", "create_filament"): (1, 'api_create_filament'),
     ("routes_inventory.py", "api_create_inventory_wizard", "create_filament"):
         (1, "api_create_inventory_wizard"),
     ("routes_inventory.py", "api_create_inventory_wizard", "create_spool"):
         (1, "api_create_inventory_wizard"),
-    ("routes_inventory.py", "api_create_vendor", "create_vendor"): (1, None),
+    ("routes_inventory.py", "api_create_vendor", "create_vendor"): (1, 'api_create_vendor'),
     ("routes_inventory.py", "api_edit_spool_wizard", "update_filament"): (1, "api_edit_spool_wizard"),
     ("routes_inventory.py", "api_edit_spool_wizard", "update_spool"): (1, "api_edit_spool_wizard"),
-    ("routes_inventory.py", "api_external_fields_add_choice", "update_extra_field_choices"): (1, None),
+    ("routes_inventory.py", "api_external_fields_add_choice", "update_extra_field_choices"): (1, 'api_external_fields_add_choice'),
     # With and without the archive edge (the weigh screens' Auto-Archive switch).
     ("routes_inventory.py", "api_spool_update", "update_spool"): (2, "/api/spool/update"),
     # Group 63.2: the take-off of a spool its write archived in place.
     ("routes_inventory.py", "api_spool_update", "archive_takeoff.take_off"): (1, "/api/spool/update"),
     # Re-orders the field definitions, echoing every other property back.
-    ("routes_inventory.py", "api_spoolman_restore_field_order", "HTTP POST field"): (1, None),
+    ("routes_inventory.py", "api_spoolman_restore_field_order", "HTTP POST field"): (1, 'api_spoolman_restore_field_order'),
     ("routes_inventory.py", "api_update_vendor", "update_vendor_or_raise"): (1, "PATCH /api/vendors/<id>"),
 
     # --- routes_locations.py: location delete, record deletes, Merge Filament ---
-    ("routes_locations.py", "api_delete_filament", "delete_filament"): (1, None),
-    ("routes_locations.py", "api_delete_filament", "delete_spool"): (1, None),
+    ("routes_locations.py", "api_delete_filament", "delete_filament"): (1, 'api_delete_filament'),
+    ("routes_locations.py", "api_delete_filament", "delete_spool"): (1, 'api_delete_filament'),
     ("routes_locations.py", "api_delete_location", "update_spool"): (1, "`/api/locations` DELETE cascade"),
     # A toolhead row's delete: its spools unassigned or un-deployed.
     ("routes_locations.py", "api_delete_location", "logic.perform_toolhead_delete_cascade"):
         (1, "`/api/locations` DELETE cascade"),
-    ("routes_locations.py", "api_delete_spool", "delete_spool"): (1, None),
+    ("routes_locations.py", "api_delete_spool", "delete_spool"): (1, 'api_delete_spool'),
     ("routes_locations.py", "api_merge_filament", "delete_filament"): (1, "api_merge_filament"),
     ("routes_locations.py", "api_merge_filament", "update_spool_or_raise"): (1, "api_merge_filament"),
     # Group 66.9: Merge manufacturer (the carry, each filament moved, the delete), and the
@@ -506,12 +511,12 @@ WRITE_SITES = {
     ("spoolman_api.py", "delete_filament", "HTTP DELETE filament"): (1, None),
     ("spoolman_api.py", "delete_spool", "HTTP DELETE spool"): (1, None),
     ("spoolman_api.py", "delete_vendor", "HTTP DELETE vendor"): (1, None),
-    ("spoolman_api.py", "ensure_extra_field", "HTTP POST field"): (2, None),
-    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP DELETE field"): (1, None),
-    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP POST field"): (1, None),
-    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "attr_migration.restore_extras"): (1, None),
-    ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field"): (3, None),
-    ("spoolman_api.py", "update_extra_field_choices", "HTTP POST field"): (1, None),
+    ("spoolman_api.py", "ensure_extra_field", "HTTP POST field"): (2, 'ensure_extra_field'),
+    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP DELETE field"): (1, 'ensure_filament_attributes_cleaned'),
+    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "HTTP POST field"): (1, 'ensure_filament_attributes_cleaned'),
+    ("spoolman_api.py", "ensure_filament_attributes_cleaned", "attr_migration.restore_extras"): (1, 'ensure_filament_attributes_cleaned'),
+    ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field"): (3, 'ensure_required_extras'),
+    ("spoolman_api.py", "update_extra_field_choices", "HTTP POST field"): (1, 'update_extra_field_choices'),
     ("spoolman_api.py", "update_filament", "HTTP PATCH filament"): (1, None),
     ("spoolman_api.py", "update_filament_or_raise", "update_filament"): (1, "update_filament_or_raise"),
     ("spoolman_api.py", "update_spool", "HTTP PATCH spool"): (1, None),
@@ -1462,10 +1467,12 @@ def test_an_anchor_missing_from_the_section_is_reported():
         ("logic.py", "unknown_writer", "update_spool"): (1, "unknown_writer"),
         ("logic.py", "after_the_section", "update_spool"): (1, "after_the_section"),
         ("logic.py", "unanchored", "update_filament_or_raise"): (1, None),
-        ("logic.py", "a_create", "create_spool"): (1, None),      # optional: fine
+        ("logic.py", "a_create", "create_spool"): (1, None),      # needed since Group 67.7
         ("logic.py", "a_named_delete", "delete_spool"): (1, "nowhere"),  # given: checked
+        ("logic.py", "an_http_line", "HTTP POST spool"): (1, None),       # optional: fine
     }
     assert anchor_problems(registry, section) == [
+        "logic.py  a_create  -> create_spool: no doc anchor",
         "logic.py  a_named_delete  -> delete_spool: 'nowhere' is not in the section",
         "logic.py  after_the_section  -> update_spool: 'after_the_section' is not in the section",
         "logic.py  unanchored  -> update_filament_or_raise: no doc anchor",

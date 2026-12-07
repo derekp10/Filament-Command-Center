@@ -16,10 +16,13 @@ import archive_takeoff  # Group 63.2: a stuck spool's take-off, tried before a m
 
 
 def _active_print_info_for_location(location_str, printer_map=None):
-    """If `location_str` is a toolhead whose printer is currently PRINTING/
-    PAUSED/BUSY, return {'printer_name', 'state', 'toolhead'} so a warning
-    can be surfaced. Returns None otherwise (not a toolhead, printer idle,
-    or probe failed — fail open, never block moves).
+    """If `location_str` is a toolhead whose printer is mid-print, return
+    {'printer_name', 'state', 'toolhead'} so a warning can be surfaced. Mid-print
+    is prusalink_api.get_printer_state's `is_active`: PRINTING, PAUSING or
+    RESUMING. PAUSED and BUSY are not (13.8: a pause is when a person swaps
+    filament). Returns None otherwise (not a toolhead, printer idle, or probe
+    failed — fail open, never block moves), except that a printer the page saw
+    printing still answers PRINTING when the probe fails (Group 40.3 review, C1).
 
     Used as a shared backend pre-flight so every spool-move surface
     (manage_contents add/remove, smart_move, identify_scan assignment,

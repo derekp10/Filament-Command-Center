@@ -6,7 +6,7 @@ accumulator (scripts.html's keydown block, lifted as it is), in `isolated_page` 
 chromium with no route to any network) through test_slow_scan_slash_js's `scan_page`, so
 it runs under --offline. The keys are typed on its fake clock.
 
-The defect: the search is a Bootstrap offcanvas (z 1045). Opened with a mountOverlay up
+The defect: the search is a Bootstrap offcanvas (z 1090). Opened with a mountOverlay up
 (z 20000 and over: the audit's 🧺 list, Done's question, the legacy picker, Find under
 the ⌨️ shortcut list), it opened behind it, and its box took the keyboard 400 ms later,
 so the next scan was typed into a box nobody could see. The real dashboard's cases are

@@ -632,12 +632,13 @@ def api_dashboard_pulse():
                     'audit_location': logs_payload.get('audit_location', ''),
                     'audit_end': logs_payload.get('audit_end'),
                     'undo_available': logs_payload.get('undo_available', False),
-                    # L298 Phase 3 — the bulk-move signal must ride the DERIVED
-                    # status section too. A paused Activity Log swaps 'logs' out
-                    # for 'status' (inv_core.js _dashboardPulseTick), so without
-                    # these two keys a paused tab got NO bulk-move signal at all:
-                    # the idle watchdog could cancel the session server-side
-                    # while the deck kept painting a live SCAN DEST / COMMIT tile.
+                    # L298 Phase 3 — the bulk-move signal rides the DERIVED status
+                    # section too, so a caller that asks for 'status' without 'logs'
+                    # still hears it. When this was written a paused Activity Log
+                    # asked for 'status' instead of 'logs'; since 2026-08-05 a pause
+                    # freezes only the drawing and the page always asks for 'logs'
+                    # (inv_core.js _dashboardPulseTick), so no page asks for
+                    # 'status' alone today (Group 67.7).
                     'bulk_move_active': logs_payload.get('bulk_move_active', False),
                     'bulk_move_stage': logs_payload.get('bulk_move_stage', 'idle'),
                 }

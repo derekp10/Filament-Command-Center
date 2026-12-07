@@ -3592,10 +3592,12 @@ window._syncAuditSignal = _syncAuditSignal;
 // button into a disguised Cancel.
 //
 // Phase 3 factored this out of _renderLogsPayload because BOTH heartbeat shapes
-// must apply it. When the Activity Log is paused, _dashboardPulseTick drops the
-// 'logs' section and asks for 'status' instead — so the logs-only sync left a
-// paused tab with no bulk-move signal at all while the server-side idle watchdog
-// (which rides /api/logs) could still cancel the session underneath it.
+// carry the signal: the 'logs' section and the derived 'status' one. When it was
+// written, a paused Activity Log asked for 'status' instead of 'logs', so a
+// logs-only sync left a paused tab deaf while the server's idle watchdog could
+// cancel the session under it. Since 2026-08-05 a pause freezes only the drawing
+// and the tick always asks for 'logs' (updateLogState), so no page asks for
+// 'status' alone today (Group 67.7).
 const _syncBulkMoveSignal = (src) => {
     if (!src || src.bulk_move_active === undefined) return;
     const stage = src.bulk_move_active ? (src.bulk_move_stage || 'awaiting_source') : 'idle';

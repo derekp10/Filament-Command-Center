@@ -1502,9 +1502,6 @@ body {
 .max-h-70vh {
     max-height: 70vh !important;
 }
-.fcc-modal-top {
-    z-index: 2000 !important;
-}
 .fcc-offcanvas-search {
     width: 31.25rem !important;
     max-width: 100vw !important;
@@ -1668,15 +1665,11 @@ body {
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
 }
 
-/* --- NUCLEAR Z-INDEX FIX --- */
-#queueModal,
-#spoolModal,
-#filamentModal,
-#actionModal,
-#safetyModal,
-#confirmModal {
-    z-index: 1100 !important;
-}
+/* Modal stacking is inv_core.js's show.bs.modal handler: it sets each modal's
+   z-index inline with !important (1055, then 10 more per modal already open),
+   which no stylesheet rule can beat, so a z-index rule for a modal does nothing
+   here. Group 67.7 took out two that never applied (1100 for six modals, and
+   .fcc-modal-top's 2000). */
 
 /* A gating dialog takes clicks only once it is fully shown.
    Fading OUT: it still paints and still takes clicks, and FCC re-arms it with the
