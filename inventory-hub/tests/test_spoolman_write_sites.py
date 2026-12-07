@@ -529,7 +529,8 @@ WRITE_SITES = {
     ("spoolman_api.py", "ensure_filament_attributes_cleaned", "attr_migration.restore_extras"): (1, 'ensure_filament_attributes_cleaned'),
     ("spoolman_api.py", "_check_fcc_fields", "ensure_extra_field"): (1, '_check_fcc_fields'),
     ("spoolman_api.py", "ensure_required_extras", "_check_fcc_fields"): (1, 'ensure_required_extras'),
-    ("spoolman_api.py", "recheck_fields", "_check_fcc_fields"): (1, 'recheck_fields'),
+    # The review of D1: its last pass looks again at the fields found not set up.
+    ("spoolman_api.py", "recheck_fields", "_check_fcc_fields"): (2, 'recheck_fields'),
     ("spoolman_api.py", "start_field_recheck", "recheck_fields (as a value)"): (1, 'start_field_recheck'),
     ("spoolman_api.py", "update_extra_field_choices", "HTTP POST field"): (1, 'update_extra_field_choices'),
     ("spoolman_api.py", "update_filament", "HTTP PATCH filament"): (1, None),

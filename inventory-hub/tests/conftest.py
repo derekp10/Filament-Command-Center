@@ -2480,6 +2480,11 @@ def _fresh_read_log_limiter():
         wake = getattr(spoolman_api, "_FIELD_RECHECK_WAKE", None)
         if wake is not None:
             wake.clear()
+        # ...and the re-check starts each test with nothing to check, not started (the
+        # review of D1: a test that ran FCC's start left every field for the next one's).
+        recheck = getattr(spoolman_api, "_FIELD_RECHECK", None)
+        if isinstance(recheck, dict):
+            recheck.update({"started": False, "unchecked": [], "missing": []})
 
     _fresh()
     yield

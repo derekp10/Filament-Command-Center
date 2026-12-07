@@ -248,25 +248,59 @@ def _refusal_said(body):
 # Group 67's D1 (2): a save Spoolman refused for a field it doesn't know is said in the
 # Activity Log at most once every 10 minutes per field (a move of 20 spools is one line).
 _UNKNOWN_FIELD_SAY_EVERY_S = 600.0
-_UNKNOWN_FIELD_SAID = {}          # field key -> time.monotonic() of its last line
+_UNKNOWN_FIELD_SAID = {}          # (entity, field key) -> time.monotonic() of its last line
 _UNKNOWN_FIELD_LOCK = threading.Lock()
+# The records a field is on, named where a label is shared (needs_label_print, product_url
+# and purchase_url are spool fields and filament fields alike).
+_ENTITY_WORDS = {"spool": "spools", "filament": "filaments", "vendor": "manufacturers"}
 
 
-def _fcc_field_label(key):
-    """FCC's label for one of its extra fields (whichever entity's), or None."""
+def _fcc_field_label(key, entity=None):
+    """FCC's label for one of its extra fields: `entity`'s, or with no entity whichever
+    entity's has the key; None for a key that isn't FCC's (on that entity)."""
+    if entity is not None:
+        return _FCC_EXTRA_FIELD_LABELS.get(entity, {}).get(key)
     for labels in _FCC_EXTRA_FIELD_LABELS.values():
         if key in labels:
             return labels[key]
     return None
 
 
+def _field_name(entity, label):
+    """A field as FCC's lines name it: its label, with the records that carry it when
+    another kind of record has a field of the same label (the review of D1: the start's
+    list read "Needs Label Print, Needs Label Print")."""
+    shared = sum(1 for labels in _FCC_EXTRA_FIELD_LABELS.values() if label in labels.values()) > 1
+    return f"{label} on {_ENTITY_WORDS.get(entity, entity)}" if shared else label
+
+
+def _fcc_adds_field(key, entity=None):
+    """True for one of FCC's fields its start sets up itself (the REQUIRED_*_EXTRAS), False
+    for one only the update's setup script adds (setup_fields.py), None for a key that
+    isn't FCC's (on that entity). With no entity, whichever entity has the key: no key is
+    FCC's to add on one entity and the setup script's alone on another
+    (tests/test_fields_said_67_d1.py)."""
+    own = {(e, k) for e, required in (("filament", REQUIRED_FILAMENT_EXTRAS), ("spool", REQUIRED_SPOOL_EXTRAS),
+                                     ("vendor", REQUIRED_VENDOR_EXTRAS)) for k, _n, _t in required}
+    entities = [entity] if entity is not None else list(_FCC_EXTRA_FIELD_TYPES)
+    kinds = [(e, key) in own for e in entities if key in _FCC_EXTRA_FIELD_TYPES.get(e, {})]
+    return any(kinds) if kinds else None
+
+
 def _unknown_field_words(key):
-    """refusal_words' words for a save Spoolman refused for a field it doesn't know."""
+    """refusal_words' words for a save Spoolman refused for a field it doesn't know: what
+    puts it right. A restart, for a field FCC sets up itself; the update, for one only its
+    setup script adds (the review of D1: "Restart FCC" for every one of FCC's fields sent a
+    person to restart FCC, maybe mid-print, for a field no restart sets up)."""
     label = _fcc_field_label(key)
-    if label:
+    if not label:
+        return f"Spoolman refused it: it has no field named \u201c{key}\u201d."
+    if _fcc_adds_field(key):
         return (f"Spoolman refused it: FCC's field \u201c{label}\u201d isn't set up in Spoolman. Restart "
                 f"FCC: when it starts it sets up what it can, and the Activity Log says what's still missing.")
-    return f"Spoolman refused it: it has no field named \u201c{key}\u201d."
+    return (f"Spoolman refused it: FCC's field \u201c{label}\u201d isn't set up in Spoolman. Run FCC's update "
+            f"again: its setup script sets it up, and the Activity Log says what's still missing when FCC "
+            f"starts.")
 
 
 def _unknown_field_in(said):
@@ -284,7 +318,7 @@ def _unknown_field_key(err):
     return _unknown_field_in(_refusal_said(m.group(2).strip())) if m else None
 
 
-def _say_unknown_field(err):
+def _say_unknown_field(err, entity=None):
     """Group 67's D1 (Derek, 2026-12-07: a field that isn't set up "probably should be a
     bigger issue and be brought to the attention both in the activity log, and in the
     server logs"): a save Spoolman refused for a field it doesn't know is ONE red Activity
@@ -293,7 +327,13 @@ def _say_unknown_field(err):
     door says it; at most once every 10 minutes per field, since the Activity Log keeps its
     last 50 lines and the start's line can be gone by then. It also cuts short a pause of
     FCC's re-check of its fields (recheck_fields), when one is waiting for Spoolman.
-    Never raises."""
+    The review of D1: `err` is the refusal as the write helper worded it for
+    LAST_SPOOLMAN_ERROR, handed over itself (read back from that module global, another
+    thread's write could have replaced it in between), and `entity` the kind of record the
+    helper writes, which names a field whose label another kind of record's field shares
+    ("“Needs Label Print” on spools"), keeps each one's 10 minutes apart, and says what puts
+    it right: a restart for a field FCC sets up itself, the update for one only its setup
+    script adds (a restart sets up no such field). Never raises."""
     try:
         key = _unknown_field_key(err)
         if not key:
@@ -301,15 +341,21 @@ def _say_unknown_field(err):
         _FIELD_RECHECK_WAKE.set()
         now = time.monotonic()
         with _UNKNOWN_FIELD_LOCK:
-            last = _UNKNOWN_FIELD_SAID.get(key)
+            last = _UNKNOWN_FIELD_SAID.get((entity, key))
             if last is not None and now - last < _UNKNOWN_FIELD_SAY_EVERY_S:
                 return
-            _UNKNOWN_FIELD_SAID[key] = now
-        label = _fcc_field_label(key)
+            _UNKNOWN_FIELD_SAID[(entity, key)] = now
+        label = _fcc_field_label(key, entity)
         if label:
-            msg = (f"🛑 Spoolman refused a save: FCC's field \u201c{state.esc(label)}\u201d isn't set up in "
-                   f"Spoolman, so every save that uses it fails. Restart FCC: when it starts it sets up what it "
-                   f"can, and says here what's still missing. The server log (hub.log) has Spoolman's answer.")
+            where = f" on {_ENTITY_WORDS.get(entity, entity)}" if entity and _field_name(entity, label) != label else ""
+            if _fcc_adds_field(key, entity):
+                todo = "Restart FCC: when it starts it sets up what it can, and says here what's still missing."
+            else:
+                todo = ("Run FCC's update again: its setup script sets it up, and FCC says here what's still "
+                        "missing when it starts.")
+            msg = (f"🛑 Spoolman refused a save: FCC's field \u201c{state.esc(label)}\u201d{where} isn't set up in "
+                   f"Spoolman, so every save that uses it fails. {todo} The server log (hub.log) has Spoolman's "
+                   f"answer.")
         else:
             msg = (f"🛑 Spoolman refused a save: it has no field named \u201c{state.esc(key)}\u201d, so every save "
                    f"that uses that field fails. The server log (hub.log) has Spoolman's answer.")
@@ -1788,8 +1834,9 @@ def update_spool(sid, data, archive_on_empty=True):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update spool {sid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "spool")
     except Exception as e:
         state.logger.error(f"API Error updating spool {sid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -1977,8 +2024,9 @@ def create_spool(data):
             LAST_SPOOLMAN_ERROR = None
             return r.json()
         state.logger.error(f"Failed to create spool: {r.status_code} - {r.text}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {r.text[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "spool")
     except Exception as e:
         state.logger.error(f"API Error creating spool: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2687,8 +2735,9 @@ def update_filament(fid, data):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update filament {fid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "filament")
     except Exception as e:
         state.logger.error(f"API Error updating filament {fid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2725,8 +2774,9 @@ def create_filament(data):
             LAST_SPOOLMAN_ERROR = None
             return r.json()
         state.logger.error(f"Failed to create filament: {r.status_code} - {r.text}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {r.text[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "filament")
     except Exception as e:
         state.logger.error(f"API Error creating filament: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2919,8 +2969,9 @@ def create_vendor(data):
             return r.json()
         err_body = r.text
         state.logger.error(f"Failed to create vendor: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "vendor")
     except Exception as e:
         state.logger.error(f"API Error creating vendor: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2987,8 +3038,9 @@ def update_vendor(vid, data):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update vendor {vid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
-        _say_unknown_field(LAST_SPOOLMAN_ERROR)
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "vendor")
     except Exception as e:
         state.logger.error(f"API Error updating vendor {vid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -3313,7 +3365,8 @@ def ensure_required_extras():
         first): an INFO line, and the field waits for start_field_recheck, which checks
         it again once Spoolman answers. Never red: a field stays set up once it is (the
         review of Group 67, B2). When Spoolman doesn't answer a first read of its spool
-        fields, every field waits so, and nothing more is tried.
+        fields, every field waits so, and nothing more is tried. The fields it found not
+        set up wait too, for the re-check's last pass to look at again (the review of D1).
     A normal start writes nothing. A stand-in for ensure_extra_field that answers None
     leaves no note and counts as neither. Returns nothing (the write-site canary's
     RETURNS_NOTHING)."""
@@ -3324,11 +3377,12 @@ def ensure_required_extras():
         # Spoolman isn't answering: nothing is tried, and every field waits for the
         # re-check (a try of each would hold FCC's start up to 5 s apiece).
         why = str(spool_fields[1] or "").strip().rstrip(".")
-        found["unsure"] = [(item[3], why) for item in items]
+        found["unsure"] = [(_field_name(item[1], item[3]), why) for item in items]
         found["pending"] = list(items)
     else:
         _check_fcc_fields(items, found, lists={"spool": spool_fields})
     _FIELD_RECHECK["unchecked"] = list(found["pending"])
+    _FIELD_RECHECK["missing"] = list(found["missing_items"])
     _say_fields(found, _FIELDS_AT_START)
 
 
@@ -3345,9 +3399,10 @@ _FIELDS_LOG_TAIL = "The server log (hub.log) has the details."
 
 def _fields_found():
     """What a check of FCC's fields found (_check_fcc_fields fills it, _say_fields says
-    it): labels set up, (label, why) FCC couldn't check, (label, Spoolman's label, why)
-    kept, (label, why) not set up, and the items still to check (pending)."""
-    return {"added": [], "unsure": [], "labels_kept": [], "missing": [], "pending": []}
+    it): names set up, (name, why) FCC couldn't check, (name, Spoolman's label, why) kept,
+    (name, why) not set up, the items still to check (pending) and the items not set up
+    (missing_items)."""
+    return {"added": [], "unsure": [], "labels_kept": [], "missing": [], "pending": [], "missing_items": []}
 
 
 def _fields_to_check():
@@ -3392,14 +3447,16 @@ def _check_fcc_fields(items, found, lists=None):
     """Check each of `items` (_fields_to_check's shape) in Spoolman: set up an "add" field
     that is missing (ensure_extra_field, its answer read), and look for a "check" field in
     its entity's field list (read once per entity, or given in `lists` as
-    {entity: (keys, why)}). What it finds goes into `found` (_fields_found), the items
-    FCC couldn't check into its "pending", for the re-check; a field that isn't set up is
-    an ERROR server-log line here or in ensure_extra_field. Returns nothing (the
-    write-site canary's RETURNS_NOTHING): its caller says `found`."""
+    {entity: (keys, why)}). What it finds goes into `found` (_fields_found), each field
+    named as _field_name names it, the items FCC couldn't check into its "pending", for the
+    re-check, and those not set up into its "missing_items", for the re-check's last pass;
+    a field that isn't set up is an ERROR server-log line here or in ensure_extra_field.
+    Returns nothing (the write-site canary's RETURNS_NOTHING): its caller says `found`."""
     lists = {} if lists is None else lists
     pending = found["pending"]
     for item in items:
         kind, entity, key, label, ftype = item
+        name = _field_name(entity, label)
         if kind == "add":
             forget_field_note()
             ok = ensure_extra_field(entity, key, label, ftype)
@@ -3407,24 +3464,26 @@ def _check_fcc_fields(items, found, lists=None):
             why = str(note.get("why") or "").strip().rstrip(".")
             if ok is False:
                 if note.get("unsure"):
-                    found["unsure"].append((label, why))
+                    found["unsure"].append((name, why))
                     pending.append(item)
                 else:
-                    found["missing"].append((label, why))
+                    found["missing"].append((name, why))
+                    found["missing_items"].append(item)
             elif ok:
                 if note.get("added"):
-                    found["added"].append(label)
+                    found["added"].append(name)
                 if note.get("label_kept") is not None:
-                    found["labels_kept"].append((label, str(note.get("label_kept")), why))
+                    found["labels_kept"].append((name, str(note.get("label_kept")), why))
             continue
         if entity not in lists:
             lists[entity] = _read_field_keys(entity)
         keys, unread = lists[entity]
         if keys is None:
-            found["unsure"].append((label, str(unread or "").strip().rstrip(".")))
+            found["unsure"].append((name, str(unread or "").strip().rstrip(".")))
             pending.append(item)
         elif key not in keys:
-            found["missing"].append((label, _SCRIPT_ADDS))
+            found["missing"].append((name, _SCRIPT_ADDS))
+            found["missing_items"].append(item)
             state.logger.error(
                 f"FCC's field {entity}/{key} ({label}) isn't in Spoolman, and FCC doesn't add it itself: "
                 f"setup-and-rebuild/setup_fields.py does, at every update (a {ftype} field"
@@ -3479,7 +3538,7 @@ def _say_fields(found, when):
         listed = "; ".join(f"{esc(n)} (it reads \u201c{esc(old)}\u201d there" + (f"; {esc(w)}" if w else "") + ")"
                            for n, old, w in labels_kept)
         state.add_log_entry(
-            f"⚠️ {when}Spoolman kept the old label for {len(labels_kept)} of its fields: {listed}. Saves still "
+            f"⚠️ {when}Spoolman kept the old label for {len(labels_kept)} of FCC's fields: {listed}. Saves still "
             f"work: only Spoolman's own label is out of date.", "WARNING", "ffaa00")
         said = True
     if missing:
@@ -3495,8 +3554,9 @@ def _say_fields(found, when):
 
 # Group 67's D1 (3): the fields FCC couldn't check at its start, checked again once
 # Spoolman answers, on a thread of their own (start_field_recheck, from app.py's __main__
-# in the serving process only: nothing starts it at import).
-_FIELD_RECHECK = {"started": False, "unchecked": []}
+# in the serving process only: nothing starts it at import), and the fields the start
+# found not set up, which the re-check's last pass looks at again (the review of D1).
+_FIELD_RECHECK = {"started": False, "unchecked": [], "missing": []}
 _FIELD_RECHECK_LOCK = threading.Lock()
 # Set by a save Spoolman refused for a field it doesn't know (_say_unknown_field):
 # Spoolman is answering, so the re-check need not wait out its pause.
@@ -3513,17 +3573,19 @@ def fields_unchecked():
 def start_field_recheck():
     """Start the re-check of the fields FCC couldn't check at its start, on a daemon thread
     named "fcc-field-recheck": once per process, and only with a field to check
-    (_FIELD_RECHECK["started"] says whether it did). Called from app.py's __main__, in the
-    serving process only. Returns nothing: the re-check says its own outcome."""
+    (_FIELD_RECHECK["started"] says whether it did), handing it the fields the start found
+    not set up too, for its last pass. Called from app.py's __main__, in the serving
+    process only. Returns nothing: the re-check says its own outcome."""
     with _FIELD_RECHECK_LOCK:
         items = list(_FIELD_RECHECK.get("unchecked") or [])
         if _FIELD_RECHECK.get("started") or not items:
             return
         _FIELD_RECHECK["started"] = True
-    threading.Thread(target=recheck_fields, args=(items,), name="fcc-field-recheck", daemon=True).start()
+        missing = list(_FIELD_RECHECK.get("missing") or [])
+    threading.Thread(target=recheck_fields, args=(items, missing), name="fcc-field-recheck", daemon=True).start()
 
 
-def recheck_fields(items, waits=None, wait=None):
+def recheck_fields(items, missing=None, waits=None, wait=None):
     """Check `items` again (Group 67's D1 (3): a field FCC couldn't check at its start is no
     alarm; FCC checks it on its own once Spoolman answers). Each pass waits its pause
     (`waits`, else _FIELD_RECHECK_WAITS_S with its last pause repeated; a refused save cuts
@@ -3531,13 +3593,18 @@ def recheck_fields(items, waits=None, wait=None):
     a read of its spool fields, then checks each field still unchecked as the start does,
     and says what that pass found (_say_fields: a field it set up, a label kept, a field
     that isn't set up in red). A field whose answer was lost again waits for the next pass.
-    Once every field is checked with nothing said, one line says they all were set up.
-    Given `waits`, it stops after the last of them (tests). Never raises."""
+    The pass that leaves nothing unchecked also looks again at the fields found not set up
+    before (`missing`: the start's, then any earlier pass's), so its last line says where
+    every field stands: the red line for what still isn't set up, else "✅ … every one of
+    its fields was set up" (the review of D1: it looked only at the fields the start
+    couldn't check, so its ✅ could sit on top of the start's red line while that field was
+    still missing, and a ✅ came only when no pass had said anything). Given `waits`, it
+    stops after the last of them (tests). Never raises."""
     pending = list(items or [])
     if not pending:
         return
+    stale = list(missing or [])     # found not set up before: looked at again once nothing waits
     wait = wait or _FIELD_RECHECK_WAKE.wait
-    said = False
     turn = 0
     try:
         while pending:
@@ -3554,13 +3621,20 @@ def recheck_fields(items, waits=None, wait=None):
             if spool_fields[0] is None:
                 continue                    # Spoolman isn't answering yet: nothing tried
             found = _fields_found()
-            _check_fcc_fields(pending, found, lists={"spool": spool_fields})
+            lists = {"spool": spool_fields}
+            _check_fcc_fields(pending, found, lists=lists)
+            if not found["pending"] and stale:
+                _check_fcc_fields(stale, found, lists=lists)
+                stale = []
             pending = found["pending"]
+            if pending:
+                stale.extend(found["missing_items"])    # said now, and looked at again at the end
             _FIELD_RECHECK["unchecked"] = list(pending)
+            _FIELD_RECHECK["missing"] = list(stale) if pending else list(found["missing_items"])
             found["unsure"] = []            # checked again at the next pass, and said then
-            said = _say_fields(found, _FIELDS_ON_RECHECK) or said
-        if not said:
-            state.add_log_entry(f"✅ {_FIELDS_ON_RECHECK}every one of its fields was set up in Spoolman.", "INFO")
+            _say_fields(found, _FIELDS_ON_RECHECK)
+            if not pending and not found["missing"]:
+                state.add_log_entry(f"✅ {_FIELDS_ON_RECHECK}every one of its fields was set up in Spoolman.", "INFO")
     except Exception as e:
         state.logger.error(f"FCC's re-check of its Spoolman fields stopped: {e}")
 

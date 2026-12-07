@@ -23,6 +23,15 @@ Then "build all three" of what was offered:
    (start_field_recheck, from app.py's __main__ in the serving process only), then says
    how it went; a save refused for a field Spoolman doesn't know wakes that re-check.
 
+The review of D1 (two reviewers, 2026-12-07): the re-check's closing ✅ could sit on top of
+a red line that was still true (once every field it waited on is checked, it now looks
+again at those found missing), a refused save said "Restart FCC" for a field only the
+update's setup script adds (it now says to run the update), a field whose label another
+kind of record's field shares is named with the records that carry it, the save's red
+line is said from the refusal the helper worded (not the module global another thread
+may have replaced), and app.py sets up FCC's fields in the serving process only, as it
+starts the re-check there.
+
 Spoolman 0.27.1's refusal, read on dev on 2026-12-07 (a PATCH of the test suite's own
 vendor #41 with a made-up extra; nothing written): HTTP 400
 {"message":"Unknown extra field __fcc_probe_unknown__."}. The repo's Spoolman fake words
@@ -66,6 +75,15 @@ SAVE_WORDS = ("Spoolman refused it: FCC's field “Pre-Box Location (system)” 
               "Restart FCC: when it starts it sets up what it can, and the Activity Log says what's still "
               "missing.")
 REAL_REFUSAL = (400, {"message": "Unknown extra field fcc_pre_box_location."})
+# A field only the update's setup script adds: no restart sets it up (the review of D1).
+SCRIPT_SAVE_LINE = ("🛑 Spoolman refused a save: FCC's field “Spool Type” isn't set up in Spoolman, so every "
+                    "save that uses it fails. Run FCC's update again: its setup script sets it up, and FCC says "
+                    "here what's still missing when it starts. The server log (hub.log) has Spoolman's answer.")
+SCRIPT_SAVE_WORDS = ("Spoolman refused it: FCC's field “Spool Type” isn't set up in Spoolman. Run FCC's update "
+                     "again: its setup script sets it up, and the Activity Log says what's still missing when FCC "
+                     "starts.")
+LOG_TAIL = "The server log (hub.log) has the details."
+DONE = f"✅ {AGAIN}every one of its fields was set up in Spoolman."
 
 
 def _labels():
@@ -141,7 +159,7 @@ def sm(monkeypatch):
                         lambda msg, category="INFO", color_hex=None, meta=None: lines.append((category, msg)))
     monkeypatch.setattr(state.logger, "error", lambda msg, *a, **k: errors.append(str(msg)))
     if hasattr(spoolman_api, "_FIELD_RECHECK"):
-        monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK", {"started": False, "unchecked": []})
+        monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK", {"started": False, "unchecked": [], "missing": []})
     fake.lines, fake.errors = lines, errors
     return fake
 
@@ -210,6 +228,23 @@ def test_refusal_words_for_any_other_refusal_are_as_before():
         "Spoolman refused it: Value is not a string.")
 
 
+def test_refusal_words_for_a_field_only_the_setup_script_adds_say_to_run_the_update():
+    """The review of D1 (both reviewers): a restart sets up only the fields FCC adds
+    itself, so "Restart FCC" for a field only the update's setup script adds sent a person
+    to restart FCC, maybe mid-print, for nothing. RED on 212cc0f6: "Restart FCC"."""
+    assert spoolman_api.refusal_words('HTTP 400: {"message":"Unknown extra field spool_type."}') == SCRIPT_SAVE_WORDS
+
+
+def test_no_key_is_fccs_to_add_on_one_entity_and_the_setup_scripts_alone_on_another():
+    """refusal_words has no entity to go by (its words follow a save the person made), so
+    each key is one kind wherever it is: FCC's start sets it up, or only the setup script
+    does."""
+    own = {(e, k) for e, k, _n, _t in _required()}
+    for key in {k for keys in spoolman_api._FCC_EXTRA_FIELD_TYPES.values() for k in keys}:
+        kinds = {(e, key) in own for e, keys in spoolman_api._FCC_EXTRA_FIELD_TYPES.items() if key in keys}
+        assert len(kinds) == 1, key
+
+
 def _records(fake):
     fake.add("spool", 57, filament={"id": 12, "name": "Galaxy Black"}, location="SHELF-2",
              initial_weight=1000, used_weight=100)
@@ -217,33 +252,37 @@ def _records(fake):
     fake.add("vendor", 4, name="Sunlu")
 
 
+# Each helper, with the field its refusal names: one of the fields its kind of record has.
 WRITES = {
-    "update_spool": ("PATCH", "/api/v1/spool/57",
+    "update_spool": ("PATCH", "/api/v1/spool/57", "fcc_pre_box_location",
                      lambda: spoolman_api.update_spool(57, {"extra": {"fcc_pre_box_location": '"SHELF-2"'}})),
-    "update_filament": ("PATCH", "/api/v1/filament/12",
+    "update_filament": ("PATCH", "/api/v1/filament/12", "nozzle_temp_max",
                         lambda: spoolman_api.update_filament(12, {"extra": {"nozzle_temp_max": '"230"'}})),
-    "update_vendor": ("PATCH", "/api/v1/vendor/4",
+    "update_vendor": ("PATCH", "/api/v1/vendor/4", "website",
                       lambda: spoolman_api.update_vendor(4, {"extra": {"website": '"https://example.com"'}})),
-    "create_spool": ("POST", "/api/v1/spool",
+    "create_spool": ("POST", "/api/v1/spool", "fcc_pre_box_location",
                      lambda: spoolman_api.create_spool({"filament_id": 12, "extra": {"fcc_pre_box_location": '""'}})),
-    "create_filament": ("POST", "/api/v1/filament",
+    "create_filament": ("POST", "/api/v1/filament", "nozzle_temp_max",
                         lambda: spoolman_api.create_filament({"name": "Jet", "material": "PLA",
                                                               "extra": {"nozzle_temp_max": '"230"'}})),
-    "create_vendor": ("POST", "/api/v1/vendor",
+    "create_vendor": ("POST", "/api/v1/vendor", "website",
                       lambda: spoolman_api.create_vendor({"name": "Sunlu 2", "extra": {"website": '""'}})),
 }
+SAID_AS = {"fcc_pre_box_location": "Pre-Box Location (system)", "nozzle_temp_max": "Nozzle Temp Max",
+           "website": "Vendor Website"}
 
 
 @pytest.mark.parametrize("write", sorted(WRITES))
 def test_a_save_refused_for_a_field_spoolman_doesnt_know_is_one_red_line(sm, write):
     """Whatever the door, the write helper says it once, in the Activity Log and (ERROR
-    level, add_log_entry's copy) in the server log. RED on 71cc0c80: no line."""
+    level, add_log_entry's copy) in the server log, naming the field by its label on the
+    kind of record the helper writes. RED on 71cc0c80: no line."""
     _records(sm)
-    verb, path, call = WRITES[write]
-    sm.script(verb, path, REAL_REFUSAL)
+    verb, path, key, call = WRITES[write]
+    sm.script(verb, path, (400, {"message": f"Unknown extra field {key}."}))
     assert not call(), "the refusal still answers as a failure"
     assert spoolman_api.LAST_SPOOLMAN_ERROR.startswith("HTTP 400:"), spoolman_api.LAST_SPOOLMAN_ERROR
-    assert sm.lines == [("ERROR", SAVE_LINE)], sm.lines
+    assert sm.lines == [("ERROR", SAVE_LINE.replace("Pre-Box Location (system)", SAID_AS[key]))], sm.lines
 
 
 def test_the_red_line_is_said_once_every_10_minutes_per_field(sm):
@@ -256,7 +295,9 @@ def test_the_red_line_is_said_once_every_10_minutes_per_field(sm):
     sm.script("PATCH", "/api/v1/spool/57", (400, {"message": "Unknown extra field fcc_pre_audit_location."}))
     spoolman_api.update_spool(57, {"extra": {"fcc_pre_audit_location": '"SHELF-2:@2026-12-07"'}})
     assert len(sm.lines) == 2 and "“Pre-Audit Location (system)”" in sm.lines[1][1], "another field: its own line"
-    spoolman_api._UNKNOWN_FIELD_SAID["fcc_pre_box_location"] -= 601
+    said = spoolman_api._UNKNOWN_FIELD_SAID
+    for k in [k for k in said if "fcc_pre_box_location" in (k if isinstance(k, tuple) else (k,))]:
+        said[k] -= 601
     sm.script("PATCH", "/api/v1/spool/57", REAL_REFUSAL)
     spoolman_api.update_spool(57, {"extra": {"fcc_pre_box_location": '"SHELF-2"'}})
     assert sm.lines[2:] == [("ERROR", SAVE_LINE)], "said again once 10 minutes have passed"
@@ -276,6 +317,60 @@ def test_any_other_refusal_says_nothing_more(sm):
     sm.script("PATCH", "/api/v1/spool/57", (400, {"message": "Value is not a string."}))
     spoolman_api.update_spool(57, {"extra": {"fcc_pre_box_location": '"SHELF-2"'}})
     assert sm.lines == []
+
+
+def test_a_save_refused_for_a_field_only_the_setup_script_adds_says_to_run_the_update(sm):
+    """RED on 212cc0f6: "Restart FCC", which sets up no such field."""
+    _records(sm)
+    sm.script("PATCH", "/api/v1/spool/57", (400, {"message": "Unknown extra field spool_type."}))
+    spoolman_api.update_spool(57, {"extra": {"spool_type": '"Cardboard"'}})
+    assert sm.lines == [("ERROR", SCRIPT_SAVE_LINE)], sm.lines
+
+
+def test_a_save_refused_for_a_field_two_kinds_of_record_share_says_which_records_carry_it(sm):
+    """Needs Label Print is a spool field and a filament field. RED on 212cc0f6: the line
+    didn't say which, and the two shared one 10-minute limit (the filament's went
+    unsaid)."""
+    _records(sm)
+    sm.script("PATCH", "/api/v1/spool/57", (400, {"message": "Unknown extra field needs_label_print."}))
+    spoolman_api.update_spool(57, {"extra": {"needs_label_print": "true"}})
+    sm.script("PATCH", "/api/v1/filament/12", (400, {"message": "Unknown extra field needs_label_print."}))
+    spoolman_api.update_filament(12, {"extra": {"needs_label_print": "true"}})
+    assert [m for _c, m in sm.lines] == [
+        SCRIPT_SAVE_LINE.replace("“Spool Type”", "“Needs Label Print” on spools"),
+        SCRIPT_SAVE_LINE.replace("“Spool Type”", "“Needs Label Print” on filaments")], sm.lines
+
+
+@pytest.mark.parametrize("write", sorted(WRITES))
+def test_the_red_line_names_the_refusal_its_own_write_got(sm, write):
+    """The review of D1 (A3): the helpers said the line from LAST_SPOOLMAN_ERROR read
+    again, a module global another thread's write can replace between the two (a print
+    charge's success blanks it). Here another write's success lands at that very moment: a
+    line trace blanks the global just before the helper's call of _say_unknown_field. Each
+    of the six, since the fix is in each. RED on 212cc0f6: no line."""
+    import linecache
+    _records(sm)
+    verb, path, key, call = WRITES[write]
+    src = os.path.normcase(os.path.abspath(spoolman_api.__file__))
+
+    def local(frame, event, arg):
+        if event == "line" and "_say_unknown_field(" in linecache.getline(frame.f_code.co_filename, frame.f_lineno):
+            spoolman_api.LAST_SPOOLMAN_ERROR = None        # another thread's write succeeded
+        return local
+
+    def tracer(frame, event, arg):
+        if frame.f_code.co_name == write and os.path.normcase(os.path.abspath(frame.f_code.co_filename)) == src:
+            return local
+        return None
+
+    sm.script(verb, path, (400, {"message": f"Unknown extra field {key}."}))
+    before = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        call()
+    finally:
+        sys.settrace(before)
+    assert sm.lines == [("ERROR", SAVE_LINE.replace("Pre-Box Location (system)", SAID_AS[key]))], sm.lines
 
 
 def test_a_refused_save_wakes_the_recheck(sm):
@@ -316,22 +411,29 @@ def test_a_start_with_spoolman_down_leaves_every_field_for_the_recheck(sm):
 
 
 def test_the_recheck_waits_while_spoolman_is_down_then_sets_up_what_is_missing(sm):
+    """Its last line says where every field stands. RED on 212cc0f6: no ✅ after a pass
+    that said something (the review of D1)."""
     pending = _start_down(sm)
     sm.drop("vendor", "website")
     sm.unreachable = True
-    waits = []
+    waits, reads = [], []
 
     def wait(seconds):
         waits.append(seconds)
+        reads.append(len(sm.gets))
         if len(waits) == 2:
             sm.unreachable = False
         return False
 
     spoolman_api.recheck_fields(pending, waits=(15, 30), wait=wait)
     assert waits == [15, 30]
-    assert sm.posts == ["/api/v1/field/vendor/website"], "nothing tried while Spoolman was down"
+    # The review of D1 (B4): a down Spoolman's POST raises before the fake records it, so
+    # the posts alone couldn't show a try made while it was down. The pass's reads can.
+    assert sm.gets[reads[0]:reads[1]] == ["/api/v1/field/spool"], "while Spoolman was down: one read, nothing more"
+    assert sm.posts == ["/api/v1/field/vendor/website"]
     assert sm.has("vendor", "website")
-    assert sm.lines == [("INFO", f"ℹ️ {AGAIN}it set up 1 of its fields that Spoolman didn't have: Vendor Website.")]
+    assert sm.lines == [("INFO", f"ℹ️ {AGAIN}it set up 1 of its fields that Spoolman didn't have: Vendor Website."),
+                        ("INFO", DONE)], sm.lines
 
 
 def test_the_recheck_says_so_when_every_field_was_there(sm):
@@ -362,53 +464,186 @@ def test_the_recheck_goes_red_for_a_setup_script_field_that_isnt_there(sm):
 
 
 def test_a_lost_answer_on_the_recheck_is_tried_again(sm):
+    """RED on 212cc0f6: no ✅ after a pass that said something (the review of D1)."""
     pending = _start_down(sm)
     sm.drop("vendor", "website")
     sm.script("POST", "/api/v1/field/vendor/website", SLOW)
-    waits = []
-    spoolman_api.recheck_fields(pending, waits=(0, 5), wait=lambda s: waits.append(s))
+    waits, unchecked = [], []
+
+    def wait(seconds):
+        waits.append(seconds)
+        unchecked.append([item[2] for item in spoolman_api.fields_unchecked()])
+
+    spoolman_api.recheck_fields(pending, waits=(0, 5), wait=wait)
     assert waits == [0, 5], "a second pass for the field whose answer was lost"
+    assert unchecked[1] == ["website"], "after the first pass, only it waits"
+    assert spoolman_api.fields_unchecked() == []
     assert sm.has("vendor", "website")
-    assert sm.lines == [("INFO", f"ℹ️ {AGAIN}it set up 1 of its fields that Spoolman didn't have: Vendor Website.")]
+    assert sm.lines == [("INFO", f"ℹ️ {AGAIN}it set up 1 of its fields that Spoolman didn't have: Vendor Website."),
+                        ("INFO", DONE)], sm.lines
+
+
+class _NoPause:
+    """_FIELD_RECHECK_WAKE for a test: no pause, and the re-check stopped (raised into its
+    own except) after a few passes, so one that never settles can't hang the run."""
+
+    def __init__(self, passes=3):
+        self.calls, self.passes = 0, passes
+
+    def wait(self, seconds=None):
+        self.calls += 1
+        if self.calls > self.passes:
+            raise RuntimeError("the re-check didn't settle")
+        return False
+
+    def clear(self):
+        pass
+
+    def set(self):
+        pass
+
+    def is_set(self):
+        return False
+
+
+def _recheck_as_started(monkeypatch, passes=3):
+    """start_field_recheck as app.py's __main__ calls it after FCC's start, its thread run
+    in place and its pauses skipped."""
+
+    class Thread:
+        def __init__(self, target=None, args=(), kwargs=None, name=None, daemon=None):
+            self.target, self.args, self.kwargs = target, args, kwargs or {}
+
+        def start(self):
+            self.target(*self.args, **self.kwargs)
+
+    monkeypatch.setattr(spoolman_api, "threading", types.SimpleNamespace(Thread=Thread))
+    monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK_WAKE", _NoPause(passes))
+    spoolman_api.start_field_recheck()
+
+
+def _start_missing_spool_type(sm):
+    """FCC's start finds Spool Type missing (the update's setup script failed) and loses
+    the answer to its register of Vendor Website, which landed all the same."""
+    sm.drop("spool", "spool_type")
+    sm.drop("vendor", "website")
+    sm.script("POST", "/api/v1/field/vendor/website", SLOW)
+    spoolman_api.ensure_required_extras()
+    assert [c for c, _m in sm.lines] == ["INFO", "ERROR"], sm.lines
+    sm.fields["vendor"].append({"key": "website", "name": "Vendor Website", "field_type": "text"})
+    sm.lines.clear()
+    sm.errors.clear()
+
+
+def test_the_recheck_ends_red_while_a_field_the_start_found_missing_still_is(sm, monkeypatch):
+    """The review of D1 (both reviewers): the re-check looked only at the fields the start
+    couldn't check, so here its ✅ "every one of its fields was set up" sat on top of the
+    start's red line while every save carrying Spool Type still failed. Once every field it
+    waited on is checked, it looks again at those found missing, so its last line says
+    where every field stands. RED on 212cc0f6: the ✅."""
+    _start_missing_spool_type(sm)
+    _recheck_as_started(monkeypatch)
+    assert sm.lines == [("ERROR", f"🛑 {AGAIN}1 of its fields wasn't set up in Spoolman, so every save that uses "
+                                  f"it fails: Spool Type (FCC can't add it: the update's setup script does). "
+                                  f"{LOG_TAIL}")], sm.lines
+    assert [item[2] for item in spoolman_api._FIELD_RECHECK["missing"]] == ["spool_type"]
+
+
+def test_the_recheck_says_so_once_a_field_the_start_found_missing_is_there(sm, monkeypatch):
+    """The update's setup script ran again meanwhile: every field is set up, and the ✅
+    says so over the start's red line, which no longer holds."""
+    _start_missing_spool_type(sm)
+    sm.fields = _everything()
+    _recheck_as_started(monkeypatch)
+    assert sm.lines == [("INFO", DONE)], sm.lines
+
+
+def test_a_refused_save_cuts_the_rechecks_pause_short(sm, monkeypatch):
+    """A save refused for a field Spoolman doesn't know means Spoolman is answering: the
+    re-check stops waiting out its pause (60 s here) and checks now. A guard (the review of
+    D1, B10): every other re-check test passes its own wait."""
+    pending = _start_down(sm)
+    sm.drop("spool", "fcc_pre_box_location")
+    monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK_WAITS_S", (60,))
+    _records(sm)
+    t = threading.Thread(target=spoolman_api.recheck_fields, args=(pending,), daemon=True)
+    t.start()
+    try:
+        sm.script("PATCH", "/api/v1/spool/57", REAL_REFUSAL)
+        spoolman_api.update_spool(57, {"extra": {"fcc_pre_box_location": '"SHELF-2"'}})
+        t.join(10)
+        assert not t.is_alive(), "the re-check still waited out its 60 s pause"
+    finally:
+        spoolman_api._FIELD_RECHECK_WAKE.set()
+        t.join(10)
+    assert sm.has("spool", "fcc_pre_box_location")
+    assert ("ERROR", SAVE_LINE) in sm.lines, sm.lines
+    assert [line for line in sm.lines if line[0] == "INFO"] == [
+        ("INFO", f"ℹ️ {AGAIN}it set up 1 of its fields that Spoolman didn't have: Pre-Box Location (system)."),
+        ("INFO", DONE)], sm.lines
 
 
 def test_start_field_recheck_starts_one_thread_and_only_with_something_to_check(monkeypatch):
     started, ran = [], []
 
     class Thread:                       # runs its target at start(), and says how it was made
-        def __init__(self, target=None, args=(), name=None, daemon=None):
-            self.target, self.args, self.name, self.daemon = target, args, name, daemon
+        def __init__(self, target=None, args=(), kwargs=None, name=None, daemon=None):
+            self.target, self.args, self.kwargs, self.name, self.daemon = target, args, kwargs or {}, name, daemon
 
         def start(self):
             started.append((self.name, self.daemon))
-            self.target(*self.args)
+            self.target(*self.args, **self.kwargs)
 
     monkeypatch.setattr(spoolman_api, "threading", types.SimpleNamespace(Thread=Thread))
-    monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK", {"started": False, "unchecked": []})
-    monkeypatch.setattr(spoolman_api, "recheck_fields", lambda items, **kw: ran.append(list(items)))
+    monkeypatch.setattr(spoolman_api, "_FIELD_RECHECK", {"started": False, "unchecked": [], "missing": []})
+    monkeypatch.setattr(spoolman_api, "recheck_fields",
+                        lambda items, missing=None, **kw: ran.append((list(items), list(missing or []))))
     spoolman_api.start_field_recheck()
     assert started == [] and spoolman_api._FIELD_RECHECK["started"] is False, "nothing to check: no thread"
     item = ("add", "vendor", "website", "Vendor Website", "text")
+    gone = ("check", "spool", "spool_type", "Spool Type", "choice")
     spoolman_api._FIELD_RECHECK["unchecked"] = [item]
+    spoolman_api._FIELD_RECHECK["missing"] = [gone]
     spoolman_api.start_field_recheck()
-    assert started == [("fcc-field-recheck", True)] and ran == [[item]]
+    # The review of D1: the fields the start found missing go along, for its last pass.
+    # RED on 212cc0f6: they stayed behind.
+    assert started == [("fcc-field-recheck", True)] and ran == [([item], [gone])], ran
     assert spoolman_api._FIELD_RECHECK["started"] is True
     spoolman_api.start_field_recheck()
     assert len(started) == 1, "once per process"
 
 
-def test_the_recheck_starts_only_from_apps_main_in_the_serving_process():
-    """Nothing starts a thread at import (CLAUDE.md, the backend module map's rules)."""
+def test_fccs_field_setup_and_recheck_run_only_in_the_serving_process():
+    """Nothing starts a thread at import (CLAUDE.md, the backend module map's rules), and
+    with the dev reloader only its child serves pages. The review of D1: the start's lines
+    about its fields were written in the reloader's parent too (to an Activity Log no page
+    reads, and every server-log line twice), and the old check here read app.py's text in
+    order, so it couldn't see the serving `if` (the call moved out of it passed). Read as
+    Python now. RED on 212cc0f6: ensure_required_extras and
+    ensure_filament_attributes_cleaned ran before that `if`, in both processes."""
     import app  # noqa: F401  (its import runs no __main__)
     assert spoolman_api._FIELD_RECHECK["started"] is False
     assert not any(t.name == "fcc-field-recheck" for t in threading.enumerate())
     src = (REPO / "inventory-hub" / "app.py").read_text(encoding="utf-8")
-    assert src.count("spoolman_api.start_field_recheck(") == 1
-    main = src.index("if __name__ == '__main__':")
-    serving = src.index("if (not _dev) or os.environ.get('WERKZEUG_RUN_MAIN', '').lower() == 'true':")
-    call = src.index("spoolman_api.start_field_recheck(")
-    run = src.index("app.run(host=")
-    assert main < serving < call < run, "started in the serving process, before the server runs"
+    tree = ast.parse(src)
+    mains = [n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'"]
+    assert len(mains) == 1, "one __main__ block"
+    serving = [n for n in ast.walk(mains[0]) if isinstance(n, ast.If) and "WERKZEUG_RUN_MAIN" in ast.unparse(n.test)]
+    assert len(serving) == 1, "one serving-process `if`"
+    inside = {id(n) for stmt in serving[0].body for n in ast.walk(stmt)}
+    calls = {}
+    for n in ast.walk(mains[0]):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
+                and ast.unparse(n.func.value) in ("spoolman_api", "app"):
+            calls.setdefault(n.func.attr, []).append((n.lineno, id(n) in inside))
+    lines = []
+    for name in ("ensure_required_extras", "ensure_filament_attributes_cleaned", "start_field_recheck"):
+        assert src.count(f"spoolman_api.{name}(") == 1, name
+        assert len(calls.get(name, [])) == 1, (name, calls.get(name))
+        line, served = calls[name][0]
+        assert served, f"{name} runs outside the serving process's `if`"
+        lines.append(line)
+    assert lines == sorted(lines) and lines[-1] < calls["run"][0][0], "set up, cleaned, re-checked, then served"
     for py in (REPO / "inventory-hub").glob("*.py"):
         if py.name not in ("app.py", "spoolman_api.py"):
             assert "start_field_recheck" not in py.read_text(encoding="utf-8"), py.name
