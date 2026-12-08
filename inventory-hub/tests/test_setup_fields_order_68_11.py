@@ -30,6 +30,7 @@ RED on 6229c16f (the commit before 68.11): 20 of 22 cases fail there; the two ma
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import runpy
@@ -308,6 +309,44 @@ def test_no_definition_sends_the_change_alone():
     assert spoolman_api.field_post_payload(None, name="N", field_type="text") == {"name": "N", "field_type": "text"}
 
 
+def _spoolman_would_refuse(body):
+    """Spoolman 0.27.1's check of a field POST's default value (extra_field_registry's
+    validate_extra_field, before anything is stored): a choice field's default must be a value of
+    the field, each of its choices one of the POST's choices ("Default value is not valid: Value
+    list contains invalid choices.", HTTP 400). None when it would take the body."""
+    if body.get("field_type") != "choice" or body.get("default_value") is None:
+        return None
+    value = json.loads(body["default_value"])
+    values = value if isinstance(value, list) else [value]
+    if any(v not in (body.get("choices") or []) for v in values):
+        return "Default value is not valid: Value list contains invalid choices."
+    return None
+
+
+@pytest.mark.parametrize("multi, default, choices, sent", [
+    (True, '["A", "B"]', ["A"], '["A"]'),         # the choice that goes leaves the default
+    (True, '["B"]', ["A"], None),                 # nothing of it stays: no default
+    (False, '"B"', ["A"], None),                  # a single choice that goes
+    (True, '["A"]', ["A"], '["A"]'),              # a default that stays is sent as Spoolman gave it
+    (False, '"A"', ["A", "C"], '"A"'),
+])
+def test_a_choice_default_keeps_only_the_choices_that_stay(multi, default, choices, sent):
+    """Group 68's review (B1): Spoolman refuses a POST whose default names a choice the POST
+    doesn't send, and a rebuild's POST comes after the field's DELETE. RED on ecfdb201 for the
+    first three: the old default went out."""
+    existing = {"key": "k", "name": "N", "field_type": "choice", "choices": ["A", "B"], "multi_choice": multi,
+                "default_value": default, "order": 2}
+    out = spoolman_api.field_post_payload(existing, choices=choices)
+    assert out.get("default_value") == sent, out
+    assert _spoolman_would_refuse(out) is None
+
+
+def test_a_default_fcc_cant_read_is_sent_as_it_was():
+    existing = {"key": "k", "name": "N", "field_type": "choice", "choices": ["A"], "multi_choice": True,
+                "default_value": "not json"}
+    assert spoolman_api.field_post_payload(existing, choices=["A"])["default_value"] == "not json"
+
+
 def test_the_payload_never_changes_the_definition_it_was_given():
     existing = {"key": "k", "name": "N", "field_type": "choice", "choices": ["A"], "multi_choice": True}
     out = spoolman_api.field_post_payload(existing, choices=["A", "B"])
@@ -370,6 +409,32 @@ def test_the_attribute_clean_up_rebuild_keeps_the_fields_settings(sm):
     rebuilt = [body for url, body in sm["posts"] if url.endswith("/field/filament/filament_attributes")]
     assert rebuilt == [{"name": "Filament Attributes", "field_type": "choice", "multi_choice": True,
                         "choices": ["Basic"], "order": 3, "unit": "tags"}]
+
+
+def test_the_clean_up_rebuild_keeps_only_the_default_choices_that_stay(sm):
+    """Group 68's review (B1): a default naming a choice the clean-up removes ("Wood") was sent
+    with the rebuilt field, Spoolman refused that POST after the DELETE had landed, and the field
+    was left missing with every filament's tags gone. RED on ecfdb201."""
+    sm["fields"]["filament"] = [{"key": "filament_attributes", "entity_type": "filament",
+                                 "name": "Filament Attributes", "field_type": "choice", "multi_choice": True,
+                                 "choices": ["Basic", "Silk", "Wood"], "order": 3,
+                                 "default_value": '["Basic", "Wood"]'}]
+    sm["filaments"] = [{"id": 1, "name": "PLA", "extra": {"filament_attributes": '["Basic"]'}}]
+    spoolman_api.ensure_filament_attributes_cleaned()
+    rebuilt = [body for url, body in sm["posts"] if url.endswith("/field/filament/filament_attributes")]
+    assert rebuilt == [{"name": "Filament Attributes", "field_type": "choice", "multi_choice": True,
+                        "choices": ["Basic", "Silk"], "order": 3, "default_value": '["Basic"]'}], rebuilt
+    assert _spoolman_would_refuse(rebuilt[0]) is None
+
+
+def test_a_purge_keeps_only_the_default_choices_that_stay():
+    """Group 68's review (B1), for the attribute manager's PURGE and Sweep (the same rule). RED on
+    ecfdb201 (and before 68.11: the old payload echoed the default too)."""
+    field = {"key": "filament_attributes", "name": "Filament Attributes", "field_type": "choice",
+             "multi_choice": True, "choices": ["A", "B"], "order": 5, "default_value": '["B"]'}
+    body = routes_config_attrs._recreate_field_payload(field, ["A"])
+    assert "default_value" not in body, body
+    assert _spoolman_would_refuse(body) is None
 
 
 def test_the_attribute_managers_rebuild_payload_is_the_one_rule():

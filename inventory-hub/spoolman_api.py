@@ -3167,6 +3167,31 @@ def forget_field_note():
 _FIELD_PROPERTIES = ("name", "field_type", "order", "unit", "default_value", "choices", "multi_choice")
 
 
+def _default_within(raw, choices):
+    """A choice field's default value (Spoolman's JSON text: '"A"', or '["A", "B"]' for a
+    multi-choice field) kept to `choices`: as it was when all of it is one of them, the part that
+    is when some is, None when none is. Group 68's review (B1): Spoolman checks a POST's default
+    against the choices the POST sends, before it stores anything ("Default value is not valid",
+    HTTP 400), and a rebuild's POST comes after the field's DELETE, so a default naming the choice
+    the rebuild removes left the field missing and every filament's tags gone (the boot clean-up,
+    PURGE and Sweep Unused). A default FCC can't read is left as it was."""
+    if not isinstance(raw, str):
+        return raw
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return raw
+    allowed = set(choices or [])
+    if isinstance(value, list):
+        kept = [v for v in value if v in allowed]
+        if len(kept) == len(value):
+            return raw
+        return json.dumps(kept) if kept else None
+    if isinstance(value, str):
+        return raw if value in allowed else None
+    return raw
+
+
 def field_post_payload(existing, **change):
     """Group 68.11: the body of a POST of an extra field, from Spoolman's own
     definition of it (`existing`, an entry of its field list) plus the change
@@ -3181,7 +3206,8 @@ def field_post_payload(existing, **change):
     true unless Spoolman said false: a null must never bring a multi-choice field
     back single, which would make every record holding two choices invalid. Any
     other type sends neither. A default value goes only while the type stays as
-    Spoolman gave it (an old type's default may be no value of the new type).
+    Spoolman gave it (an old type's default may be no value of the new type), and a
+    choice field's default keeps only the choices the POST sends (_default_within).
     `existing` that isn't a dict is no definition: the change alone goes. Builds a
     body; sends nothing. Every field POST of FCC's goes through it, but Restore
     Spoolman Field Order's, which sets `order` itself."""
@@ -3198,6 +3224,13 @@ def field_post_payload(existing, **change):
     if field_type == "choice":
         if change.get("multi_choice") is None:
             out["multi_choice"] = base.get("multi_choice") is not False
+        if change.get("default_value") is None and out.get("default_value") is not None \
+                and out.get("choices") is not None:
+            kept = _default_within(out["default_value"], out["choices"])
+            if kept is None:
+                out.pop("default_value")
+            else:
+                out["default_value"] = kept
     else:
         out.pop("choices", None)
         out.pop("multi_choice", None)
