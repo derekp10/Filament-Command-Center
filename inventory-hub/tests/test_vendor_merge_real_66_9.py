@@ -41,9 +41,16 @@ def _create(url, entity, body):
 
 
 def _delete(url, entity, eid):
+    """Delete a record this test made, only while the id still names it (the review of Group
+    68, Y3: the probe's finally deleted again, by id, the vendor its own DELETE had deleted, and
+    dev's Spoolman gives a deleted highest id to the next record made, so that second delete
+    could take another run's vendor, or a person's, and clear its filaments' manufacturer). A
+    record gone, of another name, or one FCC couldn't read is left alone."""
     try:
+        if _gone(url, entity, eid):
+            return
         requests.delete(f"{url}/api/v1/{entity}/{eid}", timeout=10)
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):
         pass
 
 
