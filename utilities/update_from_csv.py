@@ -1,9 +1,19 @@
 """Write a spool CSV's edits back to Spoolman: the comment, the used weight and the extra fields.
 
-The round trip: export_to_csv.py, edit its CSV, then this. Each row (by its SpoolID column) is
-compared with the spool as Spoolman has it now, and only what differs is written: one PATCH per
-spool, carrying only the fields that changed (Spoolman merges a spool's `extra` key by key since
-0.22, so the others stay).
+The round trip: export_to_csv.py, edit its CSV, then this. The export writes a snapshot beside its
+CSV (the CSV's name with .as-exported.json: each spool as it was exported), and each cell meets
+three values here: the sheet's, the spool's as exported, and the spool's as Spoolman has it now
+(Group 68's review, C1: compared with Spoolman alone, a cell the sheet left as it was wrote the
+exported value back over a change made since, so a spool weighed or charged after the export got
+its old used weight back):
+  - a cell that still holds what was exported is no edit: Spoolman's value stays, whatever it is
+    now (the run ends by counting those that changed in Spoolman since the export);
+  - an edited cell is written while Spoolman still holds what was exported;
+  - a cell edited in the sheet and changed in Spoolman since the export is listed, and not
+    written: export again and redo that edit.
+One PATCH per spool, carrying only the fields written (Spoolman merges a spool's `extra` key by key
+since 0.22, so the others stay). Without its snapshot this script reads and writes nothing:
+--exported names it when the CSV was saved under another name.
 
 What it writes (Group 68.1):
   - `comment` (a blank cell clears it);
@@ -11,7 +21,7 @@ What it writes (Group 68.1):
   - `Extra: <key>` columns, each in its wire form by its type in Spoolman's field list
     (GET /api/v1/field/spool, read once): a text field as a JSON string, a number as a number.
     A blank cell leaves the field as it is: clear an extra field in FCC or in Spoolman.
-What it never writes, only lists:
+What it never writes, only lists when the sheet changes it:
   - `location`, `archived`, and FCC's slot and trail fields (container_slot, physical_source,
     physical_source_slot, fcc_pre_*): a move or an archive goes through FCC, which keeps slots,
     trails and single-slot boxes right;
@@ -24,11 +34,13 @@ Dev's Spoolman by default (DEV_SPOOLMAN_URL, else the repo-root config.json, els
 --spoolman names another. Prod is refused before any request. A dry run unless --apply: it says
 what it would write, and writes nothing.
 
-    python utilities/update_from_csv.py <the edited CSV> [--apply] [--spoolman URL]
+    python utilities/update_from_csv.py <the edited CSV> [--apply] [--exported SNAPSHOT]
+                                        [--spoolman URL]
 """
 import argparse
 import csv
 import json
+import math
 import os
 
 import requests
@@ -74,6 +86,30 @@ def _read_list(url, what):
     return data
 
 
+def read_snapshot(path):
+    """The spools as export_to_csv.py exported them, by id, and where and when: ({id: record},
+    words), or (None, why) for a snapshot that isn't there or can't be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return None, f"{path} isn't there"
+    except (OSError, ValueError) as e:
+        return None, f"{path} couldn't be read ({e})"
+    spools = data.get("spools") if isinstance(data, dict) else None
+    if not isinstance(spools, dict):
+        return None, f"{path} isn't an export snapshot"
+    out = {}
+    for key, rec in spools.items():
+        try:
+            sid = int(key)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            out[sid] = rec
+    return out, "exported from %s at %s" % (data.get("spoolman") or "?", data.get("exported_at") or "?")
+
+
 def _stored(raw):
     """An extra field's value as Spoolman stores it (JSON text), read."""
     if raw is None:
@@ -88,6 +124,8 @@ def _number(text, kind):
     try:
         val = float(text)
     except ValueError:
+        raise CellError(f"isn't a number: {text!r}")
+    if not math.isfinite(val):
         raise CellError(f"isn't a number: {text!r}")
     if kind == "integer":
         if not val.is_integer():
@@ -150,6 +188,10 @@ def _same(a, b):
     return a == b
 
 
+def _same_grams(a, b):
+    return abs(a - b) <= 0.05
+
+
 def _text(val):
     return "" if val is None else str(val).strip()
 
@@ -158,7 +200,10 @@ def _float_or_none(text):
     text = _text(text)
     if text == "":
         return None
-    return float(text)
+    val = float(text)
+    if not math.isfinite(val):
+        raise ValueError(text)
+    return val
 
 
 def _archived(text):
@@ -170,27 +215,69 @@ def _archived(text):
     raise CellError(f"isn't true or false: {text!r}")
 
 
-def plan_row(row, spool, fields):
-    """What a row would write to its spool, and what it lists: (payload, said, listed)."""
+def _meet(new, was, now, same):
+    """How a sheet's cell meets its spool as exported (`was`) and as Spoolman has it now (`now`):
+    "as exported" (no edit, and no change since), "kept" (no edit; Spoolman changed it since, and
+    its value stays), "write", "already" (edited to what Spoolman holds now) or "both" (edited, and
+    changed in Spoolman since the export: not written)."""
+    if same(new, was):
+        return "as exported" if same(now, was) else "kept"
+    if same(now, was):
+        return "write"
+    if same(new, now):
+        return "already"
+    return "both"
+
+
+def _both_words(name, new, was, now):
+    return (f"{name} {new}: not written: it changed in Spoolman since the export ({was} → {now}); "
+            f"export again and redo this edit")
+
+
+def plan_row(row, spool, fields, exported):
+    """What a row would write to its spool and what it lists: (payload, said, listed, kept,
+    clashes). `exported` is the spool as the snapshot holds it; `kept` counts the cells Spoolman
+    changed since the export that the sheet left as exported (their values stay), `clashes` the
+    cells changed in both (listed, not written)."""
     payload, said, listed = {}, [], []
+    kept = clashes = 0
     columns = {k.strip().lower(): k for k in row if k and not k.startswith("Extra:")}
 
     if "comment" in columns:
-        new, old = _text(row[columns["comment"]]), _text(spool.get("comment"))
-        if new != old:
+        new = _text(row[columns["comment"]])
+        was, now = _text(exported.get("comment")), _text(spool.get("comment"))
+        how = _meet(new, was, now, lambda a, b: a == b)
+        if how == "write":
             payload["comment"] = new
-            said.append(f"comment {old!r} → {new!r}")
+            said.append(f"comment {now!r} → {new!r}")
+        elif how == "both":
+            clashes += 1
+            listed.append(_both_words("comment", repr(new), repr(was), repr(now)))
+        elif how == "kept":
+            kept += 1
 
     if "used_weight" in columns:
+        cell = row[columns["used_weight"]]
         try:
-            new = _float_or_none(row[columns["used_weight"]])
+            new = _float_or_none(cell)
         except ValueError:
-            listed.append(f"used_weight {row[columns['used_weight']]!r} isn't a number: not written")
+            listed.append(f"used_weight {cell!r} isn't a number: not written")
             new = None
-        old = float(spool.get("used_weight") or 0)
-        if new is not None and abs(new - old) > 0.05:
-            payload["used_weight"] = new
-            said.append(f"used_weight {old:g} → {new:g}")
+        else:
+            if new is None and exported.get("used_weight") is not None:
+                listed.append("used_weight emptied in the sheet: not written")
+        if new is not None:
+            was = float(exported.get("used_weight") or 0)
+            now = float(spool.get("used_weight") or 0)
+            how = _meet(new, was, now, _same_grams)
+            if how == "write":
+                payload["used_weight"] = new
+                said.append(f"used_weight {now:g} → {new:g}")
+            elif how == "both":
+                clashes += 1
+                listed.append(_both_words("used_weight", f"{new:g}", f"{was:g}", f"{now:g}"))
+            elif how == "kept":
+                kept += 1
 
     for name in TO_FCC:
         if name not in columns:
@@ -198,59 +285,74 @@ def plan_row(row, spool, fields):
         cell = row[columns[name]]
         try:
             if name == "archived":
-                new, old = _archived(cell), bool(spool.get("archived"))
+                new, was = _archived(cell), bool(exported.get("archived"))
             else:
-                new, old = _text(cell), _text(spool.get(name))
+                new, was = _text(cell), _text(exported.get(name))
         except CellError as e:
             listed.append(f"{name} {e}: not written")
             continue
-        if new != old:
-            listed.append(f"{name} {old!r} → {new!r}: not written; change it in FCC")
+        if new != was:
+            listed.append(f"{name} {was!r} → {new!r}: not written; change it in FCC")
 
     for name in LISTED_ONLY:
         if name not in columns:
             continue
-        cell, cur = _text(row[columns[name]]), spool.get(name)
+        cell, was = _text(row[columns[name]]), exported.get(name)
         if cell == "":
             continue
         try:
-            differs = abs(float(cell) - float(cur)) > 0.05 if cur is not None else True
+            differs = abs(float(cell) - float(was)) > 0.05 if was is not None else True
         except (TypeError, ValueError):
-            differs = cell != _text(cur)
+            differs = cell != _text(was)
         if differs:
-            listed.append(f"{name} {_text(cur)!r} → {cell!r}: not written by this script")
+            listed.append(f"{name} {_text(was)!r} → {cell!r}: not written by this script")
 
+    exported_extra = exported.get("extra") or {}
     stored_extra = spool.get("extra") or {}
     extra = {}
     for col, cell in row.items():
         if not col or not col.startswith("Extra:"):
             continue
         key = col[len("Extra:"):].strip()
-        if not key or (cell or "").strip() == "":
+        if not key:
             continue
-        current = _stored(stored_extra.get(key))
+        text = (cell or "").strip()
+        raw_was = exported_extra.get(key)
+        field = fields.get(key)
+        was, now = _stored(raw_was), _stored(stored_extra.get(key))
+        if text == _text(raw_was):            # as exported, letter for letter
+            if field is not None and key not in FCC_OWN_EXTRAS and not _same(now, was):
+                kept += 1
+            continue
+        if text == "":
+            listed.append(f"Extra: {key} emptied in the sheet: not cleared (a blank cell clears "
+                          f"nothing: clear it in FCC or in Spoolman)")
+            continue
         if key in FCC_OWN_EXTRAS:
-            text = cell.strip()
-            if text != _text(stored_extra.get(key)) and text != _text(current):
+            if text != _text(was):
                 listed.append(f"Extra: {key} → {text!r}: FCC's own field, not written; "
                               f"move the spool in FCC")
             continue
-        field = fields.get(key)
         if field is None:
-            if _text(cell) != _text(stored_extra.get(key)):
-                listed.append(f"Extra: {key}: Spoolman has no spool field of that name; not written")
+            listed.append(f"Extra: {key}: Spoolman has no spool field of that name; not written")
             continue
         try:
-            new = sheet_value(cell, field)
+            new = sheet_value(text, field)
         except CellError as e:
             listed.append(f"Extra: {key} {e}: not written")
             continue
-        if not _same(new, current):
+        how = _meet(new, was, now, _same)
+        if how == "write":
             extra[key] = json.dumps(new, ensure_ascii=False)
-            said.append(f"Extra: {key} {current!r} → {new!r}")
+            said.append(f"Extra: {key} {now!r} → {new!r}")
+        elif how == "both":
+            clashes += 1
+            listed.append(_both_words(f"Extra: {key}", repr(new), repr(was), repr(now)))
+        elif how == "kept":
+            kept += 1
     if extra:
         payload["extra"] = extra
-    return payload, said, listed
+    return payload, said, listed, kept, clashes
 
 
 def main(argv=None):
@@ -259,6 +361,8 @@ def main(argv=None):
                                              "(a dry run unless --apply).")
     ap.add_argument("csv_path", help="the edited CSV (export_to_csv.py's, with a SpoolID column)")
     ap.add_argument("--apply", action="store_true", help="write the changes (without it, a dry run)")
+    ap.add_argument("--exported", help="the snapshot export_to_csv.py wrote beside the CSV (default: "
+                                       "the CSV's own name with .as-exported.json)")
     ap.add_argument("--spoolman", help="the Spoolman to write (default: dev's; never prod)")
     args = ap.parse_args(argv)
 
@@ -266,9 +370,17 @@ def main(argv=None):
     if not os.path.isfile(args.csv_path):
         print(f"❌ No such file: {args.csv_path}")
         return 1
+    exported, source = read_snapshot(args.exported or project_config.snapshot_path(args.csv_path))
+    if exported is None:
+        print(f"❌ No export snapshot for this sheet: {source}. export_to_csv.py writes one beside its "
+              f"CSV, and this script needs it to tell your edits from changes made in Spoolman since "
+              f"the export (without it, a spool weighed or charged since would get its old weight "
+              f"back). Name it with --exported, or export again and redo the edits. Nothing was "
+              f"read or written.")
+        return 1
     with open(args.csv_path, "r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
-    print(f"Sheet: {os.path.abspath(args.csv_path)} ({len(rows)} rows)")
+    print(f"Sheet: {os.path.abspath(args.csv_path)} ({len(rows)} rows), {source}")
     print("Writing the changes." if args.apply else "Dry run: nothing is written (--apply writes).")
 
     field_list = _read_list(f"{spoolman_url}/api/v1/field/spool", "its spool fields")
@@ -280,7 +392,7 @@ def main(argv=None):
         return 1
     spools = {s.get("id"): s for s in spool_list if isinstance(s, dict)}
 
-    changed = written = failed = no_id = 0
+    changed = written = failed = no_id = kept = clashes = 0
     for row in rows:
         raw_id = _text(row.get("SpoolID") or row.get("id"))
         try:
@@ -292,7 +404,14 @@ def main(argv=None):
         if spool is None:
             print(f"#{sid}: Spoolman has no spool #{sid}; skipped")
             continue
-        payload, said, listed = plan_row(row, spool, fields)
+        as_exported = exported.get(sid)
+        if as_exported is None:
+            print(f"#{sid}: not in the export's snapshot, so this script can't tell your edits from "
+                  f"changes made in Spoolman since; not written")
+            continue
+        payload, said, listed, row_kept, row_clashes = plan_row(row, spool, fields, as_exported)
+        kept += row_kept
+        clashes += row_clashes
         for line in listed:
             print(f"#{sid}: {line}")
         if not payload:
@@ -316,6 +435,12 @@ def main(argv=None):
 
     if no_id:
         print(f"{no_id} row(s) have no SpoolID this script can read; skipped.")
+    if kept:
+        print(f"{kept} cell(s) changed in Spoolman since the export and not in the sheet: left as "
+              f"Spoolman has them.")
+    if clashes:
+        print(f"{clashes} cell(s) changed in the sheet and in Spoolman since the export: not written "
+              f"(listed above). Export again and redo those edits.")
     if args.apply:
         print(f"Wrote {written} of {changed} changed spool(s) to {spoolman_url}"
               + (f"; {failed} failed." if failed else "."))

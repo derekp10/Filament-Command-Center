@@ -34,6 +34,13 @@ def _load_prod_guard():
 prod_guard = _load_prod_guard()
 
 
+def snapshot_path(csv_path):
+    """The snapshot export_to_csv.py writes beside its CSV, which update_from_csv.py reads to tell a
+    person's edits from changes made in Spoolman since the export: the CSV's own name with
+    .as-exported.json (Group 68's review, C1)."""
+    return os.path.splitext(csv_path)[0] + ".as-exported.json"
+
+
 def safe_console():
     """A character the console can't show is printed as '?' instead of raising (Group 68's review,
     A4): with the output piped or redirected on Windows, Python writes cp1252, which has no emoji, so

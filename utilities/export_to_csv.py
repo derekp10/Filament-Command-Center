@@ -7,10 +7,14 @@ export_directory, else the current folder.
 
     python utilities/export_to_csv.py [--archived] [--out FOLDER] [--spoolman URL | --prod]
 
-Its CSV is what update_from_csv.py reads back after an edit.
+Its CSV is what update_from_csv.py reads back after an edit, with the snapshot written beside it
+(the CSV's name with .as-exported.json: each spool as exported, less its filament), by which the
+update tells a person's edits from changes made in Spoolman since (Group 68's review, C1). Keep the
+two together.
 """
 import argparse
 import csv
+import json
 import os
 from datetime import datetime
 
@@ -41,6 +45,21 @@ def fetch_all_spools(spoolman_url, archived=False):
         print("❌ Spoolman's spool list isn't a list.")
         return None
     return spools
+
+
+def as_exported(spools, spoolman_url, when):
+    """The snapshot of an export: each spool as exported, less its filament, by id (as text), with
+    the Spoolman it came from and when."""
+    return {"format": 1, "spoolman": spoolman_url, "exported_at": when,
+            "spools": {str(s["id"]): {k: v for k, v in s.items() if k != "filament"}
+                       for s in spools if isinstance(s, dict) and s.get("id") is not None}}
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def flatten_spool(spool):
@@ -142,17 +161,29 @@ def main(argv=None):
         keys.update(row.keys())
     headers = sorted(keys, key=header_sort)
 
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-    full_path = os.path.join(out_dir, f"Spoolman_Full_Firehose_{stamp}.csv")
+    now = datetime.now()
+    full_path = os.path.join(out_dir, f"Spoolman_Full_Firehose_{now.strftime('%Y-%m-%d_%H-%M')}.csv")
+    snap_path = project_config.snapshot_path(full_path)
+    try:
+        with open(snap_path, "w", encoding="utf-8") as f:
+            json.dump(as_exported(spools, spoolman_url, now.isoformat(timespec="seconds")), f,
+                      ensure_ascii=False, indent=1)
+    except (OSError, TypeError, ValueError) as e:
+        _remove_quietly(snap_path)
+        print(f"❌ Couldn't write the export's snapshot, {snap_path}: {e}. Nothing was exported.")
+        return 1
     try:
         with open(full_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=headers)
             writer.writeheader()
             writer.writerows(rows)
     except OSError as e:
+        _remove_quietly(snap_path)
         print(f"❌ Couldn't write the CSV: {e}")
         return 1
     print(f"✅ Exported to {os.path.abspath(full_path)}")
+    print(f"   with its snapshot, {os.path.abspath(snap_path)}: keep the two together "
+          f"(update_from_csv.py reads it to tell your edits from changes made in Spoolman since).")
     return 0
 
 
