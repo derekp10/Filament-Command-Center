@@ -546,6 +546,29 @@ Every new test must fail on `95531a6` (check with `git archive` into a scratch f
 - **68.11's skip** changes the deploy's printout ("already set up" in place of "Created/Updated."). Nothing in the repo reads those lines, but the release notes' post-deploy checks should name the new words.
 - **68.1's deletions.** Git keeps every file. Check that no doc or test names a deleted file (`tests/test_reset_dev.py:1287-1358`, the write-site canary's docstring).
 
+## Review (2026-12-08)
+
+Half 1's review ran as a workflow (`wf_3d2a45ee-34c`: three finders, a batched verify per dimension, and a completeness critic), on `ecfdb201`. Every finding it confirmed is fixed on `g68-review-fixes`, each with a test proved red on the commit before it, except C3 (filed):
+
+| Finding | Severity | Fix |
+|---|---|---|
+| A1, A10 dev's FCC pointed at prod lost its Activity Log (an HTML 500) and stopped its field re-check; B4 `ensure_extra_field` POSTed a bare field over a list that answered an HTTP error (older) | orange, yellow, yellow | `89ea933d` |
+| B1 a choice field's rebuild sent a default naming a choice it removed (latent: needs a default set by hand) | red when it fires | `ceb6aec2` |
+| B5 an unreadable field list sent every field blind and could end "successful" | yellow | `4c117731` |
+| A2 a backslash in an address read as part of the host | orange | `f6938fca` |
+| A3 to A7 the backup script: a cut-off copy kept, an emoji crash after a good copy, a stale backup taken as new, a network folder refused, prod's share writable | orange, orange, yellow, yellow, yellow | `3e8a2771` |
+| A8, A9 the refresh: a relative stage folder, a failed stage's words | yellow | `7b2bf4e0` |
+| C1 the CSV update wrote exported values back over newer ones | orange | `0dc14434` |
+| C2 a sheet Excel 2013 saved crashed the update; X3 (an emoji crash) was A4's class, closed by `safe_console` | yellow | `5839d3b7` |
+| C4 the by-hand canary missed write forms its docstring claimed | yellow | `67389f17` |
+| C5 the downloads switch read a quoted off as on, silently | yellow | `add1d5ac` |
+| C6, X1 with downloads off, lines before the 🔕 promised a charge, a split or a card | yellow | `a71a3371` |
+| X2 setup_fields said "isn't set up" of a field that is there; B2 the mail was sent without `-job`; B3 three update.sh branches untested | yellow | `71d2e0f7` |
+| The critic: the refresh's dev FCC address could be any host but prod's known ones; `checklist --apply` after the run's end | yellow | `ff2d9d47` |
+| C3 a print end said twice across a restart (older than 68; records kept once) | yellow | filed, `08c21757` |
+
+Half 2's review (68.7 to 68.10) runs after this one.
+
 ## Owed to CLAUDE.md at the merge
 
 - **Testing, "A plain `pytest tests/` run is NOT offline":** the throwaway sweep now runs at the start and end of every run that reaches dev's Spoolman (no longer only with `RUN_INTEGRATION`), and covers archived spools, spools with no comment and test vendors (68.8).
