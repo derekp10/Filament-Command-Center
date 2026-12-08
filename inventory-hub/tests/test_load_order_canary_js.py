@@ -96,11 +96,21 @@ What it catches:
 
 What it can't see:
   - code paths the stub's DOM doesn't take. It holds the templates' elements
-    by position, but an id the templates don't have still gets a dummy
-    element, as does one whose every element a script took out (an element a
-    script builds is beyond a parse), and a query never finds an element a
-    script built, nor anything under one or under a dummy (a null there is
-    the stub's, not the page's). A selector it can't read exactly (a
+    by position, and what scripts build and put in: a query finds an element
+    a script made (createElement, innerHTML, insertAdjacentHTML, cloneNode,
+    a fragment's children) once it is in the page, or under the element
+    queried, a dummy included (Group 68.10: queries found only the
+    templates' elements, and innerHTML built nothing). A script's HTML is
+    read plainly: tags and their attributes, nested as written (no implied
+    end tags; a tag written with /> closes itself; a <template>'s are its
+    content, outside the page; the text of a <script>, <style>, <textarea>
+    or <title> is skipped), and an element put beside one of the templates'
+    goes after the parent's own children. An id the templates don't have,
+    that no script put in the page, still gets a dummy element, as does one
+    whose every element a script took out (code the stub never runs, such as
+    a fetch answer, may build it), and a query under that dummy finds only
+    what a script put in it (a null there is the stub's, not the page's). A
+    selector it can't read exactly (a
     pseudo-class, :scope, + or ~) is judged by its subjects (each part's last
     compound, its pseudo-classes left out): if nothing in reach matches
     those, the answer is null, as in a browser; otherwise querySelector and
@@ -109,9 +119,10 @@ What it can't see:
     the pseudo-class, or the selector isn't valid at all) goes unseen, while
     indexing that empty list, or a query under the dummy, can still throw
     where a browser wouldn't (the stub's limit, said so in the failure). An
-    element's text and inline style are empty; elements nest as their tags
-    are written (no implied end tags), and one inside a Jinja block counts as
-    there, as does an attribute (its value's Jinja taken out);
+    element's text and inline style are empty; the templates' elements nest
+    as their tags are written (no implied end tags), and one inside a Jinja
+    block counts as there, as does an attribute (its value's Jinja taken
+    out);
   - code paths of another window or visitor: matchMedia answers as the
     stub's 1600 x 1300 desktop window (width, height, orientation, a fine
     pointer with hover; any other feature never matches), and storage starts
@@ -171,14 +182,16 @@ When it fails:
     load-time error (it would throw in a browser too: fix the script). A DOM
     one (document.body in a <head> script, an element looked up by a script
     above it) is real: look the element up later, on DOMContentLoaded, or
-    move the <script> below it. A null from a query of an element a script
-    built, or of anything under one or under a dummy, is the stub's limit:
-    teach STUB_JS's query to find it.
+    move the <script> below it. A null from a query of an element only code
+    the stub never runs would build (a fetch answer, a delayed timer), of
+    anything under a dummy no script filled, or of HTML the stub's reader
+    builds otherwise than a browser, is the stub's limit: teach STUB_JS to
+    build it.
   - a throw in a DOMContentLoaded / load handler or a zero-delay timer: the
-    same causes (add the stand-in; for a null from a query of an element a
-    script built, or under a dummy, teach STUB_JS's query to find it; or fix
-    the code). Until it runs to its end, every name it sets after the
-    throwing line goes unjudged.
+    same causes (add the stand-in; for a null the stub's DOM answers where a
+    browser's wouldn't, teach STUB_JS to build what is missing; or fix the
+    code). Until it runs to its end, every name it sets after the throwing
+    line goes unjudged.
   - a CDN library it doesn't know: add a part of its URL to CDN_GLOBALS with
     every global the real bundle sets on window (its UMD line,
     `global.X = factory()`, or a top-level var), and a stand-in for each to
@@ -763,21 +776,47 @@ STUB_JS = r"""
   // other's from what scripts set. A page element sits where the templates put
   // it (parentK) unless a script took it out (gone) or put it elsewhere
   // (parent); an element a script built sits where a script put it, if anywhere.
+  // A child list (kids) holds records, and text nodes as given; an element is
+  // made from its record only when a script reaches it (elOf), so the HTML a
+  // script writes costs only its records.
   const recOf = new WeakMap();
-  const newRec = (tag, k) => ({ tag: String(tag || 'div').toLowerCase(), id: '', cls: new Set(), attrs: new Map(), k,
-                               parentK: -1, pageKids: [], kids: [], parent: null, gone: false, el: null, html: '', text: '' });
+  const RECS = new WeakSet();
+  const newRec = (tag, k) => {
+    const rec = { tag: String(tag || 'div').toLowerCase(), id: '', cls: new Set(), attrs: new Map(), k, parentK: -1,
+                  pageKids: [], kids: [], parent: null, gone: false, el: null, html: '', text: '', content: null };
+    RECS.add(rec);
+    if (rec.tag === 'template') rec.content = newRec('#fragment', -1);  // what it holds: its content, outside the page
+    return rec;
+  };
   const setClasses = (rec, text) => { rec.cls.clear(); for (const c of String(text || '').split(/\s+/)) if (c) rec.cls.add(c); };
+  // The class attribute follows classList, as in a browser.
+  const syncClass = (rec) => { rec.attrs.set('class', Array.from(rec.cls).join(' ')); };
+  // An attribute set on a record (an element read from a script's HTML, or a
+  // copy): its id and classes too; the element's own properties follow when
+  // it is made (makeEl reflects every attribute).
+  const setRecAttr = (rec, a, v) => {
+    const n = String(a).toLowerCase();
+    const s = String(v);
+    rec.attrs.set(n, s);
+    if (n === 'id') rec.id = s; else if (n === 'class') setClasses(rec, s);
+  };
   const classList = (rec) => ({
-    add: (...c) => c.forEach((x) => rec.cls.add(String(x))),
-    remove: (...c) => c.forEach((x) => rec.cls.delete(String(x))),
+    add: (...c) => { c.forEach((x) => rec.cls.add(String(x))); syncClass(rec); },
+    remove: (...c) => { c.forEach((x) => rec.cls.delete(String(x))); syncClass(rec); },
     contains: (c) => rec.cls.has(String(c)),
     toggle: (c, force) => {
       const x = String(c);
       const on = force === undefined ? !rec.cls.has(x) : !!force;
       if (on) rec.cls.add(x); else rec.cls.delete(x);
+      syncClass(rec);
       return on;
     },
-    replace: (a, b) => { if (!rec.cls.delete(String(a))) return false; rec.cls.add(String(b)); return true; },
+    replace: (a, b) => {
+      if (!rec.cls.delete(String(a))) return false;
+      rec.cls.add(String(b));
+      syncClass(rec);
+      return true;
+    },
     forEach: (fn) => rec.cls.forEach(fn), item: (i) => (Array.from(rec.cls)[i] ?? null),
     get length() { return rec.cls.size; }, get value() { return Array.from(rec.cls).join(' '); },
   });
@@ -806,6 +845,8 @@ STUB_JS = r"""
   };
   const parentRec = (rec) => rec.parent || (rec.k >= 0 && !rec.gone && rec.parentK >= 0 ? page.recs[rec.parentK] : null);
   const elOf = (rec) => rec.el || makeEl(rec.tag, '', rec);
+  const nodeOf = (x) => (RECS.has(x) ? elOf(x) : x);         // a child list's entry, as a script sees it
+  const recIn = (node) => (RECS.has(node) ? node : recOf.get(node));  // a node's record, if it is an element
   // An element's children: a page element's from the templates (parsed, still
   // in place), then those scripts put in.
   const kidsOf = (rec) => {
@@ -813,7 +854,7 @@ STUB_JS = r"""
     if (rec.k >= 0) {
       for (const k of rec.pageKids) { const r = page.recs[k]; if (k < parsedUpTo && !r.gone && !r.parent) out.push(elOf(r)); }
     }
-    return out.concat(rec.kids);
+    return out.concat(rec.kids.map(nodeOf));
   };
   const connected = (rec) => {
     for (let r = rec, n = 0; r && n < 100000; n++) {
@@ -828,17 +869,115 @@ STUB_JS = r"""
     return false;
   };
   const takeOut = (r) => {
-    if (r.parent) { const a = r.parent.kids; const j = a.indexOf(r.el); if (j >= 0) a.splice(j, 1); r.parent = null; }
+    if (r.parent) { const a = r.parent.kids; const j = a.indexOf(r); if (j >= 0) a.splice(j, 1); r.parent = null; }
     if (r.k >= 0) r.gone = true;
   };
   const adopt = (rec, child, first) => {
-    const r = recOf.get(child);
+    const r = recIn(child);
+    if (r && r.tag === '#fragment') {  // a fragment's children move, not the fragment
+      const kids = r.kids.slice();
+      (first ? kids.reverse() : kids).forEach((c) => adopt(rec, c, first));
+      return;
+    }
     if (r) takeOut(r);
-    if (first) rec.kids.unshift(child); else rec.kids.push(child);
+    if (first) rec.kids.unshift(r || child); else rec.kids.push(r || child);
     if (r) r.parent = rec;
   };
+  // Puts child among p's children right before (or after) ref when ref is
+  // one a script put there; beside one of the templates' own children it
+  // goes after them all, where kidsOf lists what scripts put in.
+  const adoptBeside = (p, child, ref, after) => {
+    const r = recIn(child);
+    if (r && r.tag === '#fragment') {
+      const kids = r.kids.slice();
+      (after ? kids.reverse() : kids).forEach((c) => adoptBeside(p, c, ref, after));
+      return;
+    }
+    const item = r || child;
+    const at = recIn(ref) || ref;
+    if (item === at) return;
+    if (r) takeOut(r);
+    const j = p.kids.indexOf(at);
+    if (j < 0) p.kids.push(item); else p.kids.splice(after ? j + 1 : j, 0, item);
+    if (r) r.parent = p;
+  };
+  // insertAdjacentHTML / insertAdjacentElement: where the new elements go.
+  const placeAdjacent = (el, rec, pos, nodes) => {
+    const where = String(pos).toLowerCase();
+    if (where === 'beforeend') nodes.forEach((n) => adopt(rec, n));
+    else if (where === 'afterbegin') nodes.slice().reverse().forEach((n) => adopt(rec, n, true));
+    else if (where === 'beforebegin' || where === 'afterend') {
+      const p = parentRec(rec);
+      const after = where === 'afterend';
+      if (p) (after ? nodes.slice().reverse() : nodes).forEach((n) => adoptBeside(p, n, el, after));
+    }
+  };
+  // A plain reader of the HTML scripts write (innerHTML, insertAdjacentHTML):
+  // its elements, nested as written, each with its attributes. Text and
+  // comments are dropped; a void element, or a tag written with />, closes
+  // itself; an end tag closes up to its open match (one with none is
+  // ignored); a <script>, <style>, <textarea> or <title> holds only text,
+  // which is skipped; a <template>'s elements go into its content.
+  const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source',
+                             'track', 'wbr']);
+  const TEXT_ONLY = new Set(['script', 'style', 'textarea', 'title']);
+  const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+  const unescapeHtml = (s) => String(s).replace(/&(#[xX][0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (m, e) => {
+    if (e[0] !== '#') return Object.prototype.hasOwnProperty.call(ENTITIES, e.toLowerCase()) ? ENTITIES[e.toLowerCase()] : m;
+    const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return n >= 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : m;
+  });
+  const readHtml = (html) => {
+    const text = String(html == null ? '' : html);
+    const tokens = /<!--[\s\S]*?(?:-->|$)|<\/\s*([A-Za-z][^\s\/>]*)[^>]*>|<([A-Za-z][^\s\/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+    const holder = newRec('#fragment', -1);
+    const open = [holder];
+    let m;
+    while ((m = tokens.exec(text))) {
+      if (m[1] === undefined && m[2] === undefined) continue;  // a comment
+      if (m[1] !== undefined) {
+        const t = m[1].toLowerCase();
+        for (let j = open.length - 1; j > 0; j--) if ((open[j].closes || open[j].tag) === t) { open.length = j; break; }
+        continue;
+      }
+      const tag = m[2].toLowerCase();
+      const r = newRec(tag, -1);
+      const body = m[3] || '';
+      const attrs = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      let a;
+      while ((a = attrs.exec(body))) setRecAttr(r, a[1], unescapeHtml(a[2] ?? a[3] ?? a[4] ?? ''));
+      adopt(open[open.length - 1], r);
+      if (TEXT_ONLY.has(tag)) {
+        const close = text.toLowerCase().indexOf('</' + tag, tokens.lastIndex);
+        if (close < 0) break;
+        const gt = text.indexOf('>', close);
+        tokens.lastIndex = gt < 0 ? text.length : gt + 1;
+        continue;
+      }
+      if (VOID_TAGS.has(tag) || /\/\s*$/.test(body)) continue;
+      open.push(tag === 'template' ? Object.assign(r.content, { closes: 'template' }) : r);
+    }
+    return holder.kids.slice();
+  };
+  // A copy of an element's record: its attributes and, with deep, copies of
+  // its children (a <template>'s content's too).
+  const cloneRec = (r, deep) => {
+    const c = newRec(r.tag, -1);
+    for (const [a, v] of r.attrs) setRecAttr(c, a, v);
+    if (deep) {
+      if (r.k >= 0) {
+        for (const k of r.pageKids) {
+          const p = page.recs[k];
+          if (k < parsedUpTo && !p.gone && !p.parent) adopt(c, cloneRec(p, true));
+        }
+      }
+      for (const x of r.kids) if (RECS.has(x)) adopt(c, cloneRec(x, true));
+      if (r.content) for (const x of r.content.kids) if (RECS.has(x)) adopt(c.content, cloneRec(x, true));
+    }
+    return c;
+  };
   const clearKids = (rec) => {
-    for (const c of rec.kids.splice(0)) { const r = recOf.get(c); if (r) r.parent = null; }
+    for (const c of rec.kids.splice(0)) if (RECS.has(c)) c.parent = null;
     if (rec.k >= 0) for (const k of rec.pageKids) if (k < parsedUpTo && !page.recs[k].parent) page.recs[k].gone = true;
   };
   const sibling = (el, rec, step) => {
@@ -861,12 +1000,20 @@ STUB_JS = r"""
       appendChild(c) { adopt(rec, c); return c; }, append(...c) { c.forEach((x) => adopt(rec, x)); },
       prepend(...c) { c.slice().reverse().forEach((x) => adopt(rec, x, true)); },
       removeChild(c) { const r = recOf.get(c); if (r) takeOut(r); return c; },
-      replaceChild(c, old) { const r = recOf.get(old); if (r) takeOut(r); adopt(rec, c); return old; },
-      insertBefore(c) { adopt(rec, c); return c; },
-      insertAdjacentHTML: noop, insertAdjacentElement: (p, e) => e, insertAdjacentText: noop,
-      remove() { takeOut(rec); }, replaceWith() { takeOut(rec); }, before: noop, after: noop,
+      replaceChild(c, old) {
+        const r = recOf.get(old);
+        if (r) { adoptBeside(rec, c, old, false); takeOut(r); } else adopt(rec, c);
+        return old;
+      },
+      insertBefore(c, ref) { if (ref) adoptBeside(rec, c, ref, false); else adopt(rec, c); return c; },
+      insertAdjacentHTML(pos, html) { placeAdjacent(el, rec, pos, readHtml(html)); },
+      insertAdjacentElement(pos, e) { placeAdjacent(el, rec, pos, [e]); return e; }, insertAdjacentText: noop,
+      remove() { takeOut(rec); },
+      replaceWith(...c) { const p = parentRec(rec); if (p) c.forEach((x) => adoptBeside(p, x, el, false)); takeOut(rec); },
+      before(...c) { const p = parentRec(rec); if (p) c.forEach((x) => adoptBeside(p, x, el, false)); },
+      after(...c) { const p = parentRec(rec); if (p) c.slice().reverse().forEach((x) => adoptBeside(p, x, el, true)); },
       replaceChildren(...c) { clearKids(rec); c.forEach((x) => adopt(rec, x)); },
-      cloneNode() { const copy = makeEl(rec.tag); for (const [a, v] of rec.attrs) copy.setAttribute(a, v); return copy; },
+      cloneNode(deep) { return elOf(cloneRec(rec, !!deep)); },
       setAttribute(a, v) { const n = String(a).toLowerCase(); const s = String(v); rec.attrs.set(n, s); reflect(el, rec, n, s); },
       getAttribute(a) { const n = String(a).toLowerCase(); return rec.attrs.has(n) ? rec.attrs.get(n) : null; },
       hasAttribute(a) { return rec.attrs.has(String(a).toLowerCase()); },
@@ -894,9 +1041,14 @@ STUB_JS = r"""
     const read = (get) => ({ get, enumerable: true, configurable: true });
     const kept = (get, set) => ({ get, set, enumerable: true, configurable: true });
     Object.defineProperties(el, {
-      id: kept(() => rec.id, (v) => { rec.id = String(v); }),
-      className: kept(() => Array.from(rec.cls).join(' '), (v) => setClasses(rec, v)),
-      innerHTML: kept(() => rec.html, (v) => { clearKids(rec); rec.html = String(v); }),
+      id: kept(() => rec.id, (v) => { rec.id = String(v); rec.attrs.set('id', rec.id); }),
+      className: kept(() => Array.from(rec.cls).join(' '), (v) => { setClasses(rec, v); rec.attrs.set('class', String(v)); }),
+      innerHTML: kept(() => rec.html, (v) => {
+        const into = rec.content || rec;  // a <template>'s go into its content
+        clearKids(into);
+        rec.html = String(v);
+        for (const c of readHtml(rec.html)) adopt(into, c);
+      }),
       innerText: kept(() => rec.text, (v) => { clearKids(rec); rec.text = String(v); }),
       textContent: kept(() => rec.text, (v) => { clearKids(rec); rec.text = String(v); }),
       parentNode: read(() => {
@@ -916,6 +1068,7 @@ STUB_JS = r"""
     if (id) rec.id = String(id);
     rec.el = el;
     recOf.set(el, rec);
+    if (rec.content) Object.defineProperty(el, 'content', read(() => elOf(rec.content)));
     for (const [a, v] of rec.attrs) reflect(el, rec, a, v);
     return el;
   };
@@ -1077,24 +1230,58 @@ STUB_JS = r"""
     return null;
   };
   const classSelector = (names) => String(names).trim().split(/\s+/).filter(Boolean).map((n) => '.' + n).join('') || ':none';
-  // The page's elements a query finds, in document order: those parsed by now
-  // and still in place, in the whole page (document's) or under an element
-  // (its own). What a script built, and anything under it, is never found
-  // (nor anything under a dummy).
+  // Visits every element under rec, in document order, until visit says
+  // stop: each one's children as kidsOf lists them (the templates' own,
+  // parsed and still in place, then what scripts put in, built or moved), so
+  // an element a script built and put in is found, under the page or under
+  // one a script built, a dummy included. A text node a script put in is no
+  // element. (A stack of records: no element is made for one not found.)
+  const walkUnder = (rec, visit) => {
+    const stack = [];
+    const pushKids = (r) => {
+      for (let j = r.kids.length - 1; j >= 0; j--) { const c = r.kids[j]; if (RECS.has(c)) stack.push(c); }
+      if (r.k >= 0) {
+        for (let j = r.pageKids.length - 1; j >= 0; j--) {
+          const k = r.pageKids[j];
+          const c = page.recs[k];
+          if (k < parsedUpTo && !c.gone && !c.parent) stack.push(c);
+        }
+      }
+    };
+    pushKids(rec);
+    while (stack.length) {
+      const r = stack.pop();
+      if (visit(r)) return true;
+      pushKids(r);
+    }
+    return false;
+  };
+  // The whole page, from <html> (document's queries), until visit says stop.
+  const walkPage = (visit) => {
+    if (!page || page.html < 0 || page.html >= parsedUpTo || page.recs[page.html].gone) return false;
+    const root = page.recs[page.html];
+    return visit(root) || walkUnder(root, visit);
+  };
+  // The elements a query finds, in document order: under an element (its
+  // own), or in the whole page (document's). Without the templates' elements
+  // (a list of scripts made by hand), document's finds nothing.
   const query = (s, scope, one) => {
-    if (!page || (scope && scope.k < 0)) return one ? null : [];
+    if (!scope && !page) return one ? null : [];
     const how = tester(s);
     if (!how) return unknownAnswer(scope, String(s), one);
     const out = [];
-    const to = Math.min(scope ? page.end[scope.k] : page.recs.length, parsedUpTo);
-    for (let k = scope ? scope.k + 1 : 0; k < to; k++) {
-      const rec = page.recs[k];
-      if (!how.test(rec) || !connected(rec)) continue;
-      if (!how.exact) return unknownAnswer(scope, String(s), one);  // it could match here: which, the stub can't tell
-      if (one) return elOf(rec);
-      out.push(elOf(rec));
-    }
-    return one ? null : out;
+    let first = null;
+    let unsure = false;
+    const visit = (r) => {
+      if (!how.test(r)) return false;
+      if (!how.exact) { unsure = true; return true; }  // it could match here: which, the stub can't tell
+      if (one) { first = r; return true; }
+      out.push(elOf(r));
+      return false;
+    };
+    if (scope) walkUnder(scope, visit); else walkPage(visit);
+    if (unsure) return unknownAnswer(scope, String(s), one);
+    return one ? (first ? elOf(first) : null) : out;
   };
 
   // matchMedia answers as the window the stub describes (innerWidth and
@@ -1150,10 +1337,11 @@ STUB_JS = r"""
   // The document. With the page's elements (setPage): <body> once the parser
   // has reached it (null in a <head> script), an element of the templates once
   // it is parsed, by id or by a selector (one the stub can't read exactly:
-  // unknownAnswer). An id the templates don't have still gets a dummy element
-  // (one a script builds is beyond a parse), and so does one whose every
-  // element a script took out. Without them (a list of scripts made by hand):
-  // a dummy for every id, a body, and no query finds anything.
+  // unknownAnswer), and an element a script put in the page. An id the
+  // templates don't have, that no script put in the page, still gets a dummy
+  // element (code the stub never runs may build it), and so does one whose
+  // every element a script took out. Without them (a list of scripts made by
+  // hand): a dummy for every id, a body, and no document query finds anything.
   const byId = new Map();
   const without = { body: makeEl('body'), head: makeEl('head'), html: makeEl('html') };
   const pageEl = (k) => elOf(page.recs[k]);
@@ -1169,15 +1357,19 @@ STUB_JS = r"""
     getElementById(id) {
       const s = String(id);
       const where = page ? page.ids.get(s) : null;
+      let below = false;
       if (where) {
-        let below = false;
         for (const k of where) {
           if (page.recs[k].id !== s) continue;  // a script changed it
           if (k >= parsedUpTo) below = true;
           else if (connected(page.recs[k])) return pageEl(k);
         }
-        if (below) return null;  // not parsed yet: below the running script
       }
+      // One a script put in the page, or gave this id: the first there.
+      let put = null;
+      walkPage((r) => { if (r.id !== s) return false; put = r; return true; });
+      if (put) return elOf(put);
+      if (below) return null;  // not parsed yet: below the running script
       if (!byId.has(s)) byId.set(s, makeEl('div', s));
       return byId.get(s);
     },
@@ -2120,11 +2312,11 @@ _UNJUDGED = (
     "definer map, so a load-time read of it is never reported. Most often the stub lacks a browser API the code "
     "uses (an undefined property of window, document or an element): add a plain stand-in for it that does "
     "nothing to STUB_JS in tests/test_load_order_canary_js.py, never one for an FCC name. A null from a query of "
-    "an element a script built (createElement, innerHTML, insertAdjacentHTML), of anything under one, or of "
-    "anything under the dummy the stub answers for an id the templates lack or a selector it can't read, is a "
-    "limit of the stub, whose queries find only the templates' elements: teach STUB_JS's query to find it "
-    "rather than change the handler for the canary. If it would throw in a browser too, it is a real error: fix "
-    "the handler or timer.")
+    "an element only code the stub never runs would build (a fetch answer, a delayed timer), of anything under "
+    "the dummy the stub answers for an id no template or script holds or a selector it can't read (it holds only "
+    "what a script put in it), or of HTML the stub's plain reader builds otherwise than a browser, is a limit of "
+    "the stub: teach STUB_JS to build it rather than change the handler for the canary. If it would throw in a "
+    "browser too, it is a real error: fix the handler or timer.")
 
 
 def _thrown(result: dict) -> str:
@@ -2180,11 +2372,12 @@ def test_every_script_loads_without_throwing(page_load):
         "error (it would throw in a browser too: fix the script). A TypeError on null from the DOM is real only "
         "when it is document.body read in a <head> script, or a lookup of an element the templates put below the "
         "script's tag (the stub's DOM holds the templates' elements by position): look it up later (on "
-        "DOMContentLoaded), or move the <script> below it. A null from a query of an element a script built, or of "
-        "anything under one (or under the dummy the stub answers for an id the templates lack or a selector it "
-        "can't read), is a limit of the stub, whose queries find only the templates' elements, and so is an "
-        "undefined from indexing the empty list it answers to querySelectorAll of a selector it can't read: teach "
-        "STUB_JS's query to find it rather than change the script for the canary. "
+        "DOMContentLoaded), or move the <script> below it. A null from a query of an element only code the stub "
+        "never runs would build (a fetch answer, a delayed timer), of anything under the dummy the stub answers "
+        "for an id no template or script holds or a selector it can't read (it holds only what a script put in "
+        "it), or of HTML the stub's plain reader builds otherwise than a browser, is a limit of the stub, and so is "
+        "an undefined from indexing the empty list it answers to querySelectorAll of a selector it can't read: "
+        "teach STUB_JS to build it rather than change the script for the canary. "
         "Until it loads, the early-read check can't see past the throw.")
 
 
@@ -2987,23 +3180,104 @@ def test_a_selector_the_stub_cant_read_answers_null_only_when_nothing_could_matc
 def test_a_null_from_the_dom_is_called_real_only_where_it_is(page_scripts, load_dir):
     """The load-error failure says a TypeError on null is real only for
     document.body in a <head> script or an element the templates put below
-    the script; a query of an element a script built (the stub never finds
-    one), or under one, is the stub's limit (review finding ra-1)."""
-    fake = "FAKE building an element and querying it"
-    result = run_page(with_fake(page_scripts, "(function () {\n"
-                                              "  const d = document.createElement('div');\n"
-                                              "  d.id = 'fake-built';\n"
-                                              "  document.body.appendChild(d);\n"
-                                              "  document.querySelector('#fake-built').classList.add('x');\n"
-                                              "})();", fake, after="js/modules/titlebar_prefs.js"),
-                      load_dir, "fake-built-query")
-    assert [e["script"] for e in result["errors"]] == [fake], _msg(result["errors"])
+    the script; a query of an element only code the stub never runs would
+    build (here a fetch answer), or of anything under a dummy, is the stub's
+    limit (review finding ra-1). An element a script built and put in the
+    page is found (Group 68.10)."""
+    built = "FAKE building an element and querying it"
+    fetched = "FAKE querying an element only a fetch answer would build"
+    page = with_fake(page_scripts, "(function () {\n"
+                                   "  const d = document.createElement('div');\n"
+                                   "  d.id = 'fake-built';\n"
+                                   "  document.body.appendChild(d);\n"
+                                   "  document.querySelector('#fake-built').classList.add('x');\n"
+                                   "})();", built, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "(function () {\n"
+                           "  fetch('/api/fake').then(() => { document.body.insertAdjacentHTML('beforeend', "
+                           "'<i class=\"fake-fetched\"></i>'); });\n"
+                           "  document.querySelector('.fake-fetched').classList.add('x');\n"
+                           "})();", fetched, after=built)
+    result = run_page(page, load_dir, "fake-built-query")
+    assert [e["script"] for e in result["errors"]] == [fetched], _msg(result["errors"])
     with pytest.raises(AssertionError) as red:
         test_every_script_loads_without_throwing(result)
     words = " ".join(str(red.value).split())
     assert "is real only when it is document.body read in a <head> script" in words, _msg(words)
-    assert "a limit of the stub" in words and "an element a script built" in words, _msg(words)
+    assert "a limit of the stub" in words and "only code the stub never runs would build" in words, _msg(words)
     assert "is real: the stub's DOM" not in words, _msg(words)
+
+
+def test_the_stub_finds_what_scripts_build(tmp_path):
+    """The stub's queries walked only the templates' elements, and innerHTML
+    and insertAdjacentHTML built nothing (Group 68.10). On a made-up page,
+    each check a throw from inside the page's own script: createElement and
+    appendChild; innerHTML read into nested elements with their attributes;
+    insertAdjacentHTML at each position; a dummy's subtree; getElementById of
+    an element a script put in; a fragment's children; a deep cloneNode; a
+    <template>'s content, outside the page; a <textarea>'s text skipped; and
+    what a script took out, or never put in, never found."""
+    templates = _templates(tmp_path, {"page.html": (
+        "<!DOCTYPE html>\n<html><head></head>\n<body>\n"
+        "<div id=\"host\"><span class=\"own\">x</span></div>\n"
+        "<script>\n(function () {\n"
+        "  const host = document.getElementById('host');\n"
+        "  const made = document.createElement('section');\n"
+        "  made.className = 'made';\n"
+        "  host.appendChild(made);\n"
+        "  if (document.querySelector('section.made') !== made) throw new Error('createElement + appendChild');\n"
+        "  if (host.querySelector('#host > .made') !== made) throw new Error('a child selector to a built element');\n"
+        "  made.innerHTML = '<ul class=\"list\"><li data-k=\"1\">a</li><li data-k=2 class=\"two\">b<br>c</li></ul>'\n"
+        "    + '<!' + '-- <p class=\"commented\"></p> --' + '><input id=\"typed\" value=\"&quot;q&amp;\" disabled>';\n"
+        "  if (document.querySelectorAll('.made li').length !== 2) throw new Error('innerHTML: nested elements');\n"
+        "  if (document.querySelector('li.two').getAttribute('data-k') !== '2') throw new Error('an unquoted value');\n"
+        "  if (!document.querySelector('ul.list > li[data-k=\"1\"]')) throw new Error('innerHTML: > and an attribute');\n"
+        "  if (document.querySelector('.commented')) throw new Error('a comment read as HTML');\n"
+        "  const typed = document.getElementById('typed');\n"
+        "  if (!typed || typed.getAttribute('value') !== '\"q&' || !typed.disabled) throw new Error('getElementById, entities, a flag');\n"
+        "  if (typed.parentNode !== made || made.children.length !== 2) throw new Error('a void element closed itself');\n"
+        "  host.insertAdjacentHTML('beforeend', '<b class=\"end\"></b>');\n"
+        "  host.insertAdjacentHTML('afterbegin', '<b class=\"start\"></b>');\n"
+        "  made.insertAdjacentHTML('beforebegin', '<b class=\"before\"></b>');\n"
+        "  made.insertAdjacentHTML('afterend', '<b class=\"after\"></b><b class=\"after2\"></b>');\n"
+        "  const order = Array.from(host.querySelectorAll('b')).map((b) => b.className).join(' ');\n"
+        "  if (order !== 'start before after after2 end') throw new Error('insertAdjacentHTML order: ' + order);\n"
+        "  const dummy = document.getElementById('fake-not-in-any-template');\n"
+        "  if (!dummy || dummy.isConnected) throw new Error('an id the page lacks: no dummy');\n"
+        "  if (dummy.querySelector('.inside') !== null) throw new Error('an empty dummy found something');\n"
+        "  dummy.innerHTML = '<p><a class=\"inside\" href=\"#\">in</a></p>';\n"
+        "  if (!dummy.querySelector('p > a.inside')) throw new Error('a dummy\\'s subtree');\n"
+        "  if (document.querySelector('a.inside') !== null) throw new Error('a detached dummy\\'s subtree is in the page');\n"
+        "  const frag = document.createDocumentFragment();\n"
+        "  const one = document.createElement('em'); one.id = 'frag-one'; frag.appendChild(one);\n"
+        "  frag.appendChild(document.createElement('em'));\n"
+        "  made.appendChild(frag);\n"
+        "  if (document.getElementById('frag-one')?.parentNode !== made || made.querySelectorAll('em').length !== 2)\n"
+        "    throw new Error('a fragment\\'s children');\n"
+        "  const copy = made.cloneNode(true);\n"
+        "  if (copy.querySelectorAll('li').length !== 2 || copy.isConnected) throw new Error('a deep clone');\n"
+        "  if (made.cloneNode().children.length !== 0) throw new Error('a shallow clone');\n"
+        "  const tpl = document.createElement('template');\n"
+        "  tpl.innerHTML = '<div class=\"from-template\"><i></i></div>';\n"
+        "  host.appendChild(tpl);\n"
+        "  if (document.querySelector('.from-template') !== null) throw new Error('a template\\'s content is in the page');\n"
+        "  const first = tpl.content.firstElementChild;\n"
+        "  if (!first || first.className !== 'from-template' || !first.querySelector('i')) throw new Error('template content');\n"
+        "  host.insertAdjacentHTML('beforeend', '<textarea><b class=\"in-text\"></b></textarea><b class=\"after-text\"></b>');\n"
+        "  if (document.querySelector('.in-text') || !document.querySelector('.after-text')) throw new Error('a textarea\\'s text');\n"
+        "  made.innerHTML = '';\n"
+        "  if (document.querySelector('li') !== null || document.getElementById('typed') === typed) throw new Error('replaced, still found');\n"
+        "  document.createElement('div').innerHTML = '<p id=\"never-put-in\"></p>';\n"
+        "  const nowhere = document.getElementById('never-put-in');\n"
+        "  if (!nowhere || nowhere.isConnected || nowhere.tagName !== 'DIV') throw new Error('never put in, but found');\n"
+        "  host.querySelector('.own').remove();\n"
+        "  if (document.querySelector('.own') !== null) throw new Error('a removed element of the templates was found');\n"
+        "})();\n</script>\n"
+        "</body></html>\n")})
+    scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
+    result = run_page(scripts, tmp_path, "built-dom")
+    assert result["errors"] == [], _msg(result["errors"])
+
+
 
 
 def test_the_dom_by_position_on_a_made_up_page(tmp_path):
