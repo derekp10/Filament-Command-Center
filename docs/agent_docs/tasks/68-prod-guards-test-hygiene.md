@@ -568,7 +568,28 @@ Half 1's review ran as a workflow (`wf_3d2a45ee-34c`: three finders, a batched v
 | C3 a print end said twice across a restart (older than 68; records kept once) | yellow | filed, `08c21757` |
 | Found while fixing B2, not by the review: on TrueNAS 25.04 and later midclt's `-j` is a flag, so `-job` is a usage error, and after such an upgrade the deploy's stop, start and mail would all fail (`midclt_job` calls again with `-j`) | orange once the NAS is upgraded | `44c87943` |
 
-Half 2's review (68.7 to 68.10) runs after this one.
+Half 2's review (68.7 to 68.10, and the runs' own fixes) ran as a workflow on `4d7e8c94` (`wf_c2102abd-1c6`: a finder per area, a batched verify per area, and a completeness critic): 22 findings, 1 red. Every one it confirmed is fixed on `g68-review-fixes`, each with a test proved red on `4d7e8c94` (a copy of it, the new test run there and removed), unless a row says otherwise:
+
+| Finding | Severity | Fix |
+|---|---|---|
+| D1 the `clean_buffer` fixture still emptied dev's shared scan buffer, for four browser tests not marked `shared_buffer` | red | `e0e76444` |
+| D2 eight harnesses passed requests on with `route.continue_()`, and FakeBackend's buffer read reached dev one call below its handler; D3 the 68.7 check read route patterns its own way, not Playwright's; Y2 the `sharp` fixture's own context read dev's buffer; Y6 conftest's docstring named two fixtures 68.7 removed | orange, yellow, yellow, yellow | `e0e76444` |
+| E1 the load-order canary's pass 2 dropped the next script's own write of a timer name, and never read its own throws; E9 tuple messages, which pytest cuts at 240 characters | orange, yellow | `373c4001` |
+| E2 the sweep and the throwaway teardowns deleted by an id that could name a record made since (dev's Spoolman reuses a deleted highest id); E6 the sweep's summary said nothing of records no sweep deletes | yellow, yellow | `659737b7` |
+| E3, E4, E5 the stub's inserts, its `innerHTML` read-back and its HTML reader differed from a browser's | yellow | `9a18f028` |
+| E7 the toolhead canary missed three shapes its docstring said it catches | yellow | `f6e9d061` |
+| E8 the write-site canary's docstring and code disagreed (`global`, `nonlocal`, a class body, a local with a module's name, `del`) | yellow | `b6792e44` |
+| F1 the contrast guard took a child's own colour as inherited when it equalled a hovered button's at that moment (an icon at 1:1 passed); F2 an animation that doesn't keep its end was read at its last frame; F3 the disabled exemption covered containers | orange, yellow, yellow | `e4590c71` |
+| F4 the pin test saw only a quoted https tag (verified "partly": most of its cases turned another check red, a new stylesheet or an `@import` didn't) | yellow | `5e59c699` |
+| Y1 two fixed 900 ms holds in the low-stock tests (Group 68.9's class), which a slow run passed with the guards broken (proved the other way: with inv_stock.js's three guards broken, both are red now at any speed) | yellow | `1bb6a194` |
+| Y3 the vendor-merge probe deleted again, by id, a vendor it had deleted; Y4 the integration suite re-POSTed 11 of dev's real fields with test labels (refresh item (e), dropped without a word); Y5 a scratch filament without the throwaway prefix | yellow | `d685df50` |
+
+Found while fixing, not by the review:
+- `test_slot_assignment_succeeds_with_prusament_extras_loaded` seeded `spool_type` "PETG", which was never one of that choice field's choices, so Spoolman refused the spool and the test had always skipped (`d685df50`: "Plastic").
+- Nothing pinned the low-stock list's token check (`token !== _seq`): its stale-answer test stays green with it removed, because a re-open draws a new list. A test of two re-reads of one list does now (`1bb6a194`).
+- Closing Y1's class: three more fixed delays could only go falsely red on a slow run, and are held by name now (`1bb6a194`); the glance file's late-tick test keeps its 1500 ms, since its order is two page timers.
+
+Filed, not fixed: the Quick-Swap deposit tile's hover look (2.78 to 4.3:1, older than Group 68; a look change waits for Derek's sample), and the double-click sweep's 650 ms staging margin, which the review neither proved nor refuted (added to the real-timer item). The review's other suspicions need nothing today: an endless animation is read as it is at that moment (FCC has none that dims text), a `contrast_offenders` caller gets no "nothing drawn" failure by design, and a colour the guard can't parse (`color-mix()`, `oklch()`) is neither scored nor counted (FCC uses neither).
 
 ### The runs
 
@@ -579,7 +600,7 @@ Half 2's review (68.7 to 68.10) runs after this one.
 
 ## Owed to CLAUDE.md at the merge
 
-> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item).
+> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the first review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item), and the second review's beside its record above.
 
 - **Testing, "A plain `pytest tests/` run is NOT offline":** the throwaway sweep now runs at the start and end of every run that reaches dev's Spoolman (no longer only with `RUN_INTEGRATION`), and covers archived spools, spools with no comment and test vendors (68.8).
 - **Testing, the scripted-modal bullet ("a test that fills `state.heldSpools` calls `conftest.own_the_buffer`"):** the `page` fixture owns the buffer by default; `@pytest.mark.shared_buffer` is for a test that means dev's (68.7). The "Shared fixtures" bullet loses `with_held_spool`.

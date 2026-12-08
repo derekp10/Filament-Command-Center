@@ -30,10 +30,12 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - **The page:** check it on the real dashboard at several sizes: 1600×1300, 1366×768, a short laptop window and 390 px phone width. Do the same at Text size Large and Extra Large, and with long lists.
 - **Reds during a busy run:** a red in a BUSY RUN, or while something CPU-heavy is running, may be load noise. Run it again on its own before believing it.
 - **Skips after a harness change:** when a change alters what every test starts with (a fixture's default, a route every page gets), map the full run's skips to their tests (a `--co -q` listing gives the run's order) and compare them with the run before it. A test that read the old shared state and skips when it finds nothing goes quiet, not red: after Group 68.7 gave every browser test its own empty scan buffer, the buffer badge test could never run again, and only its skip showed it.
+- **A test of an order holds, never waits:** a test of what happens when B comes while A is still out holds A until B has happened (released by name, and asserted still out right after B), never for a fixed time. On a slow run a fixed hold lets A land first, the order never happens, and the test passes whatever the code does (Group 68's review, Y1).
+- **A check's promises are its cases:** each shape a canary's or a check's docstring says it catches is a made-up case its test feeds it, and each shape it says it can't see is pinned as missed, so the docstring and the code can't drift apart (Group 68's review: three canaries had, E7, E8 and F4).
 
 ## 5. Reads and writes tell the truth
 - A read that fails says "couldn't read". It never says empty, none or 0.
-- Read strictly before writing. Take one last look at each record right before its write, and if anything changed, leave the record alone rather than write.
+- Read strictly before writing. Take one last look at each record right before its write, and if anything changed, leave the record alone rather than write. A number read earlier can name another record by then: dev's Spoolman gives a deleted highest id to the next record made, so a write or a delete by an id first checks the record is the one meant, by its registered time or its name (Group 68's review, E2 and Y3).
 - `update_spool` timing out is a READ timeout, so the write may have landed. Re-read before calling it failed.
 - Clear an extra by sending the delete sentinel. The extras merge keeps a key that is left out. Respect `SYSTEM_MANAGED_EXTRAS`.
 
