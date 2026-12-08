@@ -444,18 +444,23 @@ def test_setup_fields_counts_a_field_spoolman_didnt_answer_for(capsys):
     def post(url, *a, **kw):
         if url.endswith("/website"):
             raise real_requests.ConnectionError("Connection refused")
+        if url.endswith("/spool_temp"):
+            return _answer(500, text="database is locked")
         return _answer(200)
 
+    deletes = []
     with patch.object(config_loader, "get_api_urls", return_value=("http://spoolman.test", "")), \
          patch("requests.get", return_value=_answer(200, body=[])), \
          patch("requests.post", side_effect=post), \
-         patch("requests.delete", return_value=_answer(500, text="database is locked")), \
+         patch("requests.delete", side_effect=lambda *a, **k: deletes.append(a) or _answer(200)), \
          patch("requests.patch", return_value=_answer(200)):
         ns = runpy.run_path(str(SETUP_FIELDS), run_name="setup_fields_under_test")
     out = capsys.readouterr().out
     problems = ns["PROBLEMS"]
-    # Three legacy fields' retirements (500) and the vendor website (no answer).
-    assert len(problems) == 4, problems
-    assert "❌ Field setup finished with 4 problems:" in out
+    # A field Spoolman refused (500) and the vendor website (no answer). Group 68.11: no update
+    # deletes a field any more (every deploy retired three, the failures this test counted).
+    assert len(problems) == 2, problems
+    assert "❌ Field setup finished with 2 problems:" in out
     assert any("vendor field website" in p and "didn't answer" in p for p in problems)
-    assert sum("wasn't retired: Spoolman answered HTTP 500: database is locked" in p for p in problems) == 3
+    assert any("spool field spool_temp" in p and "HTTP 500: database is locked" in p for p in problems)
+    assert deletes == []

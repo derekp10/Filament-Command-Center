@@ -1,0 +1,381 @@
+"""Group 68.11: an update keeps each Spoolman field's order, unit and default value, and so
+does every field write of FCC's.
+
+Spoolman 0.27.1's field POST replaces a field's whole definition: a property left out is
+reset, so an omitted `order` becomes 0 and the field moves to the end of Spoolman's list.
+setup_fields re-POSTed every field at every update, which undid Settings' "Restore Spoolman
+Field Order" (found by the refresh's release check, 2026-11-16), and three of FCC's own
+writers dropped the order too: a field's label refresh at FCC's start, a new choice typed in
+FCC (a tag, a slicer profile) and the attribute clean-up's rebuild.
+
+Pinned here:
+  - a whole setup_fields run over a Spoolman that holds every field as asked POSTs nothing
+    ("Already set up."), and every field keeps its order, unit and default value;
+  - a field that needs a change (a choice from the CSV it lacks, its label) is POSTed with
+    its order, unit and default value; a missing field is created; a field list that can't
+    be read sends the fields as before, and the run says so;
+  - no update deletes a field: the three fields FCC retired in March 2026 are left alone,
+    and named when they are there;
+  - every request setup_fields sends has a timeout;
+  - `spoolman_api.field_post_payload`, and the three writers through it (and
+    routes_config_attrs._recreate_field_payload, which keeps its answer).
+
+The run is a copy of setup_fields.py in a temp folder, so the choice CSVs on this PC (three
+folders above the repo's copy) are never read: the test places its own. Every request goes
+to a fake Spoolman; nothing leaves the test.
+
+RED on 6229c16f (the commit before 68.11): 20 of 22 cases fail there; the two marked
+"passes there by design" pass.
+"""
+from __future__ import annotations
+
+import copy
+import os
+import re
+import runpy
+import shutil
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+
+import config_loader  # noqa: E402
+import routes_config_attrs  # noqa: E402
+import spoolman_api  # noqa: E402
+from spoolman_extra_fake import _Resp  # noqa: E402
+from test_setup_fields_migration_54_4 import FieldFake  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+SETUP_FIELDS = REPO / "setup-and-rebuild" / "setup_fields.py"
+FIELD_PATH = re.compile(r"/api/v1/field/(spool|filament|vendor)/([^/]+)$")
+
+
+class SpoolmanFields(FieldFake):
+    """FieldFake taught Spoolman 0.27.1's field POST: the body replaces the whole definition,
+    an omitted order becomes 0 (FieldFake already moves the field to the end of the list), an
+    omitted unit or default value is gone, and a POST that drops one of the field's choices is
+    refused. Every request's timeout is kept in `timeouts`, every field POST in `posts`."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.posts = []
+        self.timeouts = []
+
+    def get(self, url, params=None, timeout=None, **kw):
+        self.timeouts.append(("GET", str(url), timeout))
+        return super().get(url, params=params, timeout=timeout, **kw)
+
+    def delete(self, url, timeout=None, **kw):
+        self.timeouts.append(("DELETE", str(url), timeout))
+        return super().delete(url, timeout=timeout, **kw)
+
+    def patch(self, url, json=None, timeout=None, **kw):  # noqa: A002
+        self.timeouts.append(("PATCH", str(url), timeout))
+        return super().patch(url, json=json, timeout=timeout, **kw)
+
+    def post(self, url, json=None, timeout=None, **kw):  # noqa: A002
+        self.timeouts.append(("POST", str(url), timeout))
+        m = FIELD_PATH.search(self._path(url))
+        if m:
+            entity, key = m.groups()
+            self.posts.append((entity, key, copy.deepcopy(json)))
+            old = self.field(entity, key)
+            if old and old.get("choices") and not set(old["choices"]) <= set((json or {}).get("choices") or []):
+                return _Resp(400, {"message": "Cannot remove existing choices (test)."})
+        resp = super().post(url, json=json, timeout=timeout, **kw)
+        if m and resp.status_code == 200:
+            self.field(*m.groups()).setdefault("order", 0)
+        return resp
+
+    def field(self, entity, key):
+        return next((f for f in self.fields.get(entity, []) if f["key"] == key), None)
+
+
+def _copy_script(tmp_path, lists_csv=None):
+    """setup_fields.py in a folder of its own, four folders deep in tmp_path, so its CSV
+    search (this folder and three above) finds only the CSV a test places."""
+    folder = tmp_path / "a" / "b" / "c" / "d"
+    folder.mkdir(parents=True)
+    script = folder / "setup_fields.py"
+    shutil.copyfile(SETUP_FIELDS, script)
+    if lists_csv is not None:
+        (folder / "3D Print Supplies - Lists.csv").write_text(lists_csv, encoding="utf-8")
+    return script
+
+
+def _run(script, fake, capsys):
+    """One whole setup_fields run (not as __main__: it never exits) over `fake`; what it printed."""
+    capsys.readouterr()
+    with patch.object(config_loader, "get_api_urls", return_value=("http://spoolman.test", "")), \
+            patch("requests.get", side_effect=fake.get), \
+            patch("requests.post", side_effect=fake.post), \
+            patch("requests.delete", side_effect=fake.delete), \
+            patch("requests.patch", side_effect=fake.patch):
+        ns = runpy.run_path(str(script), run_name="setup_fields_under_test")
+    return ns, capsys.readouterr().out
+
+
+def _settled(fake):
+    """Every field gets a place, a unit and a default value of its own, as a person's
+    Restore Field Order and Spoolman's own settings would leave them."""
+    defaults = {"text": '"n/a"', "boolean": "false"}
+    n = 0
+    for entity in ("spool", "filament", "vendor"):
+        for f in fake.fields.get(entity, []):
+            n += 1
+            f["order"] = n
+            f["unit"] = f"u{n}"
+            if f.get("field_type") in defaults:
+                f["default_value"] = defaults[f["field_type"]]
+    return copy.deepcopy(fake.fields)
+
+
+@pytest.fixture
+def settled(tmp_path, capsys):
+    """A Spoolman set up by one run, then given its own orders, units and defaults."""
+    script = _copy_script(tmp_path)
+    fake = SpoolmanFields()
+    ns, _out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == []
+    before = _settled(fake)
+    fake.posts.clear()
+    fake.timeouts.clear()
+    fake.events.clear()
+    return script, fake, before
+
+
+# --------------------------------------------------------------------------- #
+# A whole setup_fields run                                                     #
+# --------------------------------------------------------------------------- #
+
+def test_a_run_over_fields_already_set_up_posts_nothing_and_keeps_every_setting(settled, capsys):
+    script, fake, before = settled
+    ns, out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == []
+    assert fake.posts == []
+    assert fake.fields == before
+    count = sum(len(fs) for fs in before.values())
+    assert out.count("✅ Already set up.") == count
+    assert "Created/Updated" not in out
+    assert out.rstrip().endswith("🎉 All Fields Configured Successfully!")
+
+
+def test_a_field_with_a_new_label_keeps_its_order_unit_and_default(settled, capsys):
+    script, fake, before = settled
+    fake.field("filament", "nozzle_temp_max")["name"] = "Nozzle Max (old label)"
+    _ns, out = _run(script, fake, capsys)
+    assert [(e, k) for e, k, _b in fake.posts] == [("filament", "nozzle_temp_max")]
+    was = next(f for f in before["filament"] if f["key"] == "nozzle_temp_max")
+    now = fake.field("filament", "nozzle_temp_max")
+    assert now["name"] == "Nozzle Temp Max"
+    assert (now["order"], now["unit"], now["default_value"]) == (was["order"], was["unit"], was["default_value"])
+    assert "✅ Updated." in out
+
+
+def test_a_choice_from_the_csv_is_added_and_the_field_keeps_its_settings(tmp_path, capsys):
+    script = _copy_script(tmp_path, lists_csv="Filament Attributes,TPU Shore\nSilk,95A\n")
+    fake = SpoolmanFields()
+    _run(script, fake, capsys)
+    _settled(fake)
+    fake.field("filament", "filament_attributes")["choices"].remove("Silk")
+    fake.posts.clear()
+    _ns, out = _run(script, fake, capsys)
+    assert [(e, k) for e, k, _b in fake.posts] == [("filament", "filament_attributes")]
+    body = fake.posts[0][2]
+    assert "Silk" in body["choices"] and body["multi_choice"] is True
+    now = fake.field("filament", "filament_attributes")
+    assert "Silk" in now["choices"]
+    assert now["order"] == body["order"] != 0 and now["unit"] == body["unit"]
+    assert "Merging to protect data." in out
+
+
+def test_a_missing_field_is_created(settled, capsys):
+    script, fake, _before = settled
+    fake.fields["vendor"] = []
+    _ns, out = _run(script, fake, capsys)
+    assert [(e, k) for e, k, _b in fake.posts] == [("vendor", "website")]
+    assert fake.posts[0][2] == {"name": "Vendor Website", "field_type": "text"}
+    assert fake.field("vendor", "website")["order"] == 0
+    assert "✅ Created." in out
+
+
+def test_a_field_list_it_cant_read_sends_the_fields_as_before_and_says_so(settled, capsys):
+    script, fake, _before = settled
+    fake.field_reads_fail = True
+    ns, out = _run(script, fake, capsys)
+    assert "Couldn't read Spoolman's filament field list (HTTP 503), so this field goes as it always did" in out
+    posted = [b for _e, _k, b in fake.posts]
+    assert posted and all("order" not in b and "unit" not in b for b in posted)
+    # The container_slot migration couldn't check the type: that one is a problem, as before.
+    assert len(ns["PROBLEMS"]) == 1 and "container_slot's type wasn't checked" in ns["PROBLEMS"][0]
+
+
+def test_no_run_deletes_a_field_and_a_retired_one_is_named(settled, capsys):
+    script, fake, _before = settled
+    fake.fields["spool"].append({"key": "label_printed", "name": "Label Printed", "field_type": "boolean",
+                                 "order": 0})
+    fake.add("spool", 7, extra={"label_printed": "true"})
+    _ns, out = _run(script, fake, capsys)
+    assert fake.deleted() == []
+    assert fake.field("spool", "label_printed") is not None
+    assert fake.records["spool"][7]["extra"]["label_printed"] == "true"
+    assert ("ℹ️ Spoolman has a spool field named label_printed, which FCC retired in March 2026. FCC no "
+            "longer deletes it at an update") in out
+
+
+def test_every_request_setup_fields_sends_has_a_timeout(settled, capsys):
+    script, fake, _before = settled
+    fake.field("filament", "nozzle_temp_max")["name"] = "Old label"
+    fake.fields["vendor"] = []
+    _run(script, fake, capsys)
+    assert fake.timeouts, "the run sent nothing"
+    assert [t for t in fake.timeouts if not t[2]] == []
+    assert {t[0] for t in fake.timeouts} >= {"GET", "POST"}
+
+
+def test_a_first_run_over_an_empty_spoolman_sets_everything_up(tmp_path, capsys):
+    """Passes there by design: the first run of a new install, as before."""
+    script = _copy_script(tmp_path)
+    fake = SpoolmanFields()
+    ns, out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == []
+    assert fake.field("spool", "container_slot")["field_type"] == "text"
+    assert fake.field("vendor", "website") is not None
+    assert out.rstrip().endswith("🎉 All Fields Configured Successfully!")
+
+
+def test_the_container_slot_rebuild_keeps_the_fields_place(tmp_path, capsys):
+    """The migration's rebuild (an integer container_slot to text) deletes the field and makes
+    it again: it keeps its order and unit, but not an integer's default value, which a text
+    field can't take."""
+    script = _copy_script(tmp_path)
+    fake = SpoolmanFields()
+    _run(script, fake, capsys)
+    _settled(fake)
+    slot = fake.field("spool", "container_slot")
+    slot.update({"field_type": "integer", "order": 9, "unit": "slot", "default_value": "2"})
+    fake.add("spool", 5, extra={"container_slot": "3"}, location="BOX-1")
+    ns, out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == []
+    now = fake.field("spool", "container_slot")
+    assert (now["field_type"], now["order"], now["unit"]) == ("text", 9, "slot")
+    assert "default_value" not in now
+    assert fake.records["spool"][5]["extra"]["container_slot"] == '"3"'
+
+
+# --------------------------------------------------------------------------- #
+# FCC's own field writers                                                      #
+# --------------------------------------------------------------------------- #
+
+SETTLED = {"order": 4, "unit": "°C", "default_value": '"210"'}
+
+
+def test_the_payload_echoes_every_setting_spoolman_gave():
+    existing = {"key": "nozzle_temp_max", "entity_type": "filament", "name": "Old", "field_type": "text", **SETTLED}
+    assert spoolman_api.field_post_payload(existing, name="Nozzle Temp Max") == {
+        "name": "Nozzle Temp Max", "field_type": "text", **SETTLED}
+
+
+def test_the_payload_leaves_out_a_setting_spoolman_left_out():
+    existing = {"key": "k", "name": "N", "field_type": "text", "order": 0, "unit": None}
+    assert spoolman_api.field_post_payload(existing) == {"name": "N", "field_type": "text", "order": 0}
+
+
+@pytest.mark.parametrize("multi, sent", [(True, True), (False, False), (None, True)])
+def test_a_choice_field_keeps_its_choices_and_multi_choice(multi, sent):
+    existing = {"key": "k", "name": "N", "field_type": "choice", "choices": ["A"], "multi_choice": multi,
+                "order": 2}
+    out = spoolman_api.field_post_payload(existing, choices=["A", "B"])
+    assert out == {"name": "N", "field_type": "choice", "choices": ["A", "B"], "multi_choice": sent, "order": 2}
+
+
+def test_another_type_sends_no_choices_or_multi_choice():
+    existing = {"key": "k", "name": "N", "field_type": "text", "multi_choice": None, "choices": None}
+    assert spoolman_api.field_post_payload(existing) == {"name": "N", "field_type": "text"}
+
+
+def test_a_type_change_drops_the_old_types_default_value():
+    existing = {"key": "k", "name": "N", "field_type": "integer", "default_value": "2", "order": 3}
+    assert spoolman_api.field_post_payload(existing, field_type="text") == {
+        "name": "N", "field_type": "text", "order": 3}
+
+
+def test_no_definition_sends_the_change_alone():
+    assert spoolman_api.field_post_payload(None, name="N", field_type="text") == {"name": "N", "field_type": "text"}
+
+
+def test_the_payload_never_changes_the_definition_it_was_given():
+    existing = {"key": "k", "name": "N", "field_type": "choice", "choices": ["A"], "multi_choice": True}
+    out = spoolman_api.field_post_payload(existing, choices=["A", "B"])
+    out["choices"].append("C")
+    assert existing["choices"] == ["A"]
+
+
+@pytest.fixture
+def sm(monkeypatch):
+    """spoolman_api's requests answered by a stand-in; every POST body kept."""
+    calls = {"posts": [], "fields": {}}
+
+    def get(url, **kw):
+        m = re.search(r"/api/v1/field/(spool|filament|vendor)$", url)
+        if m:
+            return _Resp(200, copy.deepcopy(calls["fields"].get(m.group(1), [])))
+        if url.endswith("/api/v1/filament"):
+            return _Resp(200, copy.deepcopy(calls.get("filaments", [])))
+        return _Resp(404, {"message": "no such route (test)"})
+
+    def post(url, json=None, **kw):  # noqa: A002
+        calls["posts"].append((url, copy.deepcopy(json)))
+        return _Resp(200, [])
+
+    monkeypatch.setattr(spoolman_api.requests, "get", get)
+    monkeypatch.setattr(spoolman_api.requests, "post", post)
+    monkeypatch.setattr(spoolman_api.requests, "delete", lambda url, **kw: _Resp(200, []))
+    monkeypatch.setattr(spoolman_api.requests, "patch", lambda url, **kw: _Resp(200, {}))
+    monkeypatch.setattr(spoolman_api.config_loader, "get_api_urls", lambda: ("http://sm.test", ""))
+    for level in ("info", "warning", "error"):
+        monkeypatch.setattr(spoolman_api.state.logger, level, lambda *a, **k: None)
+    monkeypatch.setattr(spoolman_api.state, "add_log_entry", lambda *a, **k: None)
+    return calls
+
+
+def test_a_label_refresh_at_fccs_start_keeps_the_fields_settings(sm):
+    sm["fields"]["filament"] = [{"key": "nozzle_temp_max", "entity_type": "filament",
+                                 "name": "Nozzle Max (old)", "field_type": "text", **SETTLED}]
+    assert spoolman_api.ensure_extra_field("filament", "nozzle_temp_max", "Nozzle Temp Max", "text") is True
+    assert sm["posts"] == [("http://sm.test/api/v1/field/filament/nozzle_temp_max",
+                            {"name": "Nozzle Temp Max", "field_type": "text", **SETTLED})]
+
+
+def test_a_new_choice_typed_in_fcc_keeps_the_fields_settings(sm):
+    sm["fields"]["filament"] = [{"key": "slicer_profile", "entity_type": "filament", "name": "Slicer Profile",
+                                 "field_type": "choice", "multi_choice": False, "choices": ["A"],
+                                 "order": 6, "default_value": '"A"'}]
+    assert spoolman_api.update_extra_field_choices("filament", "slicer_profile", ["B"])["success"] is True
+    assert sm["posts"] == [("http://sm.test/api/v1/field/filament/slicer_profile",
+                            {"name": "Slicer Profile", "field_type": "choice", "multi_choice": False,
+                             "choices": ["A", "B"], "order": 6, "default_value": '"A"'})]
+
+
+def test_the_attribute_clean_up_rebuild_keeps_the_fields_settings(sm):
+    sm["fields"]["filament"] = [{"key": "filament_attributes", "entity_type": "filament",
+                                 "name": "Filament Attributes", "field_type": "choice", "multi_choice": True,
+                                 "choices": ["Basic", "Wood"], "order": 3, "unit": "tags"}]
+    sm["filaments"] = [{"id": 1, "name": "PLA", "extra": {"filament_attributes": '["Basic"]'}}]
+    spoolman_api.ensure_filament_attributes_cleaned()
+    rebuilt = [body for url, body in sm["posts"] if url.endswith("/field/filament/filament_attributes")]
+    assert rebuilt == [{"name": "Filament Attributes", "field_type": "choice", "multi_choice": True,
+                        "choices": ["Basic"], "order": 3, "unit": "tags"}]
+
+
+def test_the_attribute_managers_rebuild_payload_is_the_one_rule():
+    """Passes there by design: its answer is the same as before, now from field_post_payload."""
+    field = {"key": "filament_attributes", "name": "Filament Attributes", "field_type": "choice",
+             "multi_choice": None, "choices": ["A", "B"], "order": 5, "unit": None, "default_value": '["A"]'}
+    assert routes_config_attrs._recreate_field_payload(field, ["A"]) == {
+        "name": "Filament Attributes", "field_type": "choice", "multi_choice": True, "choices": ["A"],
+        "order": 5, "default_value": '["A"]'}

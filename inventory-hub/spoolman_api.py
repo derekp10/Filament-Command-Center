@@ -3162,6 +3162,50 @@ def forget_field_note():
     _FIELD_NOTES.last = None
 
 
+# Group 68.11: the properties of a Spoolman extra field's definition, as its field
+# list answers them and its field POST takes them.
+_FIELD_PROPERTIES = ("name", "field_type", "order", "unit", "default_value", "choices", "multi_choice")
+
+
+def field_post_payload(existing, **change):
+    """Group 68.11: the body of a POST of an extra field, from Spoolman's own
+    definition of it (`existing`, an entry of its field list) plus the change
+    (`name=`, `field_type=`, `choices=`, `multi_choice=`; a None is no change).
+
+    Spoolman's field POST replaces the whole definition (0.27.1): a property left
+    out is reset. An omitted `order` becomes 0, so the field moves to the end of
+    Spoolman's list and Settings' Restore Spoolman Field Order is undone; a unit or
+    a default value left out is gone. So every property Spoolman gave is echoed
+    when present and not None, and the change is laid over it. A choice field keeps
+    its `choices` (Spoolman refuses a POST that drops one) and its `multi_choice`,
+    true unless Spoolman said false: a null must never bring a multi-choice field
+    back single, which would make every record holding two choices invalid. Any
+    other type sends neither. A default value goes only while the type stays as
+    Spoolman gave it (an old type's default may be no value of the new type).
+    `existing` that isn't a dict is no definition: the change alone goes. Builds a
+    body; sends nothing. Every field POST of FCC's goes through it, but Restore
+    Spoolman Field Order's, which sets `order` itself."""
+    base = existing if isinstance(existing, dict) else {}
+    out = {}
+    for prop in _FIELD_PROPERTIES:
+        value = base.get(prop)
+        if value is not None:
+            out[prop] = list(value) if isinstance(value, list) else value
+    for prop, value in change.items():
+        if value is not None:
+            out[prop] = list(value) if isinstance(value, list) else value
+    field_type = out.get("field_type")
+    if field_type == "choice":
+        if change.get("multi_choice") is None:
+            out["multi_choice"] = base.get("multi_choice") is not False
+    else:
+        out.pop("choices", None)
+        out.pop("multi_choice", None)
+    if change.get("default_value") is None and base.get("field_type") not in (None, field_type):
+        out.pop("default_value", None)
+    return out
+
+
 def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, multi=False):
     """Idempotent register-if-missing for a Spoolman extra field schema.
 
@@ -3199,14 +3243,11 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                 # data on a label-only refresh (Session C rename of
                 # "Prusament Manufacturing Date" → "Manufacturing Date").
                 if existing_field.get('name') != name:
-                    update_payload = {
-                        "name": name,
-                        "field_type": existing_field.get('field_type', field_type),
-                    }
-                    if existing_field.get('field_type') == 'choice':
-                        update_payload['multi_choice'] = existing_field.get('multi_choice', False)
-                        if 'choices' in existing_field:
-                            update_payload['choices'] = existing_field['choices']
+                    # Group 68.11: everything else as Spoolman has it (its order, unit,
+                    # default value, choices), or the POST resets it.
+                    update_payload = field_post_payload(
+                        existing_field, name=name,
+                        field_type=existing_field.get('field_type') or field_type)
                     try:
                         upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}",
                                             json=update_payload, timeout=5)
@@ -3916,15 +3957,12 @@ def ensure_filament_attributes_cleaned():
 
         c_resp = requests.post(
             f"{sm_url}/api/v1/field/filament/filament_attributes",
-            json={
-                "name": field.get("name") or "Filament Attributes",
-                "field_type": field.get("field_type") or "choice",
-                # `is not False` rather than a dict-default: an explicit null
-                # from Spoolman would be forwarded verbatim and could bring the
-                # field back SINGLE-choice, invalidating every multi-tag record.
-                "multi_choice": field.get("multi_choice") is not False,
-                "choices": new_choices,
-            },
+            # Group 68.11: the field as it was before the DELETE (its order, unit and
+            # default value too), with the cleaned choices; `multi_choice` true unless
+            # Spoolman said false (field_post_payload).
+            json=field_post_payload(field, name=field.get("name") or "Filament Attributes",
+                                    field_type=field.get("field_type") or "choice",
+                                    choices=new_choices),
             timeout=15,
         )
         if not c_resp.ok:
@@ -4079,15 +4117,11 @@ def update_extra_field_choices(entity_type, key, new_choices):
                 field = target.get('name') or key
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
-                
-                # PUT requires all required config parameters, not just the choices delta
-                payload = {
-                    "name": target["name"],
-                    "field_type": target["field_type"],
-                    "multi_choice": target.get("multi_choice", False),
-                    "choices": updated_choices
-                }
-                
+
+                # The POST replaces the whole definition: everything else goes as
+                # Spoolman has it (Group 68.11: its order, unit and default value too).
+                payload = field_post_payload(target, choices=updated_choices)
+
                 post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
                 if post_r.ok:
                     return {"success": True, "msg": "Choices updated"}
