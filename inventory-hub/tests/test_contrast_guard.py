@@ -722,6 +722,8 @@ def test_lost_spools_are_readable(page: Page, base_url: str, assert_contrast):
     page.evaluate("(sid) => { openSpoolDetails(sid); }", SAMPLE_LOST["id"])
     window_badge = page.locator("#detail-location-badge")
     expect(window_badge).to_have_text("❓ Marked lost by the audit of LR-MDB-1 slot 2 on 2026-11-01")
+    # Group 68.10: scored once the window is shown (its words are filled in before it is).
+    page.wait_for_function("() => document.getElementById('spoolModal').classList.contains('show')")
     row = window_badge.locator("..")    # the guard scores a root's descendants
     assert_contrast(row)
     assert any("Marked lost" in o.get("text", "") for o in conftest.contrast_offenders(row, min_ratio=100))
@@ -821,6 +823,8 @@ def test_spool_window_slicer_profile_row_is_readable(page: Page, base_url: str, 
     page.evaluate("openSpoolDetails(999001)")
     row = page.locator("#spool-detail-slicer-profile-row")
     expect(row).to_contain_text("Prusament PLA", timeout=5000)
+    # Group 68.10: scored once the window is shown (its words are filled in before it is).
+    page.wait_for_function("() => document.getElementById('spoolModal').classList.contains('show')")
     assert_contrast(row)
 
 
@@ -2655,6 +2659,8 @@ def test_edit_filaments_tare_from_its_brand_is_readable(page: Page, base_url: st
     page.evaluate("(f) => { window.openEditFilamentForm(f); }", fil)
     conftest.wait_modal_settled(page, "editFilamentModal")
     page.locator("#editfil-tab-specs-btn").click()
+    # Group 68.10: scored once its tab is shown (Bootstrap adds .show 0.15 s after the click).
+    page.wait_for_function("() => document.getElementById('editfil-tab-specs').classList.contains('show')")
     badge = page.locator("#editfil-spool-weight-inherited-badge")
     expect(badge).to_be_visible()
     assert page.locator("#editfil-spool-weight").input_value() == "167"

@@ -2411,10 +2411,26 @@ def _sweep_test_records(request):
 # a background behind it. The text's pixel and the background's beside it are each
 # painted through the whole chain onto the default ground. Text whose groups dim it
 # to under 5% (their opacity and opacity() multiplied) isn't drawn to be read (a
-# Bootstrap .fade without .show) and is skipped. Not modelled, and named in the
-# failure when an offender's score left them out: blur(), drop-shadow() and url()
-# filters. Not read at all: backdrop-filter, mix-blend-mode, text-shadow, and what
-# isn't an ancestor (a sibling or a positioned element drawn behind the text).
+# Bootstrap .fade without .show) and is skipped. An element's opacity, colour,
+# background colour and filter are read as they will be once its running
+# transitions and animations end, so a window fading in is scored as it will be
+# drawn, never at the moment a test reads it (the container suite caught four at
+# opacity 0.44), and a colour on its way (Bootstrap's buttons change theirs over
+# 0.15 s) at its end; text that inherits a changing colour takes its end too. An
+# animation is read at the keyframe it ends on (its direction, iterations and
+# playback rate counted), one that doesn't keep its end being taken to end on its
+# element's own look, as FCC's popIn does; an endless or paused one, or one that
+# ends between keyframes, is read as it is. A disabled control (:disabled, or
+# aria-disabled="true") keeps its own opacity out of its score: WCAG exempts an
+# inactive control, and Bootstrap draws one at 0.65. Its colours are still held to
+# the line, as before, and its opacity still counts toward the 5% skip. A root
+# with text and nothing drawn to be read (every piece of it under the 5% skip: a
+# window still to be shown) fails `check_contrast`, saying so, where it passed with
+# nothing scored. Not modelled, and named in the failure when an offender's score
+# left them out:
+# blur(), drop-shadow() and url() filters. Not read at all: backdrop-filter,
+# mix-blend-mode, text-shadow, and what isn't an ancestor (a sibling or a
+# positioned element drawn behind the text).
 CONTRAST_GUARD_JS = r"""
 (root, opts) => {
     const { minRatio, skipEmpty } = opts;
@@ -2517,18 +2533,72 @@ CONTRAST_GUARD_JS = r"""
     };
     const label = (n) => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
         + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).join('.') : '');
+    // The keyframe a running animation or transition ends on, or null for one read
+    // as it is: endless, paused, or ending between keyframes. One that doesn't keep
+    // its end is taken to end on its element's own look (FCC's popIn does).
+    const endFrame = (a) => {
+        if (a.playState !== 'running') return null;
+        const effect = a.effect;
+        if (!effect || typeof effect.getKeyframes !== 'function' || typeof effect.getTiming !== 'function') return null;
+        const t = effect.getTiming();
+        const n = t.iterations === undefined ? 1 : t.iterations;
+        if (!Number.isInteger(n) || n < 1) return null;
+        const frames = effect.getKeyframes();
+        if (!frames.length) return null;
+        const lastTurn = n - 1;
+        const dir = t.direction || 'normal';
+        let forward = dir === 'reverse' ? false
+            : dir === 'alternate' ? lastTurn % 2 === 0
+            : dir === 'alternate-reverse' ? lastTurn % 2 === 1
+            : true;
+        if (a.playbackRate < 0) forward = !forward;
+        return forward ? frames[frames.length - 1] : frames[0];
+    };
+    // An element's look once its running transitions and animations end; `moving`
+    // names the properties one of them changes.
+    const SETTLED = {
+        opacity: (v) => Number.isFinite(parseFloat(v)),
+        color: (v) => !!parseColor(v),
+        backgroundColor: (v) => !!parseColor(v),
+        filter: (v) => v === 'none' || (/^\s*[a-z-]+\(/i.test(v) && !/var\(/i.test(v)),
+    };
+    const settled = (node, cs) => {
+        const out = { opacity: cs.opacity, color: cs.color, backgroundColor: cs.backgroundColor,
+                      filter: cs.filter, moving: {} };
+        if (typeof node.getAnimations !== 'function') return out;
+        for (const a of node.getAnimations()) {
+            const frame = endFrame(a);
+            if (!frame) continue;
+            for (const p of Object.keys(SETTLED)) {
+                if (frame[p] === undefined || frame[p] === null) continue;
+                const v = String(frame[p]);
+                if (!SETTLED[p](v)) continue;
+                out[p] = v;
+                out.moving[p] = true;
+            }
+        }
+        return out;
+    };
     // What one element does to what it holds, read once per element: its background,
-    // its filter functions, its opacity, and how much of its group reaches the page.
+    // its filter functions and its opacity, all as they will settle; how much of its
+    // group the score dims (keep: a disabled control's own opacity left out, WCAG
+    // exempting it) and how much of it is drawn at all (seen); and its text's colour,
+    // as it is now and as it will settle.
     const layers = new Map();
     const layerOf = (node) => {
         let L = layers.get(node);
         if (L) return L;
         const cs = getComputedStyle(node);
-        const bg = parseColor(cs.backgroundColor);
-        const fns = filterList(String(cs.filter || 'none'));
-        const opacity = parseFloat(cs.opacity || '1');
-        const keep = fns.reduce((k, f) => k * (f.name === 'opacity' && f.k !== null ? clamp01(f.k) : 1), opacity);
-        L = { node, bg: bg && bg.a > 0.01 ? unit(bg) : null, fns, opacity, keep };
+        const end = settled(node, cs);
+        const bg = parseColor(end.backgroundColor);
+        const fns = filterList(String(end.filter || 'none'));
+        const shown = parseFloat(end.opacity || '1');
+        const inert = typeof node.matches === 'function' && node.matches(':disabled, [aria-disabled="true"]');
+        const opacity = inert ? 1 : shown;
+        const byFilter = fns.reduce((k, f) => k * (f.name === 'opacity' && f.k !== null ? clamp01(f.k) : 1), 1);
+        L = { node, bg: bg && bg.a > 0.01 ? unit(bg) : null, fns, opacity,
+              keep: opacity * byFilter, seen: shown * byFilter,
+              color: end.color, colorNow: cs.color, colorMoving: !!end.moving.color };
         layers.set(node, L);
         return L;
     };
@@ -2546,6 +2616,7 @@ CONTRAST_GUARD_JS = r"""
     };
 
     const offenders = [];
+    let scored = 0, unseen = 0;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     let el;
     while ((el = walker.nextNode())) {
@@ -2557,16 +2628,25 @@ CONTRAST_GUARD_JS = r"""
         if (!hasDirectText) continue;
         if (skipEmpty && !el.innerText.trim()) continue;
 
-        const fg = parseColor(cs.color);
-        if (!fg) continue;
         const chain = [];
         for (let cur = el; cur; cur = cur.parentElement) chain.unshift(layerOf(cur));
-        // Text its groups dim to almost nothing isn't drawn to be read (a fading .fade).
-        if (chain.reduce((k, L) => k * L.keep, 1) < 0.05) continue;
+        // Text its groups dim to almost nothing isn't drawn to be read (a .fade
+        // without .show, or one fading out).
+        if (chain.reduce((k, L) => k * L.seen, 1) < 0.05) { unseen++; continue; }
+        // The text's colour as it will settle: its own element's, or, while it
+        // inherits the colour of an ancestor whose colour is changing, that one's.
+        let fgText = chain[chain.length - 1].color;
+        for (let i = chain.length - 1; i >= 0; i--) {
+            if (chain[i].colorMoving) { fgText = chain[i].color; break; }
+            if (i === 0 || chain[i].colorNow !== chain[i - 1].colorNow) break;
+        }
+        const fg = parseColor(fgText);
+        if (!fg) continue;
         const bg = paint(chain, NONE);
         const fgPaint = paint(chain, unit(fg));
         const r = ratio(relLum(fgPaint.r * 255, fgPaint.g * 255, fgPaint.b * 255),
                         relLum(bg.r * 255, bg.g * 255, bg.b * 255));
+        scored++;
         if (r < minRatio) {
             let bgLayers = 0;   // translucent backgrounds between the text and the nearest opaque one
             for (let i = chain.length - 1; i >= 0; i--) {
@@ -2592,7 +2672,7 @@ CONTRAST_GUARD_JS = r"""
             });
         }
     }
-    return { offenders };
+    return { offenders, scored, unseen };
 }
 """
 
@@ -2605,18 +2685,33 @@ def contrast_offenders(root_locator, min_ratio: float = 4.5, skip_empty: bool = 
     ("opacity 0.7 on button.btn-buffer-x"), `unmodelled` the filter functions its
     score left out. Uses locator.evaluate so Playwright hands the real element to
     the JS; no selector-string extraction."""
+    return _contrast_result(root_locator, min_ratio, skip_empty).get('offenders') or []
+
+
+def _contrast_result(root_locator, min_ratio: float, skip_empty: bool) -> dict:
+    """The guard's whole answer: `offenders`, and how many pieces of text it
+    `scored` and left out as not drawn to be read (`unseen`)."""
     result = root_locator.evaluate(
         CONTRAST_GUARD_JS,
         {"minRatio": min_ratio, "skipEmpty": skip_empty},
     )
     if not isinstance(result, dict) or result.get('error') == 'root_not_found':
         raise AssertionError(f"assert_contrast: could not evaluate on locator {root_locator!r}")
-    return result.get('offenders') or []
+    return result
 
 
 def check_contrast(root_locator, min_ratio: float = 4.5, skip_empty: bool = True) -> None:
-    """Raise AssertionError naming every offender (see `contrast_offenders`)."""
-    offenders = contrast_offenders(root_locator, min_ratio, skip_empty)
+    """Raise AssertionError naming every offender (see `contrast_offenders`), or,
+    when the root has text and none of it is drawn to be read yet (all of it
+    dimmed to under 5%: a window still to be shown), saying so: it would
+    otherwise pass with nothing scored (Group 68.10)."""
+    result = _contrast_result(root_locator, min_ratio, skip_empty)
+    offenders = result.get('offenders') or []
+    if not offenders and not result.get('scored') and result.get('unseen'):
+        raise AssertionError(
+            f"Nothing under {root_locator!r} is drawn to be read yet: its {result['unseen']} piece(s) of "
+            "text are dimmed to under 5% (a window or pane still to be shown: a Bootstrap .fade without "
+            ".show), so the guard scored none of it. Wait for it to be shown before scoring it.")
     if offenders:
         msg_lines = [f"Contrast < {min_ratio}:1 for {len(offenders)} element(s):"]
         for o in offenders:
@@ -2655,7 +2750,8 @@ def assert_contrast():
     relative-luminance contrast ratio, and asserts every visible piece of
     text meets `min_ratio` (default 4.5:1, AA for normal text).
 
-    The AssertionError names exactly which elements violated and by how much.
+    The AssertionError names exactly which elements violated and by how much,
+    or says that nothing under the root is drawn to be read yet.
     """
     return check_contrast
 

@@ -35,7 +35,11 @@ Group 68.10 draws every ancestor as a group: its background, what it holds,
 its filter functions in order, then its opacity. Before, an opacity was read
 only to skip text under 0.05, and no filter function but brightness() at all,
 so dimmed text and a filtered colour scored at full strength. Each new case is
-held to the pixels Chromium paints too.
+held to the pixels Chromium paints too. Its first run on the container showed
+two more rules were needed: a look is read as it will be once its transitions
+and animations end (four tests had measured a window fading in, at opacity
+0.44), and a disabled control's own dimming is left out, its colours still held
+to the line (WCAG exempts an inactive control).
 """
 from __future__ import annotations
 
@@ -439,3 +443,132 @@ def test_text_its_groups_dim_to_almost_nothing_is_skipped(isolated_page):
         </div></div>
       </div>""")
     assert [o["id"] for o in conftest.contrast_offenders(page.locator("#root"))] == ["kept"]
+
+
+# --- a look on its way, and a disabled control (Group 68.10) -------------------------------
+
+def _start(page, js):
+    """Changes the page once its first look is drawn, so a transition starts."""
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    page.evaluate(js)
+
+
+def test_a_window_fading_in_is_scored_as_it_will_be_drawn(isolated_page):
+    """A 60 s fade from 0.2 to 1, read as it starts. RED on the first group model
+    (fa724c83): it scored the text at 0.2, as the container suite's windows
+    caught at 0.44 were."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="background: #202020; padding: 8px">
+        <div id="fade" style="opacity: 0.2; transition: opacity 60s linear">
+          <span id="probe" style="color: #e0e0e0">words</span>
+        </div>
+      </div>""")
+    _start(page, "() => { document.getElementById('fade').style.opacity = '1'; }")
+    assert float(page.evaluate("getComputedStyle(document.getElementById('fade')).opacity")) < 0.5
+    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
+    assert (offender["fg"], offender["bg"], offender["dimmed"]) == ("rgb(224, 224, 224)", "rgb(32, 32, 32)", []), offender
+
+
+def test_a_window_fading_out_is_left_out(isolated_page):
+    """A fade to 0, read as it starts: it is on its way to not being drawn.
+    RED on fa724c83: it scored the text at nearly full strength."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="background: #202020; padding: 8px">
+        <div id="fade" style="opacity: 1; transition: opacity 60s linear">
+          <span id="probe" style="color: #e0e0e0">words</span>
+        </div>
+      </div>""")
+    _start(page, "() => { document.getElementById('fade').style.opacity = '0'; }")
+    assert float(page.evaluate("getComputedStyle(document.getElementById('fade')).opacity")) > 0.5
+    assert [o["id"] for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100)] == []
+
+
+def test_a_pop_in_animation_is_scored_as_it_ends(isolated_page):
+    """FCC's popIn shape, 0 to 1, read as it starts: scored at its end. RED on
+    fa724c83: at the start its opacity is 0, so the text was skipped."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }
+        @keyframes pop { 0% { opacity: 0; } 100% { opacity: 1; } }
+        #pop { animation: pop 60s linear; }</style>
+      <div id="root" style="background: #202020; padding: 8px">
+        <div id="pop"><span id="probe" style="color: #e0e0e0">words</span></div>
+      </div>""")
+    assert float(page.evaluate("getComputedStyle(document.getElementById('pop')).opacity")) < 0.05
+    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
+    assert (offender["fg"], offender["dimmed"]) == ("rgb(224, 224, 224)", []), offender
+
+
+def test_a_colour_change_on_its_way_is_scored_at_its_end(isolated_page):
+    """Bootstrap's buttons change colour over 0.15 s (a focus, a hover): read in the
+    middle, "No, cancel" scored 4.04:1 in the container suite. The text's own colour
+    and background, and a colour a span inherits from its changing button, are read
+    at their end. RED before 68.10 too."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="padding: 8px">
+        <span id="probe" style="color: #404040; background: #202020;
+                                transition: color 60s linear, background-color 60s linear">words</span>
+        <button id="btn" style="color: #404040; background: #000; border: 0;
+                                transition: color 60s linear"><span id="inherits">inner</span></button>
+      </div>""")
+    _start(page, """() => {
+        const p = document.getElementById('probe');
+        p.style.color = '#e0e0e0'; p.style.backgroundColor = '#000000';
+        document.getElementById('btn').style.color = '#e0e0e0';
+    }""")
+    assert page.evaluate("getComputedStyle(document.getElementById('inherits')).color") != "rgb(224, 224, 224)"
+    offenders = {o["id"]: o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100)}
+    assert (offenders["probe"]["fg"], offenders["probe"]["bg"]) == ("rgb(224, 224, 224)", "rgb(0, 0, 0)"), offenders["probe"]
+    assert offenders["inherits"]["fg"] == "rgb(224, 224, 224)", offenders["inherits"]
+
+
+def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count(isolated_page):
+    """WCAG exempts an inactive control, and Bootstrap draws one at 0.65: white on
+    #6c757d passes (4.69:1) at full strength and fails (about 3.5:1) dimmed. The same
+    button enabled is held to its dimmed look; a disabled one whose own colours fail
+    is still reported. RED on fa724c83: the two disabled ones passing at full strength
+    were reported."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        .dim { opacity: 0.65; background: #6c757d; color: #ffffff; border: 0; padding: 6px; }</style>
+      <div id="root" style="padding: 8px">
+        <button id="disabled" class="dim" disabled>disabled</button>
+        <div id="aria" class="dim" role="button" aria-disabled="true">aria</div>
+        <button id="enabled" class="dim">enabled</button>
+        <button id="faint" disabled style="opacity: 0.65; background: #555555; color: #666666; border: 0">faint</button>
+      </div>""")
+    offenders = {o["id"]: o for o in conftest.contrast_offenders(page.locator("#root"))}
+    assert sorted(offenders) == ["enabled", "faint"], offenders
+    assert offenders["enabled"]["dimmed"] == ["opacity 0.65 on button#enabled.dim"], offenders["enabled"]
+    assert (offenders["faint"]["fg"], offenders["faint"]["bg"], offenders["faint"]["dimmed"]) == \
+        ("rgb(102, 102, 102)", "rgb(85, 85, 85)", []), offenders["faint"]
+
+
+def test_a_disabled_control_dimmed_to_almost_nothing_is_still_skipped(isolated_page):
+    """The exemption leaves the control's dimming out of its score, not out of the
+    5% skip: a disabled control at opacity 0.02 isn't drawn to be read."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="padding: 8px">
+        <button id="gone" disabled style="opacity: 0.02; background: #555555; color: #666666; border: 0">gone</button>
+      </div>""")
+    assert conftest.contrast_offenders(page.locator("#root")) == []
+
+
+def test_scoring_a_root_with_nothing_drawn_yet_fails_saying_so(isolated_page):
+    """A root whose text is all dimmed to under 5% (a window not shown yet) would
+    pass with nothing scored: check_contrast says so instead. A root with some of
+    its text drawn, and one with no text at all, pass as before. RED on fa724c83:
+    the first passed."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }</style>
+      <div id="hidden"><div style="opacity: 0"><span style="color: #e0e0e0">later</span></div></div>
+      <div id="mixed"><div style="opacity: 0"><span style="color: #e0e0e0">later</span></div>
+                      <span style="color: #e0e0e0">now</span></div>
+      <div id="empty"><div style="width: 10px; height: 10px; background: #333333"></div></div>""")
+    with pytest.raises(AssertionError, match=r"is drawn to be read yet: its 1 piece\(s\) of text"):
+        conftest.check_contrast(page.locator("#hidden"))
+    conftest.check_contrast(page.locator("#mixed"))
+    conftest.check_contrast(page.locator("#empty"))
