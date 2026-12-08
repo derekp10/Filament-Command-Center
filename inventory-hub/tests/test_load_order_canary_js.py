@@ -2027,7 +2027,11 @@ async function pass1() {
 // name only a zero-delay timer defines stays planted through the next
 // script's own load-time code once the timer has set it (a browser may run
 // the timer only after that script has loaded): those reads are recorded and
-// get undefined, while every other read gets the value the timer set.
+// get undefined, while every other read gets the value the timer set. Only
+// the definer's own timer's write is held so: any other write (the next
+// script setting the name itself) is that script's value from then on, as it
+// is in a browser whichever runs first (Group 68's review, E1: the next
+// script's own write was held too, so it read back undefined and threw).
 async function pass2(definers, timerNames) {
   const env = freshContext();
   const errors = [];
@@ -2057,7 +2061,7 @@ async function pass2(definers, timerNames) {
         return undefined;
       },
       set(value) {
-        if (timerName) { held = true; heldValue = value; return; }
+        if (timerName && current === definer && inTimer) { held = true; heldValue = value; return; }
         Object.defineProperty(env.sandbox, name, { value, writable: true, configurable: true, enumerable: true });
       },
     });
@@ -2290,6 +2294,31 @@ def early_read_problems(result: dict, allowed: dict) -> list:
     return out
 
 
+def pass2_problems(result: dict) -> list:
+    """The scripts that throw while they load only in the second pass, where a
+    name only a zero-delay timer of the script before defines is still
+    undefined while they load, as it is when a browser runs that timer only
+    once they have loaded (Group 68's review, E1: nothing read the second
+    pass's throws, and each one stops its script, so every read it would make
+    after the throw went unjudged). A script that throws in the first pass is
+    reported there."""
+    first = {e["script"] for e in result["errors"]}
+    out = []
+    for e in result.get("errors_pass2", []):
+        if e["script"] in first:
+            continue
+        names = sorted({r["name"] for r in result["early_reads"]
+                        if r["reader"] == e["script"] and r.get("queued") == "next"})
+        late = (f" ({', '.join(names)}: only a zero-delay timer of the script before it defines "
+                f"{'them' if len(names) > 1 else 'it'})" if names else "")
+        text = (f"  - {e['script']} throws while it loads when the script before it runs its zero-delay "
+                f"timers only once it has loaded, as a browser may{late}: {e['message']}")
+        if e.get("at"):
+            text += f"\n      at {e['at']}"
+        out.append(text)
+    return out
+
+
 def diagnostic_problems(result: dict) -> list:
     """The throws in the run's diagnostics: a DOMContentLoaded / load handler
     or a zero-delay timer (a script's, or one a handler queued) that stopped
@@ -2422,6 +2451,17 @@ def test_each_allowed_early_read_is_still_read_early_and_says_why(page_load):
     assert not unexplained, f"ALLOWED_EARLY_READS entries {unexplained} have no reason: say why the read is safe."
 
 
+def test_no_script_throws_only_when_a_zero_delay_timer_runs_late(page_load):
+    problems = pass2_problems(page_load)
+    assert not problems, _msg(
+        "These scripts throw while they load if the script before them runs its zero-delay timers only "
+        "once they have loaded, as a browser may (a script fetched ahead runs without a wait):",
+        "\n".join(problems),
+        "Every name such a script reads after the throw goes unjudged, an allowed early read's script "
+        "included. Define the name while the script before it loads, outside the timer, or read it later "
+        "(on DOMContentLoaded, or in a handler).")
+
+
 def test_no_script_reads_window_dot_a_top_level_const_at_load(page_load):
     problems = late_read_problems(page_load)
     assert not problems, "\n".join(["These reads are always undefined in a browser:"] + problems)
@@ -2505,17 +2545,27 @@ def _is_string_form(node) -> bool:
     return False
 
 
+# The files held to it: this one, and Group 68.10's other tests, whose messages hold a
+# run's output or what a scan found (Group 68's review, E9: test_node_missing_68_10.py
+# showed its pytest run's last 4000 characters in a tuple, cut to 240).
+STRING_MESSAGE_FILES = ("test_load_order_canary_js.py", "test_node_missing_68_10.py", "test_pinned_cdn_68_10.py")
+
+
 def test_every_assertion_message_here_is_a_string():
     """pytest shows an assertion message that isn't a string through saferepr,
     which cuts it at 240 characters: a tuple message lost what the run found,
     and a list or a dict message most of itself (Group 68.10). Every message
-    in this file is a string by its shape; build one from parts with _msg."""
-    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-    loose = [n.lineno for n in ast.walk(tree)
-             if isinstance(n, ast.Assert) and n.msg is not None and not _is_string_form(n.msg)]
+    in these files is a string by its shape; build one from parts with _msg, or
+    an f-string."""
+    loose = []
+    for name in STRING_MESSAGE_FILES:
+        tree = ast.parse((Path(__file__).parent / name).read_text(encoding="utf-8"))
+        loose += [f"{name}:{n.lineno}" for n in ast.walk(tree)
+                  if isinstance(n, ast.Assert) and n.msg is not None and not _is_string_form(n.msg)]
     assert not loose, (
-        f"These asserts' messages aren't strings by their shape (lines {sorted(loose)}): pytest would cut "
-        f"them at 240 characters. Build each with _msg(...), which joins its parts as text.")
+        f"These asserts' messages aren't strings by their shape ({', '.join(sorted(loose))}): pytest would "
+        f"cut them at 240 characters. Build each with _msg(...), which joins its parts as text, or as an "
+        f"f-string.")
 
 
 def test_the_instrument_sees_each_kind_of_definition(page_scripts, page_load):
@@ -3086,6 +3136,55 @@ def test_a_timer_queued_by_a_timer_defines_after_the_next_script_too(page_script
     assert _early(result) == {(nxt, "fakeNestedQueued", queuer)}, _msg(result["early_reads"])
     assert result.get("timer_names", []).count("fakeNestedQueued") == 1, _msg(result.get("timer_names"))
     assert "fakePromised" not in result.get("timer_names", []), _msg(result.get("timer_names"))
+
+
+def test_the_next_scripts_own_write_of_a_timer_name_is_its_own(page_scripts, load_dir):
+    """The second pass holds the value a zero-delay timer gives a name from the
+    next script (a browser may run the timer only once that script has
+    loaded), but only the definer's own timer's write: the next script's own
+    write of the name is its value from then on, as in a browser whichever
+    runs first (Group 68's review, E1: its own write was held too, so it read
+    back undefined, threw in the second pass, which nothing read, and every
+    read after the throw went unjudged). The namespace idiom is one early read,
+    and a later script's name read after it is still judged."""
+    queuer = "FAKE queueing a timer that makes fakeShared and fakeNs"
+    nxt = "FAKE right after it writing them itself"
+    last = "FAKE defining fakeLater"
+    page = with_fake(page_scripts,
+                     "setTimeout(() => { window.fakeShared = 1; window.fakeNs = window.fakeNs || {}; "
+                     "fakeNs.a = 1; }, 0);", queuer, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "window.fakeShared = 2;\n"
+                           "if (window.fakeShared !== 2) throw new Error('lost its own value');\n"
+                           "window.fakeNs = window.fakeNs || {};\n"
+                           "fakeNs.b = 2;\n"
+                           "if (window.fakeLater) {}", nxt, after=queuer)
+    page = with_fake(page, "window.fakeLater = 1;", last, after=nxt)
+    result = run_page(page, load_dir, "timer-name-own-write")
+    assert result["errors"] == [] and result.get("errors_pass2") == [], _msg(result["errors"], result.get("errors_pass2"))
+    assert _early(result) == {(nxt, "fakeNs", queuer), (nxt, "fakeLater", last)}, _msg(
+        "Only the idiom's read of fakeNs and the read of a later script's name are early (not the next "
+        "script's read of its own fakeShared).", result["early_reads"])
+    assert pass2_problems(result) == [], _msg(pass2_problems(result))
+
+
+def test_a_throw_only_a_late_zero_delay_timer_causes_is_reported(page_scripts, load_dir):
+    """The next script calls a function only the script before it defines,
+    in a zero-delay timer: fine when the timer runs first (the first pass), a
+    throw when it runs once the next script has loaded (the second pass, as a
+    browser may). The throw is its own failure (Group 68's review, E1), so
+    allowing the early read can't hide it, nor a later name read after it."""
+    queuer = "FAKE queueing a timer that defines fakeLateFn"
+    nxt = "FAKE right after it calling fakeLateFn"
+    page = with_fake(page_scripts, "setTimeout(() => { window.fakeLateFn = () => 1; }, 0);", queuer,
+                     after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "fakeLateFn();", nxt, after=queuer)
+    result = run_page(page, load_dir, "timer-late-throw")
+    assert result["errors"] == [], _msg(result["errors"])
+    assert [e["script"] for e in result.get("errors_pass2", [])] == [nxt], _msg(result.get("errors_pass2"))
+    problems = pass2_problems(result)
+    assert len(problems) == 1 and problems[0].startswith(f"  - {nxt} throws while it loads"), _msg(problems)
+    assert "(fakeLateFn: only a zero-delay timer of the script before it defines it)" in problems[0], _msg(problems)
+    assert early_read_problems(result, {(nxt, "fakeLateFn"): "allowed, for this test"}) == [], _msg(result["early_reads"])
 
 
 def test_titlebar_fit_takes_its_real_load_path(page_scripts, load_dir):

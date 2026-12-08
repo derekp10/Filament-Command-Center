@@ -70,13 +70,15 @@ def test_the_warning_names_every_node_vm_file():
     for name in ("test_core1_return_ejectall_js.py", CANARY, "test_toolhead_types_one_list.py",
                  "test_weigh_archive_unassign_js.py", "test_move_question_round_trip.py",
                  "test_wizard_profile_suggestion_48_4_js.py", "test_density_table_66_10.py"):
-        assert name in files, name
+        assert name in files, f"node_vm_files() doesn't list {name}"
     for name in ("test_core1_return_ejectall_e2e.py", "test_audit_panel_58_js.py", Path(__file__).name):
-        assert name not in files, name
+        assert name not in files, f"node_vm_files() lists {name}, which runs no node"
     said = words(files)
     missing = [f for f in files if f not in said]
-    assert not missing and f"{len(files)} test files" in said, (said, missing)
-    assert "FCC_REQUIRE_NODE=1" in said and "did NOT run" in said, said
+    assert not missing and f"{len(files)} test files" in said, (
+        f"The warning doesn't name {missing}, or doesn't count {len(files)} test files:\n{said}")
+    assert "FCC_REQUIRE_NODE=1" in said and "did NOT run" in said, (
+        f"The warning doesn't say FCC_REQUIRE_NODE=1 and that the files did NOT run:\n{said}")
 
 
 def _path_without_node() -> str:
@@ -99,12 +101,14 @@ def test_without_node_the_canarys_pure_checks_run_and_the_warning_names_every_fi
          os.path.join("tests", CANARY)],
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == 0, (proc.returncode, out[-4000:])
+    assert proc.returncode == 0, f"The run without node ended with status {proc.returncode}:\n{out[-4000:]}"
     for name in PURE_CHECKS:
         assert re.search(rf"{CANARY}::{name}(\[[^\]]*\])? PASSED", out), (
             f"{name} didn't pass in a run without node:\n{out[-4000:]}")
-    assert re.search(rf"{CANARY}::test_the_instrument_sees_each_kind_of_definition SKIPPED", out), out[-4000:]
-    assert "the load-order canary's node checks" in out and "still ran" in out, out[-4000:]
+    assert re.search(rf"{CANARY}::test_the_instrument_sees_each_kind_of_definition SKIPPED", out), (
+        f"A node check didn't skip in a run without node:\n{out[-4000:]}")
+    assert "the load-order canary's node checks" in out and "still ran" in out, (
+        f"The skip reason doesn't say the node checks skipped and the pure ones still ran:\n{out[-4000:]}")
     warning = out[out.find("warnings summary"):]
     for name in (CANARY, "test_weigh_archive_unassign_js.py", "test_move_question_round_trip.py",
                  "test_core1_return_ejectall_js.py"):
