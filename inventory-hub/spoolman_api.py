@@ -3225,13 +3225,26 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     answer False, as if the field weren't registered. The review of Group 67 (B2):
     a False is "not registered" only when a read showed the field missing; with the
     list unread, or the register's answer lost, the note says FCC can't tell.
+
+    Group 68's review: a list Spoolman answered with an HTTP error is a list FCC couldn't read
+    (B4): nothing is sent, as for no answer. It used to POST a bare {name, field_type}, and
+    Spoolman's POST replaces a field's whole definition, so a field that was there lost its order,
+    unit and default value. Dev's refusal of prod's Spoolman (DevRefusesProdSpoolman) is no answer
+    either (A10): FCC can't tell.
     """
     _FIELD_NOTES.last = {}
-    sm_url, _ = config_loader.get_api_urls()
     listed = False      # True once a read of the field list showed the field missing
     payload = None
     try:
+        sm_url, _ = config_loader.get_api_urls()
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
+        if not r.ok:
+            why = refusal_words(f"HTTP {r.status_code}: {(r.text or '')[:400]}")
+            state.logger.warning(
+                f"Couldn't read Spoolman's {entity_type} field list to check {key} ({why}), "
+                f"so FCC sent nothing for it.")
+            _FIELD_NOTES.last = {'why': why, 'unsure': True}
+            return False
         if r.ok:
             existing = r.json()
             existing_field = next((f for f in existing if f.get('key') == key), None)
@@ -3475,9 +3488,11 @@ def _fields_to_check():
 def _read_field_keys(entity, quiet=False):
     """The keys of Spoolman's `entity` fields: (keys, None), or (None, why), in
     refusal_words' words, when FCC couldn't read the list (one hub.log WARNING unless
-    `quiet`)."""
-    sm_url, _ = config_loader.get_api_urls()
+    `quiet`). Group 68's review (A10): dev's refusal of prod's Spoolman (get_api_urls raises
+    DevRefusesProdSpoolman) is such a failure, so the field re-check waits instead of stopping
+    for good."""
     try:
+        sm_url, _ = config_loader.get_api_urls()
         r = requests.get(f"{sm_url}/api/v1/field/{entity}", timeout=5)
         if r.ok:
             fields = r.json()
