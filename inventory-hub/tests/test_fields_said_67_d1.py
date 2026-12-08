@@ -1,11 +1,11 @@
 """Group 67's D1, revised at Derek's word (2026-12-07): one of FCC's fields that isn't set
 up in Spoolman is a bigger issue, said in the Activity Log and in the server log.
 
-Derek, after its first build (one WARNING line at FCC's start): "if we're getting a
+Derek, after its first build (one WARNING line at FCC's start): "if were getting a
 notification in the logs, and data isn't being saved, that sounds like the script to set
-up/update spoolman with new fields for tracking stuff failed, and probably should be a
+up/update spoolman with new fields for tracking stuff faild, and probably should be a
 bigger issue and be brought to the attention both in the activity log, and in the server
-logs, so the user can see what happened, and in my case at least, tell you to fix it."
+logs, so the user can see what happend, and in my case atleast, tell you to fix it."
 Then "build all three" of what was offered:
 
 1. At FCC's start, a field that isn't set up is a red (ERROR) Activity Log line, with an
