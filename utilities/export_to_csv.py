@@ -111,6 +111,7 @@ def header_sort(k):
 
 
 def main(argv=None):
+    project_config.safe_console()
     ap = argparse.ArgumentParser(description="Export every spool to a CSV (reads only).")
     ap.add_argument("--archived", action="store_true", help="include archived spools")
     ap.add_argument("--out", help="the folder for the CSV (default: config.json's "

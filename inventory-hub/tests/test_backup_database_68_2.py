@@ -9,8 +9,14 @@ holds now.
 Offline: temp folders stand in for the TrueNAS share (through the refresh's FCC_REFRESH_*_DB
 variables, which the script reads too), and every request is recorded and answered here, never
 sent.
+
+Group 68's review (half 1, A3 to A7): a copy cut off part-way is never left under its name; a
+console that can't show an emoji never fails a good copy; a backup Spoolman says it made just now
+must be a file made just now; a copy in a network folder is checked by a URI SQLite takes; and a
+copy folder on prod's share is refused before any request.
 """
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -182,10 +188,10 @@ def test_a_backup_spoolman_handed_back_is_said(backup, capsys):
 
 
 def test_the_copy_is_named_by_spoolman_and_backup_time_and_never_written_over(backup, capsys):
-    when = time.mktime((2026, 12, 8, 1, 2, 3, 0, 0, -1))
+    when = int(time.time()) - 60       # made a minute ago (Spoolman says it made it: created true)
     backup.made("dev", when=when)
     assert backup.run("dev") == 0
-    dest = backup.out / "spoolman-dev-2026-12-08_01-02-03.db"
+    dest = backup.out / time.strftime("spoolman-dev-%Y-%m-%d_%H-%M-%S.db", time.localtime(when))
     assert dest.is_file()
     before = dest.stat().st_mtime_ns
     _database(backup.share["dev"] / "backups" / "spoolman.db.new", (7,))
@@ -224,3 +230,141 @@ def test_a_file_spoolman_named_that_isnt_there_copies_nothing(backup, capsys):
     assert backup.run("dev") == 1
     assert "holds no such file" in capsys.readouterr().out
     assert not backup.out.exists() or os.listdir(str(backup.out)) == []
+
+
+# --- Group 68's review (half 1) ----------------------------------------------------------------------
+
+def _cut_off(error):
+    """A copyfileobj stand-in that writes 100 bytes, then raises `error` (a copy cut off part-way)."""
+    def cut(src, dst, *args, **kwargs):
+        dst.write(src.read(100))
+        raise error
+    return cut
+
+
+def test_a_copy_cut_off_part_way_leaves_nothing_under_its_name(backup, monkeypatch, capsys):
+    """A3: a copy cut off part-way (a network blip: OSError 64) was left under its final name, so
+    every later run said "already saved" and then that it wasn't Spoolman's database. Nothing is
+    left now, and the next run copies it. RED on ecfdb201: the cut-off copy stayed, and the next run
+    said "already saved"."""
+    backup.made("dev")
+    real = backup.mod.shutil.copyfileobj
+    monkeypatch.setattr(backup.mod.shutil, "copyfileobj",
+                        _cut_off(OSError(64, "The specified network name is no longer available")))
+    assert backup.run("dev") == 1
+    assert os.listdir(str(backup.out)) == []
+    monkeypatch.setattr(backup.mod.shutil, "copyfileobj", real)
+    capsys.readouterr()
+    assert backup.run("dev") == 0
+    out = capsys.readouterr().out
+    assert "already saved" not in out and "Copied to" in out, out
+
+
+def test_ctrl_c_during_the_copy_leaves_nothing_behind(backup, monkeypatch):
+    """A3: Ctrl+C part-way. RED on ecfdb201: the cut-off copy stayed under its name."""
+    backup.made("dev")
+    monkeypatch.setattr(backup.mod.shutil, "copyfileobj", _cut_off(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        backup.run("dev")
+    assert os.listdir(str(backup.out)) == []
+
+
+def test_a_saved_copy_that_isnt_a_database_says_to_delete_it(backup, capsys):
+    """A3: a file an older run left under the name, cut off: the words say what to do. RED on
+    ecfdb201: only that it couldn't be read."""
+    when = int(time.time()) - 60
+    backup.made("dev", when=when)
+    backup.out.mkdir()
+    dest = backup.out / time.strftime("spoolman-dev-%Y-%m-%d_%H-%M-%S.db", time.localtime(when))
+    dest.write_bytes(b"SQLite format 3\x00" + b"\x00" * 50)
+    assert backup.run("dev") == 1
+    out = capsys.readouterr().out
+    assert "delete it" in out and str(dest) in out, out
+
+
+def test_a_console_that_cant_show_emoji_never_fails_a_good_copy(backup, monkeypatch):
+    """A4: with the output piped on Windows (cp1252), the "✅ Saved" line raised after the copy was
+    saved, so a good backup ended with exit status 1, and a retry by hand rotates Spoolman's
+    backups again. RED on ecfdb201: UnicodeEncodeError."""
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True)
+    monkeypatch.setattr(sys, "stdout", console)
+    backup.made("dev")
+    assert backup.run("dev") == 0
+    console.flush()
+    assert b"Saved dev's Spoolman backup" in raw.getvalue()
+
+
+def test_a_new_backup_whose_file_is_old_copies_nothing(backup, capsys):
+    """A5: Spoolman said it made a backup just now (created: true), but the file it named in this
+    folder is three weeks old: the folder isn't the one that Spoolman backs up into (its data
+    moved, say). RED on ecfdb201: the old file was saved as today's backup, exit status 0."""
+    backup.made("dev", when=time.time() - 21 * 86400)
+    assert backup.run("dev") == 1
+    out = capsys.readouterr().out
+    assert "may not be the folder" in out and "Nothing was copied" in out, out
+    assert not backup.out.exists() or os.listdir(str(backup.out)) == []
+
+
+def test_a_copy_in_a_network_folder_is_checked_by_a_uri_sqlite_takes(backup, monkeypatch):
+    """A6: SQLite refuses a URI with a host ("invalid uri authority"), which is how Path.as_uri()
+    writes a network path (file://nas/...), so the check of a copy saved in a network folder always
+    failed. The host goes into the URI's path. SQLite and Path.resolve are stood in for: opening the
+    file would ask the network. RED on ecfdb201: file://nas/backups/..."""
+    asked = []
+
+    class _Conn:
+        def execute(self, sql):
+            return types.SimpleNamespace(fetchone=lambda: (3, 3))
+
+        def close(self):
+            pass
+
+    def connect(database, **kwargs):
+        asked.append((database, kwargs.get("uri")))
+        return _Conn()
+
+    monkeypatch.setattr(backup.mod.sqlite3, "connect", connect)
+    monkeypatch.setattr(backup.mod.Path, "resolve", lambda self, *a, **k: self)
+    assert backup.mod.check_copy(r"\\nas\backups\spoolman-dev-x.db") == ((3, 3), None)
+    assert asked == [("file:////nas/backups/spoolman-dev-x.db?mode=ro", True)], asked
+
+
+def test_a_local_copys_uri_keeps_its_odd_characters(backup, monkeypatch):
+    """A6's control (passes on ecfdb201 too): a space, '#' and '%' in a local path stay escaped."""
+    asked = []
+    monkeypatch.setattr(backup.mod.sqlite3, "connect",
+                        lambda database, **kw: asked.append(database) or (_ for _ in ()).throw(
+                            backup.mod.sqlite3.OperationalError("stood in")))
+    backup.mod.check_copy(r"D:\copies\a b#c%.db")
+    assert asked == ["file:///D:/copies/a%20b%23c%25.db?mode=ro"], asked
+
+
+class _NoNewFolders:
+    """The script's `os`, but os.makedirs refuses: a test that names prod's share never makes a
+    folder there, whatever the script does."""
+
+    def __init__(self, made):
+        self._made = made
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    def makedirs(self, path, *args, **kwargs):
+        self._made.append(path)
+        raise AssertionError("the backup made a folder at %s" % path)
+
+
+@pytest.mark.parametrize("where", ("prods_folder", "prods_share"))
+def test_a_copy_folder_on_prods_share_is_refused_before_any_request(backup, monkeypatch, capsys, where):
+    """A7: --out (or config.json's backup_directory) on prod's share put the copy there; nothing
+    writes prod's share folders. RED on ecfdb201 for prods_folder (saved there, exit status 0);
+    prods_share was never run on ecfdb201 (it would have asked the share)."""
+    made = []
+    monkeypatch.setattr(backup.mod, "os", _NoNewFolders(made))
+    backup.made("dev")
+    out = {"prods_folder": str(backup.share["prod"] / "copies"),
+           "prods_share": r"\\TRUENAS\App_Data\Spoolman\SPOOLMAN_DIR_DATA\copies"}[where]
+    assert backup.mod.main(["dev", "--out", out]) == 2
+    assert "REFUSED" in capsys.readouterr().out
+    assert backup.sent == [] and made == []

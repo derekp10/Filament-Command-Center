@@ -32,6 +32,18 @@ def _load_prod_guard():
 
 
 prod_guard = _load_prod_guard()
+
+
+def safe_console():
+    """A character the console can't show is printed as '?' instead of raising (Group 68's review,
+    A4): with the output piped or redirected on Windows, Python writes cp1252, which has no emoji, so
+    a script's last line ("✅ Saved ...") raised after its work was done and it ended with exit
+    status 1. Each by-hand script calls this first in main()."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
 PROD_SPOOLMAN_PORT = prod_guard.PROD_SPOOLMAN_PORT
 PROD_NETLOCS = frozenset("%s:%d" % (h, PROD_SPOOLMAN_PORT) for h in prod_guard.PROD_HOSTS)
 DEV_SPOOLMAN_DEFAULT = prod_guard.DEV_SPOOLMAN_DEFAULT

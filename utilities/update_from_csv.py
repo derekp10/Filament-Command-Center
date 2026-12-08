@@ -254,6 +254,7 @@ def plan_row(row, spool, fields):
 
 
 def main(argv=None):
+    project_config.safe_console()
     ap = argparse.ArgumentParser(description="Write a spool CSV's edits back to Spoolman "
                                              "(a dry run unless --apply).")
     ap.add_argument("csv_path", help="the edited CSV (export_to_csv.py's, with a SpoolID column)")

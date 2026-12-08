@@ -85,6 +85,7 @@ def header_sort(k):
 
 
 def main(argv=None):
+    project_config.safe_console()
     ap = argparse.ArgumentParser(description="List every filament to a CSV (reads only).")
     ap.add_argument("--out", help="the folder for the CSV (default: config.json's "
                                   "export_directory, else the current folder)")

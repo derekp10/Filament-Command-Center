@@ -21,10 +21,13 @@ newest in the folder.
 
 The copy is backups/<the file Spoolman named> -> <backup folder>/spoolman-<dev|prod>-<the backup
 file's own time>.db, never over a file already there (the folder is config.json's
-backup_directory, or --out). It is checked read-only (its spool count and highest spool id), and
-set beside what that Spoolman holds now: a copy whose highest id is above the live one's is
-warned about, never called a success. The marker is the proof of which Spoolman; the counts are a
-sanity check.
+backup_directory, or --out, never on prod's share). It is made under a .part name, checked
+read-only (its spool count and highest spool id) and only then given its name, so a copy cut off
+part-way is never left under it; then it is set beside what that Spoolman holds now: a copy whose
+highest id is above the live one's is warned about, never called a success. The marker is the
+proof of which Spoolman; the counts are a sanity check. When Spoolman says it made the backup just
+now (created: true), the file it named must have been made in the last 15 minutes, or the folder
+isn't the one that Spoolman backs up into, and nothing is copied.
 
 Mind that a backup Spoolman made before a deploy can be up to 5 minutes old, and that Spoolman's
 own copies age out in about a week (six, one a night): a copy here lasts.
@@ -34,6 +37,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -42,6 +46,7 @@ import requests
 import project_config
 
 TIMEOUT = 30   # seconds, for the backup request and for the live spool read
+FRESH_S = 15 * 60   # a backup Spoolman says it made just now was made within this (clocks drift)
 prod_guard = project_config.prod_guard
 
 
@@ -123,10 +128,21 @@ def ask_for_backup(url):
     return path.replace("\\", "/").rstrip("/").split("/")[-1], data.get("created")
 
 
+def _read_only_uri(path):
+    """SQLite's read-only URI for `path`. A network path's host goes into the URI's path
+    (file:////nas/share/x.db): SQLite refuses a URI with a host ("invalid uri authority"), which is
+    how Path.as_uri() writes one (file://nas/share/x.db; Group 68's review, A6). os.path.abspath,
+    not Path.resolve, so a mapped drive stays a drive and no server is asked."""
+    uri = Path(os.path.abspath(path)).as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://"):]
+    return uri + "?mode=ro"
+
+
 def check_copy(path):
     """The copy's spool count and highest spool id, read read-only, or None with why."""
     try:
-        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        conn = sqlite3.connect(_read_only_uri(path), uri=True)
         try:
             count, highest = conn.execute("SELECT count(*), max(id) FROM spool").fetchone()
         finally:
@@ -149,7 +165,15 @@ def live_spools(url):
     return (len(spools), max(ids) if ids else 0), None
 
 
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def main(argv=None):
+    project_config.safe_console()
     ap = argparse.ArgumentParser(description="Back up dev's or prod's Spoolman database.")
     ap.add_argument("which", choices=("dev", "prod"), help="the Spoolman to back up")
     ap.add_argument("--out", help="the folder for the copy (default: config.json's backup_directory)")
@@ -161,6 +185,11 @@ def main(argv=None):
         print("REFUSED: config.json names no backup_directory; give --out. Nothing was sent.")
         return 2
     dirs = folders()
+    # Group 68's review (A7): nothing writes prod's share folders, a copy of a backup included.
+    if prod_guard.is_prod_share_path(out_dir, also=(dirs["prod"],)):
+        print(f"REFUSED: the folder for the copy, {out_dir}, is on prod's share, which this script "
+              f"never writes. Give --out a folder on this PC. Nothing was sent.")
+        return 2
     why = folder_refusal(dirs)
     if why:
         print(f"REFUSED: {why}. Nothing was sent.")
@@ -177,27 +206,55 @@ def main(argv=None):
         log(f"Spoolman named {name}, but {os.path.dirname(source)} holds no such file. "
             f"Nothing was copied.", "ERROR")
         return 1
-    made = datetime.fromtimestamp(os.path.getmtime(source))
+    mtime = os.path.getmtime(source)
+    made = datetime.fromtimestamp(mtime)
     if created is False:
         log(f"Spoolman handed back its backup from {made:%Y-%m-%d %H:%M:%S} (it makes at most one "
             f"every 5 minutes, and none while its database is unchanged).")
+    elif created is True and time.time() - mtime > FRESH_S:
+        # Group 68's review (A5): Spoolman made a backup just now, but not this file: the folder
+        # isn't the one that Spoolman backs up into (its data moved, or the override names another).
+        log(f"Spoolman says it made a backup just now, but {source} was last changed "
+            f"{made:%Y-%m-%d %H:%M:%S}, so {dirs[word]} may not be the folder {word}'s Spoolman backs "
+            f"up into. Nothing was copied.", "ERROR")
+        return 1
 
     os.makedirs(out_dir, exist_ok=True)
     dest = os.path.join(out_dir, f"spoolman-{word}-{made:%Y-%m-%d_%H-%M-%S}.db")
-    try:
-        with open(source, "rb") as src, open(dest, "xb") as dst:
-            shutil.copyfileobj(src, dst)
-        log(f"Copied to {dest}")
-    except FileExistsError:
+    if os.path.exists(dest):
         log(f"This backup is already saved as {dest}; nothing was copied over it.")
-    except OSError as e:
-        log(f"The copy failed: {e}", "ERROR")
-        return 1
-
-    held, why = check_copy(dest)
-    if held is None:
-        log(why, "ERROR")
-        return 1
+        held, why = check_copy(dest)
+        if held is None:
+            log(f"{why}. That file is no copy to keep (an older run was cut off part-way, say): "
+                f"delete it, then run this again.", "ERROR")
+            return 1
+    else:
+        # Group 68's review (A3): the copy is made under a .part name and named only once it is
+        # whole and checked, so a copy cut off part-way (a network blip, Ctrl+C) is never left under
+        # the name a later run reads as "already saved".
+        part = dest + ".part"
+        try:
+            with open(source, "rb") as src, open(part, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        except OSError as e:
+            _remove_quietly(part)
+            log(f"The copy failed: {e}. Nothing was saved.", "ERROR")
+            return 1
+        except BaseException:
+            _remove_quietly(part)
+            raise
+        held, why = check_copy(part)
+        if held is None:
+            _remove_quietly(part)
+            log(f"{why}. Nothing was saved.", "ERROR")
+            return 1
+        try:
+            os.rename(part, dest)       # never over a file (Windows refuses one; checked above)
+        except OSError as e:
+            _remove_quietly(part)
+            log(f"The copy couldn't be named {dest}: {e}. Nothing was saved.", "ERROR")
+            return 1
+        log(f"Copied to {dest}")
     live, live_why = live_spools(url)
     copy_words = f"The copy holds {held[0]} spools (highest id {held[1]})"
     if live is None:

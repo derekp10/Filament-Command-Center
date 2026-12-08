@@ -524,3 +524,18 @@ def test_every_script_that_writes_or_names_prod_reaches_the_one_guard():
         + "\n  ".join(offenders))
     assert not needless, "ALLOWED holds scripts that no longer need it (or are gone): %s" % needless
     assert set(ALLOWED) <= set(_scripts_outside_the_app()), "ALLOWED names a script that is gone"
+
+
+@pytest.mark.parametrize("name", ("backup_database.py", "export_to_csv.py", "update_from_csv.py",
+                                  "dump_spoolman.py"))
+def test_every_kept_script_shows_what_the_console_cant_as_a_question_mark(name):
+    """Group 68's review (A4): with the output piped on Windows (cp1252), an emoji raised after the
+    work was done, and the script ended with exit status 1. Each script's main() starts with
+    project_config.safe_console(). RED on ecfdb201 for every one."""
+    tree = ast.parse(open(os.path.join(UTILITIES, name), encoding="utf-8").read())
+    mains = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    assert len(mains) == 1, name
+    body = mains[0].body
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
+        body = body[1:]
+    assert body and ast.unparse(body[0]) == "project_config.safe_console()", (name, ast.unparse(body[0]))
