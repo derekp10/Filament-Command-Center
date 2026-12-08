@@ -484,7 +484,7 @@ def pytest_addoption(parser):
 CONTAINER_FIXTURES = frozenset({
     "page", "context", "browser", "browser_context_args",
     "require_server", "api_base_url",
-    "clean_buffer", "with_held_spool", "seed_dryer_box", "seed_via_ui",
+    "clean_buffer", "seed_dryer_box", "seed_via_ui",
     "snapshot", "scan", "borrow_box_bindings",
     "dev_spoolman_url", "throwaway_filament", "throwaway_spool",
 })
@@ -737,6 +737,14 @@ def _reset_dev_wanted(config):
 
 
 def pytest_configure(config):
+    # Group 68.7: a browser test means dev's shared scan buffer only when it says so
+    # (conftest's `context` fixture answers the buffer in the browser otherwise).
+    config.addinivalue_line(
+        "markers",
+        "shared_buffer: the test means dev's shared scan buffer: its page's "
+        "/api/state/buffer goes to dev's FCC. Without it the browser context answers "
+        "it from a buffer of the test's own. A marked test leaves dev's buffer as it "
+        "found it.")
     # Group 45 (round 3): never against prod Spoolman. The tests that reach
     # Spoolman, and the reset_dev.py run --reset-dev starts, use DEV_SPOOLMAN_URL.
     why = prod_guard.names_prod_spoolman(DEFAULT_DEV_SPOOLMAN)
@@ -892,6 +900,31 @@ def browser_context_args(browser_context_args):
         **browser_context_args,
         "viewport": BASELINE_VIEWPORT,
     }
+
+
+@pytest.fixture
+def context(context, request):
+    """pytest-playwright's context, holding a scan buffer of the test's own
+    (Group 68.7). The dashboard saves its whole buffer to the server on any
+    render the server didn't cause, and the server's buffer is shared: every
+    page loads it, and a blind slot-label scan loads its first spool. So a
+    browser test that put a spool in the page's buffer, or emptied it, wrote
+    dev's. The context answers /api/state/buffer in the browser instead, from a
+    buffer that starts empty and follows the page's own saves (`own_the_buffer`,
+    kept as `request.node._fcc_buffer`), installed before any page exists: the
+    oldest route on the context, asked after every page route and after every
+    context route a test adds later, so a test's own `own_the_buffer(page,
+    initial)` and a harness that answers the buffer on the context itself both
+    still win. A route handler that passes a request on uses `route.fallback()`,
+    which reaches this one; `route.continue_()` and `route.fetch()` send it to
+    dev past it (tests/test_shared_buffer_68_7.py holds every handler that could
+    see the buffer to that). A test that means dev's buffer carries
+    `@pytest.mark.shared_buffer`, reads dev's buffer first and leaves it as it
+    found it. The server's own buffer (state.GLOBAL_BUFFER) is still dev's: a
+    test whose scan the server answers from it answers that scan in the page."""
+    if request.node.get_closest_marker("shared_buffer") is None:
+        request.node._fcc_buffer = own_the_buffer(context, [])
+    yield context
 
 
 def _abort_quietly(route):
@@ -1100,13 +1133,16 @@ def close_wizard(page, timeout: int = 5_000) -> None:
 
 
 def own_the_buffer(page, initial):
-    """Give `page` its own buffer endpoint (Group 45.8, family D). A test that
-    injects spools into state.heldSpools otherwise talks to dev's SHARED server
-    buffer: the page's 2 s poll overwrites the injected spool once its 3 s grace
-    lapses, and renderBuffer's persist (or the grace path's) POSTs the test's
-    spools, real or made-up (#99, #8001, #99999), into dev's buffer, where every
-    later page loads them. /api/state/buffer then starts as `initial` and follows
-    the page's own persists. Install before page.goto. Returns the stored dict."""
+    """Give `page` (a page, or a browser context) its own buffer endpoint (Group
+    45.8, family D). A test that injects spools into state.heldSpools otherwise
+    talks to dev's SHARED server buffer: the page's 2 s poll overwrites the
+    injected spool once its 3 s grace lapses, and renderBuffer's persist (or the
+    grace path's) POSTs the test's spools, real or made-up (#99, #8001, #99999),
+    into dev's buffer, where every later page loads them. /api/state/buffer then
+    starts as `initial` and follows the page's own persists. Install before
+    page.goto. Returns the stored dict. Since Group 68.7 every browser context
+    starts with one of these, empty (the `context` fixture); a test calls it
+    itself for a buffer that starts with spools in it, or to show its intent."""
     import json as _json
     held = {"buffer": list(initial)}
 
@@ -1248,21 +1284,6 @@ def clean_buffer(api_base_url: str):
     except requests.RequestException:
         pass
     yield api_base_url
-
-
-@pytest.fixture
-def with_held_spool(api_base_url: str, clean_buffer):
-    """Factory: push a spool into the buffer and return its id."""
-    def _push(spool_id: int) -> int:
-        r = requests.post(
-            f"{api_base_url}/api/identify_scan",
-            json={"text": f"ID:{spool_id}", "source": "test"},
-            timeout=5,
-        )
-        r.raise_for_status()
-        return spool_id
-
-    return _push
 
 
 # ---------------------------------------------------------------------------

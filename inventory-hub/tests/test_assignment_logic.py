@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import app as app_module  # noqa: E402
+import slot_scan_answers  # noqa: E402
 import state  # noqa: E402
 
 
@@ -136,6 +137,8 @@ def test_assignment_no_buffer_returns_action_code(client, fake_locations):
     assert body["action"] == "assignment_no_buffer"
     assert body["location"] == "LR-MDB-1"
     assert body["slot"] == "2"
+    # Group 68.7: the browser tests answer this scan in the page with this shape.
+    assert body == slot_scan_answers.no_buffer("LR-MDB-1", "2")
     mv.assert_not_called()
     # No backend log emitted for this case.
     assert len(state.RECENT_LOGS) == log_count_before
@@ -152,6 +155,7 @@ def test_assignment_bad_target_type_rejects(client, fake_locations):
     body = resp.get_json()
     assert body["action"] == "assignment_bad_target"
     assert body["location"] == "CR"
+    assert body == slot_scan_answers.bad_target("CR", "1", "Room")
     mv.assert_not_called()
     # Buffer unchanged.
     assert len(state.GLOBAL_BUFFER) == 1
@@ -168,6 +172,7 @@ def test_assignment_missing_target_rejects(client, fake_locations):
     body = resp.get_json()
     assert body["action"] == "assignment_bad_target"
     assert body["found_type"] == "missing"
+    assert body == slot_scan_answers.bad_target("NOT-A-PLACE", "1")
     mv.assert_not_called()
 
 
@@ -182,6 +187,7 @@ def test_assignment_slot_out_of_range_rejects(client, fake_locations):
     body = resp.get_json()
     assert body["action"] == "assignment_bad_slot"
     assert body["max_slots"] == 4
+    assert body == slot_scan_answers.bad_slot("LR-MDB-1", "9", 4)
     mv.assert_not_called()
 
 

@@ -50,7 +50,7 @@ class Finds(Marks):
 
     def _any(self, route):
         if route.request.method == "GET":
-            route.continue_()
+            route.fallback()
             return
         self.writes.append("/" + route.request.url.split("/", 3)[3].split("?")[0])
         self._json(route, {"success": True, "status": "success"})

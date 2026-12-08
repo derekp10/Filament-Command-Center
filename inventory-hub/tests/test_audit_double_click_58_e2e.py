@@ -219,7 +219,7 @@ class Sweep:
 
     def _any(self, route):
         if route.request.method == "GET":
-            route.continue_()
+            route.fallback()
             return
         self._record(route)
         self._json(route, {"success": True, "status": "success"})

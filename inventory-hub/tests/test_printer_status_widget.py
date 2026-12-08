@@ -191,7 +191,7 @@ def _stub_unbound_fleet(page: Page):
         elif url.path == "/api/dashboard_pulse":
             body = {}
         else:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", handle)
@@ -516,7 +516,7 @@ def _stub_label_printer(page: Page):
         elif url.path == "/api/dashboard_pulse":
             body = {}
         else:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", handle)
@@ -595,7 +595,7 @@ def _stub_feed(page: Page, pulse_status, contents_sid):
         elif url.path == "/api/dashboard_pulse":
             body = {"printer_status": pulse_status}
         else:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     page.route("**/api/**", handle)

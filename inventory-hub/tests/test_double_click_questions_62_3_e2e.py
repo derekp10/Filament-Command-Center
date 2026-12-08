@@ -105,11 +105,11 @@ class Recorder:
 
     def _handle(self, route, request):
         if request.method.upper() in ("GET", "HEAD", "OPTIONS"):
-            route.continue_()
+            route.fallback()
             return
         path = request.url.split("://", 1)[-1].split("/", 1)[-1].split("?")[0]
         if "/" + path in self.READS:
-            route.continue_()
+            route.fallback()
             return
         try:
             body = json.loads(request.post_data or "null")

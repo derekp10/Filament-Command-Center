@@ -233,7 +233,7 @@ def _route_writes(page: Page, deletes: list):
         elif request.method == "POST" and "/api/identify_scan" in request.url:
             route.fulfill(status=200, content_type="application/json", body="{}")
         else:
-            route.continue_()
+            route.fallback()
     page.route("**/api/**", handle)
 
 

@@ -8,10 +8,14 @@ Covers the JS-side fixes that don't have a natural home in an existing suite:
          stale /api/state/buffer heartbeat payload.
 
 These stub fetch so they run against the live container without mutating data.
+Each page owns its scan buffer (Group 68.7: test_rebuffering_clears_assigned_out_mark's
+renderBuffer saved #255 to dev's shared one).
 """
 from __future__ import annotations
 
 from playwright.sync_api import Page
+
+from conftest import own_the_buffer
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +52,7 @@ def _install_buffer_stub(page: Page, stale_ids):
 
 
 def _prime_buffer_dashboard(page: Page):
+    own_the_buffer(page, [])
     page.goto("http://localhost:8000")
     page.wait_for_selector("#buffer-zone")
     page.wait_for_function("typeof loadBuffer === 'function' && typeof state === 'object'")

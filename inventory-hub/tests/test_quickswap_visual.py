@@ -111,7 +111,7 @@ def hermetic_grid(page: Page):
         try:
             answer = grid_stub_response(route.request.method, route.request.url)
             if answer is None:
-                route.continue_()
+                route.fallback()
                 return
             status, payload = answer
             route.fulfill(status=status, content_type="application/json", body=json.dumps(payload))
