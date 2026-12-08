@@ -40,6 +40,17 @@ two more rules were needed: a look is read as it will be once its transitions
 and animations end (four tests had measured a window fading in, at opacity
 0.44), and a disabled control's own dimming is left out, its colours still held
 to the line (WCAG exempts an inactive control).
+
+Group 68's review (F1 to F3) changed how both rules are read. The guard first
+waits out what ends within 2 s, then reads the page as it is: read as a hover
+started, an icon of a button's own resting colour was taken as inheriting the
+button's end colour, and passed at 1:1. What still runs is read at its last frame
+only when its fill keeps that frame: an animation that doesn't goes back to its
+element's own look (a blink-out had been counted as not drawn). And only a disabled
+control's own text is exempt: a disabled fieldset's legend and paragraph, and a
+paragraph in an aria-disabled pane, had been exempted with it. Those cases start
+the change and run the guard in one task, so the old guards meet it as it starts
+however slow the run.
 """
 from __future__ import annotations
 
@@ -453,6 +464,21 @@ def _start(page, js):
     page.evaluate(js)
 
 
+def _score_as_it_starts(page, root, start_js, min_ratio=4.5):
+    """Starts a change (`start_js`) and runs the guard on `root` in the same task,
+    so the guard always meets the change as it starts, however slow the run: the
+    old guards read it there, and this one waits out what ends within 2 s first.
+    Answers the guard's whole result (offenders, scored, unseen)."""
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    return page.evaluate(
+        """async ([guard, root, start, minRatio]) => {
+            (0, eval)('(' + start + ')')();
+            const run = (0, eval)('(' + guard + ')');
+            return await run(document.querySelector(root), { minRatio, skipEmpty: true });
+        }""",
+        [conftest.CONTRAST_GUARD_JS, root, start_js, min_ratio])
+
+
 def test_a_window_fading_in_is_scored_as_it_will_be_drawn(isolated_page):
     """A 60 s fade from 0.2 to 1, read as it starts. RED on the first group model
     (fa724c83): it scored the text at 0.2, as the container suite's windows
@@ -486,18 +512,25 @@ def test_a_window_fading_out_is_left_out(isolated_page):
 
 
 def test_a_pop_in_animation_is_scored_as_it_ends(isolated_page):
-    """FCC's popIn shape, 0 to 1, read as it starts: scored at its end. RED on
+    """FCC's popIn (0 to 1 over 0.3 s, keeping no end), read as it starts: waited
+    out, and scored as it ends, on its element's own look. One that runs past the
+    wait and keeps its end (forwards) is scored at its last frame. RED on
     fa724c83: at the start its opacity is 0, so the text was skipped."""
     page = isolated_page
     page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }
         @keyframes pop { 0% { opacity: 0; } 100% { opacity: 1; } }
-        #pop { animation: pop 60s linear; }</style>
+        .go #pop { animation: pop 0.3s ease-out; }
+        .go #kept { animation: pop 60s linear forwards; }</style>
       <div id="root" style="background: #202020; padding: 8px">
         <div id="pop"><span id="probe" style="color: #e0e0e0">words</span></div>
+        <div id="kept"><span id="held" style="color: #e0e0e0">words</span></div>
       </div>""")
-    assert float(page.evaluate("getComputedStyle(document.getElementById('pop')).opacity")) < 0.05
-    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
-    assert (offender["fg"], offender["dimmed"]) == ("rgb(224, 224, 224)", []), offender
+    result = _score_as_it_starts(page, "#root", "() => document.getElementById('root').classList.add('go')",
+                                 min_ratio=100)
+    offenders = {o["id"]: o for o in result["offenders"]}
+    assert (offenders["probe"]["fg"], offenders["probe"]["dimmed"]) == ("rgb(224, 224, 224)", []), offenders
+    assert (offenders["held"]["fg"], offenders["held"]["dimmed"]) == ("rgb(224, 224, 224)", []), offenders
+    assert float(page.evaluate("getComputedStyle(document.getElementById('kept')).opacity")) < 0.5
 
 
 def test_a_colour_change_on_its_way_is_scored_at_its_end(isolated_page):
@@ -524,26 +557,103 @@ def test_a_colour_change_on_its_way_is_scored_at_its_end(isolated_page):
     assert offenders["inherits"]["fg"] == "rgb(224, 224, 224)", offenders["inherits"]
 
 
+def test_a_child_keeping_its_own_colour_is_scored_in_it_once_its_hovered_button_settles(isolated_page):
+    """Group 68's review, F1: an outline button whose hover fills it yellow and
+    turns its words black, holding an icon whose own colour is the button's resting
+    yellow. Read as the hover starts, the icon's colour equalled the button's, was
+    taken as inherited, and the icon was scored in the button's end colour (black
+    on yellow, 12.88:1) while a person sees yellow on yellow for as long as the
+    pointer stays. The guard now waits the change out (it ends within 2 s) and
+    reads the page as it is: the icon is reported at 1:1, the words that do inherit
+    pass. RED on 4d7e8c94: no offender."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        .outline { color: #ffc107; background-color: transparent; border: 1px solid #ffc107; padding: 6px;
+                   transition: color 0.4s linear, background-color 0.4s linear; }
+        .outline.on { color: #000000; background-color: #ffc107; }
+        .own { color: #ffc107; }</style>
+      <div id="root" style="padding: 8px">
+        <button id="btn" class="outline"><span id="icon" class="own">&#9733;</span> <span id="word">words</span></button>
+      </div>""")
+    result = _score_as_it_starts(page, "#root", "() => document.getElementById('btn').classList.add('on')")
+    offenders = {o["id"]: o for o in result["offenders"]}
+    assert sorted(offenders) == ["icon"], result
+    assert (offenders["icon"]["fg"], offenders["icon"]["bg"], offenders["icon"]["ratio"]) == \
+        ("rgb(255, 193, 7)", "rgb(255, 193, 7)", 1.0), offenders["icon"]
+    assert result["scored"] == 2, result
+
+
+def test_an_animation_that_doesnt_keep_its_end_is_read_on_its_elements_own_look(isolated_page):
+    """Group 68's review, F2: an animation that doesn't keep its end (no fill, or a
+    WAAPI fill left at auto) goes back to its element's own look when it ends, so its
+    last keyframe isn't where it ends. A blink-out and a fade-in whose WAAPI end is
+    left out, both ending within 2 s, are waited out and scored on that look; a dim
+    and a WAAPI fade to 0.1 that run a minute without keeping their ends are read as
+    they are; a fade-out that keeps its end (forwards) is read at it, and left out.
+    RED on 4d7e8c94: the blink-out and the fade-in were counted as not drawn (a root
+    holding only one of them made check_contrast say nothing was drawn), and the dim
+    and the fade to 0.1 were reported, dimmed, though each ends at full strength."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        @keyframes vanish { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes dimto { from { opacity: 1; } to { opacity: 0.2; } }
+        .go #vanish { animation: vanish 0.4s linear; }
+        .go #dimto { animation: dimto 60s linear; }
+        .go #hide { animation: vanish 60s linear forwards; }
+        .row { color: #e0e0e0; }</style>
+      <div id="root" style="padding: 8px">
+        <div id="vanish"><span id="t-vanish" class="row">blinks out, then back</span></div>
+        <div id="dimto"><span id="t-dimto" class="row">dims for a minute, then back</span></div>
+        <div id="implicit"><span id="t-implicit" class="row">fades in, its end left out</span></div>
+        <div id="toonly"><span id="t-toonly" class="row">fades to 0.1 for a minute, then back</span></div>
+        <div id="hide"><span id="t-hide" class="row">fades out and stays out</span></div>
+      </div>""")
+    result = _score_as_it_starts(page, "#root", """() => {
+        document.getElementById('root').classList.add('go');
+        document.getElementById('implicit').animate([{ opacity: 0, offset: 0 }], { duration: 400 });
+        document.getElementById('toonly').animate({ opacity: 0.1 }, { duration: 60000 });
+    }""")
+    assert (result["offenders"], result["scored"], result["unseen"]) == ([], 4, 1), result
+    for anim in ("dimto", "toonly"):
+        assert float(page.evaluate(f"getComputedStyle(document.getElementById('{anim}')).opacity")) > 0.9
+
+
 def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count(isolated_page):
     """WCAG exempts an inactive control, and Bootstrap draws one at 0.65: white on
     #6c757d passes (4.69:1) at full strength and fails (about 3.5:1) dimmed. The same
     button enabled is held to its dimmed look; a disabled one whose own colours fail
     is still reported. RED on fa724c83: the two disabled ones passing at full strength
-    were reported."""
+    were reported.
+
+    Only a control's own text is exempt (Group 68's review, F3): a disabled fieldset
+    at 0.35 leaves its opacity out of the score of the button it disables, never of
+    its legend or its paragraph, and an aria-disabled pane at 0.35 of the paragraph
+    in it, each read at about 2.7:1 as a person sees it. RED on 4d7e8c94: the
+    legend and both paragraphs passed at full strength."""
     page = isolated_page
     page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
-        .dim { opacity: 0.65; background: #6c757d; color: #ffffff; border: 0; padding: 6px; }</style>
+        .dim { opacity: 0.65; background: #6c757d; color: #ffffff; border: 0; padding: 6px; }
+        .words { color: #e0e0e0; margin: 0; }</style>
       <div id="root" style="padding: 8px">
         <button id="disabled" class="dim" disabled>disabled</button>
         <div id="aria" class="dim" role="button" aria-disabled="true">aria</div>
         <button id="enabled" class="dim">enabled</button>
         <button id="faint" disabled style="opacity: 0.65; background: #555555; color: #666666; border: 0">faint</button>
+        <fieldset id="fs" disabled style="opacity: 0.35; border: 0; margin: 0; padding: 0">
+          <legend id="legend" class="words">legend</legend>
+          <p id="para" class="words">paragraph</p>
+          <button id="inner" class="dim">inner</button>
+        </fieldset>
+        <div id="pane" aria-disabled="true" style="opacity: 0.35"><p id="pane-para" class="words">pane</p></div>
       </div>""")
     offenders = {o["id"]: o for o in conftest.contrast_offenders(page.locator("#root"))}
-    assert sorted(offenders) == ["enabled", "faint"], offenders
+    assert sorted(offenders) == ["enabled", "faint", "legend", "pane-para", "para"], offenders
     assert offenders["enabled"]["dimmed"] == ["opacity 0.65 on button#enabled.dim"], offenders["enabled"]
     assert (offenders["faint"]["fg"], offenders["faint"]["bg"], offenders["faint"]["dimmed"]) == \
         ("rgb(102, 102, 102)", "rgb(85, 85, 85)", []), offenders["faint"]
+    for sid, holder in (("legend", "fieldset#fs"), ("para", "fieldset#fs"), ("pane-para", "div#pane")):
+        assert (offenders[sid]["fg"], offenders[sid]["dimmed"]) == \
+            ("rgb(90, 90, 90)", [f"opacity 0.35 on {holder}"]), offenders[sid]
 
 
 def test_a_disabled_control_dimmed_to_almost_nothing_is_still_skipped(isolated_page):
@@ -572,3 +682,22 @@ def test_scoring_a_root_with_nothing_drawn_yet_fails_saying_so(isolated_page):
         conftest.check_contrast(page.locator("#hidden"))
     conftest.check_contrast(page.locator("#mixed"))
     conftest.check_contrast(page.locator("#empty"))
+
+
+def test_a_root_the_page_replaces_while_the_guard_waits_is_read_again(isolated_page):
+    """The guard waits out what ends within 2 s before it reads (Group 68's review,
+    F1). A root the page replaces meanwhile (a redraw) is read once more, as its
+    locator then finds it, never walked off the page, where every style reads as
+    nothing and its text would go unscored without a word."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }</style>
+      <div id="host"><div id="root" style="padding: 8px">
+        <span id="old" style="color: #e0e0e0; transition: color 0.4s linear">old</span></div></div>""")
+    page.evaluate("""() => {
+        document.getElementById('old').style.color = '#ffffff';
+        setTimeout(() => {
+            document.getElementById('host').innerHTML =
+                '<div id="root" style="padding: 8px"><span id="new" style="color: #333333">new</span></div>';
+        }, 100);
+    }""")
+    assert [o["id"] for o in conftest.contrast_offenders(page.locator("#root"))] == ["new"]

@@ -2607,30 +2607,57 @@ def _sweep_test_records(request):
 # a background behind it. The text's pixel and the background's beside it are each
 # painted through the whole chain onto the default ground. Text whose groups dim it
 # to under 5% (their opacity and opacity() multiplied) isn't drawn to be read (a
-# Bootstrap .fade without .show) and is skipped. An element's opacity, colour,
-# background colour and filter are read as they will be once its running
-# transitions and animations end, so a window fading in is scored as it will be
-# drawn, never at the moment a test reads it (the container suite caught four at
-# opacity 0.44), and a colour on its way (Bootstrap's buttons change theirs over
-# 0.15 s) at its end; text that inherits a changing colour takes its end too. An
-# animation is read at the keyframe it ends on (its direction, iterations and
-# playback rate counted), one that doesn't keep its end being taken to end on its
-# element's own look, as FCC's popIn does; an endless or paused one, or one that
-# ends between keyframes, is read as it is. A disabled control (:disabled, or
-# aria-disabled="true") keeps its own opacity out of its score: WCAG exempts an
-# inactive control, and Bootstrap draws one at 0.65. Its colours are still held to
-# the line, as before, and its opacity still counts toward the 5% skip. A root
-# with text and nothing drawn to be read (every piece of it under the 5% skip: a
-# window still to be shown) fails `check_contrast`, saying so, where it passed with
-# nothing scored. Not modelled, and named in the failure when an offender's score
-# left them out:
-# blur(), drop-shadow() and url() filters. Not read at all: backdrop-filter,
-# mix-blend-mode, text-shadow, and what isn't an ancestor (a sibling or a
-# positioned element drawn behind the text).
+# Bootstrap .fade without .show) and is skipped.
+#
+# A look on its way is read where it ends. Before it reads a style, the guard lets
+# what is about to settle settle (Group 68's review, F1 / F2): each running
+# transition or animation on the root, inside it or on one of its ancestors that
+# changes an opacity, a colour, a background colour or a filter, and ends within
+# 2 s (every one FCC has: its longest is popIn's 0.3 s), is waited out, for up to
+# four rounds (one ending can start another), and the page is then read as it is.
+# So a window fading in is scored as it will be drawn, never at the moment a test
+# reads it (the container suite caught four at opacity 0.44), and a hovered or
+# focused button (Bootstrap changes its colours over 0.15 s) in its end colours,
+# a child that keeps its own colour included: read as the hover started, that
+# child's colour equalled the button's resting one, was taken as inherited, and
+# an icon of the button's own colour passed at 1:1. What still runs after the wait
+# (endless, paused, or ending later) is read at the frame it ends on only where
+# that frame is sure: a transition's last (it ends on its element's own look), an
+# animation's last (its first, played backwards) only when its fill keeps that
+# frame and its keyframes name it. An animation that doesn't keep its end goes
+# back to its element's own look, which may not be its last frame (a blink-out
+# read at its last frame was counted as not drawn), so anything else is read as it
+# is now, and text that inherits the colour of an ancestor still changing then
+# takes that ancestor's end colour. That last read guesses inheritance from the
+# two colours being equal at that moment, so past the 2 s wait a child of its own
+# colour equal to its ancestor's at that moment is still misread (a limit no FCC
+# surface meets). The wait uses the page's own setTimeout: a test that pauses
+# Playwright's clock waits for the animations themselves, which run on regardless.
+# A root taken off the page during the wait is read once more, as the locator then
+# finds it, and named in the failure if it is gone again.
+#
+# A disabled control keeps its own dimming out of the score of its own text (WCAG
+# exempts an inactive control, and Bootstrap draws one at 0.65): text belongs to
+# the nearest control around it (a button, input, select, textarea, option, a link
+# with an href, or an element with a control's role: button, link, option, tab, a
+# menu item, checkbox, radio or switch), and when that control is :disabled or
+# aria-disabled="true", its opacity and that of the disabled containers around it
+# are left out. Any other text keeps every opacity in its score (the review, F3: a
+# disabled fieldset's legend and paragraphs, or a paragraph in an aria-disabled
+# pane, were exempted with it). The control's colours are still held to the line,
+# and its opacity still counts toward the 5% skip.
+#
+# A root with text and nothing drawn to be read (every piece of it under the 5%
+# skip: a window still to be shown) fails `check_contrast`, saying so, where it
+# passed with nothing scored. Not modelled, and named in the failure when an
+# offender's score left them out: blur(), drop-shadow() and url() filters. Not read
+# at all: backdrop-filter, mix-blend-mode, text-shadow, and what isn't an ancestor
+# (a sibling or a positioned element drawn behind the text).
 CONTRAST_GUARD_JS = r"""
-(root, opts) => {
+async (root, opts) => {
     const { minRatio, skipEmpty } = opts;
     if (!root) return { error: 'root_not_found' };
+    const settleMs = Number.isFinite(opts.settleMs) ? opts.settleMs : 2000;
 
     const relLum = (r, g, b) => {
         const srgb = [r, g, b].map(v => {
@@ -2729,29 +2756,39 @@ CONTRAST_GUARD_JS = r"""
     };
     const label = (n) => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
         + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).join('.') : '');
-    // The keyframe a running animation or transition ends on, or null for one read
-    // as it is: endless, paused, or ending between keyframes. One that doesn't keep
-    // its end is taken to end on its element's own look (FCC's popIn does).
+    // The keyframe a transition or animation still running after the wait ends on,
+    // where that is sure, or null for one read as it is. A transition ends on its
+    // element's own look, its last frame. An animation ends on its last frame going
+    // forward (its first going back, its direction and iterations counted) only
+    // when its fill keeps that frame and its keyframes name it (offset 1 going
+    // forward, 0 going back); without such a fill it goes back to its element's own
+    // look, which may be no frame of it (a blink-out, a dim, a WAAPI end left out).
+    const isTransition = (a) => typeof CSSTransition !== 'undefined' && a instanceof CSSTransition;
     const endFrame = (a) => {
         if (a.playState !== 'running') return null;
         const effect = a.effect;
         if (!effect || typeof effect.getKeyframes !== 'function' || typeof effect.getTiming !== 'function') return null;
-        const t = effect.getTiming();
-        const n = t.iterations === undefined ? 1 : t.iterations;
-        if (!Number.isInteger(n) || n < 1) return null;
         const frames = effect.getKeyframes();
         if (!frames.length) return null;
-        const lastTurn = n - 1;
+        if (isTransition(a)) return frames[frames.length - 1];
+        const t = effect.getTiming();
+        const n = t.iterations === undefined ? 1 : t.iterations;
+        const rate = a.playbackRate;
+        if (!rate || (rate > 0 && (!Number.isInteger(n) || n < 1))) return null;
+        const fill = t.fill || 'auto';
+        if (fill !== 'both' && fill !== (rate > 0 ? 'forwards' : 'backwards')) return null;
         const dir = t.direction || 'normal';
-        let forward = dir === 'reverse' ? false
-            : dir === 'alternate' ? lastTurn % 2 === 0
-            : dir === 'alternate-reverse' ? lastTurn % 2 === 1
+        const turnForward = (i) => dir === 'reverse' ? false
+            : dir === 'alternate' ? i % 2 === 0
+            : dir === 'alternate-reverse' ? i % 2 === 1
             : true;
-        if (a.playbackRate < 0) forward = !forward;
-        return forward ? frames[frames.length - 1] : frames[0];
+        // Forward, it ends where its last turn ends; backward, where its first begins.
+        const onLast = rate > 0 ? turnForward(n - 1) : !turnForward(0);
+        const frame = onLast ? frames[frames.length - 1] : frames[0];
+        return frame.computedOffset === (onLast ? 1 : 0) ? frame : null;
     };
-    // An element's look once its running transitions and animations end; `moving`
-    // names the properties one of them changes.
+    // An element's look, with what still runs after the wait read at the frame it
+    // ends on (endFrame); `moving` names the properties such a frame changes.
     const SETTLED = {
         opacity: (v) => Number.isFinite(parseFloat(v)),
         color: (v) => !!parseColor(v),
@@ -2776,10 +2813,9 @@ CONTRAST_GUARD_JS = r"""
         return out;
     };
     // What one element does to what it holds, read once per element: its background,
-    // its filter functions and its opacity, all as they will settle; how much of its
-    // group the score dims (keep: a disabled control's own opacity left out, WCAG
-    // exempting it) and how much of it is drawn at all (seen); and its text's colour,
-    // as it is now and as it will settle.
+    // its filter functions and its opacity (shown), all as they will settle; how much
+    // its filter's opacity() dims (byFilter) and how much of it is drawn at all
+    // (seen); and its text's colour, as it is now and as it will settle.
     const layers = new Map();
     const layerOf = (node) => {
         let L = layers.get(node);
@@ -2788,28 +2824,91 @@ CONTRAST_GUARD_JS = r"""
         const end = settled(node, cs);
         const bg = parseColor(end.backgroundColor);
         const fns = filterList(String(end.filter || 'none'));
-        const shown = parseFloat(end.opacity || '1');
-        const inert = typeof node.matches === 'function' && node.matches(':disabled, [aria-disabled="true"]');
-        const opacity = inert ? 1 : shown;
+        const read = parseFloat(end.opacity || '1');
+        const shown = Number.isFinite(read) ? read : 1;
         const byFilter = fns.reduce((k, f) => k * (f.name === 'opacity' && f.k !== null ? clamp01(f.k) : 1), 1);
-        L = { node, bg: bg && bg.a > 0.01 ? unit(bg) : null, fns, opacity,
-              keep: opacity * byFilter, seen: shown * byFilter,
+        L = { node, bg: bg && bg.a > 0.01 ? unit(bg) : null, fns, shown, byFilter,
+              seen: shown * byFilter,
               color: end.color, colorNow: cs.color, colorMoving: !!end.moving.color };
         layers.set(node, L);
         return L;
     };
+    // WCAG exempts an inactive control: the opacities its own text's score leaves
+    // out, those of its nearest control when that is disabled and of the disabled
+    // containers around that control. Other text (a legend, a paragraph) keeps all.
+    const CONTROL = 'button, input, select, textarea, option, a[href], [role="button"], [role="link"], '
+        + '[role="option"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], '
+        + '[role="menuitemradio"], [role="checkbox"], [role="radio"], [role="switch"]';
+    const INACTIVE = ':disabled, [aria-disabled="true"]';
+    const exemptFor = (el) => {
+        const out = new Set();
+        const control = el.closest(CONTROL);
+        if (!control || !control.matches(INACTIVE)) return out;
+        out.add(control);
+        for (let n = control.parentElement; n; n = n.parentElement) if (n.matches(INACTIVE)) out.add(n);
+        return out;
+    };
     // One pixel as painted: `inner` (the text's colour, or nothing) in the innermost
-    // group, each group from the text's element out to <html>, then the ground.
-    const paint = (chain, inner) => {
+    // group, each group from the text's element out to <html>, then the ground, each
+    // group's opacity as `opacityOf` scores it.
+    const paint = (chain, inner, opacityOf) => {
         let c = inner;
         for (let i = chain.length - 1; i >= 0; i--) {
             const L = chain[i];
             if (L.bg) c = over(c, L.bg);
             for (const f of L.fns) if (f.k !== null) c = FILTERS[f.name](c, f.k);
-            if (L.opacity < 1) c = { r: c.r, g: c.g, b: c.b, a: c.a * L.opacity };
+            const o = opacityOf(L);
+            if (o < 1) c = { r: c.r, g: c.g, b: c.b, a: c.a * o };
         }
         return over(c, DEFAULT_GROUND);
     };
+
+    // First let what is about to settle settle: each running transition or animation
+    // on the root, inside it or on an ancestor that changes what is read here, and
+    // ends within settleMs, is waited out (one ending can start another), and the
+    // page is then read as it is. Only what still runs is read by its end frame.
+    const TOUCHES_PROPERTY = new Set(['opacity', 'color', 'background-color', 'background', 'filter', 'all']);
+    const TOUCHES_KEY = new Set(['opacity', 'color', 'backgroundColor', 'background', 'filter']);
+    const touches = (a) => {
+        if (isTransition(a)) return TOUCHES_PROPERTY.has(a.transitionProperty);
+        const effect = a.effect;
+        if (!effect || typeof effect.getKeyframes !== 'function') return false;
+        return effect.getKeyframes().some((f) => Object.keys(f).some((k) => TOUCHES_KEY.has(k)));
+    };
+    const inReach = (a) => {
+        const effect = a.effect;
+        const target = effect && effect.target;
+        if (!target || effect.pseudoElement) return false;
+        return target === root || root.contains(target) || target.contains(root);
+    };
+    const msLeft = (a) => {
+        if (a.playState !== 'running') return null;
+        const effect = a.effect;
+        if (!effect || typeof effect.getComputedTiming !== 'function') return null;
+        const timing = effect.getComputedTiming();
+        const now = Number(timing.localTime);
+        const rate = a.playbackRate;
+        if (!Number.isFinite(timing.endTime) || !Number.isFinite(now) || !rate) return null;
+        return rate > 0 ? Math.max(0, (timing.endTime - now) / rate) : Math.max(0, now / -rate);
+    };
+    if (typeof document.getAnimations === 'function') {
+        const began = performance.now();
+        for (let round = 0; round < 4; round++) {
+            const left = settleMs - (performance.now() - began);
+            if (left <= 0) break;
+            const ending = document.getAnimations().filter((a) => {
+                if (!inReach(a) || !touches(a)) return false;
+                const ms = msLeft(a);
+                return ms !== null && ms <= left;
+            });
+            if (!ending.length) break;
+            await Promise.race([
+                Promise.allSettled(ending.map((a) => a.finished)),
+                new Promise((resolve) => setTimeout(resolve, left + 50)),
+            ]);
+        }
+    }
+    if (!root.isConnected) return { error: 'root_gone' };
 
     const offenders = [];
     let scored = 0, unseen = 0;
@@ -2838,8 +2937,10 @@ CONTRAST_GUARD_JS = r"""
         }
         const fg = parseColor(fgText);
         if (!fg) continue;
-        const bg = paint(chain, NONE);
-        const fgPaint = paint(chain, unit(fg));
+        const exempt = exemptFor(el);
+        const opacityOf = (L) => (exempt.has(L.node) ? 1 : L.shown);
+        const bg = paint(chain, NONE, opacityOf);
+        const fgPaint = paint(chain, unit(fg), opacityOf);
         const r = ratio(relLum(fgPaint.r * 255, fgPaint.g * 255, fgPaint.b * 255),
                         relLum(bg.r * 255, bg.g * 255, bg.b * 255));
         scored++;
@@ -2860,8 +2961,8 @@ CONTRAST_GUARD_JS = r"""
                 fgAlpha: fg.a >= OPAQUE ? null : fg.a,
                 bg: rgb(bg),
                 bgLayers,
-                dimmed: chain.filter((L) => L.keep < OPAQUE)
-                    .map((L) => `opacity ${Number(L.keep.toFixed(3))} on ${label(L.node)}`),
+                dimmed: chain.filter((L) => opacityOf(L) * L.byFilter < OPAQUE)
+                    .map((L) => `opacity ${Number((opacityOf(L) * L.byFilter).toFixed(3))} on ${label(L.node)}`),
                 unmodelled: chain.flatMap((L) => L.fns.filter((f) => f.k === null)
                     .map((f) => `${f.text} on ${label(L.node)}`)),
                 ratio: Number(r.toFixed(2)),
@@ -2886,13 +2987,22 @@ def contrast_offenders(root_locator, min_ratio: float = 4.5, skip_empty: bool = 
 
 def _contrast_result(root_locator, min_ratio: float, skip_empty: bool) -> dict:
     """The guard's whole answer: `offenders`, and how many pieces of text it
-    `scored` and left out as not drawn to be read (`unseen`)."""
-    result = root_locator.evaluate(
-        CONTRAST_GUARD_JS,
-        {"minRatio": min_ratio, "skipEmpty": skip_empty},
-    )
+    `scored` and left out as not drawn to be read (`unseen`). The guard waits out
+    the transitions and animations about to end first (up to 2 s); a root the page
+    replaced meanwhile is read once more, as the locator then finds it."""
+    for _ in range(2):
+        result = root_locator.evaluate(
+            CONTRAST_GUARD_JS,
+            {"minRatio": min_ratio, "skipEmpty": skip_empty},
+        )
+        if not isinstance(result, dict) or result.get('error') != 'root_gone':
+            break
     if not isinstance(result, dict) or result.get('error') == 'root_not_found':
         raise AssertionError(f"assert_contrast: could not evaluate on locator {root_locator!r}")
+    if result.get('error') == 'root_gone':
+        raise AssertionError(
+            f"assert_contrast: {root_locator!r} was taken off the page while the guard waited for its "
+            "transitions and animations to end, twice, so nothing was scored.")
     return result
 
 
