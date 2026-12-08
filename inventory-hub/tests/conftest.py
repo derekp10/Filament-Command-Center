@@ -737,14 +737,6 @@ def _reset_dev_wanted(config):
 
 
 def pytest_configure(config):
-    # Group 68.7: a browser test means dev's shared scan buffer only when it says so
-    # (conftest's `context` fixture answers the buffer in the browser otherwise).
-    config.addinivalue_line(
-        "markers",
-        "shared_buffer: the test means dev's shared scan buffer: its page's "
-        "/api/state/buffer goes to dev's FCC. Without it the browser context answers "
-        "it from a buffer of the test's own. A marked test leaves dev's buffer as it "
-        "found it.")
     # Group 45 (round 3): never against prod Spoolman. The tests that reach
     # Spoolman, and the reset_dev.py run --reset-dev starts, use DEV_SPOOLMAN_URL.
     why = prod_guard.names_prod_spoolman(DEFAULT_DEV_SPOOLMAN)
