@@ -508,12 +508,15 @@ def test_a_slash_while_it_reads_stays_in_the_list(bar):
     """'/' is the list's filter key; while it reads (or shows an error) it went
     on to the global search, whose panel opening closed a list opened from the
     title bar (Group 57 review). RED before the fix: it reached the page."""
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, delay=1500)])
+    # Held until the test releases it (a 1500 ms delay went red on a slow run,
+    # read as ready before the first '/').
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, hold="list")])
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
     assert bar.evaluate("(s) => document.querySelector(s).dataset.stockState", BODY) == "loading"
     bar.keyboard.press("/")
     assert bar.evaluate("() => window.__slashPassed") == 0
+    bar.evaluate("() => window.__release('list')")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     bar.keyboard.press("/")                                   # ready: it focuses the filter
     assert bar.evaluate("() => document.activeElement.hasAttribute('data-stock-filter')")
@@ -524,13 +527,14 @@ def test_the_tabs_row_keeps_its_room_with_bootstraps_hidden_rule(bar):
     """The page here carries Bootstrap's [hidden]{display:none!important}: the
     row must not use the hidden attribute (RED on 2d166e5: its room collapsed
     on the real page while the list read, and the list jumped 42 px)."""
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, delay=1200)])
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, hold="list")])   # held: see above
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
     top = lambda: bar.evaluate("(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)", BODY)
     reading = top()
     # Measured while it reads, or the test compares ready with ready (round 2).
     assert bar.evaluate("(s) => document.querySelector(s).dataset.stockState", BODY) == "loading"
+    bar.evaluate("() => window.__release('list')")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     assert top() == reading
     assert bar.evaluate("() => getComputedStyle(document.querySelector('[data-stock-tools]')).display") == "flex"
