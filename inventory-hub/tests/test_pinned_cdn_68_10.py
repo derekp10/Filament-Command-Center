@@ -7,45 +7,129 @@ FCC, and the tests that passed the day before had run against the older copy. Pi
 a deliberate step with its own test run (the load-order canary's CDN_GLOBALS is read again from the
 new bundle then). Bootstrap, Bootstrap Icons and qrcodejs were pinned already.
 
-Offline: reads the templates, sends nothing.
+What it reads (Group 68's review, F4: it saw only a quoted https:// src or href on a <script> or
+<link> tag): in the templates, a <script> or <link> tag's src or href, quoted or not, written as
+https://, http:// or // (protocol-relative); an import in an inline <script> (`import ... from`,
+`import(...)`, `importScripts(...)`); and an @import or url() in a <style> block or a style
+attribute; in static/js and static/css, the same imports, @imports and url()s, and a script's src
+set to an outside address. Each outside address is read for its version where the CDN puts it
+(jsDelivr's npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's
+ajax/libs/<name>/<version>/), so a /1.2.3/ folder further on is no version (it passed
+`sweetalert2@11/dist/1.2.3/x.js`), and an address on a CDN this test can't read fails as such.
+
+What it can't see: an address built from pieces in JavaScript, or loaded any other way (a fetch,
+a worker), and a library a page writes into the DOM as HTML.
+
+Offline: reads the templates and static files, sends nothing.
 """
 import os
 import re
 
 HUB = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEMPLATES = os.path.join(HUB, "templates")
+STATIC = os.path.join(HUB, "static")
 
-# A script or stylesheet tag that loads from another site.
-_OUTSIDE = re.compile(r"""<(script|link)\b[^>]*?\b(src|href)\s*=\s*["'](https?://[^"']+)["']""",
-                      re.IGNORECASE)
-# An exact version in the URL: npm's name@1.2.3 (jsDelivr) or a /1.2.3/ folder (cdnjs).
-_EXACT = re.compile(r"(@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?(?:/|$))|(/\d+\.\d+\.\d+/)")
+_ADDRESS = r"(?:https?:)?//[^\s\"'<>()]+"
+# A <script> or <link> tag's src or href: quoted with " or ', or not quoted.
+_TAG = re.compile(r"<(?:script|link)\b[^>]*>", re.IGNORECASE)
+_TAG_URL = re.compile(r"""\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
+# An import in JavaScript: `import x from "…"`, `import "…"`, `import("…")`, `importScripts("…")`.
+_JS_IMPORT = re.compile(r"""\bimport(?:Scripts)?\s*(?:\(\s*|[^;'"()]*?\bfrom\s*|)["'](""" + _ADDRESS + r""")["']""")
+# A script's src set in JavaScript: `.src = "…"` or `setAttribute("src", "…")`.
+_JS_SRC = re.compile(r"""(?:\.src\s*=\s*|setAttribute\(\s*["']src["']\s*,\s*)["'](""" + _ADDRESS + r""")["']""")
+# CSS: `@import "…"`, `@import url(…)`, `url(…)`.
+_CSS = re.compile(r"""(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?(""" + _ADDRESS + r""")""", re.IGNORECASE)
+_SCRIPT_BODY = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+_STYLE_BODY = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.IGNORECASE | re.DOTALL)
+_STYLE_ATTR = re.compile(r"""\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+
+# Where each CDN keeps the version in its addresses.
+_CDNS = (
+    ("jsDelivr npm", re.compile(r"^https?://cdn\.jsdelivr\.net/npm/(?:@[^/@]+/)?[^/@]+@(?P<v>[^/]+)(?:/|$)")),
+    ("jsDelivr gh", re.compile(r"^https?://cdn\.jsdelivr\.net/gh/[^/@]+/[^/@]+@(?P<v>[^/]+)(?:/|$)")),
+    ("cdnjs", re.compile(r"^https?://cdnjs\.cloudflare\.com/ajax/libs/[^/]+/(?P<v>[^/]+)/")),
+)
+_EXACT = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?$")
+
+
+def _line(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
+
+
+def _outside(url: str) -> bool:
+    return bool(re.match(r"^(?:https?:)?//", url.strip(), re.IGNORECASE))
+
+
+def _template_urls(text: str):
+    """(offset, address) of each outside address a template loads."""
+    for tag in _TAG.finditer(text):
+        for m in _TAG_URL.finditer(tag.group(0)):
+            url = next(g for g in m.groups() if g is not None)
+            if _outside(url):
+                yield tag.start(), url.strip()
+    for body in _SCRIPT_BODY.finditer(text):
+        for rx in (_JS_IMPORT, _JS_SRC):
+            for m in rx.finditer(body.group(1)):
+                yield body.start(1) + m.start(), m.group(1)
+    for body in list(_STYLE_BODY.finditer(text)) + list(_STYLE_ATTR.finditer(text)):
+        css = next(g for g in body.groups() if g is not None)
+        start = next(body.start(i) for i, g in enumerate(body.groups(), 1) if g is not None)
+        for m in _CSS.finditer(css):
+            yield start + m.start(), m.group(1)
+
+
+def _static_urls(name: str, text: str):
+    """(offset, address) of each outside address a static file loads."""
+    rxs = (_CSS,) if name.endswith(".css") else (_JS_IMPORT, _JS_SRC)
+    for rx in rxs:
+        for m in rx.finditer(text):
+            yield m.start(), m.group(1)
 
 
 def _outside_urls():
+    """(file, line, address) for each outside address the pages load."""
     found = []
-    for folder, _dirs, files in os.walk(TEMPLATES):
-        for name in files:
-            if not name.endswith(".html"):
-                continue
-            path = os.path.join(folder, name)
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read()
-            for m in _OUTSIDE.finditer(text):
-                line = text.count("\n", 0, m.start()) + 1
-                found.append((os.path.relpath(path, HUB).replace("\\", "/"), line, m.group(3)))
+    for root, reader, ext in ((TEMPLATES, _template_urls, (".html",)),
+                              (STATIC, _static_urls, (".js", ".css"))):
+        for folder, _dirs, files in os.walk(root):
+            for name in sorted(files):
+                if not name.endswith(ext):
+                    continue
+                path = os.path.join(folder, name)
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                urls = reader(text) if reader is _template_urls else reader(name, text)
+                for at, url in urls:
+                    found.append((os.path.relpath(path, HUB).replace("\\", "/"), _line(text, at), url))
     return found
+
+
+def _version(url: str):
+    """(CDN, version) of an outside address, or None for a CDN this test can't read."""
+    full = "https:" + url if url.startswith("//") else url
+    for cdn, rx in _CDNS:
+        m = rx.match(full)
+        if m:
+            return cdn, m.group("v")
+    return None
 
 
 def test_the_templates_load_outside_libraries():
     """The check below reads something: today the dashboard loads five outside files."""
     urls = [url for _path, _line, url in _outside_urls()]
-    assert len(urls) >= 5, urls
-    assert any("sweetalert2" in url for url in urls), urls
+    assert len(urls) >= 5, f"Only {len(urls)} outside files found (the reader broke?): {urls}"
+    assert any("sweetalert2" in url for url in urls), f"No SweetAlert2 among {urls}"
 
 
 def test_every_outside_library_is_pinned_to_an_exact_version():
-    loose = [f"{path}:{line}: {url}" for path, line, url in _outside_urls() if not _EXACT.search(url)]
+    found = _outside_urls()
+    unread = [f"{path}:{line}: {url}" for path, line, url in found if _version(url) is None]
+    assert not unread, (
+        "These pages load from an address this test can't read a version in (another CDN, or a site "
+        "of its own): teach _CDNS where that CDN keeps the version, or load it from one it knows:\n  "
+        + "\n  ".join(unread))
+    loose = [f"{path}:{line}: {url} ({_version(url)[0]}: '{_version(url)[1]}')"
+             for path, line, url in found if not _EXACT.match(_version(url)[1])]
     assert not loose, (
         "These pages load a library from a CDN without an exact version, so a new release reaches "
         "FCC unasked: pin each one to the version (and file) it serves now, and read its globals "
@@ -56,6 +140,56 @@ def test_sweetalert2_is_the_file_its_old_url_served():
     """The pin names the file `sweetalert2@11` served (jsDelivr's entry for the package), so the
     page loads exactly the bytes it loaded before the pin."""
     swal = [url for _path, _line, url in _outside_urls() if "sweetalert2" in url]
-    assert len(swal) == 1, swal
+    assert len(swal) == 1, f"SweetAlert2 should load once, from one address: {swal}"
     assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/sweetalert2@\d+\.\d+\.\d+/dist/sweetalert2\.all\.min\.js",
-                        swal[0]), swal[0]
+                        swal[0]), f"SweetAlert2's address isn't its pinned entry file: {swal[0]}"
+
+
+def test_the_reader_sees_each_way_a_page_loads_a_library():
+    """On made-up pages: every way of loading (a protocol-relative or unquoted src, a <link> in //
+    form, an inline module import, a CSS @import and url(), a script's src set in JavaScript) is
+    read, and each is judged by the version where its CDN keeps it (Group 68's review, F4)."""
+    page = """
+<script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src=https://cdn.jsdelivr.net/npm/dayjs@1.11.0/dayjs.min.js></script>
+<link rel="stylesheet" href="//cdn.jsdelivr.net/npm/bootstrap-icons@1/font/x.css">
+<script type="module">import Swal from "https://cdn.jsdelivr.net/npm/sweetalert2@11/+esm";</script>
+<style>@import url("https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/x.css");
+  .x { background: url(https://cdnjs.cloudflare.com/ajax/libs/foo/2.0/x.png); }</style>
+<div style="background: url('//cdn.example.com/x.png')"></div>
+<input placeholder="https://..." type="url">
+<a href="https://prusament.com/">a link, not a load</a>
+"""
+    got = [url for _at, url in _template_urls(page)]
+    assert got == ["//cdn.jsdelivr.net/npm/sweetalert2@11",
+                   "https://cdn.jsdelivr.net/npm/dayjs@1.11.0/dayjs.min.js",
+                   "//cdn.jsdelivr.net/npm/bootstrap-icons@1/font/x.css",
+                   "https://cdn.jsdelivr.net/npm/sweetalert2@11/+esm",
+                   "https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/x.css",
+                   "https://cdnjs.cloudflare.com/ajax/libs/foo/2.0/x.png",
+                   "//cdn.example.com/x.png"], f"The reader saw: {got}"
+    js = ("const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/a@1/a.js';\n"
+          "import('https://cdn.jsdelivr.net/npm/b@2.0.0/b.js');\n"
+          "const link = `https://prusament.com/spool/${pid}/`;  // a string, not a load\n")
+    assert [url for _at, url in _static_urls("x.js", js)] == [
+        "https://cdn.jsdelivr.net/npm/b@2.0.0/b.js", "https://cdn.jsdelivr.net/npm/a@1/a.js"], (
+        f"The static reader saw: {list(_static_urls('x.js', js))}")
+    exact = {url: bool(_version(url) and _EXACT.match(_version(url)[1])) for url in (
+        "https://cdn.jsdelivr.net/npm/sweetalert2@11.26.26/dist/sweetalert2.all.min.js",
+        "https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/1.2.3/x.js",
+        "https://cdn.jsdelivr.net/npm/sweetalert2@latest",
+        "https://cdn.jsdelivr.net/npm/@scope/pkg@1.2.3/x.js",
+        "https://cdn.jsdelivr.net/gh/user/repo@v1.2.3/x.js",
+        "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js",
+        "https://cdnjs.cloudflare.com/ajax/libs/foo/2.0/x.png",
+        "//cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css")}
+    assert exact == {
+        "https://cdn.jsdelivr.net/npm/sweetalert2@11.26.26/dist/sweetalert2.all.min.js": True,
+        "https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/1.2.3/x.js": False,
+        "https://cdn.jsdelivr.net/npm/sweetalert2@latest": False,
+        "https://cdn.jsdelivr.net/npm/@scope/pkg@1.2.3/x.js": True,
+        "https://cdn.jsdelivr.net/gh/user/repo@v1.2.3/x.js": True,
+        "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js": True,
+        "https://cdnjs.cloudflare.com/ajax/libs/foo/2.0/x.png": False,
+        "//cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css": True}, f"Judged: {exact}"
+    assert _version("//cdn.example.com/x.png") is None, "An unknown CDN is read as one"
