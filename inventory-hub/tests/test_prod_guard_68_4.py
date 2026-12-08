@@ -82,6 +82,11 @@ PROD_SPOOLMAN = [
     "HTTP://[::1]:7912",                         # any host on prod's port
     "192.168.1.29:7912",                         # no scheme
     "http://192.168.1.29:79x2",                  # a port that can't be read
+    # A backslash ends the host for requests and for a browser alike: the request goes to
+    # 192.168.1.29:7912, which urlsplit alone read as 127.0.0.1:7913 (Group 68's review, A2).
+    "http://192.168.1.29:7912\\@127.0.0.1:7913",
+    "http://192.168.1.29:7912\\@127.0.0.1:7913/..",   # urllib3 drops the '/..': a clean request to prod
+    "http:\\\\192.168.1.29:7912",                     # backslashes after the scheme
 ]
 NOT_PROD_SPOOLMAN = [
     "http://192.168.1.29:7913",                  # dev Spoolman
@@ -101,6 +106,7 @@ PROD_FCC = [
     "http://3232235805:8000",                    # the same address, as one number
     "http://0xC0A8011D:8000",
     "http://192.168.1.29:80x0",                  # a port that can't be read
+    "http://192.168.1.29:8000\\@localhost:8000/..",   # a backslash ends the host (A2)
 ]
 NOT_PROD_FCC = [
     "http://localhost:8000",                     # dev FCC
@@ -188,7 +194,8 @@ def test_this_pc_is_loopback_only(guard):
                 "http://127.0.0.2:8000", "http://[::ffff:127.0.0.1]:8000"):
         assert guard.names_this_pc(url), url
     for url in ("http://192.168.1.29:8000", "http://truenas.lan:8000", "http://localhost.example:8000",
-                "http://192.168.1.50:8000", "http://localhost:80x0"):
+                "http://192.168.1.50:8000", "http://localhost:80x0",
+                "http://192.168.1.29:8000\\@localhost:8000/.."):    # a backslash ends the host (A2)
         assert not guard.names_this_pc(url), url
 
 

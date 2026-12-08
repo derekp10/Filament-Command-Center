@@ -93,8 +93,13 @@ def addr(url):
     """(host, port) of a URL from its parts: the host in _norm_host's spelling, the port as a number
     ('07912' is 7912; the scheme's default when none is written: 80 for http, 443 for https). An
     address written without a scheme ('192.168.1.29:7912') is read as http. None when the port
-    can't be read. Addresses are compared this way, never as strings."""
-    text = str(url).strip()
+    can't be read. Addresses are compared this way, never as strings.
+
+    A backslash is read as a slash, as requests (urllib3) and a browser read it in an http(s)
+    address: it ends the host. Group 68's review (A2): urlsplit alone read
+    'http://192.168.1.29:7912\\@127.0.0.1:7913' as 127.0.0.1:7913, where requests sends it to
+    192.168.1.29:7912 (and with '/..' after it, as a clean request)."""
+    text = str(url).strip().replace("\\", "/")
     if "//" not in text:
         text = "http://" + text
     parts = urllib.parse.urlsplit(text)
