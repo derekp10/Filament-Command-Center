@@ -401,6 +401,12 @@ if __name__ == '__main__':
             state.logger.warning(
                 f"printer-creds check raised at boot (monitor still starting): "
                 f"{_creds_boot_err}")
+        # Group 68.6: dev's FCC downloads no print file (FCC_PRINT_FILE_DOWNLOADS=off in
+        # docker-compose.yml), and its start says so in hub.log. Never stops the start.
+        try:
+            print_monitor._note_print_file_downloads_off()
+        except Exception as _downloads_boot_err:
+            state.logger.warning(f"print-file downloads check raised at boot: {_downloads_boot_err}")
         print_monitor._start_cancel_monitor()
         # Group 67's D1 (Derek, 2026-12-07): a field ensure_required_extras couldn't check
         # (Spoolman wasn't answering yet) is checked again once Spoolman answers, and said.

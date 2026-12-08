@@ -459,6 +459,33 @@ def _capture_end_heads(printer_name, job_id, fb_url, heads_when=None):
     return {"heads": heads, "source": source, "at": at, "at_s": started}
 
 
+def _downloads_off(printer_name, job_id, filename, ended):
+    """Group 68.6: True when this FCC downloads no print file (dev's
+    FCC_PRINT_FILE_DOWNLOADS=off: prusalink_api.print_file_downloads_on). The three
+    dispatchers then run no edge: nothing is recorded (no fetch record, no heads
+    read, no review card, no ledger entry), and the end is said in one Activity Log
+    line, so a print end on such a FCC is never silent. `ended` says how it ended
+    ("was cancelled", "finished", …). The print latch has moved on already:
+    _track_print_edge updates it before any dispatch, and the monitor's tick saves
+    it. Never raises."""
+    try:
+        if prusalink_api.print_file_downloads_on():
+            return False
+    except Exception:
+        return False
+    try:
+        job = ("A print" if print_deduct_ledger._is_blank_job(job_id)
+               else f"Job {print_deduct._esc(job_id)}")
+        file_words = f" ('{print_deduct._esc(filename)}')" if filename else ""
+        state.add_log_entry(
+            f"🔕 {print_deduct._esc(printer_name)}: {job}{file_words} {ended}. Print-file downloads "
+            f"are off on this FCC, so nothing was charged and no review was opened here.",
+            "INFO", "6cb2eb")
+    except Exception:
+        pass
+    return True
+
+
 def _edge_kwargs(start_spools=None, swap_log=None, heads_when=None, **more):
     """The edge's optional keyword arguments that carry something: a handler (or a
     test's strict stand-in) from before them sees exactly the call it always did."""
@@ -541,7 +568,10 @@ def _dispatch_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                           lost_contact=None):
     """Run the cancel-edge action OFF the heartbeat thread, so a slow gcode
     download never stalls the pulse. Synchronous when _CANCEL_DEDUCT_RUN_ASYNC
-    is False (tests)."""
+    is False (tests). Nothing runs while print-file downloads are off (Group 68.6,
+    _downloads_off), which says so."""
+    if _downloads_off(printer_name, job_id, filename, "was cancelled"):
+        return
     extra = _edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
                          lost_contact=lost_contact)
     if _CANCEL_DEDUCT_RUN_ASYNC:
@@ -634,7 +664,9 @@ def _dispatch_completion_edge(printer_name, filename, job_id, fb_url, start_spoo
                               swap_log=None, heads_when=None, lost_contact=None):
     """Run the completion-edge action OFF the heartbeat thread (mirrors
     _dispatch_cancel_edge). Synchronous when _CANCEL_DEDUCT_RUN_ASYNC is False
-    (tests)."""
+    (tests). Nothing runs while print-file downloads are off (Group 68.6)."""
+    if _downloads_off(printer_name, job_id, filename, "finished"):
+        return
     kwargs = {"start_spools": start_spools, "swap_log": swap_log}
     kwargs.update(_edge_kwargs(heads_when=heads_when, lost_contact=lost_contact))
     if _CANCEL_DEDUCT_RUN_ASYNC:
@@ -786,7 +818,10 @@ def _dispatch_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
                              lost_contact=None):
     """Run the ambiguous-edge action OFF the heartbeat thread (mirrors
     _dispatch_cancel_edge). Synchronous when _CANCEL_DEDUCT_RUN_ASYNC is False
-    (tests)."""
+    (tests). Nothing runs while print-file downloads are off (Group 68.6)."""
+    if _downloads_off(printer_name, job_id, filename,
+                      "ended, and FCC couldn't tell whether it finished or was cancelled"):
+        return
     kwargs = {"progress_unknown": progress_unknown, "unmeasured_reason": unmeasured_reason}
     kwargs.update(_edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
                                lost_contact=lost_contact))
@@ -2136,7 +2171,13 @@ def _process_pending_cancel_fetches(states, fb_url):
     second one until it ends. After a restart nothing is claimed, so a record the
     live edge wrote before a download that died with FCC is retried here, by the
     same state gate.
+
+    Group 68.6: while print-file downloads are off, it does nothing: a record
+    already queued stays queued, and keeps its 72-hour window for when they are on
+    again (FCC's start says in hub.log how many wait: _note_print_file_downloads_off).
     """
+    if not prusalink_api.print_file_downloads_on():
+        return
     pendings = cancel_fetch_store.list_pending()
     if not pendings:
         return
@@ -2847,6 +2888,29 @@ def _cancel_monitor_loop():
         archive_takeoff.start_retry_pass()
         # Adaptive cadence: fast while the fleet is busy, slow when idle.
         time.sleep(_CANCEL_MONITOR_FAST_S if busy else _CANCEL_MONITOR_IDLE_S)
+
+
+def _note_print_file_downloads_off():
+    """Group 68.6: at FCC's start, one hub.log WARNING when this FCC downloads no
+    print file (dev's FCC_PRINT_FILE_DOWNLOADS=off), with how many prints wait in
+    its download queue until downloads are on again. Not in the Activity Log: dev's
+    reloader starts FCC again at every save. Writes nothing else; never raises."""
+    try:
+        if prusalink_api.print_file_downloads_on():
+            return
+        waiting = ""
+        try:
+            count = len(cancel_fetch_store.list_pending() or [])
+        except Exception:
+            count = 0
+        if count:
+            waiting = (f" {count} print{'s' if count != 1 else ''} "
+                       f"{'wait' if count != 1 else 'waits'} in its download queue until they are on again.")
+        state.logger.warning(
+            "Print-file downloads are off (FCC_PRINT_FILE_DOWNLOADS): this FCC charges no print."
+            + waiting)
+    except Exception:
+        pass
 
 
 def _note_printers_missing_credentials():

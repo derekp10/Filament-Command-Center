@@ -5211,6 +5211,11 @@ def retry_fetch_now(printer_name, job_id):
             cancel_review_store.has_pending(printer_name, job_id):
         return False, (f"Job {job_id} on {printer_name} is settled already: its deduct is "
                        f"recorded, or its review is waiting in 🛑 Review.")
+    if not prusalink_api.print_file_downloads_on():
+        # Group 68.6: the queue downloads nothing while they are off, so nothing would
+        # try it "as soon as the printer is idle". The record is left as it is.
+        return False, (f"Print-file downloads are off on this FCC (its FCC_PRINT_FILE_DOWNLOADS "
+                       f"setting), so job {job_id} on {printer_name} can't be tried again here.")
     found = []
 
     def _reset(rec):

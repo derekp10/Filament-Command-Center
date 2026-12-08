@@ -115,13 +115,46 @@ def footer_usage_present(gcode_content: str) -> bool:
     return bool(gcode_content) and _GCODE_G_RE.search(gcode_content) is not None
 
 
+# --- Group 68.6: a FCC that downloads no print file ---------------------------
+# Dev's FCC watches the same printers as prod's, and downloaded every print file
+# too: two downloads of one file at once slowed prod's (INDX job 1142, 2026-11-13).
+# Dev's docker-compose.yml sets FCC_PRINT_FILE_DOWNLOADS=off, so dev's FCC downloads
+# no print file and charges no print, while its printer states, its print latch and
+# its printing questions go on as before. Prod never sets it: unset means on.
+_DOWNLOADS_OFF_WORDS = ("off", "0", "false", "no")
+
+
+def print_file_downloads_on() -> bool:
+    """False only when FCC_PRINT_FILE_DOWNLOADS reads off, 0, false or no (any
+    case, spaces around it ignored); anything else, unset included, is on, as
+    prod has always been. Read at each call, so a test can set it. Never raises.
+    It lives here, beside the download it stops, because prusalink_api imports
+    nothing of FCC's: the print monitor's gates call it module-qualified."""
+    try:
+        value = os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
+        if value is None:
+            return True
+        return str(value).strip().lower() not in _DOWNLOADS_OFF_WORDS
+    except Exception:
+        return True
+
+
 # --- Cancelled-print partial usage (FilaBridge absorption §9.2, slice 3) ------
 
 def _download_file_bytes(ip_address: str, api_key: str, filename: str) -> Optional[bytes]:
     """Download a print file's raw bytes from PrusaLink. After a print STOPS the
     file un-404s (it's locked + 404 while printing), so this works at cancel
-    time. Returns the bytes, or None on failure."""
+    time. Returns the bytes, or None on failure.
+
+    Group 68.6: while print-file downloads are off (print_file_downloads_on), it
+    sends no request and answers None, with one line. The print monitor's gates
+    stop every print end and the download queue before they get here: this is the
+    backstop for a caller they don't cover."""
     filename = filename.lstrip('/')
+    if not print_file_downloads_on():
+        print(f"download_gcode_content: print-file downloads are off on this FCC "
+              f"(FCC_PRINT_FILE_DOWNLOADS), so {filename} wasn't downloaded")
+        return None
     url = f"http://{ip_address}/{filename}"
     headers = {'X-Api-Key': api_key} if api_key else {}
     try:
