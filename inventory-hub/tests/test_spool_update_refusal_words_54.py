@@ -135,16 +135,10 @@ def spoolman(monkeypatch):
         if isinstance(fail, tuple):
             status, body = fail
             return _Resp(status, body)
-        body = dict(json or {})
-        rec = fake.records["spool"].get(int(str(url).rstrip("/").rsplit("/", 1)[-1]))
-        if "remaining_weight" in body and "used_weight" not in body and rec and rec.get("initial_weight") is not None:
-            # Spoolman 0.27 stores a weight left as used = max(initial - left, 0)
-            # (checked on dev's 0.27.1 by the R6 skeptic: 1012 g left on 1000 g
-            # reads back as 1000 g left, 0 used).
-            initial = float(rec["initial_weight"])
-            used = max(initial - float(body["remaining_weight"]), 0.0)
-            body["used_weight"], body["remaining_weight"] = used, initial - used
-        out = fake.patch(url, json=body, timeout=timeout, **kw)
+        # Spoolman 0.27 stores a weight left as used = max(initial - left, 0) (checked on
+        # dev's 0.27.1 by the R6 skeptic: 1012 g left on 1000 g reads back as 1000 g left,
+        # 0 used). The fake does that itself since Group 68.9; this wrapper did it before.
+        out = fake.patch(url, json=dict(json or {}), timeout=timeout, **kw)
         lost = fake.apply_then
         if isinstance(lost, Exception):
             raise lost

@@ -152,10 +152,27 @@ from app_core import app, add_header  # noqa: E402
 # FilaBridge credentials seed that also used it went in Group 56.5.)
 import startup_migrations  # noqa: E402
 from startup_migrations import MAX_LOCATIONS_BACKUPS, _prune_locations_backups  # noqa: E402
-startup_migrations.run_startup_migrations()
-startup_migrations.resurface_pending_cancel_reviews()
-startup_migrations.resurface_pending_archive_takeoffs()
-startup_migrations.resurface_pending_attr_migrations()
+
+
+def _skip_startup_on_this_host():
+    """True for an ad-hoc `import app` on a Windows host (Group 68.9): `python -c "import app"`,
+    or a script that imports it, with no FCC_DATA_DIR. The start-up migrations, the backup prune
+    and the re-surfaces would then work on the data/ folder of whatever the working folder is
+    (from inventory-hub/, dev's live data) and log into its hub.log. FCC never starts that way:
+    dev's and prod's containers run Linux and start app.py as __main__, and a host test run sets
+    FCC_DATA_DIR. `python app.py` on Windows still runs them."""
+    return os.name == 'nt' and not os.environ.get('FCC_DATA_DIR') and __name__ != '__main__'
+
+
+if _skip_startup_on_this_host():
+    print("FCC: an import of app on Windows with no FCC_DATA_DIR skips the start-up migrations and "
+          "re-surfaces, which would work on the working folder's data/. Run app.py itself, or set "
+          "FCC_DATA_DIR, to run them.")
+else:
+    startup_migrations.run_startup_migrations()
+    startup_migrations.resurface_pending_cancel_reviews()
+    startup_migrations.resurface_pending_archive_takeoffs()
+    startup_migrations.resurface_pending_attr_migrations()
 
 # [ALEX FIX] Suppress Werkzeug Console Spam (Fixes Infinite Log Growth)
 log = logging.getLogger('werkzeug')

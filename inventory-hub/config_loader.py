@@ -33,6 +33,17 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 # the L18 design doc; restored after the post-ship audit found it had been dropped.
 _CONFIG_WRITE_LOCK = threading.Lock()
 
+def _config_mtime_path():
+    """Where load_config notes the config file's mtime, so it logs which config it loaded only
+    when the file changed: beside BASE_DIR (the container's root, '/'), unless FCC_DATA_DIR is
+    set (a host test run, Group 45.9), read at the call (Group 68.9): then in that folder, so a
+    test run never rewrites the repo root's file."""
+    data_dir = os.environ.get('FCC_DATA_DIR')
+    if data_dir:
+        return os.path.join(data_dir, '.config_mtime')
+    return os.path.join(BASE_DIR, '.config_mtime')
+
+
 def get_config_path():
     """Determines which config file to load based on Environment Variables."""
     env = os.environ.get('FLASK_ENV', '').lower()
@@ -109,7 +120,7 @@ def load_config():
                 final_config.update(loaded)
 
             current_mtime = str(os.path.getmtime(config_file))
-            tracker_file = os.path.join(BASE_DIR, '.config_mtime')
+            tracker_file = _config_mtime_path()
             
             last_mtime = None
             if os.path.exists(tracker_file):

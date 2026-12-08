@@ -19,6 +19,7 @@ import sys
 import time
 import typing
 import uuid
+import warnings
 from urllib.parse import urlsplit
 
 import pytest
@@ -354,6 +355,60 @@ def config_spoolman_refusal():
         return ("there is no %s, so FCC's host code would use its defaults, %s (%s)"
                 % (path, url, why))
     return "%s names %s for Spoolman (%s)" % (path, url, why)
+
+
+# ---------------------------------------------------------------------------
+# A host test never writes dev's real config.json (Group 68.9)
+# ---------------------------------------------------------------------------
+# config_loader.save_config writes the file config_loader.get_config_path()
+# names, which on this PC is the repo root's config.json (or config.dev.json):
+# dev's real, bind-mounted config. Its writer, _write_merged_config, writes the
+# rolling config.json.bak beside the file first, then the file; it is the only
+# path that writes either. So a test that saves without patching get_config_path
+# to a temp file (as tests/test_config_save.py does) fails here, before anything
+# is written: pytest.fail raises an exception no `except Exception` swallows.
+REAL_CONFIG_PATHS = (os.path.join(REPO_ROOT, "config.json"),
+                     os.path.join(REPO_ROOT, "config.dev.json"))
+
+
+def _same_path(a, b):
+    try:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except (TypeError, ValueError, OSError):
+        return False
+
+
+def real_config_write_refusal(path):
+    """Why a host test may not write the config file at `path`, or None: it is
+    dev's real one (REAL_CONFIG_PATHS, read at the call)."""
+    for real in REAL_CONFIG_PATHS:
+        if _same_path(path, real):
+            return (f"this test would write {path}, dev's real config file (and its .bak beside "
+                    f"it): patch config_loader.get_config_path to a temp file first, as "
+                    f"tests/test_config_save.py does")
+    return None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _never_write_the_real_config():
+    """config_loader._write_merged_config, wrapped on its defining module (where
+    save_config looks it up at the call): it refuses dev's real config file. A
+    test that patches the writer itself gets the guard back at its teardown."""
+    import config_loader
+    real_writer = config_loader._write_merged_config
+
+    def _write_merged_config_guarded(*args, **kwargs):
+        path, _mode = config_loader.get_config_path()
+        why = real_config_write_refusal(path)
+        if why:
+            pytest.fail(f"Refused (Group 68.9): {why}. Nothing was written.", pytrace=False)
+        return real_writer(*args, **kwargs)
+
+    config_loader._write_merged_config = _write_merged_config_guarded
+    try:
+        yield
+    finally:
+        config_loader._write_merged_config = real_writer
 
 # Prefix used by every record the integration suite creates. The orphan-cleanup
 # fixture relies on this exact prefix to identify records left behind by
@@ -729,6 +784,39 @@ def pytest_configure(config):
 
 def pytest_sessionstart(session):
     _RUN["start"] = time.time()
+    _ROOT_STRAYS["at_start"] = {name for name in ROOT_STRAYS
+                                 if os.path.exists(os.path.join(REPO_ROOT, name))}
+
+
+# A stray data/ or hub.log at the repo root names the test that made it (Group
+# 68.9). A backend import from the repo root with no FCC_DATA_DIR makes them (its
+# first log line opens hub.log, its first locations read makes data/): one of each
+# appeared on 2026-11-13 and nothing said which run made it. A root __pycache__
+# comes from collecting a root file, before any test runs, so it is left out.
+ROOT_STRAYS = ("data", "hub.log")
+_ROOT_STRAYS = {"at_start": None, "said": set()}
+
+
+def new_root_strays(root, at_start, said):
+    """The ROOT_STRAYS names present under `root` now that were present neither at
+    the run's start (`at_start`) nor in an earlier warning (`said`)."""
+    return [name for name in ROOT_STRAYS
+            if name not in at_start and name not in said and os.path.exists(os.path.join(root, name))]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    at_start = _ROOT_STRAYS["at_start"]
+    if at_start is None:
+        return
+    new = new_root_strays(REPO_ROOT, at_start, _ROOT_STRAYS["said"])
+    if new:
+        _ROOT_STRAYS["said"].update(new)
+        warnings.warn(pytest.PytestWarning(
+            f"{' and '.join(new)} appeared at the repo root ({REPO_ROOT}) by the end of "
+            f"{item.nodeid}, and wasn't there when the run began: something imported FCC's "
+            f"backend with the repo root as its working folder and no FCC_DATA_DIR (Group 68.9). "
+            f"Find it, then delete the stray."))
 
 
 @pytest.hookimpl(hookwrapper=True)

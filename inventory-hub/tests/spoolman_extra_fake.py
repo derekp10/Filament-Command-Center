@@ -244,7 +244,18 @@ class SpoolmanHTTPFake:
     * `delete(url)`: deletes a spool; a filament only while no spool (archived
       ones too) names it (403, Spoolman's ItemDeleteError); a vendor, clearing
       the vendor of its filaments, as Spoolman 0.27.1 does. `delete_log` lists
-      every DELETE path."""
+      every DELETE path.
+
+    A spool PATCH's weights go as Spoolman 0.27.1 takes them (Group 68.9; its
+    `database/spool.py` update and `api/v1/spool.py` route): `remaining_weight` is
+    never stored. Sent beside a `used_weight` that isn't null it is refused (400,
+    nothing changed); below 0, 422; on a spool with no initial weight, 400 (a
+    `filament_id` in the same PATCH first gives a spool with none its filament's
+    weight, as Spoolman does); otherwise the spool's used weight becomes
+    max(initial - remaining, 0). After a PATCH that names a weight the record's
+    `remaining_weight` is worked out as Spoolman's answers work it out (from the
+    initial weight, else the filament's, else none), when the record has a used
+    weight: a record seeded with only a remaining weight keeps it as seeded."""
 
     def __init__(self, *, version="0.27.0", mode=None, fields=None, filters=()):
         self.version = version
@@ -361,20 +372,77 @@ class SpoolmanHTTPFake:
         rec = self.records[entity].get(eid)
         if rec is None:
             return _Resp(404, {"message": f"No {entity} with ID {eid} found."})
+        weights = entity == "spool" and "remaining_weight" in body
+        if weights and body.get("remaining_weight") is not None:
+            if body.get("used_weight") is not None:
+                return _Resp(400, {"message": "Only specify either remaining_weight or used_weight."})
+            if body["remaining_weight"] < 0:
+                return _Resp(422, {"detail": [{"type": "greater_than_equal", "loc": ["body", "remaining_weight"],
+                                               "msg": "Input should be greater than or equal to 0"}]})
+        new_extra = None
         if "extra" in body:
             try:
                 new_extra = apply_extra_patch(rec.get("extra"), body["extra"], mode=self.mode_of(entity),
                                               schema=self.schema(entity), nulls_ok=self.nulls_ok())
             except ExtraRejected as e:
                 return _Resp(e.status, {"message": f"Invalid extra field: {e.message}"})
+        initial_from_filament = None
+        if weights:
+            initial, initial_from_filament = self._initial_after(rec, body)
+            if initial is None or body.get("remaining_weight") is None:
+                # 0.27.1: "remaining_weight can only be used if initial_weight is set." A null
+                # fails there too (an error even with an initial weight). Nothing is stored.
+                return _Resp(400, {"message": "Failed to update spool, see server logs for more information."})
+        if "extra" in body:
             rec["extra"] = new_extra
         for key, value in body.items():
-            if key not in ("extra", "id"):
-                rec[key] = value
+            if key in ("extra", "id") or (weights and key == "remaining_weight"):
+                continue
+            rec[key] = value
+        if weights:
+            if initial_from_filament is not None:
+                rec["initial_weight"] = initial_from_filament
+            rec["used_weight"] = max(rec["initial_weight"] - body["remaining_weight"], 0)
+        if entity == "spool" and any(k in body for k in ("initial_weight", "used_weight", "remaining_weight")):
+            remaining = self._remaining_of(rec)
+            if remaining is None:
+                rec.pop("remaining_weight", None)
+            else:
+                rec["remaining_weight"] = remaining
         lost = self.lose_answer.pop(("PATCH", path), None)
         if lost is not None:
             raise lost
         return _Resp(200, copy.deepcopy(rec))
+
+    def _initial_after(self, rec, body):
+        """(the spool's initial weight once this PATCH's other keys are in, the filament's weight
+        when that is where it came from, else None). Spoolman applies `filament_id`, then
+        `initial_weight`, then `remaining_weight` (its model's field order), and a spool with no
+        initial weight takes its new filament's."""
+        if "initial_weight" in body:
+            return body["initial_weight"], None
+        initial = rec.get("initial_weight")
+        if initial is None and body.get("filament_id") is not None:
+            fil = self.records["filament"].get(int(body["filament_id"]))
+            weight = (fil or {}).get("weight")
+            if weight is not None:
+                return weight, weight
+        return initial, None
+
+    @staticmethod
+    def _remaining_of(rec):
+        """A spool's remaining weight as Spoolman's answer works it out: its initial weight, else
+        its filament's, less its used weight, never below 0; none when neither weight is known.
+        A record with no used weight (seeded so by a test) keeps the remaining weight it holds."""
+        used = rec.get("used_weight")
+        if used is None:
+            return rec.get("remaining_weight")
+        initial = rec.get("initial_weight")
+        if initial is None and isinstance(rec.get("filament"), dict):
+            initial = rec["filament"].get("weight")
+        if initial is None:
+            return None
+        return max(initial - used, 0)
 
     def delete(self, url, timeout=None, **kw):
         path = urlsplit(str(url)).path.rstrip("/")

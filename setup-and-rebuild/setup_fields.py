@@ -370,6 +370,20 @@ def _print_slot_values(snapshot, sids):
         print(f"      #{sid}: {json.loads(snap['value'])} (at {snap['location'] or 'no location'})")
 
 
+def _plain_value(raw):
+    """A stored extra as a person reads it (Group 68.9): the value a text field's wire form
+    holds ('"4"' is 4), and a blank as the word blank."""
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = raw
+    if value is None or value == "":
+        return "blank"
+    return str(value)
+
+
 def _restore_container_slot(sid, snap):
     """Put one snapshotted value back through a fresh read-merge-write of the
     spool's whole `extra`. Answers 'restored', 'kept', 'gone' or 'failed'.
@@ -396,7 +410,7 @@ def _restore_container_slot(sid, snap):
         extra = {}
     if "container_slot" in extra:
         print(f"   ℹ️ Spool #{sid} was given a slot value since the rebuild "
-              f"({extra.get('container_slot')!r}); kept that one.")
+              f"({_plain_value(extra.get('container_slot'))}); kept that one.")
         return "kept"
     now_at = _spool_place(record)
     if now_at != was_at:

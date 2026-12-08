@@ -542,8 +542,8 @@ def test_setup_fields_goes_on_past_a_field_list_it_cant_read():
     field list answering a 200 that isn't JSON: every field after the migration is
     still set up, the vendor's last. RED on 7c831c6: the ValueError stopped the
     script at the migration, so the spool type, every filament field and the
-    vendor's website were never set up. (The three legacy fields setup_fields
-    retires are DELETEd on every deploy; the migration deletes nothing here.)"""
+    vendor's website were never set up. (Since Group 68.11 setup_fields deletes no
+    field at a deploy, and the migration deletes nothing here.)"""
     calls = []
 
     def get(url, *a, **k):

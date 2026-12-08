@@ -16,38 +16,52 @@ One JSON request per line in, one '@@'-prefixed JSON answer per line out.
 Every door request is answered by app.test_client() inside move_engine_harness
 .run_move, so the probe is patched below the memo and locations.json is a live
 LocationsStore. argv[1] = inventory-hub, argv[2] = the setup JSON (rows,
-printer_map, spools, printing, move_probe_fail, buffer). Not a test module.
+printer_map, spools, printing, move_probe_fail, buffer). Not a test module: argv is read
+and the app imported only when it is run as a script (Group 68.9: `pytest
+tests/roundtrip_bridge.py` read argv at import and errored in collection).
 """
 import copy
 import json
 import os
 import sys
 
-HUB = sys.argv[1]
-with open(sys.argv[2], encoding="utf-8") as _f:
-    SETUP = json.load(_f)
-sys.path.insert(0, HUB)
-sys.path.insert(0, os.path.join(HUB, "tests"))
+# Set by _start(), which main() runs.
+HUB = SETUP = client = PM = store = sm = None
+app_module = logic = state = None
+FakeSpoolman = LocationsStore = _probe_for = run_move = None
+printing, move_probe_fail, requests_seen = set(), set(), []
 
-import logging  # noqa: E402
-logging.disable(logging.CRITICAL)
 
-import app as app_module  # noqa: E402
-import logic  # noqa: E402
-import state  # noqa: E402
-from move_engine_harness import FakeSpoolman, LocationsStore, _probe_for, run_move  # noqa: E402
+def _start(hub, setup_path):
+    """argv[1] = inventory-hub, argv[2] = the setup JSON: import the real app over the
+    harness fakes and build the bridge's state."""
+    global HUB, SETUP, client, PM, store, sm, printing, move_probe_fail, requests_seen
+    global app_module, logic, state, FakeSpoolman, LocationsStore, _probe_for, run_move
+    HUB = hub
+    with open(setup_path, encoding="utf-8") as fh:
+        SETUP = json.load(fh)
+    sys.path.insert(0, HUB)
+    sys.path.insert(0, os.path.join(HUB, "tests"))
 
-app_module.app.config["TESTING"] = True
-client = app_module.app.test_client()
+    import logging
+    logging.disable(logging.CRITICAL)
 
-PM = SETUP["printer_map"]
-store = LocationsStore(SETUP["rows"])
-sm = FakeSpoolman({int(k): v for k, v in SETUP["spools"].items()})
-printing = set(SETUP.get("printing") or [])
-move_probe_fail = set(SETUP.get("move_probe_fail") or [])
-state.RECENT_LOGS, state.UNDO_STACK = [], []
-state.GLOBAL_BUFFER = copy.deepcopy(SETUP.get("buffer") or [])
-requests_seen = []
+    import app as app_module
+    import logic
+    import state
+    from move_engine_harness import FakeSpoolman, LocationsStore, _probe_for, run_move
+
+    app_module.app.config["TESTING"] = True
+    client = app_module.app.test_client()
+
+    PM = SETUP["printer_map"]
+    store = LocationsStore(SETUP["rows"])
+    sm = FakeSpoolman({int(k): v for k, v in SETUP["spools"].items()})
+    printing = set(SETUP.get("printing") or [])
+    move_probe_fail = set(SETUP.get("move_probe_fail") or [])
+    state.RECENT_LOGS, state.UNDO_STACK = [], []
+    state.GLOBAL_BUFFER = copy.deepcopy(SETUP.get("buffer") or [])
+    requests_seen = []
 
 
 def control(op, body):
@@ -118,16 +132,22 @@ def handle(req):
     return {"status": resp.status_code, "body": data}
 
 
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    req = json.loads(line)
-    try:
-        out = handle(req)
-    except Exception as e:  # surface it to the driver
-        import traceback
-        out = {"status": 599, "body": {"bridge_error": repr(e), "tb": traceback.format_exc()}}
-    out["id"] = req["id"]
-    sys.stdout.write("@@" + json.dumps(out, default=str) + "\n")
-    sys.stdout.flush()
+def main():
+    _start(sys.argv[1], sys.argv[2])
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = json.loads(line)
+        try:
+            out = handle(req)
+        except Exception as e:  # surface it to the driver
+            import traceback
+            out = {"status": 599, "body": {"bridge_error": repr(e), "tb": traceback.format_exc()}}
+        out["id"] = req["id"]
+        sys.stdout.write("@@" + json.dumps(out, default=str) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

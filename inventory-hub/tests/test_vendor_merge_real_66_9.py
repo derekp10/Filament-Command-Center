@@ -28,12 +28,16 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 pytestmark = pytest.mark.integration
 
 PREFIX = "__fcc_test_g66_9"
+# (entity, id) -> the name this test gave the record, for _gone.
+_NAMES = {}
 
 
 def _create(url, entity, body):
     r = requests.post(f"{url}/api/v1/{entity}", json=body, timeout=10)
     assert r.ok, f"couldn't create a throwaway {entity}: {r.status_code} {r.text}"
-    return r.json()["id"]
+    eid = r.json()["id"]
+    _NAMES[(entity, eid)] = body.get("name")
+    return eid
 
 
 def _delete(url, entity, eid):
@@ -44,7 +48,15 @@ def _delete(url, entity, eid):
 
 
 def _gone(url, entity, eid):
-    return requests.get(f"{url}/api/v1/{entity}/{eid}", timeout=10).status_code == 404
+    """True when Spoolman holds no record `eid` that this test made: a 404, or a record of
+    another name (Group 68.9: dev's Spoolman gives a deleted highest id to the next record
+    made, so an id alone can name another run's record, and a check by id alone could read a
+    deleted record as still there, or a record still there as another)."""
+    r = requests.get(f"{url}/api/v1/{entity}/{eid}", timeout=10)
+    if r.status_code == 404:
+        return True
+    r.raise_for_status()
+    return r.json().get("name") != _NAMES.get((entity, eid))
 
 
 def test_spoolman_deletes_a_vendor_that_still_has_filaments_and_clears_their_vendor(require_spoolman):
