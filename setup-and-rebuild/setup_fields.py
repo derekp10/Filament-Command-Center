@@ -15,6 +15,21 @@ DATA_FOLDER_NAME = "3D Print Data"
 LISTS_FILENAME = "3D Print Supplies - Lists.csv"
 FILAMENT_FILENAME = "3D Print Supplies - Filament.csv"
 
+# Every step that failed, in words (Group 68.3): the last line says how the run went, and a run with
+# any ends with exit status 1, which update.sh reads and mails. A field that isn't set up makes every
+# save that uses it fail, so a run that left one is never "successful".
+PROBLEMS = []
+
+
+def _problem(what):
+    PROBLEMS.append(what)
+
+
+def _short(text, limit=200):
+    """Spoolman's answer, cut to a line for the problem list."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit] + "..."
+
 # --- PATH FINDER HELPER ---
 def find_file(filename):
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +79,8 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
                 print("   ℹ️ Old field not found (clean start).")
             else:
                 print(f"   ⚠️ Delete status {del_resp.status_code}: {del_resp.text}")
+                _problem(f"{entity_type} field {key}: Spoolman refused to delete it for its rebuild "
+                         f"(HTTP {del_resp.status_code}: {_short(del_resp.text)})")
                 if error_check:
                     raise RuntimeError(
                         f"create_field force_reset DELETE failed for {entity_type}/{key}: "
@@ -73,6 +90,7 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             raise
         except Exception as e:
             print(f"   ❌ Connection Error during delete: {e}")
+            _problem(f"{entity_type} field {key}: no answer to its delete for the rebuild ({_short(e)})")
             if error_check:
                 raise
 
@@ -125,6 +143,8 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             print("   ℹ️ Already exists.")
         else:
             print(f"   ❌ Error {resp.status_code}: {resp.text}")
+            _problem(f"{entity_type} field {key} (\u201c{name}\u201d) isn't set up: Spoolman answered "
+                     f"HTTP {resp.status_code}: {_short(resp.text)}")
             if error_check:
                 raise RuntimeError(
                     f"create_field POST failed for {entity_type}/{key}: "
@@ -134,6 +154,7 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
         raise
     except Exception as e:
         print(f"   ❌ Connection Error: {e}")
+        _problem(f"{entity_type} field {key} (\u201c{name}\u201d) isn't set up: Spoolman didn't answer ({_short(e)})")
         if error_check:
             raise
 
@@ -148,6 +169,8 @@ def delete_field(entity_type, key, error_check=False):
             print("   ℹ️ Already removed (Not Found).")
         else:
             print(f"   ⚠️ Could not retire {resp.status_code}: {resp.text}")
+            _problem(f"{entity_type} field {key} wasn't retired: Spoolman answered "
+                     f"HTTP {resp.status_code}: {_short(resp.text)}")
             if error_check:
                 raise RuntimeError(
                     f"delete_field failed for {entity_type}/{key}: "
@@ -157,6 +180,7 @@ def delete_field(entity_type, key, error_check=False):
         raise
     except Exception as e:
         print(f"   ❌ Connection Error during retire: {e}")
+        _problem(f"{entity_type} field {key} wasn't retired: Spoolman didn't answer ({_short(e)})")
         if error_check:
             raise
 
@@ -360,6 +384,8 @@ def migrate_container_slot_to_text():
         # Nothing read, nothing written: the next deploy checks again (review R3-3).
         print(f"   ⚠️ Couldn't read Spoolman's spool field list ({why}); skipping the"
               f" container_slot migration this run, with nothing changed.")
+        _problem(f"container_slot's type wasn't checked: Spoolman's spool field list couldn't be read "
+                 f"({why}). Nothing was changed; the next update checks again.")
         return
 
     if field is None:
@@ -382,13 +408,19 @@ def migrate_container_slot_to_text():
         resp = requests.get(f"{SPOOLMAN_IP}/api/v1/spool", params={"allow_archived": "true"}, timeout=15)
         if resp.status_code != 200:
             print(f"   ❌ Could not list spools for snapshot ({resp.status_code}); aborting migration.")
+            _problem(f"container_slot is still type {current_type!r}: its migration couldn't list the spools "
+                     f"(HTTP {resp.status_code}), so it changed nothing.")
             return
         rows = resp.json()
     except (requests.RequestException, ValueError) as e:
         print(f"   ❌ Snapshot failed: {e}; aborting migration.")
+        _problem(f"container_slot is still type {current_type!r}: its migration couldn't list the spools "
+                 f"({_short(e)}), so it changed nothing.")
         return
     if not isinstance(rows, list):
         print("   ❌ Spoolman's spool list wasn't a list; aborting migration.")
+        _problem(f"container_slot is still type {current_type!r}: Spoolman's spool list wasn't a list, "
+                 f"so its migration changed nothing.")
         return
     for sp in rows:
         if not isinstance(sp, dict) or sp.get("id") is None:
@@ -416,6 +448,9 @@ def migrate_container_slot_to_text():
             print("   ❌ Spoolman may no longer hold these values, and none was restored. Put them back by hand,"
                   " or restore the Spoolman backup the deploy took:")
             _print_slot_values(snapshot, list(snapshot))
+            _problem(f"container_slot's rebuild failed, and Spoolman may no longer hold {len(snapshot)} "
+                     f"spools' slot values: they are listed above, to put back by hand or from the backup "
+                     f"the update took.")
         return
 
     # 4. Restore each snapshotted value through a fresh read-merge-write.
@@ -434,6 +469,8 @@ def migrate_container_slot_to_text():
         print("   ❌ Spoolman no longer holds these values. Put them back by hand, or restore the"
               " Spoolman backup the deploy took:")
         _print_slot_values(snapshot, failed)
+        _problem(f"container_slot's migration couldn't put back {len(failed)} spools' slot values: they are "
+                 f"listed above, to put back by hand or from the backup the update took.")
 
 
 # --- CHOICE EXTRACTOR ---
@@ -594,4 +631,16 @@ print("\n--- Setting up VENDOR Fields ---")
 # spoolman_api.py).
 create_field("vendor", "website", "Vendor Website", "text")
 
-print("\n🎉 All Fields Configured Successfully!")
+if not PROBLEMS:
+    print("\n🎉 All Fields Configured Successfully!")
+else:
+    _count = "1 problem" if len(PROBLEMS) == 1 else f"{len(PROBLEMS)} problems"
+    print(f"\n❌ Field setup finished with {_count}:")
+    for _what in PROBLEMS:
+        print(f"   - {_what}")
+    print("   Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log"
+          " which of its fields aren't set up in Spoolman.")
+    # Loaded under another name (the tests), it says so and goes on; run as a script (update.sh), the
+    # status tells the deploy.
+    if __name__ == "__main__":
+        sys.exit(1)

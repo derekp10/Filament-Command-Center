@@ -1,79 +1,200 @@
 #!/bin/bash
+#
+# Filament Command Center's deploy. A TrueNAS cron job runs this file (System, Advanced Settings,
+# Cron Jobs: its Command is this file's path, run as a file, so it stays executable in git), only
+# when Derek presses its play button. It backs Spoolman up, puts main's code in place, sets up FCC's
+# fields in Spoolman and restarts the app.
+#
+# It says how each step went (Group 68.3). A step that fails is said in the job's output and mailed
+# through TrueNAS, and the run ends "COMPLETE" only when every step worked, else "FINISHED WITH
+# ERRORS" with exit status 1. A failed backup, fetch or checkout stops the update there: up to the
+# checkout nothing has changed, and a checkout that failed may have left the folder part old, part
+# new, which a restart would run. A failed field setup still restarts the app: the files are new by
+# then, and FCC's start says in its Activity Log which of its fields aren't set up.
+#
+# Everything runs inside main(), which bash reads whole before it runs any of it: the checkout
+# replaces this very file, and a change to it can't change what this run does. A change to this file
+# takes effect from the deploy AFTER the one that brings it, since that one is run by the old copy.
 
 # --- CONFIGURATION ---
 # 1. Your App Name (CHECK THIS! Must match exactly what is in the UI)
 APP_NAME="inventory-hub"
 
-# 2. Your App Folder
-TARGET_DIR="/mnt/LeftBankPool1/App_Data/InventoryHub"
+# 2. Your App Folder (FCC_UPDATE_TARGET_DIR is for the tests; the cron job never sets it)
+TARGET_DIR="${FCC_UPDATE_TARGET_DIR:-/mnt/LeftBankPool1/App_Data/InventoryHub}"
 # ---------------------
 
-echo "🚀 STARTED: Auto-Update Sequence"
+PROBLEMS=()
 
-# 1. Go to folder
-if [ -d "$TARGET_DIR" ]; then
-    cd "$TARGET_DIR"
-else
-    echo "❌ Error: Could not find $TARGET_DIR"
+# The last 40 lines of a step's own output, for a mail.
+last_lines() {
+    printf '%s\n' "$1" | tail -n 40
+}
+
+# Mail $1 (the subject) and $2 (the text) through TrueNAS, as the backup's failure always was.
+# python3 writes the JSON, so a quote or a line break in the text can't break it.
+send_mail() {
+    local json
+    json=$(python3 -c 'import json, sys; print(json.dumps({"subject": sys.argv[1], "text": sys.argv[2]}))' "$1" "$2" 2>/dev/null)
+    if [ -z "$json" ]; then
+        json='{"subject": "Filament Command Center update: a step failed", "text": "A step of the Filament Command Center update failed, and the details could not be put in this mail. The output of the cron job has them."}'
+    fi
+    if ! midclt call mail.send "$json" > /dev/null; then
+        echo "   ⚠️ TrueNAS wouldn't send the mail about it."
+    fi
+}
+
+# A step whose failure stops the update: say it, mail it, end the run.
+# $1 the mail's subject, $2 what happened, $3 the step's own output (may be empty).
+stop_update() {
+    echo "❌ $2"
+    echo "🛑 STOPPED: the update didn't finish."
+    local text="$2"
+    if [ -n "$3" ]; then
+        text="$text
+
+Its last lines:
+$(last_lines "$3")"
+    fi
+    send_mail "$1" "$text"
     exit 1
-fi
+}
 
-# 2. Parse config.json for Spoolman URL
-echo "🔍 Reading configuration..."
-SPOOLMAN_IP=$(python3 -c "import json; print(json.load(open('config.json')).get('server_ip', '127.0.0.1'))" 2>/dev/null)
-SPOOLMAN_PORT=$(python3 -c "import json; print(json.load(open('config.json')).get('spoolman_port', '7912'))" 2>/dev/null)
+# A step that failed while the update goes on: said now, mailed with any others at the end.
+# $1 what happened, $2 the step's own output (may be empty).
+problem() {
+    echo "❌ $1"
+    local entry="$1"
+    if [ -n "$2" ]; then
+        entry="$entry
+Its last lines:
+$(last_lines "$2")"
+    fi
+    PROBLEMS+=("$entry")
+}
 
-if [ -z "$SPOOLMAN_IP" ] || [ -z "$SPOOLMAN_PORT" ]; then
-    echo "❌ Error: Could not determine Spoolman IP/Port from config.json"
-    exit 1
-fi
+main() {
+    local out status log commit
 
-SPOOLMAN_URL="http://${SPOOLMAN_IP}:${SPOOLMAN_PORT}"
-echo "   🔗 Target Spoolman: $SPOOLMAN_URL"
+    echo "🚀 STARTED: Auto-Update Sequence"
 
-# 3. Trigger Spoolman DB Backup
-echo "💾 Triggering Spoolman Database Backup via API..."
-# Use -s (silent), -S (show errors on failure), and -f (fail fast on non-200 HTTP codes)
-if ! curl -sSf -X POST "${SPOOLMAN_URL}/api/v1/backup" > /dev/null; then
-    echo "❌ CRITICAL ERROR: Spoolman database backup failed!"
-    echo "   Aborting the update process to protect your data."
-    
-    # Send an email alert natively through TrueNAS middleware
-    midclt call mail.send '{
-        "subject": "⚠️ CRITICAL: Filament Command Center Update FAILED", 
-        "text": "The automated cron job update for Filament Command Center was aborted because the Spoolman database backup via API failed. Please check the Spoolman container logs and verify it is running before attempting to update again."
-    }'
-    
-    exit 1
-fi
-echo "✅ Backup Successful!"
+    # 1. Go to folder
+    if [ ! -d "$TARGET_DIR" ] || ! cd "$TARGET_DIR"; then
+        stop_update "⚠️ Filament Command Center update FAILED: its folder wasn't there" \
+            "Error: Could not find $TARGET_DIR, so the update did nothing."
+    fi
 
-# 4. Git Pull
-echo "⬇️  Pulling Code..."
-git fetch origin main
-git reset --hard origin/main
+    # 2. Parse config.json for Spoolman URL
+    echo "🔍 Reading configuration..."
+    SPOOLMAN_IP=$(python3 -c "import json; print(json.load(open('config.json')).get('server_ip', '127.0.0.1'))" 2>/dev/null)
+    SPOOLMAN_PORT=$(python3 -c "import json; print(json.load(open('config.json')).get('spoolman_port', '7912'))" 2>/dev/null)
 
-# 5. Cleanup Python cache
-find . -name "*.pyc" -delete
-find . -name "__pycache__" -delete
+    if [ -z "$SPOOLMAN_IP" ] || [ -z "$SPOOLMAN_PORT" ]; then
+        stop_update "⚠️ Filament Command Center update FAILED: couldn't read config.json" \
+            "Error: Could not determine Spoolman IP/Port from config.json, so Spoolman wasn't backed up and the update did nothing."
+    fi
 
-# 6. Run Database Schema Setup & Migrations
-echo "🏗️  Applying Database Configurations..."
-python3 setup-and-rebuild/setup_fields.py
-# Every line here runs at EVERY deploy, so a migration added here must do nothing once its work is done.
-# (migrate_spool_links.py, a one-time job, was taken out by Group 68.3, 2026-11-16.)
+    SPOOLMAN_URL="http://${SPOOLMAN_IP}:${SPOOLMAN_PORT}"
+    echo "   🔗 Target Spoolman: $SPOOLMAN_URL"
 
-# 7. The Magic: Restart the App (TrueNAS Electric Eel / 24.10+)
-echo "♻️  Restarting '$APP_NAME'..."
+    # 3. Trigger Spoolman DB Backup
+    echo "💾 Triggering Spoolman Database Backup via API..."
+    # -s silent, -S its error shown, -f an answer that isn't 2xx is a failure; it gives up after 5 minutes.
+    if ! out=$(curl -sSf --connect-timeout 15 --max-time 300 -X POST "${SPOOLMAN_URL}/api/v1/backup" 2>&1 >/dev/null); then
+        [ -n "$out" ] && echo "$out"
+        echo "❌ CRITICAL ERROR: Spoolman database backup failed!"
+        echo "   Aborting the update process to protect your data."
+        stop_update "⚠️ CRITICAL: Filament Command Center Update FAILED" \
+            "The automated cron job update for Filament Command Center was aborted because the Spoolman database backup via API failed. Please check the Spoolman container logs and verify it is running before attempting to update again." \
+            "$out"
+    fi
+    echo "✅ Backup Successful!"
 
-# STOP the app (waits for it to finish)
-echo "   ... Stopping"
-midclt call -job app.stop "$APP_NAME"
+    # 4. Git Pull
+    echo "⬇️  Pulling Code..."
+    if ! out=$(git fetch origin main 2>&1); then
+        [ -n "$out" ] && echo "$out"
+        stop_update "⚠️ Filament Command Center update FAILED: couldn't fetch the new code" \
+            "git fetch origin main failed, so the update stopped after Spoolman's backup: nothing else was changed, and FCC still runs the code it had. Check that the NAS can reach GitHub, then run the update again." \
+            "$out"
+    fi
+    [ -n "$out" ] && echo "$out"
+    if ! out=$(git reset --hard origin/main 2>&1); then
+        [ -n "$out" ] && echo "$out"
+        stop_update "⚠️ Filament Command Center update FAILED: couldn't put the new code in place" \
+            "git reset --hard origin/main failed, so FCC's folder ($TARGET_DIR) may hold some old files and some new ones. The update stopped there and didn't restart the app, which still runs the code it loaded at its last start: a restart could run the mix. Check the folder (git status there), then run the update again." \
+            "$out"
+    fi
+    [ -n "$out" ] && echo "$out"
+    commit=$(git rev-parse --short HEAD 2>/dev/null)
 
-sleep 5
+    # 5. Cleanup Python cache. A failure here is said, not counted: Python doesn't use a .pyc
+    #    that is older than its source.
+    status=0
+    find . -name "*.pyc" -delete || status=1
+    find . -name "__pycache__" -delete || status=1
+    if [ "$status" -ne 0 ]; then
+        echo "   ⚠️ Couldn't delete every cached .pyc file (Python doesn't use one older than its source)."
+    fi
 
-# START the app
-echo "   ... Starting"
-midclt call -job app.start "$APP_NAME"
+    # 6. Run Database Schema Setup & Migrations
+    echo "🏗️  Applying Database Configurations..."
+    # Every line here runs at EVERY deploy, so a migration added here must do nothing once its work is done.
+    log=$(mktemp 2>/dev/null) || log=""
+    if [ -n "$log" ]; then
+        python3 -u setup-and-rebuild/setup_fields.py 2>&1 | tee "$log"
+        status=${PIPESTATUS[0]}
+    else
+        python3 -u setup-and-rebuild/setup_fields.py
+        status=$?
+    fi
+    if [ "$status" -ne 0 ]; then
+        out=""
+        [ -n "$log" ] && out=$(cat "$log")
+        problem "Setting up FCC's fields in Spoolman failed (setup-and-rebuild/setup_fields.py ended with status $status), so some of them may not be set up, and every save that uses one of them fails. FCC's next start says in its Activity Log which aren't set up." \
+            "$out"
+    fi
+    [ -n "$log" ] && rm -f "$log"
 
-echo "✅ COMPLETE! Update applied successfully and the App has been rebooted."
+    # 7. The Magic: Restart the App (TrueNAS Electric Eel / 24.10+)
+    echo "♻️  Restarting '$APP_NAME'..."
+
+    # STOP the app (waits for it to finish)
+    echo "   ... Stopping"
+    if ! out=$(midclt call -job app.stop "$APP_NAME" 2>&1); then
+        [ -n "$out" ] && echo "$out"
+        problem "Stopping the app ($APP_NAME) failed; the update tried to start it anyway." "$out"
+    else
+        [ -n "$out" ] && echo "$out"
+    fi
+
+    sleep 5
+
+    # START the app
+    echo "   ... Starting"
+    if ! out=$(midclt call -job app.start "$APP_NAME" 2>&1); then
+        [ -n "$out" ] && echo "$out"
+        problem "Starting the app ($APP_NAME) failed, so FCC may be down: start it in TrueNAS, under Apps." "$out"
+    else
+        [ -n "$out" ] && echo "$out"
+    fi
+
+    if [ "${#PROBLEMS[@]}" -eq 0 ]; then
+        echo "✅ COMPLETE! Update applied successfully and the App has been rebooted."
+        return 0
+    fi
+
+    local count="${#PROBLEMS[@]} steps"
+    [ "${#PROBLEMS[@]}" -eq 1 ] && count="1 step"
+    local text="The Filament Command Center update put the new code in place${commit:+ ($commit)}, but $count failed:" p
+    for p in "${PROBLEMS[@]}"; do
+        text="$text
+
+- $p"
+    done
+    send_mail "⚠️ Filament Command Center update finished with errors" "$text"
+    echo "❌ FINISHED WITH ERRORS: $count failed, each said above and in the mail."
+    return 1
+}
+
+main "$@"; exit $?
