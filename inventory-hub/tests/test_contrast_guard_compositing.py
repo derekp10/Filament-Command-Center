@@ -30,6 +30,12 @@ to the pixels Chromium paints, so the guard's model can't drift from the browser
 Group 45.12 pins which elements the walker scores: never the root (a text-only
 element is judged through its parent), and the children of a display: none
 element too (so a big parent's offenders are filtered to the element meant).
+
+Group 68.10 draws every ancestor as a group: its background, what it holds,
+its filter functions in order, then its opacity. Before, an opacity was read
+only to skip text under 0.05, and no filter function but brightness() at all,
+so dimmed text and a filtered colour scored at full strength. Each new case is
+held to the pixels Chromium paints too.
 """
 from __future__ import annotations
 
@@ -236,7 +242,7 @@ _PROBE = ('<div id="probe" style="width: 120px; padding: 12px; font: 16px sans-s
           '<div class="ink" style="width: 16px; height: 16px; background: currentColor"></div></div>')
 FILTER_CASES = {
     "no-filter": ("{probe}", "background: #202020; color: #404040", 64, 32),
-    "a-filter-function-it-doesnt-model": ("{probe}", "filter: saturate(0.5); background: #202020; color: #404040", 64, 32),
+    "a-filter-that-leaves-a-grey-alone": ("{probe}", "filter: saturate(0.5); background: #202020; color: #404040", 64, 32),
     "on-the-element-and-its-own-background": ("{probe}", "filter: brightness(2); background: #202020; color: #404040", 128, 64),
     "a-percentage": ("{probe}", "filter: brightness(50%); background: #404040; color: #808080", 64, 32),
     "two-of-them": ("{probe}", "filter: brightness(2) brightness(1.5); background: #202020; color: #404040", 192, 96),
@@ -307,3 +313,129 @@ def test_a_filter_that_washes_a_tile_out_is_an_offender_and_the_real_one_isnt(is
     offenders = conftest.contrast_offenders(root)
     assert sorted(o["id"] for o in offenders) == ["name", "word"], offenders
     assert all(o["bg"] == "rgb(255, 255, 255)" and o["ratio"] < 1.5 for o in offenders), offenders
+
+
+# --- opacity, and every per-pixel filter function (Group 68.10) ---------------------------
+
+# (markup around the probe, the probe's own style, painted text, painted back), as above.
+OPACITY_CASES = {
+    "on-the-text-element": ('<div style="background: #202020">{probe}</div>', "opacity: 0.5; color: #e0e0e0", 128, 32),
+    "on-the-element-and-its-own-background": (
+        '<div style="background: #202020">{probe}</div>', "opacity: 0.5; background: #606060; color: #e0e0e0", 128, 64),
+    "nested-groups-multiply": (
+        '<div style="background: #000"><div style="opacity: 0.5"><div style="opacity: 0.5">{probe}</div></div></div>',
+        "background: #808080; color: #c8c8c8", 50, 32),
+    "an-opaque-ground-inside-a-group-lets-the-page-through": (
+        '<div style="background: #c8c8c8"><div style="opacity: 0.5"><div style="background: #000000">{probe}</div></div></div>',
+        "color: #c8c8c8", 200, 100),
+    "translucent-text-in-a-group": (
+        '<div style="background: #000">{probe}</div>', "opacity: 0.5; color: rgba(200, 200, 200, 0.5)", 50, 0),
+    "a-filter-before-the-opacity": (
+        '<div style="background: #000">{probe}</div>',
+        "filter: brightness(2); opacity: 0.5; background: #404040; color: #606060", 96, 64),
+    "the-opacity-filter-function": (
+        '<div style="background: #202020">{probe}</div>', "filter: opacity(0.5); background: #606060; color: #e0e0e0", 128, 64),
+}
+
+
+@pytest.mark.parametrize("markup, style, text, back", OPACITY_CASES.values(), ids=OPACITY_CASES.keys())
+def test_opacity_is_scored_as_the_browser_paints_it(isolated_page, markup, style, text, back):
+    """An element's opacity dims its whole group, its backgrounds and its text alike,
+    over what lies behind it. RED before 68.10: every case scored at full strength."""
+    page = isolated_page
+    page.set_content('<style>html, body { background: #000; margin: 0; }</style><div id="root">'
+                     + markup.replace("{probe}", _PROBE.format(style=style)) + "</div>")
+    assert abs(_painted(page, "#probe") - back) <= 1          # the expectation is the browser's
+    assert abs(_painted(page, "#probe .ink", 8, 8) - text) <= 1
+    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
+    assert offender["fg"] == f"rgb({text}, {text}, {text})", offender
+    assert offender["bg"] == f"rgb({back}, {back}, {back})", offender
+
+
+def _painted_rgb(page, selector, x=2, y=2):
+    """What the browser really painted at a point of `selector`, in colour."""
+    box = page.locator(selector).bounding_box()
+    png = page.screenshot(clip={"x": box["x"] + x, "y": box["y"] + y, "width": 1, "height": 1})
+    return Image.open(io.BytesIO(png)).convert("RGB").getpixel((0, 0))
+
+
+# (the probe's own style, painted text, painted back), on the black page.
+FUNCTION_CASES = {
+    "grayscale": ("filter: grayscale(1); background: #ff0000; color: #0000ff", (18, 18, 18), (54, 54, 54)),
+    "grayscale-part-way": ("filter: grayscale(0.5); background: #ff0000; color: #00ff00", (91, 219, 91), (155, 27, 27)),
+    "sepia": ("filter: sepia(1); background: #404040; color: #c0c0c0", (255, 231, 180), (86, 77, 60)),
+    "saturate": ("filter: saturate(2); background: #806040; color: #4080c0", (9, 137, 255), (155, 91, 27)),
+    "hue-rotate": ("filter: hue-rotate(90deg); background: #ff0000; color: #0000ff", (255, 0, 37), (0, 91, 0)),
+    "invert": ("filter: invert(1); background: #202020; color: #c0c0c0", (63, 63, 63), (223, 223, 223)),
+    "invert-part-way": ("filter: invert(0.25); background: #202020; color: #c0c0c0", (160, 160, 160), (80, 80, 80)),
+    "contrast": ("filter: contrast(1.5); background: #404040; color: #a0a0a0", (176, 176, 176), (32, 32, 32)),
+    "percentages": ("filter: grayscale(100%) invert(25%); background: #202020; color: #c0c0c0", (160, 160, 160), (80, 80, 80)),
+    "in-order": ("filter: invert(1) brightness(0.4); background: #404040; color: #c0c0c0", (25, 25, 25), (76, 76, 76)),
+    "in-order-reversed": ("filter: brightness(0.4) invert(1); background: #404040; color: #c0c0c0", (178, 178, 178), (229, 229, 229)),
+}
+
+
+@pytest.mark.parametrize("style, text, back", FUNCTION_CASES.values(), ids=FUNCTION_CASES.keys())
+def test_each_filter_function_is_scored_as_the_browser_paints_it(isolated_page, style, text, back):
+    """Each per-pixel filter function, by the Filter Effects spec's formula in sRGB,
+    clamped at each step and in the order written. RED before 68.10: only
+    brightness() was read, so each scored its unfiltered colours."""
+    page = isolated_page
+    page.set_content('<style>html, body { background: #000; margin: 0; }</style><div id="root">'
+                     + _PROBE.format(style=style) + "</div>")
+    for got, want in ((_painted_rgb(page, "#probe"), back), (_painted_rgb(page, "#probe .ink", 8, 8), text)):
+        assert all(abs(g - w) <= 1 for g, w in zip(got, want)), (got, want)   # the expectation is the browser's
+    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
+    assert offender["fg"] == "rgb({}, {}, {})".format(*text), offender
+    assert offender["bg"] == "rgb({}, {}, {})".format(*back), offender
+    assert offender["unmodelled"] == [], offender
+
+
+def test_a_filter_the_guard_cant_model_is_named_and_left_out(isolated_page):
+    """drop-shadow(), blur() and url() aren't modelled: the score leaves them out and
+    the failure names them. RED before 68.10: nothing named them."""
+    page = isolated_page
+    page.set_content('<style>html, body { background: #000; margin: 0; }</style><div id="root">'
+                     + _PROBE.format(style="filter: drop-shadow(0 0 0 transparent) brightness(2); "
+                                           "background: #202020; color: #404040") + "</div>")
+    offender = next(o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100) if o["id"] == "probe")
+    assert (offender["fg"], offender["bg"]) == ("rgb(128, 128, 128)", "rgb(64, 64, 64)"), offender
+    assert offender["unmodelled"] == ["drop-shadow(rgba(0, 0, 0, 0) 0px 0px 0px) on div#probe"], offender
+    with pytest.raises(AssertionError) as caught:
+        conftest.check_contrast(page.locator("#root"), min_ratio=100)
+    assert "the guard can't model drop-shadow(rgba(0, 0, 0, 0) 0px 0px 0px) on div#probe" in str(caught.value)
+
+
+def test_a_dimmed_offender_says_what_dimmed_it(isolated_page):
+    """The failure names each opacity that took the text's group down, so a reader
+    sees why text that reads fine at full strength failed (2.59:1 as painted). RED
+    before 68.10: the text scored 6.23:1 at full strength and passed."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="background: #202020; padding: 8px">
+        <div class="dim-card" style="opacity: 0.5">
+          <span id="probe" style="color: #a0a0a0">dimmed words</span>
+        </div>
+      </div>""")
+    with pytest.raises(AssertionError) as caught:
+        conftest.check_contrast(page.locator("#root"))
+    assert "dimmed by opacity 0.5 on div.dim-card" in str(caught.value), str(caught.value)
+    assert [o["id"] for o in conftest.contrast_offenders(page.locator("#root"))] == ["probe"]
+
+
+def test_text_its_groups_dim_to_almost_nothing_is_skipped(isolated_page):
+    """Under 5% (opacity and opacity() multiplied up the chain) the text isn't drawn
+    to be read: a Bootstrap .fade without .show is opacity 0. At 6% it is scored.
+    RED before 68.10: an ancestor's opacity was never read, so the faint words
+    inside the 4% group were scored at full strength and reported."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #000; margin: 0; font: 16px sans-serif; }</style>
+      <div id="root" style="background: #202020; padding: 8px">
+        <div style="opacity: 0.2"><div style="filter: opacity(0.2)">
+          <span id="gone" style="color: #303030">faint words in a 4% group</span>
+        </div></div>
+        <div style="opacity: 0.3"><div style="filter: opacity(0.2)">
+          <span id="kept" style="color: #303030">faint words in a 6% group</span>
+        </div></div>
+      </div>""")
+    assert [o["id"] for o in conftest.contrast_offenders(page.locator("#root"))] == ["kept"]

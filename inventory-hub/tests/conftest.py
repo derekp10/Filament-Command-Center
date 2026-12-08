@@ -2397,15 +2397,24 @@ def _sweep_test_records(request):
 # Only `background-color` is read. Gradients / images (e.g. .fcc-ps-widget's
 # linear-gradient) count as transparent and the walk continues past them.
 #
-# A computed `filter: brightness(n)` is read too (Group 58's review: a tile's only
+# A computed `filter: brightness(n)` was read first (Group 58's review: a tile's only
 # hover change is one, so the guard scored a white-on-white tile as if it were
-# unlit). A filter acts on its element's whole group, the element's own background
-# and everything inside it, so each background layer goes through the filter of the
-# element that paints it and of every ancestor of that element, and the text through
-# its own element's and every ancestor's. That leaves a filter on a descendant off a
-# background behind it, as a browser does. Each step clamps at 255, as a filter's
-# output does. Any other filter function (contrast(), drop-shadow(), ...) and
-# `opacity` are not modelled.
+# unlit). Since Group 68.10 every element from <html> down to the text is drawn as
+# a browser draws a group: its own background, then what it holds over that, then
+# its filter functions in order, then its `opacity`, which takes the whole group's
+# alpha down, backgrounds and text alike. So an opaque background inside a dimmed
+# group lets what is behind the group through, and nested groups multiply. Each
+# filter function is the Filter Effects spec's formula, in sRGB as Chromium applies
+# it, clamped at each step: brightness(), contrast(), grayscale(), hue-rotate(),
+# invert(), opacity(), saturate() and sepia() (held to Chromium's own pixels in
+# tests/test_contrast_guard_compositing.py). A filter on a descendant never reaches
+# a background behind it. The text's pixel and the background's beside it are each
+# painted through the whole chain onto the default ground. Text whose groups dim it
+# to under 5% (their opacity and opacity() multiplied) isn't drawn to be read (a
+# Bootstrap .fade without .show) and is skipped. Not modelled, and named in the
+# failure when an offender's score left them out: blur(), drop-shadow() and url()
+# filters. Not read at all: backdrop-filter, mix-blend-mode, text-shadow, and what
+# isn't an ancestor (a sibling or a positioned element drawn behind the text).
 CONTRAST_GUARD_JS = r"""
 (root, opts) => {
     const { minRatio, skipEmpty } = opts;
@@ -2429,49 +2438,111 @@ CONTRAST_GUARD_JS = r"""
         return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
     };
     const OPAQUE = 0.999;
-    const DEFAULT_GROUND = { r: 18, g: 18, b: 18, a: 1 };
-    // Source-over: `top` (alpha top.a) painted onto an already-opaque `bottom`.
-    const over = (top, bottom) => ({
-        r: top.r * top.a + bottom.r * (1 - top.a),
-        g: top.g * top.a + bottom.g * (1 - top.a),
-        b: top.b * top.a + bottom.b * (1 - top.a),
-        a: 1,
+    // Colours below are 0..1 and unpremultiplied, alpha included.
+    const NONE = { r: 0, g: 0, b: 0, a: 0 };
+    const DEFAULT_GROUND = { r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1 };
+    const unit = (c) => ({ r: c.r / 255, g: c.g / 255, b: c.b / 255, a: c.a });
+    const rgb = (c) => `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`;
+    // Source-over: `top` painted onto `bottom`, either of them translucent.
+    const over = (top, bottom) => {
+        const a = top.a + bottom.a * (1 - top.a);
+        if (a <= 0) return NONE;
+        const mix = (t, b) => (t * top.a + b * bottom.a * (1 - top.a)) / a;
+        return { r: mix(top.r, bottom.r), g: mix(top.g, bottom.g), b: mix(top.b, bottom.b), a };
+    };
+    const clamp01 = (v) => Math.min(1, Math.max(0, v));
+    // A filter function's amount (a number or a percentage) and angle; null: unreadable.
+    const amountOf = (args, dflt) => {
+        if (!args) return dflt;
+        const m = /^(-?[\d.]+(?:e[-+]?\d+)?)(%?)$/i.exec(args);
+        return m ? parseFloat(m[1]) / (m[2] ? 100 : 1) : null;
+    };
+    const angleOf = (args) => {
+        if (!args) return 0;
+        const m = /^(-?[\d.]+(?:e[-+]?\d+)?)(deg|rad|grad|turn)?$/i.exec(args);
+        if (!m) return null;
+        const v = parseFloat(m[1]);
+        const u = (m[2] || 'deg').toLowerCase();
+        return u === 'deg' ? v * Math.PI / 180 : u === 'rad' ? v : u === 'grad' ? v * Math.PI / 200 : v * 2 * Math.PI;
+    };
+    const matrix = (c, m) => ({
+        r: clamp01(m[0] * c.r + m[1] * c.g + m[2] * c.b),
+        g: clamp01(m[3] * c.r + m[4] * c.g + m[5] * c.b),
+        b: clamp01(m[6] * c.r + m[7] * c.g + m[8] * c.b),
+        a: c.a,
     });
-    // An element's computed `filter`, as a brightness: several multiply.
-    const brightnessOf = (el) => {
-        let out = 1;
-        const found = String(getComputedStyle(el).filter).matchAll(/brightness\(\s*([\d.]+)(%?)\s*\)/g);
-        for (const m of found) out *= parseFloat(m[1]) / (m[2] ? 100 : 1);
+    const each = (c, f) => ({ r: clamp01(f(c.r)), g: clamp01(f(c.g)), b: clamp01(f(c.b)), a: c.a });
+    // One filter function on a colour, by the Filter Effects spec's shorthand formulas.
+    const FILTERS = {
+        brightness: (c, k) => each(c, (v) => v * k),
+        contrast: (c, k) => each(c, (v) => v * k - 0.5 * k + 0.5),
+        invert: (c, k) => { const s = clamp01(k); return each(c, (v) => s + v * (1 - 2 * s)); },
+        opacity: (c, k) => ({ r: c.r, g: c.g, b: c.b, a: c.a * clamp01(k) }),
+        grayscale: (c, k) => { const s = 1 - clamp01(k); return matrix(c, [
+            0.2126 + 0.7874 * s, 0.7152 - 0.7152 * s, 0.0722 - 0.0722 * s,
+            0.2126 - 0.2126 * s, 0.7152 + 0.2848 * s, 0.0722 - 0.0722 * s,
+            0.2126 - 0.2126 * s, 0.7152 - 0.7152 * s, 0.0722 + 0.9278 * s]); },
+        sepia: (c, k) => { const s = 1 - clamp01(k); return matrix(c, [
+            0.393 + 0.607 * s, 0.769 - 0.769 * s, 0.189 - 0.189 * s,
+            0.349 - 0.349 * s, 0.686 + 0.314 * s, 0.168 - 0.168 * s,
+            0.272 - 0.272 * s, 0.534 - 0.534 * s, 0.131 + 0.869 * s]); },
+        saturate: (c, k) => { const s = Math.max(0, k); return matrix(c, [
+            0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s,
+            0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s,
+            0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]); },
+        'hue-rotate': (c, t) => { const cs = Math.cos(t), sn = Math.sin(t); return matrix(c, [
+            0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928,
+            0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn * 0.283,
+            0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072]); },
+    };
+    // A computed `filter`, one entry per function in order: its name, its argument
+    // read (k: null when the guard can't model it) and its text.
+    const filterList = (s) => {
+        const out = [];
+        if (!s || s === 'none') return out;
+        let i = 0;
+        while (i < s.length) {
+            const m = /^\s*([a-z-]+)\(/i.exec(s.slice(i));
+            if (!m) break;
+            let depth = 1;
+            let j = i + m[0].length;
+            while (j < s.length && depth) { if (s[j] === '(') depth++; else if (s[j] === ')') depth--; j++; }
+            const name = m[1].toLowerCase();
+            const args = s.slice(i + m[0].length, j - 1).trim();
+            const k = !FILTERS[name] ? null : name === 'hue-rotate' ? angleOf(args) : amountOf(args, 1);
+            out.push({ name, k, text: s.slice(i, j).trim() });
+            i = j;
+        }
         return out;
     };
-    // A colour `owner` paints, as the filters over it leave it: `owner`'s, then each
-    // ancestor's, inside out, clamped at each step. Alpha is left alone.
-    const filtered = (c, owner) => {
-        let out = c;
-        for (let cur = owner; cur; cur = cur.parentElement) {
-            const b = brightnessOf(cur);
-            if (b === 1) continue;
-            out = { r: Math.min(255, out.r * b), g: Math.min(255, out.g * b), b: Math.min(255, out.b * b), a: out.a };
-        }
-        return out;
+    const label = (n) => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
+        + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).join('.') : '');
+    // What one element does to what it holds, read once per element: its background,
+    // its filter functions, its opacity, and how much of its group reaches the page.
+    const layers = new Map();
+    const layerOf = (node) => {
+        let L = layers.get(node);
+        if (L) return L;
+        const cs = getComputedStyle(node);
+        const bg = parseColor(cs.backgroundColor);
+        const fns = filterList(String(cs.filter || 'none'));
+        const opacity = parseFloat(cs.opacity || '1');
+        const keep = fns.reduce((k, f) => k * (f.name === 'opacity' && f.k !== null ? clamp01(f.k) : 1), opacity);
+        L = { node, bg: bg && bg.a > 0.01 ? unit(bg) : null, fns, opacity, keep };
+        layers.set(node, L);
+        return L;
     };
-    // The colour actually painted behind `el`'s text.
-    const effectiveBg = (el) => {
-        const translucent = [];   // nearest ancestor first
-        let ground = null;
-        for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
-            const bg = parseColor(getComputedStyle(cur).backgroundColor);
-            if (!bg || bg.a <= 0.01) continue;
-            if (bg.a >= OPAQUE) { ground = filtered(bg, cur); break; }
-            translucent.push(filtered(bg, cur));
+    // One pixel as painted: `inner` (the text's colour, or nothing) in the innermost
+    // group, each group from the text's element out to <html>, then the ground.
+    const paint = (chain, inner) => {
+        let c = inner;
+        for (let i = chain.length - 1; i >= 0; i--) {
+            const L = chain[i];
+            if (L.bg) c = over(c, L.bg);
+            for (const f of L.fns) if (f.k !== null) c = FILTERS[f.name](c, f.k);
+            if (L.opacity < 1) c = { r: c.r, g: c.g, b: c.b, a: c.a * L.opacity };
         }
-        if (!ground) {
-            const htmlBg = parseColor(getComputedStyle(document.documentElement).backgroundColor);
-            ground = (htmlBg && htmlBg.a >= OPAQUE) ? filtered(htmlBg, document.documentElement) : DEFAULT_GROUND;
-        }
-        let out = { r: ground.r, g: ground.g, b: ground.b, a: 1 };
-        for (let i = translucent.length - 1; i >= 0; i--) out = over(translucent[i], out);
-        return { color: out, layers: translucent.length };
+        return over(c, DEFAULT_GROUND);
     };
 
     const offenders = [];
@@ -2480,8 +2551,6 @@ CONTRAST_GUARD_JS = r"""
     while ((el = walker.nextNode())) {
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        const opacity = parseFloat(cs.opacity || '1');
-        if (opacity < 0.05) continue;
         const hasDirectText = Array.from(el.childNodes).some(n =>
             n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0
         );
@@ -2490,21 +2559,35 @@ CONTRAST_GUARD_JS = r"""
 
         const fg = parseColor(cs.color);
         if (!fg) continue;
-        const { color: bg, layers } = effectiveBg(el);
-        // Translucent text is seen as painted over that background.
-        const fgLit = filtered(fg, el);
-        const fgPaint = fg.a >= OPAQUE ? fgLit : over(fgLit, bg);
-        const r = ratio(relLum(fgPaint.r, fgPaint.g, fgPaint.b), relLum(bg.r, bg.g, bg.b));
+        const chain = [];
+        for (let cur = el; cur; cur = cur.parentElement) chain.unshift(layerOf(cur));
+        // Text its groups dim to almost nothing isn't drawn to be read (a fading .fade).
+        if (chain.reduce((k, L) => k * L.keep, 1) < 0.05) continue;
+        const bg = paint(chain, NONE);
+        const fgPaint = paint(chain, unit(fg));
+        const r = ratio(relLum(fgPaint.r * 255, fgPaint.g * 255, fgPaint.b * 255),
+                        relLum(bg.r * 255, bg.g * 255, bg.b * 255));
         if (r < minRatio) {
+            let bgLayers = 0;   // translucent backgrounds between the text and the nearest opaque one
+            for (let i = chain.length - 1; i >= 0; i--) {
+                const b = chain[i].bg;
+                if (!b) continue;
+                if (b.a >= OPAQUE) break;
+                bgLayers++;
+            }
             offenders.push({
                 tag: el.tagName.toLowerCase(),
                 id: el.id || null,
                 className: el.className || null,
                 text: (el.innerText || '').trim().slice(0, 80),
-                fg: `rgb(${Math.round(fgPaint.r)}, ${Math.round(fgPaint.g)}, ${Math.round(fgPaint.b)})`,
+                fg: rgb(fgPaint),
                 fgAlpha: fg.a >= OPAQUE ? null : fg.a,
-                bg: `rgb(${Math.round(bg.r)}, ${Math.round(bg.g)}, ${Math.round(bg.b)})`,
-                bgLayers: layers,
+                bg: rgb(bg),
+                bgLayers,
+                dimmed: chain.filter((L) => L.keep < OPAQUE)
+                    .map((L) => `opacity ${Number(L.keep.toFixed(3))} on ${label(L.node)}`),
+                unmodelled: chain.flatMap((L) => L.fns.filter((f) => f.k === null)
+                    .map((f) => `${f.text} on ${label(L.node)}`)),
                 ratio: Number(r.toFixed(2)),
             });
         }
@@ -2517,8 +2600,11 @@ CONTRAST_GUARD_JS = r"""
 def contrast_offenders(root_locator, min_ratio: float = 4.5, skip_empty: bool = True) -> list:
     """Every visible text element under `root_locator` whose contrast against
     its composited background is below `min_ratio`, as dicts (tag, id,
-    className, text, fg, bg, bgLayers, ratio). Uses locator.evaluate so
-    Playwright hands the real element to the JS; no selector-string extraction."""
+    className, text, fg, fgAlpha, bg, bgLayers, dimmed, unmodelled, ratio): `fg`
+    and `bg` as painted, `dimmed` what took the text's group's alpha down
+    ("opacity 0.7 on button.btn-buffer-x"), `unmodelled` the filter functions its
+    score left out. Uses locator.evaluate so Playwright hands the real element to
+    the JS; no selector-string extraction."""
     result = root_locator.evaluate(
         CONTRAST_GUARD_JS,
         {"minRatio": min_ratio, "skipEmpty": skip_empty},
@@ -2546,8 +2632,15 @@ def check_contrast(root_locator, min_ratio: float = 4.5, skip_empty: bool = True
             fg_note = ""
             if o.get('fgAlpha') is not None:
                 fg_note = f" (text at alpha {o['fgAlpha']}, as painted)"
+            dim_note = ""
+            if o.get('dimmed'):
+                dim_note = f"  dimmed by {', '.join(o['dimmed'])}"
+            left_note = ""
+            if o.get('unmodelled'):
+                left_note = f"  (the guard can't model {', '.join(o['unmodelled'])}, so its score leaves it out)"
             msg_lines.append(
-                f"  {label} ratio={o['ratio']}:1  fg={o['fg']}{fg_note}  bg={o['bg']}{bg_note}  text={o['text']!r}"
+                f"  {label} ratio={o['ratio']}:1  fg={o['fg']}{fg_note}  bg={o['bg']}{bg_note}"
+                f"{dim_note}{left_note}  text={o['text']!r}"
             )
         raise AssertionError("\n".join(msg_lines))
 
@@ -2556,11 +2649,11 @@ def check_contrast(root_locator, min_ratio: float = 4.5, skip_empty: bool = True
 def assert_contrast():
     """Playwright-driven contrast check against WCAG AA thresholds.
 
-    Walks every text-bearing element under `root_locator`, reads its
-    resolved foreground color, composites the translucent ancestor
-    backgrounds down to the first opaque one, computes the WCAG relative-
-    luminance contrast ratio, and asserts every visible piece of text
-    meets `min_ratio` (default 4.5:1, AA for normal text).
+    Walks every text-bearing element under `root_locator`, paints its text
+    and the background beside it as a browser does (every ancestor a group:
+    its background, its filter functions, its opacity), computes the WCAG
+    relative-luminance contrast ratio, and asserts every visible piece of
+    text meets `min_ratio` (default 4.5:1, AA for normal text).
 
     The AssertionError names exactly which elements violated and by how much.
     """
