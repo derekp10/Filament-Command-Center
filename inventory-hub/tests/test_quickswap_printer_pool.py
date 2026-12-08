@@ -61,7 +61,7 @@ def _wait_pool_btn(page: Page, box: str, slot: str, timeout: int = 8000):
     return page.locator(selector).first
 
 
-@pytest.mark.usefixtures("require_server", "pool_binding", "clean_buffer")
+@pytest.mark.usefixtures("require_server", "pool_binding")
 def test_quickswap_grid_renders_printer_pool_section(page: Page, open_manage_modal):
     """Opening a toolhead surfaces the Printer Pool header + a slot card
     for each PRINTER:<id> binding affiliated with that printer."""
@@ -73,7 +73,7 @@ def test_quickswap_grid_renders_printer_pool_section(page: Page, open_manage_mod
     expect(grid).to_contain_text("Printer Pool")
 
 
-@pytest.mark.usefixtures("require_server", "pool_binding", "clean_buffer")
+@pytest.mark.usefixtures("require_server", "pool_binding")
 def test_pool_slot_disabled_when_buffer_empty(page: Page, open_manage_modal):
     # Group 45.8: the buffer this test fills is its own, never dev's shared one.
     conftest.own_the_buffer(page, [])

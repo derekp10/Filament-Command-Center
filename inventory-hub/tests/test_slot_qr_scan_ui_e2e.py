@@ -15,7 +15,7 @@ bad-slot scans are refused before the server reads its buffer. Group 68.7: the
 pickup test's scan is answered in the page with the route's own "no buffer"
 answer (tests/slot_scan_answers.py, pinned by its offline twin), because the
 server reads its own buffer to choose between a load and a pickup: it emptied
-dev's server buffer (clean_buffer) so that a spool left there wasn't loaded into
+dev's server buffer (the clean_buffer fixture, since removed) so that a spool left there wasn't loaded into
 LR-MDB-1 slot 1.
 """
 from __future__ import annotations

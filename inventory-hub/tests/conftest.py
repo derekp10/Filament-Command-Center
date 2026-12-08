@@ -5,8 +5,13 @@ Usage:
 - `page` (from pytest-playwright) is enhanced with a 1600x1300 viewport.
 - `api_base_url` / `page_base_url` resolve from INVENTORY_HUB_URL env
   (default: http://localhost:8000) so tests can run against any environment.
-- `clean_buffer`, `with_held_spool`, `seed_dryer_box`, `snapshot`, `scan`
-  cover the common setup/teardown patterns used across the E2E suite.
+- `seed_dryer_box`, `snapshot`, `scan` cover common setup/teardown patterns
+  used across the E2E suite.
+- Every page a test gets from the `context` fixture has a scan buffer of its
+  own that starts empty (Group 68.7), so it never reads or writes dev's shared
+  one unless the test is marked `shared_buffer`; a context a test makes itself
+  calls `own_the_buffer` (tests/test_shared_buffer_68_7.py holds every test to
+  both).
 
 Fixtures keep existing tests working unchanged — they only take effect when
 imported or requested explicitly.
@@ -484,7 +489,7 @@ def pytest_addoption(parser):
 CONTAINER_FIXTURES = frozenset({
     "page", "context", "browser", "browser_context_args",
     "require_server", "api_base_url",
-    "clean_buffer", "seed_dryer_box", "seed_via_ui",
+    "seed_dryer_box", "seed_via_ui",
     "snapshot", "scan", "borrow_box_bindings",
     "dev_spoolman_url", "throwaway_filament", "throwaway_spool",
 })
@@ -1266,16 +1271,6 @@ def stub_printer_fleet(page, fleet=None) -> None:
             return
         route.fulfill(status=200, content_type="application/json", body=_json.dumps(body))
     page.route("**/api/**", handle)
-
-
-@pytest.fixture
-def clean_buffer(api_base_url: str):
-    """Ensure the buffer is empty before the test. Yields the base URL."""
-    try:
-        requests.post(f"{api_base_url}/api/buffer/clear", timeout=5)
-    except requests.RequestException:
-        pass
-    yield api_base_url
 
 
 # ---------------------------------------------------------------------------

@@ -153,7 +153,7 @@ class FakeBackend:
             if req.method == "GET" and self.extra_locations and path in ("/api/locations", "/api/dashboard_pulse"):
                 self._fulfil_with_extra_rows(route, None if path == "/api/locations" else "locations")
                 return
-            route.continue_()
+            route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         try:
             body = json.loads(req.post_data or "{}")

@@ -40,8 +40,7 @@ class TestContainerFixtureCoverage:
 
     def test_data_mutating_fixtures_are_covered(self):
         """These write to real dev inventory; offline must never select them."""
-        for name in ("clean_buffer", "seed_dryer_box",
-                     "seed_via_ui", "scan", "borrow_box_bindings"):
+        for name in ("seed_dryer_box", "seed_via_ui", "scan", "borrow_box_bindings"):
             assert name in conftest.CONTAINER_FIXTURES, (
                 f"{name} mutates dev data but is not gated by --offline"
             )

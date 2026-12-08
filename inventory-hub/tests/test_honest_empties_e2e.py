@@ -107,7 +107,7 @@ class FakeBackend:
                         data["manage"] = self._manage()
                 self._json(route, data, status=resp.status)
                 return
-            route.continue_()
+            route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         if path == "/api/state/buffer":
             try:

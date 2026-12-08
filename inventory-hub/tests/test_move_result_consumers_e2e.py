@@ -226,7 +226,7 @@ class FakeBackend:
                     rows.extend(r for r in self.extra_locations if r["LocationID"] not in have)
                 self._json(route, rows, status=resp.status)
                 return
-            route.continue_()
+            route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         try:
             body = json.loads(req.post_data or "{}")

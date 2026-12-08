@@ -13,7 +13,9 @@ def test_fancy_button_layout_applied(page: Page):
     page.goto("http://localhost:8000")
 
     # Seed the buffer deterministically instead of depending on whatever the
-    # shared dev buffer happens to hold — a prior clean_buffer test empties it,
+    # shared dev buffer happens to hold — a prior test that emptied it (the
+    # clean_buffer fixture, gone since Group 68's review; each page's buffer is
+    # its own since Group 68.7 and starts empty) left none,
     # and then `.buffer-item` never renders and this test times out (Group 33.5).
     # Inject a synthetic spool through the REAL render path (SpoolCardBuilder) so
     # the produced card is structurally identical to a live buffer card, and
@@ -23,7 +25,7 @@ def test_fancy_button_layout_applied(page: Page):
     # suppressBufferDirty MUST be set around renderBuffer(): without it the
     # render's persist branch (inv_cmd.js) POSTs this synthetic spool to the
     # SHARED server GLOBAL_BUFFER, leaking id 990001 into every later test that
-    # loads the dashboard without clean_buffer — a self-inflicted cross-test
+    # loads the dashboard (before Group 68.7) — a self-inflicted cross-test
     # pollution source. The flag skips only the persist; the DOM still renders.
     page.wait_for_function(
         "() => typeof renderBuffer === 'function' && typeof state === 'object' && !!window.SpoolCardBuilder",

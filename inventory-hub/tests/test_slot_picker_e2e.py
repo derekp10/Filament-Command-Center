@@ -146,7 +146,7 @@ class PickerStub:
             if path == "/api/state/buffer":
                 self._json(route, self.buffer)
                 return
-            route.continue_()
+            route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         try:
             body = json.loads(req.post_data or "{}")
