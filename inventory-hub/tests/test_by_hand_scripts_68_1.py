@@ -375,6 +375,44 @@ def test_the_export_writes_its_snapshot_beside_its_csv(scripts, capsys):
     assert "with its snapshot" in capsys.readouterr().out
 
 
+def test_a_sheet_excel_saved_in_its_own_code_page_is_said_in_words(scripts, capsys):
+    """Group 68's review, C2: Excel 2013 (Derek's) saves a CSV in Windows' own code page, so a letter
+    typed there with an accent stopped the update with a UnicodeDecodeError traceback. It says so in
+    words now, naming the line, having read and written nothing. (A byte-order mark on the export
+    would make it worse: Excel 2013 then saves every emoji and arrow as "?".) RED on ecfdb201."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool()])
+    with open(sheet, "rb") as f:
+        raw = f.read()
+    with open(sheet, "wb") as f:
+        f.write(raw.replace(b"old note", "caf\u00e9 note".encode("cp1252")))
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 1
+    assert scripts.sent == []
+    out = capsys.readouterr().out
+    assert "The sheet isn't UTF-8 text: line 2 holds a byte that isn't (e9)" in out, out
+    assert "Nothing was read or written." in out and "Traceback" not in out
+
+
+def test_a_sheet_it_cant_open_is_said_in_words(scripts, monkeypatch, capsys):
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool()])
+    mod = scripts.load("update_from_csv")
+    real_open = open
+
+    def locked(path, *args, **kwargs):
+        if os.path.abspath(str(path)) == os.path.abspath(sheet):
+            raise PermissionError(13, "The process cannot access the file", sheet)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", locked)
+    del scripts.sent[:]
+    assert mod.main([sheet, "--apply"]) == 1
+    assert scripts.sent == []
+    out = capsys.readouterr().out
+    assert "Couldn't read the sheet" in out and "close it there first" in out
+
+
 def test_a_blank_extra_cell_clears_nothing_and_an_unknown_field_is_listed(scripts, capsys):
     scripts.answers["/api/v1/field/spool"] = FIELDS
     scripts.answers["/api/v1/spool"] = [_spool()]

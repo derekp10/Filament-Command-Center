@@ -39,6 +39,7 @@ what it would write, and writes nothing.
 """
 import argparse
 import csv
+import io
 import json
 import math
 import os
@@ -108,6 +109,32 @@ def read_snapshot(path):
         if isinstance(rec, dict):
             out[sid] = rec
     return out, "exported from %s at %s" % (data.get("spoolman") or "?", data.get("exported_at") or "?")
+
+
+def read_sheet(path):
+    """The sheet's rows, or None with why printed. The export writes UTF-8 with no byte-order mark,
+    which Excel 2013 saves back byte for byte while nothing in it is typed outside plain English;
+    a letter typed there with an accent is saved in Windows' own code page, which no reading puts
+    right beside the UTF-8 around it (Group 68's review, C2: it stopped with a traceback). A mark
+    would be worse: Excel 2013 then saves every emoji and arrow as "?", silently."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        print(f"❌ Couldn't read the sheet: {e}. If it is open in Excel, close it there first. "
+              f"Nothing was read or written.")
+        return None
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        line = raw[:e.start].count(b"\n") + 1
+        print(f"❌ The sheet isn't UTF-8 text: line {line} holds a byte that isn't "
+              f"({raw[e.start:e.end].hex()}). Excel 2013 saves a CSV in Windows' own code page, so a "
+              f"letter or symbol typed there that isn't plain English (é, ü, —) can't be read back "
+              f"beside the export's own. Type that edit in plain letters, or make it in FCC or in "
+              f"Spoolman. Nothing was read or written.")
+        return None
+    return list(csv.DictReader(io.StringIO(text, newline="")))
 
 
 def _stored(raw):
@@ -378,8 +405,9 @@ def main(argv=None):
               f"back). Name it with --exported, or export again and redo the edits. Nothing was "
               f"read or written.")
         return 1
-    with open(args.csv_path, "r", encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = read_sheet(args.csv_path)
+    if rows is None:
+        return 1
     print(f"Sheet: {os.path.abspath(args.csv_path)} ({len(rows)} rows), {source}")
     print("Writing the changes." if args.apply else "Dry run: nothing is written (--apply writes).")
 
