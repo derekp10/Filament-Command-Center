@@ -4,11 +4,26 @@ Backend API test for /api/backfill_spool_weights/<fid>.
 Creates a throwaway filament with spool_weight=250 and two spools under it
 (one with spool_weight=0, one with spool_weight=200), hits the backfill
 endpoint, and asserts that only the zero-weight spool is rewritten.
+
+Group 68.8: integration-only, since it writes dev's Spoolman, and every record
+it makes carries the throwaway prefix, so the sweep finds a killed run's
+leftovers. The filament sits on the shared test vendor. The no-inherit case
+makes a vendor of its own with no empty weight: it used to set dev's first real
+vendor's empty weight to 0 on every plain run (before its `try`, so a failed
+create left it at 0), and put it back only when it had one.
 """
 from __future__ import annotations
 
 import pytest
 import requests
+
+import conftest
+
+pytestmark = pytest.mark.integration
+
+
+def _spool_comment(label: str) -> str:
+    return f"Created by FCC integration test ({conftest._make_test_name(label)})"
 
 
 @pytest.fixture
@@ -20,16 +35,14 @@ def backfill_test_filament(require_spoolman: str):
     just a bare filament.
     """
     spoolman_url = require_spoolman
-    # Need *some* vendor. Reuse the first one Spoolman reports, else skip.
-    v_resp = requests.get(f"{spoolman_url}/api/v1/vendor", timeout=5)
-    if not v_resp.ok or not v_resp.json():
-        pytest.skip("no vendor in Spoolman to attach throwaway filament to")
-    vendor_id = v_resp.json()[0]["id"]
+    vendor_id = conftest._ensure_test_vendor(spoolman_url)
+    if vendor_id is None:
+        pytest.skip("couldn't find or make the test vendor in Spoolman")
 
     fil = requests.post(
         f"{spoolman_url}/api/v1/filament",
         json={
-            "name": "BACKFILL-TEST",
+            "name": conftest._make_test_name("backfill"),
             "material": "PLA",
             "vendor_id": vendor_id,
             "spool_weight": 250,  # The inheritable value the endpoint should propagate.
@@ -46,7 +59,8 @@ def backfill_test_filament(require_spoolman: str):
     try:
         s_zero = requests.post(
             f"{spoolman_url}/api/v1/spool",
-            json={"filament_id": fid, "spool_weight": 0, "used_weight": 0},
+            json={"filament_id": fid, "spool_weight": 0, "used_weight": 0,
+                  "comment": _spool_comment("backfill_zero")},
             timeout=5,
         )
         assert s_zero.ok, s_zero.text
@@ -54,7 +68,8 @@ def backfill_test_filament(require_spoolman: str):
 
         s_set = requests.post(
             f"{spoolman_url}/api/v1/spool",
-            json={"filament_id": fid, "spool_weight": 200, "used_weight": 0},
+            json={"filament_id": fid, "spool_weight": 200, "used_weight": 0,
+                  "comment": _spool_comment("backfill_set")},
             timeout=5,
         )
         assert s_set.ok, s_set.text
@@ -67,8 +82,8 @@ def backfill_test_filament(require_spoolman: str):
         }
     finally:
         for sid in created_spools:
-            requests.delete(f"{spoolman_url}/api/v1/spool/{sid}", timeout=5)
-        requests.delete(f"{spoolman_url}/api/v1/filament/{fid}", timeout=5)
+            conftest._delete_record(spoolman_url, "spool", sid)
+        conftest._delete_record(spoolman_url, "filament", fid)
 
 
 def test_backfill_updates_only_zero_weight_spools(
@@ -101,44 +116,44 @@ def test_backfill_updates_only_zero_weight_spools(
 def test_backfill_rejects_filament_without_inheritable_weight(
     require_server: str, require_spoolman: str
 ):
+    """Neither the filament nor its vendor has an empty weight: a vendor made
+    for this test, with none, and deleted after it."""
     api_base_url = require_server
     spoolman_url = require_spoolman
-    v_resp = requests.get(f"{spoolman_url}/api/v1/vendor", timeout=5)
-    if not v_resp.ok or not v_resp.json():
-        pytest.skip("no vendor in Spoolman")
-    vendor_id = v_resp.json()[0]["id"]
-    # Clear vendor empty_spool_weight so neither filament nor vendor has one.
-    saved_vendor_wt = v_resp.json()[0].get("empty_spool_weight")
-    requests.patch(
-        f"{spoolman_url}/api/v1/vendor/{vendor_id}", json={"empty_spool_weight": 0}, timeout=5
-    )
-
-    fil = requests.post(
-        f"{spoolman_url}/api/v1/filament",
-        json={
-            "name": "BACKFILL-TEST-NO-INHERIT",
-            "material": "PLA",
-            "vendor_id": vendor_id,
-            "spool_weight": 0,
-            "density": 1.24,
-            "diameter": 1.75,
-            "color_hex": "FFFFFF",
-        },
+    made = requests.post(
+        f"{spoolman_url}/api/v1/vendor",
+        json={"name": conftest._make_test_name("backfill_vendor"),
+              "comment": "Auto-created by FCC integration tests"},
         timeout=5,
     )
-    assert fil.ok, fil.text
-    fid = fil.json()["id"]
+    assert made.ok, made.text
+    vendor_id = made.json()["id"]
+    assert made.json().get("empty_spool_weight") is None
+
+    fid = None
     try:
+        fil = requests.post(
+            f"{spoolman_url}/api/v1/filament",
+            json={
+                "name": conftest._make_test_name("backfill_no_inherit"),
+                "material": "PLA",
+                "vendor_id": vendor_id,
+                "spool_weight": 0,
+                "density": 1.24,
+                "diameter": 1.75,
+                "color_hex": "FFFFFF",
+            },
+            timeout=5,
+        )
+        assert fil.ok, fil.text
+        fid = fil.json()["id"]
+
         resp = requests.post(f"{api_base_url}/api/backfill_spool_weights/{fid}", timeout=10)
         assert resp.status_code == 400
         body = resp.json()
         assert body.get("success") is False
         assert "inheritable" in (body.get("msg") or "").lower()
     finally:
-        requests.delete(f"{spoolman_url}/api/v1/filament/{fid}", timeout=5)
-        if saved_vendor_wt is not None:
-            requests.patch(
-                f"{spoolman_url}/api/v1/vendor/{vendor_id}",
-                json={"empty_spool_weight": saved_vendor_wt},
-                timeout=5,
-            )
+        if fid is not None:
+            conftest._delete_record(spoolman_url, "filament", fid)
+        conftest._delete_record(spoolman_url, "vendor", vendor_id)

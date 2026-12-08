@@ -13,6 +13,7 @@ imported or requested explicitly.
 """
 from __future__ import annotations
 
+import datetime
 import os
 import subprocess
 import sys
@@ -844,7 +845,10 @@ def pytest_runtest_makereport(item, call):
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """One line at the end of every run: how long it took and, for a run with
-    browser tests, how loaded the machine was against this PC's usual times."""
+    browser tests, how loaded the machine was against this PC's usual times.
+    Above it, what the test-record sweep did (Group 68.8), when it did anything."""
+    for line in sweep_summary_lines(_SWEEP["results"]):
+        terminalreporter.write_line(line)
     if _RUN["start"] is None:
         return
     elapsed = int(time.time() - _RUN["start"])
@@ -1960,12 +1964,30 @@ def _make_test_name(label: str) -> str:
     return f"{TEST_RECORD_PREFIX}{label}_{uuid.uuid4().hex[:8]}"
 
 
-def _delete_record(spoolman_url: str, entity: str, eid) -> None:
-    """Best-effort delete of a Spoolman record. Never raises."""
+def _delete_answer(spoolman_url: str, entity: str, eid) -> typing.Tuple[bool, str]:
+    """Delete one Spoolman record. (True, "") once it is gone: deleted now, or
+    Spoolman's 404 (gone already, as after a test that deleted its own record).
+    Else (False, why): Spoolman's status and the start of its answer, or what the
+    request raised. Never raises."""
     try:
-        requests.delete(f"{spoolman_url}/api/v1/{entity}/{eid}", timeout=5)
-    except requests.RequestException:
-        pass
+        r = requests.delete(f"{spoolman_url}/api/v1/{entity}/{eid}", timeout=10)
+    except requests.RequestException as exc:
+        return False, f"no answer ({type(exc).__name__})"
+    if r.ok or r.status_code == 404:
+        return True, ""
+    return False, f"HTTP {r.status_code}: {(r.text or '')[:200]}"
+
+
+def _delete_record(spoolman_url: str, entity: str, eid) -> None:
+    """Delete a throwaway record at a test's teardown. Never raises. A delete
+    Spoolman refused or didn't answer is a PytestWarning naming the record
+    (Group 68.8: it passed in silence, and the record stayed on dev with no word
+    of it); a later run's sweep deletes it by its prefix."""
+    ok, why = _delete_answer(spoolman_url, entity, eid)
+    if not ok:
+        warnings.warn(pytest.PytestWarning(
+            f"Couldn't delete the throwaway {entity} #{eid} on {spoolman_url}: {why}. "
+            f"It stays on dev until a later run's sweep deletes it (once it is an hour old)."))
 
 
 def _ensure_test_vendor(spoolman_url: str) -> typing.Optional[int]:
@@ -2058,6 +2080,30 @@ def throwaway_spool(throwaway_filament, require_spoolman: str):
             _delete_record(spoolman_url, "spool", sid)
 
 
+def _extras_spool_payload(filament_id, extras: typing.Optional[dict] = None, **kwargs) -> dict:
+    """The POST body of throwaway_spool_with_extras: a 1000 g spool on the
+    throwaway filament, each extra as Spoolman's wire form (a JSON string; a
+    bool as "true" / "false"), and the prefix in its comment unless the test
+    sends its own (Group 68.8: with no comment, the sweep's old comment-only
+    match never found such a spool). The test's own keys win."""
+    import json as _json
+    wire_extras: dict = {}
+    for k, v in (extras or {}).items():
+        if isinstance(v, bool):
+            wire_extras[k] = "true" if v else "false"
+        else:
+            wire_extras[k] = _json.dumps(v)
+    payload = {
+        "filament_id": filament_id,
+        "initial_weight": 1000,
+        "used_weight": 0,
+        "extra": wire_extras,
+        "comment": f"Created by FCC integration test ({_make_test_name('spool')})",
+    }
+    payload.update(kwargs)
+    return payload
+
+
 @pytest.fixture
 def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
     """Factory fixture: create a spool with a pre-seeded `extra` dict.
@@ -2075,27 +2121,11 @@ def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
     Cleanup runs in fixture teardown for every spool created during the
     test.
     """
-    import json as _json
     spoolman_url = require_spoolman
     created_ids: list[int] = []
 
     def _make(extras: typing.Optional[dict] = None, **kwargs) -> dict:
-        wire_extras: dict = {}
-        if extras:
-            for k, v in extras.items():
-                if isinstance(v, str):
-                    wire_extras[k] = _json.dumps(v)
-                elif isinstance(v, bool):
-                    wire_extras[k] = "true" if v else "false"
-                else:
-                    wire_extras[k] = _json.dumps(v)
-        payload = {
-            "filament_id": throwaway_filament.get("id"),
-            "initial_weight": 1000,
-            "used_weight": 0,
-            "extra": wire_extras,
-        }
-        payload.update(kwargs)
+        payload = _extras_spool_payload(throwaway_filament.get("id"), extras, **kwargs)
         r = requests.post(f"{spoolman_url}/api/v1/spool", json=payload, timeout=10)
         if not r.ok:
             pytest.skip(
@@ -2114,57 +2144,221 @@ def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
             _delete_record(spoolman_url, "spool", sid)
 
 
-@pytest.fixture(autouse=True)
-def _cleanup_orphan_test_records(request):
-    """Best-effort orphan-cleanup before integration tests run.
+# ---------------------------------------------------------------------------
+# The sweep of throwaway records (Group 68.8)
+# ---------------------------------------------------------------------------
+#
+# A test's throwaway records are deleted at its teardown. A killed run, or a
+# delete Spoolman refused or didn't answer, leaves them on dev. The sweep finds
+# them by the prefix, at the start and at the end of every run that isn't
+# --offline and whose dev Spoolman answers its ping. It reads DEFAULT_DEV_SPOOLMAN
+# only, which pytest_configure has already refused when it names prod. It deletes,
+# in this order:
+#   - spools, archived ones too, whose comment holds the prefix or whose filament's
+#     name starts with it;
+#   - filaments whose name starts with it, once no spool is left on them (Spoolman
+#     refuses to delete a filament that has spools);
+#   - manufacturers (vendors) whose name starts with it, except the shared
+#     __fcc_test_vendor__, once no filament is left on them. Spoolman deletes a
+#     vendor that still has filaments and clears their manufacturer, so a real
+#     filament filed under a test vendor would lose its own.
+# Only records registered an hour or more before the sweep, so another run going
+# at the same time (another chat's) keeps its live records. A record whose time
+# can't be read stays too, and nothing without the prefix is ever matched. The
+# run's summary lists what the sweep deleted and what Spoolman refused.
+#
+# It used to run only with RUN_INTEGRATION, after the first test, listing spools
+# without archived ones and matching them by comment alone, and it skipped
+# vendors, so a plain run's leftovers stayed.
 
-    Looks for any filament/spool on dev Spoolman whose name or comment
-    starts with `__fcc_test_` and deletes it. Spools are deleted before
-    filaments so the FK constraint doesn't reject the filament delete.
+SWEEP_MIN_AGE_S = 3600
+SHARED_TEST_VENDOR = f"{TEST_RECORD_PREFIX}vendor__"
+_SWEEP = {"results": []}
 
-    Runs only when integration tests are opted in (so unit-only test
-    runs don't waste an HTTP roundtrip). Fails-quiet on every error so a
-    transient Spoolman blip doesn't break the whole suite.
-    """
-    opted_in = (
-        request.config.getoption("--run-integration")
-        or os.environ.get("RUN_INTEGRATION", "").lower() in ("1", "true", "yes")
-    )
-    yield
-    if not opted_in:
-        return
-    # Only run the sweep once per session — keyed off a session-scoped flag.
-    sess = request.session
-    if getattr(sess, "_fcc_orphan_sweep_ran", False):
-        return
-    sess._fcc_orphan_sweep_ran = True
+
+def _registered_at(rec) -> typing.Optional[datetime.datetime]:
+    """Spoolman's `registered` ("2026-12-08T10:40:12Z", UTC) as an aware
+    datetime, or None when the record has none FCC can read."""
+    raw = rec.get("registered") if isinstance(rec, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
     try:
-        url = DEFAULT_DEV_SPOOLMAN.rstrip("/")
-        spools = requests.get(f"{url}/api/v1/spool", timeout=5).json() or []
-        for s in spools:
-            comment = (s.get("comment") or "")
-            if TEST_RECORD_PREFIX in comment:
-                _delete_record(url, "spool", s.get("id"))
-        fils = requests.get(f"{url}/api/v1/filament", timeout=5).json() or []
-        for f in fils:
-            name = (f.get("name") or "")
-            if name.startswith(TEST_RECORD_PREFIX):
-                _delete_record(url, "filament", f.get("id"))
-        # Group 66.9 review (T3): a merge test's throwaway manufacturers ("__fcc_test_g66_9 …")
-        # a killed run left behind, after the filaments, and only one that holds no filament
-        # (Spoolman deletes a manufacturer that still has filaments and clears their
-        # manufacturer). The shared "__fcc_test_vendor__" never matches the narrower prefix.
-        for v in requests.get(f"{url}/api/v1/vendor", timeout=5).json() or []:
-            vname = (v.get("name") or "") if isinstance(v, dict) else ""
-            if not vname.startswith(f"{TEST_RECORD_PREFIX}g"):
+        at = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=datetime.timezone.utc)
+    return at
+
+
+def _record_id(rec) -> typing.Optional[int]:
+    """A record's id when it is a whole number (never a bool), else None."""
+    eid = rec.get("id") if isinstance(rec, dict) else None
+    return eid if isinstance(eid, int) and not isinstance(eid, bool) else None
+
+
+def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
+    """What the sweep deletes, from Spoolman's spool list (archived ones
+    included), filament list and vendor list, at `now` (an aware datetime):
+    {"spool": [...], "filament": [...], "vendor": [...], "young": n}. Each entry
+    is {"id", "name", "after"}: "after" holds the ids of the spools (for a
+    filament) or filaments (for a vendor) that must be deleted first. "young"
+    counts the prefixed records left because they are less than an hour old,
+    or because something on them is."""
+    prefix = TEST_RECORD_PREFIX
+
+    def named(text):
+        return isinstance(text, str) and text.startswith(prefix)
+
+    def old_enough(rec):
+        at = _registered_at(rec)
+        return at is not None and (now - at).total_seconds() >= SWEEP_MIN_AGE_S
+
+    plan = {"spool": [], "filament": [], "vendor": [], "young": 0}
+    spools_on = {}
+    for spool in spools or []:
+        sid = _record_id(spool)
+        if sid is None:
+            continue
+        fil = spool.get("filament") if isinstance(spool.get("filament"), dict) else {}
+        fid = _record_id(fil)
+        if fid is not None:
+            spools_on.setdefault(fid, []).append(sid)
+        comment = spool.get("comment") if isinstance(spool.get("comment"), str) else ""
+        if not (prefix in comment or named(fil.get("name"))):
+            continue
+        if not old_enough(spool):
+            plan["young"] += 1
+            continue
+        plan["spool"].append({"id": sid, "name": fil.get("name") or comment, "after": []})
+    spools_going = {e["id"] for e in plan["spool"]}
+
+    filaments_on = {}
+    for fil in filaments or []:
+        fid = _record_id(fil)
+        if fid is None:
+            continue
+        vendor = fil.get("vendor") if isinstance(fil.get("vendor"), dict) else {}
+        vid = _record_id(vendor)
+        if vid is not None:
+            filaments_on.setdefault(vid, []).append(fid)
+        if not named(fil.get("name")):
+            continue
+        on_it = spools_on.get(fid, [])
+        if not old_enough(fil) or any(sid not in spools_going for sid in on_it):
+            plan["young"] += 1
+            continue
+        plan["filament"].append({"id": fid, "name": fil.get("name"), "after": on_it})
+    filaments_going = {e["id"] for e in plan["filament"]}
+
+    for vendor in vendors or []:
+        vid = _record_id(vendor)
+        name = vendor.get("name") if isinstance(vendor, dict) else None
+        if vid is None or not named(name) or name == SHARED_TEST_VENDOR:
+            continue
+        on_it = filaments_on.get(vid, [])
+        if any(fid not in filaments_going for fid in on_it):
+            continue    # a filament stays on it: a young one, or one without the prefix
+        if not old_enough(vendor):
+            plan["young"] += 1
+            continue
+        plan["vendor"].append({"id": vid, "name": name, "after": on_it})
+    return plan
+
+
+def run_test_record_sweep(spoolman_url: str, now=None) -> dict:
+    """Read the three lists and delete what plan_test_record_sweep names, in
+    its order. A filament or vendor is tried only once everything on it was
+    deleted. Answers {"deleted": [...], "refused": [...], "young": n}, each
+    entry a sentence naming the record, or {"unread": why} with nothing
+    deleted when a list couldn't be read. Never raises."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    lists = {}
+    for key, path in (("spool", "spool?allow_archived=true"),
+                      ("filament", "filament"), ("vendor", "vendor")):
+        try:
+            r = requests.get(f"{spoolman_url}/api/v1/{path}", timeout=15)
+        except requests.RequestException as exc:
+            return {"unread": f"its {key} list didn't answer ({type(exc).__name__})"}
+        if not r.ok:
+            return {"unread": f"its {key} list answered HTTP {r.status_code}"}
+        try:
+            body = r.json()
+        except ValueError:
+            return {"unread": f"its {key} list wasn't JSON"}
+        if not isinstance(body, list):
+            return {"unread": f"its {key} list wasn't a list"}
+        lists[key] = body
+    plan = plan_test_record_sweep(lists["spool"], lists["filament"], lists["vendor"], now)
+    out = {"deleted": [], "refused": [], "young": plan["young"]}
+    gone = {"spool": set(), "filament": set()}
+    for entity, under in (("spool", None), ("filament", "spool"), ("vendor", "filament")):
+        for rec in plan[entity]:
+            label = f"{entity} #{rec['id']} ({rec['name']!r})"
+            if under and any(child not in gone[under] for child in rec["after"]):
+                out["refused"].append(f"{label}: not tried, since a {under} on it is still there")
                 continue
-            on_it = requests.get(f"{url}/api/v1/filament?vendor.id={v.get('id')}", timeout=5)
-            listed = on_it.json() if on_it.ok else None
-            if isinstance(listed, list) and not any(
-                    (x.get("vendor") or {}).get("id") == v.get("id") for x in listed if isinstance(x, dict)):
-                _delete_record(url, "vendor", v.get("id"))
-    except (requests.RequestException, ValueError):
-        pass
+            ok, why = _delete_answer(spoolman_url, entity, rec["id"])
+            if ok:
+                out["deleted"].append(label)
+                if entity in gone:
+                    gone[entity].add(rec["id"])
+            else:
+                out["refused"].append(f"{label}: {why}")
+    return out
+
+
+def _sweep_dev_spoolman(when: str, url: typing.Optional[str] = None) -> None:
+    """One sweep, if dev's Spoolman answers its ping; its outcome goes into
+    _SWEEP for the run's summary. Never raises."""
+    url = (url or DEFAULT_DEV_SPOOLMAN).rstrip("/")
+    try:
+        ping = requests.get(f"{url}/api/v1/health", timeout=3)
+    except requests.RequestException:
+        return
+    if not ping.ok:
+        return
+    _SWEEP["results"].append((when, run_test_record_sweep(url)))
+
+
+def sweep_summary_lines(results) -> typing.List[str]:
+    """The run's summary lines for the sweeps' outcomes: one per sweep that
+    deleted, was refused, couldn't read, or left young records; none for a
+    sweep that found nothing."""
+    lines = []
+    for when, res in results:
+        at = f"at the {when} of the run"
+        if "unread" in res:
+            lines.append(f"🧹 The test-record sweep {at} couldn't read dev's Spoolman "
+                         f"({res['unread']}), so it deleted nothing.")
+            continue
+        if res.get("deleted"):
+            lines.append(f"🧹 The test-record sweep {at} deleted {len(res['deleted'])} "
+                         f"left-over record(s): " + "; ".join(res["deleted"]) + ".")
+        if res.get("refused"):
+            lines.append(f"🧹 The test-record sweep {at} couldn't delete "
+                         f"{len(res['refused'])}: " + "; ".join(res["refused"]) + ".")
+        if res.get("young"):
+            lines.append(f"🧹 The test-record sweep {at} left {res['young']} test record(s) less "
+                         f"than an hour old (a live run's, maybe this one's): a later run's "
+                         f"sweep deletes them if they are still there.")
+    return lines
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _sweep_test_records(request):
+    """The sweep (above), at the start of the run (the first test's setup) and at
+    its end (the last test's teardown, before the summary). Not under --offline,
+    whose promise is that nothing touches dev."""
+    if _offline_mode(request.config):
+        yield
+        return
+    _sweep_dev_spoolman("start")
+    yield
+    _sweep_dev_spoolman("end")
 
 
 # ---------------------------------------------------------------------------
