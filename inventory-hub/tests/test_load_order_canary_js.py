@@ -210,14 +210,16 @@ RESULT_MARK = "__FCC_LOAD_ORDER__"
 HANDLERS = "(DOMContentLoaded / load handlers)"
 
 # Every CDN library the page loads, by a part of its URL, with every global the
-# real bundle sets on window (read from the bundles themselves, 2026-11-09). FCC
-# reads only bootstrap, Swal and QRCode; the rest are listed so an early read
-# of them would be seen too. Each needs a stand-in in STUB_JS's cdnStandIns.
+# real bundle sets on window (read from the bundles themselves, 2026-11-09;
+# SweetAlert2's again from the pinned 11.26.26 file, 2026-12-08, Group 68.10).
+# FCC reads only bootstrap, Swal and QRCode; the rest are listed so an early
+# read of them would be seen too. Each needs a stand-in in STUB_JS's
+# cdnStandIns. A new version of a library is read again here when it is pinned.
 CDN_GLOBALS = {
     # UMD: (globalThis).bootstrap = factory(). Popper is bundled inside it, not a global.
     "bootstrap.bundle": ("bootstrap",),
-    # UMD: (globalThis).Sweetalert2 = factory(), then
-    # this.swal = this.sweetAlert = this.Swal = this.SweetAlert = this.Sweetalert2.
+    # UMD (sweetalert2@11.26.26/dist/sweetalert2.all.min.js): (globalThis).Sweetalert2 =
+    # factory(), then this.swal = this.sweetAlert = this.Swal = this.SweetAlert = this.Sweetalert2.
     "sweetalert2": ("Sweetalert2", "Swal", "SweetAlert", "swal", "sweetAlert"),
     # `var QRCode;` at the top of qrcode.min.js; the rest is inside its IIFE.
     "qrcodejs": ("QRCode",),
