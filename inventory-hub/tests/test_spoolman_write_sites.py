@@ -44,14 +44,22 @@ Three checks:
      _check_fcc_fields does, and the start says what failed in the Activity
      Log, a field that isn't set up in red). A site with more thrown-away calls than its entry allows has
      every one of them reported.
-     Only those three shapes of a thrown-away result (a bare statement, an
-     awaited one, `_ =`) are seen, and only on a call the
-     scanner reads as a write; everything else passes, such as a result
-     stored and never read, a tuple unpacked with its failure part ignored,
-     `__ = ...`, `ok and update_spool(...)`, a list or a conditional
+     Since Group 68.10 two more shapes are seen, on a call the scanner reads
+     as a write: a result bound by an assignment to a name its function (or,
+     at module level, the module) never reads (`res = update_spool(...)`, or
+     `__ = ...`), and a result unpacked into names with every part that says
+     failure bound to `_` or to a name never read (`landed, _ =
+     take_off(...)` keeps its failure part, `ok, _, n = restore_extras(...)`
+     throws its away: FAILURE_PARTS names each wrapper's parts; a result
+     unpacked from a writer it doesn't list counts as thrown away only when
+     every name is). A name read anywhere in that function counts as read,
+     before the assignment or in a nested function too. Everything else
+     passes, such as `ok and update_spool(...)`, a list or a conditional
      expression of writes as a statement, a write in a lambda or handed to a
-     thread, and a call through a local alias (`upd = spoolman_api.update_spool`,
-     registered as a value, then `upd(...)`).
+     thread, a starred unpack, a result kept in an attribute or a subscript,
+     `a = b = writer(...)`, a name read only to be thrown away (`res = ...;
+     del res`), and a call through a local alias (`upd =
+     spoolman_api.update_spool`, registered as a value, then `upd(...)`).
   3. The section holds each anchor. A site may carry a doc anchor, a string
      CLAUDE.md's write-surface section must hold (from the line
      "## Spool / Filament write surfaces" to "### Weight-entry surfaces"):
@@ -158,14 +166,17 @@ Not seen, so no check can see it either:
     is in WRAPPER_WRITERS. Its own write is a new site (check 1), and the
     registration message asks whether it belongs there.
 
-Counted, though it may not be a Spoolman write at all: any attribute chain
-ending in `.requests` or `.http_retry` is read as that module, so an unrelated
-`self.requests.delete(rid)` registers as "HTTP DELETE other"; and any
+Counted, though it may not be a Spoolman write at all: any
 `<anything>.<name>(...)` of a write helper's or a wrapper's name is read as
 that helper, so `cache.update_spool(sid, x)` registers as update_spool, and
 another object's `backup.restore_extras(rows)` as
-attr_migration.restore_extras, with check 2 on its result. None is in the
-backend today (2026-11-09). Such a call fails check 1 like any new site:
+attr_migration.restore_extras, with check 2 on its result; and a chain ending
+in `.requests` or `.http_retry` whose root is a module this file imports is
+read as that module whatever the module holds under that name (`import x`,
+then `x.requests.patch(...)`). Since Group 68.10 a chain whose root is
+anything else (`self.requests.delete(rid)`, a parameter's
+`cache.http_retry.request_with_retry(...)`) is no HTTP call: it used to
+register as "HTTP DELETE other". None is in the backend today (2026-12-08). Such a call fails check 1 like any new site:
 rename it, or register it with a comment saying what it really is (and, for a
 result it drops, an ALLOWED_DISCARDS entry saying the same).
 test_a_documented_blind_spot_is_not_seen and
@@ -248,6 +259,20 @@ WRAPPER_WRITERS = {
 }
 # Their bare names, for a call inside their own module: {"_move_write": "logic._move_write"}.
 _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
+
+# Check 2, a result unpacked into names (Group 68.10): for each wrapper that
+# returns a tuple, the positions that say a write failed (WRAPPER_WRITERS' own
+# words). An unpack that binds every one of them to `_`, or to a name its function
+# never reads, throws the failure away. test_every_tuple_wrapper_has_its_failure_parts
+# keeps this equal to the wrappers whose words say "returns (".
+FAILURE_PARTS = {
+    "logic._swap_out_write": (0,),                              # (landed, location, slot)
+    "logic._audit_park_one": (1,),                              # (stay why, fail why, record)
+    "logic._audit_file_one": (1,),                              # (stay why, fail why, record)
+    "attr_migration.restore_extras": (1,),                      # (restored, failures, recovered)
+    "routes_config_attrs._strip_choice_from_carriers": (1, 2),  # (stripped, errors, raws)
+    "archive_takeoff.take_off": (0, 1),                         # (landed, why)
+}
 
 # Check 2: these report a failed write only by what they return: None from
 # update_spool / update_filament / update_vendor and create_*, False from delete_*
@@ -562,9 +587,11 @@ class _Bindings:
         self.retry_funcs = set()     # from http_retry import request_with_retry [as r]
         self.writers = {}            # from spoolman_api import update_spool [as us] -> {"us": "update_spool"}
         self.wrappers = {}           # from logic import _move_write [as mw] -> {"mw": "logic._move_write"}
+        self.modules = set()         # every name an `import x [as y]` binds (x's first part, or y)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
+                    self.modules.add(a.asname or a.name.split(".", 1)[0])
                     if a.name == "requests":
                         self.requests.add(a.asname or "requests")
                     elif a.name == "requests.api" and a.asname:
@@ -617,6 +644,58 @@ def _discarded_calls(tree):
             value = value.value
         if isinstance(value, ast.Call):
             out.add(id(value))
+    return out
+
+
+def _result_bindings(tree):
+    """{id of a Call: (names, reads)} for a call whose result an assignment binds
+    to plain names (Group 68.10): `res = writer(...)` gives ["res"], an unpack
+    `landed, _ = writer(...)` gives ["landed", "_"], an annotated assignment and an
+    awaited call likewise. `reads` is every name read anywhere in the innermost
+    function holding the assignment (its nested functions too), or in the module
+    for one at module level. Left out, as kept somewhere this can't follow: a
+    starred unpack, an attribute or subscript target, a nested unpack and
+    `a = b = writer(...)`."""
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+
+    reads_cache = {}
+
+    def reads_of(scope):
+        if id(scope) not in reads_cache:
+            reads_cache[id(scope)] = {n.id for n in ast.walk(scope)
+                                      if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        return reads_cache[id(scope)]
+
+    def scope_of(node):
+        up = parents.get(id(node))
+        while up is not None and not isinstance(
+                up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            up = parents.get(id(up))
+        return up if up is not None else tree
+
+    out = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(value, ast.Await):
+            value = value.value
+        if not isinstance(value, ast.Call):
+            continue
+        if isinstance(target, ast.Name):
+            names = [target.id]
+        elif isinstance(target, (ast.Tuple, ast.List)) and target.elts and all(
+                isinstance(e, ast.Name) for e in target.elts):
+            names = [e.id for e in target.elts]
+        else:
+            continue
+        out[id(value)] = (names, reads_of(scope_of(node)))
     return out
 
 
@@ -681,6 +760,7 @@ class _SiteFinder(ast.NodeVisitor):
         self._scope = []
         self._called = set()       # ids of the func nodes already recorded as a call
         self._discarded = _discarded_calls(tree)
+        self._bound = _result_bindings(tree)
         self._b = _Bindings(tree)
 
     # -- where we are --------------------------------------------------------
@@ -739,11 +819,35 @@ class _SiteFinder(ast.NodeVisitor):
             self._add(writer + AS_VALUE, node)
 
     # -- calls ---------------------------------------------------------------
+    def _dropped(self, writer, node):
+        """How the call's result is thrown away, in words, or False: a bare
+        statement, an awaited one or `_ =` (the first three shapes), a name never
+        read, or an unpack whose failure parts are all `_` or never read."""
+        if id(node) in self._discarded:
+            return THROWN_AWAY
+        bound = self._bound.get(id(node))
+        if bound is None:
+            return False
+        names, reads = bound
+
+        def unread(name):
+            return name == "_" or name not in reads
+
+        if len(names) == 1:
+            if names[0] == "_":
+                return THROWN_AWAY
+            return f"its result stored in {names[0]} and never read" if unread(names[0]) else False
+        parts = [i for i in FAILURE_PARTS.get(writer, range(len(names))) if i < len(names)]
+        if parts and all(unread(names[i]) for i in parts):
+            told = ", ".join(names[i] for i in parts)
+            return f"its failure part unpacked into {told} and never read"
+        return False
+
     def visit_Call(self, node):
         writer = self._writer_named(node.func)
         if writer:
             self._called.add(id(node.func))
-            self._add(writer, node, id(node) in self._discarded)
+            self._add(writer, node, self._dropped(writer, node))
         else:
             http = self._http_call(node)
             if http and http[0] not in HTTP_READ_VERBS:
@@ -752,26 +856,36 @@ class _SiteFinder(ast.NodeVisitor):
                           id(node) in self._discarded)
         self.generic_visit(node)
 
+    def _on_a_module(self, node):
+        """Is the root of the attribute chain `node` a module this file imports?
+        (Group 68.10: `self.requests` or a parameter's `.http_retry` is no module.)"""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in self._b.modules
+
     def _is_requests(self, node):
         """Does `node` name the requests module (or requests.api)? A name an
-        import bound to it, any attribute chain ending in `.requests`
-        (`spoolman_api.requests`, which a module can use with no import of its
-        own), or either of those followed by `.api`."""
+        import bound to it, an attribute chain ending in `.requests` whose root
+        is a module this file imports (`spoolman_api.requests`, which a module
+        can use with no import of its own), or either of those followed by
+        `.api`."""
         if isinstance(node, ast.Name):
             return node.id in self._b.requests
         if isinstance(node, ast.Attribute):
             if node.attr == "requests":
-                return True
+                return self._on_a_module(node.value)
             if node.attr == "api":
                 return self._is_requests(node.value)
         return False
 
     def _is_retry(self, node):
         """Does `node` name the http_retry module? A name an import bound to it,
-        or any attribute chain ending in `.http_retry`."""
+        or an attribute chain ending in `.http_retry` whose root is a module this
+        file imports."""
         if isinstance(node, ast.Name):
             return node.id in self._b.retry
-        return isinstance(node, ast.Attribute) and node.attr == "http_retry"
+        return (isinstance(node, ast.Attribute) and node.attr == "http_retry"
+                and self._on_a_module(node.value))
 
     def _http_call(self, node):
         """(verb, URL node) when `node` is an HTTP call, else None."""
@@ -881,9 +995,12 @@ def _allowances(allowed):
     return sorted(allowed.items())
 
 
+THROWN_AWAY = "its result thrown away"
+
+
 def _thrown_away(sites):
     """The sites' calls of a FAILS_BY_RETURN_VALUE helper whose result is thrown
-    away as a bare statement, an awaited statement or `_ =`."""
+    away (_SiteFinder._dropped's shapes)."""
     return [s for s in sites if s.discarded and s.callee in FAILS_BY_RETURN_VALUE]
 
 
@@ -905,8 +1022,8 @@ def silent_failures(sites, allowed=None):
         if n <= ok:
             continue
         note = f" ({n} thrown away here, ALLOWED_DISCARDS allows {ok})" if ok else ""
-        out.append(f"{s.module}:{s.line}  {s.function}  -> {s.callee}(...), its result "
-                   f"thrown away{note}")
+        how = s.discarded if isinstance(s.discarded, str) else THROWN_AWAY
+        out.append(f"{s.module}:{s.line}  {s.function}  -> {s.callee}(...), {how}{note}")
     return out
 
 
@@ -1360,6 +1477,48 @@ def test_an_awaited_result_thrown_away_is_reported():
     assert offenders == ["synthetic.py:3  handler  -> create_spool(...), its result thrown away"]
 
 
+@pytest.mark.parametrize("body,how", [
+    ("    res = spoolman_api.update_spool(sid, {})\n", "its result stored in res and never read"),
+    ("    res: dict = spoolman_api.update_spool(sid, {})\n", "its result stored in res and never read"),
+    ("    __ = spoolman_api.update_spool(sid, {})\n", "its result stored in __ and never read"),
+    ("    landed, _ = archive_takeoff.take_off(sid, 'XL-1')\n",
+     "its failure part unpacked into landed, _ and never read"),
+    ("    _, _ = archive_takeoff.take_off(sid, 'XL-1')\n",
+     "its failure part unpacked into _, _ and never read"),
+    ("    ok, _, n = attr_migration.restore_extras(u, rows)\n    return ok, n\n",
+     "its failure part unpacked into _ and never read"),
+    ("    a, b, c = routes_config_attrs._strip_choice_from_carriers(sid, 'x')\n    return a\n",
+     "its failure part unpacked into b, c and never read"),
+], ids=["stored-never-read", "annotated", "double-underscore", "unpacked-neither-read",
+        "unpacked-to-underscores", "failures-to-underscore", "failures-never-read"])
+def test_a_result_stored_or_unpacked_and_never_read_is_reported(body, how):
+    """Group 68.10: these passed (a tuple unpacked with its failure part ignored,
+    a result stored and never read)."""
+    offenders = silent_failures(_sites(
+        "import spoolman_api, archive_takeoff, attr_migration, routes_config_attrs\n"
+        "def handler(sid, u, rows):\n" + body
+    ))
+    callee = offenders[0].rsplit("-> ", 1)[-1].split("(...)")[0] if offenders else None
+    assert offenders == [f"synthetic.py:3  handler  -> {callee}(...), {how}"]
+
+
+def test_a_result_read_anywhere_in_its_function_is_not_reported():
+    sites = _sites(
+        "import spoolman_api, archive_takeoff, attr_migration\n"
+        "def handler(sid, u, rows):\n"
+        "    res = spoolman_api.update_spool(sid, {})\n"
+        "    def later():\n"
+        "        return res\n"                                   # read in a nested function
+        "    landed, _ = archive_takeoff.take_off(sid, 'XL-1')\n"
+        "    if not landed:\n"
+        "        return later()\n"
+        "    _, why = archive_takeoff.take_off(sid, 'XL-2')\n"     # its why says failure too
+        "    ok, failures, _ = attr_migration.restore_extras(u, rows)\n"
+        "    return why, failures\n"
+    )
+    assert len(sites) == 4 and silent_failures(sites) == []
+
+
 def test_a_kept_or_raising_result_is_not_reported():
     sites = _sites(
         "import spoolman_api\n"
@@ -1794,13 +1953,15 @@ BOOT_KEY = ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field")
 
 def _boot_sites(dropped, kept=0, module="spoolman_api.py"):
     """A boot registration with `dropped` bare ensure_extra_field calls, then
-    `kept` more whose result it keeps."""
+    `kept` more whose result it keeps (and reads: since Group 68.10 a result
+    stored and never read counts as thrown away)."""
     return _sites(
         "def ensure_extra_field(entity, key, name):\n"
         "    return False\n"
         "def ensure_required_extras():\n"
         + "".join(f"    ensure_extra_field('spool', 'k{i}', 'K{i}')\n" for i in range(dropped))
-        + "".join(f"    ok{i} = ensure_extra_field('vendor', 'v{i}', 'V{i}')\n" for i in range(kept)),
+        + "".join(f"    ok{i} = ensure_extra_field('vendor', 'v{i}', 'V{i}')\n" for i in range(kept))
+        + (f"    return [{', '.join(f'ok{i}' for i in range(kept))}]\n" if kept else ""),
         module=module)
 
 
@@ -1888,6 +2049,16 @@ def test_a_helper_check_2_cannot_place_is_reported():
     assert "HOW_IT_FAILS" in helper_group_message(["x"])
 
 
+def test_every_tuple_wrapper_has_its_failure_parts():
+    """FAILURE_PARTS lists exactly the wrappers whose words say they return a
+    tuple, each part inside the tuple the words name."""
+    tuples = {q: words for q, words in WRAPPER_WRITERS.items() if words.startswith("returns (")}
+    assert set(FAILURE_PARTS) == set(tuples)
+    for qual, parts in FAILURE_PARTS.items():
+        size = tuples[qual][len("returns ("):].split(")", 1)[0].count(",") + 1
+        assert parts and all(0 <= p < size for p in parts), qual
+
+
 # --- What the docstring says the scanner can't see, and counts anyway (review rb-5) --
 
 LIMITS_CHANGED = (
@@ -1921,12 +2092,20 @@ def test_a_documented_blind_spot_is_not_seen(source):
 
 
 @pytest.mark.parametrize("source,callee", [
-    ("class Registry:\n    def drop(self, rid):\n        return self.requests.delete(rid)\n",
-     "HTTP DELETE other"),
-    ("def h(cache, u):\n    return cache.http_retry.request_with_retry('post', u)\n", "HTTP POST other"),
     ("def h(cache, sid, x):\n    return cache.update_spool(sid, x)\n", "update_spool"),
     ("def h(backup, rows):\n    return backup.restore_extras(rows)\n", "attr_migration.restore_extras"),
-], ids=["a-requests-attribute", "an-http_retry-attribute", "a-write-helpers-name",
-        "a-wrappers-name"])
+    ("import cache\ndef h(u):\n    return cache.requests.delete(u)\n", "HTTP DELETE other"),
+], ids=["a-write-helpers-name", "a-wrappers-name", "an-imported-modules-requests"])
 def test_a_documented_over_count_is_counted(source, callee):
     assert [s.callee for s in _sites(source, module="routes_x.py")] == [callee], LIMITS_CHANGED
+
+
+@pytest.mark.parametrize("source", [
+    "class Registry:\n    def drop(self, rid):\n        return self.requests.delete(rid)\n",
+    "def h(cache, u):\n    return cache.http_retry.request_with_retry('post', u)\n",
+    "def h(u):\n    return make().requests.patch(u + '/api/v1/spool/1')\n",
+    "from x import cache\ndef h(u):\n    return cache.requests.post(u + '/api/v1/spool')\n",
+], ids=["self-requests", "a-parameters-http_retry", "a-calls-requests", "a-from-imported-name"])
+def test_a_requests_chain_not_rooted_in_an_imported_module_is_no_http_call(source):
+    """Group 68.10: these registered as "HTTP DELETE other" and the like."""
+    assert _sites(source, module="routes_x.py") == [], LIMITS_CHANGED
