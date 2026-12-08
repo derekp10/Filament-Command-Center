@@ -3,12 +3,15 @@
 The by-hand scripts (through utilities/project_config.py), the dev tools
 (setup-and-rebuild/reset_dev.py, setup-and-rebuild/refresh_dev_from_prod.py) and the test
 harness (inventory-hub/tests/conftest.py) ask here before they send a request or write a file,
-so prod has one definition. Each keeps its own names, as thin wrappers of these.
+so prod has one definition. Each keeps its own names, as thin wrappers of these. FCC itself
+imports it (config_loader): dev's FCC (FCC_DEV set) refuses prod's Spoolman.
 
-Stdlib only, and it imports nothing of FCC's. Load it by path, never by putting the repo root on
-sys.path (old scripts sit there):
+It sits in inventory-hub/ so the container has it (prod's image too; prod's FCC never sets
+FCC_DEV). Stdlib only, no Python 3.10+ syntax (the container runs 3.9), and it imports nothing of
+FCC's. FCC's modules import it by name; a script outside inventory-hub/ loads it by path, never by
+putting a folder on sys.path:
 
-    spec = importlib.util.spec_from_file_location("prod_guard", <repo root>/prod_guard.py)
+    spec = importlib.util.spec_from_file_location("prod_guard", <repo>/inventory-hub/prod_guard.py)
 
 What counts as prod:
   - Prod Spoolman: port 7912 on ANY host name (an alias such as truenas.lan, or the port spelled

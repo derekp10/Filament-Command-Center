@@ -266,9 +266,9 @@ BASELINE_VIEWPORT = {"width": 1600, "height": 1300}
 # ---------------------------------------------------------------------------
 # Never prod (Group 45 round 3; one guard since Group 68.4)
 # ---------------------------------------------------------------------------
-# What prod is lives in the repo root's prod_guard.py, which the by-hand scripts
-# and the dev tools ask too. Loaded by its path, never by putting the repo root
-# on sys.path. pytest_configure refuses, before collection:
+# What prod is lives in inventory-hub/prod_guard.py, which the by-hand scripts,
+# the dev tools and dev's FCC ask too, loaded by its path. pytest_configure
+# refuses, before collection:
 #   - a DEV_SPOOLMAN_URL that names prod Spoolman: the suite writes to the
 #     Spoolman that variable names (the throwaway records, the integration
 #     tests, --reset-dev's reconcile), and since dev's 2026-11-13 refresh from
@@ -283,7 +283,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 
 def _load_prod_guard():
-    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    path = os.path.join(REPO_ROOT, "inventory-hub", "prod_guard.py")
     mod = sys.modules.get("prod_guard")
     if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
             == os.path.normcase(path):

@@ -1,6 +1,6 @@
 """Group 68.4: one prod guard.
 
-What prod is lives in the repo root's prod_guard.py: prod Spoolman (port 7912 on any host name),
+What prod is lives in inventory-hub/prod_guard.py: prod Spoolman (port 7912 on any host name),
 prod FCC (port 8000 on any spelling of prod's host) and prod's share folders. Four consumers ask it,
 each keeping its own names as wrappers: utilities/project_config.py (the by-hand scripts),
 setup-and-rebuild/reset_dev.py, setup-and-rebuild/refresh_dev_from_prod.py and tests/conftest.py.
@@ -28,7 +28,7 @@ import conftest
 
 HUB = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 REPO = os.path.dirname(HUB)
-PROD_GUARD = os.path.join(REPO, "prod_guard.py")
+PROD_GUARD = os.path.join(REPO, "inventory-hub", "prod_guard.py")
 
 
 def _load(name, path):
@@ -40,7 +40,7 @@ def _load(name, path):
 
 @pytest.fixture
 def guard():
-    assert os.path.exists(PROD_GUARD), "the repo root has no prod_guard.py"
+    assert os.path.exists(PROD_GUARD), "inventory-hub has no prod_guard.py"
     return _load("prod_guard_under_test", PROD_GUARD)
 
 
@@ -229,8 +229,10 @@ def test_the_refresh_still_reads_the_share_as_it_did(consumers, path):
 
 
 def test_every_consumer_asks_the_one_prod_guard(consumers):
+    import config_loader
     for name, mod in (("project_config", consumers.pc), ("reset_dev", consumers.reset_dev),
-                      ("refresh", consumers.refresh), ("conftest", conftest)):
+                      ("refresh", consumers.refresh), ("conftest", conftest),
+                      ("config_loader", config_loader)):
         pg = getattr(mod, "prod_guard", None)
         assert pg is not None, "%s has no prod_guard" % name
         assert os.path.normcase(os.path.abspath(pg.__file__)) == os.path.normcase(PROD_GUARD), name
@@ -354,3 +356,141 @@ def test_a_prod_fcc_address_stops_the_run_before_collection(tmp_path):
     assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
     assert "INVENTORY_HUB_URL" in out and "prod FCC" in out and "http://TRUENAS:8000" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
+
+
+# --- dev's FCC refuses prod's Spoolman ----------------------------------------------------------------
+# Dev's FCC (FCC_DEV set) reads the repo-root config.json. A copy of prod's config over it, or prod's
+# port typed into Settings, would point it at prod's Spoolman. With FCC_DEV set it doesn't start,
+# refuses every Spoolman address while its config names prod, and won't save prod's address. Prod's
+# FCC never sets FCC_DEV, so it keeps using its own Spoolman.
+
+@pytest.fixture
+def fcc(config_file, monkeypatch, tmp_path):
+    """config_loader on a temp config (config_file's), its .config_mtime in the temp folder, the
+    refusal's once-a-minute memory cleared, the Activity Log captured and every request a tripwire."""
+    import config_loader
+    import requests
+    import state
+    monkeypatch.setattr(config_loader, "BASE_DIR", str(tmp_path))
+    # raising=False: the two tests that pin prod's FCC as it was pass on the code before 68.4 too.
+    monkeypatch.setattr(config_loader, "_DEV_REFUSAL_SAID", {}, raising=False)
+    monkeypatch.delenv("FCC_DEV", raising=False)
+    lines = []
+    monkeypatch.setattr(state, "add_log_entry",
+                        lambda msg, category="INFO", color_hex=None, meta=None: lines.append((category, msg)))
+
+    def tripwire(*args, **kwargs):
+        raise AssertionError("a dev-refusal test sent a real request")
+
+    for verb in ("get", "post", "put", "patch", "delete", "request"):
+        monkeypatch.setattr(requests, verb, tripwire)
+    return types.SimpleNamespace(cl=config_loader, file=config_file, lines=lines)
+
+
+@pytest.mark.parametrize("value, on", [("1", True), ("true", True), (" YES ", True), ("on", True),
+                                       ("", False), ("0", False), ("false", False), ("no", False)])
+def test_dev_mode_reads_fcc_dev_as_app_does(fcc, monkeypatch, value, on):
+    monkeypatch.setenv("FCC_DEV", value)
+    assert fcc.cl.dev_mode() is on
+
+
+@pytest.mark.parametrize("host, port", [("192.168.1.29", 7912), ("TRUENAS", 7912),
+                                        ("truenas.lan", "07912"), ("192.168.1.29", "79x2")])
+def test_dev_fcc_wont_start_against_prods_spoolman(fcc, monkeypatch, capsys, host, port):
+    monkeypatch.setenv("FCC_DEV", "1")
+    fcc.file.write({"server_ip": host, "spoolman_port": port})
+    with pytest.raises(SystemExit) as stopped:
+        fcc.cl.refuse_dev_start()
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert "FCC didn't start" in err and "server_ip and spoolman_port" in err, err
+
+
+def test_a_missing_config_means_prods_port_so_dev_fcc_wont_start(fcc, monkeypatch):
+    """No config.json: FCC's defaults are 127.0.0.1:7912, prod Spoolman's port."""
+    monkeypatch.setenv("FCC_DEV", "1")
+    assert not fcc.file.path.exists()
+    with pytest.raises(SystemExit) as stopped:
+        fcc.cl.refuse_dev_start()
+    assert stopped.value.code == 2
+
+
+def test_dev_fcc_starts_against_dev_spoolman(fcc, monkeypatch):
+    monkeypatch.setenv("FCC_DEV", "1")
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7913})
+    assert fcc.cl.refuse_dev_start() is None
+    assert fcc.cl.get_api_urls()[0] == "http://192.168.1.29:7913"
+
+
+def test_prods_fcc_still_uses_its_own_spoolman(fcc):
+    """Without FCC_DEV (prod's FCC) nothing changes: it starts and uses port 7912."""
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7912})
+    assert fcc.cl.refuse_dev_start() is None
+    assert fcc.cl.get_api_urls()[0] == "http://192.168.1.29:7912"
+    assert fcc.lines == []
+
+
+def test_dev_fcc_sends_prods_spoolman_nothing_when_its_config_changes(fcc, monkeypatch):
+    """A config changed while dev's FCC runs (a copy of prod's, or prod's port typed into Settings):
+    every address is refused, and the Activity Log says why at most once a minute, escaped."""
+    monkeypatch.setenv("FCC_DEV", "1")
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7913})
+    assert fcc.cl.get_api_urls()[0] == "http://192.168.1.29:7913"
+
+    clock = [1000.0]
+    monkeypatch.setattr(fcc.cl.time, "monotonic", lambda: clock[0])
+    fcc.file.write({"server_ip": "<b>nas", "spoolman_port": 7912})
+    with pytest.raises(fcc.cl.DevRefusesProdSpoolman) as refused:
+        fcc.cl.get_api_urls()
+    assert "sends Spoolman nothing" in str(refused.value)
+    assert len(fcc.lines) == 1
+    category, msg = fcc.lines[0]
+    assert category == "ERROR"
+    assert "&lt;b&gt;nas" in msg and "<b>" not in msg, msg
+
+    clock[0] += 30
+    with pytest.raises(fcc.cl.DevRefusesProdSpoolman):
+        fcc.cl.get_api_urls()
+    assert len(fcc.lines) == 1, "said again within the minute"
+    clock[0] += 31
+    with pytest.raises(fcc.cl.DevRefusesProdSpoolman):
+        fcc.cl.get_api_urls()
+    assert len(fcc.lines) == 2, "not said again after the minute"
+
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7913})
+    assert fcc.cl.get_api_urls()[0] == "http://192.168.1.29:7913"
+
+
+def test_dev_fcc_wont_save_prods_spoolman_address(fcc, monkeypatch):
+    monkeypatch.setenv("FCC_DEV", "1")
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7913, "comment": "dev"})
+    before = fcc.file.path.read_text(encoding="utf-8")
+
+    result = fcc.cl.save_config({"spoolman_port": 7912})
+    assert result["ok"] is False and "won't save prod's Spoolman address" in result["error"], result
+    assert fcc.file.path.read_text(encoding="utf-8") == before, "a refused save wrote the file"
+
+    result = fcc.cl.save_config({"server_ip": "truenas", "spoolman_port": 7914})
+    assert result["ok"] is True, result
+    assert json.loads(fcc.file.path.read_text(encoding="utf-8"))["spoolman_port"] == 7914
+
+
+def test_prods_fcc_saves_its_own_spoolman_address(fcc):
+    fcc.file.write({"server_ip": "192.168.1.29", "spoolman_port": 7913})
+    result = fcc.cl.save_config({"spoolman_port": 7912})
+    assert result["ok"] is True, result
+
+
+def test_app_asks_before_anything_else_at_start():
+    """app.py's __main__ runs the start refusal first (before the field set-up, the cancel monitor
+    and the field re-check write to Spoolman), and reads FCC_DEV through config_loader.dev_mode."""
+    tree = ast.parse(open(os.path.join(HUB, "app.py"), encoding="utf-8").read())
+    mains = [n for n in tree.body if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+             and isinstance(n.test.left, ast.Name) and n.test.left.id == "__name__"]
+    assert len(mains) == 1
+    first = mains[0].body[0]
+    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
+    assert ast.unparse(first.value) == "config_loader.refuse_dev_start()", ast.unparse(first)
+    dev = [n for n in ast.walk(mains[0]) if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == "_dev" for t in n.targets)]
+    assert len(dev) == 1 and ast.unparse(dev[0].value) == "config_loader.dev_mode()"

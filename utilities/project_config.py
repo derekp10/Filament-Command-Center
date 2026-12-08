@@ -9,16 +9,17 @@ CONFIG_FILENAME = "config.json"
 # The kept scripts default to dev (DEV_SPOOLMAN_URL, else the repo-root config.json's server_ip and
 # spoolman_port: 7913 on this PC) and refuse prod Spoolman before any request: port 7912 on any host
 # name (an alias, or the port spelled '07912'), one of prod's addresses, or a port that can't be read.
-# What prod is lives in the repo root's prod_guard.py. config.prod.json is prod's config: never read
+# What prod is lives in inventory-hub/prod_guard.py. config.prod.json is prod's config: never read
 # here.
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO_CONFIG = os.path.join(REPO_ROOT, CONFIG_FILENAME)
 
 
 def _load_prod_guard():
-    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
-    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
-    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    """inventory-hub/prod_guard.py (Group 68.4: the one test of what is prod; FCC itself reads it
+    too), loaded by its path, never by putting its folder on sys.path. One copy per process, kept in
+    sys.modules."""
+    path = os.path.join(REPO_ROOT, "inventory-hub", "prod_guard.py")
     mod = sys.modules.get("prod_guard")
     if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
             == os.path.normcase(path):

@@ -346,12 +346,15 @@ from print_monitor import (  # noqa: E402,F401
 
 
 if __name__ == '__main__':
+    # Group 68.4: dev's FCC never starts against prod's Spoolman (it exits with status 2 and says
+    # why, before anything below reads or writes Spoolman).
+    config_loader.refuse_dev_start()
     state.logger.info(f"🛠️ Server {VERSION} Started")
     # L293 — opt-in dev-mode auto-reload. Set `FCC_DEV=1` (or `true`) in
     # the dev environment to have werkzeug watch files and restart the
     # server on edits. Defaults to off so the TrueNAS prod image keeps
     # its current behavior (one long-lived process, no reload churn).
-    _dev = str(os.environ.get('FCC_DEV', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+    _dev = config_loader.dev_mode()
     # ALSO opt into Jinja2 template auto-reload in dev — without this,
     # `use_reloader=True` only re-execs the Python process on .py edits;
     # template (.html) edits stay cached by Jinja2 for the lifetime of the

@@ -164,9 +164,10 @@ CONFIG_JSON = os.path.join(REPO_ROOT, "config.json")
 
 
 def _load_prod_guard():
-    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
-    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
-    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    """inventory-hub/prod_guard.py (Group 68.4: the one test of what is prod; FCC itself reads it
+    too), loaded by its path, never by putting its folder on sys.path. One copy per process, kept in
+    sys.modules."""
+    path = os.path.join(REPO_ROOT, "inventory-hub", "prod_guard.py")
     mod = sys.modules.get("prod_guard")
     if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
             == os.path.normcase(path):
@@ -199,7 +200,7 @@ DEV_DATA_DIR = _env("FCC_REFRESH_DEV_DATA_DIR", os.path.join(HUB_DIR, "data"))
 STAGE_DIR = _env("FCC_REFRESH_STAGE_DIR",
                  os.path.join(REPO_ROOT, ".captures", "dev-refresh-" + datetime.date.today().isoformat()))
 
-# What prod is lives in the repo root's prod_guard.py (Group 68.4); these names stay for this
+# What prod is lives in inventory-hub/prod_guard.py (Group 68.4); these names stay for this
 # script's readers. Prod's share folders: never written, whatever the env says, on any host name.
 PROD_SHARE_FOLDERS = prod_guard.PROD_SHARE_FOLDERS
 PROD_SHARE = prod_guard.PROD_SHARE

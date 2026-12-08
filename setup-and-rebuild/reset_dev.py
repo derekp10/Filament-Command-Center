@@ -122,11 +122,12 @@ TIMEOUT = 15
 
 # Prod Spoolman: this script never sends it anything. Its port is refused on any host name (an alias
 # or a zero-padded port is still prod), and its known addresses besides. What prod is lives in the
-# repo root's prod_guard.py (Group 68.4); these names stay for the script's readers.
+# inventory-hub/prod_guard.py (Group 68.4); these names stay for the script's readers.
 def _load_prod_guard():
-    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
-    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
-    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    """inventory-hub/prod_guard.py (Group 68.4: the one test of what is prod; FCC itself reads it
+    too), loaded by its path, never by putting its folder on sys.path. One copy per process, kept in
+    sys.modules."""
+    path = os.path.join(REPO_ROOT, "inventory-hub", "prod_guard.py")
     mod = sys.modules.get("prod_guard")
     if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
             == os.path.normcase(path):
