@@ -180,8 +180,8 @@ def _post_failed(entity_type, key, name, there, why, answered, kept):
             _problem(f"{field} may not have been updated: {why}. If it wasn't, {kept()}")
         return
     _NOT_SET_UP.append(key)
-    sure = answered and there is False
-    _problem(f"{field} {'isn' + chr(39) + 't set up' if sure else 'may not be set up'}: {why}")
+    state = "isn't set up" if answered and there is False else "may not be set up"
+    _problem(f"{field} {state}: {why}")
 
 
 # --- API HELPER ---
