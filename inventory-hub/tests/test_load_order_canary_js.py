@@ -101,11 +101,21 @@ What it can't see:
     a fragment's children) once it is in the page, or under the element
     queried, a dummy included (Group 68.10: queries found only the
     templates' elements, and innerHTML built nothing). A script's HTML is
-    read plainly: tags and their attributes, nested as written (no implied
-    end tags; a tag written with /> closes itself; a <template>'s are its
-    content, outside the page; the text of a <script>, <style>, <textarea>
-    or <title> is skipped), and an element put beside one of the templates'
-    goes after the parent's own children. An id the templates don't have,
+    read as the HTML tokenizer reads its tags (Group 68's review, E5: a
+    repeated attribute's first value; a quote opens a value only right
+    after its '='; a void element closes itself, and /> only in an <svg>
+    or <math>; `</ x>` is a comment; the text of a <script>, <style>,
+    <textarea>, <title>, <noscript>, <iframe>, <xmp>, <noembed> or
+    <noframes> is skipped; a <template>'s elements are its content, outside
+    the page; a named character reference outside a short list stays as
+    written), but its tags nest as written: no implied end tags or
+    elements (a <tr> written in a <table> gets no <tbody>, and a <tr> or
+    <td> outside a table is built where a browser drops it). innerHTML
+    reads back what the element holds now, its own text first (E4: it gave
+    back the last string set, so += dropped children or brought old ones
+    back). An element put before one of the templates' own children goes
+    right before them all, and one put after one right after them all, in
+    its order (E3: after them all, in reverse order). An id the templates don't have,
     that no script put in the page, still gets a dummy element, as does one
     whose every element a script took out (code the stub never runs, such as
     a fetch answer, may build it), and a query under that dummy finds only
@@ -119,7 +129,9 @@ What it can't see:
     the pseudo-class, or the selector isn't valid at all) goes unseen, while
     indexing that empty list, or a query under the dummy, can still throw
     where a browser wouldn't (the stub's limit, said so in the failure). An
-    element's text and inline style are empty; the templates' elements nest
+    element's text is empty unless a script set it (textContent, innerText),
+    and the text in a script's HTML is dropped; inline style is always
+    empty; the templates' elements nest
     as their tags are written (no implied end tags), and one inside a Jinja
     block counts as there, as does an attribute (its value's Jinja taken
     out);
@@ -776,14 +788,16 @@ STUB_JS = r"""
   // other's from what scripts set. A page element sits where the templates put
   // it (parentK) unless a script took it out (gone) or put it elsewhere
   // (parent); an element a script built sits where a script put it, if anywhere.
-  // A child list (kids) holds records, and text nodes as given; an element is
-  // made from its record only when a script reaches it (elOf), so the HTML a
-  // script writes costs only its records.
+  // A child list holds records, and text nodes as given: front, what scripts
+  // put before the templates' own children (prepend, afterbegin, before one of
+  // them), and kids, what they put after them (the review of Group 68, E3: all
+  // went after them). An element is made from its record only when a script
+  // reaches it (elOf), so the HTML a script writes costs only its records.
   const recOf = new WeakMap();
   const RECS = new WeakSet();
   const newRec = (tag, k) => {
     const rec = { tag: String(tag || 'div').toLowerCase(), id: '', cls: new Set(), attrs: new Map(), k, parentK: -1,
-                  pageKids: [], kids: [], parent: null, gone: false, el: null, html: '', text: '', content: null };
+                  pageKids: [], front: [], kids: [], parent: null, gone: false, el: null, text: '', content: null };
     RECS.add(rec);
     if (rec.tag === 'template') rec.content = newRec('#fragment', -1);  // what it holds: its content, outside the page
     return rec;
@@ -847,15 +861,17 @@ STUB_JS = r"""
   const elOf = (rec) => rec.el || makeEl(rec.tag, '', rec);
   const nodeOf = (x) => (RECS.has(x) ? elOf(x) : x);         // a child list's entry, as a script sees it
   const recIn = (node) => (RECS.has(node) ? node : recOf.get(node));  // a node's record, if it is an element
-  // An element's children: a page element's from the templates (parsed, still
-  // in place), then those scripts put in.
-  const kidsOf = (rec) => {
-    const out = [];
+  // An element's children: those scripts put before the templates' own, a
+  // page element's from the templates (parsed, still in place), then those
+  // scripts put after them.
+  const kidItems = (rec) => {  // as records, and text nodes as given
+    const out = rec.front.slice();
     if (rec.k >= 0) {
-      for (const k of rec.pageKids) { const r = page.recs[k]; if (k < parsedUpTo && !r.gone && !r.parent) out.push(elOf(r)); }
+      for (const k of rec.pageKids) { const r = page.recs[k]; if (k < parsedUpTo && !r.gone && !r.parent) out.push(r); }
     }
-    return out.concat(rec.kids.map(nodeOf));
+    return out.concat(rec.kids);
   };
+  const kidsOf = (rec) => kidItems(rec).map(nodeOf);
   const connected = (rec) => {
     for (let r = rec, n = 0; r && n < 100000; n++) {
       if (r.k >= 0 && !r.parent) {
@@ -869,95 +885,210 @@ STUB_JS = r"""
     return false;
   };
   const takeOut = (r) => {
-    if (r.parent) { const a = r.parent.kids; const j = a.indexOf(r); if (j >= 0) a.splice(j, 1); r.parent = null; }
+    if (r.parent) {
+      for (const a of [r.parent.front, r.parent.kids]) { const j = a.indexOf(r); if (j >= 0) a.splice(j, 1); }
+      r.parent = null;
+    }
     if (r.k >= 0) r.gone = true;
   };
-  const adopt = (rec, child, first) => {
-    const r = recIn(child);
-    if (r && r.tag === '#fragment') {  // a fragment's children move, not the fragment
-      const kids = r.kids.slice();
-      (first ? kids.reverse() : kids).forEach((c) => adopt(rec, c, first));
-      return;
+  // A list of nodes as they go in: a fragment's children in place of the
+  // fragment (they move, not it), each as its record if it is an element.
+  const unpack = (nodes) => {
+    const out = [];
+    for (const n of nodes) {
+      const r = recIn(n);
+      if (r && r.tag === '#fragment') out.push(...r.front, ...r.kids); else out.push(r || n);
     }
-    if (r) takeOut(r);
-    if (first) rec.kids.unshift(r || child); else rec.kids.push(r || child);
-    if (r) r.parent = rec;
+    return out;
   };
-  // Puts child among p's children right before (or after) ref when ref is
-  // one a script put there; beside one of the templates' own children it
-  // goes after them all, where kidsOf lists what scripts put in.
-  const adoptBeside = (p, child, ref, after) => {
-    const r = recIn(child);
-    if (r && r.tag === '#fragment') {
-      const kids = r.kids.slice();
-      (after ? kids.reverse() : kids).forEach((c) => adoptBeside(p, c, ref, after));
-      return;
-    }
-    const item = r || child;
+  // Puts nodes, in their order, first or last among rec's children.
+  const adoptAll = (rec, nodes, first) => {
+    const items = unpack(nodes);
+    for (const x of items) if (RECS.has(x)) takeOut(x);
+    if (first) rec.front.unshift(...items); else rec.kids.push(...items);
+    for (const x of items) if (RECS.has(x)) x.parent = rec;
+  };
+  const adopt = (rec, child, first) => adoptAll(rec, [child], first);
+  // Puts nodes, in their order, among p's children right before (or after)
+  // ref. Beside one of the templates' own children they go right before (or
+  // after) them all: the stub keeps no script's child between two of the
+  // templates' (kidsOf). The review of Group 68 (E3): they went after them
+  // all, in reverse order.
+  const adoptBeside = (p, nodes, ref, after) => {
     const at = recIn(ref) || ref;
-    if (item === at) return;
-    if (r) takeOut(r);
-    const j = p.kids.indexOf(at);
-    if (j < 0) p.kids.push(item); else p.kids.splice(after ? j + 1 : j, 0, item);
-    if (r) r.parent = p;
+    const items = unpack(nodes).filter((x) => x !== at);
+    for (const x of items) if (RECS.has(x)) takeOut(x);
+    let list = p.front;
+    let j = list.indexOf(at);
+    if (j < 0) { list = p.kids; j = list.indexOf(at); }
+    if (j >= 0) list.splice(after ? j + 1 : j, 0, ...items);
+    else if (after) p.kids.unshift(...items);
+    else p.front.push(...items);
+    for (const x of items) if (RECS.has(x)) x.parent = p;
   };
   // insertAdjacentHTML / insertAdjacentElement: where the new elements go.
   const placeAdjacent = (el, rec, pos, nodes) => {
     const where = String(pos).toLowerCase();
-    if (where === 'beforeend') nodes.forEach((n) => adopt(rec, n));
-    else if (where === 'afterbegin') nodes.slice().reverse().forEach((n) => adopt(rec, n, true));
+    if (where === 'beforeend') adoptAll(rec, nodes, false);
+    else if (where === 'afterbegin') adoptAll(rec, nodes, true);
     else if (where === 'beforebegin' || where === 'afterend') {
       const p = parentRec(rec);
-      const after = where === 'afterend';
-      if (p) (after ? nodes.slice().reverse() : nodes).forEach((n) => adoptBeside(p, n, el, after));
+      if (p) adoptBeside(p, nodes, el, where === 'afterend');
     }
   };
-  // A plain reader of the HTML scripts write (innerHTML, insertAdjacentHTML):
-  // its elements, nested as written, each with its attributes. Text and
-  // comments are dropped; a void element, or a tag written with />, closes
-  // itself; an end tag closes up to its open match (one with none is
-  // ignored); a <script>, <style>, <textarea> or <title> holds only text,
-  // which is skipped; a <template>'s elements go into its content.
-  const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source',
-                             'track', 'wbr']);
-  const TEXT_ONLY = new Set(['script', 'style', 'textarea', 'title']);
-  const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
-  const unescapeHtml = (s) => String(s).replace(/&(#[xX][0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (m, e) => {
-    if (e[0] !== '#') return Object.prototype.hasOwnProperty.call(ENTITIES, e.toLowerCase()) ? ENTITIES[e.toLowerCase()] : m;
+  // A plain reader of the HTML scripts write (innerHTML, insertAdjacentHTML),
+  // its tags read as the HTML tokenizer reads them, by the templates' reader's
+  // rules (_scan_tag, _attr_dict, _INERT, _VOID; the review of Group 68, E5):
+  // its elements, nested as written, each with its attributes (a repeated
+  // one's first value; a quote opens a value only right after its '=', so
+  // title=Derek's is one value). Text and comments are dropped; a void element
+  // closes itself, and so does a tag ending in /> inside an <svg> or <math>
+  // (an HTML element's /> is ignored, as in a browser); an end tag closes up
+  // to its open match (one with none is ignored), and `</ x>` is a comment;
+  // a <script>, <style>, <textarea>, <title>, <noscript>, <iframe>, <xmp>,
+  // <noembed> or <noframes> holds only text, which is skipped; a
+  // <template>'s elements go into its content. A value's character
+  // references are read (numeric ones, and the named ones in ENTITIES, by
+  // their exact case); any other named one stays as written.
+  const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param',
+                             'source', 'track', 'wbr']);
+  const TEXT_ONLY = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed',
+                             'noframes']);
+  // Their text is written back as it is (innerHTML's getter); a <textarea>'s
+  // or a <title>'s is escaped, as a browser writes it.
+  const RAW_TEXT = new Set(['script', 'style', 'noscript', 'iframe', 'xmp', 'noembed', 'noframes']);
+  const FOREIGN = new Set(['svg', 'math']);
+  const ENTITIES = {
+    amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: '\u00a0',
+    hellip: '\u2026', mdash: '\u2014', ndash: '\u2013', middot: '\u00b7', bull: '\u2022', times: '\u00d7',
+    deg: '\u00b0', copy: '\u00a9', reg: '\u00ae', laquo: '\u00ab', raquo: '\u00bb', lsquo: '\u2018',
+    rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d', larr: '\u2190', rarr: '\u2192', uarr: '\u2191',
+    darr: '\u2193',
+  };
+  const unescapeHtml = (s) => String(s).replace(/&(#[xX][0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]*);/g, (m, e) => {
+    if (e[0] !== '#') return Object.prototype.hasOwnProperty.call(ENTITIES, e) ? ENTITIES[e] : m;
     const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
     return n >= 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : m;
   });
+  const SPACE = /[ \t\n\f\r]/;
+  const LETTER = /[A-Za-z]/;
+  // A tag's attributes, from just past its name to the '>' that ends it:
+  // {end, attrs: [[name, value]], slash (a '/' right before that '>')}, or null
+  // when the text ends first (a browser drops such a tag).
+  const readTag = (text, i) => {
+    const n = text.length;
+    const attrs = [];
+    while (i < n) {
+      const c = text[i];
+      if (c === '>') return { end: i + 1, attrs, slash: false };
+      if (c === '/' && text[i + 1] === '>') return { end: i + 2, attrs, slash: true };
+      if (SPACE.test(c) || c === '/') { i++; continue; }
+      let j = i + 1;  // its first character is the name's, even an '=' or a quote
+      while (j < n && !SPACE.test(text[j]) && !'/>='.includes(text[j])) j++;
+      const name = text.slice(i, j).toLowerCase();
+      let k = j;
+      while (k < n && SPACE.test(text[k])) k++;
+      let value = '';
+      i = j;
+      if (text[k] === '=') {
+        k++;
+        while (k < n && SPACE.test(text[k])) k++;
+        if (text[k] === '"' || text[k] === "'") {
+          const close = text.indexOf(text[k], k + 1);
+          if (close < 0) return null;
+          value = text.slice(k + 1, close);
+          i = close + 1;
+        } else {
+          let e = k;
+          while (e < n && !SPACE.test(text[e]) && text[e] !== '>') e++;
+          value = text.slice(k, e);
+          i = e;
+        }
+      }
+      attrs.push([name, unescapeHtml(value)]);
+    }
+    return null;
+  };
+  // Where a text-only element's text ends: its own end tag, `</name` then a
+  // space, '/' or '>' (any case), or -1.
+  const textEnd = (text, tag, from) => {
+    const low = text.toLowerCase();
+    for (let at = low.indexOf('</' + tag, from); at >= 0; at = low.indexOf('</' + tag, at + 1)) {
+      const after = text[at + 2 + tag.length];
+      if (after === undefined || after === '/' || after === '>' || SPACE.test(after)) return at;
+    }
+    return -1;
+  };
   const readHtml = (html) => {
     const text = String(html == null ? '' : html);
-    const tokens = /<!--[\s\S]*?(?:-->|$)|<\/\s*([A-Za-z][^\s\/>]*)[^>]*>|<([A-Za-z][^\s\/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+    const n = text.length;
     const holder = newRec('#fragment', -1);
     const open = [holder];
-    let m;
-    while ((m = tokens.exec(text))) {
-      if (m[1] === undefined && m[2] === undefined) continue;  // a comment
-      if (m[1] !== undefined) {
-        const t = m[1].toLowerCase();
-        for (let j = open.length - 1; j > 0; j--) if ((open[j].closes || open[j].tag) === t) { open.length = j; break; }
-        continue;
+    const inForeign = () => open.some((r) => FOREIGN.has(r.tag));
+    let i = 0;
+    while (i < n) {
+      i = text.indexOf('<', i);
+      if (i < 0) break;
+      const c = text[i + 1] || '';
+      if (text.startsWith('<!--', i)) {
+        const e = text.indexOf('-->', i + 4);
+        i = e < 0 ? n : e + 3;
+      } else if (c === '!' || c === '?') {  // a doctype, a CDATA section, ...: a comment, to the next '>'
+        const e = text.indexOf('>', i + 2);
+        i = e < 0 ? n : e + 1;
+      } else if (c === '/') {
+        const e = text.indexOf('>', i + 2);
+        if (LETTER.test(text[i + 2] || '')) {
+          let j = i + 3;
+          while (j < n && !SPACE.test(text[j]) && text[j] !== '/' && text[j] !== '>') j++;
+          const t = text.slice(i + 2, j).toLowerCase();
+          for (let k = open.length - 1; k > 0; k--) if ((open[k].closes || open[k].tag) === t) { open.length = k; break; }
+        }
+        i = e < 0 ? n : e + 1;  // `</>` is dropped, and `</ x>` is a comment
+      } else if (!LETTER.test(c)) {
+        i += 1;  // a '<' that starts no tag is text
+      } else {
+        let j = i + 2;
+        while (j < n && !SPACE.test(text[j]) && text[j] !== '/' && text[j] !== '>') j++;
+        const tag = text.slice(i + 1, j).toLowerCase();
+        const read = readTag(text, j);
+        if (!read) break;
+        const r = newRec(tag, -1);
+        for (const [a, v] of read.attrs) if (!r.attrs.has(a)) setRecAttr(r, a, v);
+        adopt(open[open.length - 1], r);
+        i = read.end;
+        if (TEXT_ONLY.has(tag) && !inForeign()) {
+          const close = textEnd(text, tag, i);
+          if (close < 0) break;
+          const gt = text.indexOf('>', close);
+          i = gt < 0 ? n : gt + 1;
+        } else if (!VOID_TAGS.has(tag) && !(read.slash && (FOREIGN.has(tag) || inForeign()))) {
+          open.push(tag === 'template' ? Object.assign(r.content, { closes: 'template' }) : r);
+        }
       }
-      const tag = m[2].toLowerCase();
-      const r = newRec(tag, -1);
-      const body = m[3] || '';
-      const attrs = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-      let a;
-      while ((a = attrs.exec(body))) setRecAttr(r, a[1], unescapeHtml(a[2] ?? a[3] ?? a[4] ?? ''));
-      adopt(open[open.length - 1], r);
-      if (TEXT_ONLY.has(tag)) {
-        const close = text.toLowerCase().indexOf('</' + tag, tokens.lastIndex);
-        if (close < 0) break;
-        const gt = text.indexOf('>', close);
-        tokens.lastIndex = gt < 0 ? text.length : gt + 1;
-        continue;
-      }
-      if (VOID_TAGS.has(tag) || /\/\s*$/.test(body)) continue;
-      open.push(tag === 'template' ? Object.assign(r.content, { closes: 'template' }) : r);
     }
     return holder.kids.slice();
+  };
+  // An element's children as HTML (innerHTML's getter; the review of Group
+  // 68, E4: it gave back the last string set, so += dropped children or
+  // brought back old ones): what kidsOf lists, each element with its
+  // attributes and its own children, a text node as text. An element's own
+  // text (textContent) is read as coming before its children. A <template>'s
+  // is its content's.
+  const escText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\u00a0/g, '&nbsp;');
+  const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\u00a0/g, '&nbsp;');
+  const outerHtml = (node) => {
+    const r = recIn(node);
+    if (!r) return node && node.nodeType === 3 ? escText(node.data ?? node.textContent ?? '') : '';
+    const attrs = Array.from(r.attrs).map(([a, v]) => ' ' + a + '="' + escAttr(v) + '"').join('');
+    return VOID_TAGS.has(r.tag) ? '<' + r.tag + attrs + '>'
+      : '<' + r.tag + attrs + '>' + innerHtml(r) + '</' + r.tag + '>';
+  };
+  const innerHtml = (rec) => {
+    const own = rec.content || rec;
+    const text = rec.text ? (RAW_TEXT.has(rec.tag) ? rec.text : escText(rec.text)) : '';
+    return text + kidItems(own).map(outerHtml).join('');
   };
   // A copy of an element's record: its attributes and, with deep, copies of
   // its children (a <template>'s content's too).
@@ -965,20 +1096,17 @@ STUB_JS = r"""
     const c = newRec(r.tag, -1);
     for (const [a, v] of r.attrs) setRecAttr(c, a, v);
     if (deep) {
-      if (r.k >= 0) {
-        for (const k of r.pageKids) {
-          const p = page.recs[k];
-          if (k < parsedUpTo && !p.gone && !p.parent) adopt(c, cloneRec(p, true));
-        }
-      }
-      for (const x of r.kids) if (RECS.has(x)) adopt(c, cloneRec(x, true));
-      if (r.content) for (const x of r.content.kids) if (RECS.has(x)) adopt(c.content, cloneRec(x, true));
+      for (const x of kidItems(r)) if (RECS.has(x)) adopt(c, cloneRec(x, true));
+      if (r.content) for (const x of kidItems(r.content)) if (RECS.has(x)) adopt(c.content, cloneRec(x, true));
     }
     return c;
   };
+  // Takes every child out, and the element's own text (E4: a text set before
+  // stayed, and innerHTML's getter wrote it back).
   const clearKids = (rec) => {
-    for (const c of rec.kids.splice(0)) if (RECS.has(c)) c.parent = null;
+    for (const c of rec.front.splice(0).concat(rec.kids.splice(0))) if (RECS.has(c)) c.parent = null;
     if (rec.k >= 0) for (const k of rec.pageKids) if (k < parsedUpTo && !page.recs[k].parent) page.recs[k].gone = true;
+    rec.text = '';
   };
   const sibling = (el, rec, step) => {
     const p = parentRec(rec);
@@ -997,22 +1125,22 @@ STUB_JS = r"""
       offsetWidth: 0, offsetHeight: 0, offsetTop: 0, offsetLeft: 0, offsetParent: null,
       clientWidth: 0, clientHeight: 0, scrollWidth: 0, scrollHeight: 0, scrollTop: 0, scrollLeft: 0,
       selectionStart: 0, selectionEnd: 0, selectedIndex: -1,
-      appendChild(c) { adopt(rec, c); return c; }, append(...c) { c.forEach((x) => adopt(rec, x)); },
-      prepend(...c) { c.slice().reverse().forEach((x) => adopt(rec, x, true)); },
+      appendChild(c) { adopt(rec, c); return c; }, append(...c) { adoptAll(rec, c, false); },
+      prepend(...c) { adoptAll(rec, c, true); },
       removeChild(c) { const r = recOf.get(c); if (r) takeOut(r); return c; },
       replaceChild(c, old) {
         const r = recOf.get(old);
-        if (r) { adoptBeside(rec, c, old, false); takeOut(r); } else adopt(rec, c);
+        if (r) { adoptBeside(rec, [c], old, false); takeOut(r); } else adopt(rec, c);
         return old;
       },
-      insertBefore(c, ref) { if (ref) adoptBeside(rec, c, ref, false); else adopt(rec, c); return c; },
+      insertBefore(c, ref) { if (ref) adoptBeside(rec, [c], ref, false); else adopt(rec, c); return c; },
       insertAdjacentHTML(pos, html) { placeAdjacent(el, rec, pos, readHtml(html)); },
       insertAdjacentElement(pos, e) { placeAdjacent(el, rec, pos, [e]); return e; }, insertAdjacentText: noop,
       remove() { takeOut(rec); },
-      replaceWith(...c) { const p = parentRec(rec); if (p) c.forEach((x) => adoptBeside(p, x, el, false)); takeOut(rec); },
-      before(...c) { const p = parentRec(rec); if (p) c.forEach((x) => adoptBeside(p, x, el, false)); },
-      after(...c) { const p = parentRec(rec); if (p) c.slice().reverse().forEach((x) => adoptBeside(p, x, el, true)); },
-      replaceChildren(...c) { clearKids(rec); c.forEach((x) => adopt(rec, x)); },
+      replaceWith(...c) { const p = parentRec(rec); if (p) adoptBeside(p, c, el, false); takeOut(rec); },
+      before(...c) { const p = parentRec(rec); if (p) adoptBeside(p, c, el, false); },
+      after(...c) { const p = parentRec(rec); if (p) adoptBeside(p, c, el, true); },
+      replaceChildren(...c) { clearKids(rec); adoptAll(rec, c, false); },
       cloneNode(deep) { return elOf(cloneRec(rec, !!deep)); },
       setAttribute(a, v) { const n = String(a).toLowerCase(); const s = String(v); rec.attrs.set(n, s); reflect(el, rec, n, s); },
       getAttribute(a) { const n = String(a).toLowerCase(); return rec.attrs.has(n) ? rec.attrs.get(n) : null; },
@@ -1043,11 +1171,11 @@ STUB_JS = r"""
     Object.defineProperties(el, {
       id: kept(() => rec.id, (v) => { rec.id = String(v); rec.attrs.set('id', rec.id); }),
       className: kept(() => Array.from(rec.cls).join(' '), (v) => { setClasses(rec, v); rec.attrs.set('class', String(v)); }),
-      innerHTML: kept(() => rec.html, (v) => {
+      innerHTML: kept(() => innerHtml(rec), (v) => {
+        if (TEXT_ONLY.has(rec.tag)) { clearKids(rec); rec.text = String(v); return; }  // it holds only text
         const into = rec.content || rec;  // a <template>'s go into its content
         clearKids(into);
-        rec.html = String(v);
-        for (const c of readHtml(rec.html)) adopt(into, c);
+        adoptAll(into, readHtml(v), false);
       }),
       innerText: kept(() => rec.text, (v) => { clearKids(rec); rec.text = String(v); }),
       textContent: kept(() => rec.text, (v) => { clearKids(rec); rec.text = String(v); }),
@@ -1247,6 +1375,7 @@ STUB_JS = r"""
           if (k < parsedUpTo && !c.gone && !c.parent) stack.push(c);
         }
       }
+      for (let j = r.front.length - 1; j >= 0; j--) { const c = r.front[j]; if (RECS.has(c)) stack.push(c); }
     };
     pushKids(rec);
     while (stack.length) {
@@ -3374,6 +3503,103 @@ def test_the_stub_finds_what_scripts_build(tmp_path):
         "</body></html>\n")})
     scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
     result = run_page(scripts, tmp_path, "built-dom")
+    assert result["errors"] == [], _msg(result["errors"])
+
+
+STUB_AS_A_BROWSER = r"""
+(function () {
+  const fail = (what) => { throw new Error(what); };
+  const classes = (list) => Array.from(list).map((e) => e.className).join(' ');
+  // E3: nodes put beside one of the templates' own elements keep their order,
+  // and afterbegin, prepend and before() go before the templates' own.
+  const host = document.getElementById('host');
+  const anchor = document.getElementById('anchor');
+  const own2 = host.querySelector('.own2');
+  anchor.insertAdjacentHTML('afterend', '<b class="a"></b><b class="b"></b>');
+  if (classes(host.querySelectorAll('b')) !== 'a b') fail('afterend: ' + classes(host.querySelectorAll('b')));
+  const x1 = document.createElement('i'); x1.className = 'x1';
+  const x2 = document.createElement('i'); x2.className = 'x2';
+  own2.after(x1, x2);
+  if (own2.nextElementSibling !== x1 || x1.nextElementSibling !== x2) fail('after(x1, x2)');
+  host.insertAdjacentHTML('afterbegin', '<u class="first"></u>');
+  if (host.firstElementChild.className !== 'first') fail('afterbegin: ' + host.firstElementChild.className);
+  if (host.querySelector('span, u').tagName !== 'U') fail('afterbegin: not first in document order');
+  const p1 = document.createElement('p'); p1.className = 'p1';
+  const p2 = document.createElement('p'); p2.className = 'p2';
+  host.prepend(p1, p2);
+  if (host.children[0] !== p1 || host.children[1] !== p2) fail('prepend(p1, p2)');
+  const y = document.createElement('em'); y.className = 'y';
+  anchor.before(y);
+  if (anchor.previousElementSibling !== y) fail('before()');
+  // E4: innerHTML reads back what the element holds now.
+  const box = document.getElementById('box');
+  box.innerHTML = '<ul class="u"><li class="a"></li></ul>';
+  const ul = box.querySelector('ul');
+  if (ul.innerHTML !== '<li class="a"></li>') fail('read back: ' + ul.innerHTML);
+  ul.innerHTML += '<li class="b"></li>';
+  if (classes(box.querySelectorAll('li')) !== 'a b') fail('+=: ' + classes(box.querySelectorAll('li')));
+  box.innerHTML = '<i class="old"></i>';
+  box.textContent = '';
+  box.innerHTML += '<i class="new"></i>';
+  if (classes(box.querySelectorAll('i')) !== 'new') fail('textContent, then +=');
+  box.innerHTML = '<i class="old"></i>';
+  box.replaceChildren();
+  box.innerHTML += '<i class="new"></i>';
+  if (classes(box.querySelectorAll('i')) !== 'new') fail('replaceChildren, then +=');
+  box.innerHTML = '';
+  const em = document.createElement('em'); em.className = 'appended';
+  box.appendChild(em);
+  box.innerHTML += '<i class="new"></i>';
+  if (classes(box.children) !== 'appended new') fail('appendChild, then +=: ' + classes(box.children));
+  const tpl = document.getElementById('tpl');
+  tpl.innerHTML += '<i class="added"></i>';
+  if (!tpl.querySelector('span.kept') || tpl.lastElementChild.className !== 'added') fail('+= on a template element');
+  box.textContent = 'a<b & c';
+  if (box.innerHTML !== 'a&lt;b &amp; c') fail('text read back: ' + box.innerHTML);
+  // E5: a script's HTML read as the HTML tokenizer reads it.
+  box.innerHTML = '<span class="first" class="second"></span>';
+  if (box.firstElementChild.className !== 'first') fail('a repeated attribute');
+  box.innerHTML = '<noscript><b id="ns-b"></b></noscript><b class="after-ns"></b>';
+  if (box.querySelector('#ns-b') || !box.querySelector('.after-ns')) fail('noscript holds text');
+  box.innerHTML = '<param name=a><div class=after-param></div>';
+  if (box.querySelector('.after-param').parentNode !== box) fail('param is void');
+  box.innerHTML = '<b title=Derek\'s class="q1">x</b><i class="q2"></i><s class="q3" title=\'z\'></s>';
+  const q1 = box.querySelector('b.q1');
+  if (!q1 || q1.getAttribute('title') !== "Derek's" || box.querySelectorAll('i.q2, s.q3').length !== 2)
+    fail('a quote opens a value only after =');
+  box.innerHTML = '<a href=/x/><i class=in></i></a>';
+  if (!box.querySelector('a > i.in')) fail('an unquoted value ending in /');
+  box.innerHTML = '<div class=o></ div><p class=after></p></div>';
+  if (!box.querySelector('div.o > p.after')) fail('</ div> is a comment');
+  box.innerHTML = '<i data-x="a&hellip;" data-y="a&NBSP;" data-z="&#x41;&amp;"></i>';
+  const refs = box.firstElementChild;
+  if (refs.getAttribute('data-x') !== 'a…' || refs.getAttribute('data-y') !== 'a&NBSP;'
+      || refs.getAttribute('data-z') !== 'A&') fail('character references');
+  box.innerHTML = '<svg><path class="p1"/><path class="p2"/></svg><span class="s1"/><i class="s2"></i>';
+  if (box.querySelector('path.p2').parentNode.tagName !== 'SVG') fail('/> closes a tag in an svg');
+  if (!box.querySelector('span.s1 > i.s2')) fail('/> on an HTML element is ignored');
+})();
+"""
+
+
+def test_the_stub_places_and_reads_html_as_a_browser_does(tmp_path):
+    """The review of Group 68 (E3, E4, E5), each check a throw from inside the
+    page's own script: nodes put beside one of the templates' own elements keep
+    their order, and afterbegin, prepend and before() go before the templates'
+    own children; innerHTML reads back what the element holds now, so += keeps
+    what is there and nothing else; and a script's HTML is read as the HTML
+    tokenizer reads it (a repeated attribute's first value, a quote only after
+    '=', <noscript>'s text, a void <param>, an unquoted value ending in '/',
+    `</ x>`, named references by their case, /> only in an <svg>)."""
+    templates = _templates(tmp_path, {"page.html": (
+        "<!DOCTYPE html>\n<html><head></head>\n<body>\n"
+        "<div id=\"host\"><span id=\"anchor\">x</span><span class=\"own2\">y</span></div>\n"
+        "<div id=\"tpl\"><span class=\"kept\">k</span></div>\n"
+        "<div id=\"box\"></div>\n"
+        "<script>" + STUB_AS_A_BROWSER + "</script>\n"
+        "</body></html>\n")})
+    scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
+    result = run_page(scripts, tmp_path, "stub-as-a-browser")
     assert result["errors"] == [], _msg(result["errors"])
 
 
