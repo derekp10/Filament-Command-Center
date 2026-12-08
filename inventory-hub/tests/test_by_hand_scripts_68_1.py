@@ -14,9 +14,14 @@ names prod Spoolman's port or prod FCC's address, reaches the one prod guard
 (inventory-hub/prod_guard.py, directly or through utilities/project_config.py), unless it is
 allowed below with its reason. What the canary can't see: an address built from pieces (a host in
 one variable, ":8000" in another) doesn't name prod to it, though such a script's writes still
-need the guard; a write sent through a module other than requests or urllib (http.client, a
-subprocess running curl); and a call of the guard that doesn't guard the request (one run on
-another address).
+need the guard; a write sent through a module other than requests or urllib (http.client, httpx,
+a subprocess running curl); a Session or a urllib Request made somewhere the script can't be read
+for it (a helper's return value, a parameter, another module) and written through there; a verb
+chosen into a variable and fetched by name (`getattr(requests, verb)`); and a call of the guard
+that doesn't guard the request (one run on another address). `sends_a_write` lists the forms it
+sees (Group 68's review, C4: its list said "any import form" and missed urlopen with a body, a
+Session called straight off its making, an aliased or self-held Session and a Request given its
+method after it was made).
 
 Offline: each script is loaded by its path, every request is recorded and answered here, never sent.
 """
@@ -545,17 +550,41 @@ def _base_name(node):
     return node.id if isinstance(node, ast.Name) else None
 
 
+def _dotted(node):
+    """`a.b.c` as text for a chain of attributes on a name (`s`, `self.s`), else None."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _is_get_or_head(node):
+    return isinstance(node, ast.Constant) and str(node.value).upper() in ("GET", "HEAD")
+
+
 def sends_a_write(tree):
     """Whether a script sends anything but a read: a requests write verb in any import form
-    (`requests.post`, `import requests as r`, `from requests import post`, `requests.api.post`, a
-    requests Session), `requests.request`, or a urllib Request with a body or a method that isn't
-    GET or HEAD (the refresh's way)."""
-    req_names, verb_names, session_names, urlreq_names = set(), set(), set(), set()
+    (`requests.post`, `import requests as r`, `from requests import post`, `requests.api.post`,
+    `getattr(requests, "post")`), `requests.request`, a requests Session's write (the Session made
+    by `requests.Session()` or `from requests import Session` under any name, kept in a name, an
+    attribute such as `self.s`, an annotated name or a `with`, or called straight off its making),
+    a urllib Request with a body or a method that isn't GET or HEAD (the refresh's way), or given
+    one after it is made (`req.method = "POST"`, `req.data = ...`), and `urlopen` with a body, in
+    any import form of urllib.request (Group 68's review, C4)."""
+    req_names, verb_names, session_names = set(), set(), set()
+    urllib_names, urlreq_names, urlopen_names = {"urllib"}, set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
-                if a.name.split(".")[0] == "requests":
+                top = a.name.split(".")[0]
+                if top == "requests":
                     req_names.add(a.asname or "requests")
+                elif top == "urllib" and a.asname:
+                    urllib_names.add(a.asname)
         elif isinstance(node, ast.ImportFrom) and node.module:
             if node.module.split(".")[0] == "requests":
                 for a in node.names:
@@ -565,37 +594,72 @@ def sends_a_write(tree):
                         session_names.add(a.asname or a.name)
                     elif a.name in ("api", "sessions"):
                         req_names.add(a.asname or a.name)
-            if node.module == "urllib.request":
+            elif node.module == "urllib":
+                for a in node.names:
+                    if a.name == "request":
+                        urllib_names.add(a.asname or a.name)
+            elif node.module == "urllib.request":
                 for a in node.names:
                     if a.name == "Request":
                         urlreq_names.add(a.asname or a.name)
-    sessions = set()
+                    elif a.name == "urlopen":
+                        urlopen_names.add(a.asname or a.name)
+
+    def makes(value, attr, names):
+        """Whether `value` calls urllib's or requests' `attr` (Session, Request) in an import form."""
+        if not isinstance(value, ast.Call):
+            return False
+        func = value.func
+        if isinstance(func, ast.Attribute):
+            return func.attr in attr and _base_name(func) in (req_names if "Session" in attr
+                                                              else urllib_names)
+        return isinstance(func, ast.Name) and func.id in names
+
+    sessions, url_requests = set(), set()
     for node in ast.walk(tree):
-        value = None
-        targets = []
+        value, targets = None, []
         if isinstance(node, ast.Assign):
             value, targets = node.value, node.targets
+        elif isinstance(node, ast.AnnAssign):
+            value, targets = node.value, [node.target]
         elif isinstance(node, ast.withitem):
             value, targets = node.context_expr, [node.optional_vars] if node.optional_vars else []
-        if isinstance(value, ast.Call) and (
-                _call_name(value.func) in ("Session", "session")
-                and (_base_name(value.func) in req_names or _call_name(value.func) in session_names)):
-            sessions.update(t.id for t in targets if isinstance(t, ast.Name))
+        held = {_dotted(t) for t in targets} - {None}
+        if makes(value, ("Session", "session"), session_names):
+            sessions.update(held)
+        if makes(value, ("Request",), urlreq_names):
+            url_requests.update(held)
+
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                if (isinstance(t, ast.Attribute) and _dotted(t.value) in url_requests
+                        and (t.attr == "data" or (t.attr == "method" and not _is_get_or_head(node.value)))):
+                    return True
+            continue
         if not isinstance(node, ast.Call):
             continue
-        name, base = _call_name(node.func), _base_name(node.func)
-        if isinstance(node.func, ast.Attribute) and name in WRITE_VERBS and (
-                base in req_names or base in sessions):
+        func = node.func
+        name = _call_name(func)
+        if isinstance(func, ast.Attribute) and name in WRITE_VERBS and (
+                _base_name(func) in req_names or _dotted(func.value) in sessions
+                or makes(func.value, ("Session", "session"), session_names)):
             return True
-        if isinstance(node.func, ast.Name) and name in verb_names:
+        if isinstance(func, ast.Name) and name in verb_names:
             return True
-        if name == "Request" and (base == "urllib" or name in urlreq_names
-                                  or (isinstance(node.func, ast.Name) and name in urlreq_names)):
+        if (isinstance(func, ast.Call) and _call_name(func.func) == "getattr" and len(func.args) >= 2
+                and isinstance(func.args[1], ast.Constant) and func.args[1].value in WRITE_VERBS
+                and (_base_name(func.args[0]) in req_names or _dotted(func.args[0]) in sessions)):
+            return True
+        if ((isinstance(func, ast.Attribute) and name == "urlopen" and _base_name(func) in urllib_names)
+                or (isinstance(func, ast.Name) and name in urlopen_names)):
+            if len(node.args) >= 2 or any(k.arg == "data" for k in node.keywords):
+                return True
+        if makes(node, ("Request",), urlreq_names):
             kw = {k.arg: k.value for k in node.keywords}
             method = kw.get("method")
-            if method is not None and not (isinstance(method, ast.Constant)
-                                           and str(method.value).upper() in ("GET", "HEAD")):
+            if method is not None and not _is_get_or_head(method):
                 return True
             if method is None and (kw.get("data") is not None or len(node.args) >= 2):
                 return True
@@ -649,6 +713,23 @@ def _scripts_outside_the_app():
     ("import requests\nwith requests.Session() as s:\n    s.delete('http://x')", True),
     ("import urllib.request\nurllib.request.Request('http://x', data=b'{}', method=m)", True),
     ("from urllib.request import Request\nRequest('http://x', b'{}')", True),
+    # Group 68's review, C4: the forms the canary missed.
+    ("import urllib.request\nurllib.request.urlopen('http://x', data=b'{}')", True),
+    ("from urllib.request import urlopen as go\ngo('http://x', b'{}')", True),
+    ("from urllib import request\nrequest.urlopen('http://x', b'{}')", True),
+    ("import urllib.request as ur\nur.Request('http://x', data=b'{}')", True),
+    ("from urllib.request import Request\nreq = Request('http://x')\nreq.method = 'POST'", True),
+    ("from urllib.request import Request\nreq = Request('http://x')\nreq.data = b'{}'", True),
+    ("import requests\nrequests.Session().post('http://x')", True),
+    ("from requests import Session as S\ns = S()\ns.put('http://x')", True),
+    ("import requests\nclass C:\n    def __init__(self):\n        self.s = requests.Session()\n"
+     "    def go(self):\n        self.s.patch('http://x')", True),
+    ("import requests\ns: requests.Session = requests.Session()\ns.delete('http://x')", True),
+    ("import requests\ngetattr(requests, 'post')('http://x')", True),
+    ("import urllib.request\nurllib.request.urlopen('http://x', timeout=5)", False),
+    ("from urllib.request import Request\nreq = Request('http://x')\nreq.method = 'GET'", False),
+    ("import requests\ngetattr(requests, 'get')('http://x')", False),
+    ("import requests\ns = requests.Session()\ns.get('http://x')", False),
     ("import requests\nrequests.get('http://x', timeout=5)", False),
     ("import urllib.request\nurllib.request.Request('http://x', method='GET')", False),
     ("import queue\nq = queue.Queue()\nq.put(1)", False),
