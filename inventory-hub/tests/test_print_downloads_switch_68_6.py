@@ -136,7 +136,18 @@ def test_each_spelling_of_off_turns_downloads_off(monkeypatch, value):
     assert prusalink_api.print_file_downloads_on() is False
 
 
-@pytest.mark.parametrize("value", [None, "", "on", "1", "true", "yes", "of", "nope", "disabled"])
+@pytest.mark.parametrize("value", ['"off"', "'OFF'", '" no "', "'0'"])
+def test_a_quoted_off_turns_downloads_off(monkeypatch, value):
+    """Group 68's review, C5: Compose's list form keeps quotes as part of the value
+    (`- FCC_PRINT_FILE_DOWNLOADS="off"` sets the six characters "off" with its quotes), so a
+    quoted edit of dev's line read as on and dev downloaded again, silently. One pair of matching
+    quotes around the word is dropped. RED on ecfdb201."""
+    monkeypatch.setenv(SWITCH, value)
+    assert prusalink_api.print_file_downloads_on() is False
+
+
+@pytest.mark.parametrize("value", [None, "", "on", "1", "true", "yes", "of", "nope", "disabled",
+                                   '"off', "\"off'"])
 def test_anything_else_unset_included_leaves_them_on(monkeypatch, value):
     if value is None:
         monkeypatch.delenv(SWITCH, raising=False)
@@ -338,6 +349,27 @@ def test_the_start_counts_the_prints_waiting_in_the_queue(off, hub_warnings, cou
 
 
 def test_the_start_says_nothing_with_downloads_on(hub_warnings, logs):
+    print_monitor._note_print_file_downloads_off()
+    assert hub_warnings == [] and logs == []
+
+
+@pytest.mark.parametrize("value", ["of", "disabled", "Off.", "n", '"of"'])
+def test_the_start_says_a_value_it_reads_as_neither(monkeypatch, hub_warnings, logs, value):
+    """Group 68's review, C5: a value set but read as neither off nor on leaves downloads on, as prod
+    has them; FCC's start now says so in hub.log, naming the value, where it said nothing and the
+    first print end charged on dev. RED on ecfdb201."""
+    monkeypatch.setenv(SWITCH, value)
+    print_monitor._note_print_file_downloads_off()
+    assert hub_warnings == [
+        f"FCC_PRINT_FILE_DOWNLOADS is {value!r}, which FCC reads as neither off (off, 0, false or no) "
+        f"nor on (on, 1, true or yes), so print-file downloads are on: this FCC charges prints as "
+        f"prod does."]
+    assert logs == []
+
+
+@pytest.mark.parametrize("value", ["on", "1", "TRUE", " yes ", "", "'on'"])
+def test_the_start_says_nothing_for_a_value_it_reads_as_on(monkeypatch, hub_warnings, logs, value):
+    monkeypatch.setenv(SWITCH, value)
     print_monitor._note_print_file_downloads_off()
     assert hub_warnings == [] and logs == []
 

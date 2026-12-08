@@ -122,21 +122,50 @@ def footer_usage_present(gcode_content: str) -> bool:
 # no print file and charges no print, while its printer states, its print latch and
 # its printing questions go on as before. Prod never sets it: unset means on.
 _DOWNLOADS_OFF_WORDS = ("off", "0", "false", "no")
+_DOWNLOADS_ON_WORDS = ("on", "1", "true", "yes", "")
+
+
+def _downloads_switch_word():
+    """FCC_PRINT_FILE_DOWNLOADS as FCC reads it: None when unset, else its word,
+    lower-cased, spaces and one pair of matching quotes around it dropped (Group
+    68's review, C5: Compose's list form keeps quotes as part of the value, so a
+    quoted edit of dev's line, `- FCC_PRINT_FILE_DOWNLOADS="off"`, read as on)."""
+    value = os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
+    if value is None:
+        return None
+    word = str(value).strip()
+    if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'":
+        word = word[1:-1].strip()
+    return word.lower()
 
 
 def print_file_downloads_on() -> bool:
     """False only when FCC_PRINT_FILE_DOWNLOADS reads off, 0, false or no (any
-    case, spaces around it ignored); anything else, unset included, is on, as
-    prod has always been. Read at each call, so a test can set it. Never raises.
-    It lives here, beside the download it stops, because prusalink_api imports
-    nothing of FCC's: the print monitor's gates call it module-qualified."""
+    case, spaces and one pair of quotes around it ignored); anything else, unset
+    included, is on, as prod has always been (FCC's start names a value it reads
+    as neither: print_file_downloads_unread). Read at each call, so a test can set
+    it. Never raises. It lives here, beside the download it stops, because
+    prusalink_api imports nothing of FCC's: the print monitor's gates call it
+    module-qualified."""
     try:
-        value = os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
-        if value is None:
-            return True
-        return str(value).strip().lower() not in _DOWNLOADS_OFF_WORDS
+        word = _downloads_switch_word()
+        return word is None or word not in _DOWNLOADS_OFF_WORDS
     except Exception:
         return True
+
+
+def print_file_downloads_unread():
+    """FCC_PRINT_FILE_DOWNLOADS as it is set, when FCC reads it as neither off nor
+    on (on, 1, true, yes, or blank), so downloads are on; else None. For FCC's start
+    note (Group 68's review, C5: a typo, "of", left dev downloading, silently).
+    Never raises."""
+    try:
+        word = _downloads_switch_word()
+        if word is None or word in _DOWNLOADS_OFF_WORDS or word in _DOWNLOADS_ON_WORDS:
+            return None
+        return os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
+    except Exception:
+        return None
 
 
 # --- Cancelled-print partial usage (FilaBridge absorption §9.2, slice 3) ------

@@ -2893,10 +2893,18 @@ def _cancel_monitor_loop():
 def _note_print_file_downloads_off():
     """Group 68.6: at FCC's start, one hub.log WARNING when this FCC downloads no
     print file (dev's FCC_PRINT_FILE_DOWNLOADS=off), with how many prints wait in
-    its download queue until downloads are on again. Not in the Activity Log: dev's
-    reloader starts FCC again at every save. Writes nothing else; never raises."""
+    its download queue until downloads are on again; and one when the switch is set
+    to a value FCC reads as neither off nor on, so downloads are on (Group 68's
+    review, C5). Not in the Activity Log: dev's reloader starts FCC again at every
+    save. Writes nothing else; never raises."""
     try:
         if prusalink_api.print_file_downloads_on():
+            odd = prusalink_api.print_file_downloads_unread()
+            if odd is not None:
+                state.logger.warning(
+                    f"FCC_PRINT_FILE_DOWNLOADS is {odd!r}, which FCC reads as neither off (off, 0, "
+                    f"false or no) nor on (on, 1, true or yes), so print-file downloads are on: this "
+                    f"FCC charges prints as prod does.")
             return
         waiting = ""
         try:
