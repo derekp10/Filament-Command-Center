@@ -1,0 +1,528 @@
+"""Group 68.1: no old script writes by accident.
+
+The by-hand scripts that stay (utilities/export_to_csv.py, update_from_csv.py, dump_spoolman.py and
+audit_duplicates.py) send nothing when imported, use dev's Spoolman unless told otherwise, refuse
+prod before any request (however it was named: DEV_SPOOLMAN_URL, the repo-root config.json or an
+argument; a reader takes prod only with --prod), and the one that writes does a dry run unless
+--apply. update_from_csv.py writes only the comment, the used weight and the extra fields its sheet
+changed, each extra in its wire form by its field's type, and never the location, the archived flag
+or FCC's own slot and trail fields.
+
+And a source canary: every script outside inventory-hub/ (utilities/, setup-and-rebuild/, the repo
+root, ptouch-data-pullers/, docs/ and any folder added later) that sends a write to a server, or
+names prod Spoolman's port or prod FCC's address, reaches the one prod guard
+(inventory-hub/prod_guard.py, directly or through utilities/project_config.py), unless it is
+allowed below with its reason. What the canary can't see: an address built from pieces (a host in
+one variable, ":8000" in another) doesn't name prod to it, though such a script's writes still
+need the guard; a write sent through a module other than requests or urllib (http.client, a
+subprocess running curl); and a call of the guard that doesn't guard the request (one run on
+another address).
+
+Offline: each script is loaded by its path, every request is recorded and answered here, never sent.
+"""
+import ast
+import copy
+import csv
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import types
+from urllib.parse import urlsplit
+
+import pytest
+
+HUB = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+REPO = os.path.dirname(HUB)
+UTILITIES = os.path.join(REPO, "utilities")
+KEPT = ("export_to_csv", "update_from_csv", "dump_spoolman", "audit_duplicates")
+PROD = "http://192.168.1.29:7912"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Answer:
+    def __init__(self, data, status=200):
+        self._data = data
+        self.status_code = status
+        self.text = json.dumps(data)
+
+    def json(self):
+        return copy.deepcopy(self._data)
+
+
+@pytest.fixture
+def scripts(monkeypatch, tmp_path):
+    """utilities/ loaded by path: project_config reading a made-up repo config.json (none until
+    `config` writes one), DEV_SPOOLMAN_URL unset, and every request recorded and answered from
+    `answers` (by the URL's path), never sent."""
+    monkeypatch.delenv("DEV_SPOOLMAN_URL", raising=False)
+    pc = _load("project_config", os.path.join(UTILITIES, "project_config.py"))
+    monkeypatch.setitem(sys.modules, "project_config", pc)
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(pc, "REPO_CONFIG", str(config))
+    sent = []
+    answers = {}
+
+    import requests
+    import urllib.request
+
+    def recorder(method):
+        def call(url, *args, **kwargs):
+            sent.append(types.SimpleNamespace(method=method, url=url, kwargs=kwargs))
+            path = urlsplit(url).path
+            if method == "GET":
+                return _Answer(answers.get(path, []))
+            return _Answer({"id": 0})
+        return call
+
+    for verb in ("get", "post", "patch", "put", "delete"):
+        monkeypatch.setattr(requests, verb, recorder(verb.upper()))
+
+    def tripwire(*args, **kwargs):
+        raise AssertionError("a request went past the recording stand-ins")
+
+    monkeypatch.setattr(requests.Session, "request", tripwire)
+    monkeypatch.setattr(urllib.request, "urlopen", tripwire)
+
+    def write_config(obj):
+        config.write_text(json.dumps(obj), encoding="utf-8")
+
+    def load(name):
+        return _load("by_hand_" + name, os.path.join(UTILITIES, name + ".py"))
+
+    return types.SimpleNamespace(load=load, sent=sent, answers=answers, config=write_config,
+                                 pc=pc, tmp=tmp_path)
+
+
+def _sheet(tmp_path, rows, name="edited.csv"):
+    headers = []
+    for row in rows:
+        for k in row:
+            if k not in headers:
+                headers.append(k)
+    path = tmp_path / name
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=headers)
+        writer.writeheader()
+        writer.writerows(rows)
+    return str(path)
+
+
+# --- each kept script: no request at import, dev by default, prod refused --------------------------
+
+@pytest.mark.parametrize("name", KEPT + ("project_config",))
+def test_importing_a_kept_script_sends_nothing(scripts, name):
+    scripts.load(name)
+    assert scripts.sent == []
+
+
+def _argv(scripts, name):
+    if name == "update_from_csv":
+        return [_sheet(scripts.tmp, [{"SpoolID": "5", "comment": "x"}])]
+    return ["--out", str(scripts.tmp)]
+
+
+@pytest.mark.parametrize("name", ("export_to_csv", "dump_spoolman", "update_from_csv"))
+@pytest.mark.parametrize("way", ("DEV_SPOOLMAN_URL", "config.json", "--spoolman"))
+def test_a_kept_script_aimed_at_prod_exits_2_before_any_request(scripts, monkeypatch, capsys, name, way):
+    argv = _argv(scripts, name)
+    if way == "DEV_SPOOLMAN_URL":
+        monkeypatch.setenv("DEV_SPOOLMAN_URL", "http://truenas.lan:07912")
+    elif way == "config.json":
+        scripts.config({"server_ip": "TRUENAS", "spoolman_port": 7912})
+    else:
+        argv += ["--spoolman", PROD]
+    mod = scripts.load(name)
+    with pytest.raises(SystemExit) as stopped:
+        mod.main(argv)
+    assert stopped.value.code == 2
+    assert scripts.sent == []
+    assert "REFUSED" in capsys.readouterr().out
+
+
+def test_the_writer_has_no_way_to_name_prod(scripts):
+    mod = scripts.load("update_from_csv")
+    with pytest.raises(SystemExit) as stopped:
+        mod.main(_argv(scripts, "update_from_csv") + ["--prod"])
+    assert stopped.value.code == 2 and scripts.sent == []
+
+
+@pytest.mark.parametrize("name, path", (("export_to_csv", "/api/v1/spool"),
+                                        ("dump_spoolman", "/api/v1/filament")))
+def test_a_reader_reads_dev_by_default_and_prod_only_when_asked(scripts, capsys, name, path):
+    mod = scripts.load(name)
+    assert mod.main(["--out", str(scripts.tmp)]) == 0
+    assert [(s.method, s.url) for s in scripts.sent] == [("GET", "http://192.168.1.29:7913" + path)]
+    del scripts.sent[:]
+    assert mod.main(["--out", str(scripts.tmp), "--prod"]) == 0
+    assert [(s.method, s.url) for s in scripts.sent] == [("GET", PROD + path)]
+    assert "(prod, read only)" in capsys.readouterr().out
+
+
+# --- update_from_csv.py ------------------------------------------------------------------------------
+
+FIELDS = [
+    {"key": "product_url", "field_type": "text"},
+    {"key": "spool_temp", "field_type": "integer"},
+    {"key": "spool_type", "field_type": "choice", "multi_choice": False},
+    {"key": "needs_label_print", "field_type": "boolean"},
+    {"key": "container_slot", "field_type": "text"},
+]
+
+
+def _spool(**over):
+    spool = {"id": 5, "comment": "old note", "used_weight": 100.0, "location": "SHELF-1",
+             "archived": False, "initial_weight": 1000.0, "remaining_weight": 900.0,
+             "extra": {"product_url": '"https://shop.example/a"', "spool_temp": "40",
+                       "container_slot": '"2"', "needs_label_print": "false"},
+             "filament": {"id": 9, "name": "Galaxy Black", "material": "PLA", "weight": 1000.0,
+                          "vendor": {"id": 3, "name": "Maker"}, "extra": {}}}
+    spool.update(over)
+    return spool
+
+
+def _edited_row(**over):
+    row = {"SpoolID": "5", "comment": "new note", "used_weight": "120", "location": "SHELF-2",
+           "archived": "True", "Extra: product_url": "https://shop.example/b",
+           "Extra: container_slot": "3", "Extra: spool_temp": "40"}
+    row.update(over)
+    return row
+
+
+def test_without_apply_it_writes_nothing_and_says_what_it_would_write(scripts, capsys):
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    mod = scripts.load("update_from_csv")
+    assert mod.main([_sheet(scripts.tmp, [_edited_row()])]) == 0
+    assert [s.method for s in scripts.sent] == ["GET", "GET"]
+    out = capsys.readouterr().out
+    assert "comment 'old note' → 'new note'" in out
+    assert "Dry run: 1 spool(s) would change" in out and "Nothing was written" in out
+
+
+def test_it_writes_only_the_comment_the_used_weight_and_the_changed_extras(scripts, capsys):
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    mod = scripts.load("update_from_csv")
+    assert mod.main([_sheet(scripts.tmp, [_edited_row()]), "--apply"]) == 0
+    patches = [s for s in scripts.sent if s.method == "PATCH"]
+    assert len(patches) == 1 and patches[0].url == "http://192.168.1.29:7913/api/v1/spool/5"
+    # No location, no archived and no container_slot (FCC's own); spool_temp is unchanged; the
+    # text field the old script's five-key list lacked goes out as a JSON string.
+    assert patches[0].kwargs["json"] == {"comment": "new note", "used_weight": 120.0,
+                                         "extra": {"product_url": '"https://shop.example/b"'}}
+    out = capsys.readouterr().out
+    assert "location 'SHELF-1' → 'SHELF-2': not written; change it in FCC" in out
+    assert "archived False → True: not written" in out
+    assert "Extra: container_slot → '3': FCC's own field, not written" in out
+    assert "Wrote 1 of 1 changed spool(s)" in out
+
+
+def test_an_unedited_export_writes_nothing(scripts, capsys):
+    """The round trip: export_to_csv.py's own CSV, read back unedited, changes nothing. (The old
+    script read columns the export doesn't write, and would have cleared every comment and location.)"""
+    spool = _spool()
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [spool]
+    export = scripts.load("export_to_csv")
+    assert export.main(["--out", str(scripts.tmp)]) == 0
+    sheet = [os.path.join(str(scripts.tmp), f) for f in os.listdir(str(scripts.tmp))
+             if f.startswith("Spoolman_Full_Firehose_")]
+    assert len(sheet) == 1
+    mod = scripts.load("update_from_csv")
+    del scripts.sent[:]
+    assert mod.main([sheet[0], "--apply"]) == 0
+    assert [s.method for s in scripts.sent] == ["GET", "GET"]
+    assert "Wrote 0 of 0 changed spool(s)" in capsys.readouterr().out
+
+
+def test_a_blank_extra_cell_clears_nothing_and_an_unknown_field_is_listed(scripts, capsys):
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    mod = scripts.load("update_from_csv")
+    row = {"SpoolID": "5", "Extra: product_url": "", "Extra: old_notes": "hello",
+           "Extra: spool_temp": "warm"}
+    assert mod.main([_sheet(scripts.tmp, [row]), "--apply"]) == 0
+    assert [s.method for s in scripts.sent] == ["GET", "GET"]
+    out = capsys.readouterr().out
+    assert "Extra: old_notes: Spoolman has no spool field of that name; not written" in out
+    assert "Extra: spool_temp isn't a number: 'warm': not written" in out
+
+
+def test_a_write_spoolman_refuses_is_said_and_fails_the_run(scripts, monkeypatch, capsys):
+    import requests
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    mod = scripts.load("update_from_csv")
+    monkeypatch.setattr(requests, "patch", lambda url, **kw: _Answer({"message": "nope"}, status=400))
+    assert mod.main([_sheet(scripts.tmp, [_edited_row()]), "--apply"]) == 1
+    out = capsys.readouterr().out
+    assert "Spoolman answered HTTP 400" in out and "1 failed" in out
+
+
+@pytest.mark.parametrize("cell, field, want", [
+    ('"abc"', {"field_type": "text"}, "abc"),
+    ("abc", {"field_type": "text"}, "abc"),
+    ('"Cardboard"', {"field_type": "choice", "multi_choice": False}, "Cardboard"),
+    ("2", {"field_type": "integer"}, 2),
+    ("2.0", {"field_type": "integer"}, 2),
+    ("1.5", {"field_type": "float"}, 1.5),
+    ("TRUE", {"field_type": "boolean"}, True),
+    ("Matte, Silk", {"field_type": "choice", "multi_choice": True}, ["Matte", "Silk"]),
+    ('["Matte"]', {"field_type": "choice", "multi_choice": True}, ["Matte"]),
+    ("[190, 220]", {"field_type": "integer_range"}, [190, 220]),
+    ("", {"field_type": "text"}, None),
+])
+def test_a_cell_is_read_by_its_fields_type(scripts, cell, field, want):
+    assert scripts.load("update_from_csv").sheet_value(cell, field) == want
+
+
+@pytest.mark.parametrize("cell, field", [("2.5", {"field_type": "integer"}),
+                                         ("maybe", {"field_type": "boolean"}),
+                                         ("[1]", {"field_type": "float_range"})])
+def test_a_cell_its_field_cant_hold_is_refused(scripts, cell, field):
+    mod = scripts.load("update_from_csv")
+    with pytest.raises(mod.CellError):
+        mod.sheet_value(cell, field)
+
+
+def test_the_writers_list_of_fccs_own_fields_is_spoolman_apis(scripts):
+    import spoolman_api
+    assert scripts.load("update_from_csv").FCC_OWN_EXTRAS == frozenset(spoolman_api.SYSTEM_MANAGED_EXTRAS)
+
+
+# --- the readers ------------------------------------------------------------------------------------
+
+def test_the_export_leaves_archived_spools_out_unless_asked(scripts):
+    mod = scripts.load("export_to_csv")
+    assert mod.main(["--out", str(scripts.tmp)]) == 0
+    assert scripts.sent[-1].kwargs.get("params") is None
+    assert mod.main(["--out", str(scripts.tmp), "--archived"]) == 0
+    assert scripts.sent[-1].kwargs.get("params") == {"allow_archived": "true"}
+
+
+def test_the_dump_lists_every_field_of_every_filament(scripts):
+    scripts.answers["/api/v1/filament"] = [
+        {"id": 1, "name": "Galaxy Black", "material": "PLA", "density": 1.24, "weight": 1000.0,
+         "multi_color_hexes": None, "color_hex": "1A1A1A",
+         "vendor": {"id": 2, "name": "Maker", "extra": {"website": '"https://maker.example"'}},
+         "extra": {"nozzle_temp_max": "230", "filament_attributes": '["Matte"]'}},
+        {"id": 2, "name": "No spools at all", "material": "PETG", "vendor": None, "extra": {}},
+    ]
+    mod = scripts.load("dump_spoolman")
+    assert mod.main(["--out", str(scripts.tmp)]) == 0
+    out = [f for f in os.listdir(str(scripts.tmp)) if f.startswith("Spoolman_Filaments_")]
+    with open(os.path.join(str(scripts.tmp), out[0]), encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["id"] for r in rows] == ["1", "2"]
+    for col in ("name", "material", "density", "weight", "color_hex", "multi_color_hexes",
+                "Vendor_name", "Vendor_Extra: website", "Extra: nozzle_temp_max",
+                "Extra: filament_attributes"):
+        assert col in rows[0], col
+    assert rows[0]["Extra: nozzle_temp_max"] == "230"
+
+
+def test_every_request_a_kept_script_sends_has_a_timeout(scripts):
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    scripts.load("export_to_csv").main(["--out", str(scripts.tmp)])
+    scripts.load("dump_spoolman").main(["--out", str(scripts.tmp)])
+    scripts.load("update_from_csv").main([_sheet(scripts.tmp, [_edited_row()]), "--apply"])
+    assert {s.method for s in scripts.sent} == {"GET", "PATCH"}
+    assert all((s.kwargs.get("timeout") or 0) > 0 for s in scripts.sent), \
+        [(s.method, s.url) for s in scripts.sent if not s.kwargs.get("timeout")]
+
+
+# --- the source canary: every script outside inventory-hub/ reaches the one guard ------------------
+
+# A script here may send a write, or name prod, without reaching prod_guard. Each is a deliberate prod
+# action or a demo.
+ALLOWED = {
+    "setup-and-rebuild/setup_fields.py": "the deploy runs it against prod's Spoolman on purpose",
+    "ptouch-data-pullers/auto_generate_labels.py": "it reads prod's Spoolman on purpose (GETs only, "
+                                                   "with timeouts) to make prod's labels",
+    "docs/readme-demo/seed.py": "it writes only the README demo's own Spoolman (127.0.0.1:7999), "
+                                "which it asserts",
+    "utilities/backup_database.py": "Group 68.2 rewrites it to take dev or prod as a word "
+                                    "(until then, the backup POST it always sent)",
+}
+WRITE_VERBS = {"post", "patch", "put", "delete", "request"}
+GUARD_CALLS = {"refuse_prod_spoolman", "choose_spoolman", "prod_spoolman_refusal",
+               "names_prod_spoolman", "names_prod_fcc", "is_prod_share_path"}
+GUARD_MODULES = {"prod_guard", "project_config"}
+PROD_SPOOLMAN_PORT_RE = re.compile(r"(?<![\w.])0*7912(?!\d)")
+PROD_FCC_RE = re.compile(r"(?:192\.168\.1\.29|truenas(?:\.local)?)\s*:\s*0*8000(?!\d)", re.I)
+
+
+def _call_name(func):
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return None
+
+
+def _base_name(node):
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def sends_a_write(tree):
+    """Whether a script sends anything but a read: a requests write verb in any import form
+    (`requests.post`, `import requests as r`, `from requests import post`, `requests.api.post`, a
+    requests Session), `requests.request`, or a urllib Request with a body or a method that isn't
+    GET or HEAD (the refresh's way)."""
+    req_names, verb_names, session_names, urlreq_names = set(), set(), set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] == "requests":
+                    req_names.add(a.asname or "requests")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] == "requests":
+                for a in node.names:
+                    if a.name in WRITE_VERBS:
+                        verb_names.add(a.asname or a.name)
+                    elif a.name in ("Session", "session"):
+                        session_names.add(a.asname or a.name)
+                    elif a.name in ("api", "sessions"):
+                        req_names.add(a.asname or a.name)
+            if node.module == "urllib.request":
+                for a in node.names:
+                    if a.name == "Request":
+                        urlreq_names.add(a.asname or a.name)
+    sessions = set()
+    for node in ast.walk(tree):
+        value = None
+        targets = []
+        if isinstance(node, ast.Assign):
+            value, targets = node.value, node.targets
+        elif isinstance(node, ast.withitem):
+            value, targets = node.context_expr, [node.optional_vars] if node.optional_vars else []
+        if isinstance(value, ast.Call) and (
+                _call_name(value.func) in ("Session", "session")
+                and (_base_name(value.func) in req_names or _call_name(value.func) in session_names)):
+            sessions.update(t.id for t in targets if isinstance(t, ast.Name))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name, base = _call_name(node.func), _base_name(node.func)
+        if isinstance(node.func, ast.Attribute) and name in WRITE_VERBS and (
+                base in req_names or base in sessions):
+            return True
+        if isinstance(node.func, ast.Name) and name in verb_names:
+            return True
+        if name == "Request" and (base == "urllib" or name in urlreq_names
+                                  or (isinstance(node.func, ast.Name) and name in urlreq_names)):
+            kw = {k.arg: k.value for k in node.keywords}
+            method = kw.get("method")
+            if method is not None and not (isinstance(method, ast.Constant)
+                                           and str(method.value).upper() in ("GET", "HEAD")):
+                return True
+            if method is None and (kw.get("data") is not None or len(node.args) >= 2):
+                return True
+    return False
+
+
+def reaches_the_guard(tree):
+    """Whether a script calls one of the guard's checks on prod_guard or project_config (or a name
+    it imported from them)."""
+    imported = set()
+    modules = set(GUARD_MODULES)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in GUARD_MODULES:
+            imported.update(a.asname or a.name for a in node.names if a.name in GUARD_CALLS)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name in GUARD_MODULES:
+                    modules.add(a.asname or a.name)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node.func)
+        if isinstance(node.func, ast.Attribute) and name in GUARD_CALLS and _base_name(node.func) in modules:
+            return True
+        if isinstance(node.func, ast.Name) and name in imported:
+            return True
+    return False
+
+
+def names_prod(source):
+    return bool(PROD_SPOOLMAN_PORT_RE.search(source) or PROD_FCC_RE.search(source))
+
+
+def _scripts_outside_the_app():
+    try:
+        out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.py"],
+                             cwd=REPO, capture_output=True, text=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("git isn't available to list the repo's scripts")
+    return sorted(p for p in out.splitlines()
+                  if p and not p.startswith("inventory-hub/") and os.path.isfile(os.path.join(REPO, p)))
+
+
+@pytest.mark.parametrize("source, writes", [
+    ("import requests\nrequests.post('http://x', json={})", True),
+    ("import requests as r\nr.patch('http://x')", True),
+    ("from requests import put as p\np('http://x')", True),
+    ("import requests\nrequests.api.delete('http://x')", True),
+    ("import requests\nrequests.request('POST', 'http://x')", True),
+    ("import requests\ns = requests.Session()\ns.post('http://x')", True),
+    ("import requests\nwith requests.Session() as s:\n    s.delete('http://x')", True),
+    ("import urllib.request\nurllib.request.Request('http://x', data=b'{}', method=m)", True),
+    ("from urllib.request import Request\nRequest('http://x', b'{}')", True),
+    ("import requests\nrequests.get('http://x', timeout=5)", False),
+    ("import urllib.request\nurllib.request.Request('http://x', method='GET')", False),
+    ("import queue\nq = queue.Queue()\nq.put(1)", False),
+])
+def test_the_canary_sees_a_write_in_any_import_form(source, writes):
+    assert sends_a_write(ast.parse(source)) is writes
+
+
+@pytest.mark.parametrize("source, reaches", [
+    ("import project_config\nproject_config.choose_spoolman(None, writes=True)", True),
+    ("import project_config as pc\npc.refuse_prod_spoolman(u)", True),
+    ("prod_guard = _load_prod_guard()\nprod_guard.names_prod_spoolman(u)", True),
+    ("from project_config import refuse_prod_spoolman\nrefuse_prod_spoolman(u)", True),
+    ("def names_prod_spoolman(u):\n    return u.endswith(':7912')\nnames_prod_spoolman(u)", False),
+    ("# prod_guard.names_prod_spoolman(u) in a comment\nx = 1", False),
+])
+def test_the_canary_counts_only_a_call_of_the_one_guard(source, reaches):
+    assert reaches_the_guard(ast.parse(source)) is reaches
+
+
+def test_every_script_that_writes_or_names_prod_reaches_the_one_guard():
+    offenders, needless = [], []
+    for rel in _scripts_outside_the_app():
+        with open(os.path.join(REPO, rel), encoding="utf-8") as f:
+            source = f.read()
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as e:
+            offenders.append(f"{rel}: doesn't parse ({e})")
+            continue
+        why = [w for w, hit in (("sends a write", sends_a_write(tree)),
+                                ("names prod", names_prod(source))) if hit]
+        guarded = reaches_the_guard(tree)
+        if rel in ALLOWED:
+            if not why or guarded:
+                needless.append(rel)
+            continue
+        if why and not guarded:
+            offenders.append(f"{rel}: {' and '.join(why)}, and never asks prod_guard")
+    assert not offenders, (
+        "A script outside inventory-hub/ can write, or names prod, without the one prod guard. "
+        "Take dev's address and refuse prod through utilities/project_config.py's choose_spoolman "
+        "(or prod_guard directly), or, for a deliberate prod action, add it to ALLOWED with why:\n  "
+        + "\n  ".join(offenders))
+    assert not needless, "ALLOWED holds scripts that no longer need it (or are gone): %s" % needless
+    assert set(ALLOWED) <= set(_scripts_outside_the_app()), "ALLOWED names a script that is gone"

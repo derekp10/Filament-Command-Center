@@ -70,6 +70,48 @@ def refuse_prod_spoolman(url):
               "nothing was sent." % (url, why))
         sys.exit(2)
 
+def repo_config(config_path=None):
+    """The repo-root config.json as a dict, or {} when it is missing, unreadable or not an object
+    (Group 68.1: the kept scripts read their folders from it, and never exit for want of it)."""
+    try:
+        with open(config_path or REPO_CONFIG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def choose_spoolman(url=None, prod=False, writes=False):
+    """The Spoolman a by-hand script talks to, decided and checked before any request (Group 68.1),
+    printed, and answered as its address.
+
+    - Dev's by default: DEV_SPOOLMAN_URL, else the repo-root config.json, else dev's address
+      (dev_spoolman_url); `url` (a --spoolman argument) names another.
+    - An address naming prod exits 2 with nothing sent, however it was given, so neither
+      DEV_SPOOLMAN_URL nor config.json can aim a script at prod by accident.
+    - prod=True (a --prod argument) asks for prod's Spoolman, and only a script that only reads may
+      ask: one that writes (writes=True) exits 2."""
+    if prod:
+        if writes:
+            print("REFUSED: this script writes to Spoolman, and never to prod; nothing was sent.")
+            sys.exit(2)
+        target = prod_guard.PROD_SPOOLMAN_URL
+        print("Spoolman: %s (prod, read only)" % target)
+        return target
+    target = (url or dev_spoolman_url()).strip().rstrip("/")
+    why = prod_spoolman_refusal(target)
+    if why:
+        if writes:
+            print("REFUSED: %s names prod Spoolman (%s). This script writes to Spoolman, and never "
+                  "to prod; nothing was sent." % (target, why))
+        else:
+            print("REFUSED: %s names prod Spoolman (%s). To read prod, say --prod; nothing was "
+                  "sent." % (target, why))
+        sys.exit(2)
+    print("Spoolman: %s" % target)
+    return target
+
+
 def load_config():
     """Locates and loads the global config.json file."""
     current_dir = os.path.dirname(os.path.abspath(__file__))

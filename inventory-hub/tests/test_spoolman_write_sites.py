@@ -131,14 +131,14 @@ Scope: the flat backend modules, inventory-hub/*.py, non-recursive (CLAUDE.md
 "Backend module map"), as test_requests_timeout_canary.py and
 test_no_direct_extra_patch.py scan; test_*.py and conftest.py there are left
 out, as the image's .dockerignore leaves them out. Every other Python file is
-out of scope. Those that write to Spoolman (2026-11-09):
+out of scope. Those that write to Spoolman (2026-12-08):
 setup-and-rebuild/setup_fields.py, a deploy tool with its own tests
 (test_setup_fields_migration_54_4.py, test_setup_fields_idempotent.py); the
-other setup-and-rebuild scripts (migrate_filament_attributes.py,
-migrate_inventory.py, migrate_spool_links.py, reset_dev.py); the hand-run
-utilities/ scripts (backup_database.py, debug_test.py, repair_db_fields.py,
-test_assignment.py, update_from_csv.py); clean_choices.py at the repo root;
-and _backup/sync_spoolman.py.
+dev tools setup-and-rebuild/reset_dev.py and refresh_dev_from_prod.py (their
+own tests); the hand-run utilities/backup_database.py and update_from_csv.py;
+and docs/readme-demo/seed.py, the README demo's. Group 68.1 deleted the rest,
+and tests/test_by_hand_scripts_68_1.py holds every script outside
+inventory-hub/ that writes, or names prod, to the one prod guard.
 
 Not seen, so no check can see it either:
   * an HTTP verb chosen into a variable (`send = requests.post if new else
