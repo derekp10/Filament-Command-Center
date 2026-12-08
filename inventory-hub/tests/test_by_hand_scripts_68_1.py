@@ -351,8 +351,6 @@ ALLOWED = {
                                                    "with timeouts) to make prod's labels",
     "docs/readme-demo/seed.py": "it writes only the README demo's own Spoolman (127.0.0.1:7999), "
                                 "which it asserts",
-    "utilities/backup_database.py": "Group 68.2 rewrites it to take dev or prod as a word "
-                                    "(until then, the backup POST it always sent)",
 }
 WRITE_VERBS = {"post", "patch", "put", "delete", "request"}
 GUARD_CALLS = {"refuse_prod_spoolman", "choose_spoolman", "prod_spoolman_refusal",
