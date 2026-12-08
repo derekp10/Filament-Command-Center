@@ -94,8 +94,10 @@ run had written by then ("nothing was written" when that is so). Run them in thi
                        the repo is public, so git ignores it (setup-and-rebuild/seeds/README.md).
                        Once it passes with --apply, it marks the run finished in the stage report
                        and removes the stage pointer.
-      checklist        any time, read-only: the Bulk Move checklist's starting state on dev
-                       (Feature-Buglist.md, PENDING DEREK).
+      checklist        any time, read-only on dev: the Bulk Move checklist's starting state on
+                       dev (Feature-Buglist.md, PENDING DEREK). With --apply it also saves what it
+                       read in the run's stage folder, so only during a run, before `seeds --apply`
+                       ends it (or name a folder with --stage-dir).
 
 DEV'S OWN PIECES (`locations`):
   - printer_creds: each row takes dev's current row's printer_creds (same LocationID), never
@@ -562,6 +564,9 @@ def http(method, url, payload=None, timeout=30):
     if addr in _prod_addrs():
         pass                                            # prod Spoolman: GETs only (a write was refused above)
     elif addr == _addr(DEV_FCC_URL):
+        if not prod_guard.names_this_pc(url):
+            raise Refused("refusing %s %s: dev FCC runs on this PC, and this address's host isn't this PC"
+                          % (method, url))
         if method != "GET":
             raise Refused("refusing %s %s: this script only reads dev FCC" % (method, url))
     elif addr != _addr(DEV_SPOOLMAN_URL):
@@ -2565,7 +2570,9 @@ Run order (every phase is a dry run without --apply; the module docstring has th
   8. count            after locations (dev's old number reads the swap's and locations' backups);
                       dev Spoolman UP. Read-only.
   9. seeds            last: dev Spoolman UP and dev FCC's data refreshed.
-     checklist        any time: dev Spoolman UP. Read-only.
+     checklist        any time: dev Spoolman UP. Read-only on dev. With --apply it also saves
+                      what it read in the run's stage folder: during a run, before `seeds --apply`
+                      ends it (or name a folder with --stage-dir).
 
 The stage folder: `stage --apply` makes .captures/dev-refresh-<date>-<time>/ and names it in
 .captures/dev-refresh-current.txt, where the later phases find it; `seeds --apply` removes that
@@ -2654,6 +2661,14 @@ def _main(argv=None):
                 _say("REFUSED: couldn't read the stage pointer, %s (%s). Nothing was read or written."
                      % (STAGE_POINTER, _reason_text(exc)))
                 return 2
+            if not STAGE_DIR and use == "apply":
+                # Group 68's review (the critic): the epilog says the checklist runs any time, and its --apply
+                # has no folder to save in once `seeds --apply` has ended the run.
+                _say("REFUSED: `%s --apply` saves what it read in the run's stage folder, and no run is going: "
+                     "leave out --apply to read it without saving, or name a folder with --stage-dir. (%s names "
+                     "the run's folder from `stage --apply` until `seeds --apply` ends the run.) Nothing was read "
+                     "or written." % (args.phase, STAGE_POINTER))
+                return 2
             if not STAGE_DIR and use != "finish":
                 _say("REFUSED: no stage folder for this run: run `stage --apply` first, or name the folder with "
                      "--stage-dir. (%s names the run's folder once `stage --apply` has made it.) Nothing was "
@@ -2672,6 +2687,12 @@ def _main(argv=None):
     if why:
         _say("REFUSED: FCC_REFRESH_DEV_FCC_URL (%s) can't be dev FCC: %s. Nothing was read or written."
              % (DEV_FCC_URL, why))
+        return 2
+    if not prod_guard.names_this_pc(DEV_FCC_URL):
+        # Group 68's review (the critic): prod's spellings are a list, so a host it doesn't hold (another
+        # name or address of the NAS) passed. Dev FCC runs in Docker on this PC, as the suite requires too.
+        _say("REFUSED: FCC_REFRESH_DEV_FCC_URL (%s) can't be dev FCC: its host isn't this PC (dev FCC runs in "
+             "Docker here: localhost, or a loopback address). Nothing was read or written." % DEV_FCC_URL)
         return 2
     for name, value in (("stage folder", STAGE_DIR), ("dev data folder", DEV_DATA_DIR)):
         if not value:

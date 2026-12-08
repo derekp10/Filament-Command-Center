@@ -255,6 +255,34 @@ def test_the_refresh_refuses_a_dev_fcc_address_that_is_prods(consumers, capsys):
         refresh.http("GET", "http://192.168.1.29:8000/api/locations")
 
 
+@pytest.mark.parametrize("url", ["http://192.168.1.50:8000", "http://localhost.example:8000",
+                                 "http://10.0.0.5:8080", "http://nas2.lan:8001"])
+def test_the_refresh_refuses_a_dev_fcc_address_that_isnt_this_pc(consumers, monkeypatch, capsys, url):
+    """Group 68's review (the critic): dev FCC runs in Docker on this PC, and the suite refuses an
+    INVENTORY_HUB_URL whose host isn't this PC, but the refresh asked only whether the address was
+    one of prod's spellings, so a host it doesn't list (another name or address of the NAS) passed,
+    and its GETs went there. RED on 71d2e0f7."""
+    refresh = consumers.refresh
+    monkeypatch.setitem(refresh.PHASES, "checklist", lambda args: 0)
+    refresh.DEV_FCC_URL = url
+    assert refresh.main(["checklist"]) == 2
+    out = capsys.readouterr().out
+    assert ("REFUSED: FCC_REFRESH_DEV_FCC_URL (%s) can't be dev FCC: its host isn't this PC" % url) in out, out
+    with pytest.raises(refresh.Refused, match="isn't this PC"):
+        refresh.http("GET", url + "/api/locations")
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000"])
+def test_the_refresh_takes_a_dev_fcc_address_on_this_pc(consumers, monkeypatch, capsys, url):
+    """Passes on 71d2e0f7 by design: dev FCC's own address still works. (A dry-run checklist uses no
+    stage folder, and the fixture's is in the temp folder, which main() refuses.)"""
+    refresh = consumers.refresh
+    monkeypatch.setitem(refresh.PHASES, "checklist", lambda args: 0)
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    refresh.DEV_FCC_URL = url
+    assert refresh.main(["checklist"]) == 0, capsys.readouterr().out
+
+
 def test_dev_spoolman_url_reads_the_environment_first(consumers, monkeypatch, tmp_path):
     pc = consumers.pc
     cfg = tmp_path / "config.json"

@@ -596,7 +596,13 @@ def test_a_later_phase_takes_the_runs_folder_from_the_stage_pointer(refresh, mon
     seen = _note_the_folder(refresh, monkeypatch, argv[0])
     assert refresh.main(argv) == 2, "no pointer yet"
     out = capsys.readouterr().out
-    assert "no stage folder for this run: run `stage --apply` first, or name the folder with --stage-dir" in out
+    if argv[0] == "checklist":
+        # Group 68's review (the critic): the epilog says the checklist runs any time, and with no run
+        # going its --apply has no folder to save in, which the refusal now says. RED on 71d2e0f7.
+        assert ("REFUSED: `checklist --apply` saves what it read in the run's stage folder, and no run is "
+                "going: leave out --apply to read it without saving, or name a folder with --stage-dir.") in out, out
+    else:
+        assert "no stage folder for this run: run `stage --apply` first, or name the folder with --stage-dir" in out
     assert seen == []
     run = str(tmp_path / ".captures" / "dev-refresh-2026-12-08-010203")
     refresh.write_stage_pointer(run)
@@ -607,6 +613,13 @@ def test_a_later_phase_takes_the_runs_folder_from_the_stage_pointer(refresh, mon
     assert refresh.main(argv + ["--stage-dir", other]) == 0
     assert seen == [run, other], "--stage-dir names another"
     assert refresh.STAGE_DIR is None, "main() puts STAGE_DIR back as it found it"
+
+
+def test_the_help_says_when_the_checklist_can_save(refresh):
+    """Group 68's review (the critic): "checklist any time" in the epilog, while its --apply needs a
+    run's stage folder. RED on 71d2e0f7."""
+    for text in (refresh.EPILOG, refresh.__doc__):
+        assert "before `seeds --apply` ends it" in " ".join(text.split())
 
 
 def test_init_marker_and_a_read_only_checklist_need_no_stage_folder(refresh, monkeypatch, capsys):
