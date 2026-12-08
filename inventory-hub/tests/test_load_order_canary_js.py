@@ -48,8 +48,11 @@ when each script ends, as at the browser's microtask checkpoint, and so do the
 zero-delay timers it queued (setTimeout / setInterval with no delay or one
 <= 0; an interval once; then up to two rounds of the ones they queue): while
 the parser waits on the network for a later script (FCC sends every response
-no-store) a browser runs them, so they count as that script's load. Longer
-timers, animation frames and idle callbacks never fire. A throw in a handler
+no-store) a browser runs them, so they count as that script's load. A name
+only such a timer defines is filed after the next script (Group 68.10): a
+script fetched ahead runs without that wait, so the timer may run only once
+the next script has loaded. Longer timers, animation frames and idle
+callbacks never fire. A throw in a handler
 or a zero-delay timer is no load error (a browser would run it against the
 page it then has), so it goes to the run's diagnostics, and what it defined
 before it threw still counts; but every name it would set after the throw
@@ -66,6 +69,11 @@ What it catches:
   - the same read of a name only a DOMContentLoaded or load handler defines,
     or a zero-delay timer one queues (a provider moved into one: those run
     once every script has loaded);
+  - the same read of a name only a zero-delay timer a script queued at load
+    defines, by that script itself (the timer runs after it) or by the next
+    script (a browser may run the timer only once that one has loaded too);
+    the next script's own zero-delay timers run after it, so theirs is no
+    early read;
   - a DOMContentLoaded / load handler or a zero-delay timer on the page that
     throws against the stub (most often a browser API the stub lacks), since
     every name it would set after the throwing line would go unjudged;
@@ -119,10 +127,12 @@ What it can't see:
     nor does it run them for a handler, so a name only one of those defines
     (a provider moved into `setTimeout(..., 100)`) is never defined, and a
     load-time read of it goes unjudged;
-  - a name a zero-delay timer defines counts as defined when its script ends,
-    although a browser may run the timer only after the next script loads;
-    and a DOMContentLoaded handler's zero-delay timers run before the load
-    handlers, though a browser may fire load first;
+  - a name a zero-delay timer defines counts as defined once the next script
+    has loaded, though with several scripts fetched ahead a browser may run
+    more of them before the timer; a script's read of it in another of its
+    own zero-delay timers counts as its own read, whichever timer was queued
+    first; and a DOMContentLoaded handler's zero-delay timers run before the
+    load handlers, though a browser may fire load first;
   - a load-time use of a top-level `var X = window.X;` alias of a later
     script's name. A top-level var IS the window property, so the later
     script's assignment reaches it and a use at call time works; only a use
@@ -1455,14 +1465,16 @@ function runOne(env, i, errors) {
 
 // Loads script i over the page parsed above its tag, waits a turn so a
 // promise it rejected is reported while it is still the script charged, then
-// runs the zero-delay timers it queued.
-async function load(env, i, errors, diagnostics) {
+// runs the zero-delay timers it queued. between(), if given, runs before
+// those timers (pass 1 files there what the script itself defined).
+async function load(env, i, errors, diagnostics, between) {
   current = i;
   sink = { list: errors, script: scripts[i].name, phase: 'promise' };
   env.stub.running(scripts[i].name);
   env.stub.parsed(scripts[i].dom_at);  // the page above its tag
   runOne(env, i, errors);
   await tick();
+  if (between) between();
   await fireTimers(env, diagnostics, () => scripts[i].name);
   current = -1;
   sink = null;
@@ -1730,6 +1742,7 @@ async function pass1() {
   const lexical = new Set();
   const onWindowLater = new Map();  // a top-level const / let name a later script also sets on window
   const handlerOf = new Map();      // a name the handlers put on window -> the handler that did
+  const timerNames = new Set();     // a name only its definer's zero-delay timers put on window
   const stubNames = new Set(Object.getOwnPropertyNames(env.sandbox));
   const overlaps = [];
   const overlapping = new Set();
@@ -1756,9 +1769,16 @@ async function pass1() {
     const names = declared.names;
     spans.push(declared.spans);
     const resolvedBefore = resolvable(env, names);
-    await load(env, i, errors, diagnostics);
+    // What the script and its promise callbacks defined, then what only its
+    // zero-delay timers did: those names are judged as filed after the next
+    // script (the main loop below).
+    await load(env, i, errors, diagnostics, () => {
+      const loaded = ownValues(env.sandbox);
+      fileNew(before, loaded, i);
+      before = loaded;
+    });
     const after = ownValues(env.sandbox);
-    fileNew(before, after, i);
+    for (const name of fileNew(before, after, i)) if (definers.get(name) === i) timerNames.add(name);
     for (const name of resolvable(env, names)) {
       if (!resolvedBefore.has(name) && !definers.has(name)) { definers.set(name, i); lexical.add(name); }
     }
@@ -1804,23 +1824,37 @@ async function pass1() {
     await fireTimers(env, diagnostics, queuedBy, fileHandlers);
     sink = null;
   }
-  return { errors, diagnostics, definers, lexical, onWindowLater, handlerOf, overlaps, spans };
+  return { errors, diagnostics, definers, lexical, onWindowLater, handlerOf, overlaps, spans, timerNames };
 }
 
 // Pass 2: every defined name planted on window, each read charged to the
 // script running when it happens, with the line it was read at. A script's
 // read of a name it defines itself also keeps the outermost frame of the
 // page's own code under it (the whole stack is taken for those), which says
-// whether the read was made while the statement declaring the name ran.
-async function pass2(definers) {
+// whether the read was made while the statement declaring the name ran. A
+// name only a zero-delay timer defines stays planted through the next
+// script's own load-time code once the timer has set it (a browser may run
+// the timer only after that script has loaded): those reads are recorded and
+// get undefined, while every other read gets the value the timer set.
+async function pass2(definers, timerNames) {
   const env = freshContext();
   const errors = [];
   const reads = [];
   for (const [name] of definers) {
     if (Object.prototype.hasOwnProperty.call(env.sandbox, name)) continue;
+    const definer = definers.get(name);
+    const timerName = timerNames.has(name);
+    let held = false;
+    let heldValue;
     Object.defineProperty(env.sandbox, name, {
       configurable: true, enumerable: false,
       get() {
+        if (held && !(current === definer + 1 && !inTimer)) {
+          if (current > definer + 1) {  // past the next script: a plain property from now on
+            Object.defineProperty(env.sandbox, name, { value: heldValue, writable: true, configurable: true, enumerable: true });
+          }
+          return heldValue;
+        }
         if (current < 0) return undefined;
         const own = definers.get(name) === current;
         const limit = Error.stackTraceLimit;
@@ -1830,7 +1864,10 @@ async function pass2(definers) {
         reads.push([name, current, frames[0] || '', inTimer, own ? frames[frames.length - 1] || '' : '']);
         return undefined;
       },
-      set(value) { Object.defineProperty(env.sandbox, name, { value, writable: true, configurable: true, enumerable: true }); },
+      set(value) {
+        if (timerName) { held = true; heldValue = value; return; }
+        Object.defineProperty(env.sandbox, name, { value, writable: true, configurable: true, enumerable: true });
+      },
     });
   }
   for (let i = 0; i < scripts.length; i++) await load(env, i, errors, []);
@@ -1872,7 +1909,7 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     return;
   }
   const one = await pass1();
-  const two = await pass2(one.definers);
+  const two = await pass2(one.definers, one.timerNames);
   const early = [];
   const late = [];
   const seen = new Set();
@@ -1880,6 +1917,23 @@ function inItsDeclaration(spans, i, name, outer, timer) {
   for (const [name, reader, at, timer, outer] of two.reads) {
     let definer = one.definers.get(name);
     let lexical = one.lexical.has(name);
+    // A name only a zero-delay timer of its definer defined (Group 68.10): a
+    // browser runs that timer once the definer has loaded, and may run it
+    // only once the next script has loaded too (one fetched ahead runs
+    // without a wait), so a read by the definer's own load-time code or by
+    // the next script's is early. The next script's own zero-delay timers run
+    // after its definer's (they run in the order queued), and the definer's
+    // other timers count as its own reads.
+    if (one.timerNames.has(name) && !timer && (reader === definer || reader === definer + 1)) {
+      const key = reader + ' ' + name;
+      if (!seen.has(key)) {
+        seen.add(key);
+        early.push({ reader: named(reader), name, definer: named(definer), lexical: false, alias: false,
+                     taken: false, own: reader === definer, at, timer, handler: '',
+                     queued: reader === definer ? 'own' : 'next' });
+      }
+      continue;
+    }
     const own = reader === definer;
     let alias = false;
     let taken = false;
@@ -1919,7 +1973,8 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     if (seen.has(key)) continue;
     seen.add(key);
     const read = { reader: named(reader), name, definer: named(definer), lexical, alias, taken, own, at, timer,
-                   handler: definer === scripts.length ? (one.handlerOf.get(name) || '') : '' };
+                   handler: definer === scripts.length ? (one.handlerOf.get(name) || '') : '',
+                   queued: one.timerNames.has(name) ? 'earlier' : '' };
     (reader < definer ? early : late).push(read);
   }
   const definers = {};
@@ -1936,6 +1991,7 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     definers,
     lexical: [...one.lexical],
     handler_definers: Object.fromEntries(one.handlerOf),
+    timer_names: [...one.timerNames].sort(),
     stub_overlaps: one.overlaps,
   }));
 })().catch((e) => { console.error((e && e.stack) || e); process.exitCode = 3; });
@@ -2002,8 +2058,20 @@ def early_read_problems(result: dict, allowed: dict) -> list:
         if (r["reader"], r["name"]) in allowed:
             continue
         name, reader, definer = r["name"], r["reader"], r["definer"]
-        if r.get("alias"):  # the reader declares the name itself, so the read reached it off window
+        if r.get("queued") == "own":  # only a zero-delay timer the reader queues defines it
+            text = (f"  - {reader} reads {name} while it loads{_at(r)}, but only a zero-delay timer it queues "
+                    f"defines {name}, and that timer runs once it has loaded. Define {name} outside the timer, "
+                    f"or read it later (on DOMContentLoaded, or in a handler).")
+        elif r.get("queued") == "next":  # only a zero-delay timer the script before it queues defines it
+            text = (f"  - {reader} reads {name} while it loads{_at(r)}, but only a zero-delay timer {definer} "
+                    f"queues defines {name}, and a browser may run that timer only once {reader} has loaded "
+                    f"too (a script fetched ahead runs without a wait). Define {name} while {definer} loads, "
+                    f"outside the timer, or read it later (on DOMContentLoaded, or in a handler).")
+        elif r.get("alias"):  # the reader declares the name itself, so the read reached it off window
             text = f"  - {reader} reads window.{name} while it loads{_at(r)}, but {definer} sets window.{name} later."
+        elif r.get("queued"):  # defined later, by a zero-delay timer its definer queues
+            text = (f"  - {reader} reads {name} while it loads{_at(r)}, but {name} is defined later, by a "
+                    f"zero-delay timer {definer} queues.")
         else:
             text = f"  - {reader} reads {name} while it loads{_at(r)}, but {name} is defined later, by {definer}."
         if r.get("handler"):  # (before any note: it replaces the sentence's full stop)
@@ -2760,6 +2828,71 @@ def test_a_zero_delay_timer_queued_at_load_reads_at_load(page_scripts, load_dir)
     thrown = [d for d in result["diagnostics"] if d["phase"] == "timer"]
     assert len(thrown) == 1 and thrown[0]["script"] == model and "TypeError" in thrown[0]["message"], (
         _msg(result["diagnostics"]))
+
+
+def test_a_name_a_zero_delay_timer_defines_is_filed_after_the_next_script(page_scripts, load_dir):
+    """A browser runs a script's zero-delay timers once it has loaded, but may
+    run them only once the next script has loaded too (a script fetched
+    ahead runs without a wait). So a name only such a timer defines is read
+    early by the script that queued the timer and by the next one (Group
+    68.10: it counted as defined once its own script ended, so the next
+    script's read passed and the queuer's own read counted as its own). Fakes
+    with names of their own, between two FCC modules: the queuer, the next
+    script, the next script's own zero-delay timer, and the one after."""
+    queuer = "FAKE queueing a timer that defines fakeQueuedName"
+    nxt = "FAKE right after it reading fakeQueuedName"
+    later = "FAKE two after it reading fakeQueuedName"
+    page = with_fake(page_scripts,
+                     "if (window.fakeQueuedName) {}\n"
+                     "setTimeout(() => { window.fakeQueuedName = 1; }, 0);\n"
+                     "setTimeout(() => { if (window.fakeQueuedName) {} }, 0);",
+                     queuer, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "if (window.fakeQueuedName) {}\n"
+                           "setTimeout(() => { if (window.fakeQueuedName) {} }, 0);", nxt, after=queuer)
+    page = with_fake(page, "if (window.fakeQueuedName) {}", later, after=nxt)
+    result = run_page(page, load_dir, "timer-filed-after-next")
+    assert result["errors"] == [] and result["diagnostics"] == [], _msg(result["errors"], result["diagnostics"])
+    assert result["definers"].get("fakeQueuedName") == queuer, _msg(result["definers"].get("fakeQueuedName"))
+    assert _early(result) == {(queuer, "fakeQueuedName", queuer), (nxt, "fakeQueuedName", queuer)}, _msg(
+        "Only the queuer's and the next script's load-time reads are early (not the next script's own "
+        "zero-delay timer, nor the script after it).", result["early_reads"])
+    assert "fakeQueuedName" in result.get("timer_names", []), _msg(result.get("timer_names"))
+    by = {r["reader"]: r for r in result["early_reads"]}
+    assert by[queuer]["at"].startswith(queuer + ":1:") and by[nxt]["at"].startswith(nxt + ":1:"), _msg(by)
+    problems = early_read_problems(result, ALLOWED_EARLY_READS)
+    assert len(problems) == 2, _msg(problems)
+    own = next(p for p in problems if p.startswith(f"  - {queuer} "))
+    after = next(p for p in problems if p.startswith(f"  - {nxt} "))
+    assert "only a zero-delay timer it queues defines fakeQueuedName" in own, _msg(own)
+    assert (f"only a zero-delay timer {queuer} queues defines fakeQueuedName" in after
+            and f"only once {nxt} has loaded too" in after), _msg(after)
+    # A name the queuer defines in its own code, outside a timer, is no timer's
+    # name: the next script reads it as before.
+    page = with_fake(page_scripts, "window.fakePlainName = 1;\nsetTimeout(() => {}, 0);", queuer,
+                     after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "if (window.fakePlainName) {}", nxt, after=queuer)
+    result = run_page(page, load_dir, "timer-plain-name")
+    assert _early(result) == set() and "fakePlainName" not in result.get("timer_names", []), _msg(
+        result["early_reads"], result.get("timer_names"))
+
+
+def test_a_timer_queued_by_a_timer_defines_after_the_next_script_too(page_scripts, load_dir):
+    """A zero-delay timer a script's zero-delay timer queues runs with them
+    (up to two rounds), so the name it defines is filed after the next script
+    as well, and a promise callback's name is the script's own (it runs at
+    the microtask checkpoint right after the script)."""
+    queuer = "FAKE queueing a nested timer"
+    nxt = "FAKE right after it reading both names"
+    page = with_fake(page_scripts,
+                     "setTimeout(() => { setTimeout(() => { window.fakeNestedQueued = 1; }, 0); }, 0);\n"
+                     "Promise.resolve().then(() => { window.fakePromised = 1; });",
+                     queuer, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "if (window.fakeNestedQueued) {}\nif (window.fakePromised) {}", nxt, after=queuer)
+    result = run_page(page, load_dir, "timer-nested")
+    assert result["errors"] == [] and result["diagnostics"] == [], _msg(result["errors"], result["diagnostics"])
+    assert _early(result) == {(nxt, "fakeNestedQueued", queuer)}, _msg(result["early_reads"])
+    assert result.get("timer_names", []).count("fakeNestedQueued") == 1, _msg(result.get("timer_names"))
+    assert "fakePromised" not in result.get("timer_names", []), _msg(result.get("timer_names"))
 
 
 def test_titlebar_fit_takes_its_real_load_path(page_scripts, load_dir):
