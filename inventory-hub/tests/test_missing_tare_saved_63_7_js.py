@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 PRELUDE = r"""
 window.fetchT = (u, o) => window.fetch(u, o);

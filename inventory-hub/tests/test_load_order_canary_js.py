@@ -174,14 +174,20 @@ When it fails:
     `global.X = factory()`, or a top-level var), and a stand-in for each to
     STUB_JS's cdnStandIns.
 
-Needs node on PATH. Without it every test here skips, saying the load-order
-canary did NOT run, and the run's warnings summary carries one PytestWarning
-(test_core1_return_ejectall_js.py's node check, imported here);
-FCC_REQUIRE_NODE=1 makes a missing node a collection error instead.
+Needs node on PATH for every check that loads the page. Without it those
+skip, saying the load-order canary's node checks did NOT run, while its
+pure-Python checks still run (the template reader's, every static/js file
+loaded exactly once, every assertion message a string: Group 68.10, when a
+module-wide skipif skipped them too); and the run's warnings summary carries
+one PytestWarning naming every node-vm file (test_core1_return_ejectall_js.py's
+node check, imported here). FCC_REQUIRE_NODE=1 makes a missing node a
+collection error instead.
 """
 from __future__ import annotations
 
+import ast
 import json
+import pprint
 import re
 import subprocess
 from collections import Counter
@@ -194,10 +200,14 @@ import pytest
 # missing node a collection error.
 from test_core1_return_ejectall_js import NODE
 
-pytestmark = pytest.mark.skipif(NODE is None, reason=(
-    "node is not on PATH: the load-order canary (test_load_order_canary_js.py) did NOT run, so a script that "
-    "reads while it loads a name a later script defines would go unseen. Install Node.js (see CLAUDE.md "
-    "Testing), or set FCC_REQUIRE_NODE=1 to fail instead of skipping."))
+# No module-wide skip: the checks that need no node (the template reader's, the
+# page's file list, the assertion messages) run without it. The node driver
+# skips the test that reaches it (_run_driver).
+NODE_SKIP = (
+    "node is not on PATH: the load-order canary's node checks (test_load_order_canary_js.py) did NOT run, so "
+    "a script that reads while it loads a name a later script defines would go unseen. Its pure-Python checks "
+    "of the page's scripts still ran. Install Node.js (see CLAUDE.md Testing), or set FCC_REQUIRE_NODE=1 to "
+    "fail instead of skipping.")
 
 HUB = Path(__file__).resolve().parent.parent
 TEMPLATES = HUB / "templates"
@@ -659,6 +669,17 @@ def _pinned_readers(name: str, readers) -> str:
     """What a proof that names today's load-time readers of a name says when it fails."""
     return (f"This proof names the scripts that read {name} while they load today ({', '.join(readers)}). If a "
             f"module split moved those reads, point the proof at the scripts that read it while they load now.")
+
+
+def _msg(*parts) -> str:
+    """An assertion message made of parts, one a line: a string as it is,
+    anything else pretty-printed whole. pytest shows a message that isn't a
+    string through saferepr, which cuts it at 240 characters, so a tuple
+    message lost what the run found, and a list or a dict message most of
+    itself (Group 68.10). test_every_assertion_message_here_is_a_string keeps
+    every message in this file a string."""
+    return "\n".join(p if isinstance(p, str) else pprint.pformat(p, width=110, sort_dicts=False)
+                     for p in parts)
 
 
 def with_fake(scripts: list, code: str, name: str, *, before: str = None, after: str = None) -> list:
@@ -1922,6 +1943,8 @@ function inItsDeclaration(spans, i, name, outer, timer) {
 
 
 def _run_driver(payload: dict, work: Path, label: str):
+    if NODE is None:
+        pytest.skip(NODE_SKIP)
     page = work / f"{label}.json"
     page.write_text(json.dumps(payload), encoding="utf-8")
     driver = work / "load_order_driver.js"
@@ -2151,7 +2174,7 @@ def test_every_handler_and_zero_delay_timer_runs_to_its_end(page_load):
     that name goes unjudged (review finding ra-3). On today's page every one
     runs to its end."""
     problems = diagnostic_problems(page_load)
-    assert not problems, (
+    assert not problems, _msg(
         "These DOMContentLoaded / load handlers or zero-delay timers threw while the canary ran them:\n"
         + "\n".join(problems) + "\n" + _UNJUDGED)
 
@@ -2199,33 +2222,68 @@ def test_every_script_the_page_loads_is_on_disk(page_scripts):
         f"case): {absent}.")
 
 
+# The forms of an assertion message that are a string by their shape: a string
+# literal, an f-string, a + of those, a string's .join(...), or a call of str,
+# _msg, _pinned or _pinned_readers.
+_STRING_CALLS = {"str", "_msg", "_pinned", "_pinned_readers"}
+
+
+def _is_string_form(node) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _is_string_form(node.left) and _is_string_form(node.right)
+    if isinstance(node, ast.Call):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in _STRING_CALLS:
+            return True
+        return (isinstance(f, ast.Attribute) and f.attr == "join" and isinstance(f.value, ast.Constant)
+                and isinstance(f.value.value, str))
+    return False
+
+
+def test_every_assertion_message_here_is_a_string():
+    """pytest shows an assertion message that isn't a string through saferepr,
+    which cuts it at 240 characters: a tuple message lost what the run found,
+    and a list or a dict message most of itself (Group 68.10). Every message
+    in this file is a string by its shape; build one from parts with _msg."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    loose = [n.lineno for n in ast.walk(tree)
+             if isinstance(n, ast.Assert) and n.msg is not None and not _is_string_form(n.msg)]
+    assert not loose, (
+        f"These asserts' messages aren't strings by their shape (lines {sorted(loose)}): pytest would cut "
+        f"them at 240 characters. Build each with _msg(...), which joins its parts as text.")
+
+
 def test_the_instrument_sees_each_kind_of_definition(page_scripts, page_load):
     """The definer map, which every early read is judged against."""
     d = page_load["definers"]
     lexical = set(page_load["lexical"])
     # const + window.showToast = ...
-    assert d.get("showToast") == "js/modules/inv_core.js", (_pinned("showToast", "js/modules/inv_core.js"),
-                                                            d.get("showToast"))
+    assert d.get("showToast") == "js/modules/inv_core.js", _msg(
+        _pinned("showToast", "js/modules/inv_core.js"), d.get("showToast"))
     # window.X = ... in an IIFE
-    assert d.get("openSlotPicker") == "js/modules/slot_picker.js", (
+    assert d.get("openSlotPicker") == "js/modules/slot_picker.js", _msg(
         _pinned("openSlotPicker", "js/modules/slot_picker.js"), d.get("openSlotPicker"))
     # registerShortcut is first defined by the queueing shim near the top of
     # scripts.html, not by shortcuts_registry.js, which replaces it later.
     shim = [s["name"] for s in page_scripts
             if s["kind"] == "inline" and "window.__pendingShortcuts = []" in s["code"]]
-    assert len(shim) == 1 and shim[0].startswith(SCRIPTS_HTML + ":"), (
+    assert len(shim) == 1 and shim[0].startswith(SCRIPTS_HTML + ":"), _msg(
         f"This proof looks for the shortcut queueing shim (`window.__pendingShortcuts = []`) in one inline "
         f"script of {SCRIPTS_HTML}: if it moved or changed, point the proof at it.", shim)
-    assert d.get("registerShortcut") == shim[0], (_pinned("registerShortcut", f"the queueing shim, {shim[0]}"),
-                                                  d.get("registerShortcut"))
+    assert d.get("registerShortcut") == shim[0], _msg(
+        _pinned("registerShortcut", f"the queueing shim, {shim[0]}"), d.get("registerShortcut"))
     # A top-level let (never on window), and an indented const in an inline
     # script, which a column-0 search for declarations would miss.
-    assert d.get("state") == "js/modules/inv_core.js" and "state" in lexical, (
+    assert d.get("state") == "js/modules/inv_core.js" and "state" in lexical, _msg(
         _pinned("state", "js/modules/inv_core.js, as a top-level let"), d.get("state"))
     tail = [s["name"] for s in page_scripts if s["kind"] == "inline" and "const SPOOLMAN_URL" in s["code"]]
-    assert len(tail) == 1 and tail[0].startswith("templates/dashboard.html:"), (
+    assert len(tail) == 1 and tail[0].startswith("templates/dashboard.html:"), _msg(
         _pinned("SPOOLMAN_URL", "an inline script of templates/dashboard.html, as a const"), tail)
-    assert d.get("SPOOLMAN_URL") == tail[0] and "SPOOLMAN_URL" in lexical, (
+    assert d.get("SPOOLMAN_URL") == tail[0] and "SPOOLMAN_URL" in lexical, _msg(
         _pinned("SPOOLMAN_URL", f"{tail[0]}, as a const"), d.get("SPOOLMAN_URL"))
     # A name a DOMContentLoaded handler defines (scripts.html's last script
     # sets these two in its handler) is defined after every script.
@@ -2242,10 +2300,10 @@ def test_the_instrument_sees_each_kind_of_definition(page_scripts, page_load):
     # Each CDN library defines what the real bundle defines.
     for part, names in CDN_GLOBALS.items():
         cdn = [s["name"] for s in page_scripts if s["kind"] == "cdn" and part in s["name"]]
-        assert len(cdn) == 1, (
+        assert len(cdn) == 1, _msg(
             f"CDN_GLOBALS lists {part!r}, which names {len(cdn)} of the page's CDN scripts: if the page no longer "
             f"loads that library, take it out of CDN_GLOBALS (and its stand-ins out of STUB_JS).", cdn)
-        assert {n: d.get(n) for n in names} == {n: cdn[0] for n in names}, (
+        assert {n: d.get(n) for n in names} == {n: cdn[0] for n in names}, _msg(
             f"{cdn[0]} should define {list(names)} (CDN_GLOBALS): a stand-in in STUB_JS is missing, or a page "
             f"script defines one of them first.", {n: d.get(n) for n in names})
     # And reads are seen at all: the modules that check a flag of their own
@@ -2265,21 +2323,21 @@ def test_a_window_read_before_its_definer_is_reported(page_scripts, load_dir):
     fake = "FAKE script before inv_core.js reading window.openSlotPicker"
     result = run_page(with_fake(page_scripts, "if (window.openSlotPicker) {}", fake,
                                 before="js/modules/inv_core.js"), load_dir, "fake-window-read")
-    assert _early(result) == {(fake, "openSlotPicker", "js/modules/slot_picker.js")}, (
+    assert _early(result) == {(fake, "openSlotPicker", "js/modules/slot_picker.js")}, _msg(
         _pinned("openSlotPicker", "js/modules/slot_picker.js"), result["early_reads"])
-    assert result["early_reads"][0]["at"].startswith(fake + ":1:"), result["early_reads"]
+    assert result["early_reads"][0]["at"].startswith(fake + ":1:"), _msg(result["early_reads"])
     problems = early_read_problems(result, ALLOWED_EARLY_READS)
-    assert len(problems) == 1 and fake in problems[0] and "js/modules/slot_picker.js" in problems[0], problems
-    assert result["errors"] == [], result["errors"]
+    assert len(problems) == 1 and fake in problems[0] and "js/modules/slot_picker.js" in problems[0], _msg(problems)
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 def test_a_bare_typeof_before_its_definer_is_reported(page_scripts, load_dir):
     fake = "FAKE script before inv_core.js testing typeof processScan"
     result = run_page(with_fake(page_scripts, "if (typeof processScan === 'function') {}", fake,
                                 before="js/modules/inv_core.js"), load_dir, "fake-typeof")
-    assert _early(result) == {(fake, "processScan", "js/modules/inv_cmd.js")}, (
+    assert _early(result) == {(fake, "processScan", "js/modules/inv_cmd.js")}, _msg(
         _pinned("processScan", "js/modules/inv_cmd.js"), result["early_reads"])
-    assert result["errors"] == [], result["errors"]
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 def test_the_same_read_after_its_definer_is_not_reported(page_scripts, load_dir):
@@ -2288,10 +2346,10 @@ def test_the_same_read_after_its_definer_is_not_reported(page_scripts, load_dir)
     fake = "FAKE script reading window.mountOverlay"
     after = run_page(with_fake(page_scripts, "if (window.mountOverlay) {}", fake,
                                after="js/modules/overlay_mount.js"), load_dir, "fake-after")
-    assert after["early_reads"] == [] and after["errors"] == [], after
+    assert after["early_reads"] == [] and after["errors"] == [], _msg(after)
     before = run_page(with_fake(page_scripts, "if (window.mountOverlay) {}", fake,
                                 before="js/modules/overlay_mount.js"), load_dir, "fake-before")
-    assert _early(before) == {(fake, "mountOverlay", "js/modules/overlay_mount.js")}, (
+    assert _early(before) == {(fake, "mountOverlay", "js/modules/overlay_mount.js")}, _msg(
         _pinned("mountOverlay", "js/modules/overlay_mount.js"), before["early_reads"])
 
 
@@ -2302,15 +2360,15 @@ def test_moving_inv_core_late_is_reported(page_scripts, load_dir):
     early = _early(result)
     readers = _pinned_readers("installFieldScanCapture and state (both inv_core.js's)",
                               ["js/modules/inv_stock.js", "js/modules/inv_loc_mgr.js"])
-    assert ("js/modules/inv_stock.js", "installFieldScanCapture", "js/modules/inv_core.js") in early, (readers, early)
-    assert ("js/modules/inv_loc_mgr.js", "state", "js/modules/inv_core.js") in early, (readers, early)
+    assert ("js/modules/inv_stock.js", "installFieldScanCapture", "js/modules/inv_core.js") in early, _msg(readers, early)
+    assert ("js/modules/inv_loc_mgr.js", "state", "js/modules/inv_core.js") in early, _msg(readers, early)
     at = {(r["reader"], r["name"]): r["at"] for r in result["early_reads"]}
-    assert "(js/modules/inv_stock.js:" in at["js/modules/inv_stock.js", "installFieldScanCapture"], at
-    assert at["js/modules/inv_loc_mgr.js", "state"].startswith("js/modules/inv_loc_mgr.js:"), at
+    assert "(js/modules/inv_stock.js:" in at["js/modules/inv_stock.js", "installFieldScanCapture"], _msg(at)
+    assert at["js/modules/inv_loc_mgr.js", "state"].startswith("js/modules/inv_loc_mgr.js:"), _msg(at)
     errors = [e for e in result["errors"] if e["script"] == "js/modules/inv_loc_mgr.js"]
-    assert errors and errors[0]["message"] == "ReferenceError: state is not defined", (readers, result["errors"])
+    assert errors and errors[0]["message"] == "ReferenceError: state is not defined", _msg(readers, result["errors"])
     problems = early_read_problems(result, ALLOWED_EARLY_READS)
-    assert any(p.startswith("  - js/modules/inv_stock.js reads installFieldScanCapture") for p in problems), problems
+    assert any(p.startswith("  - js/modules/inv_stock.js reads installFieldScanCapture") for p in problems), _msg(problems)
     assert any(p.startswith("  - js/modules/inv_loc_mgr.js (an error while it loads)")
                for p in load_error_problems(result))
 
@@ -2321,14 +2379,14 @@ def test_without_the_shortcut_shim_the_2026_08_drop_is_reported(page_scripts, lo
     registerShortcut before shortcuts_registry.js defines it, and those
     shortcuts were silently missing from the ? overlay (fixed 2026-08-05)."""
     shim = [s for s in page_scripts if s["kind"] == "inline" and "window.__pendingShortcuts = []" in s["code"]]
-    assert len(shim) == 1, shim
+    assert len(shim) == 1, _msg(shim)
     result = run_page([s for s in page_scripts if s is not shim[0]], load_dir, "no-shim")
     readers = {r["reader"] for r in result["early_reads"] if r["name"] == "registerShortcut"}
-    assert {"js/modules/inv_cmd.js", "js/modules/inv_wizard.js"} <= readers, (
+    assert {"js/modules/inv_cmd.js", "js/modules/inv_wizard.js"} <= readers, _msg(
         _pinned_readers("registerShortcut", ["js/modules/inv_cmd.js", "js/modules/inv_wizard.js"]),
         result["early_reads"])
     assert {(r["name"], r["definer"]) for r in result["early_reads"]} == {
-        ("registerShortcut", "js/modules/shortcuts_registry.js")}, (
+        ("registerShortcut", "js/modules/shortcuts_registry.js")}, _msg(
         _pinned("registerShortcut (without the shim)", "js/modules/shortcuts_registry.js"), result["early_reads"])
 
 
@@ -2339,9 +2397,9 @@ def test_a_window_read_of_a_top_level_const_is_reported(page_scripts, load_dir):
     result = run_page(with_fake(page_scripts, "if (window.state) {}", fake, after="js/modules/inv_core.js"),
                       load_dir, "fake-window-lexical")
     assert [(r["reader"], r["name"], r["definer"]) for r in result["late_reads"]] == [
-        (fake, "state", "js/modules/inv_core.js")], (
+        (fake, "state", "js/modules/inv_core.js")], _msg(
         _pinned("state", "js/modules/inv_core.js, as a top-level let"), result["late_reads"])
-    assert result["early_reads"] == [], result["early_reads"]
+    assert result["early_reads"] == [], _msg(result["early_reads"])
 
 
 def test_a_scripts_window_read_of_its_own_top_level_const_is_reported(page_scripts, load_dir):
@@ -2354,7 +2412,7 @@ def test_a_scripts_window_read_of_its_own_top_level_const_is_reported(page_scrip
     in a zero-delay timer the script queues."""
     module = "js/modules/inv_core.js"
     src = (STATIC / module).read_text(encoding="utf-8")
-    assert re.search(r"^let state\b", src, re.M), (
+    assert re.search(r"^let state\b", src, re.M), _msg(
         _pinned("state", f"{module}, as a top-level let"), "no top-level `let state` in it")
     copy = load_dir / "own_inv_core.js"
     copy.write_text(src + "\nif (window.state && window.state.heldSpools) { window.__fakeRestore = 1; }\n",
@@ -2370,18 +2428,18 @@ def test_a_scripts_window_read_of_its_own_top_level_const_is_reported(page_scrip
         page = with_fake(page, code, fake, after="js/modules/titlebar_prefs.js")
     result = run_page(page, load_dir, "fake-own-lexical")
     expected = {(module, "state", module)} | {(fake, name, fake) for fake, (_, name) in fakes.items()}
-    assert {(r["reader"], r["name"], r["definer"]) for r in result["late_reads"]} == expected, (
+    assert {(r["reader"], r["name"], r["definer"]) for r in result["late_reads"]} == expected, _msg(
         _pinned("state", f"{module}, as a top-level let"), result["late_reads"])
-    assert result["early_reads"] == [] and result["errors"] == [], result
+    assert result["early_reads"] == [] and result["errors"] == [], _msg(result)
     at = {r["name"]: r["at"] for r in result["late_reads"]}
-    assert at["state"].startswith(module + ":"), at
-    assert at["fakeOwnLet"].startswith("FAKE own let read off window:2:"), at
+    assert at["state"].startswith(module + ":"), _msg(at)
+    assert at["fakeOwnLet"].startswith("FAKE own let read off window:2:"), _msg(at)
     problems = late_read_problems(result)
-    assert len(problems) == 4, problems
+    assert len(problems) == 4, _msg(problems)
     for p in problems:
-        assert "its own top-level const / let / class" in p and "always undefined" in p, p
+        assert "its own top-level const / let / class" in p and "always undefined" in p, _msg(p)
     words = [p for p in problems if " reads window.state " in p]
-    assert len(words) == 1 and "Read it bare (state)" in words[0], problems
+    assert len(words) == 1 and "Read it bare (state)" in words[0], _msg(problems)
 
 
 def test_a_window_read_before_a_later_script_puts_the_const_on_window_is_early(page_scripts, load_dir):
@@ -2392,9 +2450,9 @@ def test_a_window_read_before_a_later_script_puts_the_const_on_window_is_early(p
     page = with_fake(page_scripts, "if (window.state) {}", reader, after="js/modules/inv_core.js")
     page = with_fake(page, "window.state = state;", setter, after=reader)
     result = run_page(page, load_dir, "fake-window-lexical-set-later")
-    assert _early(result) == {(reader, "state", setter)}, (
+    assert _early(result) == {(reader, "state", setter)}, _msg(
         _pinned("state", "js/modules/inv_core.js, as a top-level let"), result["early_reads"])
-    assert result["late_reads"] == [] and result["errors"] == [], result
+    assert result["late_reads"] == [] and result["errors"] == [], _msg(result)
 
 
 def test_a_script_scope_alias_of_a_later_scripts_name_is_reported(page_scripts, load_dir):
@@ -2406,13 +2464,13 @@ def test_a_script_scope_alias_of_a_later_scripts_name_is_reported(page_scripts, 
     fake = "FAKE script before slot_picker.js aliasing openSlotPicker at script scope"
     result = run_page(with_fake(page_scripts, "const { openSlotPicker } = window;", fake,
                                 before="js/modules/slot_picker.js"), load_dir, "fake-alias")
-    assert _early(result) == {(fake, "openSlotPicker", "js/modules/slot_picker.js")}, (
+    assert _early(result) == {(fake, "openSlotPicker", "js/modules/slot_picker.js")}, _msg(
         _pinned("openSlotPicker", "js/modules/slot_picker.js"), result["early_reads"])
-    assert result["early_reads"][0]["at"].startswith(fake + ":1:"), result["early_reads"]
+    assert result["early_reads"][0]["at"].startswith(fake + ":1:"), _msg(result["early_reads"])
     problems = early_read_problems(result, ALLOWED_EARLY_READS)
-    assert len(problems) == 1 and "declares openSlotPicker itself" in problems[0], problems
-    assert "taken from window.openSlotPicker" in problems[0], problems
-    assert result["errors"] == [] and result["late_reads"] == [], result
+    assert len(problems) == 1 and "declares openSlotPicker itself" in problems[0], _msg(problems)
+    assert "taken from window.openSlotPicker" in problems[0], _msg(problems)
+    assert result["errors"] == [] and result["late_reads"] == [], _msg(result)
 
 
 def test_an_own_read_of_a_name_a_later_script_puts_on_window_says_what_it_is(page_scripts, load_dir):
@@ -2446,20 +2504,20 @@ def test_an_own_read_of_a_name_a_later_script_puts_on_window_says_what_it_is(pag
     page = with_fake(page, "window.fakeShared = fakeShared;\nwindow.fakeAlias = 1;\nwindow.fakeDestructured = 1;\n"
                            "window.fakeIife = 1;\nwindow.fakeLater = 1;", setter, after=last)
     result = run_page(page, load_dir, "fake-own-reads")
-    assert _early(result) == {(fake, name, setter) for fake, (_, name, _) in readers.items()}, result["early_reads"]
-    assert result["errors"] == [] and result["late_reads"] == [], result
+    assert _early(result) == {(fake, name, setter) for fake, (_, name, _) in readers.items()}, _msg(result["early_reads"])
+    assert result["errors"] == [] and result["late_reads"] == [], _msg(result)
     problems = {r["reader"]: p for r, p in zip(result["early_reads"], early_read_problems(result, {}))}
     for fake, (_, name, taken) in readers.items():
         p = problems[fake]
-        assert f"reads window.{name} while it loads" in p and f"declares {name} itself" in p, p
-        assert "for good" not in p and "earlier" not in p, p
+        assert f"reads window.{name} while it loads" in p and f"declares {name} itself" in p, _msg(p)
+        assert "for good" not in p and "earlier" not in p, _msg(p)
         if taken:
-            assert f"taken from window.{name}" in p and f"Read window.{name} where it is used" in p, p
+            assert f"taken from window.{name}" in p and f"Read window.{name} where it is used" in p, _msg(p)
         else:
-            assert "taken from" not in p, p
+            assert "taken from" not in p, _msg(p)
             assert (f"so that read is undefined: read window.{name} only once {setter} has run, or, where "
                     f"{name} holds the script's own value (not a copy of window.{name}), read the bare "
-                    f"{name}." in p), p
+                    f"{name}." in p), _msg(p)
 
 
 def test_an_alias_in_a_real_module_is_reported(page_scripts, load_dir):
@@ -2477,8 +2535,8 @@ def test_an_alias_in_a_real_module_is_reported(page_scripts, load_dir):
                     encoding="utf-8")
     page = [dict(s, file=str(copy)) if s["name"] == module else s for s in page_scripts]
     result = run_page(page, load_dir, "alias-inv-cmd")
-    assert _early(result) == {(module, "openSlotPicker", provider)}, result["early_reads"]
-    assert result["early_reads"][0]["at"].startswith(module + ":1:"), result["early_reads"]
+    assert _early(result) == {(module, "openSlotPicker", provider)}, _msg(result["early_reads"])
+    assert result["early_reads"][0]["at"].startswith(module + ":1:"), _msg(result["early_reads"])
 
 
 def test_a_provider_moved_into_a_dom_ready_handler_is_reported(page_scripts, load_dir):
@@ -2500,15 +2558,15 @@ def test_a_provider_moved_into_a_dom_ready_handler_is_reported(page_scripts, loa
                                       "    });\n"), encoding="utf-8")
     page = [dict(s, file=str(copy)) if s["name"] == module else s for s in page_scripts]
     result = run_page(page, load_dir, "dcl-provider")
-    assert _early(result) == {(reader, "bindEmptyWeightField", HANDLERS)}, result["early_reads"]
+    assert _early(result) == {(reader, "bindEmptyWeightField", HANDLERS)}, _msg(result["early_reads"])
     read = result["early_reads"][0]
-    assert f"{reader}:81:" in read["at"], (
+    assert f"{reader}:81:" in read["at"], _msg(
         "inv_wizard.js reads window.bindEmptyWeightField on its line 81 today: if that line moved, update the "
         "line number here.", read)
     problems = early_read_problems(result, ALLOWED_EARLY_READS)
-    assert len(problems) == 1 and HANDLERS in problems[0], problems
-    assert f"the DOMContentLoaded handler added at {module}:" in problems[0], problems
-    assert result["errors"] == [], result["errors"]
+    assert len(problems) == 1 and HANDLERS in problems[0], _msg(problems)
+    assert f"the DOMContentLoaded handler added at {module}:" in problems[0], _msg(problems)
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 def test_a_provider_moved_into_a_timer_a_handler_queues_is_reported(page_scripts, load_dir):
@@ -2541,13 +2599,13 @@ def test_a_provider_moved_into_a_timer_a_handler_queues_is_reported(page_scripts
         assert _early(result) == {(reader, "bindEmptyWeightField", HANDLERS)}, (
             f"{event}: {_thrown(result)}\n{result['early_reads']}")
         read = result["early_reads"][0]
-        assert f"{reader}:81:" in read["at"], (
+        assert f"{reader}:81:" in read["at"], _msg(
             "inv_wizard.js reads window.bindEmptyWeightField on its line 81 today: if that line moved, update the "
             "line number here.", read)
         problems = early_read_problems(result, ALLOWED_EARLY_READS)
-        assert len(problems) == 1 and HANDLERS in problems[0], problems
-        assert f"a zero-delay timer queued by the {event} handler added at {module}:" in problems[0], problems
-        assert result["errors"] == [] and result["diagnostics"] == [], result
+        assert len(problems) == 1 and HANDLERS in problems[0], _msg(problems)
+        assert f"a zero-delay timer queued by the {event} handler added at {module}:" in problems[0], _msg(problems)
+        assert result["errors"] == [] and result["diagnostics"] == [], _msg(result)
 
 
 def test_the_timers_handlers_queue_run_once_every_handler_of_the_event_has(page_scripts, load_dir):
@@ -2579,20 +2637,20 @@ def test_the_timers_handlers_queue_run_once_every_handler_of_the_event_has(page_
                            "  setTimeout(() => { null.boom; }, 0);\n"
                            "});", third, after=second)
     result = run_page(page, load_dir, "fake-handler-timers")
-    assert result["errors"] == [], result["errors"]
+    assert result["errors"] == [], _msg(result["errors"])
     by = result["handler_definers"]
     queued = f"a zero-delay timer queued by the DOMContentLoaded handler added at {first}:1:"
-    assert by.get("fakeLaterFn", "").startswith(f"the DOMContentLoaded handler added at {second}:1:"), by
-    assert by.get("fakeFromTimer", "").startswith(queued), by
-    assert by.get("fakeNestedFromTimer", "").startswith(queued), by
-    assert by.get("fakeLoadSaw", "").startswith(f"the load handler added at {third}:1:"), by
+    assert by.get("fakeLaterFn", "").startswith(f"the DOMContentLoaded handler added at {second}:1:"), _msg(by)
+    assert by.get("fakeFromTimer", "").startswith(queued), _msg(by)
+    assert by.get("fakeNestedFromTimer", "").startswith(queued), _msg(by)
+    assert by.get("fakeLoadSaw", "").startswith(f"the load handler added at {third}:1:"), _msg(by)
     for name in ("fakeLaterFn", "fakeFromTimer", "fakeNestedFromTimer", "fakeLoadSaw"):
-        assert result["definers"].get(name) == HANDLERS, (name, result["definers"].get(name))
+        assert result["definers"].get(name) == HANDLERS, _msg(name, result["definers"].get(name))
     assert "fakeDelayedFromHandler" not in result["definers"] and "fakeClearedFromHandler" not in result["definers"]
     problems = diagnostic_problems(result)
     assert len(problems) == 1 and problems[0].startswith(
-        f"  - a zero-delay timer queued by the load handler added at {third}:1:"), problems
-    assert "TypeError" in problems[0], problems
+        f"  - a zero-delay timer queued by the load handler added at {third}:1:"), _msg(problems)
+    assert "TypeError" in problems[0], _msg(problems)
 
 
 def test_a_name_only_a_handler_defines_is_defined_after_every_script(page_scripts, load_dir):
@@ -2626,13 +2684,13 @@ def test_a_name_only_a_handler_defines_is_defined_after_every_script(page_script
         f"{_thrown(result)}\n{result['early_reads']}")
     # A read in a timer of a name a handler defines gets both notes, whole.
     words = [p for p in early_read_problems(result, {}) if p.startswith(f"  - {timed} ")]
-    assert len(words) == 1 and "sets it, and those handlers run once every script has loaded" in words[0], words
-    assert words[0].endswith("so a timer is no fix.)") and ".:" not in words[0], words
-    assert result["errors"] == [], result["errors"]
+    assert len(words) == 1 and "sets it, and those handlers run once every script has loaded" in words[0], _msg(words)
+    assert words[0].endswith("so a timer is no fix.)") and ".:" not in words[0], _msg(words)
+    assert result["errors"] == [], _msg(result["errors"])
     thrown = [d for d in result["diagnostics"] if d["phase"] == "handler" and thrower in d["script"]]
-    assert len(thrown) == 1 and "TypeError" in thrown[0]["message"], result["diagnostics"]
+    assert len(thrown) == 1 and "TypeError" in thrown[0]["message"], _msg(result["diagnostics"])
     assert result["handler_definers"]["fakeLoaded"].startswith(f"the load handler added at {on_load}:1:"), (
-        result["handler_definers"])
+        _msg(result["handler_definers"]))
 
 
 def test_a_handler_that_throws_against_the_stub_is_reported(page_scripts, load_dir):
@@ -2646,19 +2704,19 @@ def test_a_handler_that_throws_against_the_stub_is_reported(page_scripts, load_d
     threw instead of blaming a module split."""
     opener = "document.addEventListener('DOMContentLoaded', () => {"
     target = [s for s in page_scripts if s["kind"] == "inline" and "window.personMayPress = personMayPress" in s["code"]]
-    assert len(target) == 1 and target[0]["code"].count(opener) == 1, (
+    assert len(target) == 1 and target[0]["code"].count(opener) == 1, _msg(
         _pinned("personMayPress", f"the DOMContentLoaded handler in {SCRIPTS_HTML}"), [s["name"] for s in target])
     # On the opener's own line, so every line keeps its number.
     edited = dict(target[0], code=target[0]["code"].replace(
         opener, opener + " window.visualViewport.addEventListener('resize', () => {});", 1))
     page = [edited if s is target[0] else s for s in page_scripts]
     result = run_page(page, load_dir, "handler-throws")
-    assert result["errors"] == [], result["errors"]
-    assert "personMayPress" not in result["definers"] and "sendInScanOrder" not in result["definers"], (
+    assert result["errors"] == [], _msg(result["errors"])
+    assert "personMayPress" not in result["definers"] and "sendInScanOrder" not in result["definers"], _msg(
         "the handler threw before it set them, so neither may be defined", result["handler_definers"])
     problems = diagnostic_problems(result)
-    assert len(problems) == 1 and f"the DOMContentLoaded handler added at {SCRIPTS_HTML}:" in problems[0], problems
-    assert "TypeError" in problems[0], problems
+    assert len(problems) == 1 and f"the DOMContentLoaded handler added at {SCRIPTS_HTML}:" in problems[0], _msg(problems)
+    assert "TypeError" in problems[0], _msg(problems)
     thrown = problems[0].splitlines()[0].strip()  # pytest indents a message's later lines
     with pytest.raises(AssertionError) as red:
         test_every_handler_and_zero_delay_timer_runs_to_its_end(result)
@@ -2690,18 +2748,18 @@ def test_a_zero_delay_timer_queued_at_load_reads_at_load(page_scripts, load_dir)
                            "  setTimeout(() => { window.fakeDelayed = 1; }, 10);\n"
                            "})();", model, after="js/modules/titlebar_prefs.js")
     result = run_page(page, load_dir, "fake-timers")
-    assert _early(result) == {(reader, "openSlotPicker", "js/modules/slot_picker.js")}, (
+    assert _early(result) == {(reader, "openSlotPicker", "js/modules/slot_picker.js")}, _msg(
         _pinned("openSlotPicker", "js/modules/slot_picker.js"), result["early_reads"])
-    assert result["early_reads"][0]["at"].startswith(reader + ":1:"), result["early_reads"]
+    assert result["early_reads"][0]["at"].startswith(reader + ":1:"), _msg(result["early_reads"])
     problems = early_read_problems(result, ALLOWED_EARLY_READS)
-    assert len(problems) == 1 and "a timer is no fix" in problems[0], problems
-    assert result["errors"] == [], result["errors"]
+    assert len(problems) == 1 and "a timer is no fix" in problems[0], _msg(problems)
+    assert result["errors"] == [], _msg(result["errors"])
     defined = result["definers"]
-    assert defined.get("fakeInterval") == model and defined.get("fakeNested") == model, defined
-    assert "fakeCleared" not in defined and "fakeDelayed" not in defined, defined
+    assert defined.get("fakeInterval") == model and defined.get("fakeNested") == model, _msg(defined)
+    assert "fakeCleared" not in defined and "fakeDelayed" not in defined, _msg(defined)
     thrown = [d for d in result["diagnostics"] if d["phase"] == "timer"]
     assert len(thrown) == 1 and thrown[0]["script"] == model and "TypeError" in thrown[0]["message"], (
-        result["diagnostics"])
+        _msg(result["diagnostics"]))
 
 
 def test_titlebar_fit_takes_its_real_load_path(page_scripts, load_dir):
@@ -2731,10 +2789,10 @@ def test_titlebar_fit_takes_its_real_load_path(page_scripts, load_dir):
     copy.write_text(src, encoding="utf-8")
     page = [dict(s, file=str(copy)) if s["name"] == module else s for s in page_scripts]
     result = run_page(page, load_dir, "tbfit")
-    assert _early(result) == {(module, name, provider) for name, provider, _ in reads.values()}, (
+    assert _early(result) == {(module, name, provider) for name, provider, _ in reads.values()}, _msg(
         _pinned("fccTitleBarPrefs and fccTextSize", "titlebar_prefs.js and text_size.js"), result["early_reads"])
-    assert all("fit (" + module in r["at"] for r in result["early_reads"]), result["early_reads"]
-    assert result["errors"] == [], result["errors"]
+    assert all("fit (" + module in r["at"] for r in result["early_reads"]), _msg(result["early_reads"])
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 def test_a_script_sees_only_the_page_above_it(page_scripts, load_dir):
@@ -2752,9 +2810,9 @@ def test_a_script_sees_only_the_page_above_it(page_scripts, load_dir):
     page = with_fake(page, lookup, after_it, before="js/NoSleep.min.js")
     result = run_page(page, load_dir, "fake-dom-position")
     assert [(e["script"], e["phase"]) for e in result["errors"]] == [(in_head, "run"), (too_early, "run")], (
-        result["errors"])
+        _msg(result["errors"]))
     assert all(e["message"].startswith("TypeError: Cannot read properties of null") for e in result["errors"]), (
-        result["errors"])
+        _msg(result["errors"]))
 
 
 def test_a_selector_the_stub_cant_read_answers_null_only_when_nothing_could_match(page_scripts, load_dir):
@@ -2790,7 +2848,7 @@ def test_a_selector_the_stub_cant_read_answers_null_only_when_nothing_could_matc
         page = with_fake(page, code, fake, after="js/modules/titlebar_prefs.js")
     result = run_page(page, load_dir, "fake-unreadable-selectors")
     assert load_error_problems(result) == [], "\n".join(load_error_problems(result))
-    assert result["early_reads"] == [] and result["diagnostics"] == [], result
+    assert result["early_reads"] == [] and result["diagnostics"] == [], _msg(result)
 
 
 def test_a_null_from_the_dom_is_called_real_only_where_it_is(page_scripts, load_dir):
@@ -2806,13 +2864,13 @@ def test_a_null_from_the_dom_is_called_real_only_where_it_is(page_scripts, load_
                                               "  document.querySelector('#fake-built').classList.add('x');\n"
                                               "})();", fake, after="js/modules/titlebar_prefs.js"),
                       load_dir, "fake-built-query")
-    assert [e["script"] for e in result["errors"]] == [fake], result["errors"]
+    assert [e["script"] for e in result["errors"]] == [fake], _msg(result["errors"])
     with pytest.raises(AssertionError) as red:
         test_every_script_loads_without_throwing(result)
     words = " ".join(str(red.value).split())
-    assert "is real only when it is document.body read in a <head> script" in words, words
-    assert "a limit of the stub" in words and "an element a script built" in words, words
-    assert "is real: the stub's DOM" not in words, words
+    assert "is real only when it is document.body read in a <head> script" in words, _msg(words)
+    assert "a limit of the stub" in words and "an element a script built" in words, _msg(words)
+    assert "is real: the stub's DOM" not in words, _msg(words)
 
 
 def test_the_dom_by_position_on_a_made_up_page(tmp_path):
@@ -2872,9 +2930,9 @@ def test_the_dom_by_position_on_a_made_up_page(tmp_path):
         "</body></html>\n")})
     scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
     ats = [s["dom_at"] for s in scripts]
-    assert len(ats) == 3 and ats[0] < ats[1] < ats[2], ats
+    assert len(ats) == 3 and ats[0] < ats[1] < ats[2], _msg(ats)
     result = run_page(scripts, tmp_path, "made-up-dom")
-    assert result["errors"] == [], result["errors"]
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 def test_every_declarator_of_a_top_level_let_is_a_definer(page_scripts, load_dir):
@@ -2887,9 +2945,9 @@ def test_every_declarator_of_a_top_level_let_is_a_definer(page_scripts, load_dir
                      after="js/modules/titlebar_prefs.js")
     page = with_fake(page, "if (typeof fakeSecond === 'function') {}", reader, before="js/modules/inv_core.js")
     result = run_page(page, load_dir, "fake-second-declarator")
-    assert _early(result) == {(reader, "fakeSecond", definer)}, result["early_reads"]
+    assert _early(result) == {(reader, "fakeSecond", definer)}, _msg(result["early_reads"])
     assert result["definers"].get("fakeFirst") == definer and {"fakeFirst", "fakeSecond"} <= set(result["lexical"])
-    assert result["errors"] == [], result["errors"]
+    assert result["errors"] == [], _msg(result["errors"])
 
 
 # (source, names the declaration scan must find, names it must not)
@@ -2933,12 +2991,12 @@ def test_an_own_reads_place_is_found_through_line_offsets_and_crlf(tmp_path):
                                  b"let fakeCrlfOwn = 2;\r\nif (window.fakeCrlfOwn) {}\r\n")
     scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
     result = run_page(scripts, tmp_path, "made-up-own-reads")
-    assert result["errors"] == [], result["errors"]
+    assert result["errors"] == [], _msg(result["errors"])
     first, setter = scripts[0]["name"], scripts[2]["name"]
     got = {(r["reader"], r["name"], r["definer"], r["taken"]) for r in result["early_reads"]}
     assert got == {(first, "fakeA", setter, True), (first, "fakeSecond", setter, False),
                    ("js/crlf.js", "fakeCrlfAlias", setter, True), ("js/crlf.js", "fakeCrlfOwn", setter, False)}, (
-        result["early_reads"])
+        _msg(result["early_reads"]))
 
 
 def test_the_declaration_scan_finds_every_declarator_and_skips_literals(load_dir):
@@ -2959,7 +3017,7 @@ def test_a_stub_copy_of_a_page_name_is_reported(page_scripts, load_dir):
     stub = STUB_JS.replace("  g.navigator = {", "  g.showToast = noop;\n  g.navigator = {", 1)
     assert stub != STUB_JS
     result = run_page(page_scripts, load_dir, "stub-copy", stub=stub)
-    assert [(o["name"], o["script"]) for o in result["stub_overlaps"]] == [("showToast", "js/modules/inv_core.js")], (
+    assert [(o["name"], o["script"]) for o in result["stub_overlaps"]] == [("showToast", "js/modules/inv_core.js")], _msg(
         _pinned("showToast", "js/modules/inv_core.js"), result["stub_overlaps"])
     # And the copy did hide the name: with it, nothing is planted for showToast.
     assert "showToast" not in result["definers"]
@@ -3043,18 +3101,18 @@ def test_the_reader_reads_a_tag_as_the_browser_does_once_jinja_has_rendered(tmp_
         "</body></html>\n")})
     scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
     assert [s["name"] for s in scripts] == [
-        "templates/page.html:3 (inline)", "js/x.js", "templates/page.html:10 (inline)"], [s["name"] for s in scripts]
+        "templates/page.html:3 (inline)", "js/x.js", "templates/page.html:10 (inline)"], _msg([s["name"] for s in scripts])
     els = scripts[0]["dom"]["elements"]
     tags = [e["tag"] for e in els]
-    assert tags == ["html", "head", "body", "p", "img", "span", "div", "li", "a", "br", "i"], tags
+    assert tags == ["html", "head", "body", "p", "img", "span", "div", "li", "a", "br", "i"], _msg(tags)
     attrs = {e["tag"]: e["attrs"] for e in els}
-    assert attrs["img"] == {"alt": "Derek's"}, attrs["img"]
-    assert attrs["div"] == {"data-n": "", "class": ""}, attrs["div"]
-    assert attrs["li"] == {"class": "ok", "title": ""}, attrs["li"]
-    assert attrs["a"] == {"href": "/x/", "data-x": 'a="b"'}, attrs["a"]
-    assert attrs["i"] == {"class": "c", '"': ""}, attrs["i"]
+    assert attrs["img"] == {"alt": "Derek's"}, _msg(attrs["img"])
+    assert attrs["div"] == {"data-n": "", "class": ""}, _msg(attrs["div"])
+    assert attrs["li"] == {"class": "ok", "title": ""}, _msg(attrs["li"])
+    assert attrs["a"] == {"href": "/x/", "data-x": 'a="b"'}, _msg(attrs["a"])
+    assert attrs["i"] == {"class": "c", '"': ""}, _msg(attrs["i"])
     parent = {e["tag"]: els[e["parent"]]["tag"] for e in els if e["parent"] >= 0}
-    assert parent["span"] == "p" and parent["div"] == "body" and parent["br"] == "body", parent
+    assert parent["span"] == "p" and parent["div"] == "body" and parent["br"] == "body", _msg(parent)
 
 
 def test_a_failure_names_its_template_line(tmp_path):
@@ -3072,9 +3130,9 @@ def test_a_failure_names_its_template_line(tmp_path):
         "</script>\n")})
     result = run_page(read_page_scripts(templates, tmp_path / "static", "page.html"), tmp_path, "made-up")
     assert [(e["script"], e["phase"]) for e in result["errors"]] == [
-        ("templates/page.html:3 (inline)", "run"), ("templates/page.html:7 (inline)", "promise")], result["errors"]
-    assert "templates/page.html:5:" in result["errors"][0]["at"], result["errors"][0]
-    assert "templates/page.html:8:" in result["errors"][1]["at"], result["errors"][1]
+        ("templates/page.html:3 (inline)", "run"), ("templates/page.html:7 (inline)", "promise")], _msg(result["errors"])
+    assert "templates/page.html:5:" in result["errors"][0]["at"], _msg(result["errors"][0])
+    assert "templates/page.html:8:" in result["errors"][1]["at"], _msg(result["errors"][1])
 
 
 @pytest.mark.parametrize("files,words", [

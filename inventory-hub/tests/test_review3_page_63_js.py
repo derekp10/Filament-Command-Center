@@ -35,7 +35,7 @@ import json
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON
 from test_missing_tare_and_grams_63_7_9_js import PROMPT_ID, entry  # noqa: F401
 from test_missing_tare_and_grams_63_7_9_js import _prompt_up
 from test_missing_tare_and_grams_63_7_9_js import _saved as _entry_saved
@@ -45,7 +45,7 @@ from test_review2_page_63_js import ASK, SEARCH_PANEL, _question_up, _real, _two
 from test_slow_scan_slash_js import _accumulator
 from test_weigh_out_scan_focus_js import MODULES, _answered, _focus, _saved, _scans, _updates, wo  # noqa: F401
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 
 @pytest.fixture

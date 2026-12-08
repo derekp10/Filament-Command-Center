@@ -24,8 +24,14 @@ real browser shows is covered by test_core1_return_ejectall_e2e.py (deferred).
 Needs node (Node.js) on PATH, see CLAUDE.md "Testing". These are the only
 hermetic proofs of the frontend fixes above, so a missing node is not silent:
   - by default the module skips AND emits a PytestWarning, which shows in the
-    run's warnings summary;
-  - with FCC_REQUIRE_NODE=1 a missing node is a collection error instead.
+    run's warnings summary. Every node-vm file imports this module, so the
+    warning comes once a run, and it names every test file with checks that
+    run FCC's page code under node (node_vm_files: this one and each one that
+    imports from a node harness), since all of them went unrun (Group 68.10:
+    it named only the CORE1 checks);
+  - with FCC_REQUIRE_NODE=1 a missing node is a collection error instead,
+    with the same words.
+A file's own skip reason is the short NODE_SKIP_REASON.
 """
 from __future__ import annotations
 
@@ -40,16 +46,54 @@ from pathlib import Path
 import pytest
 
 NODE = shutil.which("node")
-NODE_MISSING_MSG = (
-    "node is not on PATH: the hermetic checks of the CORE1 Return and Eject All "
-    "frontend fixes (test_core1_return_ejectall_js.py) did NOT run. Install "
-    "Node.js (see CLAUDE.md Testing), or set FCC_REQUIRE_NODE=1 to fail instead of skipping."
-)
+TESTS = Path(__file__).resolve().parent
+# The modules a test file imports to run FCC's page code under node: this one
+# (run_js, NODE, pytestmark), the round-trip harness and Group 52's driver.
+NODE_HARNESSES = ("test_core1_return_ejectall_js", "roundtrip_harness", "test_spoolman_read_load_52_js")
+_IMPORTS_A_HARNESS = re.compile(
+    r"^[ \t]*(?:from[ \t]+(?:{0})[ \t]+import\b|import[ \t]+(?:{0})\b)".format("|".join(NODE_HARNESSES)),
+    re.M)
+
+
+def node_vm_files(tests: Path = TESTS) -> list:
+    """Every test file with checks that run FCC's page code under node: this
+    one, and each test_*.py that imports from a node harness (a line that
+    starts `from <harness> import` or `import <harness>`)."""
+    found = []
+    for f in sorted(tests.glob("test_*.py")):
+        if f.name == Path(__file__).name:
+            found.append(f.name)
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if _IMPORTS_A_HARNESS.search(text):
+            found.append(f.name)
+    return found
+
+
+def node_missing_message(files: list) -> str:
+    """What a run without node says once: which checks didn't run."""
+    return (f"node is not on PATH, so the checks that run FCC's page code under node did NOT run. They are in "
+            f"these {len(files)} test files: {', '.join(files)}. Some of those files have other checks, which "
+            f"still ran. Install Node.js (see CLAUDE.md Testing), or set FCC_REQUIRE_NODE=1 to fail instead of "
+            f"skipping.")
+
+
+# Each file's own skip reason: short, since -rs prints it once a test.
+NODE_SKIP_REASON = (
+    "node is not on PATH, so this check that runs FCC's page code under node did NOT run (the run's "
+    "warnings summary names every file with such checks). Install Node.js (see CLAUDE.md Testing), or set "
+    "FCC_REQUIRE_NODE=1 to fail instead of skipping.")
+# The warning, and FCC_REQUIRE_NODE=1's failure: every node-vm file. Worked out
+# only when node is missing (it reads every test file).
+NODE_MISSING_MSG = node_missing_message(node_vm_files()) if NODE is None else NODE_SKIP_REASON
 if NODE is None:
     if os.environ.get("FCC_REQUIRE_NODE", "").strip() not in ("", "0"):
         pytest.fail(NODE_MISSING_MSG, pytrace=False)
     warnings.warn(NODE_MISSING_MSG, pytest.PytestWarning)
-pytestmark = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+pytestmark = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 MODULES = Path(__file__).resolve().parent.parent / "static" / "js" / "modules"
 RESULT_MARK = "__FCC_RESULT__"

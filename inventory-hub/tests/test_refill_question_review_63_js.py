@@ -44,12 +44,12 @@ import json
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js
 from test_quick_weigh_scan_js import later, press
 from test_refill_question_63_1_js import PRELUDE as BASE_PRELUDE
 from test_weigh_out_scan_focus_js import _box, _focus, _saved, _scans, _updates, wo  # noqa: F401
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 ASK = {"place": "XL-3", "room": "LR", "held_by": []}
 

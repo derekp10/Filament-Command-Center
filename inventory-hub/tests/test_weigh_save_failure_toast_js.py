@@ -38,10 +38,10 @@ import json
 import pytest
 
 from test_auto_archive_switch_page_54_7_js import _open_list, _updates, weigh  # noqa: F401  (weigh: the fixture)
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js
 from test_quick_weigh_scan_js import press
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 # What the route answers for a write Spoolman refused (routes_inventory.api_spool_update).
 SPOOLMAN_ERR = 'HTTP 422: {"detail": "used_weight <= initial_weight"}'
