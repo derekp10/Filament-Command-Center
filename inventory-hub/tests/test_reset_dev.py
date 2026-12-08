@@ -659,6 +659,50 @@ def test_stage_makes_a_folder_per_run_and_names_it_in_the_pointer(refresh, monke
     assert "the only rollback copies" in out and "then delete it" in out
 
 
+def test_a_relative_stage_folder_is_named_in_full(refresh, monkeypatch, tmp_path, capsys):
+    """Group 68's review (A8): --stage-dir as typed, relative to the folder `stage` ran from, went
+    into the stage pointer as it was, so a later phase run from another folder read another folder
+    (swap: "no stage-report.json"; seeds --apply marked nothing finished and removed the pointer).
+    The pointer holds the full path now, and every phase reads that. RED on ecfdb201: the pointer
+    held the relative path."""
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path)
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    rel = os.path.join("..", ".captures", "rel")
+    assert refresh.main(["stage", "--apply", "--stage-dir", rel]) == 0, capsys.readouterr().out
+    want = str(tmp_path / ".captures" / "rel")
+    assert refresh.read_stage_pointer() == want
+    assert (tmp_path / ".captures" / "rel" / "stage-report.json").exists()
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    seen = _note_the_folder(refresh, monkeypatch, "swap")
+    assert refresh.main(["swap"]) == 0
+    assert seen == [want]
+
+
+def test_a_stage_whose_copy_fails_says_what_it_wrote(refresh, monkeypatch, tmp_path, capsys):
+    """Group 68's review (A9): a copy that failed part-way said "nothing else was written", though
+    `stage` had made this run's folder and named it in the stage pointer (so the later phases refuse
+    until a stage passes, as they should, and never read the last run's folder). RED on ecfdb201."""
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path)
+    earlier = str(tmp_path / ".captures" / "dev-refresh-2026-11-13-090000")
+    refresh.write_stage_pointer(earlier)
+
+    def cut(src, dst, *args, **kwargs):
+        raise OSError(64, "The specified network name is no longer available")
+
+    monkeypatch.setattr(refresh.shutil, "copyfile", cut)
+    assert refresh.main(["stage", "--apply"]) == 2
+    out = capsys.readouterr().out
+    assert "nothing else was written" not in out, out
+    run = refresh.read_stage_pointer()
+    assert run != earlier
+    assert f"The stage pointer names this run's folder, {run}, which holds no copy" in out, out
+    assert f"the last run's stage folder, {earlier}, stays as it is" in out, out
+
+
 def _stand_in_for_seeds(refresh, monkeypatch, problems=()):
     calls = []
 

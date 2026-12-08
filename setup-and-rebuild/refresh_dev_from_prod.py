@@ -1135,6 +1135,14 @@ def load_stage_report(required=True):
 # --------------------------------------------------------------------------
 # Phase: stage
 # --------------------------------------------------------------------------
+def _stage_failed_words():
+    """What a stage whose copy failed leaves (Group 68's review, A9: it said "nothing else was
+    written"): this run's folder, named in the stage pointer, so the later phases refuse until a
+    stage passes and never read the last run's folder (which `stage` said stays as it is)."""
+    return ("The stage pointer names this run's folder, %s, which holds no copy, so the later phases "
+            "refuse until a stage passes. Run stage again." % STAGE_DIR)
+
+
 def phase_stage(args):
     """Copy prod's spoolman.db and locations.json into the stage folder (dev Spoolman up)."""
     rep = {"at": _now(), "stage_dir": STAGE_DIR}
@@ -1181,13 +1189,14 @@ def phase_stage(args):
         shutil.copyfile(PROD_SPOOLMAN_DB, dest)    # read from prod, written locally
     except OSError as exc:
         _remove_partial(dest)
-        raise Refused("copying prod's database to %s failed part-way (%s); the partial copy was removed and "
-                      "nothing else was written. Run stage again" % (dest, _reason_text(exc)))
+        raise Refused("copying prod's database to %s failed part-way (%s); the partial copy was removed. %s"
+                      % (dest, _reason_text(exc), _stage_failed_words()))
     _wrote(dest)
     st1 = os.stat(PROD_SPOOLMAN_DB)
     if (st0.st_size, st0.st_mtime) != (st1.st_size, st1.st_mtime) or side_files(PROD_SPOOLMAN_DB):
         os.remove(dest)
-        raise Refused("prod's database changed during the copy; run stage again")
+        raise Refused("prod's database changed during the copy, so the copy was removed. %s"
+                      % _stage_failed_words())
     rep["prod_db"] = {"size": st1.st_size, "mtime": _iso(st1.st_mtime), "sha256": sha256_file(dest)}
     rep.update(db_report(dest))
     api = {"vendor": len(get_json(PROD_SPOOLMAN_URL + "/api/v1/vendor")),
@@ -2650,6 +2659,10 @@ def _main(argv=None):
                      "--stage-dir. (%s names the run's folder once `stage --apply` has made it.) Nothing was "
                      "read or written." % STAGE_POINTER)
                 return 2
+    if STAGE_DIR:
+        # Group 68's review (A8): the full path, so the stage pointer names the folder `stage` made
+        # whatever folder a later phase runs from (a relative --stage-dir went into it as typed).
+        STAGE_DIR = os.path.abspath(STAGE_DIR)
     why = dev_spoolman_refusal(DEV_SPOOLMAN_URL)
     if why:
         _say("REFUSED: DEV_SPOOLMAN_URL (%s) can't be dev Spoolman: %s. Nothing was read or written."
