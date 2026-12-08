@@ -88,13 +88,13 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
-import urllib.parse
 
 import requests
 
@@ -121,9 +121,26 @@ CONTAINER = os.environ.get("INVENTORY_HUB_CONTAINER", "inventory_hub")
 TIMEOUT = 15
 
 # Prod Spoolman: this script never sends it anything. Its port is refused on any host name (an alias
-# or a zero-padded port is still prod), and its known addresses besides.
-PROD_SPOOLMAN_PORT = 7912
-PROD_NETLOCS = frozenset({"192.168.1.29:7912", "truenas:7912", "truenas.local:7912"})
+# or a zero-padded port is still prod), and its known addresses besides. What prod is lives in the
+# repo root's prod_guard.py (Group 68.4); these names stay for the script's readers.
+def _load_prod_guard():
+    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
+    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
+    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    mod = sys.modules.get("prod_guard")
+    if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
+            == os.path.normcase(path):
+        return mod
+    spec = importlib.util.spec_from_file_location("prod_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["prod_guard"] = mod
+    return mod
+
+
+prod_guard = _load_prod_guard()
+PROD_SPOOLMAN_PORT = prod_guard.PROD_SPOOLMAN_PORT
+PROD_NETLOCS = frozenset("%s:%d" % (h, PROD_SPOOLMAN_PORT) for h in prod_guard.PROD_HOSTS)
 
 # Fields restored per entity when they drift from the seed. `extra` is handled
 # specially (whole-dict compare, then the seed's whole dict is sent back). Up to
@@ -179,19 +196,11 @@ def _log(msg: str) -> None:
 
 
 def prod_refusal(url: str):
-    """Why `url` can't be dev Spoolman because it names prod's, or None. Read from its parsed parts,
-    so another spelling of prod is still prod: port 7912 on any host name ('07912' is 7912), one of
-    prod's addresses, or a port that can't be read at all."""
-    parts = urllib.parse.urlsplit(str(url))
-    try:
-        port = parts.port
-    except ValueError:
-        return "its port can't be read"
-    if port == PROD_SPOOLMAN_PORT:
-        return f"port {PROD_SPOOLMAN_PORT} is prod Spoolman's, on any host name"
-    if parts.netloc.lower() in PROD_NETLOCS:
-        return "it is one of prod Spoolman's addresses"
-    return None
+    """Why `url` can't be dev Spoolman because it names prod's, or None
+    (prod_guard.names_prod_spoolman: read from its parsed parts, so another spelling of prod is
+    still prod: port 7912 on any host name, '07912' is 7912, one of prod's addresses, or a port
+    that can't be read at all)."""
+    return prod_guard.names_prod_spoolman(url)
 
 
 def _refuse_prod() -> None:

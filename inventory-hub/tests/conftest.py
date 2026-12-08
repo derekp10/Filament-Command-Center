@@ -261,21 +261,99 @@ _fcc_state.f_handler.close()
 
 DEFAULT_BASE_URL = os.environ.get("INVENTORY_HUB_URL", "http://localhost:8000")
 DEFAULT_DEV_SPOOLMAN = os.environ.get("DEV_SPOOLMAN_URL", "http://192.168.1.29:7913")
-# Prod Spoolman's port. A DEV_SPOOLMAN_URL on it is refused before collection
-# (pytest_configure): the suite writes to the Spoolman that variable names (the
-# throwaway records, the integration tests, --reset-dev's reconcile), and since
-# dev's 2026-11-13 refresh from prod the two hold the same ids.
-PROD_SPOOLMAN_PORT = 7912
 BASELINE_VIEWPORT = {"width": 1600, "height": 1300}
+
+# ---------------------------------------------------------------------------
+# Never prod (Group 45 round 3; one guard since Group 68.4)
+# ---------------------------------------------------------------------------
+# What prod is lives in the repo root's prod_guard.py, which the by-hand scripts
+# and the dev tools ask too. Loaded by its path, never by putting the repo root
+# on sys.path. pytest_configure refuses, before collection:
+#   - a DEV_SPOOLMAN_URL that names prod Spoolman: the suite writes to the
+#     Spoolman that variable names (the throwaway records, the integration
+#     tests, --reset-dev's reconcile), and since dev's 2026-11-13 refresh from
+#     prod the two hold the same ids;
+#   - an INVENTORY_HUB_URL that names prod FCC or isn't this PC: the browser
+#     tests drive the FCC it names, and a test that writes goes to its data.
+#     Dev's FCC is on port 8000 too, so the host must be this PC;
+#   - outside --offline, a config.json whose Spoolman names prod (a missing one
+#     included: FCC's defaults are prod's port). The host code under test reads
+#     Spoolman's address from it, so a test that forgot a patch would write there.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _load_prod_guard():
+    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    mod = sys.modules.get("prod_guard")
+    if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
+            == os.path.normcase(path):
+        return mod
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prod_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["prod_guard"] = mod
+    return mod
+
+
+prod_guard = _load_prod_guard()
+PROD_SPOOLMAN_PORT = prod_guard.PROD_SPOOLMAN_PORT
 
 
 def names_prod_spoolman(url) -> bool:
-    """True when `url` is on prod Spoolman's port, whatever the host or its
-    spelling (a zero-padded port, a host name for the NAS)."""
-    try:
-        return urlsplit(str(url).strip()).port == PROD_SPOOLMAN_PORT
-    except ValueError:  # a port that isn't a number: requests can't reach it either
-        return False
+    """True when `url` names prod Spoolman, whatever the host or its spelling (a
+    zero-padded port, a host name for the NAS), and when its port can't be read
+    (prod_guard.names_prod_spoolman: one rule with the scripts and the dev tools)."""
+    return bool(prod_guard.names_prod_spoolman(url))
+
+
+def inventory_hub_url_refusal(url):
+    """Why the suite won't drive the FCC at `url`, or None: it names prod FCC, or
+    its host isn't this PC (localhost, 127.0.0.1, ::1)."""
+    why = prod_guard.names_prod_fcc(url)
+    if why:
+        return "it names prod FCC (%s)" % why
+    if not prod_guard.names_this_pc(url):
+        return "its host isn't this PC"
+    return None
+
+
+def config_spoolman_url():
+    """(path, Spoolman URL) as FCC's host code would read them now: the file
+    config_loader.get_config_path() names, read with json.load (never
+    load_config(), which writes .config_mtime), its rolling backup when the file
+    won't parse, and load_config()'s defaults under both, the URL built as
+    get_api_urls builds it."""
+    import json as _json
+    import config_loader
+    cfg = {"server_ip": "127.0.0.1", "spoolman_port": 7912}
+    path, _mode = config_loader.get_config_path()
+    for candidate in (path, config_loader.get_config_backup_path()):
+        if not os.path.exists(candidate):
+            if candidate == path:
+                break                      # no file: load_config() runs on its defaults
+            continue
+        try:
+            with open(candidate, "r", encoding="utf-8") as fh:
+                loaded = _json.load(fh)
+        except (OSError, ValueError):
+            continue                       # load_config() tries the backup next
+        if isinstance(loaded, dict):
+            cfg.update(loaded)
+            break
+    return path, "http://%s:%s" % (cfg.get("server_ip"), cfg.get("spoolman_port"))
+
+
+def config_spoolman_refusal():
+    """Why the suite won't run against the Spoolman config.json names, or None."""
+    path, url = config_spoolman_url()
+    why = prod_guard.names_prod_spoolman(url)
+    if not why:
+        return None
+    if not os.path.exists(path):
+        return ("there is no %s, so FCC's host code would use its defaults, %s (%s)"
+                % (path, url, why))
+    return "%s names %s for Spoolman (%s)" % (path, url, why)
 
 # Prefix used by every record the integration suite creates. The orphan-cleanup
 # fixture relies on this exact prefix to identify records left behind by
@@ -605,12 +683,23 @@ def _reset_dev_wanted(config):
 def pytest_configure(config):
     # Group 45 (round 3): never against prod Spoolman. The tests that reach
     # Spoolman, and the reset_dev.py run --reset-dev starts, use DEV_SPOOLMAN_URL.
-    if names_prod_spoolman(DEFAULT_DEV_SPOOLMAN):
+    why = prod_guard.names_prod_spoolman(DEFAULT_DEV_SPOOLMAN)
+    if why:
         raise pytest.UsageError(
-            f"DEV_SPOOLMAN_URL ({DEFAULT_DEV_SPOOLMAN}) is on port {PROD_SPOOLMAN_PORT}, prod "
-            "Spoolman's. The tests write to the Spoolman it names (throwaway records, the "
+            f"DEV_SPOOLMAN_URL ({DEFAULT_DEV_SPOOLMAN}) names prod Spoolman: {why}. "
+            "The tests write to the Spoolman it names (throwaway records, the "
             "integration tests, --reset-dev's reconcile), so they never run against prod. Point "
             "it at dev Spoolman (http://192.168.1.29:7913) or unset it.")
+    # Group 68.4: the browser tests drive the FCC INVENTORY_HUB_URL names, and two
+    # tests read the variable themselves, so it is read here, before collection.
+    hub = os.environ.get("INVENTORY_HUB_URL")
+    if hub is not None:
+        why = inventory_hub_url_refusal(hub)
+        if why:
+            raise pytest.UsageError(
+                f"INVENTORY_HUB_URL ({hub}) is refused: {why}. The suite drives the FCC on "
+                "this PC (http://localhost:8000), never prod's or another machine's. Unset "
+                "it, or point it at this PC.")
     # Group 45.9: --offline promises that nothing touches dev, and a reset
     # rewrites dev's locations.json, reconciles dev's Spoolman and restarts the
     # container (_reset_dev_baseline runs at the first test whatever --offline
@@ -621,6 +710,16 @@ def pytest_configure(config):
             "--reset-dev-prune (or RESET_DEV_BEFORE_SWEEP=1 / RESET_DEV_PRUNE=1): --offline "
             "promises that nothing touches dev, and a reset rewrites dev's locations.json "
             "and Spoolman and restarts its container. Drop one of them.")
+    # Group 68.4: outside --offline (whose socket guard blocks 7912 anyway), the
+    # Spoolman config.json names must not be prod's.
+    if not _offline_mode(config):
+        why = config_spoolman_refusal()
+        if why:
+            raise pytest.UsageError(
+                f"Refused: {why}. FCC's host code under test reads Spoolman's address "
+                "from that file, so a test that forgot a patch would write there. Point its "
+                "server_ip / spoolman_port at dev Spoolman (192.168.1.29 / 7913), or run with "
+                "--offline.")
     try:
         from playwright.sync_api import expect as _expect
     except ImportError:

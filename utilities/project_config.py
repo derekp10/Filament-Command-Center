@@ -1,24 +1,49 @@
+import importlib.util
 import json
 import os
 import sys
-import urllib.parse
 
 CONFIG_FILENAME = "config.json"
 
-# --- Spoolman addresses for the by-hand scripts that WRITE (2026-11-13) ---
-# test_assignment.py, debug_test.py and repair_db_fields.py write to Spoolman. They default to dev
-# (the repo-root config.json's server_ip and spoolman_port: 7913 on this PC) and refuse prod Spoolman
-# before any request: port 7912 on any host name (an alias, or the port spelled '07912'), or one of
-# prod's addresses. config.prod.json is prod's config: never read here.
-PROD_SPOOLMAN_PORT = 7912
-PROD_NETLOCS = frozenset({"192.168.1.29:7912", "truenas:7912", "truenas.local:7912"})
-DEV_SPOOLMAN_DEFAULT = "http://192.168.1.29:7913"
-REPO_CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), CONFIG_FILENAME)
+# --- Spoolman addresses for the by-hand scripts (2026-11-13; one guard since Group 68.4) ---
+# The kept scripts default to dev (DEV_SPOOLMAN_URL, else the repo-root config.json's server_ip and
+# spoolman_port: 7913 on this PC) and refuse prod Spoolman before any request: port 7912 on any host
+# name (an alias, or the port spelled '07912'), one of prod's addresses, or a port that can't be read.
+# What prod is lives in the repo root's prod_guard.py. config.prod.json is prod's config: never read
+# here.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_CONFIG = os.path.join(REPO_ROOT, CONFIG_FILENAME)
+
+
+def _load_prod_guard():
+    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
+    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
+    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    mod = sys.modules.get("prod_guard")
+    if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
+            == os.path.normcase(path):
+        return mod
+    spec = importlib.util.spec_from_file_location("prod_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["prod_guard"] = mod
+    return mod
+
+
+prod_guard = _load_prod_guard()
+PROD_SPOOLMAN_PORT = prod_guard.PROD_SPOOLMAN_PORT
+PROD_NETLOCS = frozenset("%s:%d" % (h, PROD_SPOOLMAN_PORT) for h in prod_guard.PROD_HOSTS)
+DEV_SPOOLMAN_DEFAULT = prod_guard.DEV_SPOOLMAN_DEFAULT
 
 
 def dev_spoolman_url(config_path=None):
-    """Dev Spoolman's address: the repo-root config.json's server_ip and spoolman_port, else
-    DEV_SPOOLMAN_DEFAULT when that file is missing, unreadable or doesn't name them."""
+    """Dev Spoolman's address: DEV_SPOOLMAN_URL when it is set (the dev tools and the tests read it
+    first too), else the repo-root config.json's server_ip and spoolman_port, else
+    DEV_SPOOLMAN_DEFAULT when that file is missing, unreadable or doesn't name them. Whatever it
+    answers still goes through refuse_prod_spoolman before a request."""
+    env = (os.environ.get("DEV_SPOOLMAN_URL") or "").strip()
+    if env:
+        return env.rstrip("/")
     try:
         with open(config_path or REPO_CONFIG, encoding="utf-8") as f:
             cfg = json.load(f)
@@ -30,18 +55,10 @@ def dev_spoolman_url(config_path=None):
 
 
 def prod_spoolman_refusal(url):
-    """Why `url` must get no write because it names prod Spoolman, or None. Read from its parsed
-    parts, so another spelling of prod is still prod."""
-    parts = urllib.parse.urlsplit(str(url))
-    try:
-        port = parts.port
-    except ValueError:
-        return "its port can't be read"
-    if port == PROD_SPOOLMAN_PORT:
-        return "port %d is prod Spoolman's, on any host name" % PROD_SPOOLMAN_PORT
-    if parts.netloc.lower() in PROD_NETLOCS:
-        return "it is one of prod Spoolman's addresses"
-    return None
+    """Why `url` must get no request because it names prod Spoolman, or None
+    (prod_guard.names_prod_spoolman: read from its parsed parts, so another spelling of prod is
+    still prod)."""
+    return prod_guard.names_prod_spoolman(url)
 
 
 def refuse_prod_spoolman(url):

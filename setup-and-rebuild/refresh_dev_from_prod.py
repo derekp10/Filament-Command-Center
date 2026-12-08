@@ -131,6 +131,7 @@ import copy
 import datetime
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import ntpath
 import os
@@ -162,6 +163,24 @@ SPOOLMAN_SEED = os.path.join(SEEDS_DIR, "spoolman-dev-seed.json")
 CONFIG_JSON = os.path.join(REPO_ROOT, "config.json")
 
 
+def _load_prod_guard():
+    """The repo root's prod_guard.py (Group 68.4: the one test of what is prod), loaded by its path,
+    never by putting the repo root on sys.path. One copy per process, kept in sys.modules."""
+    path = os.path.join(REPO_ROOT, "prod_guard.py")
+    mod = sys.modules.get("prod_guard")
+    if mod is not None and os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or "")) \
+            == os.path.normcase(path):
+        return mod
+    spec = importlib.util.spec_from_file_location("prod_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sys.modules["prod_guard"] = mod
+    return mod
+
+
+prod_guard = _load_prod_guard()
+
+
 def _env(name, default):
     value = os.environ.get(name)
     return value if value else default
@@ -180,20 +199,20 @@ DEV_DATA_DIR = _env("FCC_REFRESH_DEV_DATA_DIR", os.path.join(HUB_DIR, "data"))
 STAGE_DIR = _env("FCC_REFRESH_STAGE_DIR",
                  os.path.join(REPO_ROOT, ".captures", "dev-refresh-" + datetime.date.today().isoformat()))
 
-# Prod's share folders: never written, whatever the env says. Matched on any host name too.
-PROD_SHARE_FOLDERS = (r"\\TRUENAS\App_Data\Spoolman", r"\\TRUENAS\App_Data\InventoryHub",
-                      r"\\192.168.1.29\App_Data\Spoolman", r"\\192.168.1.29\App_Data\InventoryHub")
-PROD_SHARE = "app_data"
-PROD_SHARE_SUBFOLDERS = frozenset({"spoolman", "inventoryhub"})
+# What prod is lives in the repo root's prod_guard.py (Group 68.4); these names stay for this
+# script's readers. Prod's share folders: never written, whatever the env says, on any host name.
+PROD_SHARE_FOLDERS = prod_guard.PROD_SHARE_FOLDERS
+PROD_SHARE = prod_guard.PROD_SHARE
+PROD_SHARE_SUBFOLDERS = prod_guard.PROD_SHARE_SUBFOLDERS
 # Dev's marker: a small text file beside dev Spoolman's database (Spoolman ignores unknown files).
 # The swap overwrites a database only in a folder that holds it, and refuses while prod's database
 # folder holds one. Written once, by `init-marker`, after a person has proved the folder is dev's.
-MARKER_NAME = "FCC_DEV_SPOOLMAN.marker"
-MARKER_MAGIC = "FCC_DEV_SPOOLMAN marker v1"      # its first line; the swap reads it
+MARKER_NAME = prod_guard.MARKER_NAME
+MARKER_MAGIC = prod_guard.MARKER_MAGIC          # its first line; the swap reads it
 # Prod Spoolman's addresses: GET only, whatever the env says. Its port gets no write on any host name
 # (an alias, or the port spelled '07912'), and DEV_SPOOLMAN_URL may not use it.
-PROD_NETLOCS = frozenset({"192.168.1.29:7912", "truenas:7912", "truenas.local:7912"})
-PROD_SPOOLMAN_PORT = 7912
+PROD_SPOOLMAN_PORT = prod_guard.PROD_SPOOLMAN_PORT
+PROD_NETLOCS = frozenset("%s:%d" % (h, PROD_SPOOLMAN_PORT) for h in prod_guard.PROD_HOSTS)
 
 CREDS = "printer_creds"
 LATCH_FILE = "print_tracker_latch.json"
@@ -262,113 +281,25 @@ def _say(msg=""):
 # --------------------------------------------------------------------------
 # Guard (a): prod is read-only, for files
 # --------------------------------------------------------------------------
-_DEVICE_PREFIXES = ("\\\\?\\", "\\\\.\\", "\\??\\")        # \\?\  \\.\  \??\
-_MUP_PREFIX = "globalroot\\device\\mup\\"                   # \\?\GLOBALROOT\Device\Mup\host\share
+# The path canon moved to prod_guard.py (Group 68.4) as it was; these names are its wrappers.
+_strip_device_prefix = prod_guard.strip_device_prefix
+_canon = prod_guard.canon
+_kind = prod_guard.kind
+_spellings = prod_guard.spellings
+_is_under = prod_guard.is_under
 
 
-def _strip_device_prefix(p):
-    r"""Win32's device spellings of an ordinary path, read as that path: \\?\UNC\host\share\x,
-    \\.\UNC\host\share\x, \??\UNC\host\share\x and \\?\GLOBALROOT\Device\Mup\host\share\x are all
-    \\host\share\x, and \\?\C:\x is C:\x. Any other device path comes back as it is: nothing here
-    can say where it points, so the guards refuse it. Takes back slashes only."""
-    for _ in range(8):
-        low = p.lower()
-        pre = next((d for d in _DEVICE_PREFIXES if low.startswith(d)), None)
-        if pre is None:
-            return p
-        rest, rest_low = p[len(pre):], low[len(pre):]
-        if rest_low.startswith("unc\\"):
-            p = "\\\\" + rest[4:]
-        elif rest_low.startswith(_MUP_PREFIX):
-            p = "\\\\" + rest[len(_MUP_PREFIX):]
-        elif len(rest) >= 2 and rest[1] == ":" and rest[0].isalpha():
-            p = rest
-        else:
-            return p
-    return p
-
-
-def _strip_part(part):
-    """Windows drops trailing dots and spaces from a path's parts: 'Spoolman. ' names 'Spoolman'."""
-    return part.rstrip(". ")
-
-
-def _canon(path):
-    r"""A path in one comparable spelling, by Windows rules on any OS (the share is SMB): forward
-    slashes read as back slashes, the device prefixes read (_strip_device_prefix), made absolute by
-    ntpath.abspath (on Windows GetFullPathNameW, which resolves '..' and touches no disk or
-    server), trailing dots and spaces taken off every part (the host and share too), case folded.
-    A device path it can't read keeps its prefix, so _kind() says 'device'."""
-    p = _strip_device_prefix(str(path).replace("/", "\\"))
-    if p.lower().startswith(_DEVICE_PREFIXES):
-        return p.casefold()
-    if p.startswith("\\\\"):
-        p = "\\\\" + p.lstrip("\\")
-    try:
-        p = ntpath.abspath(p)
-    except (OSError, ValueError):
-        p = ntpath.normpath(p)
-    p = _strip_device_prefix(p)
-    drive, rest = ntpath.splitdrive(p)
-    unc = drive.startswith("\\\\")
-    if unc:
-        drive = "\\\\" + "\\".join(_strip_part(b) for b in drive[2:].split("\\"))
-    parts = [x for x in (_strip_part(x) for x in rest.split("\\")) if x and x != "."]
-    out = drive + "".join("\\" + x for x in parts) if unc else drive + "\\" + "\\".join(parts)
-    return out.casefold()
-
-
-def _kind(n):
-    """'device', 'unc' (a network path) or 'local' (this PC), for a _canon spelling."""
-    if n.startswith(_DEVICE_PREFIXES):
-        return "device"
-    return "unc" if n.startswith("\\\\") else "local"
-
-
-def _spellings(path):
-    r"""Every canonical spelling of a path this script can work out without asking a server: the
-    path as written, and on Windows, for a path on this PC, os.path.realpath's (a mapped drive's
-    \\host\share spelling, a junction's or a symlink's target). A UNC path is never resolved here,
-    so the guards never touch the network (and unit tests stay off it)."""
-    n = _canon(path)
-    out = [n]
-    if os.name == "nt" and _kind(n) == "local":
-        try:
-            real = _canon(os.path.realpath(str(path)))
-        except (OSError, ValueError):
-            real = None
-        if real and real != n:
-            out.append(real)
-    return out
-
-
-def _is_under(path_n, folder_n):
-    folder_n = folder_n.rstrip("\\")
-    return path_n == folder_n or path_n.startswith(folder_n + "\\")
-
-
-def _prod_folders():
-    folders = list(PROD_SHARE_FOLDERS) + [ntpath.dirname(str(PROD_SPOOLMAN_DB or "").replace("/", "\\")),
-                                          PROD_FCC_DATA_DIR]
-    return [n for f in folders if f for n in _spellings(f)]
+def _prod_override_folders():
+    """The folders the FCC_REFRESH_PROD_* overrides name (read at call time, so a test that sets the
+    module's PROD_SPOOLMAN_DB or PROD_FCC_DATA_DIR is honoured)."""
+    return (ntpath.dirname(str(PROD_SPOOLMAN_DB or "").replace("/", "\\")), PROD_FCC_DATA_DIR)
 
 
 def is_prod_path(path):
-    """True for any path on prod's share folders, in any spelling _canon reads: App_Data\\Spoolman
+    """True for any path on prod's share folders, in any spelling prod_guard.canon reads: App_Data\\Spoolman
     and App_Data\\InventoryHub on any host name, and the folders FCC_REFRESH_PROD_SPOOLMAN_DB and
     FCC_REFRESH_PROD_FCC_DATA_DIR name. Also True for a device path it can't read (it might be)."""
-    folders = _prod_folders()
-    for n in _spellings(path):
-        kind = _kind(n)
-        if kind == "device":
-            return True
-        if any(_is_under(n, f) for f in folders):
-            return True
-        if kind == "unc":
-            parts = n[2:].split("\\")
-            if len(parts) >= 3 and parts[1] == PROD_SHARE and parts[2] in PROD_SHARE_SUBFOLDERS:
-                return True
-    return False
+    return prod_guard.is_prod_share_path(path, also=_prod_override_folders())
 
 
 def marker_path_for(db_path):
@@ -472,42 +403,27 @@ def _rmtree(path):
 # Guard (a): prod is read-only, for HTTP
 # --------------------------------------------------------------------------
 def _addr(url):
-    """(host, port) of a URL from its parsed parts: the host name lower-cased without a trailing dot,
-    the port as a number ('07912' is 7912; the scheme's default when none is written). None when
-    the port can't be read. Addresses are compared this way, never as strings."""
-    parts = urllib.parse.urlsplit(str(url))
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    if port is None:
-        port = {"http": 80, "https": 443}.get(parts.scheme.lower())
-    return (parts.hostname or "").rstrip(".").lower(), port
+    """(host, port) of a URL from its parsed parts (prod_guard.addr): the host in one spelling, the
+    port as a number ('07912' is 7912; the scheme's default when none is written). None when the
+    port can't be read. Addresses are compared this way, never as strings."""
+    return prod_guard.addr(url)
 
 
 def _prod_addrs():
-    """Prod Spoolman's known addresses (PROD_NETLOCS, and whatever PROD_SPOOLMAN_URL names)."""
-    out = {_addr("http://" + n) for n in PROD_NETLOCS} | {_addr(PROD_SPOOLMAN_URL)}
-    out.discard(None)
-    return out
+    """Prod Spoolman's known addresses (prod's hosts on port 7912, and whatever PROD_SPOOLMAN_URL
+    names)."""
+    return prod_guard.prod_spoolman_addrs((PROD_SPOOLMAN_URL,))
 
 
 def _prod_ports():
     """Ports that get no write, on any host name: prod Spoolman's, and any of its known addresses'."""
-    return {PROD_SPOOLMAN_PORT} | {port for _, port in _prod_addrs()}
+    return prod_guard.prod_spoolman_ports((PROD_SPOOLMAN_URL,))
 
 
 def dev_spoolman_refusal(url):
     """Why `url` can't be dev Spoolman, or None: its port is prod's (on any host name), it is one of
     prod's addresses, or its port can't be read."""
-    addr = _addr(url)
-    if addr is None:
-        return "its port can't be read"
-    if addr[1] in _prod_ports():
-        return "port %s is prod Spoolman's, on any host name" % addr[1]
-    if addr in _prod_addrs():
-        return "it is prod Spoolman's address"
-    return None
+    return prod_guard.names_prod_spoolman(url, also=(PROD_SPOOLMAN_URL,))
 
 
 def http(method, url, payload=None, timeout=30):
@@ -517,6 +433,9 @@ def http(method, url, payload=None, timeout=30):
     addr = _addr(url)
     if addr is None:
         raise Refused("refusing %s %s: its port can't be read" % (method, url))
+    if prod_guard.names_prod_fcc(url):
+        raise Refused("refusing %s %s: it is prod FCC's address, which this script never asks anything"
+                      % (method, url))
     if method != "GET" and addr[1] in _prod_ports():
         raise Refused("refusing %s %s: port %s is prod Spoolman's, which is read-only, on any host name"
                       % (method, url, addr[1]))
@@ -2567,6 +2486,11 @@ def main(argv=None):
     if why:
         _say("REFUSED: DEV_SPOOLMAN_URL (%s) can't be dev Spoolman: %s. Nothing was read or written."
              % (DEV_SPOOLMAN_URL, why))
+        return 2
+    why = prod_guard.names_prod_fcc(DEV_FCC_URL)
+    if why:
+        _say("REFUSED: FCC_REFRESH_DEV_FCC_URL (%s) can't be dev FCC: %s. Nothing was read or written."
+             % (DEV_FCC_URL, why))
         return 2
     for name, value in (("stage folder", STAGE_DIR), ("dev data folder", DEV_DATA_DIR)):
         if is_prod_path(value):

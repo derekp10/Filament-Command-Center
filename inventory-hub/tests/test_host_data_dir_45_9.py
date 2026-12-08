@@ -549,7 +549,8 @@ def test_offline_with_a_reset_is_refused(args, env_extra):
     ("http://192.168.1.29:7913", False),            # dev Spoolman
     ("http://localhost:8000", False),
     ("http://192.168.1.29", False),
-    ("http://192.168.1.29:notaport", False),        # requests can't reach it either
+    ("http://192.168.1.29:notaport", True),         # Group 68.4: one rule with the scripts and
+                                                    # the dev tools, which refuse what they can't read
 ])
 def test_prod_spoolmans_port_is_told_apart_from_devs(url, prod):
     names = getattr(conftest, "names_prod_spoolman", None)

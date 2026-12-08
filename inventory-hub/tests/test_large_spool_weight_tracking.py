@@ -16,25 +16,36 @@ from __future__ import annotations
 import pytest
 import requests
 
+import config_loader
+import conftest
 import spoolman_api
 
 
 @pytest.fixture
-def large_throwaway_spool(require_spoolman: str):
+def large_throwaway_spool(require_spoolman: str, monkeypatch):
     """Create a 3kg-spec filament + spool. Local fixture (not the conftest
     `throwaway_spool`) because the spool needs an `initial_weight` of 3000g
     rather than the conftest default of 1000g — the whole point of these
-    tests is large-weight tracking."""
+    tests is large-weight tracking.
+
+    Group 68.4: every read and write goes to the Spoolman the spool is on.
+    spoolman_api reads Spoolman's address from config_loader.get_api_urls at
+    each call, so it answers require_spoolman's address here: a config.json
+    naming another Spoolman can't take the writes. The filament sits on the
+    shared test vendor and both records carry the throwaway prefix, so a killed
+    run's leftovers are found by the orphan sweep (it used to borrow dev's
+    first real vendor)."""
     spoolman_url = require_spoolman
-    v_resp = requests.get(f"{spoolman_url}/api/v1/vendor", timeout=5)
-    if not v_resp.ok or not v_resp.json():
-        pytest.skip("no vendor in Spoolman")
-    vendor_id = v_resp.json()[0]["id"]
+    monkeypatch.setattr(config_loader, "get_api_urls",
+                        lambda: (spoolman_url, "http://127.0.0.1:5000/api"))  # fb_url is vestigial
+    vendor_id = conftest._ensure_test_vendor(spoolman_url)
+    if vendor_id is None:
+        pytest.skip("couldn't find or make the test vendor in Spoolman")
 
     fil = requests.post(
         f"{spoolman_url}/api/v1/filament",
         json={
-            "name": "LARGE-SPOOL-TEST",
+            "name": conftest._make_test_name("large_spool_filament"),
             "material": "PETG",
             "vendor_id": vendor_id,
             "weight": 3000,         # 3kg net filament weight
@@ -50,17 +61,20 @@ def large_throwaway_spool(require_spoolman: str):
 
     sp = requests.post(
         f"{spoolman_url}/api/v1/spool",
-        json={"filament_id": fid, "initial_weight": 3000, "used_weight": 0},
+        json={"filament_id": fid, "initial_weight": 3000, "used_weight": 0,
+              "comment": f"Created by FCC integration test ({conftest._make_test_name('large_spool')})"},
         timeout=5,
     )
+    if not sp.ok:
+        conftest._delete_record(spoolman_url, "filament", fid)
     assert sp.ok, sp.text
     sid = sp.json()["id"]
 
     try:
         yield sid
     finally:
-        requests.delete(f"{spoolman_url}/api/v1/spool/{sid}", timeout=5)
-        requests.delete(f"{spoolman_url}/api/v1/filament/{fid}", timeout=5)
+        conftest._delete_record(spoolman_url, "spool", sid)
+        conftest._delete_record(spoolman_url, "filament", fid)
 
 
 def test_initial_weight_above_1kg_stored_intact(large_throwaway_spool):
