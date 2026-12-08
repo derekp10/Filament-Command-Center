@@ -16,6 +16,9 @@ files the test reads, so nothing reaches a NAS, GitHub or Spoolman. They check:
     TrueNAS's own words: update.sh waits for the mail job (`midclt call -job mail.send`; without
     -job midclt answers as soon as the mail is queued, so a failed send was never seen: Group 68's
     review, B2), and a job that answered False (its network settings keep it from mailing) is said;
+  - midclt's job option works in both of its forms: TrueNAS 24.10's midclt reads `-j` as taking a
+    value, so `-job` is "-j ob" (true), while 25.04's and later read `-j` as a flag, where `-job` is a
+    usage error (status 2): the stop, the start and the mail retry with `-j` then;
   - a missing folder or a config.json it can't read stops the run before the backup, mailed, and a
     run with no temp file for setup_fields' lines (mktemp failed) still says how it went (Group 68's
     review, B3: those branches had no test);
@@ -26,7 +29,8 @@ files the test reads, so nothing reaches a NAS, GitHub or Spoolman. They check:
     when run as a script.
 
 What they can't see: TrueNAS's own midclt (whether `mail.send` really mails, how `app.stop` and
-`app.start` fail), and git replacing update.sh with a new file during a real checkout (the in-place
+`app.start` fail, and whether a newer midclt refuses `-job` exactly as the stand-in does: the stand-in's
+words are argparse's, read from 25.04's code, not from a NAS), and git replacing update.sh with a new file during a real checkout (the in-place
 rewrite here is the harder case). Without bash (on Windows, Git's `bin\\bash.exe`; never System32's
 `bash.exe`, which is WSL) the bash tests skip; FCC_TEST_BASH names one to use.
 """
@@ -133,6 +137,19 @@ echo "update.sh ran python3 in a way this test doesn't know: $*" >&2
 exit 99
 ''',
     "midclt": r'''#!/bin/bash
+# FAKE_NEW_MIDCLT_FAIL: a 25.04-style midclt, whose -j is a flag: "-job" is argparse's usage error
+# (status 2, nothing called), and "-j" is the job form.
+if [ "$1" = call ] && [ "${FAKE_NEW_MIDCLT_FAIL:-}" = 1 ]; then
+    if [ "$2" = -job ]; then
+        echo "usage: midclt call [-h] [-j] [-jp {progressbar,description}] method [method ...]" >&2
+        echo "midclt call: error: argument -j/--job: ignored explicit argument 'ob'" >&2
+        exit 2
+    fi
+    if [ "$2" = -j ]; then
+        shift 2
+        set -- call -job "$@"      # the rest as the 24.10 form below answers it
+    fi
+fi
 if [ "$1" = call ] && [ "$2" = -job ] && [ "$3" = mail.send ]; then
     # As a job, midclt waits for the send: a failed one prints its error, then the job's trace,
     # and exits 1; a send TrueNAS's network settings deny answers False.
@@ -399,6 +416,28 @@ def test_a_mail_truenas_answered_false_is_said(deploy):
     assert r.code == 1, r.out
     assert ("⚠️ TrueNAS didn't send the mail about it: it answered False, as it does when its network "
             "settings don't allow mail (Network, Global Configuration, Outbound Network).") in r.out
+
+
+@needs_bash
+def test_a_newer_truenas_whose_midclt_takes_j_as_a_flag_still_restarts_the_app(deploy):
+    """TrueNAS 25.04 and later read midclt's -j as a flag, so the 24.10 form `-job` is a usage error
+    (status 2) and nothing is called: the stop, the start and the mail all failed there. Each now
+    tries `-j` after such an error. RED on 71d2e0f7."""
+    r = deploy(new_midclt=True)
+    assert r.code == 0, r.out
+    assert "✅ COMPLETE!" in r.out
+    assert r.steps == ALL_STEPS, r.steps
+    assert "usage:" not in r.out
+
+
+@needs_bash
+def test_a_newer_truenas_still_gets_the_mail(deploy):
+    """RED on 71d2e0f7: the mail's -job was a usage error there, so nothing was mailed."""
+    r = deploy(fetch=True, new_midclt=True)
+    assert r.code == 1, r.out
+    assert r.steps == ["curl", "git fetch", "mail.send"], r.steps
+    (mail,) = r.mails
+    assert "couldn't fetch the new code" in mail["subject"]
 
 
 @needs_bash

@@ -27,6 +27,22 @@ TARGET_DIR="${FCC_UPDATE_TARGET_DIR:-/mnt/LeftBankPool1/App_Data/InventoryHub}"
 
 PROBLEMS=()
 
+# A TrueNAS job through midclt, waiting for it: its output (both streams) is printed, its status is
+# returned. TrueNAS 24.10's midclt reads -j as taking a value, so "-job" is "-j ob", true; 25.04's and
+# later read -j as a flag, where "-job" is argparse's usage error (status 2, nothing called), so the
+# call is made again with -j then.
+midclt_job() {
+    local out status
+    out=$(midclt call -job "$@" 2>&1)
+    status=$?
+    if [ "$status" -eq 2 ] && printf '%s\n' "$out" | grep -q "usage:"; then
+        out=$(midclt call -j "$@" 2>&1)
+        status=$?
+    fi
+    [ -n "$out" ] && printf '%s\n' "$out"
+    return "$status"
+}
+
 # The last 40 lines of a step's own output, for a mail.
 last_lines() {
     printf '%s\n' "$1" | tail -n 40
@@ -34,17 +50,18 @@ last_lines() {
 
 # Mail $1 (the subject) and $2 (the text) through TrueNAS, as the backup's failure always was.
 # python3 writes the JSON, so a quote or a line break in the text can't break it. mail.send is a
-# TrueNAS job: -job waits for the send, as app.stop and app.start below do (without it midclt answers
-# as soon as the mail is queued, so a send that failed was never seen: Group 68's review, B2). A failed
-# send is said with TrueNAS's first line (its trace follows on the lines after), and so is a send that
-# answered False, which mail.send does when TrueNAS's network settings don't allow mail.
+# TrueNAS job: midclt_job waits for the send, as for app.stop and app.start below (without that wait
+# midclt answers as soon as the mail is queued, so a send that failed was never seen: Group 68's
+# review, B2). A failed send is said with TrueNAS's first line (its trace follows on the lines after),
+# and so is a send that answered False, which mail.send does when TrueNAS's network settings don't
+# allow mail.
 send_mail() {
     local json out first
     json=$(python3 -c 'import json, sys; print(json.dumps({"subject": sys.argv[1], "text": sys.argv[2]}))' "$1" "$2" 2>/dev/null)
     if [ -z "$json" ]; then
         json='{"subject": "Filament Command Center update: a step failed", "text": "A step of the Filament Command Center update failed, and the details could not be put in this mail. The output of the cron job has them."}'
     fi
-    if ! out=$(midclt call -job mail.send "$json" 2>&1); then
+    if ! out=$(midclt_job mail.send "$json"); then
         first=$(printf '%s\n' "$out" | head -n 1)
         echo "   ⚠️ TrueNAS couldn't send the mail about it${first:+: $first}."
     elif [ "$(printf '%s\n' "$out" | tail -n 1)" = "False" ]; then
@@ -175,7 +192,7 @@ main() {
 
     # STOP the app (waits for it to finish)
     echo "   ... Stopping"
-    if ! out=$(midclt call -job app.stop "$APP_NAME" 2>&1); then
+    if ! out=$(midclt_job app.stop "$APP_NAME"); then
         [ -n "$out" ] && echo "$out"
         problem "Stopping the app ($APP_NAME) failed; the update tried to start it anyway." "$out"
     else
@@ -186,7 +203,7 @@ main() {
 
     # START the app
     echo "   ... Starting"
-    if ! out=$(midclt call -job app.start "$APP_NAME" 2>&1); then
+    if ! out=$(midclt_job app.start "$APP_NAME"); then
         [ -n "$out" ] && echo "$out"
         problem "Starting the app ($APP_NAME) failed, so FCC may be down: start it in TrueNAS, under Apps." "$out"
     else
