@@ -570,6 +570,13 @@ Half 1's review ran as a workflow (`wf_3d2a45ee-34c`: three finders, a batched v
 
 Half 2's review (68.7 to 68.10) runs after this one.
 
+### The runs
+
+- Half 1's full run (`8f663dc5`): 12,947 passed, 1 failed, 51 skipped, 98:31, load 1.18x. The red was the double-click sweep's second press arriving 2.6 s late at 1280x800 (14 spools, the deck tile); such a case is a skip since 68.9 (3).
+- The review fixes' whole offline run (`c4e127f6`): 11,273 passed, 1 failed, 46:34. The red, `test_cancel_review_picker_scan_js`'s bare-label case, typed a scanner's pace on real 70 ms timers against the picker's 80 ms rule, and my own test runs beside it slowed it: it failed 2 of 2 under a CPU load and passed 5 of 5 idle. It runs on a fake clock since `8946d263`, with cases at 80 and 81 ms (a limit moved to 79 or 81 fails one); the pattern is filed (`b0c783a2`).
+- The final full run (`b0c783a2`): 13,183 passed, 0 failed, 53 skipped, 89:14, load 1.06x. The skips, mapped one by one: 42 integration tests (two of them the backfill tests, which 68.8 made integration-only since they write dev's Spoolman; they pass with `RUN_INTEGRATION`), 6 opt-in tests (4 picture tests, the capture census, the slot-scan happy path), 4 that skip on what dev holds or does (3 live printer probes, with nothing printing, and a Return test that needs a printer with nothing loaded), and one 68.7 had silenced (below). Dev afterwards: no test record left in its Spoolman (only the shared `__fcc_test_vendor__`), its scan buffer empty, each single-spool dryer's attachment matching the spool loaded from it, #123 in TST-MDB-1 slot 1.
+- The test 68.7 silenced: `test_structural_buffer_location_badge` read the buffer and skipped when it was empty, so once every browser test owned an empty buffer it could never run. This group's risk note on 68.7 expected a test that seeded dev's buffer to go red; one that only read it went quiet instead, which only reading the skips one by one shows. It seeds its own buffer now, one made-up spool per badge, and checks each card's own badge (`25cf3861`; three broken badges, served in the page only, each fail it).
+
 ## Owed to CLAUDE.md at the merge
 
 > **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item).
