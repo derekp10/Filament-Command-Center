@@ -363,7 +363,7 @@ def test_a_legacy_label_scanned_into_finds_box_and_its_picker_cancelled_leaves_t
 
 # --- '/' and Ctrl+K under what sits over the panel (review of 7e3720f, P-2) ---------------
 # The audit's '/' opens Find while the panel is on top. With something over the panel, the
-# global search's own '/' (fab_drag.js) opened #offcanvasSearch behind everything (z 1045
+# global search's own '/' (fab_drag.js) opened #offcanvasSearch behind everything (z 1090
 # under 20000), and its box took the keyboard 400 ms later: the next scan went into that
 # hidden box and never reached the audit. RED on e7886e9 (each case's first assertion).
 

@@ -620,7 +620,8 @@ window.__respond = (url, method) => {
     const id = url.split('/').pop();
     if ((D.fail || []).includes(id)) return { fail: true };
     const hit = (D.spools || {})[id];
-    if (!hit) return { status: 404, body: { success: false, msg: 'Spool not found' } };
+    // The route's own 404 words (Group 67.1), which the box shows.
+    if (!hit) return { status: 404, body: { success: false, msg: `There is no spool #${id} in Spoolman.` } };
     return Object.assign({ delay: (D.delays || {})[id] || 0 }, hit);
   }
   return { body: {} };
@@ -797,13 +798,42 @@ def test_a_box_it_cannot_read_says_so_in_plain_words(tmp_path):
         colour = MUTED if got["input"] == "" else AMBER
         assert (got["said"], got["color"]) == (UNREAD[got["input"]], colour), got
     assert res["lookedForUnread"] == [], "nothing it can't read is looked up"
-    assert res["missing"] == {"said": "FCC couldn't find spool #999.", "color": AMBER}, res["missing"]
+    # Group 67.1: the route's own words, never "couldn't find" for every answer.
+    assert res["missing"] == {"said": "There is no spool #999 in Spoolman.", "color": AMBER}, res["missing"]
     assert res["failed"] == {"said": "Couldn't look up #77: FCC didn't answer.", "color": AMBER}, res["failed"]
     assert res["retried"] == 2, "an Enter after a lookup FCC didn't answer tries again"
     assert res["posted"] == [], res["posted"]
     assert res["afterApply"] == {"said": UNREAD["LOC:SHELF-1"], "color": AMBER}, res["afterApply"]
     warned = [t["msg"] for t in res["toasts"] if t["type"] == "warning"]
     assert any("#id" in m and "T4" in m for m in warned), warned
+
+
+RETRY_JS = r"""
+const c = cardOf('ns');
+const { sel, box, info } = lineOf(c, '4');
+pickIn(sel, 'other');
+const said = () => ({ said: info.textContent, color: info.style.color || '' });
+box.value = '78'; key(box, 'Enter'); await settle(20);
+const unread = said();
+key(box, 'Enter'); await settle(20);
+const retried = gets('/api/spools/78').length;
+box.value = '999'; key(box, 'Enter'); await settle(20);
+key(box, 'Enter'); await settle(20);
+return { unread, retried, goneAsked: gets('/api/spools/999').length };
+"""
+
+
+def test_a_lookup_that_couldnt_read_the_spool_is_tried_again_at_the_next_enter(tmp_path):
+    """Review of Group 67.1 (doors-F2): /api/spools/<id> answers a read that reached no
+    spool with a 502 and "Couldn't read spool #78 from Spoolman. Try again in a moment.",
+    and the box kept it as the answer, so the next Enter looked nothing up. Only
+    Spoolman's 404 is final (its Enter asks nothing more). RED on 508843bc: retried 1."""
+    unread = "Couldn't read spool #78 from Spoolman. Try again in a moment."
+    spools = dict(SPOOLS, **{"78": {"status": 502, "body": {"success": False, "msg": unread}}})
+    res = run(tmp_path, _scenario(RETRY_JS), {"pending": [NO_SPOOL], "spools": spools})
+    assert res["unread"] == {"said": unread, "color": AMBER}, res["unread"]
+    assert res["retried"] == 2, "an Enter after a read that couldn't tell tries again"
+    assert res["goneAsked"] == 1, "a spool Spoolman has no record of is asked about once"
 
 
 STALE_JS = r"""

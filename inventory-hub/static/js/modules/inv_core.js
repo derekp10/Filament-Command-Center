@@ -3369,8 +3369,13 @@ window.logPillNotice = (msg) => {
 window.openLogPillOverlay = () => {
     // Snapshot the latest logs and render them in a mountOverlay so the
     // panel sits above any modal stack. Closing marks every entry as seen.
-    fetch('/api/logs').then(r => r.json()).then(d => {
-        const logs = (d && d.logs) || [];
+    // Group 67.2: a read that fails says so (7 s), and marks nothing seen; it had
+    // no catch, so with FCC not answering a tap opened nothing and said nothing.
+    const notRead = () => showToast("FCC didn't answer, so the Activity Log couldn't be shown. "
+        + 'Try again in a moment.', 'error', 7000);
+    fetch('/api/logs').then(r => (r.ok ? r.json().catch(() => null) : null)).then(d => {
+        if (!d || !Array.isArray(d.logs)) { notRead(); return; }
+        const logs = d.logs;
         if (logs.length) {
             _writeLastSeenTime(logs[0].time || '');
             // The newest stamp, wherever its line sits (the review of Group 62: two lines
@@ -3413,7 +3418,7 @@ window.openLogPillOverlay = () => {
         // Hide the pill now that the user has acknowledged.
         const pill = document.getElementById('fcc-log-pill');
         if (pill) pill.style.display = 'none';
-    });
+    }, notRead);
 };
 
 // L28 root cause: this poll fired on a 5s heartbeat without an in-flight
@@ -3587,10 +3592,12 @@ window._syncAuditSignal = _syncAuditSignal;
 // button into a disguised Cancel.
 //
 // Phase 3 factored this out of _renderLogsPayload because BOTH heartbeat shapes
-// must apply it. When the Activity Log is paused, _dashboardPulseTick drops the
-// 'logs' section and asks for 'status' instead — so the logs-only sync left a
-// paused tab with no bulk-move signal at all while the server-side idle watchdog
-// (which rides /api/logs) could still cancel the session underneath it.
+// carry the signal: the 'logs' section and the derived 'status' one. When it was
+// written, a paused Activity Log asked for 'status' instead of 'logs', so a
+// logs-only sync left a paused tab deaf while the server's idle watchdog could
+// cancel the session under it. Since 2026-08-05 a pause freezes only the drawing
+// and the tick always asks for 'logs' (updateLogState), so no page asks for
+// 'status' alone today (Group 67.7).
 const _syncBulkMoveSignal = (src) => {
     if (!src || src.bulk_move_active === undefined) return;
     const stage = src.bulk_move_active ? (src.bulk_move_stage || 'awaiting_source') : 'idle';

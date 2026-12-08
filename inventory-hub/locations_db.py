@@ -5,6 +5,7 @@ import contextlib
 import shutil
 import tempfile
 import threading
+import time
 import state  # type: ignore
 
 # ---------------------------------------------------------------------------
@@ -178,11 +179,12 @@ _LAST_READ = threading.local()
 
 def last_read_failed():
     """Whether this thread's last load_locations_list() answered [] because the
-    file couldn't be read (the disk refusing it), not because it holds no rows
-    (Group 63 review, K35: a refill read the [] as "no such head" and put a spool
-    back in stock on its head). A caller that must fail safe calls
-    forget_read_failure() just before its read and asks right after it; a
-    stand-in for load_locations_list never sets it."""
+    file couldn't be read (the disk refusing it, or, since the review of Group 67
+    (A2), a root that isn't a list), not because it holds no rows (Group 63
+    review, K35: a refill read the [] as "no such head" and put a spool back in
+    stock on its head). A caller that must fail safe calls forget_read_failure()
+    just before its read and asks right after it; a stand-in for
+    load_locations_list never sets it."""
     return bool(getattr(_LAST_READ, 'failed', False))
 
 
@@ -190,13 +192,88 @@ def forget_read_failure():
     """Clears last_read_failed() before a read whose answer will be checked, so an
     earlier failed read on this thread is never taken for this one's."""
     _LAST_READ.failed = False
+    _LAST_READ.why = None
+
+
+# Group 67.6: a reader that keys rows by id skips a row it can't key, and says so in
+# hub.log at most once every 10 minutes (the dashboard's heartbeat reads every few
+# seconds).
+_BAD_ROWS_EVERY_S = 600.0
+_bad_rows_said_at = None
+
+
+def usable_rows(rows):
+    """The rows of a locations list a reader can key by id: dicts whose LocationID
+    is text (Group 67.6). A hand-edited row with no LocationID, or one holding a
+    number, raised out of every reader that keys rows by `row['LocationID'].upper()`:
+    an HTML 500 for every move, and for any scan of a word. The rows it skips are
+    named in hub.log by their place in the file, counting from 1, at most once every
+    10 minutes. A blank LocationID is text, and stays."""
+    global _bad_rows_said_at
+    good, bad = [], []
+    for n, row in enumerate(rows if isinstance(rows, list) else [], 1):
+        if isinstance(row, dict) and isinstance(row.get('LocationID'), str):
+            good.append(row)
+        else:
+            bad.append(n)
+    if bad:
+        now = time.monotonic()
+        if _bad_rows_said_at is None or now - _bad_rows_said_at >= _BAD_ROWS_EVERY_S:
+            _bad_rows_said_at = now
+            shown = ", ".join(str(n) for n in bad[:10]) + (" …" if len(bad) > 10 else "")
+            state.logger.warning(
+                f"locations.json: {len(bad)} row(s) have no LocationID FCC can read "
+                f"(row {shown}), so FCC skips them. Fix them in the file by hand.")
+    return good
+
+
+def load_locations_checked():
+    """(rows, None) or (None, why): locations.json read for a reader that mustn't
+    take a file it couldn't read for one holding no locations (Group 67.6): a scan
+    of a location's id, the slot-label scan, the move engine. A file that isn't
+    valid JSON raises out of load_locations_list (LocationsCorruptError), and one
+    the disk refused comes back as [] with last_read_failed(); either answers
+    (None, why), `why` for hub.log. The rows are usable_rows'. A stand-in for
+    load_locations_list in a test is called as the real one is."""
+    forget_read_failure()
+    try:
+        rows = load_locations_list()
+    except Exception as e:
+        return None, " ".join(f"{type(e).__name__}: {e}".split())
+    if last_read_failed():
+        return None, (getattr(_LAST_READ, 'why', None)
+                      or "the file couldn't be opened (hub.log's JSON Read Error line says why)")
+    return usable_rows(rows), None
+
+
+def _unreadable_prior():
+    """Why a save mustn't replace locations.json, or None (Group 67.6). FCC's last
+    read of it on this thread failed (load_locations_list answered [] for a file the
+    disk refused, and the list being saved may have been built from that), or the
+    file is there but can't be read now. Either way the save could replace rows FCC
+    never read: a read-modify-write that adds one row to that [] would leave the file
+    holding only that row. A file that isn't there reads as None, and so does one
+    that isn't valid JSON: load_locations_list raises for it before any save that
+    read it, and a save that read nothing (a repair) may replace it."""
+    if last_read_failed():
+        return "FCC's read of it just before this save failed"
+    try:
+        if os.path.exists(JSON_FILE):
+            with open(JSON_FILE, 'rb') as f:
+                f.read()
+    except OSError as e:
+        return " ".join(f"it can't be read ({type(e).__name__}: {e})".split())
+    return None
 
 
 def load_locations_list():
     """Loads location configurations from the JSON file.
 
-    Returns [] only when the file legitimately doesn't exist or has a
-    non-list root (a fresh-install or schema-mismatch shape). On a real
+    Returns [] when the file legitimately doesn't exist, and when it can't be
+    read (the disk refusing it, or a root that isn't a list, a hand edit that
+    wrapped the list in an object: the review of Group 67, A2), those two with
+    last_read_failed() set, so a reader that must fail safe refuses and a save
+    built from the [] is refused (_unreadable_prior). On a real
     JSON parse failure (corrupt file from a manual edit gone wrong, etc.)
     we propagate as LocationsCorruptError so the operator sees the
     failure on the very first request — silently returning [] previously
@@ -207,6 +284,7 @@ def load_locations_list():
     _ensure_runtime_migration()
     _ensure_json_migration()
     _LAST_READ.failed = False
+    _LAST_READ.why = None
 
     if not os.path.exists(JSON_FILE):
         return []
@@ -228,6 +306,15 @@ def load_locations_list():
     # Ensure we always return a list
     if isinstance(data, list):
         return data
+    # The review of Group 67 (A2): a root that isn't a list holds rows FCC can't read,
+    # so it is a failed read, never "no locations": it read as an empty file, the
+    # readers 67.6 guarded took every place for unknown, and a save of that [] plus one
+    # new row left the file holding only that row. Still [] (Group 63's contract).
+    kind = type(data).__name__
+    state.logger.error(f"locations.json at {JSON_FILE} holds a JSON {kind}, not a list of locations: "
+                       f"FCC reads it as unreadable and won't save over it. Fix the file.")
+    _LAST_READ.failed = True
+    _LAST_READ.why = f"it holds a JSON {kind} where a list of locations should be"
     return []
 
 
@@ -436,6 +523,16 @@ def save_locations_list(new_list):
     if not new_list:
         return False
 
+    # Group 67.6: never replace a file FCC couldn't read. load_locations_list
+    # answers [] for one the disk refused, so a read-modify-write that adds a row
+    # would leave the file holding only that row.
+    unread = _unreadable_prior()
+    if unread:
+        state.logger.critical(
+            f"🚫 locations.json save REFUSED — {unread}, so this save could replace "
+            f"locations FCC never read. No changes written.")
+        return False
+
     # Group-34 Phase 0 — write-time orphan guard. Refuse to persist a row that
     # was NEWLY given an explicit parent_id pointing at no real row (and not a
     # pseudo-room prefix, and not the row's own first segment). Diffed against
@@ -502,7 +599,8 @@ def _find_location(loc_list, loc_id):
         return None, None
     needle = loc_id.strip().upper()
     for i, row in enumerate(loc_list):
-        if str(row.get('LocationID', '')).strip().upper() == needle:
+        # Group 67.6's rule: a row FCC can't key is skipped, never raised on.
+        if isinstance(row, dict) and str(row.get('LocationID', '')).strip().upper() == needle:
             return i, row
     return None, None
 
@@ -1928,18 +2026,35 @@ def get_dryer_box_slot_order(loc_id):
 
 
 def set_dryer_box_slot_order(loc_id, order):
-    """Persist a dryer box's slot render order ('ltr' or 'rtl'). Anything
-    else falls back to 'ltr'. Returns (ok_bool, msg_or_none)."""
+    """Persist a dryer box's slot render order ('ltr' or 'rtl'). Returns
+    (ok_bool, msg_or_none). A refusal's msg is a sentence a person reads: the
+    Feeds section shows it and the route logs it (Group 67.3: a refused save was
+    silent, and looked applied until a reload)."""
     order = str(order or '').strip().lower()
     if order not in ('ltr', 'rtl'):
-        return False, f"invalid order '{order}' (expected 'ltr' or 'rtl')"
+        if not order:
+            return False, "No slot order was sent (it is ltr or rtl), so nothing was saved."
+        shown = order if len(order) <= 40 else order[:40] + "…"
+        return False, f"'{shown}' isn't a slot order (it is ltr or rtl), so nothing was saved."
     with locations_write_lock():
-        loc_list = load_locations_list()
+        forget_read_failure()
+        try:
+            loc_list = load_locations_list()
+        except LocationsCorruptError:
+            return False, (f"Couldn't read the locations file (it isn't valid JSON: hub.log says "
+                           f"where), so {loc_id}'s slot order wasn't saved.")
+        if last_read_failed():
+            return False, (f"Couldn't read the locations file, so {loc_id}'s slot order wasn't "
+                           f"saved. Try again in a moment.")
         idx, row = _find_location(loc_list, loc_id)
         if idx is None:
-            return False, "location not found"
+            return False, f"There is no location {loc_id} in FCC, so its slot order wasn't saved."
         if row.get('Type') != DRYER_BOX_TYPE:
-            return False, f"type '{row.get('Type')}' is not a Dryer Box"
+            kind = str(row.get('Type') or '').strip()
+            if kind:
+                return False, (f"{loc_id}'s Type is {kind}, not Dryer Box, so it has no slot order "
+                               f"to save.")
+            return False, f"{loc_id} has no Type, so it isn't a Dryer Box and has no slot order to save."
         extra = dict(row.get('extra') or {})
         extra['slot_order'] = order
         row['extra'] = extra
@@ -1950,8 +2065,8 @@ def set_dryer_box_slot_order(loc_id, order):
         # recovers. Returning True regardless is exactly how "✅ Saved N
         # binding(s)" came to be shown over an unchanged file.
         if not save_locations_list(loc_list):
-            return False, ("save failed — locations.json was not written; see the "
-                           "Activity Log / hub.log for the refusal reason")
+            return False, (f"The save failed: FCC couldn't write the locations file, so {loc_id}'s "
+                           f"slot order wasn't saved. hub.log says why.")
     return True, None
 
 
@@ -2259,7 +2374,7 @@ def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
             if other_up and other_up in reverse and not is_printer_sentinel(other_up):
                 warnings.append((
                     reverse[other_up][0], other_up,
-                    f"already bound by {other['LocationID']} slot {other_slot}"
+                    f"already bound by {other.get('LocationID') or 'a box with no LocationID'} slot {other_slot}"
                 ))
 
     # isinstance, not `or {}`: `dict("some string")` raised ValueError. A non-dict

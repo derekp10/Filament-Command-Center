@@ -134,10 +134,12 @@ def test_a_weigh_fcc_cant_read_is_ignored(env, weigh):
 
 def test_a_404_body_as_the_spool_gives_no_expectation_and_no_made_up_before(env):
     env["pre"] = {"detail": "Spool not found"}            # Spoolman's 404 body: a truthy dict with no id
+    # Group 67.1 added "; before not read" on purpose: the line says it had no before.
     assert _save(env, _w("gross", 875, 220)) == [
-        "⚖️ Weighed — Spool #57: 655.0 g left (scale 875 g − empty spool 220 g). (used 345.0g)"]
+        "⚖️ Weighed — Spool #57: 655.0 g left (scale 875 g − empty spool 220 g). "
+        "(used 345.0g; before not read)"]
     env["logs"].clear()
-    assert _save(env) == ["✏️ Weight updated — Spool #57: 655.0g remaining (used 345.0g)"]
+    assert _save(env) == ["✏️ Weight updated — Spool #57: 655.0g remaining (used 345.0g; before not read)"]
 
 
 def test_a_total_change_still_says_so(env):

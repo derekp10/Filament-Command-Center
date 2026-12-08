@@ -1,3 +1,4 @@
+import html
 import logging
 import sys
 import threading
@@ -120,6 +121,18 @@ def _next_log_ts():
     with _LOG_TS_LOCK:
         _LAST_LOG_TS = max(int(time.time() * 1000), _LAST_LOG_TS + 1)
         return _LAST_LOG_TS
+
+
+def esc(text):
+    """Outside text for an Activity Log line (Group 67.4, C10: FCC's one escaper).
+    add_log_entry's message is drawn into the dashboard's Activity Log as HTML, so a
+    filament named "Silk <Gold>", a place id holding '&' or a Spoolman refusal with a
+    '<' in it drew wrong or lost its words. Every module's own helper calls this
+    (print_deduct._esc, logic._audit_esc, routes_inventory._esc_log, routes_config_attrs._esc,
+    print_file_watch._esc), and tests/test_activity_log_escaped.py holds every log line
+    in every backend module to it. Quotes stay: a line is element text, never an
+    attribute (a value in an attribute is html.escape(..., quote=True)'s job)."""
+    return html.escape(str(text), quote=False)
 
 
 def add_log_entry(msg, category="INFO", color_hex=None, meta=None):

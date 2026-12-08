@@ -118,7 +118,7 @@
         // person left don't hold it off.
         const scanInFlight = () => !!(window.scanIsArriving ? window.scanIsArriving()
             : (window.isScanInFlight && window.isScanInFlight()));
-        // What sits on top owns the keys. The search is a Bootstrap offcanvas (z 1045),
+        // What sits on top owns the keys. The search is a Bootstrap offcanvas (z 1090),
         // so with a mountOverlay up (z 20000 and over) it opened behind it, and its box
         // took the keyboard 400 ms later: the next scan was typed into a box nobody
         // could see (Group 58 review of 7e3720f, P-2: under the audit's 🧺 list, Done's

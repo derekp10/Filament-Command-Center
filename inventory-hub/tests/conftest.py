@@ -2436,6 +2436,61 @@ def _isolate_weigh_stamps_store(tmp_path, monkeypatch):
         monkeypatch.setattr(weigh_stamps, "_UNREADABLE_SAID", set())
 
 
+@pytest.fixture(autouse=True)
+def _fresh_read_log_limiter():
+    """Group 67.1 (C2): spoolman_api's read helpers write their hub.log line about one
+    spool or filament at most once a minute, from a process-wide record. Each test
+    starts with none, so a line one test caused can't silence the same id's line in
+    the next. Host-side only, as above.
+
+    Group 67.6: and each test starts with no read noted on this thread. pytest runs
+    every test on one thread, so a failed locations read one test caused
+    (locations_db.last_read_failed, which a save now refuses after) or a read
+    outcome it left (spoolman_api.read_outcome) would reach the next; and the
+    skipped-row line (locations_db.usable_rows, once every 10 minutes) is said
+    afresh."""
+    try:
+        import spoolman_api  # type: ignore
+        import locations_db  # type: ignore
+    except ImportError:  # pragma: no cover - backend not importable in this env
+        yield
+        return
+    lines = getattr(spoolman_api, "_READ_LINES", None)
+
+    def _fresh():
+        if isinstance(lines, dict):
+            lines.clear()
+        if hasattr(spoolman_api, "forget_read_outcomes"):
+            spoolman_api.forget_read_outcomes()
+        # Review of 67.1 (tests-T2): and no write's leftovers on this thread either,
+        # update_spool's read of a spool before its write (archived_before_write)
+        # and a lost answer's verdict (take_unanswered).
+        for slot in ("_before_write_slot", "_unanswered_slot"):
+            if callable(getattr(spoolman_api, slot, None)):
+                getattr(spoolman_api, slot)().clear()
+        if hasattr(locations_db, "forget_read_failure"):
+            locations_db.forget_read_failure()
+        if hasattr(locations_db, "_bad_rows_said_at"):
+            locations_db._bad_rows_said_at = None
+        # Group 67's D1: the red line for a save refused for a field Spoolman doesn't know
+        # is said once every 10 minutes per field, and it wakes the fields' re-check.
+        said = getattr(spoolman_api, "_UNKNOWN_FIELD_SAID", None)
+        if isinstance(said, dict):
+            said.clear()
+        wake = getattr(spoolman_api, "_FIELD_RECHECK_WAKE", None)
+        if wake is not None:
+            wake.clear()
+        # ...and the re-check starts each test with nothing to check, not started (the
+        # review of D1: a test that ran FCC's start left every field for the next one's).
+        recheck = getattr(spoolman_api, "_FIELD_RECHECK", None)
+        if isinstance(recheck, dict):
+            recheck.update({"started": False, "unchecked": [], "missing": []})
+
+    _fresh()
+    yield
+    _fresh()
+
+
 # --- Group 38.7 — make `--offline` structurally airtight ---------------------
 #
 # The collection-time gate skips by FIXTURE NAME, which is the right primary

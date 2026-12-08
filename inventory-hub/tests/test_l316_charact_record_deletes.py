@@ -156,9 +156,11 @@ def test_delete_spool_rejection_fallback_error_when_no_spoolman_body(monkeypatch
 
 def test_delete_spool_missing_returns_404_no_delete_attempt(monkeypatch):
     """28.B3 FIX — get_spool -> None (nonexistent / unreadable) now fails CLOSED:
-    a 404 {'success': False, 'error': 'Spool not found'} is returned, delete_spool
-    is NEVER attempted (no blind delete on a blip), and a WARNING/ff8800 log
-    names the missing id."""
+    a 404 is returned, delete_spool is NEVER attempted (no blind delete on a blip),
+    and a WARNING/ff8800 log names the missing id. Group 67.1 changed the words on
+    purpose: "There is no spool #42 in Spoolman." (a stand-in for get_spool reads
+    as Spoolman's 404; a read that reached no spool answers 502, pinned in
+    test_honest_reads_67_1.py)."""
     client = app_module.app.test_client()
     delete_calls = []
     monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: None)
@@ -171,7 +173,7 @@ def test_delete_spool_missing_returns_404_no_delete_attempt(monkeypatch):
     r = client.delete("/api/spool/42")
 
     assert r.status_code == 404
-    assert r.get_json() == {"success": False, "error": "Spool not found"}
+    assert r.get_json() == {"success": False, "error": "There is no spool #42 in Spoolman."}
     assert delete_calls == []  # fail-closed: no delete attempted
     msg, args, _ = calls[0]
     assert "Delete Spool #42: not found" in msg
@@ -212,9 +214,12 @@ def _patch_filament_cascade(monkeypatch, *, children, spool_ok, filament_ok=True
         app_module.spoolman_api, "get_filament",
         lambda fid: {"id": fid, "name": name} if name else {"id": fid},
     )
+    # Group 67.2: the cascade reads through the one strict per-filament read,
+    # archived spools included (C4).
     monkeypatch.setattr(
-        app_module.spoolman_api, "get_spools_for_filament",
-        lambda fid: list(children),
+        app_module.spoolman_api, "read_filament_spools",
+        lambda fid, allow_archived=False, log=True: (
+            order.append(("read_filament_spools", fid, allow_archived)) or (list(children), None)),
     )
     monkeypatch.setattr(
         app_module.spoolman_api, "delete_spool",
@@ -248,6 +253,7 @@ def test_delete_filament_cascade_deletes_spools_first_then_filament(monkeypatch)
         "deleted_spool_ids": [1, 2, 3],
     }
     assert order == [
+        ("read_filament_spools", 7, True),   # read first, archived spools included
         ("delete_spool", 1),
         ("delete_spool", 2),
         ("delete_spool", 3),
@@ -289,7 +295,7 @@ def test_delete_filament_child_failure_aborts_filament_delete(monkeypatch):
     # The filament delete must never have been attempted, and the sweep stopped
     # at the first failure (#3 never touched).
     assert ("delete_filament", 7) not in order
-    assert order == [("delete_spool", 1), ("delete_spool", 2)]
+    assert order == [("read_filament_spools", 7, True), ("delete_spool", 1), ("delete_spool", 2)]
     # Per-failed-spool ERROR log naming the parent filament.
     assert len(calls) == 1
     msg, args, _ = calls[0]
@@ -344,7 +350,7 @@ def test_delete_filament_child_without_id_is_skipped(monkeypatch):
 
     assert r.status_code == 200
     assert r.get_json()["deleted_spool_ids"] == [4]
-    assert order == [("delete_spool", 4), ("delete_filament", 7)]
+    assert order == [("read_filament_spools", 7, True), ("delete_spool", 4), ("delete_filament", 7)]
 
 
 def test_delete_filament_zero_children_plain_delete_no_cascade_wording(monkeypatch):
@@ -362,7 +368,7 @@ def test_delete_filament_zero_children_plain_delete_no_cascade_wording(monkeypat
         "deleted_filament_id": 7,
         "deleted_spool_ids": [],
     }
-    assert order == [("delete_filament", 7)]
+    assert order == [("read_filament_spools", 7, True), ("delete_filament", 7)]
     assert len(calls) == 1
     msg, args, _ = calls[0]
     assert "Deleted Filament #7 (Galaxy PLA)" in msg

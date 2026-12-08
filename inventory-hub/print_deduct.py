@@ -63,8 +63,9 @@ def _esc(text):
     """Free text for an Activity Log line: a print's filename, an exception. The
     log's lines land in the page's innerHTML (CLAUDE.md "Activity Log messages are
     HTML"), so a filename with `<` or `&` drew wrong (Group 56.4). Escaped where
-    each line is built; what the ledger and review records store stays raw."""
-    return html.escape(str(text), quote=False)
+    each line is built; what the ledger and review records store stays raw. Since
+    Group 67.4 it is state.esc, FCC's one escaper."""
+    return state.esc(text)
 
 
 class CompletionMayHaveCharged(Exception):
@@ -190,28 +191,25 @@ def api_get_multi_spool_filaments():
 # --- NEW ROUTE: Fetch Active Spools for a specific Filament ---
 @app.route('/api/spools_by_filament', methods=['GET'])
 def api_get_spools_by_filament():
-    fid = request.args.get('id')
-    if not fid: return jsonify([])
-    
+    """Every spool of filament `id` (archived ones too with `allow_archived=true`),
+    as a bare list. Group 67.2: a list FCC couldn't read answers 502
+    {read_ok: false, error: <words>}, never [] (the filament window said "No
+    spools found" with a count of 0, and Delete this filament… lost its "will also
+    delete N spools" line), through the one strict per-filament read
+    (spoolman_api.read_filament_spools: by `filament.id`, every entry a spool of
+    this filament)."""
+    fid = str(request.args.get('id') or '').strip()
     allow_archived = request.args.get('allow_archived', 'false').lower() == 'true'
-    
-    sm_url, _ = config_loader.get_api_urls()
-    try:
-        # Get spools filtered by filament_id
-        # We ask Spoolman directly: "Give me all spools for Filament ID X"
-        sm_req_url = f"{sm_url}/api/v1/spool?filament_id={fid}"
-        if allow_archived:
-            sm_req_url += "&allow_archived=true"
-        resp = requests.get(sm_req_url, timeout=5)
-        if resp.ok:
-            if allow_archived:
-                spools = resp.json()
-            else:
-                spools = [s for s in resp.json() if not s.get('archived')]
-            return jsonify(spools)
-        return jsonify([])
-    except:
-        return jsonify([])
+    if not fid:
+        return jsonify({"read_ok": False, "error": "No filament was named."}), 400
+    spools, why = spoolman_api.read_filament_spools(fid, allow_archived=allow_archived)
+    if why:
+        if why['kind'] == 'bad_id':
+            return jsonify({"read_ok": False, "error": why['words'], "why": why['words']}), 400
+        # `why`, the reason alone, for a page that says whose spools itself.
+        return jsonify({"read_ok": False, "why": why['words'],
+                        "error": f"Couldn't read filament #{fid}'s spools: {why['words']}"}), 502
+    return jsonify(spools)
 
 
 @app.route('/api/backfill_spool_weights/<int:fid>', methods=['POST'])
@@ -223,8 +221,15 @@ def api_backfill_spool_weights(fid):
     included so old empty-weight references stay accurate.
     """
     try:
+        # Group 67.1: only Spoolman's 404 is "not found"; a read that reached no
+        # filament says so, before anything else is read or written.
+        spoolman_api.forget_read_outcomes()
         fil = spoolman_api.get_filament(fid)
         if not fil:
+            if spoolman_api.couldnt_read('filament', fid):
+                return jsonify({"success": False,
+                                "msg": f"Couldn't read filament #{fid} from Spoolman, so no spool was changed. "
+                                       "Try again in a moment."}), 502
             return jsonify({"success": False, "msg": f"Filament #{fid} not found."}), 404
 
         def _positive(v):
@@ -244,11 +249,15 @@ def api_backfill_spool_weights(fid):
                 "msg": "No inheritable empty-spool weight on this filament or its vendor — set one on the filament or the vendor first."
             }), 400
 
-        sm_url, _ = config_loader.get_api_urls()
-        resp = requests.get(f"{sm_url}/api/v1/spool?filament_id={fid}&allow_archived=true", timeout=5)
-        if not resp.ok:
-            return jsonify({"success": False, "msg": "Failed to fetch spools from Spoolman."}), 502
-        spools = resp.json() or []
+        # Group 67.2: the one strict per-filament read (by `filament.id`, never the
+        # deprecated `filament_id` alias, which Spoolman answers with every spool once
+        # it stops knowing it; every entry a spool of this filament), so this writes
+        # to no other filament's spool and a list FCC couldn't read writes nothing.
+        spools, why = spoolman_api.read_filament_spools(fid, allow_archived=True)
+        if why:
+            return jsonify({"success": False,
+                            "msg": (f"Couldn't list filament #{fid}'s spools: {why['words']} No spool was "
+                                    + ("changed; try again in a moment." if why['retry'] else "changed."))}), 502
 
         updated_ids = []
         skipped = 0
@@ -574,7 +583,7 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
                         # and heads, "Auto-deducted 7.4g from Spool #96" didn't say where.
                         state.add_log_entry(
                             f"✔️ {printer_name} {str(loc_id).upper()}: auto-deducted {actual_g:.1f}g "
-                            f"from Spool #{sid} ({label}) {tail}",
+                            f"from Spool #{sid} ({_esc(label)}) {tail}",
                             "SUCCESS", info['color'])
                         details.append({"sid": sid, "grams": actual_g, "remaining": new_remaining,
                                         "toolhead": str(loc_id).upper(), "position": toolhead_idx})

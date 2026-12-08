@@ -831,17 +831,39 @@ window.saveFeedsSection = () => {
     // Sequencing slot_order AFTER the bindings write settles removes the
     // interleave: it now always reads a row that already contains the new
     // slot_targets, so writing the whole extra back is a no-op for them.
+    // Group 67.3: a refused slot order used to read as saved. This never read
+    // the answer (a 400 changed the cached order just the same) and swallowed a
+    // request that got no answer, so the box looked turned until a reload. Now a
+    // refusal keeps the cached order, and says why under the Feeds buttons
+    // (beneath what the bindings save said) and in a 7 s toast; the server
+    // writes the refusal's Activity Log line. No answer is said the same way,
+    // with a log line from here.
+    const slotOrderNotSaved = (why) => {
+        if (!status.className.includes('text-danger')) status.className = 'flex-grow-1 fw-bold text-warning';
+        const before = status.innerText && status.innerText !== 'Saving…' ? `${status.innerText}\n` : '';
+        status.innerText = `${before}⚠️ ${why}`;
+        showToast(`❌ ${why}`, 'error', 7000);
+    };
     const putSlotOrder = () => fetch(`/api/dryer_box/${encodeURIComponent(locId)}/slot_order`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order }),
-    }).then(() => {
+    }).then(async (r) => {
+        let body = null;
+        try { body = await r.json(); } catch (e) { body = null; }
+        if (!r.ok) {
+            const words = body && typeof body.msg === 'string' && body.msg.trim() ? body.msg.trim()
+                : `FCC answered HTTP ${r.status}, so ${locId}'s slot order wasn't saved.`;
+            slotOrderNotSaved(words);
+            return;
+        }
         // Update the cached location so next renderGrid tick picks up the new order
         // without a full reload.
+        const saved = body && (body.order === 'ltr' || body.order === 'rtl') ? body.order : order;
         const locRow = state.allLocations.find(l => l.LocationID === locId);
         if (locRow) {
             locRow.extra = locRow.extra || {};
-            locRow.extra.slot_order = order;
+            locRow.extra.slot_order = saved;
         }
         // Bust the anti-wiggle content-hash cache so refreshManageView actually
         // rerenders — the location's contents haven't changed, only its render
@@ -849,14 +871,27 @@ window.saveFeedsSection = () => {
         // LTR/RTL layout on screen until the user closed and reopened the modal.
         state.lastLocRenderHash = null;
         if (window.refreshManageView) window.refreshManageView(locId);
-    }).catch(() => { /* non-fatal */ });
+    }, () => {
+        // Only the request itself: an error drawing the saved order isn't "no answer". The
+        // review of Group 67 (B5): with no answer FCC can't tell whether it was saved, and
+        // saving it again is safe (it sets the order, whatever it was); (B3) the place id is
+        // outside text in an Activity Log line, which draws as HTML.
+        const why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again.";
+        slotOrderNotSaved(why);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');
+    }).catch((e) => { console.error(e); });
 
     fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_targets }),
     })
-        .then(async r => ({ ok: r.ok, body: await r.json() }))
+        // Group 67.3: an answer that isn't JSON (an error page) is no "network error".
+        .then(async r => {
+            try { return { ok: r.ok, body: await r.json() }; } catch (e) {
+                return { ok: false, body: { error: `FCC answered HTTP ${r.status}, so the feeds weren't saved.` } };
+            }
+        })
         .then(({ ok, body }) => {
             if (ok) {
                 const count = Object.keys(body.slot_targets || {}).length;
@@ -865,7 +900,7 @@ window.saveFeedsSection = () => {
                     status.className = 'flex-grow-1 fw-bold text-warning';
                     const wTxt = warnings.map(w => `⚠️ Slot ${w.slot} → ${w.target}: ${w.reason}`).join('\n');
                     status.innerText = `Saved ${count} binding(s) — ${warnings.length} warning(s)\n${wTxt}`;
-                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 5000);
+                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 7000);
                 } else {
                     status.className = 'flex-grow-1 fw-bold text-success';
                     status.innerText = `✅ Saved ${count} binding(s)`;
@@ -875,16 +910,21 @@ window.saveFeedsSection = () => {
                 status.className = 'flex-grow-1 fw-bold text-danger';
                 const errs = (body.errors || []).map(e => `Slot ${e.slot}: ${e.reason}`).join('; ');
                 status.innerText = errs || body.error || 'Save failed';
-                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 5000);
+                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 7000);
             }
         })
         .catch(e => {
             console.error(e);
             status.className = 'flex-grow-1 fw-bold text-danger';
-            status.innerText = 'Network error';
-            showToast('Feeds save — network error', 'error', 5000);
+            // The review of Group 67 (B5): with no answer FCC can't tell whether they were
+            // saved, and saving again is safe (the Save sends every slot's feed); (B3) the
+            // place id and the error's words escaped for the Activity Log.
+            status.innerText = "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.";
+            showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. Save again to send them again.`, 'error', 7000);
+            const _e = window.escHtml || String;
             if (window.logClientEvent) window.logClientEvent(
-                `❌ Feeds save network error for ${locId}: ${e && e.message ? e.message : 'connection failed'}`,
+                `❌ Feeds for ${_e(locId)}: FCC didn't answer, so it can't tell whether they were saved `
+                + `(${_e(e && e.message ? e.message : 'connection failed')}).`,
                 'ERROR'
             );
         })
@@ -1464,7 +1504,11 @@ window.handleSlotInteraction = (slot) => {
         const why = `Spoolman didn't answer for ${locId}, so FCC can't tell what's in slot ${slot}: `
             + `nothing was moved. Try again in a few seconds`;
         showToast(`⚠️ ${why}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot ${slot} of ${locId} ignored: ${why}`, 'WARNING');
+        // The review of Group 67 (B3): the place id is outside text in an Activity Log line.
+        if (window.logClientEvent) {
+            window.logClientEvent(`⚠️ Slot ${slot} of ${(window.escHtml || String)(locId)} ignored: `
+                + (window.escHtml || String)(why), 'WARNING');
+        }
         return;
     }
     if (state.heldSpools.length > 0) {
@@ -1761,8 +1805,9 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
         setProcessing(false);
         settle();
         showToast(`❌ #${spoolIdStr} → ${loc} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-        if (window.logClientEvent) window.logClientEvent(
-            `❌ Assign #${spoolIdStr} → ${loc} got no answer: ${(e && e.message) || 'network error'}`, 'ERROR');
+        if (window.logClientEvent) window.logClientEvent(      // the review of Group 67 (B3): escaped
+            `❌ Assign #${spoolIdStr} → ${(window.escHtml || String)(loc)} got no answer: `
+            + (window.escHtml || String)((e && e.message) || 'network error'), 'ERROR');
     };
     const _postManageAdd = (payload, prior) => window.fetchT('/api/manage_contents', {
         method: 'POST',
@@ -1861,7 +1906,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                       + `another spool holds it now (or the box has no such slot). Scan #${spoolIdStr}, then the label `
                       + `of where it really is, to fix its record`
                     : null;
-                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${why}.`, 'WARNING');
+                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(why)}.`, 'WARNING');
                 if (res.blocked_reason === 'occupant_changed' || filledMeanwhile) {
                     // Group 51.7: the slot holds another spool than the Swap /
                     // Overwrite prompt named (or than the empty tile showed: none).
@@ -1872,7 +1917,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                           + `moved: the slots have been redrawn`
                         : (failedWhy || res.msg || `${loc} slot ${finalSlot} holds another spool now`);
                     showToast(`⚠️ ${msg}`, 'warning', 7000);
-                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${msg}.`, 'WARNING');
+                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(msg)}.`, 'WARNING');
                     refreshManageView((document.getElementById('manage-loc-id') || {}).value || loc);
                 } else {
                     showToast(why ? `❌ ${why}`
@@ -1913,6 +1958,11 @@ window.ejectSpool = (sid, loc, pickup) => {
                         if (window.renderBuffer) window.renderBuffer();
                         renderManagerNav();
                     }
+                } else if (res && res.type === 'error') {
+                    // Review of Group 67.1 (doors-F4): the scan's own words ("There is
+                    // no spool #57 in Spoolman.", "Couldn't read spool #57 ...") were
+                    // dropped, and the press did nothing visible.
+                    showToast(res.msg || `#${sid} couldn't be picked up.`, 'error', 7000);
                 }
             })
             .catch((e) => { console.error(e); showToast("Pickup failed", "error", 7000); })
@@ -2054,9 +2104,21 @@ window.manualAddSpool = () => {
     }
     setProcessing(true);
     window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: val, source: 'keyboard' }) })
-        .then(r => r.json())
+        // The review of Group 67 (A6): only a request that got no answer is "FCC didn't
+        // answer". An answer that isn't JSON (an error page) came from FCC or a proxy, and
+        // an error in this page's own handling comes after the lookup (the spool may be in
+        // the buffer already). Either of the first two keeps what was typed, to try again.
+        .then(async (r) => {
+            try { return await r.json(); } catch (e) {
+                return { __notRead: `FCC answered HTTP ${r.status}, so ${val} wasn't looked up. Try again in a moment.` };
+            }
+        }, () => ({ __notRead: `FCC didn't answer, so ${val} wasn't looked up. Try again in a moment.` }))
         .then(res => {
             setProcessing(false);
+            if (res && res.__notRead) {
+                showToast(res.__notRead, 'error', 7000);
+                return;
+            }
             document.getElementById('manual-spool-id').value = "";
             document.getElementById('manual-spool-id').focus();
             if (res.type === 'spool') {
@@ -2068,9 +2130,18 @@ window.manualAddSpool = () => {
                     showToast("Added to Buffer");
                 }
             } else if (res.type === 'filament') openFilamentDetails(res.id);
-            else showToast(res.msg || "Invalid Code", 'warning');
+            // Review of Group 67.1 (doors-F4): a scan's error ("There is no spool #57 in
+            // Spoolman.", "Couldn't read spool #57 ...") is an error toast that stays
+            // 7 s, not a 2 s warning.
+            else if (res.type === 'error') showToast(res.msg || "Invalid Code", 'error', 7000);
+            else showToast(res.msg || "Invalid Code", 'warning', 7000);
         })
-        .catch(() => setProcessing(false));
+        .catch((e) => {
+            console.error(e);
+            setProcessing(false);
+            showToast(`FCC answered, but this page hit an error showing what it found for ${val}: check the `
+                + 'scan buffer before adding it again.', 'error', 7000);
+        });
 };
 
 // L298 Phase 2 — the Location-Manager entry into Bulk Moves. ARMS a session

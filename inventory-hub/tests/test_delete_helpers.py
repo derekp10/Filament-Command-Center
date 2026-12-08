@@ -70,50 +70,76 @@ class TestDeleteFilament:
         assert "timeout" in sm.LAST_SPOOLMAN_ERROR
 
 
-class TestGetSpoolsForFilament:
-    def test_filters_by_nested_filament_id(self):
-        api_spools = [
-            {"id": 1, "filament": {"id": 7, "name": "PLA"}},
-            {"id": 2, "filament": {"id": 8, "name": "PETG"}},
-            {"id": 3, "filament": {"id": 7, "name": "PLA"}},
-        ]
+class TestReadFilamentSpools:
+    """Group 67.2 (C3): the one strict per-filament spool read, which replaced
+    get_spools_for_filament. These pins changed on purpose: the old helper read
+    every spool, filtered in FCC, skipped a malformed entry, and answered [] for a
+    refused or failed read, which the delete cascade read as "no spools" and went
+    straight on to delete the filament."""
+
+    @staticmethod
+    def _ok(listed):
         resp = MagicMock()
         resp.ok = True
-        resp.json = MagicMock(return_value=api_spools)
-        with patch("spoolman_api.requests.get", return_value=resp):
-            result = sm.get_spools_for_filament(7)
-        assert [s["id"] for s in result] == [1, 3]
+        resp.status_code = 200
+        resp.json = MagicMock(return_value=listed)
+        return resp
 
-    def test_returns_empty_for_no_matches(self):
-        resp = MagicMock()
-        resp.ok = True
-        resp.json = MagicMock(return_value=[
-            {"id": 1, "filament": {"id": 99}},
-        ])
-        with patch("spoolman_api.requests.get", return_value=resp):
-            result = sm.get_spools_for_filament(7)
-        assert result == []
+    def test_asks_by_filament_id_and_archived_as_asked(self):
+        with patch("spoolman_api.config_loader.get_api_urls", return_value=("http://sm", "")),              patch("spoolman_api.requests.get", return_value=self._ok([])) as get:
+            assert sm.read_filament_spools(7, allow_archived=True) == ([], None)
+            assert sm.read_filament_spools("7") == ([], None)
+        urls = [c.args[0] for c in get.call_args_list]
+        assert urls == ["http://sm/api/v1/spool?filament.id=7&allow_archived=true",
+                        "http://sm/api/v1/spool?filament.id=7"]
 
-    def test_tolerates_missing_filament_block(self):
-        resp = MagicMock()
-        resp.ok = True
-        resp.json = MagicMock(return_value=[
-            {"id": 1},  # malformed entry, no filament block at all
-            {"id": 2, "filament": {"id": 7}},
-        ])
-        with patch("spoolman_api.requests.get", return_value=resp):
-            result = sm.get_spools_for_filament(7)
-        assert [s["id"] for s in result] == [2]
+    def test_hands_back_the_filaments_spools(self):
+        listed = [{"id": 1, "filament": {"id": 7, "name": "PLA"}},
+                  {"id": 3, "filament": {"id": 7, "name": "PLA"}, "archived": True}]
+        with patch("spoolman_api.requests.get", return_value=self._ok(listed)):
+            spools, why = sm.read_filament_spools(7, allow_archived=True)
+        assert why is None and [s["id"] for s in spools] == [1, 3]
 
-    def test_returns_empty_on_http_failure(self):
+    def test_leaves_out_an_archived_spool_it_wasnt_asked_for(self):
+        listed = [{"id": 1, "filament": {"id": 7}}, {"id": 3, "filament": {"id": 7}, "archived": True}]
+        with patch("spoolman_api.requests.get", return_value=self._ok(listed)):
+            spools, why = sm.read_filament_spools(7)
+        assert why is None and [s["id"] for s in spools] == [1]
+
+    def test_refuses_a_list_holding_another_filaments_spool(self):
+        """Spoolman answers every spool to a query name it doesn't know."""
+        listed = [{"id": 1, "filament": {"id": 7}}, {"id": 2, "filament": {"id": 8}}]
+        with patch("spoolman_api.requests.get", return_value=self._ok(listed)):
+            spools, why = sm.read_filament_spools(7)
+        assert spools is None
+        assert why["kind"] == "foreign" and why["foreign"] == [(2, 8)] and why["retry"] is False
+        assert why["words"] == "Spoolman listed spool #2 under filament #7, but it belongs to filament #8."
+
+    def test_refuses_an_entry_that_isnt_a_spool_record(self):
+        for entry in ({"id": 1}, {"id": True, "filament": {"id": 7}}, {"filament": {"id": 7}}, "x"):
+            with patch("spoolman_api.requests.get", return_value=self._ok([{"id": 2, "filament": {"id": 7}}, entry])):
+                spools, why = sm.read_filament_spools(7)
+            assert spools is None and why["kind"] == "unread", entry
+            assert why["words"] == "Spoolman's answer couldn't be read."
+
+    def test_a_refused_read_is_no_empty_list(self):
         resp = MagicMock()
         resp.ok = False
+        resp.status_code = 500
+        resp.text = '{"message": "database is locked"}'
         with patch("spoolman_api.requests.get", return_value=resp):
-            result = sm.get_spools_for_filament(7)
-        assert result == []
+            spools, why = sm.read_filament_spools(7)
+        assert spools is None
+        assert why["kind"] == "refused" and why["status"] == 500 and why["retry"] is True
+        assert why["words"] == "Spoolman refused it: database is locked."
 
-    def test_returns_empty_on_transport_exception(self):
-        with patch("spoolman_api.requests.get",
-                   side_effect=Exception("network down")):
-            result = sm.get_spools_for_filament(7)
-        assert result == []
+    def test_no_answer_is_no_empty_list(self):
+        with patch("spoolman_api.config_loader.get_api_urls", return_value=("http://sm", "")),              patch("spoolman_api.requests.get", side_effect=Exception("network down")):
+            spools, why = sm.read_filament_spools(7)
+        assert spools is None and why["kind"] == "none" and why["retry"] is True
+        assert "http://sm/api/v1/spool?filament.id=7" in why["detail"]   # hub.log names the address
+
+    def test_a_filament_number_that_isnt_one_asks_nothing(self):
+        with patch("spoolman_api.requests.get") as get:
+            spools, why = sm.read_filament_spools("abc")
+        assert spools is None and why["kind"] == "bad_id" and not get.called

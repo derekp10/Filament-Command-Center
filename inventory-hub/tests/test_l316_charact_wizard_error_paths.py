@@ -313,12 +313,14 @@ def test_create_filament_rejection_surfaces_last_spoolman_error(monkeypatch):
     body = r.get_json()
     assert r.status_code == 500
     assert body["success"] is False
-    assert body["msg"] == "HTTP 400: vendor_id unknown"  # Spoolman body surfaced
+    # Group 67.5: Spoolman's refusal in words (refusal_words), never its raw answer
+    assert body["msg"] == "Couldn't create the filament: Spoolman refused it: vendor_id unknown."
     assert calls == []  # no SUCCESS log on rejection
 
 
 def test_create_filament_exception_returns_500_with_str(monkeypatch):
-    """An exception inside the create maps to HTTP 500 with msg == str(e)."""
+    """An exception inside the create maps to HTTP 500, its text in a sentence
+    (Group 67.5: it was str(e) alone)."""
     def _boom(data):
         raise RuntimeError("kaput")
 
@@ -329,7 +331,7 @@ def test_create_filament_exception_returns_500_with_str(monkeypatch):
                        json={"data": {"material": "PLA"}})
     assert r.status_code == 500
     body = r.get_json()
-    assert body == {"success": False, "msg": "kaput"}
+    assert body == {"success": False, "msg": "Couldn't create the filament: kaput."}
 
 
 # ============================================================================

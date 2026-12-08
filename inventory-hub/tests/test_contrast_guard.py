@@ -902,6 +902,39 @@ def test_backlog_read_notice_has_no_gray_on_gray_text(page: Page, base_url: str)
     assert offenders == [], offenders
 
 
+@pytest.mark.usefixtures("require_server")
+def test_the_filament_windows_spool_read_notice_and_count_are_readable(page: Page, base_url: str):
+    """Group 67.2: a spool list FCC couldn't read keeps the window's rows, says why
+    above them (Group 52's read-notice look) and marks the count with a "?" and a
+    dashed edge. Read-only: a made-up filament whose spool list answers 502, with
+    the page's own empty buffer. The notice is judged through its parent
+    (_notice_offenders), and so is the count."""
+    import json   # local: keeps this file's header out of other branches' merges
+    import conftest
+    fil = {"id": 999612, "name": "Contrast Black", "material": "PLA", "color_hex": "222222",
+           "vendor": {"id": 1, "name": "FCC Test"}, "extra": {}}
+    conftest.own_the_buffer(page, [])
+    conftest.quiet_heartbeat(page)
+    page.route("**/api/filament_details*", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(fil)))
+    page.route("**/api/spools_by_filament*", lambda route: route.fulfill(
+        status=502, content_type="application/json", body=json.dumps({
+            "read_ok": False, "why": "Spoolman didn't answer in time.",
+            "error": "Couldn't read filament #999612's spools: Spoolman didn't answer in time."})))
+    page.goto(base_url)
+    page.wait_for_function("typeof openFilamentDetails === 'function' && modals && modals.filamentModal",
+                           timeout=10000)
+    page.evaluate("openFilamentDetails(999612)")
+    notice = page.locator("#fil-spools-read-notice")
+    expect(notice).to_be_visible(timeout=8000)
+    assert _notice_offenders(notice, "fil-spools-read-notice") == []
+    count = page.locator("#fil-spool-count")
+    expect(count).to_have_attribute("data-read", "failed")
+    parent = count.locator("..")
+    assert _reads1_scored(parent, "fil-spool-count"), "#fil-spool-count isn't scored through its parent"
+    assert [o for o in conftest.contrast_offenders(parent) if o["id"] == "fil-spool-count"] == []
+
+
 # ---------------------------------------------------------------------------
 # Group 52 review, reads-1: "Spoolman didn't answer" in the Printer Status
 # widget and the Locations table (hermetic twin: test_pulse_spool_read_reads1_page.py)

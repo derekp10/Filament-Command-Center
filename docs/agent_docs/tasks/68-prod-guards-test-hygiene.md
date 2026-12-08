@@ -563,7 +563,7 @@ None blocks the build.
    - (a) `setup_fields`' field writes have no timeouts (`setup_fields.py:59`, `:84`, `:121`, `:144`; marked should-fix). Fits 68.11, and its design already adds them.
    - (b) Three field DELETEs run at every deploy (`:527-529`), expected to answer 404. A field of those names that ever came back would be erased. Fits 68.11.
    - (c) `setup_fields` prints its success line after errors, and `update.sh` checks nothing after the backup and prints COMPLETE even when a step failed. Fits 68.3 (deploy hygiene).
-   - (d) Four system-managed spool extras (`container_slot`, `physical_source`, `physical_source_slot`, `fcc_pre_archive_location`) are registered only by `setup_fields`, not by FCC's start-up (`spoolman_api.py:1127-1145` against `:1897-1917`). Fits 68.11.
+   - (d) Four system-managed spool extras (`container_slot`, `physical_source`, `physical_source_slot`, `fcc_pre_archive_location`) are registered only by `setup_fields`, not by FCC's start-up (`spoolman_api.py:1127-1145` against `:1897-1917`). Fits 68.11. **Done 2026-12-07 by Group 67's D1 (`212cc0f6`): FCC's start sets up all four.**
    - (e) `tests/test_spoolman_integration.py`'s `_ensure_extra_field` (`:53-66`) re-POSTs dev's field definitions under test labels (`:141`, `:241`). That relabels them, so FCC's start-up relabels them back, and it resets their order. Fits 68.8.
    - (f) The pre-deploy backup can be up to 5 minutes old and ages out of Spoolman's six copies in about a week. Fits 68.2's docstring; TrueNAS snapshots are already a PENDING DEREK item.
 2. **`state.py:99`'s handler has no encoding,** so on a Windows host a log line with an emoji isn't written. Reproduced here; folded into 68.9 as the likely way a 0-byte `hub.log` is left.

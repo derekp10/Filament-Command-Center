@@ -1595,7 +1595,8 @@ window.openQuickWeigh = (spoolId) => {
         .then(r => r.json())
         .then(d => {
             setProcessing(false);
-            if (!d || !d.id) { showToast("Spool Not Found", "error"); return; }
+            // Group 67.1: the route says why in `error` (no such spool, or FCC couldn't read it).
+            if (!d || !d.id) { showToast((d && d.error) || "Spool Not Found", "error", 7000); return; }
 
             if (ownTotalIsZero(d)) { showToast(zeroTotalWords(d.id), 'warning', 7000); return; }
             const initial = capacityOf(d);

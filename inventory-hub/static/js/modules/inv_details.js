@@ -81,7 +81,8 @@ const openSpoolDetails = (id, silent = false) => {
             if (typeof state !== 'undefined') state.lastSpoolDetailsHash = contentHash;
             // -----------------------
 
-            if (!d || !d.id) { showToast("Details Data Missing!", "error"); return; }
+            // Group 67.1: the route says why in `error` (no such spool, or FCC couldn't read it).
+            if (!d || !d.id) { showToast((d && d.error) || "Details Data Missing!", "error", 7000); return; }
 
             // --- 1. Basic Info ---
             const fil = d.filament || {}; // Safe access
@@ -301,7 +302,15 @@ const openFilamentDetails = (fid, silent = false) => {
             }
             // ------------------------------
 
-            if (!d || !d.id) { if (!silent) setProcessing(false); showToast("Filament Data Missing!", "error"); return; }
+            if (!d || !d.id) {
+                if (!silent) setProcessing(false);
+                // Review of Group 67.1 (doors-F3): a background refresh with the same
+                // answer as the last says nothing more, as the spool window's does: a
+                // filament FCC couldn't read raised a 7 s toast at every heartbeat.
+                if (silent && skipInfoRender) return;
+                showToast((d && d.error) || "Filament Data Missing!", "error", 7000);
+                return;
+            }
 
             if (!skipInfoRender) {
                 // --- Populate Basic Details ---
@@ -487,14 +496,27 @@ const openFilamentDetails = (fid, silent = false) => {
 
             // Only run if the HTML element exists (safety check)
             if (listContainer) {
-                if (!silent) listContainer.innerHTML = "<div class='p-2 text-light text-center small'>Checking inventory...</div>";
+                if (!silent) {
+                    listContainer.innerHTML = "<div class='p-2 text-light text-center small'>Checking inventory...</div>";
+                    delete listContainer.dataset.shownFor;
+                }
 
                 const toggleArchived = document.getElementById('toggle-show-archived');
                 const allowArchived = toggleArchived ? toggleArchived.checked : false;
 
                 fetch(`/api/spools_by_filament?id=${fid}&allow_archived=${allowArchived}`)
-                    .then(r => r.json())
-                    .then(spools => {
+                    .then(r => r.json().catch(() => null).then(j => ({ ok: r.ok, status: r.status, j })),
+                          () => ({ ok: false, status: 0, j: null, noAnswer: true }))
+                    .then(({ ok, status, j, noAnswer }) => {
+                        // Group 67.2: a list FCC couldn't read is no "No spools found"
+                        // with a count of 0 (Group 52's rule).
+                        if (!ok || !Array.isArray(j)) {
+                            _filamentSpoolsUnread(fid, allowArchived, noAnswer ? "FCC didn't answer."
+                                : ((j && (j.why || j.error)) || `FCC's answer couldn't be read (HTTP ${status}).`), silent);
+                            return;
+                        }
+                        const spools = j;
+                        _filamentSpoolsReadOk();
                         // --- NO WIGGLE CHECK (Spools) ---
                         const spoolsHash = JSON.stringify(spools);
                         if (silent && typeof state !== 'undefined' && state.lastFilamentSpoolsHash === spoolsHash) {
@@ -507,6 +529,8 @@ const openFilamentDetails = (fid, silent = false) => {
                         if (!silent) setProcessing(false); // Done loading
                         listContainer.innerHTML = "";
 
+                        listContainer.dataset.shownFor = `${fid}|${allowArchived}`;
+                        if (countBadge) countBadge.dataset.count = String(spools.length);
                         if (Array.isArray(spools) && spools.length > 0) {
                             if (countBadge) countBadge.innerText = spools.length;
 
@@ -640,6 +664,71 @@ const openFilamentDetails = (fid, silent = false) => {
             }
         })
         .catch(e => { if (!silent) setProcessing(false); console.error(e); showToast("Connection/Data Error", "error"); });
+};
+
+// --- Group 67.2: a filament's spool list FCC couldn't read -----------------
+// The filament window read a failed list as "No spools found" with a count of 0.
+// Now the rows a good read drew stay (a fresh open has none, and draws none), a
+// notice above them says why in Group 52's read-notice look, and the count keeps
+// its last number with a "?" and a dashed edge (the title bar counts' stale
+// look), its tooltip saying why. The next sync pulse reads again, and a good read
+// redraws and takes the notice down.
+const _filamentSpoolsUnread = (fid, allowArchived, why, silent) => {
+    if (!silent && typeof setProcessing === 'function') setProcessing(false);
+    if (typeof state !== 'undefined') state.lastFilamentSpoolsHash = null;   // the next good read redraws
+    const list = document.getElementById('fil-spools-list');
+    const badge = document.getElementById('fil-spool-count');
+    const kept = !!list && list.dataset.shownFor === `${fid}|${allowArchived}`;
+    if (list && !kept) {
+        list.innerHTML = '';
+        delete list.dataset.shownFor;
+        ['btn-queue-all-spools', 'btn-fil-backfill-weights'].forEach((id) => {
+            const b = document.getElementById(id);
+            if (b) b.style.display = 'none';
+        });
+    }
+    const words = String(why || '').trim();
+    const notice = document.getElementById('fil-spools-read-notice');
+    if (notice) {
+        notice.textContent = `⚠️ This filament's spools couldn't be read just now${words ? ': ' + words : '.'}`
+            + (kept ? ' These are from the last answer.' : '')
+            + ' FCC tries again every few seconds.';
+        notice.style.display = 'block';
+    }
+    if (badge) {
+        const last = kept && badge.dataset.count != null ? String(badge.dataset.count) : '';
+        badge.textContent = `${last}?`;
+        badge.dataset.read = 'failed';
+        const tip = `This filament's spools couldn't be read just now${words ? ': ' + words : '.'}`
+            + (last ? ` ${last} is the count from the last answer.` : '');
+        badge.title = tip;
+        badge.setAttribute('aria-label', `${last ? last + ' spools, not read again: ' : 'Not read: '}${tip}`);
+    }
+    if (!silent && typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.show();
+};
+const _filamentSpoolsReadOk = () => {
+    const notice = document.getElementById('fil-spools-read-notice');
+    if (notice) { notice.style.display = 'none'; notice.textContent = ''; }
+    const badge = document.getElementById('fil-spool-count');
+    if (badge) {
+        delete badge.dataset.read;
+        badge.removeAttribute('title');
+        badge.removeAttribute('aria-label');
+    }
+};
+// Every spool of a filament, archived ones included, counted for a question
+// (Delete this filament…, Merge…): {count, archived}, or null when FCC couldn't
+// read the list (Spoolman, or FCC, didn't answer; an answer that isn't the list).
+// Group 67.2 (C5): a question that can't show its count doesn't open.
+window.fccCountFilamentSpools = async (fid) => {
+    try {
+        const r = await fetch(`/api/spools_by_filament?id=${encodeURIComponent(fid)}&allow_archived=true`);
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !Array.isArray(j)) return null;
+        return { count: j.length, archived: j.filter(s => s && s.archived).length };
+    } catch (_e) {
+        return null;
+    }
 };
 
 // --- SMART SYNC LISTENER ---
@@ -783,7 +872,8 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                             Swal.fire({
                                 target: document.getElementById('filamentModal') || document.body,
                                 icon: 'error',
-                                title: 'Save failed',
+                                // The review of Group 67 (B4): a lost answer may have landed.
+                                title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
                                 text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
                                 background: '#1e1e1e', color: '#fff',
                             });
@@ -928,7 +1018,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
                     Swal.fire({
                         target: document.getElementById('filamentModal') || document.body,
                         icon: 'error',
-                        title: 'Save failed',
+                        // The review of Group 67 (B4): a lost answer may have landed.
+                        title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
                         text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
                         background: '#1e1e1e', color: '#fff',
                     });
@@ -974,8 +1065,17 @@ window.moveSpoolFromCard = (spoolId, from) => {
         if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${why})` : ''}.`, 'WARNING');
     };
     (window.fetchT || fetch)(`/api/spool_details?id=${encodeURIComponent(sid)}`)
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => (r.ok ? r.json() : (r.status === 404 ? r.json().then(
+            b => ({ gone: (b && typeof b.error === 'string' && b.error) || `There is no spool #${sid} in Spoolman.` }),
+            () => ({ gone: `There is no spool #${sid} in Spoolman.` })) : null)))
         .then(d => {
+            // Review of Group 67.1 (tests-T6): Spoolman's 404 is said as the route says
+            // it, never "couldn't read"; a 502 or no answer still reads as that.
+            if (d && d.gone) {
+                showToast(`⚠️ ${d.gone} Nothing was opened.`, 'warning', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${d.gone}`, 'WARNING');
+                return;
+            }
             if (!d || String(d.id) !== sid) { unread(); return; }
             if (from === 'search' && window.SearchEngine && window.SearchEngine.offcanvas) {
                 try { window.SearchEngine.offcanvas.hide(); } catch (_) { /* noop */ }
@@ -2271,7 +2371,9 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
             });
             const d = await r.json();
             filOk = !!(d && d.success);
-            if (!filOk) showToast(`Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
+            // The review of Group 67 (B4): one whose answer was lost says FCC couldn't tell.
+            if (!filOk) showToast(d && d.may_have_saved && d.msg ? d.msg
+                : `Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
         } catch (e) {
             showToast(`Save error: ${e.message || e}`, 'error', 7000);
         }
@@ -3584,7 +3686,10 @@ const _editfilOpenModal = (fil) => {
                         }
                     }
                 } else {
-                    showErr(`Couldn't create vendor "${pendingNewVendorName}": ${(vd && vd.msg) || 'unknown'}`, 'editfil-tab-basic-btn');
+                    // The review of Group 67 (B1, B6): the server's words name the manufacturer and
+                    // say why (it read "Couldn't create vendor "X": Couldn't create manufacturer "X": …"),
+                    // and a create whose answer was lost says FCC couldn't tell.
+                    showErr((vd && vd.msg) || `Couldn't create manufacturer "${pendingNewVendorName}".`, 'editfil-tab-basic-btn');
                     return;
                 }
             }
@@ -3621,7 +3726,10 @@ const _editfilOpenModal = (fil) => {
                     _maybePromptLabelReprint(fil.id, dispName, payload, dirtyExtras, rawExtra);
                 }
             } else {
-                showErr(`${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
+                // The review of Group 67 (B1, B4): an answer FCC lost may have landed, and its
+                // words say so, never "failed".
+                showErr(d && d.may_have_saved && d.msg ? d.msg
+                    : `${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
             }
         } catch (e) {
             showErr(`${isCreate ? 'Create' : 'Update'} error: ${e.message || e}`);
@@ -3786,14 +3894,41 @@ const _maybePromptLabelReprint = (filId, displayName, changed, dirtyExtras, rawE
         || has(changed, 'vendor_id') || has(dirtyExtras, 'original_color')
         || has(dirtyExtras, 'filament_attributes');
     if (spoolLabelChanged) {
+        // Group 67.2: what it couldn't do is said (7 s), not dropped: a list FCC
+        // couldn't read, a spool it couldn't mark, an answer that never came. The
+        // labels would otherwise read as current with nothing to say they aren't.
+        const say = (msg, type, ms) => { if (window.showToast) window.showToast(msg, type, ms); };
         fetch(`/api/filament/${encodeURIComponent(filId)}/flag_spool_labels`, { method: 'POST' })
-            .then(r => r.json())
+            .then(r => r.json().catch(() => null))
             .then(d => {
-                if (d && d.success && Array.isArray(d.flagged) && d.flagged.length && window.showToast) {
-                    window.showToast(`Marked ${d.flagged.length} spool label(s) out of date.`, 'info', 4000);
+                if (!d || !d.success) {
+                    say((d && d.msg) || `Filament #${filId} was saved, but FCC couldn't mark its spools' labels `
+                        + "for a reprint.", 'warning', 7000);
+                    return;
                 }
+                if (Array.isArray(d.flagged) && d.flagged.length) {
+                    say(`Marked ${d.flagged.length} spool label(s) out of date.`, 'info', 4000);
+                }
+                // The review of Group 67 (A5): each spool's own words (the route's), and a mark
+                // whose answer was lost may have landed, so it says FCC couldn't tell. An older
+                // FCC's answer, with no words, keeps the old ones.
+                const groups = new Map();
+                (Array.isArray(d.errors) ? d.errors : []).filter(e => e && e.id != null).forEach((e) => {
+                    const unsure = e.may_have_saved === true;
+                    const words = String(e.words || 'Spoolman refused the change.').trim();
+                    const key = `${unsure ? 1 : 0}|${words}`;
+                    if (!groups.has(key)) groups.set(key, { unsure, words, ids: [] });
+                    groups.get(key).ids.push('#' + e.id);
+                });
+                groups.forEach(({ unsure, words, ids }) => {
+                    say(unsure
+                        ? `FCC couldn't tell whether ${ids.join(', ')} ${ids.length === 1 ? 'was' : 'were'} marked as `
+                          + `needing a new label: ${words}`
+                        : `Couldn't mark ${ids.join(', ')} as needing a new label: ${words}`, 'warning', 7000);
+                });
             })
-            .catch(() => {});
+            .catch(() => say(`Filament #${filId} was saved, but FCC didn't answer when it marked its spools' `
+                + 'labels for a reprint.', 'warning', 7000));
     }
 
     // --- Filament swatch label (HEAVY prompt): the physical sample the user
@@ -4080,21 +4215,23 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
     // labels in the same shape as filament_details, and we want the source
     // label in the picker / confirm prompt to read identically to what the
     // user sees on the details modal title.
-    let allFilaments = [];
-    let srcSpoolCount = 0;
-    try {
-        const [filRes, spoolRes] = await Promise.all([
-            fetch('/api/filaments'),
-            fetch(`/api/spools_by_filament?id=${encodeURIComponent(srcId)}&allow_archived=true`),
-        ]);
-        const filJson = await filRes.json();
-        if (filJson && filJson.success && Array.isArray(filJson.filaments)) {
-            allFilaments = filJson.filaments;
-        }
-        const spoolsJson = await spoolRes.json();
-        if (Array.isArray(spoolsJson)) srcSpoolCount = spoolsJson.length;
-    } catch (e) {
-        showToast(`Could not load filament list: ${e.message || e}`, 'error', 7000);
+    // Group 67.2: a question that can't show its count doesn't open (C5). A spool
+    // list FCC couldn't read used to count 0, and a filament list it couldn't
+    // read said "No other filaments exist to merge into.".
+    let allFilaments = null;
+    let srcSpoolCount = null;
+    const [filRes, spoolRes] = await Promise.all([
+        fetch('/api/filaments').then(r => r.json().catch(() => null).then(j => (r.ok ? j : null)), () => null),
+        window.fccCountFilamentSpools(srcId),
+    ]);
+    if (filRes && filRes.success === true && Array.isArray(filRes.filaments)) allFilaments = filRes.filaments;
+    if (spoolRes) srcSpoolCount = spoolRes.count;
+    if (allFilaments === null) {
+        showToast("Couldn't read the filament list, so nothing was merged. Try again in a moment.", 'error', 7000);
+        return;
+    }
+    if (srcSpoolCount === null) {
+        showToast(`Couldn't count #${srcId}'s spools, so nothing was merged. Try again in a moment.`, 'error', 7000);
         return;
     }
 
@@ -4215,6 +4352,34 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
 // Step 2 of the merge flow — type-CONFIRM gate + actual POST. Split out so
 // the picker overlay can fully cleanup before the confirm overlay mounts
 // (no nested overlays, no state held across steps).
+// Group 67.5: "spool #4", "spools #4 and #5", or "12 spools" (logic._undo_names' rule:
+// past three, a count).
+const _mergeSpoolNames = (ids) => {
+    if (ids.length > 3) return `${ids.length} spools`;
+    const named = ids.map((i) => `#${i}`);
+    const list = named.length <= 1 ? named.join('')
+        : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
+    return `${named.length === 1 ? 'spool' : 'spools'} ${list}`;
+};
+
+// Group 67.5: a merge that stopped part-way (the server answers the spools it moved,
+// `reparented_spool_ids`, and those it couldn't, `spool_errors`, each with its words)
+// says which and why, and that Merge again moves the rest: the source filament is kept,
+// so a second Merge lists only the spools still on it. It said "Merge failed: Some
+// spools could not be re-parented; source filament left in place."
+const _mergeStoppedWords = (srcId, tgtId, moved, left) => {
+    const why = [...new Set(left.map((e) => String((e && e.error) || '').trim().replace(/\.$/, ''))
+        .filter(Boolean))];
+    const whyWords = why.length === 1 ? ` (${why[0]})`
+        : why.length ? ` (${why[0]}, and other reasons: the Activity Log has each)` : '';
+    const leftNames = _mergeSpoolNames(left.map((e) => e && e.spool_id));
+    return (moved.length
+        ? `Merge stopped part-way: moved ${_mergeSpoolNames(moved)} to filament #${tgtId}, but couldn't move `
+          + `${leftNames}${whyWords}. Filament #${srcId} is kept: Merge again moves the rest.`
+        : `Merge stopped: couldn't move ${leftNames}${whyWords}, so nothing was moved. Filament #${srcId} `
+          + 'is kept: Merge again to try again.');
+};
+
 const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl) => {
     const tgtLabel = (() => {
         const id = `#${target.id}`;
@@ -4279,8 +4444,8 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
     // again, the keyboard on Cancel while it is on top, and Merge forever takes no pointer
     // press for 700 ms (a double click's second press sent a second merge).
     let refusedAt = 0;
-    const refused = (err) => {
-        errEl.textContent = `Merge failed: ${err}`;
+    const refused = (err, whole) => {
+        errEl.textContent = whole ? err : `Merge failed: ${err}`;
         goBtn.disabled = false;
         cancelBtn.disabled = false;
         refusedAt = Date.now();
@@ -4306,6 +4471,14 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             });
             const j = await r.json().catch(() => ({}));
             if (!r.ok || !j.success) {
+                const left = Array.isArray(j && j.spool_errors) ? j.spool_errors : [];
+                if (left.length) {
+                    const moved = Array.isArray(j.reparented_spool_ids) ? j.reparented_spool_ids : [];
+                    const words = _mergeStoppedWords(srcId, target.id, moved, left);
+                    showToast(words, moved.length ? 'warning' : 'error', 7000);
+                    refused(words, true);
+                    return;
+                }
                 const err = (j && j.error) || `HTTP ${r.status}`;
                 showToast(`Merge failed: ${err}`, 'error', 7000);
                 refused(err);
@@ -4332,10 +4505,19 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
     });
 };
 
-const _showDeleteFilamentFlow = (filamentId, childSpoolCount) => {
+// Group 67.2 (C4): how many of a filament's spools are archived, in the words
+// the Delete question puts after its count: "3 spools, 2 of them archived".
+const _archivedWords = (count, archived) => {
+    if (!archived) return '';
+    if (count === 1) return ', archived';
+    return archived === count ? `, all of them archived` : `, ${archived} of them archived`;
+};
+
+const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0) => {
     if (!filamentId) return;
+    const archivedNote = _archivedWords(childSpoolCount, archivedCount);
     const cascadeNote = childSpoolCount > 0
-        ? `<div style="color:#ffaa55; font-weight:bold;">⚠️ This filament has ${childSpoolCount} spool${childSpoolCount === 1 ? '' : 's'}. Deleting it will also permanently delete ${childSpoolCount === 1 ? 'that spool' : 'all of them'}.</div>`
+        ? `<div style="color:#ffaa55; font-weight:bold;">⚠️ This filament has ${childSpoolCount} spool${childSpoolCount === 1 ? '' : 's'}${archivedNote}. Deleting it will also permanently delete ${childSpoolCount === 1 ? 'that spool' : 'all of them'}.</div>`
         : '';
     _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
         title: '⚠️ Delete this filament?',
@@ -4347,7 +4529,7 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount) => {
             _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
                 title: '🗑️ Final confirmation',
                 body: childSpoolCount > 0
-                    ? `Cascade delete will remove <strong>Filament #${filamentId}</strong> and its <strong>${childSpoolCount}</strong> child spool${childSpoolCount === 1 ? '' : 's'}.`
+                    ? `Cascade delete will remove <strong>Filament #${filamentId}</strong> and its <strong>${childSpoolCount}</strong> child spool${childSpoolCount === 1 ? '' : 's'}${archivedCount ? ` (${archivedCount === childSpoolCount ? (childSpoolCount === 1 ? 'archived' : 'all archived') : `${archivedCount} archived`})` : ''}.`
                     : `Type the filament ID to confirm permanent deletion of <strong>Filament #${filamentId}</strong>.`,
                 requireText,
                 confirmLabel: 'Delete forever',
@@ -4410,20 +4592,17 @@ document.addEventListener('DOMContentLoaded', () => {
             // Get the truthful child-spool count (including archived) so
             // the cascade prompt reflects what the backend will actually
             // delete — not what the "show archived" toggle is currently
-            // showing.
-            let childCount = 0;
-            try {
-                const r = await fetch(`/api/spools_by_filament?id=${fid}&allow_archived=true`);
-                const spools = await r.json();
-                if (Array.isArray(spools)) childCount = spools.length;
-            } catch (_e) {
-                // If the count fetch fails, fall back to the visible badge — the
-                // server will still cascade correctly, the prompt's number is
-                // just informational.
-                const countEl = document.getElementById('fil-spool-count');
-                childCount = countEl ? parseInt(countEl.innerText || '0', 10) || 0 : 0;
+            // showing. Group 67.2 (C5): with no count the question doesn't
+            // open. A failed read counted 0, so the warning lost its "will
+            // also delete N spools" line and the last step asked for the
+            // filament's number instead of CONFIRM; the badge's number it fell
+            // back to was the toggle's, archived spools left out.
+            const counted = await window.fccCountFilamentSpools(fid);
+            if (!counted) {
+                showToast(`Couldn't count #${fid}'s spools, so nothing was deleted. Try again in a moment.`, 'error', 7000);
+                return;
             }
-            _showDeleteFilamentFlow(fid, childCount);
+            _showDeleteFilamentFlow(fid, counted.count, counted.archived);
         });
     }
     // Escape-to-close on the windows, which ship with `data-bs-keyboard="false"`.

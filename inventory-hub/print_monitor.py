@@ -2605,11 +2605,11 @@ def _recover_one_print_latch(name, entry, fb_url):
         held = _held_for_restart(name, job_id)
         if held:
             state.add_log_entry(
-                f"⚠️ {name}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when "
+                f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when "
                 f"FCC restarted and a different job is printing now. {held}", "WARNING", "ffaa00")
         else:
             state.add_log_entry(
-                f"❓ {name}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when FCC "
+                f"❓ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when FCC "
                 f"restarted and a different job is printing now — surfacing a review (couldn't "
                 f"confirm completed vs cancelled).", "WARNING", "ffaa00")
             _dispatch_ambiguous_edge(name, filename, job_id, progress, fb_url,
@@ -2629,7 +2629,7 @@ def _recover_one_print_latch(name, entry, fb_url):
         # deduct from the persisted progress (Derek's "resolve from last pull
         # status if it doesn't resume").
         state.add_log_entry(
-            f"🛑 Recovering a cancel missed during an FCC restart on {name} "
+            f"🛑 Recovering a cancel missed during an FCC restart on {print_deduct._esc(name)} "
             f"('{print_deduct._esc(filename)}', ~{pct:.0f}%) — printer still {print_deduct._esc(cur)}.",
             "WARNING", "ffaa00")
         # Hotfix 2026-11-11: the heads are read now ("restart": FCC was down, so FCC
@@ -2709,7 +2709,7 @@ def _recover_one_print_latch(name, entry, fb_url):
                     f"when it finished.", "INFO")
             else:
                 state.add_log_entry(
-                    f"✅ Recovering a completion missed during an FCC restart on {name} "
+                    f"✅ Recovering a completion missed during an FCC restart on {print_deduct._esc(name)} "
                     f"('{print_deduct._esc(filename)}') — printer still FINISHED.", "INFO")
             # Group 65 fix review 4 (WY2): FCC had lost sight of the print before it restarted
             # (the persisted latch keeps the stamps), so a spool it weighed meanwhile is held,
@@ -2753,7 +2753,7 @@ def _recover_one_print_latch(name, entry, fb_url):
                 _PRINT_TRACKER[name] = {'state': cur}
             return True
         state.add_log_entry(
-            f"❓ A print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress on {name} when FCC "
+            f"❓ A print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress on {print_deduct._esc(name)} when FCC "
             f"restarted and it's now {print_deduct._esc(cur or 'idle')} — surfacing a review (couldn't "
             f"confirm completed vs cancelled).", "WARNING", "ffaa00")
         _dispatch_ambiguous_edge(name, filename, job_id, progress, fb_url,

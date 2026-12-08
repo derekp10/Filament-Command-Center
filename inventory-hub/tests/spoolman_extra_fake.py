@@ -225,9 +225,28 @@ class SpoolmanHTTPFake:
     answer a 503, and `down` makes every GET raise, as a timeout does.
 
     A list path (`/api/v1/spool`) answers every record, and for a spool only the
-    ones not archived unless the URL says `allow_archived=true`, as Spoolman does."""
+    ones not archived unless the URL says `allow_archived=true`, as Spoolman does.
 
-    def __init__(self, *, version="0.27.0", mode=None, fields=None):
+    Group 67 added what the honest-reads work reaches, each one opt-in, so the
+    fake's older users (and its subclasses, which keep their own `canned`,
+    `honours`, `deletes` and `land_then_raise`) see no change:
+
+    * `filters`: the list parameters this Spoolman filters by, as Spoolman 0.27
+      does: `filament.id` / `filament_id` on the spool list, `vendor.id` /
+      `vendor_id` on the filament list (each value a comma-separated list of ids).
+      Left empty, a list answers every record, as before: a Spoolman that ignores
+      a parameter it doesn't know.
+    * `script(verb, path, *answers)`: answers queued for one path, used one per
+      request, in order: a `_Resp`, a `(status, body)` pair, or an exception,
+      which is raised as requests raises one when Spoolman doesn't answer.
+    * `lose_answer[(verb, path)] = exc`: the next such PATCH or DELETE lands,
+      then raises `exc` (a ReadTimeout: the write was made, its answer lost).
+    * `delete(url)`: deletes a spool; a filament only while no spool (archived
+      ones too) names it (403, Spoolman's ItemDeleteError); a vendor, clearing
+      the vendor of its filaments, as Spoolman 0.27.1 does. `delete_log` lists
+      every DELETE path."""
+
+    def __init__(self, *, version="0.27.0", mode=None, fields=None, filters=()):
         self.version = version
         self.mode = mode
         self.fields = {e: list(fs) for e, fs in (fields or {}).items()}
@@ -238,6 +257,43 @@ class SpoolmanHTTPFake:
         self.info_fails = False
         self.list_reads_fail = False
         self.down = False
+        self.filters = tuple(filters or ())
+        self.scripted = {}
+        self.lose_answer = {}
+        self.delete_log = []
+
+    def script(self, verb, path, *answers):
+        """Queue `answers` for the next requests of `verb` on `path`."""
+        self.scripted.setdefault((verb.upper(), path.rstrip("/")), []).extend(answers)
+
+    def _scripted(self, verb, path):
+        queue = self.scripted.get((verb, path))
+        if not queue:
+            return None
+        answer = queue.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, tuple):
+            return _Resp(*answer)
+        return answer
+
+    def _filtered(self, entity, rows, query):
+        """`rows` as Spoolman filters a list by the parameters it honours."""
+        from urllib.parse import parse_qs
+        params = parse_qs(query)
+        nested = {"spool": "filament", "filament": "vendor"}.get(entity)
+        for name in self.filters:
+            if nested is None or name not in (f"{nested}.id", f"{nested}_id") or name not in params:
+                continue
+            wanted = set()
+            for value in params[name]:
+                for part in str(value).split(","):
+                    part = part.strip()
+                    if part.lstrip("-").isdigit():
+                        wanted.add(int(part))
+            rows = [r for r in rows if ((r.get(nested) or {}).get("id")
+                                        if isinstance(r.get(nested), dict) else r.get(f"{nested}_id")) in wanted]
+        return rows
 
     def add(self, entity, eid, extra=None, **fields):
         rec = {"id": int(eid), **fields, "extra": dict(extra or {})}
@@ -262,6 +318,9 @@ class SpoolmanHTTPFake:
         self.gets.append(path)
         if self.down:
             raise TimeoutError("Spoolman isn't answering (test)")
+        scripted = self._scripted("GET", path)
+        if scripted is not None:
+            return scripted
         m = re.fullmatch(r"/api/v1/(spool|filament|vendor)", path)
         if m:
             if self.list_reads_fail:
@@ -269,6 +328,7 @@ class SpoolmanHTTPFake:
             rows = list(self.records[m.group(1)].values())
             if m.group(1) == "spool" and "allow_archived=true" not in parts.query:
                 rows = [r for r in rows if not r.get("archived")]
+            rows = self._filtered(m.group(1), rows, parts.query)
             return _Resp(200, copy.deepcopy(rows))
         if path == "/api/v1/info":
             if self.info_fails:
@@ -295,6 +355,9 @@ class SpoolmanHTTPFake:
         entity, eid = m.group(1), int(m.group(2))
         body = copy.deepcopy(json)
         self.patches.append((entity, eid, body))
+        scripted = self._scripted("PATCH", path)
+        if scripted is not None:
+            return scripted
         rec = self.records[entity].get(eid)
         if rec is None:
             return _Resp(404, {"message": f"No {entity} with ID {eid} found."})
@@ -308,4 +371,34 @@ class SpoolmanHTTPFake:
         for key, value in body.items():
             if key not in ("extra", "id"):
                 rec[key] = value
+        lost = self.lose_answer.pop(("PATCH", path), None)
+        if lost is not None:
+            raise lost
         return _Resp(200, copy.deepcopy(rec))
+
+    def delete(self, url, timeout=None, **kw):
+        path = urlsplit(str(url)).path.rstrip("/")
+        self.delete_log.append(path)
+        if self.down:
+            raise TimeoutError("Spoolman isn't answering (test)")
+        scripted = self._scripted("DELETE", path)
+        if scripted is not None:
+            return scripted
+        m = re.fullmatch(r"/api/v1/(spool|filament|vendor)/(\d+)", path)
+        if not m:
+            return _Resp(404, {"message": "no such route (test)"})
+        entity, eid = m.group(1), int(m.group(2))
+        if eid not in self.records[entity]:
+            return _Resp(404, {"message": f"No {entity} with ID {eid} found."})
+        if entity == "filament" and any(
+                (s.get("filament") or {}).get("id") == eid for s in self.records["spool"].values()):
+            return _Resp(403, {"message": "Failed to delete filament, see server logs for more information."})
+        if entity == "vendor":
+            for fil in self.records["filament"].values():
+                if (fil.get("vendor") or {}).get("id") == eid:
+                    fil["vendor"] = None
+        del self.records[entity][eid]
+        lost = self.lose_answer.pop(("DELETE", path), None)
+        if lost is not None:
+            raise lost
+        return _Resp(200, {})

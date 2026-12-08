@@ -457,7 +457,7 @@ def api_print_batch_csv():
         try:
             _slots_note = f" + {len(slots_to_print)} slot label(s)" if slots_to_print else ""
             state.add_log_entry(
-                f"🏷️ Label CSV ({filename}): {action_word.lower()} {len(items_to_print)} label(s){_slots_note}",
+                f"🏷️ Label CSV ({state.esc(filename)}): {action_word.lower()} {len(items_to_print)} label(s){_slots_note}",
                 "INFO", "0dcaf0")
         except Exception:
             pass
@@ -481,7 +481,7 @@ def api_print_batch_csv():
     except Exception as e:
         state.logger.error(f"Batch CSV Error: {e}")
         try:
-            state.add_log_entry(f"❌ Label CSV export failed ({filename}): {e}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ Label CSV export failed ({state.esc(filename)}): {state.esc(e)}", "ERROR", "ff4444")
         except Exception:
             pass
         return jsonify({"success": False, "msg": str(e)})

@@ -22,6 +22,19 @@ from logic import resolve_scan  # noqa: E402
 import app as app_module  # noqa: E402
 
 
+def _spools_read(spools):
+    """read_spool_list's stand-in: the spool list as read. Group 67.2 reads the
+    Prusament match through it, so a list FCC couldn't read is never "not in
+    inventory yet"."""
+    return patch("spoolman_api.read_spool_list", return_value=(spools, None))
+
+
+def _filament_spools_read(spools):
+    """read_filament_spools's stand-in: the filament's spools as read (Group 67.2's
+    one strict per-filament read, which replaced get_spools_for_filament)."""
+    return patch("spoolman_api.read_filament_spools", return_value=(spools, None))
+
+
 def test_resolve_scan_recognizes_prusament_url():
     res = resolve_scan("https://prusament.com/spool/17705/5b1a183b26/")
     assert res == {
@@ -120,7 +133,7 @@ def _scan(client, url=_URL):
 def test_prusament_scan_no_match_returns_new_for_onboarding(client):
     # No spool's product_url matches the scanned id -> fast onboard response
     # (match-first means NO prusament.com fetch on this path).
-    with patch("spoolman_api.get_all_spools", return_value=[
+    with _spools_read([
         {"id": 1, "extra": {"product_url": "https://prusament.com/spool/99999/abc/"}},
     ]):
         res = _scan(client)
@@ -141,9 +154,9 @@ def test_prusament_scan_duplicate_product_matches_exact_hash_spool(client):
     blank_fil = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
                  "settings_bed_temp": None, "extra": {}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[spool_a, spool_b]), \
+         _spools_read([spool_a, spool_b]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[spool_a, spool_b]), \
+         _filament_spools_read([spool_a, spool_b]), \
          patch("spoolman_api.update_spool", return_value={"id": 43}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client, url=url_b)
@@ -160,7 +173,7 @@ def test_prusament_scan_unowned_hash_onboards_even_when_product_owned(client):
     url_a = "https://prusament.com/spool/17705/5b1a183b26/"
     url_b = "https://prusament.com/spool/17705/6100497ffc/"
     owned_sibling = {"id": 42, "extra": {"product_url": url_a}, "filament": {"id": 7}}
-    with patch("spoolman_api.get_all_spools", return_value=[owned_sibling]):
+    with _spools_read([owned_sibling]):
         res = _scan(client, url=url_b)
     assert res["type"] == "prusament_new"
     assert res["spool_id"] == "17705"
@@ -181,9 +194,9 @@ def test_prusament_scan_matches_query_form_stored_url_by_hash(client):
     blank_fil = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
                  "settings_bed_temp": None, "extra": {}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[stored]), \
+         _spools_read([stored]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[stored]), \
+         _filament_spools_read([stored]), \
          patch("spoolman_api.update_spool", return_value={"id": 71}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client, url=scanned)
@@ -199,7 +212,7 @@ def test_prusament_scan_query_form_hash_is_precise_not_sibling(client):
     other = {"id": 71,
              "extra": {"product_url": "https://prusament.com/spool/?spoolId=d9e6fdadda"},
              "filament": {"id": 7}}
-    with patch("spoolman_api.get_all_spools", return_value=[other]):
+    with _spools_read([other]):
         res = _scan(client, url=scanned)
     assert res["type"] == "prusament_new"
     assert res["spool_hash"] == "730b53b325"
@@ -210,9 +223,9 @@ def test_prusament_scan_match_backfills_blank_temps(client):
     blank_fil = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
                  "settings_bed_temp": None, "extra": {"product_url": _URL}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[matched]), \
+         _filament_spools_read([matched]), \
          patch("spoolman_api.update_spool", return_value={"id": 42}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}) as upd:
         res = _scan(client)
@@ -235,9 +248,9 @@ def test_prusament_scan_differing_temps_suggested_when_no_active_spools(client):
     existing = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": 210,
                 "settings_bed_temp": 60, "extra": {"nozzle_temp_max": "225", "bed_temp_max": "65"}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(existing, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[matched]), \
+         _filament_spools_read([matched]), \
          patch("spoolman_api.update_spool", return_value={"id": 42}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client)
@@ -260,9 +273,9 @@ def test_prusament_scan_differing_temps_suppressed_when_active_spool(client):
     existing = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": 210,
                 "settings_bed_temp": 60, "extra": {"nozzle_temp_max": "225", "bed_temp_max": "65"}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj()]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(existing, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[matched]), \
+         _filament_spools_read([matched]), \
          patch("spoolman_api.update_spool", return_value={"id": 42}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client)
@@ -274,7 +287,7 @@ def test_prusament_scan_fetch_failure_is_reported(client):
     # A match exists, but the Prusament page can't be read -> fetch_failed
     # (the fetch only happens on the matched path now).
     matched = {"id": 42, "extra": {"product_url": _URL}, "filament": {"id": 7}}
-    with patch("spoolman_api.get_all_spools", return_value=[matched]), \
+    with _spools_read([matched]), \
          patch("external_parsers.search_external", return_value=[]):
         res = _scan(client)
     assert res["type"] == "prusament_url"
@@ -310,9 +323,9 @@ def test_prusament_scan_upgrades_query_form_product_url_to_canonical(client):
                  "settings_bed_temp": None, "extra": {}}
     # Strip parser extras so pm_fill carries ONLY the product_url upgrade.
     with patch("external_parsers.search_external", return_value=[_parsed_obj(extra={})]), \
-         patch("spoolman_api.get_all_spools", return_value=[stored]), \
+         _spools_read([stored]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[stored]), \
+         _filament_spools_read([stored]), \
          patch("spoolman_api.update_spool", return_value={"id": 71}) as upd, \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client, url=scanned)
@@ -329,9 +342,9 @@ def test_prusament_scan_canonical_product_url_is_idempotent(client):
     blank_fil = {"id": 7, "name": "Prusament PLA", "settings_extruder_temp": None,
                  "settings_bed_temp": None, "extra": {}}
     with patch("external_parsers.search_external", return_value=[_parsed_obj(extra={})]), \
-         patch("spoolman_api.get_all_spools", return_value=[stored]), \
+         _spools_read([stored]), \
          patch("spoolman_api.get_filament_answer", return_value=(blank_fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[stored]), \
+         _filament_spools_read([stored]), \
          patch("spoolman_api.update_spool", return_value={"id": 71}) as upd, \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client, url=scanned)
@@ -405,9 +418,9 @@ def test_prusament_scan_matched_includes_spool_weight_diff(client):
            "extra": {"nozzle_temp_max": "230", "bed_temp_max": "65"}}
     obj = _parsed_obj(weight=1000.0, spool_weight=201.0)  # temps already match fil
     with patch("external_parsers.search_external", return_value=[obj]), \
-         patch("spoolman_api.get_all_spools", return_value=[matched]), \
+         _spools_read([matched]), \
          patch("spoolman_api.get_filament_answer", return_value=(fil, True)), \
-         patch("spoolman_api.get_spools_for_filament", return_value=[matched]), \
+         _filament_spools_read([matched]), \
          patch("spoolman_api.update_spool", return_value={"id": 42}), \
          patch("spoolman_api.update_filament_or_raise", return_value={"id": 7}):
         res = _scan(client)

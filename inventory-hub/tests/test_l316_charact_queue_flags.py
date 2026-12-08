@@ -109,7 +109,8 @@ def test_set_flag_spool_rejection_surfaces_last_spoolman_error(client):
         res = client.post("/api/print_queue/set_flag", json={"id": 10, "type": "spool"})
 
     assert res.status_code == 200
-    assert res.get_json() == {"success": False, "msg": "HTTP 400: Unknown extra field"}
+    # Group 67.1 changed this on purpose: a refusal is said in words (refusal_words).
+    assert res.get_json() == {"success": False, "msg": "Spoolman refused it: Unknown extra field"}
     mock_err.assert_called_once()
     logged = mock_err.call_args[0][0]
     assert "set_flag" in logged
@@ -181,7 +182,8 @@ def test_set_flag_filament_rejection_surfaces_last_spoolman_error(client):
          patch.object(app_module.state.logger, "error") as mock_err:
         res = client.post("/api/print_queue/set_flag", json={"id": 5, "type": "filament"})
 
-    assert res.get_json() == {"success": False, "msg": "HTTP 422: value is not a valid boolean"}
+    # Group 67.1 changed this on purpose: a refusal is said in words (refusal_words).
+    assert res.get_json() == {"success": False, "msg": "Spoolman refused it: value is not a valid boolean"}
     mock_err.assert_called_once()
     logged = mock_err.call_args[0][0]
     assert "filament 5" in logged
@@ -214,7 +216,8 @@ def test_set_flag_spool_not_found_returns_msg(client):
         res = client.post("/api/print_queue/set_flag", json={"id": 999, "type": "spool"})
 
     assert res.status_code == 200
-    assert res.get_json() == {"success": False, "msg": "Spool #999 not found"}
+    # Group 67.1 changed the words on purpose (a stand-in for get_spool reads as Spoolman's 404).
+    assert res.get_json() == {"success": False, "msg": "There is no spool #999 in Spoolman."}
     mock_update.assert_not_called()
 
 
@@ -335,7 +338,8 @@ def test_mark_printed_filament_rejection_surfaces_last_spoolman_error(client):
                           json={"id": 5, "type": "filament"})
 
     assert res.status_code == 200
-    assert res.get_json() == {"success": False, "msg": "HTTP 400: boom"}
+    # Group 67.1 changed this on purpose: a refusal is said in words (refusal_words).
+    assert res.get_json() == {"success": False, "msg": "Spoolman refused it: boom"}
     mock_err.assert_called_once()
     logged = mock_err.call_args[0][0]
     assert "mark_printed" in logged
@@ -366,7 +370,8 @@ def test_mark_printed_filament_not_found_generic_msg(client):
                           json={"id": 404, "type": "filament"})
 
     assert res.status_code == 200
-    assert res.get_json() == {"success": False, "msg": "Item not found or update failed"}
+    # Group 67.1 changed this on purpose: no such filament has its own words.
+    assert res.get_json() == {"success": False, "msg": "There is no filament #404 in Spoolman."}
     mock_update.assert_not_called()
 
 
@@ -398,7 +403,8 @@ def test_mark_printed_id_zero_is_not_missing(client):
                           json={"id": 0, "type": "filament"})
 
     assert res.status_code == 200
-    assert res.get_json() == {"success": False, "msg": "Item not found or update failed"}
+    # Group 67.1 changed this on purpose: no such filament has its own words.
+    assert res.get_json() == {"success": False, "msg": "There is no filament #0 in Spoolman."}
     mock_gf.assert_called_once_with(0)
     mock_update.assert_not_called()
 

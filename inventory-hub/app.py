@@ -347,23 +347,6 @@ from print_monitor import (  # noqa: E402,F401
 
 if __name__ == '__main__':
     state.logger.info(f"🛠️ Server {VERSION} Started")
-    # Register required Spoolman extras (max-temps etc.) so saves from the
-    # Edit Filament modal don't hit "Unknown extra field" errors on prod
-    # instances that haven't run setup_fields.py since the new fields
-    # were added. Idempotent — skips fields that already exist.
-    try:
-        spoolman_api.ensure_required_extras()
-    except Exception as _e:
-        state.logger.warning(f"ensure_required_extras failed at startup: {_e}")
-    # Derek 2026-05-19: auto-clean the filament_attributes dropdown so we
-    # never have to find + run the standalone migration script manually.
-    # Idempotent — first boot does the cleanup; subsequent boots are a
-    # cheap field-definition GET + early-return. Failures log and move
-    # on, never block startup.
-    try:
-        spoolman_api.ensure_filament_attributes_cleaned()
-    except Exception as _e:
-        state.logger.warning(f"ensure_filament_attributes_cleaned failed at startup: {_e}")
     # L293 — opt-in dev-mode auto-reload. Set `FCC_DEV=1` (or `true`) in
     # the dev environment to have werkzeug watch files and restart the
     # server on edits. Defaults to off so the TrueNAS prod image keeps
@@ -380,11 +363,30 @@ if __name__ == '__main__':
     # template through a 3-day uptime; this prevents that footgun.
     if _dev:
         app.config['TEMPLATES_AUTO_RELOAD'] = True
-    # Start the dashboard-independent cancelled-print monitor in the SERVING
-    # process only: with the dev reloader that's the child (WERKZEUG_RUN_MAIN);
-    # without it (prod) this single process. The reloader PARENT skips it so dev
-    # doesn't run two pollers.
+    # The SERVING process only: with the dev reloader that's the child (WERKZEUG_RUN_MAIN);
+    # without it (prod) this single process. The reloader PARENT skips all of it, so dev
+    # doesn't run two cancelled-print pollers, and FCC's lines about its Spoolman fields go
+    # to the Activity Log the pages read (the review of Group 67's D1: run in the parent too,
+    # they went to a log no page reads, and every server-log line about a field was written
+    # twice). The child runs them at every reload.
     if (not _dev) or os.environ.get('WERKZEUG_RUN_MAIN', '').lower() == 'true':
+        # Register required Spoolman extras (max-temps etc.) so saves from the
+        # Edit Filament modal don't hit "Unknown extra field" errors on prod
+        # instances that haven't run setup_fields.py since the new fields
+        # were added. Idempotent — skips fields that already exist.
+        try:
+            spoolman_api.ensure_required_extras()
+        except Exception as _e:
+            state.logger.warning(f"ensure_required_extras failed at startup: {_e}")
+        # Derek 2026-05-19: auto-clean the filament_attributes dropdown so we
+        # never have to find + run the standalone migration script manually.
+        # Idempotent — first boot does the cleanup; subsequent boots are a
+        # cheap field-definition GET + early-return. Failures log and move
+        # on, never block startup.
+        try:
+            spoolman_api.ensure_filament_attributes_cleaned()
+        except Exception as _e:
+            state.logger.warning(f"ensure_filament_attributes_cleaned failed at startup: {_e}")
         # Name any Printer row with no PrusaLink IP before the cancel monitor
         # starts (Group 56.5: this was the FilaBridge creds seed; FilaBridge is
         # gone, so it reads locations.json only and writes nothing). 27.2 —
@@ -397,4 +399,10 @@ if __name__ == '__main__':
                 f"printer-creds check raised at boot (monitor still starting): "
                 f"{_creds_boot_err}")
         print_monitor._start_cancel_monitor()
+        # Group 67's D1 (Derek, 2026-12-07): a field ensure_required_extras couldn't check
+        # (Spoolman wasn't answering yet) is checked again once Spoolman answers, and said.
+        try:
+            spoolman_api.start_field_recheck()
+        except Exception as _recheck_err:
+            state.logger.warning(f"FCC's re-check of its Spoolman fields didn't start: {_recheck_err}")
     app.run(host='0.0.0.0', port=8000, use_reloader=_dev, debug=False)

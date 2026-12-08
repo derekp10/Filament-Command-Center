@@ -56,6 +56,7 @@ def build_locations_response(spools=None):
     reads the spool list once for all its sections); None reads it here.
     Spoolman is read only after locations.json loads, so a corrupt file answers
     its 500 without touching Spoolman."""
+    locations_db.forget_read_failure()
     try:
         local_rows = locations_db.load_locations_list()
     except locations_db.LocationsCorruptError as e:
@@ -69,6 +70,16 @@ def build_locations_response(spools=None):
             "col": e.decode_error.colno,
             "msg": e.decode_error.msg,
         }), 500
+    # Group 67.6: a file the disk refused came back as no rows, the symptom above
+    # by another road (the table drew only Spoolman's own locations). Answered as
+    # the corrupt file is: the page keeps the table it has. hub.log has the error.
+    if locations_db.last_read_failed():
+        return jsonify({"error": "locations_unread",
+                        "msg": "Couldn't read the locations file."}), 500
+    # And a hand-edited row with no LocationID is skipped, by the one rule every
+    # reader keys rows by (usable_rows names it in hub.log): it raised here, an
+    # HTML 500 for every load of the dashboard.
+    local_rows = locations_db.usable_rows(local_rows)
     local_map = {str(row['LocationID']).upper(): row for row in local_rows}
     
     # 1. Fetch native Spoolman Locations
@@ -372,8 +383,12 @@ def _api_save_location_locked(old_id, new_entry):
     current_list = locations_db.load_locations_list()
     old_row = None
     if old_id:
-        old_row = next((r for r in current_list if r.get('LocationID') == old_id), None)
-        current_list = [row for row in current_list if row['LocationID'] != old_id]
+        # Group 67.6: a hand-edited row with no LocationID (or one that isn't a
+        # dict) raised here, so no location could be saved; it stays in the file.
+        old_row = next((r for r in current_list
+                        if isinstance(r, dict) and r.get('LocationID') == old_id), None)
+        current_list = [row for row in current_list
+                        if not (isinstance(row, dict) and row.get('LocationID') == old_id)]
 
     # L271 Phase 5 (review #7): reject a create/rename onto an id that already
     # exists — current_list has the row's own (old) id removed, so any remaining
@@ -603,13 +618,26 @@ def api_delete_location():
     if not target: return jsonify({"success": False, "msg": "No location id provided."}), 400
     confirm_active = request.args.get('confirm_active_print', '').strip().lower() in ('1', 'true', 'yes')
 
-    current = locations_db.load_locations_list()
+    # The review of Group 67 (A4): a locations file FCC couldn't read (the disk refused
+    # it, its root isn't a list, or it isn't valid JSON, which raised an HTML 500) is no
+    # "isn't a saved location": the delete is refused below, nothing read or written.
+    locations_db.forget_read_failure()
+    try:
+        current = locations_db.load_locations_list()
+        unread = "its read failed (hub.log's line before this says why)" if locations_db.last_read_failed() else None
+    except Exception as e:
+        current, unread = [], " ".join(f"{type(e).__name__}: {e}".split())
     _t_u = target.upper()
     # Group 41.3 / 41.9 — the two built-in lists are not locations.
     if _t_u in ('UNASSIGNED', 'UNKNOWN'):
         name = "Unassigned" if _t_u == 'UNASSIGNED' else "Unknown (Physically Lost)"
         msg = f"{name} is a built-in list, not a location, so it can't be deleted."
         return jsonify({"success": False, "msg": msg, "error": msg}), 400
+    if unread:
+        state.logger.warning(f"Delete of {target} refused: FCC couldn't read locations.json: {unread}")
+        msg = f"Couldn't read the locations file, so {target} wasn't deleted. Try again in a moment."
+        state.add_log_entry(f"⚠️ Delete refused: {state.esc(msg)}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg, "error": msg}), 502
     _guard_row = next(
         (r for r in current if isinstance(r, dict) and str(r.get('LocationID', '')).strip().upper() == _t_u),
         None)  # an API caller's lowercase id must not slip past the guards
@@ -703,7 +731,7 @@ def api_delete_location():
         if result["toolhead_pruned_from"]:
             bits.append(f"pruned from {', '.join(str(p) for p in result['toolhead_pruned_from'])}")
         detail = "; ".join(bits) if bits else "nothing referenced it"
-        state.add_log_entry(f"🗑️ Deleted toolhead {target} — {detail}", "WARNING")
+        state.add_log_entry(f"🗑️ Deleted toolhead {state.esc(target)} — {detail}", "WARNING")
         return jsonify({"success": True, "cascade": result, "msg": f"Deleted toolhead {target}: {detail}."})
 
     # Non-toolhead delete (box, cart, shelf, an emptied Room). Group 41.3:
@@ -725,7 +753,7 @@ def api_delete_location():
         contents = spoolman_api.get_spools_at_location_detailed_strict(target)
     except Exception as e:
         msg = f"Couldn't read {target} from Spoolman, so it was NOT deleted ({e}). Try again."
-        state.add_log_entry(f"❌ {msg}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ {state.esc(msg)}", "ERROR", "ff4444")
         return jsonify({"success": False, "msg": msg, "error": msg}), 502
     printer_map = locations_db.get_active_printer_map()
     rows_by_id = {str(r.get('LocationID', '')).strip().upper(): r for r in current if isinstance(r, dict)}
@@ -753,7 +781,7 @@ def api_delete_location():
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             errors.append(f"#{sid} ({err})")
-            state.add_log_entry(f"❌ Deleting {target}: Spool #{sid} not {done}: {err}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ Deleting {state.esc(target)}: Spool #{sid} not {done}: {state.esc(err)}", "ERROR", "ff4444")
     if errors:
         msg = _not_deleted(target, f"{', '.join(errors)} could not be updated. Fix that and delete it again.",
                            unassigned=unassigned, trails_cleared=trails_cleared)
@@ -785,7 +813,7 @@ def api_delete_location():
     if skipped_loaded:
         bits.append(f"{len(skipped_loaded)} loaded on a head left in place")
     detail = "; ".join(bits) if bits else "it held no spools"
-    state.add_log_entry(f"🗑️ Deleted: {target} — {detail}", "WARNING")
+    state.add_log_entry(f"🗑️ Deleted: {state.esc(target)} — {detail}", "WARNING")
     return jsonify({"success": True, "unassigned": unassigned, "trails_cleared": trails_cleared,
                     "skipped_loaded": skipped_loaded, "msg": f"Deleted {target}: {detail}."})
 
@@ -800,19 +828,28 @@ def api_delete_spool(sid):
     # with 404 instead of blindly attempting the delete and surfacing a Spoolman
     # rejection as a 502. Fail-closed also avoids a blind delete on a transient
     # get_spool blip.
+    # Group 67.1: only Spoolman's 404 is "no such spool"; a read that reached no spool
+    # (a 5xx, an auth proxy's 401, a body FCC can't read, no answer) deletes nothing
+    # and says so (502), never "not found".
+    spoolman_api.forget_read_outcomes()
     snapshot = spoolman_api.get_spool(sid)
     if snapshot is None:
+        if spoolman_api.couldnt_read('spool', sid):
+            msg = f"Couldn't read spool #{sid}, so nothing was deleted."
+            state.add_log_entry(f"⚠️ Delete Spool #{sid}: {msg}", "WARNING", "ff8800")
+            return jsonify({"success": False, "error": msg}), 502
         state.add_log_entry(f"⚠️ Delete Spool #{sid}: not found in Spoolman", "WARNING", "ff8800")
-        return jsonify({"success": False, "error": "Spool not found"}), 404
+        return jsonify({"success": False, "error": f"There is no spool #{sid} in Spoolman."}), 404
     label = f"#{sid}"
     fil = snapshot.get('filament') or {}
     if fil.get('name'):
         label = f"#{sid} ({fil.get('name')})"
     if not spoolman_api.delete_spool(sid):
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-        state.add_log_entry(f"❌ Failed to delete Spool {label}: {err}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Failed to delete Spool {state.esc(label)}: {html.escape(str(err), quote=False)}",
+                            "ERROR", "ff4444")
         return jsonify({"success": False, "error": err}), 502
-    state.add_log_entry(f"🗑️ Deleted Spool {label}", "WARNING", "ff8800")
+    state.add_log_entry(f"🗑️ Deleted Spool {state.esc(label)}", "WARNING", "ff8800")
     return jsonify({"success": True, "deleted_spool_id": sid})
 
 
@@ -825,14 +862,40 @@ def api_delete_filament(fid):
     Spoolman refuses to delete a filament that still has child spools, so
     cascade is the only correct path from the UI side. Triggered from the
     buried Delete action in the filament details modal — the frontend
-    enforces the double-confirm and the "type CONFIRM" cascade prompt."""
-    snapshot = spoolman_api.get_filament(fid) or {}
+    enforces the double-confirm and the "type CONFIRM" cascade prompt.
+
+    Group 67.2: nothing is deleted until FCC has read both the filament (only
+    Spoolman's 404 is "there is no filament #12"; any other answer that isn't
+    the filament is "couldn't read") and its spools, archived ones included,
+    through the one strict per-filament read (spoolman_api.read_filament_spools).
+    A list FCC couldn't read used to be "no spools", and the delete went straight
+    on to the filament. Archived spools are deleted with the others (C4): the
+    page's warning has always counted them, and left in place they kept the
+    filament from being deleted, the delete half done."""
+    spoolman_api.forget_read_outcomes()
+    snapshot = spoolman_api.get_filament(fid)
+    if not snapshot:
+        if spoolman_api.couldnt_read('filament', fid):
+            msg = f"Couldn't read filament #{fid} from Spoolman, so nothing was deleted. Try again in a moment."
+            state.add_log_entry(f"⚠️ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "error": msg}), 502
+        return jsonify({"success": False, "error": f"There is no filament #{fid} in Spoolman."}), 404
     fil_label = f"#{fid}"
     if snapshot.get('name'):
         fil_label = f"#{fid} ({snapshot.get('name')})"
+    # The Activity Log is HTML: the name is Spoolman's free text.
+    fil_html = html.escape(fil_label, quote=False)
 
-    children = spoolman_api.get_spools_for_filament(fid)
+    children, why = spoolman_api.read_filament_spools(fid, allow_archived=True)
+    if why:
+        msg = (f"Couldn't list filament #{fid}'s spools: {why['words']} Nothing was deleted"
+               + ("; try again in a moment." if why['retry'] else "."))
+        state.add_log_entry(f"⚠️ Filament {fil_html} wasn't deleted: {html.escape(msg, quote=False)}",
+                            "WARNING", "ffaa00")
+        return jsonify({"success": False, "error": msg}), 502
+
     deleted_spool_ids = []
+    deleted_archived = 0
     spool_errors = []
     for s in children:
         sid = s.get('id')
@@ -840,9 +903,11 @@ def api_delete_filament(fid):
             continue
         if spoolman_api.delete_spool(sid):
             deleted_spool_ids.append(sid)
+            deleted_archived += 1 if s.get('archived') else 0
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-            state.add_log_entry(f"❌ Cascade delete: failed to delete Spool #{sid} (parent Filament {fil_label}): {err}",
+            state.add_log_entry(f"❌ Cascade delete: failed to delete Spool #{sid} (parent Filament {fil_html}): "
+                                f"{html.escape(str(err), quote=False)}",
                                 "ERROR", "ff4444")
             spool_errors.append({"spool_id": sid, "error": err})
             # 28.B2 — stop on the FIRST child failure ('abort' should abort):
@@ -863,7 +928,8 @@ def api_delete_filament(fid):
 
     if not spoolman_api.delete_filament(fid):
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the delete"
-        state.add_log_entry(f"❌ Failed to delete Filament {fil_label}: {err}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Failed to delete Filament {fil_html}: {html.escape(str(err), quote=False)}",
+                            "ERROR", "ff4444")
         return jsonify({
             "success": False,
             "error": err,
@@ -871,12 +937,13 @@ def api_delete_filament(fid):
         }), 502
 
     if deleted_spool_ids:
+        archived_words = f", {deleted_archived} of them archived" if deleted_archived else ""
         state.add_log_entry(
-            f"🗑️ Deleted Filament {fil_label} (cascade: {len(deleted_spool_ids)} child spool(s))",
+            f"🗑️ Deleted Filament {fil_html} (cascade: {len(deleted_spool_ids)} child spool(s){archived_words})",
             "WARNING", "ff8800",
         )
     else:
-        state.add_log_entry(f"🗑️ Deleted Filament {fil_label}", "WARNING", "ff8800")
+        state.add_log_entry(f"🗑️ Deleted Filament {fil_html}", "WARNING", "ff8800")
     return jsonify({
         "success": True,
         "deleted_filament_id": fid,
@@ -919,53 +986,18 @@ def _merge_filament(fid, role):
     }), 502)
 
 
-def _merge_source_spools(r, src_fid):
-    """Spoolman's answer to Merge Filament's spool-list read, as (spools, None),
-    or (None, (detail for hub.log, the answer's error)) when the merge must not
-    go on (Group 53.2, and the Group 53 review, D1 / D2):
-      - a refusal, in Spoolman's words (refusal_words), and "try again" only for a
-        5xx: a 4xx comes back the same;
-      - an answer FCC can't read: a body that isn't JSON, JSON that isn't a list,
-        or an entry that isn't a spool record: a dict whose `id` is an int (not a
-        bool), with a `filament` object whose `id` is one. The re-parent loop
-        skipped an entry with no id, so [{"name": "x"}] merged nothing and then
-        deleted the source;
-      - a spool of another filament. Spoolman ignores a query parameter it
-        doesn't know and answers every spool, which the merge would all have
-        re-parented onto the target."""
-    if not r.ok:
-        status = r.status_code
-        detail = f"HTTP {status}: {(r.text or '')[:400]}"
-        words = _sentence(spoolman_api.refusal_words(detail))
-        retry = _MERGE_RETRY if isinstance(status, int) and status >= 500 else " Nothing was merged."
-        return None, (detail, f"Could not list source spools: {words}{retry}")
-    try:
-        listed = r.json()
-    except ValueError as e:
-        # What came back, not only where parsing stopped (Group 53 review, rd-1).
-        return None, (f"its answer isn't JSON ({e}): HTTP {r.status_code}: {(r.text or '')[:400]}",
-                      _MERGE_LIST_UNREAD)
-    if not isinstance(listed, list):
-        return None, (f"its answer isn't a list of spools: {str(listed)[:200]}", _MERGE_LIST_UNREAD)
-    foreign = []
-    for s in listed:
-        fil = s.get('filament') if isinstance(s, dict) else None
-        if not (isinstance(s, dict) and _int_id(s.get('id'))
-                and isinstance(fil, dict) and _int_id(fil.get('id'))):
-            return None, (f"its answer holds an entry that isn't a spool record: {str(s)[:200]}",
-                          _MERGE_LIST_UNREAD)
-        if fil['id'] != src_fid:
-            foreign.append((s['id'], fil['id']))
-    if foreign:
-        (sid, fid), more = foreign[0], len(foreign) - 1
-        others = (f" (and {more} more spool{'' if more == 1 else 's'} of "
-                  f"{'another filament' if more == 1 else 'other filaments'})") if more else ""
-        return None, (
-            "its answer holds other filaments' spools: "
-            + ", ".join(f"#{s} (filament {f})" for s, f in foreign[:20]) + (" …" if len(foreign) > 20 else ""),
-            f"Spoolman listed spool #{sid} under filament #{src_fid}, but it belongs to filament "
-            f"#{fid}{others}. Nothing was merged.")
-    return listed, None
+def _merge_list_refusal(why):
+    """Merge Filament's answer for a spool list FCC couldn't read
+    (spoolman_api.read_filament_spools's `why`; Group 53.2 and its review, D1 /
+    D2): Spoolman's refusal in its words, "try again in a moment" only where
+    trying again may help (no answer, a 5xx, an answer it couldn't read); a
+    spool of another filament named (Spoolman answers every spool to a query
+    parameter it doesn't know, which the merge would all have re-parented)."""
+    if why['kind'] == 'foreign':
+        return f"{why['words']} Nothing was merged."
+    if why['kind'] == 'unread':
+        return _MERGE_LIST_UNREAD
+    return f"Could not list source spools: {why['words']}" + (_MERGE_RETRY if why['retry'] else " Nothing was merged.")
 
 
 @app.route('/api/filament/<int:src_fid>/merge_into/<int:dst_fid>', methods=['POST'])
@@ -1009,28 +1041,17 @@ def api_merge_filament(src_fid, dst_fid):
     # follow it to the target so we can safely delete the source. By
     # `filament.id`, as stock_report reads it: Spoolman deprecated the
     # `filament_id` alias (Group 53 review, D1).
-    sm_url, _ = config_loader.get_api_urls()
-    list_url = f"{sm_url}/api/v1/spool?filament.id={src_fid}&allow_archived=true"
-    try:
-        r = requests.get(list_url, timeout=5)
-        children, unread = _merge_source_spools(r, src_fid)
-    except Exception as e:
-        # Spoolman didn't answer: its words (refusal_words), never requests', which
-        # name its address (Group 53 review, D2). hub.log keeps them, with the
-        # address asked: requests' words lack it for a connection Spoolman dropped.
-        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid} from {list_url}: {e}")
-        return jsonify({
-            "success": False,
-            "error": f"Could not list source spools: {_sentence(spoolman_api.refusal_words(str(e)))}{_MERGE_RETRY}",
-        }), 502
-    if unread:
-        # Group 53.2: a refused or unreadable list is not "no spools". Read as
-        # one, the merge went straight on to delete the source filament, and
-        # only Spoolman's refusal to delete a filament that still has spools
-        # kept them.
-        detail, error = unread
-        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid}: {detail}")
-        return jsonify({"success": False, "error": error}), 502
+    # Group 67.2: through the one strict per-filament read Merge's own rules
+    # became (spoolman_api.read_filament_spools). Group 53.2: a refused or
+    # unreadable list is not "no spools". Read as one, the merge went straight on
+    # to delete the source filament, and only Spoolman's refusal to delete a
+    # filament that still has spools kept them. hub.log keeps what came back,
+    # with the address asked when Spoolman didn't answer (requests' words lack it
+    # for a connection Spoolman dropped); the answer says it in words.
+    children, why = spoolman_api.read_filament_spools(src_fid, allow_archived=True, log=False)
+    if why:
+        state.logger.error(f"Merge: failed to enumerate spools for filament {src_fid}: {why['detail']}")
+        return jsonify({"success": False, "error": _merge_list_refusal(why)}), 502
 
     reparented_spool_ids = []
     spool_errors = []
@@ -1289,7 +1310,7 @@ def _merge_vendor_end(vid, also=None):
 def _vendor_filaments(vid, label):
     """Every filament Spoolman files under manufacturer `vid`, as (filaments, None),
     or (None, (detail for hub.log, the answer's words, the bare reason)) when the
-    merge must not go on. Merge Filament's rules (_merge_source_spools): a refusal in
+    merge must not go on. Merge Filament's rules (spoolman_api.read_filament_spools): a refusal in
     Spoolman's words, "try again" only for a 5xx; an answer FCC can't read; and an
     entry that isn't one of this manufacturer's filaments, because Spoolman answers
     EVERY filament to a query parameter it doesn't know (on dev, ?vendor.id= is
@@ -1407,7 +1428,7 @@ def _vendor_carry(src, dst):
 
 def _carry_landed(rec, carry):
     """Does the kept manufacturer's record (`rec`, raw) hold every value the carry sent?
-    Read back after a carry that reported a failure (its PATCH waits 2 s, so a write can
+    Read back after a carry that reported a failure (its PATCH waits 15 s, so a write can
     land and still say it didn't). A field the record holds blank never counts as
     landed, an extra too (review round 2, S7: a website holding the text "None" read
     as landed on a record with none, as str(None) is "None")."""
@@ -1693,12 +1714,12 @@ def api_merge_vendor(src_vid, dst_vid):
       2. the kept one takes each field it has blank and the merged one doesn't
          (_vendor_carry: External ID, notes, empty spool weight, website), in ONE
          update_vendor_or_raise, before anything moves: a refusal moves nothing, and a
-         failure is read back before it is called one (its PATCH waits 2 s);
+         failure is read back before it is called one (its PATCH waits 15 s);
       3. each filament read once more right before its write (one filed under another
          manufacturer meanwhile is left where it is; one FCC can't read isn't written)
          and moved with update_filament_or_raise({"vendor_id": dst}), one Activity Log
          line each;
-      4. a write whose answer was lost (update_filament's 2 s READ timeout; a refusal
+      4. a write whose answer was lost (update_filament's 15 s READ timeout; a refusal
          Spoolman answered wrote nothing) read back, and counted when it landed, BEFORE
          the re-list (review round 2, S3);
       5. the merged one listed again, strictly, the last read before the delete: one
@@ -1810,11 +1831,14 @@ def api_merge_vendor(src_vid, dst_vid):
             fields_html = html.escape(fields, quote=False)
             was = "was" if len(carry_words) == 1 else "were"
             try:
-                out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
+                # Group 67.3: this route reads its own lost answers back, in its own order.
+                with spoolman_api.caller_reads_back():
+                    out = spoolman_api.update_vendor_or_raise(dst_vid, dict(reads["carry"]))
             except spoolman_api.SpoolmanRejection as e:
                 err = str(e) or "Spoolman refused it"
-                # Its PATCH waits 2 s for the answer, so a write can land and still report a
-                # failure (review round 1, S4): read the kept one back before calling it one.
+                # Its PATCH waits 15 s for the answer (2 s before Group 67.3), so a write can
+                # land and still report a failure (review round 1, S4): read the kept one back
+                # before calling it one.
                 rec, _answered = spoolman_api.get_vendor_answer(dst_vid)
                 if spoolman_api.is_vendor_record(rec, dst_vid) and _carry_landed(rec, reads["carry"]):
                     state.logger.warning(
@@ -1888,7 +1912,8 @@ def api_merge_vendor(src_vid, dst_vid):
                 unwritten[fid] = "FCC couldn't read it from Spoolman just before moving it"
                 continue
             try:
-                spoolman_api.update_filament_or_raise(fid, {"vendor_id": dst_vid})
+                with spoolman_api.caller_reads_back():   # Group 67.3: read back below, in order
+                    spoolman_api.update_filament_or_raise(fid, {"vendor_id": dst_vid})
             except spoolman_api.SpoolmanRejection as e:
                 err = str(e) or "Spoolman refused it"
                 (lost if spoolman_api.write_may_have_landed(err) else refused)[fid] = err
@@ -1896,7 +1921,7 @@ def api_merge_vendor(src_vid, dst_vid):
             moved.append(fid)
             _moved_line(fid)
 
-        # 4. A move whose answer was lost (update_filament waits 2 s for it, so a write can
+        # 4. A move whose answer was lost (update_filament waits 15 s for it, so a write can
         # land and still report a failure) is read back now, BEFORE the re-list (review
         # round 2, S3: read back after it, each read widened the gap before the delete
         # that nothing guards): one on the kept one landed; one elsewhere, or deleted,
@@ -2326,21 +2351,50 @@ def api_loose_spools():
     return jsonify({"read_ok": True, "read_error": None, "count": count, "places": ordered})
 
 
+def _details_id(raw):
+    """A details route's `id`, as a number, or None (Group 67.1: a raw id never goes
+    into words, and Spoolman's 422 for one that isn't a number is no "couldn't read")."""
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _details_answer(kind, raw):
+    """The record, or {error: <words>} with 404 (Spoolman has no such record, or the
+    id isn't a number) or 502 (a read that reached no record). The pages test `d.id`,
+    so they read the error answer as no record, and show `error` (Group 67.1)."""
+    rid = _details_id(raw)
+    if rid is None:
+        return None, (jsonify({"error": f"There is no {kind} with that number in Spoolman."}), 404)
+    spoolman_api.forget_read_outcomes()
+    read = spoolman_api.get_spool if kind == 'spool' else spoolman_api.get_filament
+    rec = read(rid)
+    if isinstance(rec, dict):
+        return rec, None
+    if spoolman_api.couldnt_read(kind, rid):
+        return None, (jsonify({"error": f"Couldn't read {kind} #{rid} from Spoolman. Try again in a moment."}), 502)
+    return None, (jsonify({"error": f"There is no {kind} #{rid} in Spoolman."}), 404)
+
+
 @app.route('/api/spool_details', methods=['GET'])
 def api_spool_details():
     sid = request.args.get('id')
     if not sid: return jsonify({})
-    rec = spoolman_api.get_spool(sid)
-    if isinstance(rec, dict):
-        # Group 58, section 8: the spool window says which audit lost it.
-        lost = spoolman_api.audit_lost_from(rec.get('location'), rec.get('extra'))
-        if lost:
-            rec['lost_from'] = lost
+    rec, refusal = _details_answer('spool', sid)
+    if refusal:
+        return refusal
+    # Group 58, section 8: the spool window says which audit lost it.
+    lost = spoolman_api.audit_lost_from(rec.get('location'), rec.get('extra'))
+    if lost:
+        rec['lost_from'] = lost
     return jsonify(rec)
 
 @app.route('/api/filament_details', methods=['GET'])
 def api_filament_details():
     fid = request.args.get('id')
     if not fid: return jsonify({})
-    return jsonify(spoolman_api.get_filament(fid))
+    rec, refusal = _details_answer('filament', fid)
+    return refusal or jsonify(rec)
 

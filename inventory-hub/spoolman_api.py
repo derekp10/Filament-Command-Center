@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import html
 import json
+import math
 import re
 import threading
 import time
@@ -80,6 +81,10 @@ LAST_SPOOLMAN_ERROR = None
 _HTTP_REFUSAL_RE = re.compile(r"HTTP (\d{3}):\s*(.*)\Z", re.S)
 # The words a person reads are kept short: the full text stays in the log line.
 _REFUSAL_WORDS_MAX = 200
+# Spoolman's refusal of a save that carries an extra field it doesn't know (0.27.1, read on
+# dev on 2026-12-07: {"message":"Unknown extra field <key>."}; the repo's fake puts "Invalid
+# extra field: " in front). Group 67's D1: such a refusal names the field.
+_UNKNOWN_FIELD_RE = re.compile(r"\bUnknown extra field:?\s+(\S+?)\.?\s*\Z")
 # requests' own words for a Spoolman it couldn't reach, or that took too long (str(e)).
 _NO_ANSWER_MARKS = ("Read timed out", "ReadTimeout")
 # What a write says when the read it merges against failed (update_spool, update_filament,
@@ -103,6 +108,30 @@ _DROPPED_MARKS = ("Connection aborted",)
 # page), whose message always ends in where it stopped reading.
 _CUT_OFF_MARKS = ("Connection broken", "IncompleteRead", "Response ended prematurely")
 _NOT_JSON_RE = re.compile(r": line \d+ column \d+ \(char \d+\)")
+# Group 67.5 (C9): requests' words for an address FCC can't use at all (Settings holds a
+# host or port that isn't one, or no http:// in front: InvalidURL, MissingSchema,
+# InvalidSchema, urllib3's LocationParseError), and for a secure connection that failed
+# (a certificate FCC couldn't check). Each names Spoolman's address, which no person reads.
+_BAD_ADDRESS_MARKS = ("Invalid URL", "InvalidURL", "No connection adapters were found",
+                      "Failed to parse:", "MissingSchema", "InvalidSchema")
+_BAD_ADDRESS_WORDS = ("Spoolman's address in Settings isn't one FCC can use: check Spoolman host / IP "
+                      "and Spoolman port under 🔌 Connection.")
+_SECURE_MARKS = ("SSLError", "CERTIFICATE_VERIFY_FAILED", "[SSL")
+# What is left of an address in words refusal_words doesn't know (C9): urllib3's pool
+# ("HTTPConnectionPool(host='…', port=7913)"), a URL, an IPv4 address with or without
+# its port. Each becomes "Spoolman's address"; the log line keeps the full text.
+_ADDRESS_RES = (
+    re.compile(r"HTTPS?ConnectionPool\(host='[^']*', port=\d+\)"),
+    re.compile(r"\b(?:https?|wss?)://[^\s'\"<>)]+", re.I),
+    re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"),
+)
+
+
+def _without_address(text):
+    """`text` with every address in it read as "Spoolman's address" (Group 67.5, C9)."""
+    for pattern in _ADDRESS_RES:
+        text = pattern.sub("Spoolman's address", text)
+    return text
 
 
 # Group 54 review R5-2: LAST_SPOOLMAN_ERROR's shape for a refusal Spoolman answered.
@@ -146,16 +175,34 @@ def refusal_words(text):
     Spoolman just before writing, so nothing was written.", and requests' words for a refused
     read inside FCC's sentence ("couldn't read PM-DB-9 from Spoolman (503 Server Error: Service
     Unavailable for url: http://…)") -> "… (it answered HTTP 503)", Spoolman's address gone.
+    Group 67.5 (C9): no address ever reaches a person. A secure connection that failed ->
+    "FCC couldn't make a secure connection to Spoolman."; an address FCC can't use at all
+    (requests' InvalidURL, MissingSchema, InvalidSchema) -> where to put it right in
+    Settings; and in any other text, and in what Spoolman itself said, an address reads
+    "Spoolman's address".
+    Group 67's D1 (Derek, 2026-12-07): a save refused for an extra field Spoolman doesn't
+    know names the field: "Spoolman refused it: FCC's field “Pre-Box Location (system)”
+    isn't set up in Spoolman. Restart FCC: …" (by its label, _FCC_EXTRA_FIELD_LABELS), "…
+    Run FCC's update again: …" for a field only the update's setup script adds (the review
+    of D1: no restart sets one up; _unknown_field_words), or "Spoolman refused it: it has
+    no field named “old_notes”." for a key that isn't FCC's.
     Only for what a person reads: the log line a failed write leaves keeps the full text."""
     s = str(text or '').strip()
     if PREMERGE_READ_REFUSAL in s:
         return _PREMERGE_READ_WORDS
     m = _HTTP_REFUSAL_RE.match(s)
     if m:
-        said = _refusal_said(m.group(2).strip())
+        said = _without_address(_refusal_said(m.group(2).strip()))
+        unknown = _unknown_field_in(said)
+        if unknown:
+            return _unknown_field_words(unknown)
         return f"Spoolman refused it: {said}" if said else f"Spoolman refused it (HTTP {m.group(1)})."
     if any(mark in s for mark in _NO_ANSWER_MARKS):
         return "Spoolman didn't answer in time."
+    if any(mark in s for mark in _SECURE_MARKS):
+        return "FCC couldn't make a secure connection to Spoolman."
+    if any(mark in s for mark in _BAD_ADDRESS_MARKS):
+        return _BAD_ADDRESS_WORDS
     if any(mark in s for mark in _UNREACHED_MARKS):
         return "FCC couldn't reach Spoolman."
     if any(mark in s for mark in _DROPPED_MARKS):
@@ -164,7 +211,7 @@ def refusal_words(text):
         return "Spoolman's answer was cut off."
     if _NOT_JSON_RE.search(s):
         return "Spoolman's answer couldn't be read."
-    return _HTTP_ERROR_RE.sub(lambda h: f"it answered HTTP {h.group(1)}", s)
+    return _without_address(_HTTP_ERROR_RE.sub(lambda h: f"it answered HTTP {h.group(1)}", s))
 
 
 def _refusal_said(body):
@@ -200,6 +247,125 @@ def _refusal_said(body):
     return short(body)
 
 
+# Group 67's D1 (2): a save Spoolman refused for a field it doesn't know is said in the
+# Activity Log at most once every 10 minutes per field (a move of 20 spools is one line).
+_UNKNOWN_FIELD_SAY_EVERY_S = 600.0
+_UNKNOWN_FIELD_SAID = {}          # (entity, field key) -> time.monotonic() of its last line
+_UNKNOWN_FIELD_LOCK = threading.Lock()
+# The records a field is on, named where a label is shared (needs_label_print, product_url
+# and purchase_url are spool fields and filament fields alike).
+_ENTITY_WORDS = {"spool": "spools", "filament": "filaments", "vendor": "manufacturers"}
+
+
+def _fcc_field_label(key, entity=None):
+    """FCC's label for one of its extra fields: `entity`'s, or with no entity whichever
+    entity's has the key; None for a key that isn't FCC's (on that entity)."""
+    if entity is not None:
+        return _FCC_EXTRA_FIELD_LABELS.get(entity, {}).get(key)
+    for labels in _FCC_EXTRA_FIELD_LABELS.values():
+        if key in labels:
+            return labels[key]
+    return None
+
+
+def _field_name(entity, label):
+    """A field as FCC's lines name it: its label, with the records that carry it when
+    another kind of record has a field of the same label (the review of D1: the start's
+    list read "Needs Label Print, Needs Label Print")."""
+    shared = sum(1 for labels in _FCC_EXTRA_FIELD_LABELS.values() if label in labels.values()) > 1
+    return f"{label} on {_ENTITY_WORDS.get(entity, entity)}" if shared else label
+
+
+def _fcc_adds_field(key, entity=None):
+    """True for one of FCC's fields its start sets up itself (the REQUIRED_*_EXTRAS), False
+    for one only the update's setup script adds (setup_fields.py), None for a key that
+    isn't FCC's (on that entity). With no entity, whichever entity has the key: no key is
+    FCC's to add on one entity and the setup script's alone on another
+    (tests/test_fields_said_67_d1.py)."""
+    own = {(e, k) for e, required in (("filament", REQUIRED_FILAMENT_EXTRAS), ("spool", REQUIRED_SPOOL_EXTRAS),
+                                     ("vendor", REQUIRED_VENDOR_EXTRAS)) for k, _n, _t in required}
+    entities = [entity] if entity is not None else list(_FCC_EXTRA_FIELD_TYPES)
+    kinds = [(e, key) in own for e in entities if key in _FCC_EXTRA_FIELD_TYPES.get(e, {})]
+    return any(kinds) if kinds else None
+
+
+def _unknown_field_words(key):
+    """refusal_words' words for a save Spoolman refused for a field it doesn't know: what
+    puts it right. A restart, for a field FCC sets up itself; the update, for one only its
+    setup script adds (the review of D1: "Restart FCC" for every one of FCC's fields sent a
+    person to restart FCC, maybe mid-print, for a field no restart sets up)."""
+    label = _fcc_field_label(key)
+    if not label:
+        return f"Spoolman refused it: it has no field named \u201c{key}\u201d."
+    if _fcc_adds_field(key):
+        return (f"Spoolman refused it: FCC's field \u201c{label}\u201d isn't set up in Spoolman. Restart "
+                f"FCC: when it starts it sets up what it can, and the Activity Log says what's still missing.")
+    return (f"Spoolman refused it: FCC's field \u201c{label}\u201d isn't set up in Spoolman. Run FCC's update "
+            f"again: its setup script sets it up, and the Activity Log says what's still missing when FCC "
+            f"starts.")
+
+
+def _unknown_field_in(said):
+    """The field a refusal's words name as one Spoolman doesn't know, its quotes taken
+    off, or None."""
+    m = _UNKNOWN_FIELD_RE.search(said or '')
+    key = m.group(1).strip("'\"\u2018\u2019\u201c\u201d") if m else ''
+    return key or None
+
+
+def _unknown_field_key(err):
+    """The field a refusal (LAST_SPOOLMAN_ERROR's shape) names as one Spoolman doesn't
+    know, or None."""
+    m = _HTTP_REFUSAL_RE.match(str(err or '').strip())
+    return _unknown_field_in(_refusal_said(m.group(2).strip())) if m else None
+
+
+def _say_unknown_field(err, entity=None):
+    """Group 67's D1 (Derek, 2026-12-07: a field that isn't set up "probably should be a
+    bigger issue and be brought to the attention both in the activity log, and in the
+    server logs"): a save Spoolman refused for a field it doesn't know is ONE red Activity
+    Log line (add_log_entry copies it to hub.log at ERROR), written by the write helper
+    itself (update_spool, update_filament, update_vendor and the three creates), so every
+    door says it; at most once every 10 minutes per field, since the Activity Log keeps its
+    last 50 lines and the start's line can be gone by then. It also cuts short a pause of
+    FCC's re-check of its fields (recheck_fields), when one is waiting for Spoolman.
+    The review of D1: `err` is the refusal as the write helper worded it for
+    LAST_SPOOLMAN_ERROR, handed over itself (read back from that module global, another
+    thread's write could have replaced it in between), and `entity` the kind of record the
+    helper writes, which names a field whose label another kind of record's field shares
+    ("“Needs Label Print” on spools"), keeps each one's 10 minutes apart, and says what puts
+    it right: a restart for a field FCC sets up itself, the update for one only its setup
+    script adds (a restart sets up no such field). Never raises."""
+    try:
+        key = _unknown_field_key(err)
+        if not key:
+            return
+        _FIELD_RECHECK_WAKE.set()
+        now = time.monotonic()
+        with _UNKNOWN_FIELD_LOCK:
+            last = _UNKNOWN_FIELD_SAID.get((entity, key))
+            if last is not None and now - last < _UNKNOWN_FIELD_SAY_EVERY_S:
+                return
+            _UNKNOWN_FIELD_SAID[(entity, key)] = now
+        label = _fcc_field_label(key, entity)
+        if label:
+            where = f" on {_ENTITY_WORDS.get(entity, entity)}" if entity and _field_name(entity, label) != label else ""
+            if _fcc_adds_field(key, entity):
+                todo = "Restart FCC: when it starts it sets up what it can, and says here what's still missing."
+            else:
+                todo = ("Run FCC's update again: its setup script sets it up, and FCC says here what's still "
+                        "missing when it starts.")
+            msg = (f"🛑 Spoolman refused a save: FCC's field \u201c{state.esc(label)}\u201d{where} isn't set up in "
+                   f"Spoolman, so every save that uses it fails. {todo} The server log (hub.log) has Spoolman's "
+                   f"answer.")
+        else:
+            msg = (f"🛑 Spoolman refused a save: it has no field named \u201c{state.esc(key)}\u201d, so every save "
+                   f"that uses that field fails. The server log (hub.log) has Spoolman's answer.")
+        state.add_log_entry(msg, "ERROR", "ff4444")
+    except Exception as e:  # never stops the write's own answer
+        state.logger.warning(f"Couldn't say which field Spoolman refused: {e}")
+
+
 class SpoolmanRejection(Exception):
     """Raised by update_spool_or_raise / update_filament_or_raise when
     Spoolman returns a non-2xx response. Carries the message that was
@@ -219,81 +385,245 @@ class SpoolmanRejection(Exception):
         self.message = message or LAST_SPOOLMAN_ERROR or "Spoolman rejected the request"
         super().__init__(self.message)
 
-def get_spool(sid):
-    sm_url, _ = config_loader.get_api_urls()
+def is_record_of(rec, rid):
+    """`rec` is record `rid`'s own (Group 67.1, C1): a dict whose `id` is `rid`,
+    compared as numbers ("0057" is 57, as Spoolman reads its own path), never a bool
+    (True == 1 in Python) and never a fraction. Spoolman's 404 and 5xx bodies are
+    dicts with no id, and so is an auth proxy's 401."""
+    if not isinstance(rec, dict):
+        return False
+    got = rec.get('id')
+    if got is None or isinstance(got, bool):
+        return False
+    if isinstance(got, float) and not got.is_integer():
+        return False
     try:
-        return parse_inbound_data(requests.get(f"{sm_url}/api/v1/spool/{sid}", timeout=3).json())
-    except: return None
+        return int(got) == int(str(rid).strip())
+    except (TypeError, ValueError):
+        return False
+
+
+def _read_record(kind, rid):
+    """One read of Spoolman's `kind` record `rid` ('spool' or 'filament'), behind
+    get_spool / get_filament and their *_answer forms (Group 67.1). Answers
+    (rec, answered, what):
+      (record, True, None)   record `rid`'s own (is_record_of).
+      (gone, True, what)     Spoolman's 404: "answered, no such record". `gone` is a
+                             dict with no id (Spoolman's {"message": …}), never
+                             empty. Only a 404 says that (C2).
+      (None, True, what)     answered, unreadable: a 5xx whatever its body, any other
+                             4xx (an auth proxy's 401, a 422), a body that isn't
+                             JSON, a 2xx that isn't record `rid`'s own.
+      (None, False, what)    no answer (no connection, a timeout).
+    `what` says what came back, for the helpers' one hub.log line (_log_read): the
+    status and the start of the body (_log_body), or, when Spoolman didn't answer,
+    the address asked and the exception's class and text (requests' words name the
+    address for a timeout or a refused connection, but not for a dropped one)."""
+    rec, answered, what = _read_record_once(kind, rid)
+    if is_record_of(rec, rid):
+        outcome = 'record'
+    elif answered:
+        outcome = 'gone' if isinstance(rec, dict) else 'unread'
+    else:
+        outcome = 'none'
+    _note_read(kind, rid, outcome)
+    return rec, answered, what
+
+
+def _note_read(kind, rid, outcome):
+    """Notes how this thread's read of `kind` `rid` went, for read_outcome. Kinds:
+    'spool' and 'filament' (_read_record), and 'legacy' (Group 67.6: the legacy-id
+    lookups, keyed by the legacy id, 'gone' when Spoolman answered and nothing
+    holds that id)."""
+    _READ_OUTCOMES.last = {**(getattr(_READ_OUTCOMES, 'last', None) or {}), kind: (_id_key(rid), outcome)}
+
+
+def _id_key(rid):
+    try:
+        return int(str(rid).strip())
+    except (TypeError, ValueError):
+        return str(rid)
+
+
+# Group 67.1: how this thread's last read of each kind went, for a door that called
+# plain get_spool / get_filament and got None (read_outcome). Per thread, one entry
+# per kind: a Flask request is one thread, and a door asks right after its own read.
+_READ_OUTCOMES = threading.local()
+
+
+def read_outcome(kind, rid):
+    """How this thread's last read of `kind` ('spool' / 'filament') `rid` went, for a
+    door that got None from get_spool / get_filament and must say why (Group 67.1):
+      'record'  it was the record,
+      'gone'    Spoolman's 404: there is no such record,
+      'unread'  Spoolman answered something that isn't the record (a 5xx, another
+                4xx, a body that isn't JSON or isn't that record's),
+      'none'    Spoolman didn't answer,
+      None      this thread's last read of that kind was of another record, or
+                there was none (a test's stand-in for get_spool reads nothing).
+    The doors read the plain helpers so the tests that stand in for them keep
+    working; a door treats None as Spoolman's 404, its old words."""
+    last = (getattr(_READ_OUTCOMES, 'last', None) or {}).get(kind)
+    if not last or last[0] != _id_key(rid):
+        return None
+    return last[1]
+
+
+def couldnt_read(kind, rid):
+    """True when this thread's last read of `kind` `rid` reached Spoolman's answer but
+    not the record, or no answer at all: the door says "couldn't read", never "not
+    found" (Group 67.1). False for Spoolman's 404, a record, or a read not made here."""
+    return read_outcome(kind, rid) in ('unread', 'none')
+
+
+def forget_read_outcomes():
+    """Clear this thread's read outcomes: a door calls it before its own read, so an
+    outcome left by an earlier read of the same record on this thread (a Flask
+    worker thread serves many requests) is never read as this one's."""
+    _READ_OUTCOMES.last = {}
+
+
+def _read_record_once(kind, rid):
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/{kind}/{rid}"
+    try:
+        resp = requests.get(url, timeout=3)
+    except Exception as e:
+        return None, False, f"no answer from {url} (" + " ".join(f"{type(e).__name__}: {e}".split()) + ")"
+    status = getattr(resp, 'status_code', None)
+    # A test's stand-in may carry no status: read as a 2xx. requests' own answers
+    # always carry one.
+    numeric = isinstance(status, int) and not isinstance(status, bool)
+    if numeric and status >= 500:
+        return None, True, f"HTTP {status}: {_log_body(resp)}"
+    try:
+        body = parse_inbound_data(resp.json())
+    except Exception:
+        return None, True, f"HTTP {status}, not JSON: {_log_body(resp)}"
+    if numeric and status == 404:
+        gone = {k: v for k, v in body.items() if k != 'id'} if isinstance(body, dict) else {}
+        return (gone or {"message": f"No {kind} with ID {rid} found."}), True, f"HTTP 404: {_log_body(resp)}"
+    if numeric and not 200 <= status < 300:
+        return None, True, f"HTTP {status}: {_log_body(resp)}"
+    if is_record_of(body, rid):
+        return body, True, None
+    return None, True, f"HTTP {status}, not {kind} {rid}'s record: {_log_body(resp)}"
+
+
+# Group 67.1 (C2): a read helper's hub.log line about one record is written at most
+# once a minute. The buffer refresh reads its spools every 5 s, and the spool and
+# filament windows read theirs at every sync pulse, so a deleted record left on
+# screen would otherwise write a line each time. Cleared between tests (conftest).
+_READ_LINE_EVERY_S = 60.0
+_READ_LINES = {}                    # (kind, id) -> time.monotonic() of its last line
+_READ_LINES_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def guessing():
+    """Reads made inside it are guesses (review of Group 67.1, F4): resolve_scan's
+    bare number is tried as a spool, then as a filament, so Spoolman's 404 is the
+    expected answer to a wrong guess, and a scan of a filament's number wrote two
+    hub.log WARNINGs about records nobody asked for. Inside it a 404's line is INFO,
+    and it leaves the once-a-minute limiter alone, so a later read of that record by a
+    door still says what came back. Any other answer that isn't the record keeps its
+    WARNING: a 5xx, another 4xx, a body that isn't JSON, no answer."""
+    was = getattr(_READ_OUTCOMES, 'guessing', False)
+    _READ_OUTCOMES.guessing = True
+    try:
+        yield
+    finally:
+        _READ_OUTCOMES.guessing = was
+
+
+def _log_read(kind, rid, what):
+    """The read helpers' one hub.log WARNING line for a read of `kind` `rid` that gave
+    no record, saying what came back: at most once a minute per record (C2). Inside
+    guessing(), Spoolman's 404 is an INFO line instead, outside the limiter."""
+    if getattr(_READ_OUTCOMES, 'guessing', False) and read_outcome(kind, rid) == 'gone':
+        state.logger.info(f"Read of {kind} {rid} from Spoolman gave no {kind} (a guess): {what}")
+        return
+    try:
+        key = (kind, int(str(rid).strip()))
+    except (TypeError, ValueError):
+        key = (kind, str(rid))
+    now = time.monotonic()
+    with _READ_LINES_LOCK:
+        last = _READ_LINES.get(key)
+        if last is not None and now - last < _READ_LINE_EVERY_S:
+            return
+        if len(_READ_LINES) >= 1000:
+            for old in [k for k, t in _READ_LINES.items() if now - t >= _READ_LINE_EVERY_S]:
+                del _READ_LINES[old]
+        _READ_LINES[key] = now
+    state.logger.warning(f"Read of {kind} {rid} from Spoolman gave no {kind}: {what}")
+
+
+def get_spool(sid):
+    """Spool `sid`'s own record (parsed), or None for anything else (Group 67.1, C1):
+    Spoolman's 404 or 5xx body, any other 4xx, a body that isn't JSON or isn't that
+    spool's, or no answer. It handed back Spoolman's body whatever the status, so the
+    callers that test only the answer's truth (about 25) read a 404's {"message": "No
+    spool with ID 57 found."} or a 500's {"message": "database is locked"} as a spool:
+    the move engine's step 4 asked nothing about a spool leaving a printing head, and
+    a deleted spool's scan joined the buffer as "#? [No Filament Data]". A caller
+    that must tell "no such spool" from "couldn't read" uses get_spool_answer. A read
+    that gave no spool leaves one hub.log line (_log_read)."""
+    rec, _answered, what = _read_record('spool', sid)
+    if what:
+        _log_read('spool', sid, what)
+    return rec if is_record_of(rec, sid) else None
 
 
 def get_spool_answer(sid):
-    """`get_spool`, saying whether Spoolman answered at all (Group 57 review,
-    round 2): (what get_spool returns, True) when it answered, a body that isn't
-    JSON included (None then: a record Spoolman can't send); (None, False) when
-    it didn't (no connection, a timeout). The dashboard's buffer refresh stops
-    reading one spool at a time only on the second kind.
-
-    A 5xx is the first kind whatever its body says (Group 58 review): "answered,
-    not a spool". Its JSON error body used to read as a truthy dict with no id, which
-    every caller here takes for a deleted spool, and Undo dropped the spool for
-    good. It stays True, never False: one broken record must not stop the refresh
-    of the spools after it."""
-    sm_url, _ = config_loader.get_api_urls()
-    try:
-        resp = requests.get(f"{sm_url}/api/v1/spool/{sid}", timeout=3)
-    except Exception:
-        return None, False
-    status = getattr(resp, 'status_code', None)
-    if isinstance(status, int) and status >= 500:
-        return None, True
-    try:
-        return parse_inbound_data(resp.json()), True
-    except Exception:
-        return None, True
+    """`get_spool`, saying what happened (Group 57 review, round 2; Group 67.1 made it
+    get_filament_answer's twin, C2):
+      (record, True)  spool `sid`'s own record.
+      (gone, True)    Spoolman's 404: a dict with no id, "answered, no such spool".
+      (None, True)    answered, unreadable: a 5xx whatever its body (Group 58 review:
+                      its JSON error body read as a deleted spool, and Undo dropped
+                      the spool for good), any other 4xx (an auth proxy's 401 is no
+                      deleted spool), a body that isn't JSON, a 2xx that isn't that
+                      spool's record.
+      (None, False)   no answer (no connection, a timeout). The dashboard's buffer
+                      refresh stops reading one spool at a time only on this kind:
+                      one broken record must not stop the refresh of the rest.
+    A caller tests the record with is_record_of (or its id), and a 404 as a dict with
+    no id. A read that gave no spool leaves one hub.log WARNING line saying what came
+    back, at most once a minute per spool (_log_read); a caller logs nothing more
+    about the read."""
+    rec, answered, what = _read_record('spool', sid)
+    if what:
+        _log_read('spool', sid, what)
+    return rec, answered
 
 
 def get_filament_answer(fid):
     """`get_filament`, saying what happened (Group 53 review): get_spool_answer's
     contract, so the two read alike.
-      (record, True)  Spoolman answered with JSON. A 404's body is a dict with no
-                      id: "answered, no such filament".
-      (None, True)    a 5xx, whatever its body, or a body that isn't JSON:
-                      "answered, unreadable".
+      (record, True)  filament `fid`'s own record.
+      (gone, True)    Spoolman's 404: a dict with no id, "answered, no such filament".
+      (None, True)    answered, unreadable: a 5xx whatever its body, any other 4xx
+                      (Group 67.1, C2), a body that isn't JSON, a 2xx that isn't
+                      that filament's record.
       (None, False)   it didn't answer (no connection, a timeout).
-    The record is the filament only when it is a dict whose `id` is `fid`: the
-    caller checks. get_filament hands back Spoolman's body whatever the status, so a
+    The record is the filament only when it is a dict whose `id` is `fid`: the caller
+    checks. get_filament used to hand back Spoolman's body whatever the status, so a
     404's {"message": "No filament with ID 99 found."} and a 500's {"message":
     "database is locked"} read as truthy filaments (Merge Filament went on past a
     missing source, bulk_set counted a deleted filament "unchanged", and the
     Prusament scan read every temp as blank and filled them all).
 
-    Every answer that isn't filament `fid`'s record (by that same test, a 404
-    included) leaves ONE hub.log WARNING line saying what came back (Group 53
-    review, rd-1): the status and the start of the body (_log_body), or, when
-    Spoolman didn't answer, the address asked and the exception's class and text
-    (requests' words name the address for a timeout or a refused connection, but
-    not for a connection Spoolman dropped). Only this helper sees those: its
-    callers logged "couldn't read filament 9: None". A caller logs nothing more
-    about the read."""
-    sm_url, _ = config_loader.get_api_urls()
-    url = f"{sm_url}/api/v1/filament/{fid}"
-    try:
-        resp = requests.get(url, timeout=3)
-    except Exception as e:
-        _log_no_filament(fid, f"no answer from {url} (" + " ".join(f"{type(e).__name__}: {e}".split()) + ")")
-        return None, False
-    status = getattr(resp, 'status_code', None)
-    if isinstance(status, int) and status >= 500:
-        _log_no_filament(fid, f"HTTP {status}: {_log_body(resp)}")
-        return None, True
-    try:
-        rec = parse_inbound_data(resp.json())
-    except Exception:
-        _log_no_filament(fid, f"HTTP {status}, not JSON: {_log_body(resp)}")
-        return None, True
-    if not (isinstance(rec, dict) and rec.get('id') == fid):
-        _log_no_filament(fid, f"HTTP {status}: {_log_body(resp)}")
-    return rec, True
+    Every answer that isn't filament `fid`'s record (a 404 included) leaves one
+    hub.log WARNING line saying what came back (Group 53 review, rd-1), at most once
+    a minute per filament (Group 67.1): the status and the start of the body
+    (_log_body), or, when Spoolman didn't answer, the address asked and the
+    exception's class and text. Only this helper sees those: its callers logged
+    "couldn't read filament 9: None". A caller logs nothing more about the read."""
+    rec, answered, what = _read_record('filament', fid)
+    if what:
+        _log_read('filament', fid, what)
+    return rec, answered
 
 
 # How much of an answer's body a read's hub.log line keeps (Group 53 review, rd-1).
@@ -311,11 +641,6 @@ def _log_body(resp):
     if not text:
         return "(empty body)"
     return text if len(text) <= _READ_LOG_BODY_MAX else text[:_READ_LOG_BODY_MAX] + "…"
-
-
-def _log_no_filament(fid, what):
-    """get_filament_answer's one hub.log line for a read that gave no filament."""
-    state.logger.warning(f"Read of filament {fid} from Spoolman gave no filament: {what}")
 
 
 def get_all_spools(allow_archived=True):
@@ -620,10 +945,16 @@ def get_all_locations():
         return []
 
 def get_filament(fid):
-    """Fetches a specific filament definition."""
-    sm_url, _ = config_loader.get_api_urls()
-    try: return parse_inbound_data(requests.get(f"{sm_url}/api/v1/filament/{fid}", timeout=3).json())
-    except: return None
+    """Filament `fid`'s own record (parsed), or None for anything else (Group 67.1,
+    C1): get_spool's rule for a filament. It handed back Spoolman's body whatever the
+    status, so a deleted filament's label-CSV row read "Unknown … 0g" with Spoolman's
+    message in a column, and the weight backfill answered a 500 with "no inheritable
+    weight". A caller that must tell "no such filament" from "couldn't read" uses
+    get_filament_answer. A read that gave no filament leaves one hub.log line."""
+    rec, _answered, what = _read_record('filament', fid)
+    if what:
+        _log_read('filament', fid, what)
+    return rec if is_record_of(rec, fid) else None
 
 def sanitize_outbound_data(data):
     """Ensures extra fields are properly formatted as JSON strings for Spoolman."""
@@ -1232,7 +1563,7 @@ def _release_box_on_archive(sid, data, existing, pre_archived):
             return
         if locations_db.detach_single_slot_box(box, head):
             why = "was archived empty" if archive_edge else "was weighed back into stock off it"
-            state.add_log_entry(f"🔓 {box} detached from {head} — its spool #{sid} {why}", "INFO")
+            state.add_log_entry(f"🔓 {box} detached from {head} — its spool #{sid} {state.esc(why)}", "INFO")
     except Exception as e:
         state.logger.warning(f"42.1b archive-edge box release skipped for #{sid}: {e}")
 
@@ -1381,6 +1712,8 @@ def update_spool(sid, data, archive_on_empty=True):
     clears = {}   # how the extras this write clears are written (_plan_extra_clears)
     # Group 63.5: a lost answer's verdict is this write's, never an earlier one's.
     _unanswered_slot().pop(str(sid), None)
+    # Group 67.1: and so is what its read found (archived_before_write).
+    _before_write_slot().pop(str(sid), None)
     try:
         # [ALEX FIX] Intercept "UNASSIGNED" and coerce into empty string for Spoolman API
         if 'location' in data and isinstance(data['location'], str):
@@ -1392,6 +1725,9 @@ def update_spool(sid, data, archive_on_empty=True):
         existing = get_spool(sid) or {}
         # A record FCC read has an id (review R1-1, above).
         read_ok = isinstance(existing, dict) and existing.get('id') is not None
+        # Group 67.1: whether the spool was archived before this write, for a caller
+        # whose own read of it failed (archived_before_write).
+        _before_write_slot()[str(sid)] = bool(existing.get('archived', False)) if read_ok else None
 
         # [ALEX FIX] Ensure used_weight never crashes SQLAlchemy due to constraint by artificially capping to initial_weight
         if 'used_weight' in data:
@@ -1500,7 +1836,9 @@ def update_spool(sid, data, archive_on_empty=True):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update spool {sid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "spool")
     except Exception as e:
         state.logger.error(f"API Error updating spool {sid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -1575,6 +1913,24 @@ def _unanswered_slot():
     if slot is None:
         slot = _UNANSWERED.by_sid = {}
     return slot
+
+
+def _before_write_slot():
+    slot = getattr(_UNANSWERED, 'archived_before', None)
+    if slot is None:
+        slot = _UNANSWERED.archived_before = {}
+    return slot
+
+
+def archived_before_write(sid):
+    """Whether spool `sid` was archived just before this thread's last update_spool
+    of it, from update_spool's own read: True / False, or None when that read gave
+    no spool (or this thread hasn't written it). Group 67.1: /api/spool/update's
+    `auto_archived` for a save whose own read of the spool failed, taken once,
+    right after the write it is about: update_spool clears it as each write
+    starts, so a later write of the same spool (the save's own take-off) puts its
+    own read there."""
+    return _before_write_slot().pop(str(sid), None)
 
 
 def take_unanswered(sid):
@@ -1670,7 +2026,9 @@ def create_spool(data):
             LAST_SPOOLMAN_ERROR = None
             return r.json()
         state.logger.error(f"Failed to create spool: {r.status_code} - {r.text}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
+        refused = f"HTTP {r.status_code}: {r.text[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "spool")
     except Exception as e:
         state.logger.error(f"API Error creating spool: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -1895,6 +2253,33 @@ _FCC_EXTRA_FIELD_TYPES = {
     'vendor': {'website': 'text'},
 }
 _FCC_MULTI_CHOICE_EXTRAS = frozenset({('filament', 'filament_attributes')})
+# Group 67's D1: each of FCC's fields by the label setup_fields.py and FCC's start give it,
+# so a save refused for one and FCC's start name it as Spoolman's own pages do.
+# tests/test_fields_said_67_d1.py keeps it in step with setup_fields.py and the
+# REQUIRED_*_EXTRAS below, key for key with _FCC_EXTRA_FIELD_TYPES.
+_FCC_EXTRA_FIELD_LABELS = {
+    'spool': {
+        'physical_source': 'Physical Source', 'physical_source_slot': 'Physical Source Slot',
+        'container_slot': 'Container / MMU Slot', 'fcc_pre_archive_location': 'Pre-Archive Location (system)',
+        'fcc_pre_audit_location': 'Pre-Audit Location (system)',
+        'fcc_pre_box_location': 'Pre-Box Location (system)', 'needs_label_print': 'Needs Label Print',
+        'is_refill': 'Is Refill', 'spool_temp': 'Temp Resistance', 'product_url': 'Product Page Link',
+        'purchase_url': 'Purchase Link', 'spool_type': 'Spool Type',
+        'prusament_manufacturing_date': 'Manufacturing Date', 'prusament_length_m': 'Length (m)',
+    },
+    'filament': {
+        'filament_attributes': 'Filament Attributes', 'shore_hardness': 'Shore Hardness',
+        'slicer_profile': 'Slicer Profile', 'needs_label_print': 'Needs Label Print',
+        'sample_printed': 'Sample Printed', 'product_url': 'Product Page Link', 'purchase_url': 'Purchase Link',
+        'sheet_link': 'Sheet Row Link', 'price_total': 'Price (w/ Tax)', 'original_color': 'Original Color',
+        'drying_temp': 'Drying Temp', 'drying_time': 'Drying Time', 'flush_multiplier': 'Flush Multiplier',
+        'nozzle_temp_max': 'Nozzle Temp Max', 'bed_temp_max': 'Bed Temp Max',
+        'multi_color_direction': 'Multi-Color Direction', 'fcc_stock_excluded': 'Excluded From Low Stock',
+        'fcc_stock_excluded_note': 'Excluded From Low Stock: Note',
+        'fcc_stock_excluded_at': 'Excluded From Low Stock: Since',
+    },
+    'vendor': {'website': 'Vendor Website'},
+}
 
 
 def _extra_is_blank(value):
@@ -2151,6 +2536,153 @@ def _merge_extras_with_existing(existing_extras, requested_extras, clears=None):
     return merged
 
 
+# Group 67.3 (C6): a filament or vendor write waits as long as a spool write does. It is
+# a READ timeout: the request has gone out, and Spoolman may be waiting on its database
+# (up to 60 s on SQLite). At 2 s a slow Spoolman showed a failure for a write that
+# landed; a write whose answer is lost all the same is read back once (_read_back_lost).
+_ENTITY_WRITE_TIMEOUT_S = 15
+_READ_BACK_TIMEOUT_S = 3
+
+_CALLER_READS_BACK = threading.local()
+
+
+@contextlib.contextmanager
+def caller_reads_back():
+    """update_filament / update_vendor made inside it don't read a lost answer back
+    themselves (Group 67.3): for a caller that reads its own writes back, in an order
+    of its own (the manufacturer merge, Group 66.9, whose reads around its delete are
+    placed with care). The write fails as it always did, and the caller decides."""
+    was = getattr(_CALLER_READS_BACK, 'on', False)
+    _CALLER_READS_BACK.on = True
+    try:
+        yield
+    finally:
+        _CALLER_READS_BACK.on = was
+
+
+def _same_as_sent(key, want, held):
+    """One field of a write against its read-back: True / False, or None when FCC can't
+    compare them (a list, an object, a value of another kind)."""
+    if want is None:
+        return held is None or held == ''
+    if isinstance(want, bool):
+        return held is want if isinstance(held, bool) else None
+    if isinstance(want, (int, float)):
+        if held is None:
+            return False
+        if isinstance(held, bool) or not isinstance(held, (int, float)):
+            return None
+        return math.isclose(float(want), float(held), rel_tol=1e-9, abs_tol=1e-6)
+    if isinstance(want, str):
+        if held is None:
+            return want == ''
+        if not isinstance(held, str):
+            return None
+        if 'hex' in key:   # color_hex, multi_color_hexes: a hex's case says nothing
+            return want.lower() == held.lower()
+        return want == held
+    return None
+
+
+def _same_extra(want, held):
+    """An extra as sent (its wire form, JSON text) against its read-back: compared as the
+    JSON it holds, so '["a", "b"]' and '["a","b"]' are one value."""
+    if held is None:
+        return False
+    if not isinstance(want, str) or not isinstance(held, str):
+        return None
+    try:
+        return json.loads(want) == json.loads(held)
+    except ValueError:
+        return want == held
+
+
+def _landed_as_sent_record(eid, rec, sent, clears):
+    """Whether record `rec`, read back raw (extras in their wire form) after a write
+    whose answer was lost, holds what `sent` (the PATCH body as it went out) asked:
+    True when every field it sent reads back as sent; False when one doesn't (or the
+    answer isn't record `eid`'s own); None when FCC can't tell: a field it can't
+    compare, or an extra being cleared that Spoolman still holds (a write that landed
+    can leave one, as `_note_uncleared_extras` says). Group 67.3 (C6). `vendor_id`
+    reads back as the record's `vendor.id`; a number matches within a millionth; text
+    exactly (a hex in any case); an extra as the JSON it holds; a clear reads back
+    blank or gone."""
+    if not is_record_of(rec, eid):
+        return False
+    unknown = checked = False
+    for key, want in (sent or {}).items():
+        if key == 'extra':
+            continue
+        if key == 'vendor_id':
+            vendor = rec.get('vendor')
+            held = rec['vendor_id'] if 'vendor_id' in rec else (
+                vendor.get('id') if isinstance(vendor, dict) else None)
+        else:
+            held = rec.get(key)
+        same = _same_as_sent(key, want, held)
+        if same is False:
+            return False
+        if same is None:
+            unknown = True
+        else:
+            checked = True
+    sent_extra = (sent or {}).get('extra')
+    if isinstance(sent_extra, dict):
+        held_extra = rec.get('extra') if isinstance(rec.get('extra'), dict) else {}
+        for key, want in sent_extra.items():
+            held = held_extra.get(key)
+            if key in (clears or {}) or want is None:
+                if _extra_is_blank(held):
+                    checked = True
+                else:
+                    unknown = True   # cleared, or the write never landed: FCC can't tell
+                continue
+            same = _same_extra(want, held)
+            if same is False:
+                return False
+            if same is None:
+                unknown = True
+            else:
+                checked = True
+    if unknown or not checked:
+        return None
+    return True
+
+
+def _read_back_lost(entity, eid, sent, clears):
+    """After a write of `entity` `eid` whose answer was lost (write_may_have_landed), one
+    raw read of the record (Group 67.3, C6): the record (parsed, as a write answers it)
+    when it holds every field `sent` asked, else None, and the write stays failed. Only
+    a write Spoolman may have taken is read back: never a refusal it answered, FCC's own,
+    or one that never connected. One hub.log WARNING either way. Never raises."""
+    err = LAST_SPOOLMAN_ERROR
+    if getattr(_CALLER_READS_BACK, 'on', False) or not write_may_have_landed(err):
+        return None
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/{entity}/{eid}"
+    label = {'filament': 'Filament', 'vendor': 'Manufacturer'}.get(entity, str(entity))
+    try:
+        r = requests.get(url, timeout=_READ_BACK_TIMEOUT_S)
+        rec = r.json() if getattr(r, 'ok', False) else None
+    except Exception as e:
+        state.logger.warning(
+            f"{label} {eid}: the answer to its write was lost ({err}), and reading it back failed "
+            f"too ({type(e).__name__}: {e}), so FCC can't tell whether it saved.")
+        return None
+    verdict = _landed_as_sent_record(eid, rec, sent, clears) if isinstance(rec, dict) else None
+    if verdict:
+        state.logger.warning(
+            f"{label} {eid}: the answer to its write was lost ({err}), but reading it back shows "
+            f"it saved as sent, so it counts as saved.")
+        return rec   # raw, as a write's own answer is
+    why = ("it doesn't hold what was sent" if verdict is False
+           else "FCC couldn't compare what it holds with what was sent")
+    state.logger.warning(
+        f"{label} {eid}: the answer to its write was lost ({err}), and reading it back {why}: "
+        f"left as failed (it may still land).")
+    return None
+
+
 def update_filament(fid, data):
     """Returns the updated filament dict on success, or None on failure.
     The last Spoolman error message is stashed in module-global
@@ -2196,7 +2728,8 @@ def update_filament(fid, data):
     else:
         sanitized = sanitize_outbound_data(data)
     try:
-        r = requests.patch(f"{sm_url}/api/v1/filament/{fid}", json=sanitized, timeout=2)
+        r = requests.patch(f"{sm_url}/api/v1/filament/{fid}", json=sanitized,
+                           timeout=_ENTITY_WRITE_TIMEOUT_S)
         if r.ok:
             LAST_SPOOLMAN_ERROR = None
             out = r.json()
@@ -2204,10 +2737,17 @@ def update_filament(fid, data):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update filament {fid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "filament")
     except Exception as e:
         state.logger.error(f"API Error updating filament {fid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
+        # Group 67.3 (C6): a lost answer may hide a write that landed: read it back once.
+        landed = _read_back_lost('filament', fid, sanitized, clears)
+        if landed is not None:
+            LAST_SPOOLMAN_ERROR = None
+            return landed
     return None
 
 
@@ -2236,7 +2776,9 @@ def create_filament(data):
             LAST_SPOOLMAN_ERROR = None
             return r.json()
         state.logger.error(f"Failed to create filament: {r.status_code} - {r.text}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {r.text[:400]}"
+        refused = f"HTTP {r.status_code}: {r.text[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "filament")
     except Exception as e:
         state.logger.error(f"API Error creating filament: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2282,23 +2824,109 @@ def delete_filament(fid):
     return False
 
 
-def get_spools_for_filament(fid):
-    """Returns all spool dicts whose filament.id matches `fid`. Used by the
-    cascade-delete path so the UI can show the user how many child spools
-    will be deleted alongside the parent filament."""
-    sm_url, _ = config_loader.get_api_urls()
+def _as_sentence(words):
+    """`words` ending as a sentence, for an answer that says more after them."""
+    words = str(words or '').strip()
+    return words if words.endswith(('.', '!', '?')) else words + '.'
+
+
+def _spool_record_ids(entry):
+    """(spool id, its filament id) for a list entry that is a spool record: a dict
+    whose `id` is an int, not a bool (True is an int), with a `filament` object
+    whose `id` is one. None for anything else."""
+    def _int_id(v):
+        return isinstance(v, int) and not isinstance(v, bool)
+    fil = entry.get('filament') if isinstance(entry, dict) else None
+    if isinstance(entry, dict) and _int_id(entry.get('id')) and isinstance(fil, dict) and _int_id(fil.get('id')):
+        return entry['id'], fil['id']
+    return None
+
+
+SPOOL_LIST_UNREAD_WORDS = "Spoolman's answer couldn't be read."
+
+
+def read_filament_spools(fid, allow_archived=False, log=True):
+    """Group 67.2 (C3): every spool Spoolman lists under filament `fid` (archived
+    ones too with `allow_archived`), as (spools, None), or (None, why) when FCC
+    couldn't read the list. A list FCC couldn't read is never "no spools": read as
+    one, Delete this filament went straight on to delete the filament, the
+    filament window said "No spools found", the label flag flagged nothing and
+    answered success, and the Prusament scan offered to overwrite the temps of a
+    filament in use.
+
+    One rule for every per-filament spool list, Merge Filament's (Group 53.2):
+    by `filament.id`, never the deprecated `filament_id` alias (Spoolman answers
+    every spool to a query name it doesn't know), and every entry a spool record
+    of that filament (a dict whose `id` is an int, with a `filament` object whose
+    `id` is `fid`). Without `allow_archived` an archived spool listed anyway is
+    left out.
+
+    `why` is a dict:
+      kind:    'none' (no answer), 'refused' (an HTTP error), 'unread' (a body
+               that isn't JSON, JSON that isn't a list, an entry that isn't a
+               spool record), 'foreign' (a spool of another filament) or
+               'bad_id' (`fid` isn't a number; nothing was asked);
+      status:  the HTTP status, or None;
+      words:   a sentence a person can read (refusal_words: no address, no JSON);
+      retry:   whether trying again may help: False for a 4xx, a foreign spool
+               and a bad id;
+      detail:  what came back, for hub.log (the address asked when there was no
+               answer);
+      foreign: [(spool id, its filament id), ...] for 'foreign'.
+    With `log` (the default) one hub.log WARNING says what came back; a caller
+    that writes its own line (Merge, whose line names the merge) passes False."""
+    def _unread(kind, detail, words, status=None, retry=True, foreign=None):
+        if log:
+            state.logger.warning(f"Couldn't read the spools of filament {fid} from Spoolman: {detail}")
+        return None, {'kind': kind, 'status': status, 'words': words, 'retry': retry,
+                      'detail': detail, 'foreign': list(foreign or [])}
+
     try:
-        r = requests.get(f"{sm_url}/api/v1/spool", timeout=5)
-        if not r.ok:
-            return []
-        out = []
-        for s in (r.json() or []):
-            if (s.get('filament') or {}).get('id') == fid:
-                out.append(s)
-        return out
+        want = int(str(fid).strip())
+    except (TypeError, ValueError):
+        return _unread('bad_id', f"{fid!r} isn't a filament number", "That isn't a filament number.",
+                       retry=False)
+    sm_url, _ = config_loader.get_api_urls()
+    url = f"{sm_url}/api/v1/spool?filament.id={want}" + ("&allow_archived=true" if allow_archived else "")
+    try:
+        r = requests.get(url, timeout=5)
     except Exception as e:
-        state.logger.error(f"API Error listing spools for filament {fid}: {e}")
-        return []
+        return _unread('none', f"no answer from {url}: {e}", _as_sentence(refusal_words(str(e))))
+    status = getattr(r, 'status_code', None)
+    if not r.ok:
+        detail = f"HTTP {status}: {(r.text or '')[:400]}"
+        return _unread('refused', detail, _as_sentence(refusal_words(detail)), status=status,
+                       retry=isinstance(status, int) and status >= 500)
+    try:
+        listed = r.json()
+    except ValueError as e:
+        # What came back, not only where parsing stopped (Group 53 review, rd-1).
+        return _unread('unread', f"its answer isn't JSON ({e}): HTTP {status}: {(r.text or '')[:400]}",
+                       SPOOL_LIST_UNREAD_WORDS, status=status)
+    if not isinstance(listed, list):
+        return _unread('unread', f"its answer isn't a list of spools: {str(listed)[:200]}",
+                       SPOOL_LIST_UNREAD_WORDS, status=status)
+    foreign = []
+    for entry in listed:
+        ids = _spool_record_ids(entry)
+        if ids is None:
+            return _unread('unread', f"its answer holds an entry that isn't a spool record: {str(entry)[:200]}",
+                           SPOOL_LIST_UNREAD_WORDS, status=status)
+        if ids[1] != want:
+            foreign.append(ids)
+    if foreign:
+        (sid, other), more = foreign[0], len(foreign) - 1
+        others = (f" (and {more} more spool{'' if more == 1 else 's'} of "
+                  f"{'another filament' if more == 1 else 'other filaments'})") if more else ""
+        return _unread(
+            'foreign',
+            "its answer holds other filaments' spools: "
+            + ", ".join(f"#{s} (filament {f})" for s, f in foreign[:20]) + (" …" if len(foreign) > 20 else ""),
+            f"Spoolman listed spool #{sid} under filament #{want}, but it belongs to filament #{other}{others}.",
+            status=status, retry=False, foreign=foreign)
+    if not allow_archived:
+        listed = [s for s in listed if not s.get('archived')]
+    return listed, None
 
 
 def get_vendors():
@@ -2343,7 +2971,9 @@ def create_vendor(data):
             return r.json()
         err_body = r.text
         state.logger.error(f"Failed to create vendor: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "vendor")
     except Exception as e:
         state.logger.error(f"API Error creating vendor: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
@@ -2401,7 +3031,8 @@ def update_vendor(vid, data):
     else:
         sanitized = sanitize_outbound_data(data)
     try:
-        r = requests.patch(f"{sm_url}/api/v1/vendor/{vid}", json=sanitized, timeout=2)
+        r = requests.patch(f"{sm_url}/api/v1/vendor/{vid}", json=sanitized,
+                           timeout=_ENTITY_WRITE_TIMEOUT_S)
         if r.ok:
             LAST_SPOOLMAN_ERROR = None
             out = r.json()
@@ -2409,10 +3040,17 @@ def update_vendor(vid, data):
             return out
         err_body = r.text
         state.logger.error(f"Failed to update vendor {vid}: {r.status_code} - {err_body}")
-        LAST_SPOOLMAN_ERROR = f"HTTP {r.status_code}: {err_body[:400]}"
+        refused = f"HTTP {r.status_code}: {err_body[:400]}"
+        LAST_SPOOLMAN_ERROR = refused
+        _say_unknown_field(refused, "vendor")
     except Exception as e:
         state.logger.error(f"API Error updating vendor {vid}: {e}")
         LAST_SPOOLMAN_ERROR = str(e)[:400]
+        # Group 67.3 (C6): a lost answer may hide a write that landed: read it back once.
+        landed = _read_back_lost('vendor', vid, sanitized, clears)
+        if landed is not None:
+            LAST_SPOOLMAN_ERROR = None
+            return landed
     return None
 
 
@@ -2500,6 +3138,30 @@ def delete_vendor(vid):
         LAST_SPOOLMAN_ERROR = str(e)[:400]
     return False
 
+# Group 67.3: what this thread's last ensure_extra_field call said beyond its True or
+# False, for a caller that names the field to a person (ensure_required_extras).
+_FIELD_NOTES = threading.local()
+
+
+def last_field_note():
+    """What this thread's last ensure_extra_field call said beyond its answer (Group
+    67.3): {'why': words} with a False whose field isn't registered (Spoolman refused
+    the register, or it never reached Spoolman, after a read showed the field missing;
+    in refusal_words' words); {'why': words, 'unsure': True} with a False FCC can't
+    place (the review of Group 67, B2: the field list couldn't be read and the register
+    didn't settle it, or the register's answer was lost, so the field may well be
+    there); {'label_kept': Spoolman's own label, 'why': words} with a True whose label
+    rename Spoolman refused or didn't answer (the field is registered, and saves work;
+    only its label in Spoolman is out of date); {'added': True} with a True when FCC set
+    the field up after a read showed it missing (Group 67's D1); {} for the rest. None
+    when no call has set it since forget_field_note(), as for a test's stand-in."""
+    return getattr(_FIELD_NOTES, 'last', None)
+
+
+def forget_field_note():
+    _FIELD_NOTES.last = None
+
+
 def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, multi=False):
     """Idempotent register-if-missing for a Spoolman extra field schema.
 
@@ -2512,8 +3174,18 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     Edit Filament modal's max-temp / direction extras are always
     available, even on Spoolman instances that pre-date setup_fields.py
     being updated.
+
+    Group 67.3: last_field_note() says why a False is one, and names a label
+    Spoolman kept for a True. A label rename that raised (no answer) is such a
+    True: the field is there. It used to fall through to the except below and
+    answer False, as if the field weren't registered. The review of Group 67 (B2):
+    a False is "not registered" only when a read showed the field missing; with the
+    list unread, or the register's answer lost, the note says FCC can't tell.
     """
+    _FIELD_NOTES.last = {}
     sm_url, _ = config_loader.get_api_urls()
+    listed = False      # True once a read of the field list showed the field missing
+    payload = None
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
@@ -2535,7 +3207,15 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                         update_payload['multi_choice'] = existing_field.get('multi_choice', False)
                         if 'choices' in existing_field:
                             update_payload['choices'] = existing_field['choices']
-                    upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=update_payload, timeout=5)
+                    try:
+                        upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}",
+                                            json=update_payload, timeout=5)
+                    except Exception as e:
+                        state.logger.warning(
+                            f"Could not update Spoolman extra field {entity_type}/{key} label: {e}")
+                        _FIELD_NOTES.last = {'label_kept': existing_field.get('name'),
+                                             'why': refusal_words(str(e))}
+                        return True
                     if upd.ok:
                         state.logger.info(
                             f"Spoolman extra field {entity_type}/{key} label updated: "
@@ -2546,7 +3226,11 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                             f"Could not update Spoolman extra field {entity_type}/{key} label: "
                             f"HTTP {upd.status_code} — {upd.text[:200]}"
                         )
+                        _FIELD_NOTES.last = {
+                            'label_kept': existing_field.get('name'),
+                            'why': refusal_words(f"HTTP {upd.status_code}: {(upd.text or '')[:400]}")}
                 return True
+            listed = True
         payload = {"name": name, "field_type": field_type}
         if field_type == "choice":
             payload["multi_choice"] = bool(multi)
@@ -2555,16 +3239,48 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
         post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
         if post_r.status_code in (200, 201):
             state.logger.info(f"Spoolman extra field registered: {entity_type}/{key}")
+            if listed:
+                # Group 67's D1: FCC set it up. Only after a read that showed it missing:
+                # Spoolman's POST of a field adds it or updates it, so with the list
+                # unread it may have been there all along.
+                _FIELD_NOTES.last = {'added': True}
             return True
         # 400 "already exists" is also fine — race with a parallel install.
         if post_r.status_code == 400 and "already exists" in (post_r.text or ""):
             return True
-        state.logger.warning(
-            f"Could not register Spoolman extra field {entity_type}/{key}: "
-            f"HTTP {post_r.status_code} — {post_r.text[:200]}"
-        )
+        why = refusal_words(f"HTTP {post_r.status_code}: {(post_r.text or '')[:400]}")
+        if listed:
+            # Refused after a read that showed the field missing: it isn't set up, and
+            # every save that carries it fails. Group 67's D1: an ERROR line with what
+            # FCC sent and all Spoolman said, for whoever puts it right.
+            state.logger.error(
+                f"FCC's field {entity_type}/{key} ({name}) isn't set up in Spoolman: Spoolman refused to add "
+                f"it. FCC sent POST /api/v1/field/{entity_type}/{key} {json.dumps(payload)}; Spoolman "
+                f"answered HTTP {post_r.status_code}: {(post_r.text or '')[:2000]}")
+            _FIELD_NOTES.last = {'why': why}
+        else:
+            # With the list unread (an error answered there too), FCC can't tell (B2).
+            state.logger.warning(
+                f"Could not register Spoolman extra field {entity_type}/{key}: "
+                f"HTTP {post_r.status_code} — {post_r.text[:200]}"
+            )
+            _FIELD_NOTES.last = {'why': why, 'unsure': True}
     except Exception as e:
-        state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
+        # The review of Group 67 (B2): a field list FCC couldn't read, or a register whose
+        # answer was lost (it may have landed), leaves FCC unable to tell whether the
+        # field is there, and it most likely is: a field stays registered once it is.
+        # Only a register that never reached Spoolman, after a read that showed the
+        # field missing, leaves it unregistered for certain.
+        why = refusal_words(str(e))
+        sure = listed and not write_may_have_landed(str(e))
+        if sure:
+            state.logger.error(
+                f"FCC's field {entity_type}/{key} ({name}) isn't set up in Spoolman: FCC's request to add it "
+                f"never reached Spoolman ({e}). FCC sent POST /api/v1/field/{entity_type}/{key} "
+                f"{json.dumps(payload)}.")
+        else:
+            state.logger.warning(f"ensure_extra_field({entity_type}/{key}) failed: {e}")
+        _FIELD_NOTES.last = {'why': why} if sure else {'why': why, 'unsure': True}
     return False
 
 
@@ -2609,6 +3325,15 @@ REQUIRED_SPOOL_EXTRAS = [
     # SYSTEM_MANAGED_EXTRAS, and Spoolman rejects a whole PATCH carrying an
     # unregistered extra, so startup must register this before the first move.
     ("fcc_pre_box_location", "Pre-Box Location (system)", "text"),
+    # Group 67's D1 (2026-12-07): the rest of SYSTEM_MANAGED_EXTRAS, for the same reason.
+    # They were the update's setup script's alone (setup_fields.py still sets them up,
+    # container_slot's type migration included), so with that script failed every move
+    # was refused. tests/test_fields_said_67_d1.py keeps SYSTEM_MANAGED_EXTRAS inside
+    # this list.
+    ("fcc_pre_archive_location", "Pre-Archive Location (system)", "text"),
+    ("container_slot", "Container / MMU Slot", "text"),
+    ("physical_source", "Physical Source", "text"),
+    ("physical_source_slot", "Physical Source Slot", "text"),
 ]
 
 # Vendor extras the Manufacturer/Vendor Edit modal V1 writes (Group 6.2).
@@ -2621,16 +3346,313 @@ REQUIRED_VENDOR_EXTRAS = [
 
 
 def ensure_required_extras():
-    """Register any missing Edit-Filament + per-spool-scan + vendor extras
-    with Spoolman. Called once at Flask startup. Failures log a warning but
-    don't block the app — the same fields will keep silently failing to
-    write, but the app stays up so the user can fix Spoolman directly."""
-    for key, name, ftype in REQUIRED_FILAMENT_EXTRAS:
-        ensure_extra_field("filament", key, name, ftype)
-    for key, name, ftype in REQUIRED_SPOOL_EXTRAS:
-        ensure_extra_field("spool", key, name, ftype)
-    for key, name, ftype in REQUIRED_VENDOR_EXTRAS:
-        ensure_extra_field("vendor", key, name, ftype)
+    """Set up FCC's fields in Spoolman at FCC's start (app.py's __main__), and say how it
+    went. A failure doesn't block the app.
+
+    Group 67.3 read each field's answer. Group 67's D1, revised at Derek's word
+    (2026-12-07: a field that isn't set up "probably should be a bigger issue and be
+    brought to the attention both in the activity log, and in the server logs"): it sets
+    up each field of the REQUIRED_*_EXTRAS lists that is missing (every
+    SYSTEM_MANAGED_EXTRAS key among them), checks that each of FCC's other fields, which
+    only the update's setup script (setup_fields.py) adds, is there, and says what it
+    found in the Activity Log, a line for each kind, the red one written last so it sits
+    on top (_say_fields):
+      * a field that isn't set up: a red (ERROR) line, and an ERROR server-log line for
+        each field (what FCC sent and all Spoolman said, or what the setup script adds),
+        since Spoolman refuses every save that carries it;
+      * a field FCC set up itself: an INFO line (only after a read showed it missing:
+        Spoolman's POST of a field is an upsert);
+      * a label Spoolman kept: a WARNING line (saves still work);
+      * a field FCC couldn't check (Spoolman wasn't answering yet: TrueNAS can start FCC
+        first): an INFO line, and the field waits for start_field_recheck, which checks
+        it again once Spoolman answers. Never red: a field stays set up once it is (the
+        review of Group 67, B2). When Spoolman doesn't answer a first read of its spool
+        fields, every field waits so, and nothing more is tried. The fields it found not
+        set up wait too, for the re-check's last pass to look at again (the review of D1).
+    A normal start writes nothing. A stand-in for ensure_extra_field that answers None
+    leaves no note and counts as neither. Returns nothing (the write-site canary's
+    RETURNS_NOTHING)."""
+    found = _fields_found()
+    items = _fields_to_check()
+    spool_fields = _read_field_keys("spool")
+    if spool_fields[0] is None:
+        # Spoolman isn't answering: nothing is tried, and every field waits for the
+        # re-check (a try of each would hold FCC's start up to 5 s apiece).
+        why = str(spool_fields[1] or "").strip().rstrip(".")
+        found["unsure"] = [(_field_name(item[1], item[3]), why) for item in items]
+        found["pending"] = list(items)
+    else:
+        _check_fcc_fields(items, found, lists={"spool": spool_fields})
+    _FIELD_RECHECK["unchecked"] = list(found["pending"])
+    _FIELD_RECHECK["missing"] = list(found["missing_items"])
+    _say_fields(found, _FIELDS_AT_START)
+
+
+# How FCC's lines about its fields begin, at its start and at the re-check.
+_FIELDS_AT_START = "When FCC started, "
+_FIELDS_ON_RECHECK = "When FCC checked again once Spoolman answered, "
+# The reason given for a field only the update's setup script adds (_named_by_reason
+# words it): FCC checks that the field is there, and never posts it (setup_fields.py
+# sets up a choice field with its choices, and container_slot's type).
+_SCRIPT_ADDS = "\x00the update's setup script"
+# What the red line says puts it right, as the save's line does: a restart for a field FCC
+# sets up itself, FCC's update for one only its setup script adds (the update runs that
+# script, then restarts FCC; a restart alone sets up no such field: the check of the review
+# of D1, where the line said "Restarting FCC tries again" over Spool Type, and nothing at
+# all when only such fields were missing).
+_FIELDS_RED_TAIL = "Restarting FCC tries again; the server log (hub.log) has the details."
+_FIELDS_SCRIPT_TAIL = "Running FCC's update again sets {it} up; the server log (hub.log) has the details."
+_FIELDS_BOTH_TAIL = ("Running FCC's update again sets up the ones FCC can't add, and FCC tries the others again "
+                     "when it starts; the server log (hub.log) has the details.")
+
+
+def _fields_found():
+    """What a check of FCC's fields found (_check_fcc_fields fills it, _say_fields says
+    it): names set up, (name, why) FCC couldn't check, (name, Spoolman's label, why) kept,
+    (name, why) not set up, the items still to check (pending) and the items not set up
+    (missing_items)."""
+    return {"added": [], "unsure": [], "labels_kept": [], "missing": [], "pending": [], "missing_items": []}
+
+
+def _fields_to_check():
+    """Every one of FCC's fields, as (kind, entity, key, label, type): kind "add" for the
+    REQUIRED_*_EXTRAS, which FCC sets up itself (filament, spool, vendor, each in its
+    list's order), then "check" for the rest of _FCC_EXTRA_FIELD_TYPES, which only the
+    update's setup script adds."""
+    items = []
+    for entity, required in (("filament", REQUIRED_FILAMENT_EXTRAS), ("spool", REQUIRED_SPOOL_EXTRAS),
+                             ("vendor", REQUIRED_VENDOR_EXTRAS)):
+        items.extend(("add", entity, key, name, ftype) for key, name, ftype in required)
+    own = {(item[1], item[2]) for item in items}
+    for entity, keys in _FCC_EXTRA_FIELD_TYPES.items():
+        for key, ftype in keys.items():
+            if (entity, key) not in own:
+                items.append(("check", entity, key, _FCC_EXTRA_FIELD_LABELS.get(entity, {}).get(key, key), ftype))
+    return items
+
+
+def _read_field_keys(entity, quiet=False):
+    """The keys of Spoolman's `entity` fields: (keys, None), or (None, why), in
+    refusal_words' words, when FCC couldn't read the list (one hub.log WARNING unless
+    `quiet`)."""
+    sm_url, _ = config_loader.get_api_urls()
+    try:
+        r = requests.get(f"{sm_url}/api/v1/field/{entity}", timeout=5)
+        if r.ok:
+            fields = r.json()
+            if isinstance(fields, list):
+                return {f.get("key") for f in fields if isinstance(f, dict)}, None
+            why = "Spoolman's answer couldn't be read."
+        else:
+            why = refusal_words(f"HTTP {r.status_code}: {(r.text or '')[:400]}")
+    except Exception as e:
+        why = refusal_words(str(e))
+    if not quiet:
+        state.logger.warning(f"Couldn't read Spoolman's {entity} field list: {why}")
+    return None, why
+
+
+def _check_fcc_fields(items, found, lists=None):
+    """Check each of `items` (_fields_to_check's shape) in Spoolman: set up an "add" field
+    that is missing (ensure_extra_field, its answer read), and look for a "check" field in
+    its entity's field list (read once per entity, or given in `lists` as
+    {entity: (keys, why)}). What it finds goes into `found` (_fields_found), each field
+    named as _field_name names it, the items FCC couldn't check into its "pending", for the
+    re-check, and those not set up into its "missing_items", for the re-check's last pass;
+    a field that isn't set up is an ERROR server-log line here or in ensure_extra_field.
+    Returns nothing (the write-site canary's RETURNS_NOTHING): its caller says `found`."""
+    lists = {} if lists is None else lists
+    pending = found["pending"]
+    for item in items:
+        kind, entity, key, label, ftype = item
+        name = _field_name(entity, label)
+        if kind == "add":
+            forget_field_note()
+            ok = ensure_extra_field(entity, key, label, ftype)
+            note = last_field_note() or {}
+            why = str(note.get("why") or "").strip().rstrip(".")
+            if ok is False:
+                if note.get("unsure"):
+                    found["unsure"].append((name, why))
+                    pending.append(item)
+                else:
+                    found["missing"].append((name, why))
+                    found["missing_items"].append(item)
+            elif ok:
+                if note.get("added"):
+                    found["added"].append(name)
+                if note.get("label_kept") is not None:
+                    found["labels_kept"].append((name, str(note.get("label_kept")), why))
+            continue
+        if entity not in lists:
+            lists[entity] = _read_field_keys(entity)
+        keys, unread = lists[entity]
+        if keys is None:
+            found["unsure"].append((name, str(unread or "").strip().rstrip(".")))
+            pending.append(item)
+        elif key not in keys:
+            found["missing"].append((name, _SCRIPT_ADDS))
+            found["missing_items"].append(item)
+            state.logger.error(
+                f"FCC's field {entity}/{key} ({label}) isn't in Spoolman, and FCC doesn't add it itself: "
+                f"setup-and-rebuild/setup_fields.py does, at every update (a {ftype} field"
+                f"{', with its choices' if ftype == 'choice' else ''}). Spoolman refuses every save that "
+                f"carries it until it is there.")
+
+
+def _named_by_reason(pairs):
+    """Fields that failed for the same reason share it: "Pre-Box Location (system),
+    Excluded From Low Stock (Spoolman didn't answer in time)". Escaped: a field's own
+    label is FCC's, the reason is Spoolman's words."""
+    groups = {}
+    for name, why in pairs:
+        groups.setdefault(why, []).append(name)
+    named = []
+    for why, names in groups.items():
+        if why == _SCRIPT_ADDS:
+            why = f"FCC can't add {'it' if len(names) == 1 else 'them'}: the update's setup script does"
+        named.append(", ".join(state.esc(n) for n in names) + (f" ({state.esc(why)})" if why else ""))
+    return "; ".join(named)
+
+
+def _say_fields(found, when):
+    """What a check of FCC's fields found, in the Activity Log (Group 67's D1): a line for
+    each kind, written in an order that leaves the red one on top (the log shows its newest
+    line first): the fields FCC couldn't check (INFO; their names when there are three at
+    most, else their reasons), those it set up (INFO), the labels Spoolman kept (WARNING),
+    and the fields that aren't set up (ERROR, ending with what puts them right: a restart,
+    or FCC's update for a field only its setup script adds). Its outside text is escaped
+    (Spoolman's words, its own label for a field); FCC's labels are its own. Returns
+    whether it said anything."""
+    esc = state.esc
+    said = False
+    unsure, added = found["unsure"], found["added"]
+    labels_kept, missing = found["labels_kept"], found["missing"]
+    if unsure:
+        n = len(unsure)
+        if n <= 3:
+            what = f": {_named_by_reason(unsure)}"
+        else:
+            whys = list(dict.fromkeys(w for _n, w in unsure if w))
+            what = f" ({'; '.join(esc(w) for w in whys)})" if whys else ""
+        state.add_log_entry(
+            f"ℹ️ {when}it couldn't check whether {n} of its fields {'is' if n == 1 else 'are'} set up in "
+            f"Spoolman{what}. It checks again once Spoolman answers, and says here what it finds.", "INFO")
+        said = True
+    if added:
+        state.add_log_entry(
+            f"ℹ️ {when}it set up {len(added)} of its fields that Spoolman didn't have: "
+            f"{', '.join(esc(n) for n in added)}.", "INFO")
+        said = True
+    if labels_kept:
+        listed = "; ".join(f"{esc(n)} (it reads \u201c{esc(old)}\u201d there" + (f"; {esc(w)}" if w else "") + ")"
+                           for n, old, w in labels_kept)
+        state.add_log_entry(
+            f"⚠️ {when}Spoolman kept the old label for {len(labels_kept)} of FCC's fields: {listed}. Saves still "
+            f"work: only Spoolman's own label is out of date.", "WARNING", "ffaa00")
+        said = True
+    if missing:
+        n = len(missing)
+        scripts = sum(1 for _n, w in missing if w == _SCRIPT_ADDS)
+        if not scripts:
+            tail = _FIELDS_RED_TAIL
+        elif scripts == n:
+            tail = _FIELDS_SCRIPT_TAIL.format(it="it" if n == 1 else "them")
+        else:
+            tail = _FIELDS_BOTH_TAIL
+        state.add_log_entry(
+            f"🛑 {when}{n} of its fields {'wasn' if n == 1 else 'weren'}'t set up in Spoolman, so every save "
+            f"that uses {'it' if n == 1 else 'one of them'} fails: {_named_by_reason(missing)}. {tail}",
+            "ERROR", "ff4444")
+        said = True
+    return said
+
+
+# Group 67's D1 (3): the fields FCC couldn't check at its start, checked again once
+# Spoolman answers, on a thread of their own (start_field_recheck, from app.py's __main__
+# in the serving process only: nothing starts it at import), and the fields the start
+# found not set up, which the re-check's last pass looks at again (the review of D1).
+_FIELD_RECHECK = {"started": False, "unchecked": [], "missing": []}
+_FIELD_RECHECK_LOCK = threading.Lock()
+# Set by a save Spoolman refused for a field it doesn't know (_say_unknown_field):
+# Spoolman is answering, so the re-check need not wait out its pause.
+_FIELD_RECHECK_WAKE = threading.Event()
+# Its pauses before each pass, in seconds; the last repeats until every field is checked.
+_FIELD_RECHECK_WAITS_S = (15, 30, 60, 120, 300)
+
+
+def fields_unchecked():
+    """The fields FCC hasn't been able to check yet (_fields_to_check's shape), a copy."""
+    return list(_FIELD_RECHECK.get("unchecked") or [])
+
+
+def start_field_recheck():
+    """Start the re-check of the fields FCC couldn't check at its start, on a daemon thread
+    named "fcc-field-recheck": once per process, and only with a field to check
+    (_FIELD_RECHECK["started"] says whether it did), handing it the fields the start found
+    not set up too, for its last pass. Called from app.py's __main__, in the serving
+    process only. Returns nothing: the re-check says its own outcome."""
+    with _FIELD_RECHECK_LOCK:
+        items = list(_FIELD_RECHECK.get("unchecked") or [])
+        if _FIELD_RECHECK.get("started") or not items:
+            return
+        _FIELD_RECHECK["started"] = True
+        missing = list(_FIELD_RECHECK.get("missing") or [])
+    threading.Thread(target=recheck_fields, args=(items, missing), name="fcc-field-recheck", daemon=True).start()
+
+
+def recheck_fields(items, missing=None, waits=None, wait=None):
+    """Check `items` again (Group 67's D1 (3): a field FCC couldn't check at its start is no
+    alarm; FCC checks it on its own once Spoolman answers). Each pass waits its pause
+    (`waits`, else _FIELD_RECHECK_WAITS_S with its last pause repeated; a refused save cuts
+    a pause short through _FIELD_RECHECK_WAKE), tries nothing while Spoolman doesn't answer
+    a read of its spool fields, then checks each field still unchecked as the start does,
+    and says what that pass found (_say_fields: a field it set up, a label kept, a field
+    that isn't set up in red). A field whose answer was lost again waits for the next pass.
+    The pass that leaves nothing unchecked also looks again at the fields found not set up
+    before (`missing`: the start's, then any earlier pass's), so its last line says where
+    every field stands: the red line for what still isn't set up, else "✅ … every one of
+    its fields was set up" (the review of D1: it looked only at the fields the start
+    couldn't check, so its ✅ could sit on top of the start's red line while that field was
+    still missing, and a ✅ came only when no pass had said anything). Given `waits`, it
+    stops after the last of them (tests). Never raises."""
+    pending = list(items or [])
+    if not pending:
+        return
+    stale = list(missing or [])     # found not set up before: looked at again once nothing waits
+    wait = wait or _FIELD_RECHECK_WAKE.wait
+    turn = 0
+    try:
+        while pending:
+            if waits is None:
+                pause = _FIELD_RECHECK_WAITS_S[min(turn, len(_FIELD_RECHECK_WAITS_S) - 1)]
+            elif turn < len(waits):
+                pause = waits[turn]
+            else:
+                return
+            turn += 1
+            wait(pause)
+            _FIELD_RECHECK_WAKE.clear()
+            spool_fields = _read_field_keys("spool", quiet=True)
+            if spool_fields[0] is None:
+                continue                    # Spoolman isn't answering yet: nothing tried
+            found = _fields_found()
+            lists = {"spool": spool_fields}
+            _check_fcc_fields(pending, found, lists=lists)
+            if not found["pending"] and stale:
+                _check_fcc_fields(stale, found, lists=lists)
+                stale = []
+            pending = found["pending"]
+            if pending:
+                stale.extend(found["missing_items"])    # said now, and looked at again at the end
+            _FIELD_RECHECK["unchecked"] = list(pending)
+            _FIELD_RECHECK["missing"] = list(stale) if pending else list(found["missing_items"])
+            found["unsure"] = []            # checked again at the next pass, and said then
+            _say_fields(found, _FIELDS_ON_RECHECK)
+            if not pending and not found["missing"]:
+                state.add_log_entry(f"✅ {_FIELDS_ON_RECHECK}every one of its fields was set up in Spoolman.", "INFO")
+    except Exception as e:
+        state.logger.error(f"FCC's re-check of its Spoolman fields stopped: {e}")
 
 
 # --- CHOICE CLEANUP (auto-run at app startup, idempotent) -------------------
@@ -3012,15 +4034,49 @@ def ensure_filament_attributes_cleaned():
         state.logger.warning(f"ensure_filament_attributes_cleaned: unexpected error: {e}")
 
 
+def _choices_named(new_choices):
+    """"“Silk”" or "“Silk” and “Matte”", and the verb that goes with them."""
+    named = [f"\u201c{c}\u201d" for c in new_choices] or ["\u201c\u201d"]
+    words = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+    return words, ("wasn't" if len(named) == 1 else "weren't")
+
+
+def _choice_refused(new_choices, field, raw, words=None):
+    """A refused choice add (Group 67.5): its answer in words, and one WARNING Activity
+    Log line naming the choice and the field, with the raw text (escaped: the log is
+    HTML). The page fires several of these and drops the answers, so the line is the
+    only trace a refusal leaves."""
+    named, verb = _choices_named(new_choices)
+    if words is None:
+        words = f"{named} {verb} added to {field}: {refusal_words(raw)}"
+    state.add_log_entry(f"⚠️ {state.esc(named)} {verb} added to Spoolman's {state.esc(field)} list: "
+                        f"{state.esc(raw)}",
+                        "WARNING", "ffaa00")
+    return {"success": False, "msg": words}
+
+
+def _answer_text(resp, limit=400):
+    """An answer's body as text, at most `limit` characters ('' for none)."""
+    text = getattr(resp, 'text', '')
+    return text[:limit] if isinstance(text, str) else ''
+
+
 def update_extra_field_choices(entity_type, key, new_choices):
-    """Pulls existing field config, appends new choices, and PUTs back to Spoolman."""
+    """Pulls existing field config, appends new choices, and POSTs it back to Spoolman.
+
+    Answers {"success": True, "msg": "Choices updated"}, or {"success": False, "msg":
+    <words>} (Group 67.5: in refusal_words' words, never an address, and each refusal
+    leaves one WARNING Activity Log line naming the choice and the field: the page's
+    tag pickers fire these and drop the answers, so a refusal left no trace at all)."""
     sm_url, _ = config_loader.get_api_urls()
+    field = key
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
             fields = r.json()
             target = next((f for f in fields if f['key'] == key), None)
             if target and 'choices' in target:
+                field = target.get('name') or key
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
                 
@@ -3035,17 +4091,19 @@ def update_extra_field_choices(entity_type, key, new_choices):
                 post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
                 if post_r.ok:
                     return {"success": True, "msg": "Choices updated"}
-                else:
-                    return {"success": False, "msg": f"POST failed: {post_r.text}"}
-            else:
-                return {"success": False, "msg": "Field key not found or doesn't support choices"}
+                return _choice_refused(new_choices, field,
+                                       f"HTTP {post_r.status_code}: {_answer_text(post_r)}")
+            return _choice_refused(new_choices, key, f"Spoolman's {entity_type} fields have no {key} that "
+                                   f"takes choices", f"Spoolman has no {key} field that takes choices, "
+                                   f"so no choice was added.")
         # Group 53.2: a refused field-list read used to fall through to None,
         # which neither add_choice route can read (one answered 500, one `null`).
-        return {"success": False,
-                "msg": f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added."}
+        return _choice_refused(new_choices, key, f"the field list answered HTTP {r.status_code}: "
+                               f"{_answer_text(r)}",
+                               f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added.")
     except Exception as e:
         state.logger.error(f"API Error updating field choices: {e}")
-        return {"success": False, "msg": str(e)}
+        return _choice_refused(new_choices, field, str(e))
 
 def label_flag(extra):
     """A record's label status from its extras (Group 58.5): True (a label needs
@@ -3441,23 +4499,41 @@ def find_spools_by_legacy_id(legacy_id):
     Used by `find_spool_by_legacy_id` for backward-compatible
     single-id callers, and by `resolve_scan` to detect the ambiguous
     case (same legacy id mapped to multiple spools — Item 3.6).
+
+    Group 67.6: how the lookup went is noted for read_outcome('legacy',
+    legacy_id): 'record' (found spools), 'gone' (Spoolman answered, and no
+    filament holds the id), 'unread' (an answer FCC couldn't use: an error
+    status, or a body that isn't the list), 'none' (no answer). Its [] then
+    reads as "couldn't read" where it was read as "not found".
     """
     sm_url, _ = config_loader.get_api_urls()
     legacy_id = str(legacy_id).strip()
+    stage = 'none'
     try:
         fil_resp = requests.get(f"{sm_url}/api/v1/filament", timeout=5)
+        stage = 'unread'
+        if not fil_resp.ok:
+            state.logger.warning(f"Legacy Spool Lookup: the filament list answered "
+                                 f"HTTP {fil_resp.status_code}: {_log_body(fil_resp)}")
+            _note_read('legacy', legacy_id, 'unread')
+            return []
         target_filament_id = None
-        if fil_resp.ok:
-            for fil in parse_inbound_data(fil_resp.json()):
-                ext = str(fil.get('external_id', '')).strip().replace('"', '')
-                if ext == legacy_id:
-                    target_filament_id = fil['id']
-                    break
+        for fil in parse_inbound_data(fil_resp.json()):
+            ext = str(fil.get('external_id', '')).strip().replace('"', '')
+            if ext == legacy_id:
+                target_filament_id = fil['id']
+                break
         if not target_filament_id:
+            _note_read('legacy', legacy_id, 'gone')
             return []
 
+        stage = 'none'
         spool_resp = requests.get(f"{sm_url}/api/v1/spool", timeout=5)
+        stage = 'unread'
         if not spool_resp.ok:
+            state.logger.warning(f"Legacy Spool Lookup: the spool list answered "
+                                 f"HTTP {spool_resp.status_code}: {_log_body(spool_resp)}")
+            _note_read('legacy', legacy_id, 'unread')
             return []
 
         non_empty = []
@@ -3470,9 +4546,11 @@ def find_spools_by_legacy_id(legacy_id):
                     empty.append(spool)
         non_empty.sort(key=lambda s: s.get('id', 0))
         empty.sort(key=lambda s: s.get('id', 0))
+        _note_read('legacy', legacy_id, 'record' if (non_empty or empty) else 'gone')
         return non_empty + empty
     except Exception as e:
         state.logger.error(f"Legacy Spool Lookup Error: {e}")
+        _note_read('legacy', legacy_id, stage)
         return []
 
 
@@ -3492,17 +4570,30 @@ def find_spool_by_legacy_id(legacy_id, strict_mode=False):
     return None
 
 def find_filament_by_legacy_id(legacy_id):
-    """Finds a filament definition directly by legacy ID."""
+    """Finds a filament definition directly by legacy ID. Group 67.6: how the
+    lookup went is noted for read_outcome('legacy', legacy_id), as in
+    find_spools_by_legacy_id, so its None reads as "couldn't read" where it was
+    read as "not found"."""
     sm_url, _ = config_loader.get_api_urls()
     legacy_id = str(legacy_id).strip()
+    stage = 'none'
     try:
         resp = requests.get(f"{sm_url}/api/v1/filament", timeout=5)
+        stage = 'unread'
         if resp.ok:
             for fil in parse_inbound_data(resp.json()):
                 ext = str(fil.get('external_id', '')).strip().replace('"','')
                 if ext == legacy_id:
+                    _note_read('legacy', legacy_id, 'record')
                     return fil['id']
-    except Exception as e: state.logger.error(f"Legacy Filament Lookup Error: {e}")
+            _note_read('legacy', legacy_id, 'gone')
+            return None
+        state.logger.warning(f"Legacy Filament Lookup: the filament list answered "
+                             f"HTTP {resp.status_code}: {_log_body(resp)}")
+        _note_read('legacy', legacy_id, 'unread')
+    except Exception as e:
+        state.logger.error(f"Legacy Filament Lookup Error: {e}")
+        _note_read('legacy', legacy_id, stage)
     return None
 
 def hex_to_rgb(hex_str):

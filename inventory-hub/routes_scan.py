@@ -295,16 +295,22 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
     Always emits an `old → new` entry for each requested field even when
     they appear equal — the user explicitly asked for these to be visible
     so a no-op PATCH still tells the story (rather than collapsing into
-    a bare key list with no values, which the user reported as unhelpful)."""
+    a bare key list with no values, which the user reported as unhelpful).
+
+    `before` None means it couldn't be read (Group 67.1): each field then says only
+    what it was set to, and the line says "(before not read)", never "∅ → new"."""
     parts = []
+    unread = before is None
 
     def _short(v):
+        """A value as the line shows it, cut to 60 characters, then escaped (Group 67.4:
+        a typed name or note; the Activity Log draws its lines as HTML)."""
         if v is None or v == "":
             return "∅"
         if isinstance(v, list):
-            return "[" + ", ".join(str(x) for x in v) + "]"
+            return state.esc("[" + ", ".join(str(x) for x in v) + "]")
         s = str(v)
-        return s if len(s) <= 60 else s[:57] + "…"
+        return state.esc(s if len(s) <= 60 else s[:57] + "…")
 
     before_extra = (before.get('extra') if isinstance(before, dict) else {}) or {}
 
@@ -317,8 +323,11 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
                 if spoolman_api._is_delete_sentinel(new):
                     # 23.4 — render a blank-to-clear as a real deletion rather
                     # than leaking the internal delete-sentinel token.
-                    parts.append(f"extra.{ek}: {_short(old)} → "
-                                 f"{'(not cleared)' if ek in uncleared else '(cleared)'}")
+                    cleared = '(not cleared)' if ek in uncleared else '(cleared)'
+                    parts.append(f"extra.{ek} → {cleared}" if unread
+                                 else f"extra.{ek}: {_short(old)} → {cleared}")
+                elif unread:
+                    parts.append(f"extra.{ek} → {_short(new)}")
                 elif old == new:
                     parts.append(f"extra.{ek}: {_short(old)} (unchanged)")
                 else:
@@ -326,13 +335,17 @@ def _format_filament_edit_log(fid, before, requested, uncleared=()):
             continue
         old = before.get(key) if isinstance(before, dict) else None
         new = requested.get(key)
-        if old == new:
+        if unread:
+            parts.append(f"{key} → {_short(new)}")
+        elif old == new:
             parts.append(f"{key}: {_short(old)} (unchanged)")
         else:
             parts.append(f"{key}: {_short(old)} → {_short(new)}")
 
     if not parts:
         return f"✏️ Filament #{fid} edited (no fields)"
+    if unread:
+        return f"✏️ Filament #{fid} edited (before not read) — " + " · ".join(parts)
     return f"✏️ Filament #{fid} edited — " + " · ".join(parts)
 
 
@@ -386,7 +399,9 @@ def api_update_filament():
     # entry can show concrete before→after values per field. Older code
     # only logged which keys changed, leaving the user with no audit
     # trail of what the value actually went from/to.
-    before = spoolman_api.get_filament(fid) or {}
+    # Group 67.1: None when it couldn't be read (the line then says "(before not
+    # read)", never a made-up "∅ → new"); get_filament gives the record or None.
+    before = spoolman_api.get_filament(fid)
     try:
         updated = spoolman_api.update_filament(fid, data)
     except Exception as e:
@@ -401,6 +416,22 @@ def api_update_filament():
         # WHY the update was rejected (invalid field, bad vendor_id, etc.)
         # instead of showing an opaque "rejected" message.
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "No response body"
+        if spoolman_api.LAST_SPOOLMAN_ERROR and spoolman_api.write_may_have_landed(err):
+            # The review of Group 67 (B4): its answer was lost and reading it back didn't
+            # settle it (update_filament's own read-back, C6), so it may yet land: never
+            # "rejected". Saving again sends the same changes.
+            why = str(spoolman_api.refusal_words(err) or '').strip()
+            why = why if why.endswith(('.', '!', '?')) else why + '.'
+            words = f"FCC couldn't tell whether filament #{fid}'s changes saved: {why} Save again to send them again."
+            state.add_log_entry(f"⚠️ {state.esc(words)}", "WARNING", "ffaa00")
+            return jsonify({"success": False, "may_have_saved": True, "msg": words})
+        if spoolman_api.LAST_SPOOLMAN_ERROR and not err.startswith("HTTP "):
+            # The review of Group 67 (B4): FCC's own refusal before sending, or a write that
+            # never reached Spoolman: nothing was written, Spoolman refused nothing, and the
+            # raw text carried Spoolman's address. An answered refusal keeps its old words.
+            state.logger.warning(f"/api/update_filament #{fid} not sent: {err}")
+            return jsonify({"success": False,
+                            "msg": f"Filament #{fid} wasn't updated: {spoolman_api.refusal_words(err)}"})
         return jsonify({"success": False, "msg": f"Spoolman rejected update: {err}"})
 
     # 27.8 — the write COMMITTED. Format+log the audit line in its OWN guarded
@@ -520,7 +551,7 @@ def api_manage_contents():
             contents = spoolman_api.get_spools_at_location_detailed_strict(loc_id)
         except Exception as e:
             state.add_log_entry(
-                f"❌ Eject All on {loc_id}: couldn't read it from Spoolman ({e}), so nothing was ejected",
+                f"❌ Eject All on {loc_id}: couldn't read it from Spoolman ({state.esc(e)}), so nothing was ejected",
                 "ERROR", "ff4444")
             return jsonify({"success": False,
                             "msg": f"Couldn't read {loc_id} from Spoolman, so nothing was ejected. Try again."})
@@ -1391,8 +1422,17 @@ def _handle_prusament_url_scan(res):
     # because _pm_norm doesn't fold case and stored hashes are lowercase hex.
     # Group 66.3: the needle rule and the match are shared with Edit Spool's link
     # check (/api/prusament/linked_spools), so both read one rule.
-    linked = _spools_linked_to(spoolman_api.get_all_spools(allow_archived=True),
-                               _prusament_needles(spool_id, spool_hash))
+    # Group 67.2: a spool list FCC couldn't read is no "not in inventory yet": read
+    # as one, scanning the QR of a spool already owned opened the Add wizard to
+    # onboard it a second time.
+    spools, why = spoolman_api.read_spool_list(allow_archived=True)
+    if spools is None:
+        msg = ("FCC couldn't read the spool list from Spoolman, so it couldn't tell whether this "
+               "Prusament spool is in inventory. Scan it again in a moment.")
+        state.add_log_entry(f"⚠️ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+        state.logger.warning(f"Prusament scan: the spool list couldn't be read: {why}")
+        return jsonify({"type": "error", "msg": msg})
+    linked = _spools_linked_to(spools, _prusament_needles(spool_id, spool_hash))
     matched = linked[0] if linked else None
 
     if not matched:
@@ -1416,7 +1456,11 @@ def _handle_prusament_url_scan(res):
             f"page — check the connection",
             "WARNING", "ffaa00",
         )
-        return jsonify({"type": "prusament_url", "status": "fetch_failed", "spool_id": spool_id})
+        # Group 67.5: words the page shows (it had no branch for this answer, so the scan
+        # said nothing at all).
+        return jsonify({"type": "prusament_url", "status": "fetch_failed", "spool_id": spool_id,
+                        "msg": "Couldn't read that spool's Prusament page, so nothing was changed. "
+                               "Check the connection and scan it again."})
     obj = parsed[0]
     obj_extra = obj.get('extra') or {}
 
@@ -1480,13 +1524,17 @@ def _handle_prusament_url_scan(res):
                 "SUCCESS", "00ff00",
             )
         except spoolman_api.SpoolmanRejection as e:
+            # Group 67.5: the answer in words (no Spoolman address); the line keeps the
+            # full text, escaped (the Activity Log draws as HTML).
             state.add_log_entry(
-                f"❌ Prusament temp backfill failed for filament #{fid}: {e}",
+                f"❌ Prusament temp backfill failed for filament #{fid}: {html.escape(str(e), quote=False)}",
                 "ERROR", "ff4444",
             )
             return jsonify({
                 "type": "prusament_matched", "status": "error",
-                "spool_id": sid, "filament_id": fid, "msg": str(e),
+                "spool_id": sid, "filament_id": fid,
+                "msg": (f"Couldn't fill filament #{fid}'s temps from Prusament's page: "
+                        f"{spoolman_api.refusal_words(str(e))}"),
             })
 
     # --- Best-effort refresh of blank per-spool Prusament metadata ---
@@ -1525,16 +1573,25 @@ def _handle_prusament_url_scan(res):
         else:
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
             state.add_log_entry(
-                f"⚠️ Couldn't refresh Prusament metadata on spool #{sid}: {err}",
+                f"⚠️ Couldn't refresh Prusament metadata on spool #{sid}: {state.esc(err)}",
                 "WARNING", "ffaa00",
             )
 
     # --- Differ-suggest gate: only prompt when no unarchived spools remain ---
     suggest = []
     if conflicts:
-        siblings = spoolman_api.get_spools_for_filament(fid) or []
-        active = [s for s in siblings if not s.get('archived')]
-        if active:
+        # Group 67.2: a list FCC couldn't read is no "no spool in use": read as one,
+        # the scan offered to overwrite the temps of a filament in use. It offers
+        # nothing then, and says why.
+        siblings, why = spoolman_api.read_filament_spools(fid)
+        active = [s for s in (siblings or []) if not s.get('archived')]
+        if why:
+            state.add_log_entry(
+                f"ℹ️ Prusament scan: filament #{fid} has differing temps available, but FCC couldn't "
+                f"list its spools ({html.escape(why['words'].rstrip('.'), quote=False)}) — not prompting",
+                "INFO", "00ccff",
+            )
+        elif active:
             state.add_log_entry(
                 f"ℹ️ Prusament scan: filament #{fid} has differing temps available, but "
                 f"{len(active)} active spool(s) are in use — not prompting",
@@ -1946,14 +2003,17 @@ def api_identify_scan():
             items = spoolman_api.get_spools_at_location_detailed_strict(lid)
         except Exception as e:
             why = f"couldn't read {lid} from Spoolman ({e})"
-            state.add_log_entry(f"⚠️ 🔎 {lid}: {why}", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ 🔎 {lid}: {state.esc(why)}", "WARNING", "ffaa00")
             return jsonify({"type": "location", "id": lid, "display": f"LOC: {lid}",
                             "contents": [], "contents_error": why})
         state.add_log_entry(f"🔎 {lid}: {len(items)} item(s)")
         return jsonify({"type": "location", "id": lid, "display": f"LOC: {lid}", "contents": items})
         
     if res['type'] == 'spool':
-        sid = res['id']; data = spoolman_api.get_spool(sid)
+        sid = res['id']
+        # Group 67.1: why a read gave no spool is asked right after it (read_outcome).
+        spoolman_api.forget_read_outcomes()
+        data = spoolman_api.get_spool(sid)
         label_already_verified = False  # response flag — see L128 at _verify_spool_label
         if data:
             label_already_verified = _verify_spool_label(sid, data, source, text) == 'already'
@@ -1998,6 +2058,15 @@ def api_identify_scan():
                 state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
             return jsonify(answer)
 
+        # Group 67.1: a read that reached no spool (a 5xx, an auth proxy's 401, a body
+        # FCC can't read, no answer) is no deleted spool: it says so, and the scan did
+        # nothing (no label written, no buffer card). Only Spoolman's 404 is "not found".
+        if spoolman_api.couldnt_read('spool', sid):
+            msg = (f"Couldn't read spool #{sid} from Spoolman, so the scan did nothing. "
+                   "Scan it again in a moment.")
+            state.add_log_entry(f"❌ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": msg})
+
         # 27.10 — unknown/deleted spool id (get_spool -> None): the branch above
         # was skipped, so return a renderable scan-failure payload (the frontend
         # toasts res.type=='error') + a WARNING log, instead of falling through
@@ -2009,6 +2078,7 @@ def api_identify_scan():
 
     if res['type'] == 'filament':
         fid = res['id']
+        spoolman_api.forget_read_outcomes()
         data = spoolman_api.get_filament(fid)
         label_already_verified = False  # response flag — see L128 (spool branch)
         if data:
@@ -2035,7 +2105,7 @@ def api_identify_scan():
                         # for FIL:126 silent-fail.
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to verify Filament #{fid} label: {err}", "ERROR", "ff4444"
+                            f"❌ Failed to verify Filament #{fid} label: {state.esc(err)}", "ERROR", "ff4444"
                         )
                 else:
                     # L128 follow-up (2026-05-15): see spool branch — reverted
@@ -2047,6 +2117,13 @@ def api_identify_scan():
 
             name = data.get('name', 'Unknown Filament')
             return jsonify({"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified})
+
+        # Group 67.1: as the spool branch, a read that reached no filament is said so.
+        if spoolman_api.couldnt_read('filament', fid):
+            msg = (f"Couldn't read filament #{fid} from Spoolman, so the scan did nothing. "
+                   "Scan it again in a moment.")
+            state.add_log_entry(f"❌ {html.escape(msg, quote=False)}", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": msg})
 
         # 27.10 — unknown/deleted filament id (get_filament -> None): same
         # renderable scan-failure contract as the spool branch, instead of
@@ -2067,7 +2144,19 @@ def api_identify_scan():
     if res.get('type') == 'assignment':
         target = str(res.get('location', '')).strip().upper()
         slot = str(res.get('slot', '')).strip()
-        loc_list = locations_db.load_locations_list()
+        # Group 67.6 (C12): read as resolve_scan reads it. A file FCC couldn't read
+        # answered an HTML 500 (one that isn't valid JSON) or "invalid target" for
+        # a place that exists (one the disk refused: it read as no locations), and
+        # a hand-edited row with no LocationID raised out of the map below.
+        loc_list, loc_unread = locations_db.load_locations_checked()
+        if loc_list is None:
+            state.logger.warning(f"Slot scan {target}:SLOT:{slot}: couldn't read the "
+                                 f"locations file: {loc_unread}")
+            state.add_log_entry(
+                f"⚠️ Slot scan <b>{html.escape(target, quote=False)}</b> slot "
+                f"{html.escape(slot, quote=False)} did nothing: FCC couldn't read the "
+                f"locations file.", "WARNING", "ffaa00")
+            return jsonify({"type": "error", "msg": logic.LOCATIONS_UNREAD_SLOT_SCAN})
         loc_info_map = {row['LocationID'].upper(): row for row in loc_list}
         tgt_info = loc_info_map.get(target)
 
@@ -2088,7 +2177,7 @@ def api_identify_scan():
         if not tgt_info or tgt_type not in container_types:
             found_type = tgt_info.get('Type') if tgt_info else 'missing'
             state.add_log_entry(
-                f"❌ Slot scan target <b>{target}</b> invalid (type={found_type}) — scan dropped",
+                f"❌ Slot scan target <b>{state.esc(target)}</b> invalid (type={state.esc(found_type)}) — scan dropped",
                 "ERROR", "ff0000"
             )
             return jsonify({
@@ -2109,7 +2198,7 @@ def api_identify_scan():
             slot_num = 0
         if max_slots > 0 and (slot_num < 1 or slot_num > max_slots):
             state.add_log_entry(
-                f"❌ Slot <b>{slot}</b> out of range for {target} (has {max_slots} slots) — scan dropped",
+                f"❌ Slot <b>{state.esc(slot)}</b> out of range for {state.esc(target)} (has {max_slots} slots) — scan dropped",
                 "ERROR", "ff0000"
             )
             return jsonify({
@@ -2138,7 +2227,7 @@ def api_identify_scan():
                 named_id = 0
             if named_id <= 0:
                 state.add_log_entry(
-                    f"❌ Load into <b>{target}:SLOT:{slot}</b> refused — bad spool id {named!r}",
+                    f"❌ Load into <b>{state.esc(target)}:SLOT:{slot}</b> refused — bad spool id {named!r}",
                     "ERROR", "ff4444")
                 return jsonify({
                     "type": "assignment",
@@ -2203,7 +2292,7 @@ def api_identify_scan():
             }), 200
         if isinstance(move_result, dict) and move_result.get('status') == 'requires_confirm':
             state.add_log_entry(
-                f"⚠️ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b> waits for a confirm: "
+                f"⚠️ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b> waits for a confirm: "
                 f"{move_result.get('msg')}", "WARNING", "ffaa00")
             # Every key of the engine's question (Group 40.3): a fixed list here
             # silently dropped what a replay needs (`feed`, `slot_picked`,
@@ -2232,7 +2321,7 @@ def api_identify_scan():
             # error: the engine already wrote its WARNING line.
             if not (isinstance(move_result, dict) and move_result.get('blocked_reason') == 'picked_slot_taken'):
                 state.add_log_entry(
-                    f"❌ Spool #{spool_id} was NOT loaded into <b>{target}:SLOT:{slot}</b> — {move_failed}",
+                    f"❌ Spool #{spool_id} was NOT loaded into <b>{state.esc(target)}:SLOT:{slot}</b> — {move_failed}",
                     "ERROR", "ff4444"
                 )
             return jsonify({
@@ -2269,11 +2358,11 @@ def api_identify_scan():
         suffix = f" ({remaining} still in buffer)" if remaining else ""
         if auto_deployed_to:
             log_msg = (
-                f"✅ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b> "
+                f"✅ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b> "
                 f"→ <b>{auto_deployed_to}</b>{suffix}"
             )
         else:
-            log_msg = f"✅ Spool #{spool_id} → <b>{target}:SLOT:{slot}</b>{suffix}"
+            log_msg = f"✅ Spool #{spool_id} → <b>{state.esc(target)}:SLOT:{slot}</b>{suffix}"
         state.add_log_entry(log_msg, "SUCCESS", "00ff00")
         return jsonify({
             "type": "assignment",
