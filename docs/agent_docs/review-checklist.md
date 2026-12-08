@@ -29,6 +29,7 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - **New tests must fail on the old code** (`git archive <old sha>`). A test that passes on both proves nothing.
 - **The page:** check it on the real dashboard at several sizes: 1600×1300, 1366×768, a short laptop window and 390 px phone width. Do the same at Text size Large and Extra Large, and with long lists.
 - **Reds during a busy run:** a red in a BUSY RUN, or while something CPU-heavy is running, may be load noise. Run it again on its own before believing it.
+- **Skips after a harness change:** when a change alters what every test starts with (a fixture's default, a route every page gets), map the full run's skips to their tests (a `--co -q` listing gives the run's order) and compare them with the run before it. A test that read the old shared state and skips when it finds nothing goes quiet, not red: after Group 68.7 gave every browser test its own empty scan buffer, the buffer badge test could never run again, and only its skip showed it.
 
 ## 5. Reads and writes tell the truth
 - A read that fails says "couldn't read". It never says empty, none or 0.
