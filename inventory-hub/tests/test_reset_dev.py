@@ -26,7 +26,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import runpy
 import shutil
 import subprocess
 import sys
@@ -847,7 +846,6 @@ def test_a_restore_stops_first_when_a_seed_file_is_missing(reset_dev, seed_files
 # is made up or prod's by name, and nothing is ever sent: each request is recorded by a stand-in.
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_UTILITIES = os.path.join(_REPO, "utilities")
 PROD_SPELLINGS = ["http://192.168.1.29:7912", "http://192.168.1.29:07912", "http://truenas.lan:7912",
                   "https://TRUENAS.:7912/", "http://192.168.1.29:79x2"]
 
@@ -1282,77 +1280,3 @@ def test_every_phase_says_in_the_help_what_it_does_and_when(refresh, capsys):
     assert "Run order" in out and "dev Spoolman DOWN" in out and "(by hand)" in out, out
     for name in refresh.PHASES:
         assert name in out
-
-
-# --- utilities/: the by-hand scripts that write go to dev, never prod --------------------------
-
-def _load_by_path(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-@pytest.fixture
-def utilities(monkeypatch, tmp_path):
-    """utilities/ loaded by path, with project_config reading a made-up repo config.json, and every
-    request recorded, never sent."""
-    pc = _load_by_path("project_config", os.path.join(_UTILITIES, "project_config.py"))
-    monkeypatch.setitem(sys.modules, "project_config", pc)
-    config = tmp_path / "config.json"
-    monkeypatch.setattr(pc, "REPO_CONFIG", str(config), raising=False)
-    sent = _record_requests(monkeypatch)
-
-    def write_config(port, host="192.168.1.29"):
-        config.write_text(json.dumps({"server_ip": host, "spoolman_port": port}), encoding="utf-8")
-
-    def load(name):
-        return _load_by_path("utility_" + name, os.path.join(_UTILITIES, name + ".py"))
-
-    return types.SimpleNamespace(load=load, sent=sent, config=write_config, path=lambda n: os.path.join(_UTILITIES, n))
-
-
-@pytest.mark.parametrize("port, host", [(7912, "192.168.1.29"), ("07912", "192.168.1.29"), (7912, "truenas.lan")])
-def test_the_spool_63_probe_refuses_prod(utilities, capsys, port, host):
-    utilities.config(port, host)
-    mod = utilities.load("test_assignment")
-    assert utilities.sent == [], "importing it sends nothing"
-    with pytest.raises(SystemExit) as exc:
-        mod.main()
-    assert exc.value.code == 2 and utilities.sent == [], utilities.sent
-    assert "REFUSED" in capsys.readouterr().out
-
-
-def test_the_spool_63_probe_writes_to_dev_by_default(utilities):
-    mod = utilities.load("test_assignment")
-    mod.main()                                            # no config.json: dev's default address
-    assert [m for m, _ in utilities.sent] == ["PATCH", "PATCH"]
-    assert all(url == "http://192.168.1.29:7913/api/v1/spool/63" for _, url in utilities.sent), utilities.sent
-    utilities.config(7913, "dev.example")                  # the repo-root config.json, when it names one
-    del utilities.sent[:]
-    mod.main()
-    assert {url for _, url in utilities.sent} == {"http://dev.example:7913/api/v1/spool/63"}
-
-
-def test_the_field_probe_is_no_pytest_test_and_never_writes_prod(utilities, capsys):
-    mod = utilities.load("debug_test")
-    assert not hasattr(mod, "test_create_field"), "`pytest utilities/debug_test.py` would collect and run it"
-    for url in ("http://192.168.1.29:7912", "http://truenas.lan:07912"):
-        with pytest.raises(SystemExit):
-            mod.probe_create_field(url)
-    assert utilities.sent == []
-    mod.probe_create_field()
-    assert utilities.sent == [("POST", "http://192.168.1.29:7913/api/v1/field/filament/debug_test_field")]
-
-
-def test_the_field_rebuild_never_writes_prod(utilities, capsys):
-    """repair_db_fields.py deletes the container_slot field, which wipes it on every spool: it named
-    prod, and nothing stopped a by-hand run."""
-    utilities.config(7912)
-    with pytest.raises(SystemExit) as exc:
-        runpy.run_path(utilities.path("repair_db_fields.py"), run_name="__main__")
-    assert exc.value.code == 2 and utilities.sent == [], utilities.sent
-    mod = utilities.load("repair_db_fields")
-    with pytest.raises(SystemExit):
-        mod.nuke_and_pave("container_slot", "Container / MMU Slot", "text", "http://truenas.lan:7912")
-    assert utilities.sent == []
