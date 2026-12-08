@@ -119,6 +119,12 @@ def _quiet_lines(logs):
     return [m for m in logs if m.startswith("🔕")]
 
 
+def _quiet(words, job=JOB):
+    """The 🔕 line of job `job` ('/usb/<b>cube</b>.bgcode', escaped), `words` saying how it ended."""
+    return (f"🔕 {INDX}: Job {job} ('/usb/&lt;b&gt;cube&lt;/b&gt;.bgcode') {words}. Print-file "
+            f"downloads are off on this FCC, so nothing was charged and no review was opened here.")
+
+
 def _nothing_recorded():
     assert cancel_review_store.list_pending() == []
     assert cancel_fetch_store.list_pending() == []
@@ -225,9 +231,23 @@ def test_a_job_change_with_downloads_off_records_nothing_and_says_so(logs, off, 
     _tick("PRINTING", _job(job_id=1143, filename="/usb/next.bgcode", progress=0.01))
     assert touched == []
     _nothing_recorded()
-    said = _quiet_lines(logs)
-    assert len(said) == 1 and said[0].startswith(
-        f"🔕 {INDX}: Job {JOB} ('/usb/&lt;b&gt;cube&lt;/b&gt;.bgcode') ended, and FCC couldn't tell")
+    # Group 68's review, X1: the end's only line, saying FCC found it at a job change.
+    assert logs == [_quiet("ended (FCC saw the printer's job change), and FCC couldn't tell whether "
+                           "it finished or was cancelled")]
+
+
+def test_a_park_job_change_says_its_end_once_with_downloads_off(logs, off, monkeypatch):
+    """Group 68's review, X1: a job change found at a park wrote "❓ … reviewing the previous job"
+    before the 🔕 line said no review was opened. (The new print's park read runs, as the latch
+    always does: here it reads nothing.) RED on ecfdb201."""
+    monkeypatch.setattr(print_deduct, "_capture_print_heads", lambda *a, **k: None)
+    _tick("PRINTING", _job(progress=0.42))
+    _tick("ATTENTION", _job(job_id=1143, filename="/usb/next.bgcode", progress=0.2))
+    _nothing_recorded()
+    # The new print's own park line ("⏸️ … will check for a spool swap on resume") stays: it does.
+    assert [m for m in logs if not m.startswith("⏸️")] == [
+        _quiet("ended (FCC saw the printer's job change), and FCC couldn't tell whether it finished "
+               "or was cancelled")]
 
 
 @pytest.mark.parametrize("end", ["STOPPED", "FINISHED", "IDLE"])
@@ -253,20 +273,76 @@ def _latched():
             "progress_sampled": True}
 
 
-@pytest.mark.parametrize("now, words", [
-    ("STOPPED", "was cancelled"),
-    ("FINISHED", "finished"),
-    ("IDLE", "ended, and FCC couldn't tell whether it finished or was cancelled"),
+UNSURE = ", and FCC couldn't tell whether it finished or was cancelled"
+
+
+@pytest.mark.parametrize("now, job, words", [
+    ("STOPPED", _job(), "was cancelled while FCC was restarting"),
+    ("FINISHED", _job(), "finished while FCC was restarting"),
+    ("IDLE", _job(), "ended while FCC was restarting" + UNSURE),
+    ("PRINTING", _job(job_id=1150, filename="/usb/next.bgcode"), "ended while FCC was restarting" + UNSURE),
+    ("FINISHED", {}, "ended while FCC was restarting" + UNSURE),
 ])
-def test_a_print_end_found_at_a_restart_with_downloads_off_records_nothing(logs, off, touched, now, words):
+def test_a_print_end_found_at_a_restart_with_downloads_off_records_nothing(logs, off, touched, now, job, words):
+    """Group 68's review, X1: restart recovery wrote its own line first ("🛑 Recovering a cancel
+    missed…", "✅ Recovering a completion missed…", "❓ … surfacing a review", "📡 … goes to 🛑
+    Review instead of being charged"), each promising a charge or a card, and the 🔕 line under it
+    then said none was made. The 🔕 line is now the end's only line, and says FCC found it across
+    a restart. RED on ecfdb201."""
     with patch.object(print_tracker_store, "load", return_value={INDX: _latched()}), \
             patch.object(print_monitor.prusalink_api, "get_printer_state", return_value={"state": now}), \
-            patch.object(print_monitor.prusalink_api, "get_printer_job", return_value=_job()):
+            patch.object(print_monitor.prusalink_api, "get_printer_job", return_value=job):
         print_monitor._recover_print_tracker_on_start()
     assert touched == []
     _nothing_recorded()
-    said = _quiet_lines(logs)
-    assert len(said) == 1 and f"Job {JOB} ('/usb/&lt;b&gt;cube&lt;/b&gt;.bgcode') {words}." in said[0]
+    assert logs == [_quiet(words)]
+
+
+def test_another_prints_finish_found_at_a_restart_is_said_with_no_promise(logs, off, touched):
+    with patch.object(print_tracker_store, "load", return_value={INDX: _latched()}), \
+            patch.object(print_monitor.prusalink_api, "get_printer_state", return_value={"state": "FINISHED"}), \
+            patch.object(print_monitor.prusalink_api, "get_printer_job",
+                         return_value=_job(job_id=1150, filename="/usb/next.bgcode", progress=1.0)):
+        print_monitor._recover_print_tracker_on_start()
+    assert touched == []
+    assert logs == [
+        f"📡 {INDX}: the print that finished while FCC was restarting is job 1150 ('/usb/next.bgcode'), "
+        f"not '/usb/&lt;b&gt;cube&lt;/b&gt;.bgcode' (job {JOB}), the one FCC last saw.",
+        _quiet("ended while FCC was restarting" + UNSURE)]
+
+
+def test_an_end_fcc_couldnt_see_is_said_with_no_promise(logs, off):
+    """`_say_other_end`, whose words with downloads on promise a 🛑 Review and advise weighing."""
+    print_monitor._say_other_end(INDX, {"filename": FILE, "job_id": JOB},
+                                 {"job_id": 1150, "filename": "/usb/next.bgcode"}, "FINISHED")
+    print_monitor._say_other_end(INDX, {"filename": FILE, "job_id": JOB}, {}, "FINISHED",
+                                 restart=True, held=True)
+    print_monitor._say_other_end(INDX, {"filename": FILE, "job_id": JOB}, {}, "STOPPED")
+    assert logs == [
+        f"📡 {INDX}: the print that finished while FCC couldn't see the printer is job 1150 "
+        f"('/usb/next.bgcode'), not '/usb/&lt;b&gt;cube&lt;/b&gt;.bgcode' (job {JOB}), the one FCC last saw.",
+        f"📡 {INDX}: another print finished while FCC was restarting, and FCC couldn't read which."]
+
+
+WAITS = ("FCC had already queued it, and print-file downloads are off on this FCC, so it waits in "
+         "the download queue until they are on again.")
+
+
+@pytest.mark.parametrize("kind, charging, words", [
+    ("cancel", False, WAITS),
+    ("complete", False, WAITS),
+    ("complete", True, "A deduct of it had begun charging its spools before the restart; print-file "
+                       "downloads are off on this FCC, so FCC says what became of it once they are on again."),
+])
+def test_what_a_restart_finds_queued_waits_for_downloads_with_them_off(off, kind, charging, words):
+    """Group 68's review, X1: "… so it opens its review once the printer is idle" (or "records its
+    deduct"), while the queue downloads nothing until downloads are on again. RED on ecfdb201."""
+    rec = {"printer_name": INDX, "job_id": str(JOB), "filename": FILE, "progress": 0.4,
+           "kind": kind, "first_seen": time.time()}
+    if charging:
+        rec["charging_since"] = time.time()
+    cancel_fetch_store.add_pending(rec)
+    assert print_monitor._held_for_restart(INDX, JOB) == words
 
 
 # --------------------------------------------------------------------------- #
