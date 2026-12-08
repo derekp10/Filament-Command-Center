@@ -106,7 +106,7 @@ def test_nothing_without_the_prefix_is_touched(fake):
     res = conftest.run_test_record_sweep(URL, now=NOW)
 
     assert fake.delete_log == []
-    assert res == {"deleted": [], "refused": [], "young": 0}
+    assert res == {"deleted": [], "refused": [], "young": 0, "kept": []}
 
 
 def test_the_shared_test_vendor_stays(fake):
@@ -126,10 +126,13 @@ def test_a_test_vendor_holding_a_real_filament_stays_and_the_filament_keeps_it(f
     fake.add("vendor", 7, name=f"{P}e2e_vendor_ab12", registered=OLD)
     _filament(fake, 30, "Galaxy Black", vendor_id=7)
 
-    conftest.run_test_record_sweep(URL, now=NOW)
+    res = conftest.run_test_record_sweep(URL, now=NOW)
 
     assert fake.delete_log == []
     assert fake.records["filament"][30]["vendor"]["id"] == 7
+    # Said, with why (the review of Group 68, E6: it was left in silence).
+    assert res["kept"] == [f"vendor #7 ('{P}e2e_vendor_ab12'): a filament without the prefix is on it"]
+    assert res["young"] == 0
 
 
 def test_a_record_less_than_an_hour_old_stays(fake):
@@ -143,8 +146,8 @@ def test_a_record_less_than_an_hour_old_stays(fake):
     res = conftest.run_test_record_sweep(URL, now=NOW)
 
     assert fake.delete_log == []
-    assert res["deleted"] == [] and res["refused"] == []
-    assert res["young"] == 4       # two spools, two filaments; the vendor holds a young filament
+    assert res["deleted"] == [] and res["refused"] == [] and res["kept"] == []
+    assert res["young"] == 5       # two spools, two filaments and the vendor, each counted (E6)
 
 
 def test_the_hour_is_counted_to_the_second(fake):
@@ -161,9 +164,40 @@ def test_a_record_whose_time_cant_be_read_stays(fake):
     _filament(fake, 31, f"{P}filament_b", registered="yesterday")
     _filament(fake, 32, f"{P}filament_c", registered="2026-12-08T09:00:00")   # no zone: read as UTC
 
-    conftest.run_test_record_sweep(URL, now=NOW)
+    res = conftest.run_test_record_sweep(URL, now=NOW)
 
     assert _deletes(fake) == ["filament/32"]
+    # Kept and said, never counted young (E6: no later sweep deletes them either).
+    assert res["kept"] == [f"filament #30 ('{P}filament_a'): Spoolman gave no time FCC can read for it",
+                           f"filament #31 ('{P}filament_b'): Spoolman gave no time FCC can read for it"]
+    assert res["young"] == 0
+
+
+def test_a_kept_spool_keeps_its_filament_and_vendor_and_each_says_why(fake):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    _spool(fake, 300, 30, registered="soon")
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["kept"] == [
+        f"spool #300 ('{P}filament_ab12'): Spoolman gave no time FCC can read for it",
+        f"filament #30 ('{P}filament_ab12'): a spool on it is kept",
+        f"vendor #7 ('{P}cascade_vendor_ab12'): a filament on it is kept",
+    ]
+    assert res["young"] == 0 and res["refused"] == []
+
+
+def test_a_young_spool_makes_its_old_filament_and_vendor_young_not_kept(fake):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    _spool(fake, 300, 30, registered=YOUNG)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["young"] == 3 and res["kept"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +254,155 @@ def test_a_list_it_cant_read_deletes_nothing(fake, answer):
 
 
 # ---------------------------------------------------------------------------
+# A record that changed after the list was read (the review of Group 68, E2)
+# ---------------------------------------------------------------------------
+#
+# The sweep deleted by the id the list gave. Dev's Spoolman gives a deleted
+# highest id to the next record made, so by the time of the delete the number
+# could name a record made since: another run's, or a person's.
+
+def test_a_number_given_again_meanwhile_is_kept_and_said(fake):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    # Read again, #30 is a person's filament made a minute ago.
+    fake.script("GET", "/api/v1/filament/30",
+                (200, {"id": 30, "name": "Galaxy Black", "registered": "2026-12-08T11:59:00Z"}))
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["kept"] == [f"filament #30 ('{P}filament_ab12'): its number names a record made "
+                           f"after the sweep read the list"]
+    assert res["refused"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): not tried, since a filament "
+                              f"on it is still there"]
+
+
+def test_another_runs_test_record_under_the_number_is_kept_too(fake):
+    _filament(fake, 30, f"{P}filament_ab12")
+    fake.script("GET", "/api/v1/filament/30",
+                (200, {"id": 30, "name": f"{P}filament_new", "registered": YOUNG}))
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == [] and len(res["kept"]) == 1 and res["deleted"] == []
+
+
+def test_a_record_that_lost_the_prefix_meanwhile_is_kept(fake):
+    _filament(fake, 30, f"{P}filament_ab12")
+    fake.script("GET", "/api/v1/filament/30", (200, {"id": 30, "name": "Galaxy Black", "registered": OLD}))
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["kept"] == [f"filament #30 ('{P}filament_ab12'): it no longer carries the prefix"]
+
+
+def test_a_record_gone_meanwhile_is_passed_over_and_what_held_it_goes(fake, monkeypatch):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    _spool(fake, 300, 30)
+    real_get = fake.get
+
+    def get(url, **kw):
+        if str(url).endswith("/api/v1/spool/300"):
+            fake.records["spool"].pop(300, None)       # its own test's teardown, just now
+        return real_get(url, **kw)
+
+    monkeypatch.setattr(conftest.requests, "get", get)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert _deletes(fake) == ["filament/30", "vendor/7"]     # spool 300's own delete isn't sent
+    assert res["deleted"] == [f"filament #30 ('{P}filament_ab12')", f"vendor #7 ('{P}cascade_vendor_ab12')"]
+    assert res["refused"] == [] and res["kept"] == []
+
+
+class _NotJson:
+    status_code, ok, text = 200, True, "<html>"
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+@pytest.mark.parametrize("answer, words", [
+    ((503, {"message": "busy"}), "HTTP 503"),
+    (requests.exceptions.ConnectionError("down"), "no answer (ConnectionError)"),
+    ((200, {"id": 31, "name": f"{P}filament_ab12"}), "an answer that wasn't the record"),
+    (_NotJson(), "an answer that wasn't JSON"),
+])
+def test_a_record_it_cant_read_again_is_refused_and_what_holds_it_untried(fake, answer, words):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    fake.script("GET", "/api/v1/filament/30", answer)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["refused"][0].startswith(f"filament #30 ('{P}filament_ab12'): couldn't read it again "
+                                        f"before deleting it")
+    assert words in res["refused"][0]
+    assert res["refused"][1] == (f"vendor #7 ('{P}cascade_vendor_ab12'): not tried, since a filament "
+                                 f"on it is still there")
+
+
+def test_a_vendor_that_gained_a_filament_meanwhile_is_kept_and_the_filament_keeps_it(fake, monkeypatch):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    real_delete = fake.delete
+
+    def delete(url, **kw):
+        answer = real_delete(url, **kw)
+        if str(url).endswith("/api/v1/filament/30"):
+            _filament(fake, 31, "Galaxy Black", vendor_id=7)    # a person files a real one under it
+        return answer
+
+    monkeypatch.setattr(conftest.requests, "delete", delete)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert _deletes(fake) == ["filament/30"]
+    assert fake.records["filament"][31]["vendor"]["id"] == 7
+    assert res["kept"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): a filament was put on it after "
+                           f"the sweep read the list"]
+
+
+def test_a_vendors_filaments_are_read_by_its_id_and_checked_by_their_own(fake, monkeypatch):
+    # A Spoolman that ignores vendor.id answers every filament: only those
+    # whose own vendor is this one hold it.
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    fake.add("vendor", 1, name="Overture", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    _filament(fake, 40, "Galaxy Black", vendor_id=1)
+    urls = []
+    real_get = fake.get
+
+    def get(url, **kw):
+        urls.append(str(url))
+        return real_get(url, **kw)
+
+    monkeypatch.setattr(conftest.requests, "get", get)
+
+    conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert _deletes(fake) == ["filament/30", "vendor/7"]
+    assert urls[-2:] == [f"{URL}/api/v1/vendor/7", f"{URL}/api/v1/filament?vendor.id=7"]
+
+
+def test_a_vendor_whose_filaments_cant_be_read_again_is_refused(fake):
+    fake.add("vendor", 7, name=f"{P}cascade_vendor_ab12", registered=OLD)
+    _filament(fake, 30, f"{P}filament_ab12", vendor_id=7)
+    listed = [dict(fake.records["filament"][30])]
+    fake.script("GET", "/api/v1/filament", (200, listed), (503, {"message": "busy"}))
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert _deletes(fake) == ["filament/30"]
+    assert 7 in fake.records["vendor"]
+    assert res["refused"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): couldn't read its filaments "
+                              f"again before deleting it"]
+
+
+# ---------------------------------------------------------------------------
 # When it runs, and what the run's summary says
 # ---------------------------------------------------------------------------
 
@@ -259,11 +442,14 @@ def test_the_old_per_test_sweep_is_gone():
     assert not hasattr(conftest, "_cleanup_orphan_test_records")
 
 
-def test_the_summary_names_what_was_deleted_refused_and_left():
+def test_the_summary_names_what_was_deleted_refused_left_and_kept():
     lines = conftest.sweep_summary_lines([
-        ("start", {"deleted": ["spool #300 ('__fcc_test_filament_a')"], "refused": [], "young": 0}),
-        ("start", {"deleted": [], "refused": [], "young": 0}),
-        ("end", {"deleted": [], "refused": ["filament #30 ('__fcc_test_x'): HTTP 500: locked"], "young": 2}),
+        ("start", {"deleted": ["spool #300 ('__fcc_test_filament_a')"], "refused": [], "young": 0,
+                   "kept": []}),
+        ("start", {"deleted": [], "refused": [], "young": 0, "kept": []}),
+        ("end", {"deleted": [], "refused": ["filament #30 ('__fcc_test_x'): HTTP 500: locked"], "young": 2,
+                 "kept": ["vendor #7 ('__fcc_test_v'): a filament without the prefix is on it",
+                          "filament #31 ('__fcc_test_y'): Spoolman gave no time FCC can read for it"]}),
         ("end", {"unread": "its spool list answered HTTP 503"}),
     ])
     assert lines == [
@@ -273,6 +459,10 @@ def test_the_summary_names_what_was_deleted_refused_and_left():
         "filament #30 ('__fcc_test_x'): HTTP 500: locked.",
         "🧹 The test-record sweep at the end of the run left 2 test record(s) less than an hour "
         "old (a live run's, maybe this one's): a later run's sweep deletes them if they are still there.",
+        "🧹 The test-record sweep at the end of the run kept 2 record(s) that no sweep deletes as "
+        "they are: vendor #7 ('__fcc_test_v'): a filament without the prefix is on it; "
+        "filament #31 ('__fcc_test_y'): Spoolman gave no time FCC can read for it. Look at them in "
+        "dev's Spoolman, and delete any that are a test's by hand.",
         "🧹 The test-record sweep at the end of the run couldn't read dev's Spoolman "
         "(its spool list answered HTTP 503), so it deleted nothing.",
     ]
@@ -290,6 +480,8 @@ def test_a_teardown_delete_spoolman_refused_is_a_warning(fake):
 
 
 def test_a_teardown_delete_with_no_answer_is_a_warning(fake):
+    _filament(fake, 30, f"{P}filament_a")
+    _spool(fake, 300, 30)
     fake.script("DELETE", "/api/v1/spool/300", requests.exceptions.ReadTimeout("slow"))
     with pytest.warns(pytest.PytestWarning, match=r"throwaway spool #300 .*no answer"):
         conftest._delete_record(URL, "spool", 300)
@@ -301,6 +493,75 @@ def test_a_teardown_delete_of_a_record_gone_already_says_nothing(fake, recwarn):
     conftest._delete_record(URL, "filament", 30)
     assert not [w for w in recwarn if issubclass(w.category, pytest.PytestWarning)]
     assert 30 not in fake.records["filament"]
+    assert _deletes(fake) == ["filament/30"]       # nothing is sent for a record that is gone
+
+
+# The review of Group 68, E2: a teardown deleted by id, and the id may name a
+# record made since (a test that deleted its own record, then dev's Spoolman
+# giving that highest id to the next one made).
+
+def test_a_teardown_takes_the_record_the_test_made(fake, recwarn):
+    made = _filament(fake, 30, f"{P}filament_a")
+    made = dict(made, registered="2026-12-08T09:00:00.000000+00:00")   # spelt another way
+    conftest._delete_record(URL, "filament", 30, made=made)
+    assert _deletes(fake) == ["filament/30"]
+    assert not [w for w in recwarn if issubclass(w.category, pytest.PytestWarning)]
+
+
+@pytest.mark.parametrize("now_there", [
+    {"name": "Galaxy Black", "registered": YOUNG},          # a person's, made since
+    {"name": f"{P}filament_new", "registered": YOUNG},      # another run's, made since
+])
+def test_a_teardown_never_takes_a_record_made_since_under_the_number(fake, recwarn, now_there):
+    made = {"id": 30, "name": f"{P}filament_a", "registered": OLD}
+    fake.add("filament", 30, **now_there)
+    conftest._delete_record(URL, "filament", 30, made=made)
+    assert fake.delete_log == [] and 30 in fake.records["filament"]
+    assert not [w for w in recwarn if issubclass(w.category, pytest.PytestWarning)]   # its own is gone
+
+
+def test_a_teardown_given_only_an_id_takes_only_a_prefixed_record(fake):
+    _filament(fake, 30, "Galaxy Black")
+    _filament(fake, 31, f"{P}filament_a")
+    _spool(fake, 300, 30, comment="bought at the fair")
+    _spool(fake, 301, 30, comment=f"Created by FCC integration test ({P}spool_1)")
+    for entity, eid in (("filament", 30), ("filament", 31), ("spool", 300), ("spool", 301)):
+        conftest._delete_record(URL, entity, eid)
+    assert _deletes(fake) == ["filament/31", "spool/301"]
+
+
+def test_a_teardown_says_so_when_the_record_lost_the_prefix_and_leaves_it(fake):
+    made = {"id": 30, "name": f"{P}filament_a", "registered": OLD}
+    fake.add("filament", 30, name="Galaxy Black", registered=OLD)    # the same second
+    with pytest.warns(pytest.PytestWarning, match=r"Left the throwaway filament #30 .*no longer carries"):
+        conftest._delete_record(URL, "filament", 30, made=made)
+    assert fake.delete_log == []
+
+
+def test_a_teardown_that_cant_read_the_record_says_so_and_sends_nothing(fake):
+    _filament(fake, 30, f"{P}filament_a")
+    fake.script("GET", "/api/v1/filament/30", (503, {"message": "busy"}))
+    with pytest.warns(pytest.PytestWarning, match=r"Couldn't read the throwaway filament #30 .*HTTP 503"):
+        conftest._delete_record(URL, "filament", 30, made=fake.records["filament"][30])
+    assert fake.delete_log == []
+
+
+def test_every_teardown_that_has_its_record_hands_it_over():
+    """The throwaway fixtures and the tests that make their own records with a
+    POST pass Spoolman's answer as `made`; only the wizard's, which finds its
+    records by name, has none."""
+    def calls_in(tree):
+        return [c for c in ast.walk(tree) if isinstance(c, ast.Call)
+                and ast.unparse(c.func) in ("_delete_record", "conftest._delete_record")]
+
+    tree = ast.parse(pathlib.Path(conftest.__file__).read_text(encoding="utf-8"))
+    fixtures = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    for name in ("throwaway_filament", "throwaway_spool", "throwaway_spool_with_extras"):
+        calls = calls_in(fixtures[name])
+        assert calls and all(any(k.arg == "made" for k in c.keywords) for c in calls), name
+    for name in ("test_backfill_spool_weights.py", "test_large_spool_weight_tracking.py"):
+        calls = calls_in(ast.parse((TESTS / name).read_text(encoding="utf-8")))
+        assert calls and all(any(k.arg == "made" for k in c.keywords) for c in calls), name
 
 
 def test_a_spool_made_with_extras_carries_the_prefix_unless_the_test_sends_a_comment():

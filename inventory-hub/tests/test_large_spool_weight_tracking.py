@@ -57,7 +57,8 @@ def large_throwaway_spool(require_spoolman: str, monkeypatch):
         timeout=5,
     )
     assert fil.ok, fil.text
-    fid = fil.json()["id"]
+    fil_made = fil.json()
+    fid = fil_made["id"]
 
     sp = requests.post(
         f"{spoolman_url}/api/v1/spool",
@@ -66,15 +67,16 @@ def large_throwaway_spool(require_spoolman: str, monkeypatch):
         timeout=5,
     )
     if not sp.ok:
-        conftest._delete_record(spoolman_url, "filament", fid)
+        conftest._delete_record(spoolman_url, "filament", fid, made=fil_made)
     assert sp.ok, sp.text
-    sid = sp.json()["id"]
+    spool_made = sp.json()
+    sid = spool_made["id"]
 
     try:
         yield sid
     finally:
-        conftest._delete_record(spoolman_url, "spool", sid)
-        conftest._delete_record(spoolman_url, "filament", fid)
+        conftest._delete_record(spoolman_url, "spool", sid, made=spool_made)
+        conftest._delete_record(spoolman_url, "filament", fid, made=fil_made)
 
 
 def test_initial_weight_above_1kg_stored_intact(large_throwaway_spool):

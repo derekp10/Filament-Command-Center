@@ -53,7 +53,8 @@ def backfill_test_filament(require_spoolman: str):
         timeout=5,
     )
     assert fil.ok, fil.text
-    fid = fil.json()["id"]
+    fil_made = fil.json()
+    fid = fil_made["id"]
 
     created_spools = []
     try:
@@ -64,7 +65,7 @@ def backfill_test_filament(require_spoolman: str):
             timeout=5,
         )
         assert s_zero.ok, s_zero.text
-        created_spools.append(s_zero.json()["id"])
+        created_spools.append(s_zero.json())
 
         s_set = requests.post(
             f"{spoolman_url}/api/v1/spool",
@@ -73,17 +74,17 @@ def backfill_test_filament(require_spoolman: str):
             timeout=5,
         )
         assert s_set.ok, s_set.text
-        created_spools.append(s_set.json()["id"])
+        created_spools.append(s_set.json())
 
         yield {
             "fid": fid,
-            "zero_sid": created_spools[0],
-            "set_sid": created_spools[1],
+            "zero_sid": created_spools[0]["id"],
+            "set_sid": created_spools[1]["id"],
         }
     finally:
-        for sid in created_spools:
-            conftest._delete_record(spoolman_url, "spool", sid)
-        conftest._delete_record(spoolman_url, "filament", fid)
+        for spool in created_spools:
+            conftest._delete_record(spoolman_url, "spool", spool["id"], made=spool)
+        conftest._delete_record(spoolman_url, "filament", fid, made=fil_made)
 
 
 def test_backfill_updates_only_zero_weight_spools(
@@ -127,10 +128,11 @@ def test_backfill_rejects_filament_without_inheritable_weight(
         timeout=5,
     )
     assert made.ok, made.text
-    vendor_id = made.json()["id"]
+    vendor_made = made.json()
+    vendor_id = vendor_made["id"]
     assert made.json().get("empty_spool_weight") is None
 
-    fid = None
+    fid = fil_made = None
     try:
         fil = requests.post(
             f"{spoolman_url}/api/v1/filament",
@@ -146,7 +148,8 @@ def test_backfill_rejects_filament_without_inheritable_weight(
             timeout=5,
         )
         assert fil.ok, fil.text
-        fid = fil.json()["id"]
+        fil_made = fil.json()
+        fid = fil_made["id"]
 
         resp = requests.post(f"{api_base_url}/api/backfill_spool_weights/{fid}", timeout=10)
         assert resp.status_code == 400
@@ -155,5 +158,5 @@ def test_backfill_rejects_filament_without_inheritable_weight(
         assert "inheritable" in (body.get("msg") or "").lower()
     finally:
         if fid is not None:
-            conftest._delete_record(spoolman_url, "filament", fid)
-        conftest._delete_record(spoolman_url, "vendor", vendor_id)
+            conftest._delete_record(spoolman_url, "filament", fid, made=fil_made)
+        conftest._delete_record(spoolman_url, "vendor", vendor_id, made=vendor_made)

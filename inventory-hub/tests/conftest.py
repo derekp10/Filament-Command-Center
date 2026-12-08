@@ -2005,11 +2005,79 @@ def _delete_answer(spoolman_url: str, entity: str, eid) -> typing.Tuple[bool, st
     return False, f"HTTP {r.status_code}: {(r.text or '')[:200]}"
 
 
-def _delete_record(spoolman_url: str, entity: str, eid) -> None:
+def _looks_like_a_test_record(rec, entity: str) -> bool:
+    """A record the prefix marks as a test's: a filament's or a vendor's name
+    starting with it, a spool's comment holding it or its filament's name
+    starting with it (the sweep's match)."""
+    if not isinstance(rec, dict):
+        return False
+    if entity == "spool":
+        comment = rec.get("comment") if isinstance(rec.get("comment"), str) else ""
+        fil = rec.get("filament") if isinstance(rec.get("filament"), dict) else {}
+        name = fil.get("name")
+        return TEST_RECORD_PREFIX in comment or (isinstance(name, str) and name.startswith(TEST_RECORD_PREFIX))
+    name = rec.get("name")
+    return isinstance(name, str) and name.startswith(TEST_RECORD_PREFIX)
+
+
+def _record_now(spoolman_url: str, entity: str, eid):
+    """Spoolman's record under the id now: ("record", rec), ("gone", None) for
+    its 404, or ("unread", why). Never raises."""
+    try:
+        r = requests.get(f"{spoolman_url}/api/v1/{entity}/{eid}", timeout=10)
+    except requests.RequestException as exc:
+        return "unread", f"no answer ({type(exc).__name__})"
+    if r.status_code == 404:
+        return "gone", None
+    if not r.ok:
+        return "unread", f"HTTP {r.status_code}: {(r.text or '')[:200]}"
+    try:
+        rec = r.json()
+    except ValueError:
+        return "unread", "an answer that wasn't JSON"
+    if not isinstance(rec, dict) or str(rec.get("id")) != str(eid):
+        return "unread", "an answer that wasn't the record"
+    return "record", rec
+
+
+def _delete_record(spoolman_url: str, entity: str, eid, made: typing.Optional[dict] = None) -> None:
     """Delete a throwaway record at a test's teardown. Never raises. A delete
     Spoolman refused or didn't answer is a PytestWarning naming the record
     (Group 68.8: it passed in silence, and the record stayed on dev with no word
-    of it); a later run's sweep deletes it by its prefix."""
+    of it); a later run's sweep deletes it by its prefix.
+
+    It reads the record first and deletes it only while it is still the one the
+    test made (the review of Group 68, E2): dev's Spoolman gives a deleted
+    highest id to the next record made, so after a test that deleted its own
+    record, the id can name someone else's by teardown. `made` is the record as
+    Spoolman answered its POST: the record now must have the same `registered`,
+    and either still carry the prefix or have the same name (a spool's
+    comment). With no `made`, the record must carry the prefix. One gone
+    already is fine, and one whose `registered` differs is another record now,
+    left in silence (the test's own is gone). One FCC can't read, and one with
+    the test's `registered` that lost the prefix (a test that renamed it, or,
+    as `registered` is kept to the second, a record made in the same second
+    under the number), is left with a PytestWarning."""
+    state, rec = _record_now(spoolman_url, entity, eid)
+    if state == "gone":
+        return
+    if state == "unread":
+        warnings.warn(pytest.PytestWarning(
+            f"Couldn't read the throwaway {entity} #{eid} on {spoolman_url} before deleting it: "
+            f"{rec}. It stays on dev until a later run's sweep deletes it (once it is an hour old)."))
+        return
+    if made is not None:
+        if not _same_registered(rec, made):
+            return
+        key = "comment" if entity == "spool" else "name"
+        if not (_looks_like_a_test_record(rec, entity) or rec.get(key) == made.get(key)):
+            warnings.warn(pytest.PytestWarning(
+                f"Left the throwaway {entity} #{eid} on {spoolman_url}: it no longer carries the "
+                f"test prefix, so FCC can't tell it from a record made in the same second under "
+                f"its number. Delete it by hand if it is the test's; no sweep will."))
+            return
+    elif not _looks_like_a_test_record(rec, entity):
+        return
     ok, why = _delete_answer(spoolman_url, entity, eid)
     if not ok:
         warnings.warn(pytest.PytestWarning(
@@ -2075,7 +2143,7 @@ def throwaway_filament(require_spoolman: str):
         yield fil
     finally:
         if fid is not None:
-            _delete_record(spoolman_url, "filament", fid)
+            _delete_record(spoolman_url, "filament", fid, made=fil)
 
 
 @pytest.fixture
@@ -2104,7 +2172,7 @@ def throwaway_spool(throwaway_filament, require_spoolman: str):
         yield spool
     finally:
         if sid is not None:
-            _delete_record(spoolman_url, "spool", sid)
+            _delete_record(spoolman_url, "spool", sid, made=spool)
 
 
 def _extras_spool_payload(filament_id, extras: typing.Optional[dict] = None, **kwargs) -> dict:
@@ -2149,7 +2217,7 @@ def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
     test.
     """
     spoolman_url = require_spoolman
-    created_ids: list[int] = []
+    created: list = []
 
     def _make(extras: typing.Optional[dict] = None, **kwargs) -> dict:
         payload = _extras_spool_payload(throwaway_filament.get("id"), extras, **kwargs)
@@ -2159,16 +2227,15 @@ def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
                 f"Could not create throwaway spool with extras: {r.status_code} {r.text}"
             )
         spool = r.json()
-        sid = spool.get("id")
-        if sid is not None:
-            created_ids.append(sid)
+        if spool.get("id") is not None:
+            created.append(spool)
         return spool
 
     try:
         yield _make
     finally:
-        for sid in created_ids:
-            _delete_record(spoolman_url, "spool", sid)
+        for spool in created:
+            _delete_record(spoolman_url, "spool", spool["id"], made=spool)
 
 
 # ---------------------------------------------------------------------------
@@ -2191,8 +2258,13 @@ def throwaway_spool_with_extras(throwaway_filament, require_spoolman: str):
 #     filament filed under a test vendor would lose its own.
 # Only records registered an hour or more before the sweep, so another run going
 # at the same time (another chat's) keeps its live records. A record whose time
-# can't be read stays too, and nothing without the prefix is ever matched. The
-# run's summary lists what the sweep deleted and what Spoolman refused.
+# can't be read stays too, and nothing without the prefix is ever matched. Each
+# record is read again right before its delete and deleted only while it is
+# still the one the list named (the same `registered`, still prefixed), and a
+# vendor only while every filament on it now is one the sweep deleted (the
+# review of Group 68, E2: dev's Spoolman gives a deleted highest id to the next
+# record made). The run's summary lists what the sweep deleted, what Spoolman
+# refused, the young records it left and, with why, the ones it kept (E6).
 #
 # It used to run only with RUN_INTEGRATION, after the first test, listing spools
 # without archived ones and matching them by comment alone, and it skipped
@@ -2221,6 +2293,20 @@ def _registered_at(rec) -> typing.Optional[datetime.datetime]:
     return at
 
 
+def _same_registered(a, b) -> bool:
+    """Whether two records were registered at the same time, to the second:
+    Spoolman keeps `registered` to the second (dev's 0.27.1 writes
+    "2026-02-11T04:07:24Z"), and a POST's answer and a later read could spell
+    one time differently. Two times FCC can't read are compared as written;
+    one it can read and one it can't are not the same."""
+    ta, tb = _registered_at(a), _registered_at(b)
+    if ta is None or tb is None:
+        def raw(rec):
+            return rec.get("registered") if isinstance(rec, dict) else None
+        return ta is None and tb is None and raw(a) == raw(b)
+    return ta.replace(microsecond=0) == tb.replace(microsecond=0)
+
+
 def _record_id(rec) -> typing.Optional[int]:
     """A record's id when it is a whole number (never a bool), else None."""
     eid = rec.get("id") if isinstance(rec, dict) else None
@@ -2230,21 +2316,58 @@ def _record_id(rec) -> typing.Optional[int]:
 def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
     """What the sweep deletes, from Spoolman's spool list (archived ones
     included), filament list and vendor list, at `now` (an aware datetime):
-    {"spool": [...], "filament": [...], "vendor": [...], "young": n}. Each entry
-    is {"id", "name", "after"}: "after" holds the ids of the spools (for a
-    filament) or filaments (for a vendor) that must be deleted first. "young"
-    counts the prefixed records left because they are less than an hour old,
-    or because something on them is."""
+    {"spool": [...], "filament": [...], "vendor": [...], "young": n, "kept":
+    [...]}. Each entry to delete is {"id", "name", "registered", "after"}:
+    "after" holds the ids of the spools (for a filament) or filaments (for a
+    vendor) that must be deleted first, and "registered" the time the list gave,
+    which the record must still have when it is deleted. "young" counts the
+    prefixed records left because they are less than an hour old, or because
+    only such records are on them: a later sweep deletes them. "kept" names,
+    each with why, the prefixed records no sweep deletes as they are (the
+    review of Group 68, E6: they were counted young, or nowhere): Spoolman gave
+    no time FCC can read for it, a record without the prefix is on it, or one
+    of those is."""
     prefix = TEST_RECORD_PREFIX
 
     def named(text):
         return isinstance(text, str) and text.startswith(prefix)
 
-    def old_enough(rec):
+    def age(rec):
+        """'old', 'young', or 'no time'."""
         at = _registered_at(rec)
-        return at is not None and (now - at).total_seconds() >= SWEEP_MIN_AGE_S
+        if at is None:
+            return "no time"
+        return "old" if (now - at).total_seconds() >= SWEEP_MIN_AGE_S else "young"
 
-    plan = {"spool": [], "filament": [], "vendor": [], "young": 0}
+    def label(entity, rid, name):
+        return f"{entity} #{rid} ({name!r})"
+
+    plan = {"spool": [], "filament": [], "vendor": [], "young": 0, "kept": []}
+    # Each record the sweep would take, by id: 'going', 'young' or 'kept'; one
+    # without the prefix is 'foreign'.
+    spool_fate, filament_fate = {}, {}
+
+    def held(entity, rid, name, rec, on_it, fates, what_on_it):
+        """A prefixed filament or vendor: its fate from its own age, then what is
+        on it. Adds it to the plan, young or kept as it goes."""
+        when = age(rec)
+        fate_on = [fates.get(x, "foreign") for x in on_it]
+        if when == "no time":
+            plan["kept"].append(f"{label(entity, rid, name)}: Spoolman gave no time FCC can read for it")
+            return "kept"
+        if "foreign" in fate_on:
+            plan["kept"].append(f"{label(entity, rid, name)}: a {what_on_it} without the prefix is on it")
+            return "kept"
+        if "kept" in fate_on:
+            plan["kept"].append(f"{label(entity, rid, name)}: a {what_on_it} on it is kept")
+            return "kept"
+        if when == "young" or "young" in fate_on:
+            plan["young"] += 1
+            return "young"
+        plan[entity].append({"id": rid, "name": name, "registered": rec.get("registered"),
+                             "after": list(on_it)})
+        return "going"
+
     spools_on = {}
     for spool in spools or []:
         sid = _record_id(spool)
@@ -2257,11 +2380,18 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
         comment = spool.get("comment") if isinstance(spool.get("comment"), str) else ""
         if not (prefix in comment or named(fil.get("name"))):
             continue
-        if not old_enough(spool):
+        name = fil.get("name") or comment
+        when = age(spool)
+        if when == "no time":
+            plan["kept"].append(f"{label('spool', sid, name)}: Spoolman gave no time FCC can read for it")
+            spool_fate[sid] = "kept"
+        elif when == "young":
             plan["young"] += 1
-            continue
-        plan["spool"].append({"id": sid, "name": fil.get("name") or comment, "after": []})
-    spools_going = {e["id"] for e in plan["spool"]}
+            spool_fate[sid] = "young"
+        else:
+            plan["spool"].append({"id": sid, "name": name, "registered": spool.get("registered"),
+                                  "after": []})
+            spool_fate[sid] = "going"
 
     filaments_on = {}
     for fil in filaments or []:
@@ -2274,34 +2404,61 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
             filaments_on.setdefault(vid, []).append(fid)
         if not named(fil.get("name")):
             continue
-        on_it = spools_on.get(fid, [])
-        if not old_enough(fil) or any(sid not in spools_going for sid in on_it):
-            plan["young"] += 1
-            continue
-        plan["filament"].append({"id": fid, "name": fil.get("name"), "after": on_it})
-    filaments_going = {e["id"] for e in plan["filament"]}
+        filament_fate[fid] = held("filament", fid, fil.get("name"), fil, spools_on.get(fid, []),
+                                  spool_fate, "spool")
 
     for vendor in vendors or []:
         vid = _record_id(vendor)
         name = vendor.get("name") if isinstance(vendor, dict) else None
         if vid is None or not named(name) or name == SHARED_TEST_VENDOR:
             continue
-        on_it = filaments_on.get(vid, [])
-        if any(fid not in filaments_going for fid in on_it):
-            continue    # a filament stays on it: a young one, or one without the prefix
-        if not old_enough(vendor):
-            plan["young"] += 1
-            continue
-        plan["vendor"].append({"id": vid, "name": name, "after": on_it})
+        held("vendor", vid, name, vendor, filaments_on.get(vid, []), filament_fate, "filament")
     return plan
+
+
+def _sweep_recheck(spoolman_url: str, entity: str, entry: dict, gone: dict):
+    """Right before a planned delete (the review of Group 68, E2: the sweep
+    deleted by the id its list read gave, so a number Spoolman gave again to a
+    record made meanwhile, another run's or a person's, was deleted as the test
+    record): the record is read again and deleted only while it is still the
+    one planned, the same `registered` and still carrying the prefix; for a
+    vendor, only while every filament on it now is one this sweep deleted
+    (Spoolman deletes a vendor that has filaments and clears their
+    manufacturer). Answers "go", "gone" (Spoolman's 404: deleted meanwhile),
+    ("kept", why) or ("unread", why). One GET and its DELETE still leave a
+    moment between them."""
+    state, rec = _record_now(spoolman_url, entity, entry["id"])
+    if state == "gone":
+        return "gone"
+    if state == "unread":
+        return "unread", f"couldn't read it again before deleting it ({rec})"
+    if not _same_registered(rec, entry):
+        return "kept", "its number names a record made after the sweep read the list"
+    if not _looks_like_a_test_record(rec, entity):
+        return "kept", "it no longer carries the prefix"
+    if entity == "vendor":
+        try:
+            r = requests.get(f"{spoolman_url}/api/v1/filament?vendor.id={entry['id']}", timeout=15)
+            body = r.json() if r.ok else None
+        except (requests.RequestException, ValueError) as exc:
+            return "unread", f"couldn't read its filaments again before deleting it ({type(exc).__name__})"
+        if not isinstance(body, list):
+            return "unread", "couldn't read its filaments again before deleting it"
+        on_it = [f for f in body if isinstance(f, dict) and isinstance(f.get("vendor"), dict)
+                 and str(f["vendor"].get("id")) == str(entry["id"])]
+        if any(_record_id(f) not in gone["filament"] for f in on_it):
+            return "kept", "a filament was put on it after the sweep read the list"
+    return "go"
 
 
 def run_test_record_sweep(spoolman_url: str, now=None) -> dict:
     """Read the three lists and delete what plan_test_record_sweep names, in
-    its order. A filament or vendor is tried only once everything on it was
-    deleted. Answers {"deleted": [...], "refused": [...], "young": n}, each
-    entry a sentence naming the record, or {"unread": why} with nothing
-    deleted when a list couldn't be read. Never raises."""
+    its order, each record read again right before its delete
+    (_sweep_recheck). A filament or vendor is tried only once everything on it
+    was deleted, or found gone. Answers {"deleted": [...], "refused": [...],
+    "young": n, "kept": [...]}, each entry a sentence naming the record, or
+    {"unread": why} with nothing deleted when a list couldn't be read. Never
+    raises."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     lists = {}
     for key, path in (("spool", "spool?allow_archived=true"),
@@ -2320,13 +2477,21 @@ def run_test_record_sweep(spoolman_url: str, now=None) -> dict:
             return {"unread": f"its {key} list wasn't a list"}
         lists[key] = body
     plan = plan_test_record_sweep(lists["spool"], lists["filament"], lists["vendor"], now)
-    out = {"deleted": [], "refused": [], "young": plan["young"]}
+    out = {"deleted": [], "refused": [], "young": plan["young"], "kept": list(plan["kept"])}
     gone = {"spool": set(), "filament": set()}
     for entity, under in (("spool", None), ("filament", "spool"), ("vendor", "filament")):
         for rec in plan[entity]:
             label = f"{entity} #{rec['id']} ({rec['name']!r})"
             if under and any(child not in gone[under] for child in rec["after"]):
                 out["refused"].append(f"{label}: not tried, since a {under} on it is still there")
+                continue
+            check = _sweep_recheck(spoolman_url, entity, rec, gone)
+            if check == "gone":
+                if entity in gone:
+                    gone[entity].add(rec["id"])
+                continue
+            if check != "go":
+                (out["kept"] if check[0] == "kept" else out["refused"]).append(f"{label}: {check[1]}")
                 continue
             ok, why = _delete_answer(spoolman_url, entity, rec["id"])
             if ok:
@@ -2353,8 +2518,8 @@ def _sweep_dev_spoolman(when: str, url: typing.Optional[str] = None) -> None:
 
 def sweep_summary_lines(results) -> typing.List[str]:
     """The run's summary lines for the sweeps' outcomes: one per sweep that
-    deleted, was refused, couldn't read, or left young records; none for a
-    sweep that found nothing."""
+    deleted, was refused, couldn't read, left young records or kept some; none
+    for a sweep that found nothing."""
     lines = []
     for when, res in results:
         at = f"at the {when} of the run"
@@ -2372,6 +2537,10 @@ def sweep_summary_lines(results) -> typing.List[str]:
             lines.append(f"🧹 The test-record sweep {at} left {res['young']} test record(s) less "
                          f"than an hour old (a live run's, maybe this one's): a later run's "
                          f"sweep deletes them if they are still there.")
+        if res.get("kept"):
+            lines.append(f"🧹 The test-record sweep {at} kept {len(res['kept'])} record(s) that no "
+                         f"sweep deletes as they are: " + "; ".join(res["kept"]) + ". Look at them in "
+                         f"dev's Spoolman, and delete any that are a test's by hand.")
     return lines
 
 
