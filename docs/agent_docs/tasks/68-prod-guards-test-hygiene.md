@@ -566,6 +566,7 @@ Half 1's review ran as a workflow (`wf_3d2a45ee-34c`: three finders, a batched v
 | X2 setup_fields said "isn't set up" of a field that is there; B2 the mail was sent without `-job`; B3 three update.sh branches untested | yellow | `71d2e0f7` |
 | The critic: the refresh's dev FCC address could be any host but prod's known ones; `checklist --apply` after the run's end | yellow | `ff2d9d47` |
 | C3 a print end said twice across a restart (older than 68; records kept once) | yellow | filed, `08c21757` |
+| Found while fixing B2, not by the review: on TrueNAS 25.04 and later midclt's `-j` is a flag, so `-job` is a usage error, and after such an upgrade the deploy's stop, start and mail would all fail (`midclt_job` calls again with `-j`) | orange once the NAS is upgraded | `44c87943` |
 
 Half 2's review (68.7 to 68.10) runs after this one.
 
