@@ -572,6 +572,8 @@ Half 2's review (68.7 to 68.10) runs after this one.
 
 ## Owed to CLAUDE.md at the merge
 
+> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item).
+
 - **Testing, "A plain `pytest tests/` run is NOT offline":** the throwaway sweep now runs at the start and end of every run that reaches dev's Spoolman (no longer only with `RUN_INTEGRATION`), and covers archived spools, spools with no comment and test vendors (68.8).
 - **Testing, the scripted-modal bullet ("a test that fills `state.heldSpools` calls `conftest.own_the_buffer`"):** the `page` fixture owns the buffer by default; `@pytest.mark.shared_buffer` is for a test that means dev's (68.7). The "Shared fixtures" bullet loses `with_held_spool`.
 - **Testing, "Host test runs get their own data folder (Group 45.9)":** its "Still not covered" list shrinks to what 68.9 left: `.config_mtime` follows `FCC_DATA_DIR`; a host write to the real `config.json` fails the test; an ad-hoc `import app` on Windows skips the migrations; `__pycache__` stays, and why.
