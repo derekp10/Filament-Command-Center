@@ -12,13 +12,16 @@ Pinned here:
   - a whole setup_fields run over a Spoolman that holds every field as asked POSTs nothing
     ("Already set up."), and every field keeps its order, unit and default value;
   - a field that needs a change (a choice from the CSV it lacks, its label) is POSTed with
-    its order, unit and default value; a missing field is created; a field list that can't
-    be read sends the fields as before, and the run says so;
+    its order, unit and default value; a missing field is created; for a field list that can't
+    be read nothing is sent, and the run counts a problem for it (Group 68's review, B5: it
+    sent the fields as before, every setting reset);
   - no update deletes a field: the three fields FCC retired in March 2026 are left alone,
     and named when they are there;
   - every request setup_fields sends has a timeout;
   - `spoolman_api.field_post_payload`, and the three writers through it (and
-    routes_config_attrs._recreate_field_payload, which keeps its answer).
+    routes_config_attrs._recreate_field_payload, which keeps its answer), a choice field's
+    default keeping only the choices that stay (Group 68's review, B1: Spoolman refuses a
+    default naming a choice the POST doesn't send, after the rebuild's DELETE).
 
 The run is a copy of setup_fields.py in a temp folder, so the choice CSVs on this PC (three
 folders above the repo's copy) are never read: the test places its own. Every request goes
@@ -204,15 +207,40 @@ def test_a_missing_field_is_created(settled, capsys):
     assert "✅ Created." in out
 
 
-def test_a_field_list_it_cant_read_sends_the_fields_as_before_and_says_so(settled, capsys):
-    script, fake, _before = settled
+def test_a_field_list_it_cant_read_sends_nothing_and_counts_a_problem(settled, capsys):
+    """Group 68's review (B5): with a field list it can't read, setup_fields can't tell whether a
+    field is set up as asked, and a POST without its settings resets its place, unit and default.
+    Nothing is sent for that entity, and the run counts one problem for it, so update.sh says the
+    step failed and mails it. RED on ecfdb201: every field went out without its settings."""
+    script, fake, before = settled
     fake.field_reads_fail = True
     ns, out = _run(script, fake, capsys)
-    assert "Couldn't read Spoolman's filament field list (HTTP 503), so this field goes as it always did" in out
-    posted = [b for _e, _k, b in fake.posts]
-    assert posted and all("order" not in b and "unit" not in b for b in posted)
+    assert fake.posts == []
+    assert fake.fields == before, "a setting was changed"
+    assert "Couldn't read Spoolman's filament field list (HTTP 503), so this field wasn't checked or changed" in out
+    unread = sorted(p.split()[1] for p in ns["PROBLEMS"] if p.startswith("Spoolman's "))
+    assert unread == ["filament", "spool", "vendor"], ns["PROBLEMS"]
     # The container_slot migration couldn't check the type: that one is a problem, as before.
-    assert len(ns["PROBLEMS"]) == 1 and "container_slot's type wasn't checked" in ns["PROBLEMS"][0]
+    assert sum("container_slot's type wasn't checked" in p for p in ns["PROBLEMS"]) == 1, ns["PROBLEMS"]
+
+
+def test_one_field_list_it_cant_read_is_never_a_successful_run(settled, capsys):
+    """Group 68's review (B5): the vendor list alone unread (its one field is a text field, so no
+    POST was refused to count) ended "All Fields Configured Successfully!" with the field's
+    settings reset. RED on ecfdb201."""
+    script, fake, before = settled
+    real_get = fake.get
+
+    def get(url, **kw):
+        if str(url).endswith("/api/v1/field/vendor"):
+            return _Resp(503, {"message": "unavailable (test)"})
+        return real_get(url, **kw)
+
+    fake.get = get
+    ns, out = _run(script, fake, capsys)
+    assert fake.posts == []
+    assert ns["PROBLEMS"] and all("vendor field list couldn't be read" in p for p in ns["PROBLEMS"]), ns["PROBLEMS"]
+    assert "All Fields Configured Successfully" not in out
 
 
 def test_no_run_deletes_a_field_and_a_retired_one_is_named(settled, capsys):

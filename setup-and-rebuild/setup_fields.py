@@ -93,6 +93,10 @@ def _forget_field_list(entity_type):
     _FIELD_LISTS.pop(entity_type, None)
 
 
+# The entities whose field list couldn't be read, each counted once in PROBLEMS (Group 68's review).
+_LISTS_UNREAD = set()
+
+
 def _parse_choices(raw):
     """A field's choices as Spoolman gave them: a list (an old Spoolman answered a string)."""
     if isinstance(raw, str):
@@ -148,16 +152,27 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
     Group 68.11: the field is looked up in the entity's field list first (_field_list). One
     already set up as asked is left alone ("Already set up."); any other POST carries the
     order, unit and default value the field has, which Spoolman's POST would otherwise reset.
-    With a list that couldn't be read, the field goes as it always did, and the run says so.
-    Every request has a timeout.
+    With a list that couldn't be read, nothing is sent for the field (Group 68's review, B5: it
+    went as it always had, every setting reset, and the run could still end successful), and the
+    run counts one problem for its entity, so update.sh says it failed and mails it. A rebuild
+    (force_reset) still goes: its migration read the field first. Every request has a timeout.
     """
     print(f"🔧 Processing {entity_type} field: {name} ({key})...")
 
     rows, why = _field_list(entity_type)
     existing = None
+    if why and not force_reset:
+        print(f"   ❌ Couldn't read Spoolman's {entity_type} field list ({why}), so this field wasn't checked"
+              f" or changed: a POST without its settings would reset its place in Spoolman's list, its"
+              f" unit and its default value.")
+        if entity_type not in _LISTS_UNREAD:
+            _LISTS_UNREAD.add(entity_type)
+            _problem(f"Spoolman's {entity_type} field list couldn't be read ({why}), so FCC's {entity_type}"
+                     f" fields weren't checked or set up: run the update again once Spoolman answers")
+        return
     if why:
-        print(f"   ⚠️ Couldn't read Spoolman's {entity_type} field list ({why}), so this field goes as it"
-              f" always did: its place in Spoolman's list, its unit and its default value may be reset.")
+        print(f"   ⚠️ Couldn't read Spoolman's {entity_type} field list ({why}), so this rebuild sends the"
+              f" field without its place in Spoolman's list, its unit and its default value.")
     else:
         existing = next((f for f in rows if f.get("key") == key), None)
 
