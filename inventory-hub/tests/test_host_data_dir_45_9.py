@@ -579,6 +579,18 @@ def test_a_dev_spoolman_url_on_prods_port_is_refused():
 
 # --- the page fixture's teardown ----------------------------------------------
 
+class _TeardownContext:
+    """The stand-in page's context: logs a route put on it, and keeps its handler."""
+
+    def __init__(self, page):
+        self.page = page
+        self.handlers = []
+
+    def route(self, url, handler):
+        self.page.done.append(f"context.route({url})")
+        self.handlers.append(handler)
+
+
 class _TeardownPage:
     """Stands in for a Playwright page at conftest.page's teardown: logs what
     is done to it, and raises where a real one would (unroute_all on a closed
@@ -588,6 +600,7 @@ class _TeardownPage:
         self.done = []
         self.closed = False
         self.browser_gone = browser_gone
+        self.context = _TeardownContext(self)
 
     def on(self, event, handler):
         pass
@@ -611,9 +624,11 @@ class _TeardownPage:
 @pytest.mark.parametrize("screenshot,expected", [
     # Closed first: an un-routed live page's buffer poll or save could reach dev.
     ("off", ["close", "unroute_all(ignoreErrors)"]),
-    # pytest-playwright takes its screenshots from the open page as the context closes.
-    ("only-on-failure", ["unroute_all(ignoreErrors)"]),
-    ("on", ["unroute_all(ignoreErrors)"]),
+    # pytest-playwright takes its screenshots from the open page as the context closes:
+    # the page stays open, and a catch-all on its context aborts every request from
+    # before its routes come off (Group 68.9).
+    ("only-on-failure", ["context.route(**/*)", "unroute_all(ignoreErrors)"]),
+    ("on", ["context.route(**/*)", "unroute_all(ignoreErrors)"]),
 ])
 def test_the_page_fixture_closes_its_page_before_the_routes_come_off(screenshot, expected):
     import inspect
@@ -628,6 +643,38 @@ def test_the_page_fixture_closes_its_page_before_the_routes_come_off(screenshot,
     with pytest.raises(StopIteration):
         next(gen)          # the teardown, raising nothing
     assert page.done == expected
+
+
+def test_under_screenshot_what_the_open_page_sends_is_aborted_quietly():
+    """The context's catch-all aborts a request, and an abort that raises (the
+    context closing) raises nothing out of the handler, where it would surface
+    at the next test's setup (Group 68.9). RED before 68.9: no catch-all."""
+    import inspect
+    import types
+
+    class _Route:
+        def __init__(self, fails):
+            self.fails, self.aborted = fails, False
+
+        def abort(self):
+            self.aborted = True
+            if self.fails:
+                raise RuntimeError("Target page, context or browser has been closed")
+
+    page = _TeardownPage()
+    request = types.SimpleNamespace(
+        node=types.SimpleNamespace(),
+        config=types.SimpleNamespace(getoption=lambda name, default=None: "on" if name == "--screenshot" else default))
+    gen = inspect.unwrap(conftest.page)(page, request)
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(page.context.handlers) == 1, page.done
+    handler = page.context.handlers[0]
+    for fails in (False, True):
+        route = _Route(fails)
+        handler(route)
+        assert route.aborted
 
 
 def test_the_page_fixture_takes_the_routes_off_when_the_close_fails():

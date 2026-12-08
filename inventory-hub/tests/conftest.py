@@ -894,6 +894,15 @@ def browser_context_args(browser_context_args):
     }
 
 
+def _abort_quietly(route):
+    """A request a page sends after its test ended, under --screenshot: aborted,
+    never sent on to dev. It raises nothing, since the context may be closing."""
+    try:
+        route.abort()
+    except Exception:
+        pass
+
+
 @pytest.fixture
 def page(page, request):
     """pytest-playwright's page, logging its network for the failure report
@@ -907,8 +916,13 @@ def page(page, request):
       2 s buffer poll or a buffer save could reach dev's real server before
       pytest-playwright closed it. From the close on, a request a route would
       take is held, never sent. A page the test closed itself is fine. A run
-      that asks pytest-playwright for screenshots (--screenshot) keeps the old
-      order, since they are taken from the open page as its context closes.
+      that asks pytest-playwright for screenshots (--screenshot) keeps the page
+      open, since they are taken from it as its context closes: a catch-all on
+      the context that aborts every request goes on first (the page's own
+      routes still answer before it until they come off; it is asked before
+      any route already on the context), so nothing the page sends once its
+      routes are off reaches dev (Group 68.9: left open and un-routed until
+      the context closed, 9 requests of a 20 ms tick reached dev's FCC).
     - Routes off, errors ignored: a route handler still in route.fetch() when
       its test ended (fixed_title_counts' heartbeat) raised TargetClosedError
       at the NEXT test's setup: the 57.3 sweep's ERROR at setup of an
@@ -944,6 +958,11 @@ def page(page, request):
             page.close()
         except Exception:
             pass    # the browser went away; a page already closed raises nothing
+    else:
+        try:
+            page.context.route("**/*", _abort_quietly)
+        except Exception:
+            pass    # the browser went away
     try:
         page.unroute_all(behavior="ignoreErrors")
     except Exception:
