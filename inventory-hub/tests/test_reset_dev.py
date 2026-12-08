@@ -26,6 +26,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -293,6 +294,13 @@ def _load_refresh(monkeypatch, tmp_path):
     monkeypatch.setattr(mod.urllib.request, "urlopen", tripwire)
     monkeypatch.setattr(mod, "STAGE_DIR", str(tmp_path / "stage"))
     monkeypatch.setattr(mod, "DEV_DATA_DIR", str(tmp_path / "data"))
+    # Group 68.5: pytest's tmp_path sits in this PC's temp folder, which main() refuses as a stage
+    # folder, so the temp folders it knows are made up; and the stage pointer lives in tmp_path, never
+    # in the repo's .captures/.
+    monkeypatch.setattr(mod, "_temp_folders", lambda: [str(tmp_path / "a-temp-folder")], raising=False)
+    monkeypatch.setattr(mod, "CAPTURES_DIR", str(tmp_path / ".captures"), raising=False)
+    monkeypatch.setattr(mod, "STAGE_POINTER", str(tmp_path / ".captures" / "dev-refresh-current.txt"),
+                        raising=False)
     return mod
 
 
@@ -508,6 +516,217 @@ def test_on_a_network_share_it_writes_only_devs_database_and_marker(refresh, mon
 def test_main_refuses_a_stage_folder_on_prods_share_or_off_this_pc(refresh, stage_dir, capsys):
     assert refresh.main(["checklist", "--stage-dir", stage_dir]) == 2
     assert "REFUSED" in capsys.readouterr().out
+
+
+# --- Group 68.5: a stage folder a cleaner can't empty, one per run, that says what it holds ---------
+#
+# The stage folder holds the refresh's only rollback copies (dev's database and data folder, printer
+# logins included) and a full copy of prod's database. It used to be taken from a temp folder without
+# a word, and its default was named for the day the run began, so a phase run after midnight looked
+# in a new, empty folder. Each test here runs the real main() over tmp_path: urlopen is a tripwire, so
+# a refusal that came after a request would fail the test, and a phase main() would run is a stand-in
+# that only notes the folder it was given.
+
+def test_the_temp_folders_it_refuses(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location("refresh_dev_from_prod_fresh", _REFRESH_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setenv("TEMP", str(tmp_path / "temp"))
+    monkeypatch.setenv("TMP", str(tmp_path / "tmp"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "windows"))
+    monkeypatch.setattr(mod.tempfile, "tempdir", str(tmp_path / "pythons-own"))
+    assert mod._temp_folders() == [str(tmp_path / "temp"), str(tmp_path / "tmp"), str(tmp_path / "pythons-own"),
+                                   os.path.join(str(tmp_path / "localappdata"), "Temp"),
+                                   os.path.join(str(tmp_path / "windows"), "Temp")]
+
+
+@pytest.mark.parametrize("where, why", [
+    ("in-temp", "in a temp folder"),
+    ("temp-itself", "in a temp folder"),
+    ("drive-root", "a drive's root"),
+    ("repo", "in the repo outside .captures/"),
+    ("repo-captures-itself", "in the repo outside .captures/"),
+])
+def test_main_refuses_a_stage_folder_a_cleaner_could_empty_or_the_repo_would_publish(refresh, monkeypatch,
+                                                                                    tmp_path, capsys, where, why):
+    monkeypatch.setattr(refresh, "CAPTURES_DIR", os.path.join(refresh.REPO_ROOT, ".captures"))
+    folder = {"in-temp": str(tmp_path / "a-temp-folder" / "dev-refresh-x"),
+              "temp-itself": str(tmp_path / "a-temp-folder"),
+              "drive-root": os.path.splitdrive(str(tmp_path))[0] + "\\" if os.name == "nt" else "C:\\",
+              "repo": os.path.join(refresh.REPO_ROOT, "setup-and-rebuild", "stage"),
+              "repo-captures-itself": os.path.join(refresh.REPO_ROOT, ".captures")}[where]
+    assert refresh.main(["checklist", "--apply", "--stage-dir", folder]) == 2
+    out = capsys.readouterr().out
+    assert "REFUSED: the stage folder" in out and why in out, out
+    assert "Nothing was read or written." in out
+    if where == "in-temp":
+        assert not os.path.exists(folder)
+
+
+def test_a_folder_under_the_repos_captures_is_a_stage_folder(refresh, monkeypatch):
+    monkeypatch.setattr(refresh, "CAPTURES_DIR", os.path.join(refresh.REPO_ROOT, ".captures"))
+    assert refresh.stage_folder_refusal(os.path.join(refresh.REPO_ROOT, ".captures", "dev-refresh-x")) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a Windows junction")
+def test_a_junction_into_a_temp_folder_is_refused_too(refresh, tmp_path):
+    import _winapi
+    temp_stage = tmp_path / "a-temp-folder" / "stage"
+    temp_stage.mkdir(parents=True)
+    link = tmp_path / "looks-local"
+    try:
+        _winapi.CreateJunction(str(temp_stage), str(link))
+    except OSError as exc:
+        pytest.skip(f"no junctions here: {exc}")
+    assert "in a temp folder" in (refresh.stage_folder_refusal(str(link / "dev-refresh-x")) or "")
+
+
+def _note_the_folder(refresh, monkeypatch, phase):
+    """Make `phase` a stand-in that notes the stage folder main() handed it."""
+    seen = []
+    monkeypatch.setitem(refresh.PHASES, phase, lambda args: seen.append(refresh.STAGE_DIR) or 0)
+    return seen
+
+
+@pytest.mark.parametrize("argv", [["swap"], ["verify-spoolman"], ["locations"], ["fixtures"], ["count"],
+                                  ["checklist", "--apply"]])
+def test_a_later_phase_takes_the_runs_folder_from_the_stage_pointer(refresh, monkeypatch, tmp_path, capsys, argv):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)          # nothing named: the pointer decides
+    seen = _note_the_folder(refresh, monkeypatch, argv[0])
+    assert refresh.main(argv) == 2, "no pointer yet"
+    out = capsys.readouterr().out
+    assert "no stage folder for this run: run `stage --apply` first, or name the folder with --stage-dir" in out
+    assert seen == []
+    run = str(tmp_path / ".captures" / "dev-refresh-2026-12-08-010203")
+    refresh.write_stage_pointer(run)
+    assert Path(refresh.STAGE_POINTER).read_text(encoding="utf-8") == run + "\n"
+    assert refresh.main(argv) == 0
+    assert seen == [run], "after midnight, the same folder"
+    other = str(tmp_path / "named")
+    assert refresh.main(argv + ["--stage-dir", other]) == 0
+    assert seen == [run, other], "--stage-dir names another"
+    assert refresh.STAGE_DIR is None, "main() puts STAGE_DIR back as it found it"
+
+
+def test_init_marker_and_a_read_only_checklist_need_no_stage_folder(refresh, monkeypatch, capsys):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    for phase in ("init-marker", "checklist"):
+        seen = _note_the_folder(refresh, monkeypatch, phase)
+        assert refresh.main([phase]) == 0, capsys.readouterr().out
+        assert seen == [None]
+        assert "stage none (this phase uses none)" in capsys.readouterr().out
+    assert not os.path.exists(refresh.STAGE_POINTER)
+
+
+def _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path):
+    """What `stage` reads from the two Spoolmans and prod's share, made up, so its --apply can run
+    here: a prod database file of a few bytes, and answers that pass every check."""
+    prod_db = tmp_path / "prodshare" / "spoolman.db"
+    prod_db.parent.mkdir()
+    prod_db.write_bytes(b"made-up database bytes")
+    monkeypatch.setattr(refresh, "PROD_SPOOLMAN_DB", str(prod_db))
+    monkeypatch.setattr(refresh, "spoolman_info", lambda url: {"version": "0.27.1", "db_type": "sqlite"})
+    monkeypatch.setattr(refresh, "side_files", lambda path: [])
+    monkeypatch.setattr(refresh, "spoolman_lists", lambda url: {"vendor": [], "filament": [], "spool": []})
+    monkeypatch.setattr(refresh, "identity_from_lists", lambda lists: {"spool": [0, 0]})
+    monkeypatch.setattr(refresh, "read_prod_locations", lambda: ([], {"rows": 0, "mtime": "2026-12-08T01:00:00"}))
+    monkeypatch.setattr(refresh, "prod_data_listing", lambda: ({}, None))
+    monkeypatch.setattr(refresh, "prod_hidden_choices", lambda: None)
+    monkeypatch.setattr(refresh, "db_report", lambda path: {"integrity": "ok", "tables": {
+        "vendor": {"rows": 0}, "filament": {"rows": 0}, "spool": {"rows": 0}}})
+    monkeypatch.setattr(refresh, "get_json", lambda url: [])
+
+
+def test_stage_makes_a_folder_per_run_and_names_it_in_the_pointer(refresh, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path)
+    captures = Path(refresh.CAPTURES_DIR)
+    assert refresh.main(["stage"]) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"\| stage .*dev-refresh-\d{4}-\d{2}-\d{2}-\d{6}", out), out
+    assert not captures.exists(), "a dry run writes nothing, the pointer included"
+
+    earlier = str(captures / "dev-refresh-2026-11-13-090000")
+    refresh.write_stage_pointer(earlier)
+    assert refresh.main(["stage", "--apply"]) == 0, capsys.readouterr().out
+    out = capsys.readouterr().out
+    run = Path(refresh.read_stage_pointer())
+    assert run.parent == captures and re.fullmatch(r"dev-refresh-\d{4}-\d{2}-\d{2}-\d{6}", run.name), run
+    assert (run / "prod-spoolman.db").read_bytes() == b"made-up database bytes"
+    assert (run / "stage-report.json").exists()
+    assert f"the last run's stage folder, {earlier}, stays as it is" in out
+    assert "the only rollback copies" in out and "then delete it" in out
+
+
+def _stand_in_for_seeds(refresh, monkeypatch, problems=()):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        out = ("captured" if "--capture" in cmd else
+               "locations.json already matches seed\n0 drifted\n0 drifted\n0 drifted\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(refresh, "subprocess", types.SimpleNamespace(run=run, CompletedProcess=None))
+    monkeypatch.setattr(refresh, "conftest_constants", lambda: {"baselines": {}})
+    monkeypatch.setattr(refresh, "check_seeds", lambda baselines: (list(problems), "made-up seeds"))
+    return calls
+
+
+def _a_run_in_progress(refresh, tmp_path):
+    run = tmp_path / ".captures" / "dev-refresh-2026-12-08-010203"
+    run.mkdir(parents=True)
+    (run / "stage-report.json").write_text(json.dumps({"at": "2026-12-08T01:02:03"}), encoding="utf-8")
+    refresh.write_stage_pointer(str(run))
+    return run
+
+
+def test_seeds_marks_the_run_finished_and_removes_the_pointer(refresh, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    run = _a_run_in_progress(refresh, tmp_path)
+    _stand_in_for_seeds(refresh, monkeypatch)
+    assert refresh.main(["seeds"]) == 0
+    assert os.path.exists(refresh.STAGE_POINTER), "a dry run leaves the pointer"
+    assert refresh.main(["seeds", "--apply"]) == 0, capsys.readouterr().out
+    assert not os.path.exists(refresh.STAGE_POINTER)
+    report = json.loads((run / "stage-report.json").read_text(encoding="utf-8"))
+    assert report["finished"]["by"] == "seeds --apply" and report["at"] == "2026-12-08T01:02:03"
+    out = capsys.readouterr().out
+    assert f"This refresh is finished. Its stage folder, {run}, stays" in out and "then delete it" in out
+    assert run.exists(), "the folder and its rollback copies stay"
+
+
+def test_seeds_that_didnt_pass_keep_the_pointer(refresh, monkeypatch, tmp_path):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    run = _a_run_in_progress(refresh, tmp_path)
+    _stand_in_for_seeds(refresh, monkeypatch, problems=["made-up problem"])
+    assert refresh.main(["seeds", "--apply"]) == 3
+    assert refresh.read_stage_pointer() == str(run)
+    assert "finished" not in json.loads((run / "stage-report.json").read_text(encoding="utf-8"))
+
+
+def test_seeds_with_no_run_in_progress_still_run(refresh, monkeypatch, capsys):
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    _stand_in_for_seeds(refresh, monkeypatch)
+    assert refresh.main(["seeds", "--apply"]) == 0
+    assert "No stage pointer" in capsys.readouterr().out
+
+
+def test_the_help_says_what_the_stage_folder_holds_and_when_to_delete_it(refresh, capsys):
+    with pytest.raises(SystemExit):
+        refresh.main(["--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "dev-refresh-current.txt" in out and "the only rollback copies" in out and "then delete it" in out
+    assert "Never a temp folder, a drive's root, or the repo outside .captures/" in out
+    with pytest.raises(SystemExit):
+        refresh.main(["swap", "--help"])
+    raw = capsys.readouterr().out
+    out = " ".join(raw.split())
+    assert "--stage-dir" in out and "Never a temp folder" in out
+    assert "dev-refresh-current.txt" in "".join(raw.split()), "argparse may wrap the name at its hyphen"
+    doc = " ".join(refresh.__doc__.split())
+    assert "THE STAGE FOLDER" in doc and "printer logins and config.json.bak included" in doc
 
 
 # --- the dev marker and the swap's target guards (round 2) -------------------------------------

@@ -52,7 +52,8 @@ run had written by then ("nothing was written" when that is so). Run them in thi
                        at the same moment (a stripped copy, no logins, goes to the stage folder as
                        prod-locations-at-stage.json: what `locations` builds from), and snapshots
                        dev Spoolman's counts and max ids for the swap's identity guard. Writes only
-                       in the stage folder.
+                       in the stage folder, a new one per run, which it names in the stage pointer
+                       (THE STAGE FOLDER, below).
    2. -- a person stops the dev Spoolman app in TrueNAS (never the prod one), right after
          `stage`: a write to dev in between (a test run) makes the swap's identity guard refuse --
    3. swap             dev Spoolman DOWN, prod UP. Refuses unless: dev doesn't answer and prod
@@ -91,6 +92,8 @@ run had written by then ("nothing was written" when that is so). Run them in thi
                        printer_creds, and takes archived spools too) and checks it. The snapshot
                        lives only on the PC that made it: it is a copy of the real inventory and
                        the repo is public, so git ignores it (setup-and-rebuild/seeds/README.md).
+                       Once it passes with --apply, it marks the run finished in the stage report
+                       and removes the stage pointer.
       checklist        any time, read-only: the Bulk Move checklist's starting state on dev
                        (Feature-Buglist.md, PENDING DEREK).
 
@@ -108,6 +111,21 @@ DEV'S OWN PIECES (`locations`):
 DEV'S FCC STATE: the review cards (pending_cancel_deducts.json) and the fetch queue are emptied
 after the backup, because dev's spools now carry prod's charges and applying a dev-only card
 would charge twice. The deduct ledger and the print latch stay.
+
+THE STAGE FOLDER (Group 68.5) holds what the refresh can't do without: a full copy of prod's
+database (prod-spoolman.db) and copies of prod's locations, and dev's database and data folder as
+they were before the refresh (dev-spoolman-before.db, dev-data-before/): the refresh's only
+rollback copies, printer logins and config.json.bak included. So:
+  - One folder per run. `stage --apply` makes .captures/dev-refresh-<date>-<time>/ and names it in
+    the stage pointer, .captures/dev-refresh-current.txt; every later phase that uses the folder
+    reads it from there (one run after midnight finds the same folder), and refuses when there is
+    none. `seeds --apply`, once it passes, marks the run finished in the stage report and removes
+    the pointer. --stage-dir or FCC_REFRESH_STAGE_DIR names a folder instead. init-marker uses none.
+  - Never in a temp folder (TEMP, TMP, Python's temp folder, %LOCALAPPDATA%\\Temp,
+    %SystemRoot%\\Temp), where a cleaner may empty it between phases or during the swap's copy;
+    never a drive's root; never in the repo outside .captures/ (the repo is public; git ignores
+    .captures/).
+  - Keep it until every phase has passed and dev has run a few days, then delete it.
 
 ROLLBACK: Spoolman: stop the dev app, copy <stage>/dev-spoolman-before.db over dev's
 spoolman.db the same way (shutil.copyfile), start it. FCC: docker stop inventory_hub, copy
@@ -197,8 +215,19 @@ DEV_SPOOLMAN_DB = _env("FCC_REFRESH_DEV_SPOOLMAN_DB", r"\\TRUENAS\App_Data\Spool
 PROD_FCC_DATA_DIR = _env("FCC_REFRESH_PROD_FCC_DATA_DIR",
                          r"\\TRUENAS\App_Data\InventoryHub\inventory-hub\data")
 DEV_DATA_DIR = _env("FCC_REFRESH_DEV_DATA_DIR", os.path.join(HUB_DIR, "data"))
-STAGE_DIR = _env("FCC_REFRESH_STAGE_DIR",
-                 os.path.join(REPO_ROOT, ".captures", "dev-refresh-" + datetime.date.today().isoformat()))
+CAPTURES_DIR = os.path.join(REPO_ROOT, ".captures")      # git-ignored; the only place in the repo for a stage
+# The stage pointer (Group 68.5): `stage --apply` names this run's stage folder here, every later
+# phase that uses the folder reads it, and `seeds --apply` removes it once the run has passed. (The
+# folder used to be named for the day the run started, so a phase run after midnight looked in a
+# new, empty one.)
+STAGE_POINTER = os.path.join(CAPTURES_DIR, "dev-refresh-current.txt")
+# None until main() works it out: FCC_REFRESH_STAGE_DIR or --stage-dir name one; else `stage` makes a
+# new one and the later phases read the stage pointer.
+STAGE_DIR = os.environ.get("FCC_REFRESH_STAGE_DIR") or None
+# What the folder holds, said by --help, `stage` and `seeds`.
+STAGE_FOLDER_HOLDS = ("It holds a full copy of prod's database, copies of prod's locations, and dev's database "
+                      "and data folder as they were before the refresh: the only rollback copies, printer logins "
+                      "included. Keep it until every phase has passed and dev has run a few days, then delete it.")
 
 # What prod is lives in inventory-hub/prod_guard.py (Group 68.4); these names stay for this
 # script's readers. Prod's share folders: never written, whatever the env says, on any host name.
@@ -313,7 +342,7 @@ def _guard_write(path):
     that don't). Prod's share: never. A network (UNC) path: only dev Spoolman's database file and
     dev's marker beside it, an allowlist, so another share or another name for prod's dataset is
     refused too. This PC: only the stage folder and dev's data folder (or those two files, when a
-    test points them here)."""
+    test points them here), and the stage pointer (one file in .captures/)."""
     if is_prod_path(path):
         raise Refused("refusing to write %s: it is on prod's share, which is read-only" % path)
     if is_prod_path(DEV_SPOOLMAN_DB):
@@ -325,11 +354,14 @@ def _guard_write(path):
     if any(_kind(n) != "local" for n in spellings):
         raise Refused("refusing to write %s: it is outside the two files this script writes on a network "
                       "share, dev Spoolman's database (%s) and its marker" % (path, DEV_SPOOLMAN_DB))
-    folders = [f for d in (STAGE_DIR, DEV_DATA_DIR) for f in _spellings(d)]
+    folders = [f for d in (STAGE_DIR, DEV_DATA_DIR) if d for f in _spellings(d)]
     if all(any(_is_under(n, f) for f in folders) for n in spellings):
         return
-    raise Refused("refusing to write %s: outside the stage folder (%s), dev's data folder (%s) "
-                  "and dev Spoolman's database" % (path, STAGE_DIR, DEV_DATA_DIR))
+    pointer = set(_spellings(STAGE_POINTER))
+    if all(n in pointer for n in spellings):
+        return
+    raise Refused("refusing to write %s: outside the stage folder (%s), dev's data folder (%s), "
+                  "dev Spoolman's database and the stage pointer" % (path, STAGE_DIR or "none", DEV_DATA_DIR))
 
 
 def _write_new_file(path, text):
@@ -345,6 +377,93 @@ def _write_new_file(path, text):
 def _makedirs(path):
     _guard_write(os.path.join(path, "_"))
     os.makedirs(path, exist_ok=True)
+
+
+def _temp_folders():
+    """This PC's temp folders, where a cleaner may empty a stage folder between phases: TEMP, TMP,
+    Python's own, %LOCALAPPDATA%\\Temp and %SystemRoot%\\Temp (read when asked)."""
+    found = [os.environ.get("TEMP"), os.environ.get("TMP"), tempfile.gettempdir()]
+    for var in ("LOCALAPPDATA", "SystemRoot"):
+        base = os.environ.get(var)
+        if base:
+            found.append(os.path.join(base, "Temp"))
+    return [f for f in found if f]
+
+
+def stage_folder_refusal(path):
+    """Why `path` can't be a stage folder, or None (Group 68.5). main() has refused prod's share and
+    anything off this PC already. Each spelling counts, so a junction or a mapped drive is read too."""
+    names = _spellings(path)
+    for n in names:
+        if not ntpath.splitdrive(n)[1].strip("\\"):
+            return "it is a drive's root"
+    for temp in _temp_folders():
+        if any(_is_under(n, t) for n in names for t in _spellings(temp)):
+            return ("it is in a temp folder (%s), which a cleaner may empty between phases, and it holds the "
+                    "refresh's only rollback copies" % temp)
+    repo, captures = _spellings(REPO_ROOT), _spellings(CAPTURES_DIR)
+    for n in names:
+        in_captures = any(_is_under(n, c) and n != c for c in captures)
+        if any(_is_under(n, r) for r in repo) and not in_captures:
+            return ("it is in the repo outside .captures/: the repo is public, and the folder holds prod's "
+                    "database and dev's printer logins")
+    return None
+
+
+def new_stage_dir():
+    """This run's stage folder, named for the moment `stage` runs: .captures/dev-refresh-<date>-<time>."""
+    return os.path.join(CAPTURES_DIR, "dev-refresh-" + datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S"))
+
+
+def read_stage_pointer():
+    """The stage folder the stage pointer names, or None when there is no pointer."""
+    try:
+        with open(STAGE_POINTER, encoding="utf-8") as fh:
+            folder = fh.read().strip()
+    except FileNotFoundError:
+        return None
+    return folder or None
+
+
+def write_stage_pointer(folder):
+    """Name `folder` in the stage pointer, for the later phases (a temp file, then a replace)."""
+    _guard_write(STAGE_POINTER)
+    where = os.path.dirname(STAGE_POINTER)
+    os.makedirs(where, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=where, prefix=".refresh-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(folder + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, STAGE_POINTER)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    _wrote(STAGE_POINTER)
+
+
+def finish_stage_run():
+    """After `seeds --apply` passes: mark the run finished in its stage report and remove the stage
+    pointer, so the next refresh starts a folder of its own. The folder stays, with what it holds."""
+    if not STAGE_DIR:
+        _say("No stage pointer (%s), so no stage folder to mark finished." % STAGE_POINTER)
+        return
+    report = stage_path(STAGE_REPORT)
+    if os.path.exists(report):
+        try:
+            rep = load_json(report)
+        except ValueError as exc:
+            _say("Couldn't read %s (%s), so the finish isn't noted there." % (report, exc))
+        else:
+            rep["finished"] = {"at": _now(), "by": "seeds --apply"}
+            _write_json(report, rep)
+    pointed = read_stage_pointer()
+    if pointed and set(_spellings(pointed)) & set(_spellings(STAGE_DIR)):
+        _guard_write(STAGE_POINTER)
+        os.remove(STAGE_POINTER)
+        _wrote("removed %s" % STAGE_POINTER)
+    _say("This refresh is finished. Its stage folder, %s, stays: %s" % (STAGE_DIR, STAGE_FOLDER_HOLDS))
 
 
 def _write_text_atomic(path, text, record=True):
@@ -1051,6 +1170,11 @@ def phase_stage(args):
         return 0
 
     _makedirs(STAGE_DIR)
+    earlier = read_stage_pointer()
+    write_stage_pointer(STAGE_DIR)
+    _say("stage folder: %s (named in %s, where the later phases find it)" % (STAGE_DIR, STAGE_POINTER))
+    if earlier and not set(_spellings(earlier)) & set(_spellings(STAGE_DIR)):
+        _say("  the last run's stage folder, %s, stays as it is" % earlier)
     st0 = os.stat(PROD_SPOOLMAN_DB)
     _guard_write(dest)
     try:
@@ -1078,6 +1202,7 @@ def phase_stage(args):
     _say("copied prod db: %s | integrity %s | counts match the API: %s"
          % (rep["prod_db"], rep["integrity"], rep["counts_match"]))
     _say("stage report: %s" % stage_path(STAGE_REPORT))
+    _say("The stage folder: %s" % STAGE_FOLDER_HOLDS)
     _say("\nNEXT: stop the dev Spoolman app in TrueNAS (NOT prod's), then run `swap --apply`.")
     return 0 if rep["integrity"] == "ok" and rep["counts_match"] else 4
 
@@ -2357,6 +2482,8 @@ def phase_seeds(args):
     if args.apply:
         _say("The seeds stay on this PC, in %s (git-ignored since 2026-11-13): they copy the real inventory, "
              "and the repo is public. See setup-and-rebuild/seeds/README.md." % SEEDS_DIR)
+        if not problems:
+            finish_stage_run()
     return 0 if not problems else 3
 
 
@@ -2406,6 +2533,13 @@ PHASES = {"init-marker": phase_init_marker, "stage": phase_stage, "swap": phase_
           "verify-spoolman": phase_verify_spoolman, "locations": phase_locations, "fixtures": phase_fixtures,
           "count": phase_count, "seeds": phase_seeds, "checklist": phase_checklist}
 
+# How each phase uses the stage folder when none is named (Group 68.5): "new", `stage` makes this
+# run's; "run", the run's, from the stage pointer (refused when there is none); "apply", the run's, but
+# only with --apply (checklist saves its state there then); "finish", the run's when there is one
+# (`seeds --apply` marks it finished); None, no folder.
+STAGE_USE = {"init-marker": None, "stage": "new", "swap": "run", "verify-spoolman": "run", "locations": "run",
+             "fixtures": "run", "count": "run", "seeds": "finish", "checklist": "apply"}
+
 EPILOG = """\
 Run order (every phase is a dry run without --apply; the module docstring has the details):
   0. init-marker      once per dev Spoolman data folder, after proving the folder is dev's:
@@ -2423,7 +2557,11 @@ Run order (every phase is a dry run without --apply; the module docstring has th
                       dev Spoolman UP. Read-only.
   9. seeds            last: dev Spoolman UP and dev FCC's data refreshed.
      checklist        any time: dev Spoolman UP. Read-only.
-"""
+
+The stage folder: `stage --apply` makes .captures/dev-refresh-<date>-<time>/ and names it in
+.captures/dev-refresh-current.txt, where the later phases find it; `seeds --apply` removes that
+pointer once it passes. Never a temp folder, a drive's root, or the repo outside .captures/.
+""" + STAGE_FOLDER_HOLDS + "\n"
 
 
 def _written_words():
@@ -2449,10 +2587,23 @@ def failure_line(exc, phase):
 
 
 def main(argv=None):
+    """Run one phase. STAGE_DIR is put back as it was afterwards, so a folder one call worked out (from
+    the stage pointer, or a new one for `stage`) is never the next call's in the same process."""
+    global STAGE_DIR
+    entry = STAGE_DIR
+    try:
+        return _main(argv)
+    finally:
+        STAGE_DIR = entry
+
+
+def _main(argv=None):
     global STAGE_DIR
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--apply", action="store_true", help="Write. Without it every phase is a dry run.")
-    common.add_argument("--stage-dir", help="The stage folder (default %s, or FCC_REFRESH_STAGE_DIR)." % STAGE_DIR)
+    common.add_argument("--stage-dir", help="This run's stage folder, instead of the one `stage --apply` made and "
+                                            "named in %s (or FCC_REFRESH_STAGE_DIR). Never a temp folder, a "
+                                            "drive's root, or the repo outside .captures/." % STAGE_POINTER)
     ap = argparse.ArgumentParser(prog="refresh_dev_from_prod.py",
                                  description="Refresh dev's data from prod, read-only on prod (Group 45.6 / 45.7).",
                                  epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2483,6 +2634,22 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.stage_dir:
         STAGE_DIR = args.stage_dir
+    use = STAGE_USE.get(args.phase)
+    if not STAGE_DIR:
+        if use == "new":
+            STAGE_DIR = new_stage_dir()
+        elif use in ("run", "finish") or (use == "apply" and args.apply):
+            try:
+                STAGE_DIR = read_stage_pointer()
+            except OSError as exc:
+                _say("REFUSED: couldn't read the stage pointer, %s (%s). Nothing was read or written."
+                     % (STAGE_POINTER, _reason_text(exc)))
+                return 2
+            if not STAGE_DIR and use != "finish":
+                _say("REFUSED: no stage folder for this run: run `stage --apply` first, or name the folder with "
+                     "--stage-dir. (%s names the run's folder once `stage --apply` has made it.) Nothing was "
+                     "read or written." % STAGE_POINTER)
+                return 2
     why = dev_spoolman_refusal(DEV_SPOOLMAN_URL)
     if why:
         _say("REFUSED: DEV_SPOOLMAN_URL (%s) can't be dev Spoolman: %s. Nothing was read or written."
@@ -2494,6 +2661,8 @@ def main(argv=None):
              % (DEV_FCC_URL, why))
         return 2
     for name, value in (("stage folder", STAGE_DIR), ("dev data folder", DEV_DATA_DIR)):
+        if not value:
+            continue
         if is_prod_path(value):
             _say("REFUSED: the %s (%s) is on prod's share." % (name, value))
             return 2
@@ -2501,8 +2670,13 @@ def main(argv=None):
             _say("REFUSED: the %s (%s) isn't on this PC: on a network share this script writes only dev "
                  "Spoolman's database and its marker." % (name, value))
             return 2
+    why = stage_folder_refusal(STAGE_DIR) if STAGE_DIR else None
+    if why:
+        _say("REFUSED: the stage folder (%s) can't be used: %s. Nothing was read or written." % (STAGE_DIR, why))
+        return 2
     del WRITTEN[:]
-    _say("refresh_dev_from_prod %s%s | stage %s" % (args.phase, "" if args.apply else " (DRY RUN)", STAGE_DIR))
+    _say("refresh_dev_from_prod %s%s | stage %s" % (args.phase, "" if args.apply else " (DRY RUN)",
+                                                    STAGE_DIR or "none (this phase uses none)"))
     try:
         return PHASES[args.phase](args)
     except Refused as exc:
