@@ -17,6 +17,11 @@ Pinned here:
     sent the fields as before, every setting reset);
   - no update deletes a field: the three fields FCC retired in March 2026 are left alone,
     and named when they are there;
+  - a field that is there and that Spoolman wouldn't update is said as such, with what it
+    keeps (its label, its type, the choices it lacks), and the run's last lines say only this
+    list names it; a field that isn't there is "isn't set up", and one whose POST got no answer
+    "may not be" (Group 68's review, X2: every refusal read "isn't set up", and pointed at FCC's
+    next start, which checks only that a field is there);
   - every request setup_fields sends has a timeout;
   - `spoolman_api.field_post_payload`, and the three writers through it (and
     routes_config_attrs._recreate_field_payload, which keeps its answer), a choice field's
@@ -241,6 +246,108 @@ def test_one_field_list_it_cant_read_is_never_a_successful_run(settled, capsys):
     assert fake.posts == []
     assert ns["PROBLEMS"] and all("vendor field list couldn't be read" in p for p in ns["PROBLEMS"]), ns["PROBLEMS"]
     assert "All Fields Configured Successfully" not in out
+
+
+def _refusing(fake, refuse, answer=None, error=None):
+    """fake's POST, with the field POSTs `refuse` names ((entity, key) pairs) refused with
+    `answer` (a _Resp) or raising `error`, as a Spoolman that won't take them; the rest go on."""
+    real_post = fake.post
+
+    def post(url, json=None, **kw):  # noqa: A002
+        m = FIELD_PATH.search(fake._path(url))
+        if m and m.groups() in refuse:
+            fake.posts.append((*m.groups(), copy.deepcopy(json)))
+            if error is not None:
+                raise error
+            return answer
+        return real_post(url, json=json, **kw)
+
+    fake.post = post
+
+
+def test_a_choice_spoolman_wont_add_says_the_field_couldnt_be_updated_and_what_it_lacks(tmp_path, capsys):
+    """The field is there: only its update was refused. It keeps its old list, so a save that
+    uses the new choice fails, and only this run's list says so: FCC's start checks that a
+    field is there, never its choices. RED on a71a3371: "isn't set up", and "FCC's next start
+    says in its Activity Log which of its fields aren't set up"."""
+    script = _copy_script(tmp_path, lists_csv="Filament Attributes,TPU Shore\nSilk,95A\n")
+    fake = SpoolmanFields()
+    _run(script, fake, capsys)
+    _settled(fake)
+    fake.field("filament", "filament_attributes")["choices"].remove("Silk")
+    fake.posts.clear()
+    _refusing(fake, {("filament", "filament_attributes")}, _Resp(500, {"message": "database is locked"}))
+    ns, out = _run(script, fake, capsys)
+    assert [(e, k) for e, k, _b in fake.posts] == [("filament", "filament_attributes")]
+    assert ns["PROBLEMS"] == [
+        'filament field filament_attributes (“Filament Attributes”) couldn\'t be updated: Spoolman answered '
+        'HTTP 500: {"message": "database is locked"}. Spoolman keeps it as it was: its choices lack “Silk”, so '
+        'a save that uses a choice it lacks fails'], ns["PROBLEMS"]
+    assert "isn't set up" not in out
+    assert ("   A field that couldn't be updated keeps what Spoolman had: FCC's start checks that each of its "
+            "fields is there, never its type or its choices, so a new choice or type it refused is named only "
+            "here.") in out
+    assert "FCC's next start says in its Activity Log" not in out
+
+
+def test_a_label_spoolman_wont_take_says_saves_still_work(settled, capsys):
+    script, fake, _before = settled
+    fake.field("filament", "nozzle_temp_max")["name"] = "Nozzle Max (old label)"
+    _refusing(fake, {("filament", "nozzle_temp_max")}, _Resp(400, {"message": "name too long (test)"}))
+    ns, _out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == [
+        'filament field nozzle_temp_max (“Nozzle Temp Max”) couldn\'t be updated: Spoolman answered HTTP 400: '
+        '{"message": "name too long (test)"}. Spoolman keeps it as it was: its label stays “Nozzle Max (old '
+        'label)”. Saves still work: only Spoolman\'s own label is out of date'], ns["PROBLEMS"]
+    assert fake.field("filament", "nozzle_temp_max")["name"] == "Nozzle Max (old label)"
+
+
+def test_a_type_spoolman_wont_change_names_the_type_it_keeps(settled, capsys):
+    script, fake, _before = settled
+    fake.field("spool", "spool_temp")["field_type"] = "integer"
+    _refusing(fake, {("spool", "spool_temp")}, _Resp(400, {"message": "Field type cannot be changed (test)"}))
+    ns, _out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == [
+        'spool field spool_temp (“Temp Resistance”) couldn\'t be updated: Spoolman answered HTTP 400: '
+        '{"message": "Field type cannot be changed (test)"}. Spoolman keeps it as it was: its type stays '
+        'integer, so a save FCC makes of it may fail'], ns["PROBLEMS"]
+
+
+def test_a_missing_field_spoolman_refuses_isnt_set_up_and_fccs_start_names_it(settled, capsys):
+    """Passes on a71a3371 by design (its words are the ones before): the field isn't there, so
+    every save that carries it fails, and FCC's next start names it."""
+    script, fake, _before = settled
+    fake.fields["vendor"] = []
+    _refusing(fake, {("vendor", "website")}, _Resp(500, {"message": "database is locked"}))
+    ns, out = _run(script, fake, capsys)
+    assert ns["PROBLEMS"] == [
+        'vendor field website (“Vendor Website”) isn\'t set up: Spoolman answered HTTP 500: '
+        '{"message": "database is locked"}'], ns["PROBLEMS"]
+    assert ("   Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log"
+            " which of its fields aren't set up in Spoolman.") in out
+    assert "named only here" not in out
+
+
+def test_a_post_that_got_no_answer_says_the_field_may_not_be_set_up_or_updated(settled, capsys):
+    """A POST with no answer may have landed. RED on a71a3371: "isn't set up: Spoolman didn't
+    answer", of a field that was there and of one that may now be."""
+    import requests as real_requests
+
+    script, fake, _before = settled
+    fake.fields["vendor"] = []
+    fake.field("filament", "nozzle_temp_max")["name"] = "Nozzle Max (old label)"
+    _refusing(fake, {("vendor", "website"), ("filament", "nozzle_temp_max")},
+              error=real_requests.ReadTimeout("Read timed out. (read timeout=15)"))
+    ns, out = _run(script, fake, capsys)
+    assert sorted(ns["PROBLEMS"]) == [
+        "filament field nozzle_temp_max (“Nozzle Temp Max”) may not have been updated: Spoolman didn't answer "
+        "(Read timed out. (read timeout=15)). If it wasn't, Spoolman keeps it as it was: its label stays “Nozzle "
+        "Max (old label)”. Saves still work: only Spoolman's own label is out of date",
+        "vendor field website (“Vendor Website”) may not be set up: Spoolman didn't answer (Read timed out. (read "
+        "timeout=15))",
+    ], ns["PROBLEMS"]
+    assert "Every save that uses a field that isn't set up fails." in out
+    assert "named only here" in out
 
 
 def test_no_run_deletes_a_field_and_a_retired_one_is_named(settled, capsys):

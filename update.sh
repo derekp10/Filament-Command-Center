@@ -10,7 +10,8 @@
 # ERRORS" with exit status 1. A failed backup, fetch or checkout stops the update there: up to the
 # checkout nothing has changed, and a checkout that failed may have left the folder part old, part
 # new, which a restart would run. A failed field setup still restarts the app: the files are new by
-# then, and FCC's start says in its Activity Log which of its fields aren't set up.
+# then. Its mail carries setup_fields' own last lines, which name each field it couldn't set up or
+# update (FCC's start names only a field that isn't in Spoolman at all).
 #
 # Everything runs inside main(), which bash reads whole before it runs any of it: the checkout
 # replaces this very file, and a change to it can't change what this run does. A change to this file
@@ -32,15 +33,22 @@ last_lines() {
 }
 
 # Mail $1 (the subject) and $2 (the text) through TrueNAS, as the backup's failure always was.
-# python3 writes the JSON, so a quote or a line break in the text can't break it.
+# python3 writes the JSON, so a quote or a line break in the text can't break it. mail.send is a
+# TrueNAS job: -job waits for the send, as app.stop and app.start below do (without it midclt answers
+# as soon as the mail is queued, so a send that failed was never seen: Group 68's review, B2). A failed
+# send is said with TrueNAS's first line (its trace follows on the lines after), and so is a send that
+# answered False, which mail.send does when TrueNAS's network settings don't allow mail.
 send_mail() {
-    local json
+    local json out first
     json=$(python3 -c 'import json, sys; print(json.dumps({"subject": sys.argv[1], "text": sys.argv[2]}))' "$1" "$2" 2>/dev/null)
     if [ -z "$json" ]; then
         json='{"subject": "Filament Command Center update: a step failed", "text": "A step of the Filament Command Center update failed, and the details could not be put in this mail. The output of the cron job has them."}'
     fi
-    if ! midclt call mail.send "$json" > /dev/null; then
-        echo "   ⚠️ TrueNAS wouldn't send the mail about it."
+    if ! out=$(midclt call -job mail.send "$json" 2>&1); then
+        first=$(printf '%s\n' "$out" | head -n 1)
+        echo "   ⚠️ TrueNAS couldn't send the mail about it${first:+: $first}."
+    elif [ "$(printf '%s\n' "$out" | tail -n 1)" = "False" ]; then
+        echo "   ⚠️ TrueNAS didn't send the mail about it: it answered False, as it does when its network settings don't allow mail (Network, Global Configuration, Outbound Network)."
     fi
 }
 
@@ -74,7 +82,7 @@ $(last_lines "$2")"
 }
 
 main() {
-    local out status log commit
+    local out status log commit where
 
     echo "🚀 STARTED: Auto-Update Sequence"
 
@@ -149,9 +157,15 @@ main() {
         status=$?
     fi
     if [ "$status" -ne 0 ]; then
+        # Its own last lines name each field it couldn't set up or update and why (Group 68's review,
+        # X2: this pointed at FCC's next start, which names only a field that isn't in Spoolman at all).
         out=""
-        [ -n "$log" ] && out=$(cat "$log")
-        problem "Setting up FCC's fields in Spoolman failed (setup-and-rebuild/setup_fields.py ended with status $status), so some of them may not be set up, and every save that uses one of them fails. FCC's next start says in its Activity Log which aren't set up." \
+        where="its own lines in the cron job's output say what went wrong"
+        if [ -n "$log" ]; then
+            out=$(cat "$log")
+            where="its last lines say what went wrong"
+        fi
+        problem "Setting up FCC's fields in Spoolman failed (setup-and-rebuild/setup_fields.py ended with status $status): $where. A save that uses a field that isn't set up, or a choice or type a field couldn't be given, fails." \
             "$out"
     fi
     [ -n "$log" ] && rm -f "$log"

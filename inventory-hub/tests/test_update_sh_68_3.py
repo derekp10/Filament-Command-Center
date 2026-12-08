@@ -12,7 +12,13 @@ files the test reads, so nothing reaches a NAS, GitHub or Spoolman. They check:
   - a failed backup, fetch or checkout stops the update there, mailed, with the step's own words;
   - a failed field setup still restarts the app, and the run ends FINISHED WITH ERRORS, status 1,
     with one mail naming each failed step and its last lines (a failed stop or start too);
-  - the mail's JSON is valid however its text reads, and a mail TrueNAS refuses is said;
+  - the mail's JSON is valid however its text reads, and a mail TrueNAS couldn't send is said in
+    TrueNAS's own words: update.sh waits for the mail job (`midclt call -job mail.send`; without
+    -job midclt answers as soon as the mail is queued, so a failed send was never seen: Group 68's
+    review, B2), and a job that answered False (its network settings keep it from mailing) is said;
+  - a missing folder or a config.json it can't read stops the run before the backup, mailed, and a
+    run with no temp file for setup_fields' lines (mktemp failed) still says how it went (Group 68's
+    review, B3: those branches had no test);
   - the run does what it read at its start even when the checkout rewrites update.sh in place;
   - every script update.sh runs is in the repo, and git stores update.sh as an executable with LF
     line ends (the cron job runs it as a file);
@@ -127,10 +133,29 @@ echo "update.sh ran python3 in a way this test doesn't know: $*" >&2
 exit 99
 ''',
     "midclt": r'''#!/bin/bash
-if [ "$1" = call ] && [ "$2" = mail.send ]; then
+if [ "$1" = call ] && [ "$2" = -job ] && [ "$3" = mail.send ]; then
+    # As a job, midclt waits for the send: a failed one prints its error, then the job's trace,
+    # and exits 1; a send TrueNAS's network settings deny answers False.
     printf 'mail.send\n' >> "$FAKE_CALLS"
+    printf '%s\n' "$4" >> "$FAKE_MAILS"
+    if [ "${FAKE_MAIL_FAIL:-}" = 1 ]; then
+        echo "[EFAULT] Failed to send email: [Errno 111] Connection refused" >&2
+        echo "Traceback (most recent call last):" >&2
+        echo '  File "/usr/lib/python3/dist-packages/middlewared/plugins/mail.py", line 402, in send_raw' >&2
+        exit 1
+    fi
+    if [ "${FAKE_MAIL_DENIED_FAIL:-}" = 1 ]; then
+        echo False
+        exit 0
+    fi
+    echo True
+    exit 0
+fi
+if [ "$1" = call ] && [ "$2" = mail.send ]; then
+    # Not a job: midclt answers with the job's id as soon as the mail is queued, so a send that
+    # fails afterwards is never seen.
+    printf 'mail.send without -job\n' >> "$FAKE_CALLS"
     printf '%s\n' "$3" >> "$FAKE_MAILS"
-    [ "${FAKE_MAIL_FAIL:-}" = 1 ] && { echo "[ENOMETHOD] mail isn't set up" >&2; exit 1; }
     echo 42
     exit 0
 fi
@@ -151,6 +176,18 @@ fi
 printf 'midclt %s\n' "$*" >> "$FAKE_CALLS"
 ''',
     "sleep": "#!/bin/bash\nexit 0\n",
+    # mktemp fails when FAKE_MKTEMP_FAIL is set, else the system's own makes the file.
+    "mktemp": r'''#!/bin/bash
+if [ "${FAKE_MKTEMP_FAIL:-}" = 1 ]; then
+    echo "mktemp: failed to create file via template '/tmp/tmp.XXXXXXXXXX': No space left on device" >&2
+    exit 1
+fi
+for real in /usr/bin/mktemp /bin/mktemp; do
+    [ -x "$real" ] && exec "$real" "$@"
+done
+echo "no mktemp to stand in for" >&2
+exit 1
+''',
 }
 
 HIJACK = "#!/bin/bash\n" + "".join(f'echo "HIJACKED line {i}: the new update.sh ran inside the old one"; exit 99\n'
@@ -186,12 +223,12 @@ def deploy(tmp_path):
     hijack.write_bytes(HIJACK.encode("utf-8"))
     calls, mails = tmp_path / "calls.log", tmp_path / "mails.log"
 
-    def run(rewrite_in_place=False, **faults):
+    def run(rewrite_in_place=False, target=None, **faults):
         calls.write_text("", encoding="utf-8")
         mails.write_text("", encoding="utf-8")
         env = dict(os.environ)
         env.update({
-            "FCC_UPDATE_TARGET_DIR": app.as_posix(),
+            "FCC_UPDATE_TARGET_DIR": (target or app).as_posix(),
             "FAKE_BIN": stubs.as_posix(),
             "FAKE_SCRIPT": script.as_posix(),
             "FAKE_CALLS": calls.as_posix(),
@@ -219,6 +256,7 @@ def deploy(tmp_path):
         mail_list = [json.loads(ln) for ln in mails.read_text(encoding="utf-8").splitlines() if ln.strip()]
         return Run(r.returncode, out, call_lines, mail_list)
 
+    run.app = app
     return run
 
 
@@ -287,7 +325,10 @@ def test_a_failed_field_setup_still_restarts_the_app_and_ends_with_errors(deploy
     assert mail["subject"] == "⚠️ Filament Command Center update finished with errors"
     assert "put the new code in place (abc1234), but 1 step failed" in mail["text"]
     assert "setup_fields.py ended with status 1" in mail["text"]
-    assert "FCC's next start says in its Activity Log which aren't set up" in mail["text"]
+    # Group 68's review (X2): setup_fields' own last lines say which fields and why (FCC's next start
+    # names only a field that isn't in Spoolman at all), and the mail carries them.
+    assert "ended with status 1): its last lines say what went wrong." in mail["text"]
+    assert "FCC's next start" not in mail["text"]
     assert 'Cannot remove choices' in mail["text"]               # its last lines, in the mail
 
 
@@ -330,11 +371,92 @@ def test_the_mail_is_json_even_when_python_cant_write_it(deploy):
 
 
 @needs_bash
-def test_a_mail_truenas_refuses_is_said(deploy):
+def test_the_mail_waits_for_truenas_to_send_it(deploy):
+    """Group 68's review (B2): mail.send is a TrueNAS job. Without -job, midclt answers as soon as
+    the mail is queued, so a send that failed (no mail server, no administrator's address) was
+    never seen. RED on a71a3371: every mail went out as 'mail.send without -job'."""
+    r = deploy(fetch=True)
+    assert r.code == 1, r.out
+    assert "mail.send without -job" not in r.steps, r.steps
+    assert r.steps.count("mail.send") == 1, r.steps
+
+
+@needs_bash
+def test_a_mail_truenas_couldnt_send_is_said_in_its_words(deploy):
+    """A failed send is said with TrueNAS's own first line, never its trace. RED on a71a3371."""
     r = deploy(start=True, mail=True)
     assert r.code == 1, r.out
-    assert "TrueNAS wouldn't send the mail about it." in r.out
+    assert "⚠️ TrueNAS couldn't send the mail about it: [EFAULT] Failed to send email: [Errno 111] Connection refused" in r.out
+    assert "Traceback" not in r.out
     assert "❌ FINISHED WITH ERRORS" in r.out
+
+
+@needs_bash
+def test_a_mail_truenas_answered_false_is_said(deploy):
+    """mail.send answers False, and sends nothing, when TrueNAS's network settings deny it mail.
+    RED on a71a3371 (the answer wasn't read)."""
+    r = deploy(start=True, mail_denied=True)
+    assert r.code == 1, r.out
+    assert ("⚠️ TrueNAS didn't send the mail about it: it answered False, as it does when its network "
+            "settings don't allow mail (Network, Global Configuration, Outbound Network).") in r.out
+
+
+@needs_bash
+def test_a_missing_folder_stops_before_anything_and_is_mailed(deploy, tmp_path):
+    """Group 68's review (B3): the folder check had no test. RED on a71a3371 only through the mail
+    (sent without -job)."""
+    r = deploy(target=tmp_path / "not-here")
+    assert r.code == 1, r.out
+    assert "🛑 STOPPED" in r.out and "COMPLETE" not in r.out
+    assert r.steps == ["mail.send"], r.steps                       # no backup, no git, no restart
+    (mail,) = r.mails
+    assert "its folder wasn't there" in mail["subject"]
+    assert "not-here, so the update did nothing." in mail["text"]
+
+
+@needs_bash
+@pytest.mark.parametrize("config", [None, "{not json", '{"server_ip": ""}'])
+def test_a_config_json_it_cant_read_stops_before_the_backup_and_is_mailed(deploy, config):
+    """Group 68's review (B3): no config.json, one that isn't JSON, or one with no address stops
+    the run before the backup. RED on a71a3371 only through the mail (sent without -job)."""
+    cfg = deploy.app / "config.json"
+    if config is None:
+        cfg.unlink()
+    else:
+        cfg.write_text(config, encoding="utf-8")
+    r = deploy()
+    assert r.code == 1, r.out
+    assert "🛑 STOPPED" in r.out and "COMPLETE" not in r.out
+    assert r.steps == ["mail.send"], r.steps                       # no curl: Spoolman wasn't asked
+    (mail,) = r.mails
+    assert "couldn't read config.json" in mail["subject"]
+    assert "Spoolman wasn't backed up and the update did nothing" in mail["text"]
+
+
+@needs_bash
+def test_without_a_temp_file_a_failed_field_setup_still_ends_with_errors(deploy):
+    """Group 68's review (B3): with no temp file (mktemp failed) setup_fields' lines can't go into
+    the mail, which says where they are instead. RED on a71a3371: the mail pointed at FCC's next
+    start."""
+    r = deploy(setup=True, mktemp=True)
+    assert r.code == 1, r.out
+    assert "❌ FINISHED WITH ERRORS: 1 step failed" in r.out
+    assert r.steps == ALL_STEPS + ["mail.send"], r.steps            # the app was still restarted
+    assert "Cannot remove choices" in r.out                        # its lines, in the job's output
+    (mail,) = r.mails
+    assert "setup_fields.py ended with status 1" in mail["text"]
+    assert "its own lines in the cron job's output say what went wrong" in mail["text"]
+    assert "Its last lines:" not in mail["text"]
+
+
+@needs_bash
+def test_without_a_temp_file_every_step_working_says_complete(deploy):
+    """Passes on a71a3371 by design: mktemp's failure alone is no failed step."""
+    r = deploy(mktemp=True)
+    assert r.code == 0, r.out
+    assert "✅ COMPLETE!" in r.out
+    assert r.steps == ALL_STEPS, r.steps
+    assert r.mails == []
 
 
 @needs_bash
@@ -425,7 +547,8 @@ def test_setup_fields_names_a_field_it_couldnt_set_up_and_exits_1(capsys):
     assert "❌ Field setup finished with 1 problem:" in out
     assert ("spool field spool_type (“Spool Type”) isn't set up: Spoolman answered HTTP 400: "
             '{"message":"Cannot remove choices"}') in out
-    assert "FCC's next start says in its Activity Log which of its fields aren't set up" in out
+    assert ("Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log "
+            "which of its fields aren't set up in Spoolman.") in out
 
 
 def test_setup_fields_loaded_by_a_test_says_how_it_went_without_exiting(capsys):

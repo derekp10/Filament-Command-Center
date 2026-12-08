@@ -17,8 +17,15 @@ FILAMENT_FILENAME = "3D Print Supplies - Filament.csv"
 
 # Every step that failed, in words (Group 68.3): the last line says how the run went, and a run with
 # any ends with exit status 1, which update.sh reads and mails. A field that isn't set up makes every
-# save that uses it fail, so a run that left one is never "successful".
+# save that uses it fail, and so does a choice or a type a field couldn't be given, so a run that left
+# either is never "successful".
 PROBLEMS = []
+
+# The fields whose POST failed, by what that left (Group 68's review, X2), for the run's last lines: one
+# that isn't in Spoolman (or may not be), which FCC's next start names too, and one that is there as it
+# was, which only this run names (FCC's start checks that a field is there, never its type or choices).
+_NOT_SET_UP = []
+_NOT_UPDATED = []
 
 
 def _problem(what):
@@ -130,6 +137,53 @@ def _keep_settings(existing, payload):
         payload["default_value"] = existing["default_value"]
 
 
+def _kept_words(existing, payload, existing_choices):
+    """What a field Spoolman wouldn't update keeps, from the definition it has and the POST it
+    refused, and what that means for a save (Group 68's review, X2)."""
+    kept, saves = [], []
+    if existing.get("name") != payload["name"]:
+        kept.append(f"its label stays “{existing.get('name')}”")
+    if existing.get("field_type") != payload["field_type"]:
+        kept.append(f"its type stays {existing.get('field_type')}")
+        saves.append("a save FCC makes of it may fail")
+    elif payload["field_type"] == "choice":
+        if bool(existing.get("multi_choice")) != bool(payload.get("multi_choice")):
+            kept.append("it stays " + ("multi-choice" if existing.get("multi_choice") else "single-choice"))
+            saves.append("a save FCC makes of it may fail")
+        have = set(existing_choices)
+        lacks = [c for c in (payload.get("choices") or []) if c not in have]
+        if lacks:
+            shown = ", ".join(f"“{c}”" for c in lacks[:5])
+            more = f" and {len(lacks) - 5} more" if len(lacks) > 5 else ""
+            kept.append(f"its choices lack {shown}{more}")
+            saves.insert(0, "a save that uses a choice it lacks fails")
+    if not kept:
+        return "Spoolman keeps it as it was"
+    words = "Spoolman keeps it as it was: " + "; ".join(kept)
+    if saves:
+        return words + ", so " + " and ".join(dict.fromkeys(saves))
+    return words + ". Saves still work: only Spoolman's own label is out of date"
+
+
+def _post_failed(entity_type, key, name, there, why, answered, kept):
+    """A field POST that failed, in words (Group 68's review, X2: every failure read "isn't set
+    up", and the run's last lines pointed at FCC's next start, which checks only that a field is
+    there). `there`: the field is in Spoolman as it was (True), isn't (False), or may not be (None:
+    its rebuild's delete got no answer). A POST with no answer may have landed: "may not". `kept`
+    makes the words for what a field that is there keeps."""
+    field = f"{entity_type} field {key} (“{name}”)"
+    if there:
+        _NOT_UPDATED.append(key)
+        if answered:
+            _problem(f"{field} couldn't be updated: {why}. {kept()}")
+        else:
+            _problem(f"{field} may not have been updated: {why}. If it wasn't, {kept()}")
+        return
+    _NOT_SET_UP.append(key)
+    sure = answered and there is False
+    _problem(f"{field} {'isn' + chr(39) + 't set up' if sure else 'may not be set up'}: {why}")
+
+
 # --- API HELPER ---
 def create_field(entity_type, key, name, f_type, choices=None, multi=False, force_reset=False, error_check=False):
     """Creates or updates a field in Spoolman.
@@ -156,6 +210,8 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
     went as it always had, every setting reset, and the run could still end successful), and the
     run counts one problem for its entity, so update.sh says it failed and mails it. A rebuild
     (force_reset) still goes: its migration read the field first. Every request has a timeout.
+    A POST that fails is said by what it left (_post_failed): a field that is there keeps what
+    Spoolman had, and is never "isn't set up" (Group 68's review, X2).
     """
     print(f"🔧 Processing {entity_type} field: {name} ({key})...")
 
@@ -176,6 +232,9 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
     else:
         existing = next((f for f in rows if f.get("key") == key), None)
 
+    # Whether a rebuild's delete went through: True (the field is gone until its POST lands), False
+    # (no rebuild, or Spoolman refused the delete) or None (the delete got no answer: it may be gone).
+    deleted = False
     if force_reset:
         print(f"   ⚠️ Force Reset enabled. Deleting old definition (will wipe stored values)...")
         try:
@@ -183,8 +242,10 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             # FIX: Spoolman returns 200 OK with list of remaining fields on success
             if del_resp.status_code in [200, 204]:
                 print("   🗑️ Deleted old field.")
+                deleted = True
             elif del_resp.status_code == 404:
                 print("   ℹ️ Old field not found (clean start).")
+                deleted = True
             else:
                 print(f"   ⚠️ Delete status {del_resp.status_code}: {del_resp.text}")
                 _problem(f"{entity_type} field {key}: Spoolman refused to delete it for its rebuild "
@@ -198,6 +259,7 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             raise
         except Exception as e:
             print(f"   ❌ Connection Error during delete: {e}")
+            deleted = None
             _problem(f"{entity_type} field {key}: no answer to its delete for the rebuild ({_short(e)})")
             if error_check:
                 raise
@@ -230,6 +292,10 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
         print(f"   ℹ️ Found {len(existing_choices)} existing choices. Merging to protect data.")
     if existing is not None:
         _keep_settings(existing, payload)
+    there = None if (deleted is None and existing is not None) else (existing is not None and not deleted)
+
+    def kept():
+        return _kept_words(existing, payload, existing_choices)
 
     try:
         resp = requests.post(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}", json=payload, timeout=15)
@@ -244,8 +310,8 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             print("   ℹ️ Already exists.")
         else:
             print(f"   ❌ Error {resp.status_code}: {resp.text}")
-            _problem(f"{entity_type} field {key} (“{name}”) isn't set up: Spoolman answered "
-                     f"HTTP {resp.status_code}: {_short(resp.text)}")
+            _post_failed(entity_type, key, name, there,
+                         f"Spoolman answered HTTP {resp.status_code}: {_short(resp.text)}", True, kept)
             if error_check:
                 raise RuntimeError(
                     f"create_field POST failed for {entity_type}/{key}: "
@@ -255,7 +321,7 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
         raise
     except Exception as e:
         print(f"   ❌ Connection Error: {e}")
-        _problem(f"{entity_type} field {key} (“{name}”) isn't set up: Spoolman didn't answer ({_short(e)})")
+        _post_failed(entity_type, key, name, there, f"Spoolman didn't answer ({_short(e)})", False, kept)
         if error_check:
             raise
     finally:
@@ -743,8 +809,13 @@ else:
     print(f"\n❌ Field setup finished with {_count}:")
     for _what in PROBLEMS:
         print(f"   - {_what}")
-    print("   Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log"
-          " which of its fields aren't set up in Spoolman.")
+    if _NOT_SET_UP:
+        print("   Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log"
+              " which of its fields aren't set up in Spoolman.")
+    if _NOT_UPDATED:
+        print("   A field that couldn't be updated keeps what Spoolman had: FCC's start checks that each of its"
+              " fields is there, never its type or its choices, so a new choice or type it refused is named"
+              " only here.")
     # Loaded under another name (the tests), it says so and goes on; run as a script (update.sh), the
     # status tells the deploy.
     if __name__ == "__main__":
