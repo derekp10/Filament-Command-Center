@@ -717,6 +717,9 @@ def test_a_comment_edited_away_from_a_date_like_one_is_still_written(scripts):
     ("2026-02-11 04:07:24", "2/11/2026 4:07"), ("2026-02-11 04:07:44", "2/11/2026 4:08"),
     ("2026-02-11", "2/11/2026"), ("3-4", "4-Mar"), ("3/4", "4-Mar"), ("03/04/26", "3/4/2026"),
     ("04:07", "4:07"),
+    # The end check of Group 68, A4: four more forms this PC's Excel 2013 rewrote on an untouched
+    # save (2026-12-08), each then written to Spoolman as the person's edit.
+    ("2026/02/11", "2/11/2026"), ("1/2/3", "1/2/2003"), ("12-2025", "Dec-25"), ("Mar 4", "4-Mar"),
 ])
 def test_excels_look_of_an_exported_value_is_no_edit(scripts, exported, excel):
     assert excel in scripts.load("update_from_csv").excel_renderings(exported)
@@ -724,7 +727,9 @@ def test_excels_look_of_an_exported_value_is_no_edit(scripts, exported, excel):
 
 @pytest.mark.parametrize("exported, typed", [("3-4", "3-5"), ("12.5", "13"), ("0042", "43"),
                                              ("note", "NOTE"), ("2026-02-11", "2/12/2026"),
-                                             ("13-4", "4-13")])
+                                             ("13-4", "4-13"), ("Mar 4", "5-Mar"), ("12-2025", "Nov-25"),
+                                             ("13-2025", "Jan-25"), ("Abc 4", "4-Abc"),
+                                             ("2026/02/30", "3/2/2026")])
 def test_a_value_excel_wouldnt_make_of_the_exported_one_is_an_edit(scripts, exported, typed):
     assert typed not in scripts.load("update_from_csv").excel_renderings(exported)
 

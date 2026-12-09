@@ -285,9 +285,11 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 _PLAIN_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 _SCI_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$")
 _DATE_TIME = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{2})(?::(\d{2}))?$")
-_ISO_DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
-_US_DATE = re.compile(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})$")
+_ISO_DATE = re.compile(r"^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$")
+_US_DATE = re.compile(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{1,2})$")
 _MONTH_DAY = re.compile(r"^(\d{1,2})[-/](\d{1,2})$")
+_MONTH_YEAR = re.compile(r"^(\d{1,2})[-/](\d{4})$")
+_NAMED_MONTH_DAY = re.compile(r"^([A-Za-z]{3}) (\d{1,2})$")
 _TIME = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
 
 
@@ -343,9 +345,11 @@ def excel_renderings(text):
     as 42, was then written to Spoolman as the person's edit). Excel reads a cell as true / false,
     a number or a date where it can: true as TRUE, 0042 as 42, 1000.0 as 1000, 6922572262188 as
     6.92257E+12, 1e3 as 1.00E+03, 2026-02-11 04:07:24 as 2/11/2026 4:07 (or 4:08, from 30 seconds),
-    2026-02-11 as 2/11/2026, 3-4 as 4-Mar, 03/04/26 as 3/4/2026, 04:07 as 4:07. Any other look Excel
-    gives a cell (a percentage, money, a fraction, a month's name, a formula) reads as an edit, which
-    the dry run lists before anything is written."""
+    2026-02-11 as 2/11/2026, 3-4 as 4-Mar, 03/04/26 as 3/4/2026, 04:07 as 4:07, and (the end check of
+    Group 68, A4, measured on this PC's Excel 2013) 2026/02/11 as 2/11/2026, 1/2/3 as 1/2/2003, 12-2025
+    as Dec-25 and Mar 4 as 4-Mar. Any other look Excel gives a cell (a percentage, money, a fraction,
+    a month's name written out in full, a day before its month's name, a formula) reads as an edit,
+    which the dry run lists before anything is written."""
     text = (text or "").strip()
     out = {text}
     low = text.lower()
@@ -371,7 +375,7 @@ def excel_renderings(text):
         return out
     m = _ISO_DATE.match(text)
     if m:
-        year, month, day = (int(g) for g in m.groups())
+        year, month, day = int(m.group(1)), int(m.group(3)), int(m.group(4))
         if _a_date(year, month, day):
             out.add(f"{month}/{day}/{year}")
         return out
@@ -387,6 +391,18 @@ def excel_renderings(text):
         month, day = int(m.group(1)), int(m.group(2))
         if _a_date(2000, month, day):   # Excel gives it this year; 2000 lets 2-29 through
             out.add(f"{day}-{_MONTHS[month - 1]}")
+        return out
+    m = _MONTH_YEAR.match(text)
+    if m:
+        month, year = int(m.group(1)), int(m.group(2))
+        if 1 <= month <= 12 and 1900 <= year <= 9999:
+            out.add(f"{_MONTHS[month - 1]}-{year % 100:02d}")
+        return out
+    m = _NAMED_MONTH_DAY.match(text)
+    if m:
+        name, day = m.group(1).capitalize(), int(m.group(2))
+        if name in _MONTHS and _a_date(2000, _MONTHS.index(name) + 1, day):
+            out.add(f"{day}-{name}")
         return out
     m = _TIME.match(text)
     if m:
