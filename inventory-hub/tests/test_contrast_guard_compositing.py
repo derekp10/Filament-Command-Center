@@ -699,6 +699,13 @@ _CHAINS = {
         " f.addEventListener('animationend', () => { f.classList.remove('s1'); f.classList.add('s2'); },"
         " { once: true }); f.classList.add('s1'); }",
         "rgb(49, 49, 49)", 0.15),                  # #e0e0e0 painted at 0.15 over #121212
+    "a transform's end starts a dim opacity step, as Bootstrap's window fires shown": (
+        '<div id="f" style="transition: transform .2s linear, opacity .2s linear">'
+        '<span id="p" class="t">words</span></div>',
+        "() => { const f = document.getElementById('f');"
+        " f.addEventListener('transitionend', (e) => { if (e.propertyName === 'transform')"
+        " f.style.opacity = '.15'; }); f.style.transform = 'translateY(10px)'; }",
+        "rgb(49, 49, 49)", 0.15),
     "the same, by the finished promise (caught before the fix too)": (
         _CHAIN_SPAN,
         "() => { const f = document.getElementById('f');"
@@ -718,7 +725,10 @@ def test_a_step_a_page_starts_from_the_last_ones_end_is_waited_out_too(isolated_
     counted as not drawn, and a readable colour or opacity chained to a dim one
     passed. One task now goes by after each ending, so those handlers run first.
     RED on d8f91436, all but the finished promise's: the fade was read as not drawn,
-    the colour at #c0c0c0 and the opacity at 0.9."""
+    the colour at #c0c0c0 and the opacity at 0.9. The end check of Group 68 (C2): only
+    an ending that changes what is read was waited for, so a step started at the end of
+    a transform (Bootstrap's window fires shown.bs.modal there) was read before it ran;
+    every ending in reach is waited for now. RED on e4e4d5c9: read at full strength."""
     markup, start, fg, dim = _CHAINS[case]
     page = isolated_page
     page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
@@ -727,6 +737,26 @@ def test_a_step_a_page_starts_from_the_last_ones_end_is_waited_out_too(isolated_
     assert (result["scored"], result["unseen"]) == (1, 0), result
     offender = result["offenders"][0]
     assert (offender["fg"], round(_dim(offender), 2)) == (fg, dim), result
+
+
+def test_a_scroll_driven_look_is_read_as_it_is_drawn(isolated_page):
+    """The end check of Group 68 (C3): an animation on a scroll timeline is drawn at the
+    frame the scroll puts it on, and no wait changes that; its last keyframe was read as its
+    sure end. It is read as it is now. RED on e4e4d5c9: read at full strength, drawn at 0.1
+    (no FCC page has one yet)."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        @keyframes up { from { opacity: .1 } to { opacity: 1 } }
+        #f { animation: up linear forwards; animation-timeline: scroll(root); }
+        .t { color: #e0e0e0; }</style>
+      <div id="root" style="padding: 8px"><div id="f"><span id="p" class="t">words</span></div></div>
+      <div style="height: 3000px"></div>""")
+    timeline = page.evaluate("() => document.getElementById('f').getAnimations()"
+                             ".map((a) => a.timeline && a.timeline.constructor.name)")
+    assert timeline == ["ScrollTimeline"], timeline
+    result = _score_as_it_starts(page, "#root", "() => {}", min_ratio=100)
+    assert (result["scored"], result["unseen"]) == (1, 0), result
+    assert round(_dim(result["offenders"][0]), 2) == 0.1, result
 
 
 def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count(isolated_page):

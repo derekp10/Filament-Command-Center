@@ -2719,14 +2719,18 @@ def _sweep_test_records(request):
 # A look on its way is read where it ends. Before it reads a style, the guard lets
 # what is about to settle settle (Group 68's review, F1 / F2): each running
 # transition or animation on the root, inside it or on one of its ancestors that
-# changes an opacity, a colour, a background colour or a filter, and ends within
-# 2 s (every one FCC has: its longest is popIn's 0.3 s), is waited out, for up to
-# four rounds, since one ending can start another: after each ending one task goes
-# by before the guard looks again, so a step a page starts from transitionend or
-# animationend (Bootstrap's way) is running by then, as one started from the
-# finished promise is (the check of the review, L4: such a chain was read between
-# its steps); a step started later, by a timer of the page's own, isn't waited
-# for. The page is then read as it is.
+# ends within 2 s (every one FCC's pages run but an endless one, such as a
+# spinner: the longest is the log pill's 0.7 s flash), whatever it changes, is
+# waited out, for up to four rounds, since one ending can start another: after
+# each ending one task goes by before the guard looks again, so a step a page
+# starts from transitionend or animationend (Bootstrap's way) is running by then,
+# as one started from the finished promise is (the check of the review, L4: such
+# a chain was read between its steps). The ending needn't change
+# what is read: Bootstrap's window fires shown.bs.modal at the end of its dialog's
+# transform, and a step started there was read before it ran while only an
+# opacity, colour, background colour or filter ending was waited for (the end
+# check of Group 68, C2). A step started later, by a timer of the page's own,
+# isn't waited for. The page is then read as it is.
 # So a window fading in is scored as it will be drawn, never at the moment a test
 # reads it (the container suite caught four at opacity 0.44), and a hovered or
 # focused button (Bootstrap changes its colours over 0.15 s) in its end colours,
@@ -2742,10 +2746,12 @@ def _sweep_test_records(request):
 # cubic-bezier() and steps(); going back, no steps() that jump at the start; a
 # linear() is read as it is), and every frame replacing what is under it, never
 # added to it (the check of the review, L3: each of those left a "sure" frame
-# Chromium never draws). An animation that doesn't keep its end goes
-# back to its element's own look, which may not be its last frame (a blink-out
-# read at its last frame was counted as not drawn), so anything else is read as it
-# is now, and text that inherits the colour of an ancestor still changing then
+# Chromium never draws), and on the document's timeline: one a scroll or a view
+# drives is drawn at the frame the scroll puts it on, which no wait changes, so it
+# is read as it is (the end check of Group 68, C3). An animation that doesn't
+# keep its end goes back to its element's own look, which may not be its last
+# frame (a blink-out read at its last frame was counted as not drawn), so
+# anything else is read as it is now, and text that inherits the colour of an ancestor still changing then
 # takes that ancestor's end colour. That last read guesses inheritance from the
 # two colours being equal at that moment, so past the 2 s wait a child of its own
 # colour equal to its ancestor's at that moment is still misread (a limit no FCC
@@ -2898,6 +2904,8 @@ async (root, opts) => {
     const replaces = (c) => c === undefined || c === null || c === 'replace' || c === 'auto';
     const endFrame = (a) => {
         if (a.playState !== 'running') return null;
+        // A scroll- or view-driven animation is drawn where the scroll puts it (C3).
+        if (a.timeline && typeof DocumentTimeline !== 'undefined' && !(a.timeline instanceof DocumentTimeline)) return null;
         const effect = a.effect;
         if (!effect || typeof effect.getKeyframes !== 'function' || typeof effect.getTiming !== 'function') return null;
         const frames = effect.getKeyframes();
@@ -3013,9 +3021,10 @@ async (root, opts) => {
     };
 
     // First let what is about to settle settle: each running transition or animation
-    // on the root, inside it or on an ancestor that changes what is read here, and
-    // ends within settleMs, is waited out (one ending can start another), and the
-    // page is then read as it is. Only what still runs is read by its end frame.
+    // on the root, inside it or on an ancestor that ends within settleMs, whatever it
+    // changes (a step can start at the end of a transform: C2), is waited out (one
+    // ending can start another), and the page is then read as it is. Only what still
+    // runs is read by its end frame.
     // A finished promise settles before the browser sends transitionend and
     // animationend, so after each ending one task goes by before the next look:
     // a next step a page starts from those events is running by then (the check of
@@ -3026,14 +3035,6 @@ async (root, opts) => {
         channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
         channel.port2.postMessage(0);
     });
-    const TOUCHES_PROPERTY = new Set(['opacity', 'color', 'background-color', 'background', 'filter', 'all']);
-    const TOUCHES_KEY = new Set(['opacity', 'color', 'backgroundColor', 'background', 'filter']);
-    const touches = (a) => {
-        if (isTransition(a)) return TOUCHES_PROPERTY.has(a.transitionProperty);
-        const effect = a.effect;
-        if (!effect || typeof effect.getKeyframes !== 'function') return false;
-        return effect.getKeyframes().some((f) => Object.keys(f).some((k) => TOUCHES_KEY.has(k)));
-    };
     const inReach = (a) => {
         const effect = a.effect;
         const target = effect && effect.target;
@@ -3056,7 +3057,7 @@ async (root, opts) => {
             const left = settleMs - (performance.now() - began);
             if (left <= 0) break;
             const ending = document.getAnimations().filter((a) => {
-                if (!inReach(a) || !touches(a)) return false;
+                if (!inReach(a)) return false;
                 const ms = msLeft(a);
                 return ms !== null && ms <= left;
             });
