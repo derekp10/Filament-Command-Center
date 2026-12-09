@@ -3280,6 +3280,19 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
             return False
         if r.ok:
             existing = r.json()
+            # The check of Group 68's review fixes (G2): only a list of field records says
+            # whether the field is there. An empty object or an empty string iterated as an
+            # empty list, so the field read as missing and a bare register went out, which
+            # resets a field that is there (B4's harm); any other such body put a Python
+            # error in the line a person reads.
+            if not (isinstance(existing, list)
+                    and all(isinstance(f, dict) and isinstance(f.get('key'), str) for f in existing)):
+                why = "Spoolman's answer couldn't be read."
+                state.logger.warning(
+                    f"Couldn't read Spoolman's {entity_type} field list to check {key} (it answered "
+                    f"{(r.text or '')[:200]!r}, not a list of fields), so FCC sent nothing for it.")
+                _FIELD_NOTES.last = {'why': why, 'unsure': True}
+                return False
             existing_field = next((f for f in existing if f.get('key') == key), None)
             if existing_field:
                 # Field exists. Update the label in-place if it drifted from

@@ -308,6 +308,22 @@ def test_a_field_list_answered_with_an_error_sends_nothing_and_is_one_fcc_couldn
     assert [item[2] for item in spoolman_api.fields_unchecked()] == ["website"]
 
 
+@pytest.mark.parametrize("body", [{}, "", None, {"fields": [{"key": "website"}]}, [1],
+                                  [{"key": "other", "name": "Other"}, "website"]],
+                         ids=["empty-object", "empty-string", "null", "object", "a-number", "a-string-entry"])
+def test_a_field_list_answered_with_something_else_sends_nothing_and_is_one_fcc_couldnt_check(sm, body):
+    """The check of Group 68's review fixes (G2): a 200 whose body isn't a list of field
+    records is a list FCC couldn't read, as an error is (B4). An empty object or an empty
+    string iterated as a list with nothing in it, so the field read as missing and a bare
+    register went out, resetting the order, unit and default of a field that is there; any
+    other such body put a Python error in the line a person reads. RED on d8f91436."""
+    _all_but(sm)
+    sm.script("GET", "/api/v1/field/vendor", (200, body))
+    assert spoolman_api.ensure_extra_field("vendor", "website", "Vendor Website", "text") is False
+    assert "/api/v1/field/vendor/website" not in sm.posts
+    assert spoolman_api.last_field_note() == {"why": "Spoolman's answer couldn't be read.", "unsure": True}
+
+
 def test_one_field_is_said_in_the_singular(sm):
     _all_but(sm, ("filament", "fcc_stock_excluded"))
     sm.script("POST", "/api/v1/field/filament/fcc_stock_excluded", (503, {"message": "database is locked"}))
