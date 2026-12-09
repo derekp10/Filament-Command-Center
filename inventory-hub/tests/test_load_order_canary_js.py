@@ -604,7 +604,16 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
             return
         line = _line(text, m.start())
         if m.group(0) == "<!--":
-            pos = _comment_end(text, m.end())
+            end = _comment_end(text, m.end())
+            jinja = text.find("{%", m.end(), end)
+            if jinja >= 0:
+                # The end check of Group 68 (B8): Jinja knows nothing of HTML comments.
+                raise CanaryCannotRead(
+                    f"{here}:{_line(text, jinja)}: a {{% sits inside an HTML comment (from {here}:{line}), "
+                    f"which Jinja runs all the same: an {{% if %}} or {{% for %}} opened there still decides "
+                    f"what the page holds, and an included template's own comment can end this one; write "
+                    f"the Jinja tag outside the comment, or {_TEACH} (read_page_scripts) how to read it.")
+            pos = end
             continue
         if m.group(0) == "{%":
             st = _JINJA_STATEMENT.match(text, m.start())
@@ -4219,6 +4228,14 @@ def test_a_failure_names_its_template_line(tmp_path):
     pytest.param({"page.html": '<script src="{{ asset_url }}"></script>\n'},
                  "where this one points", id="src-from-a-variable"),
     pytest.param({"page.html": "{% extends 'base.html' %}\n"}, "{% extends %}", id="extends"),
+    # The end check of Group 68 (B8): Jinja runs a tag inside an HTML comment all the same, so
+    # an {% if %} opened there decides whether the script loads, and an included template's own
+    # comment can end this one and leave its script live. RED on e4e4d5c9: both read as plain.
+    pytest.param({"page.html": "<!-- {% if on %} -->\n<script>var a = 1;</script>\n<!-- {% endif %} -->\n"},
+                 "sits inside an HTML comment", id="if-in-an-html-comment"),
+    pytest.param({"page.html": "<!-- {% include 'part.html' %} -->\n",
+                  "part.html": "<!-- the part -->\n<script>var a = 1;</script>\n"},
+                 "sits inside an HTML comment", id="include-in-an-html-comment"),
 ])
 def test_the_reader_refuses_what_it_cannot_model(tmp_path, files, words):
     templates = _templates(tmp_path, files)
