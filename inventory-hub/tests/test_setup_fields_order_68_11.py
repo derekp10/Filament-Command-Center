@@ -48,6 +48,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
@@ -319,6 +320,38 @@ def test_a_field_its_rebuild_couldnt_make_again_that_a_later_create_makes_is_no_
     assert (now.get("order"), now.get("unit")) == place, now
     assert not [p for p in ns["PROBLEMS"] if "container_slot (\u201cContainer / MMU Slot\u201d)" in p], ns["PROBLEMS"]
     assert [p for p in ns["PROBLEMS"] if p.startswith("container_slot's rebuild failed")], ns["PROBLEMS"]
+    assert "Every save that uses a field that isn't set up fails" not in out
+    assert "set up after all" in out, out
+
+
+def test_a_rebuild_whose_answer_was_lost_is_no_problem_once_a_later_create_finds_it_set_up(settled, capsys):
+    """The end check of Group 68 (A1): G4's take-back ran only after a later create's own POST
+    landed. When the rebuild's POST lands but its answer is lost, the run says the field "may
+    not be set up"; the plain create later finds it set up as asked and stops at "Already set
+    up.", and the problem stayed, with "Every save that uses a field that isn't set up fails"
+    at the run's end and in update.sh's mail."""
+    script, fake, _before = settled
+    slot = fake.field("spool", "container_slot")
+    slot["field_type"] = "integer"
+    slot.pop("default_value", None)
+    fake.add("spool", 1, location="SHELF-1", extra={"container_slot": "2"})
+    real_post = fake.post
+    lost = []
+
+    def post(url, json=None, **kw):  # noqa: A002
+        if str(url).endswith("/api/v1/field/spool/container_slot") and not lost:
+            lost.append(copy.deepcopy(json))
+            real_post(url, json=json, **kw)          # Spoolman takes it, and its answer is lost
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=15)")
+        return real_post(url, json=json, **kw)
+
+    fake.post = post
+    ns, out = _run(script, fake, capsys)
+    assert lost, "the rebuild's POST went out"
+    now = fake.field("spool", "container_slot")
+    assert now is not None and now["field_type"] == "text", now
+    assert not [p for p in ns["PROBLEMS"] if "container_slot (\u201cContainer / MMU Slot\u201d)" in p], ns["PROBLEMS"]
+    assert "container_slot" not in ns["_NOT_SET_UP"], ns["_NOT_SET_UP"]
     assert "Every save that uses a field that isn't set up fails" not in out
     assert "set up after all" in out, out
 

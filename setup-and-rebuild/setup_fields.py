@@ -341,6 +341,10 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
 
     if existing is not None and not force_reset and _already_set_up(existing, payload, existing_choices):
         print("   ✅ Already set up.")
+        # A POST earlier in this run whose answer was lost (the container_slot rebuild's) landed
+        # after all: what the run said of the field goes (the end check of Group 68, A1).
+        _REBUILT.pop((entity_type, key), None)
+        _set_up_after_all(entity_type, key)
         return
     if existing_choices:
         print(f"   ℹ️ Found {len(existing_choices)} existing choices. Merging to protect data.")
