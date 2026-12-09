@@ -134,7 +134,13 @@ What counts as a write call site:
     "Not seen"), and so is a name a parameter or a local of the function the
     call is in binds again, whatever an import bound to it (the review of
     Group 68, E8: `import cache` and a parameter named cache made
-    cache.requests.delete(u) an HTTP DELETE).
+    cache.requests.delete(u) an HTTP DELETE), except a parameter whose
+    default is that same name (`def h(u, requests=requests)`, a common seam
+    for tests): Python reads a default in the scope around the function, so
+    the parameter holds what the name holds there (the check of the review's
+    fixes, K6). A def's decorators, defaults and annotations, a lambda's
+    defaults and a class's decorators, bases and keywords run in the scope
+    around them, and are judged there (K6).
     The callee reads
     "HTTP <VERB> <target>", the verb "?" when it isn't written as a literal and
     the target taken from the URL argument's text: spool / filament / vendor /
@@ -665,17 +671,20 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def _own_names(func):
+def _own_names(func, params=True):
     """(bound, global_names, nonlocal_names) of a function or a lambda: the names
     its parameters and its own body bind (an assignment, a for or with target, a
     del, an except name, a nested def's or class's name; not a nested def's,
     lambda's or class's body, nor a comprehension's own variable, though a walrus
     in one binds here), and the names its global and nonlocal statements give
     (the review of Group 68, E8). An import binds a name too, but isn't counted
-    here: _Bindings reads every import, in a function or not, for what it binds."""
+    here: _Bindings reads every import, in a function or not, for what it binds.
+    With params=False, the names its body binds alone."""
     a = func.args
-    bound = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}
-    bound |= {x.arg for x in (a.vararg, a.kwarg) if x is not None}
+    bound = set()
+    if params:
+        bound = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}
+        bound |= {x.arg for x in (a.vararg, a.kwarg) if x is not None}
     glob, nonl = set(), set()
     todo = list(func.body) if isinstance(func.body, list) else [func.body]
     while todo:
@@ -705,6 +714,21 @@ def _own_names(func):
                 bound.add(n.name)
             todo.extend(ast.iter_child_nodes(n))
     return bound - glob - nonl, glob, nonl
+
+
+def _alias_params(func):
+    """The parameters whose default is the same name (`def h(u, requests=requests)`,
+    a common seam for tests). Python reads a default in the scope around the
+    function, so such a parameter holds what that name holds there, unless the
+    body binds it again (the check of the review's fixes, K6: E8's shadow rule
+    read it as the function's own name, and a real write through it went
+    unseen)."""
+    a = func.args
+    positional = a.posonlyargs + a.args
+    pairs = list(zip(positional[len(positional) - len(a.defaults):], a.defaults))
+    pairs += [(x, d) for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None]
+    same = {x.arg for x, d in pairs if isinstance(d, ast.Name) and d.id == x.arg}
+    return same - _own_names(func, params=False)[0]
 
 
 def _result_bindings(tree):
@@ -849,47 +873,77 @@ class _SiteFinder(ast.NodeVisitor):
         self.sites = []
         self._scope = []
         self._funcs = []           # the functions and lambdas we are in, innermost last
-        self._own = {}             # id of a function: _own_names(it)
+        self._own = {}             # id of a function: _own_names(it) + (_alias_params(it),)
         self._called = set()       # ids of the func nodes already recorded as a call
         self._discarded = _discarded_calls(tree)
         self._bound = _result_bindings(tree)
         self._b = _Bindings(tree)
 
     # -- where we are --------------------------------------------------------
-    def _scoped(self, name, node):
+    def _scoped(self, name, node, inside):
+        """Visit `inside`, the parts of a def, a class or a lambda that run in its own scope."""
         self._scope.append(name)
         is_function = isinstance(node, _FUNCTIONS)
         if is_function:
             self._funcs.append(node)
-        self.generic_visit(node)
+        for part in inside:
+            self.visit(part)
         if is_function:
             self._funcs.pop()
         self._scope.pop()
+
+    def _outside(self, node):
+        """Visit what a def, a lambda or a class runs in the scope around it: its
+        decorators, defaults and annotations, or its bases and keywords (the check
+        of the review's fixes, K6: visited inside it, a write there was taken for
+        the inner function's, and that function's parameters hid it)."""
+        for part in getattr(node, "decorator_list", []):
+            self.visit(part)
+        if isinstance(node, ast.ClassDef):
+            for part in node.bases + [k.value for k in node.keywords]:
+                self.visit(part)
+            return
+        a = node.args
+        for part in a.defaults + [d for d in a.kw_defaults if d is not None]:
+            self.visit(part)
+        if isinstance(node, ast.Lambda):
+            return
+        for x in a.posonlyargs + a.args + a.kwonlyargs + [v for v in (a.vararg, a.kwarg) if v]:
+            if x.annotation is not None:
+                self.visit(x.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
 
     def _shadowed(self, name):
         """Does a parameter or a local of a function we are in (the innermost
         first, out to the first that names it in a global statement) rebind
         `name`? Then it is that function's own name, never what an import bound
         to it (the review of Group 68, E8: `import cache` and a parameter named
-        cache made cache.requests.delete(u) an HTTP write)."""
+        cache made cache.requests.delete(u) an HTTP write). A parameter whose
+        default is that same name holds what the name holds around the function,
+        so the search goes on outward (the check of the review's fixes, K6)."""
         for func in reversed(self._funcs):
             if id(func) not in self._own:
-                self._own[id(func)] = _own_names(func)
-            bound, glob, _nonl = self._own[id(func)]
+                self._own[id(func)] = _own_names(func) + (_alias_params(func),)
+            bound, glob, _nonl, aliases = self._own[id(func)]
             if name in glob:
                 return False
+            if name in aliases:
+                continue
             if name in bound:
                 return True
         return False
 
     def visit_FunctionDef(self, node):
-        self._scoped(node.name, node)
+        self._outside(node)
+        self._scoped(node.name, node, node.body)
 
     visit_AsyncFunctionDef = visit_FunctionDef
     visit_ClassDef = visit_FunctionDef
 
     def visit_Lambda(self, node):
-        self._scoped("<lambda>", node)
+        self._outside(node)
+        self._scoped("<lambda>", node, [node.body])
 
     def _add(self, callee, node, discarded=False):
         self.sites.append(Site(self.module, ".".join(self._scope) or "<module>",
@@ -2302,3 +2356,45 @@ def test_a_requests_chain_not_rooted_in_an_imported_module_is_no_http_call(sourc
     """Group 68.10: these registered as "HTTP DELETE other" and the like; and
     the review of Group 68 (E8), a parameter or a local with an import's name."""
     assert _sites(source, module="routes_x.py") == [], LIMITS_CHANGED
+
+
+@pytest.mark.parametrize("source,key", [
+    ("import requests\ndef h(u, requests=requests):\n    return requests.patch(u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import http_retry\ndef h(u, http_retry=http_retry):\n"
+     "    return http_retry.request_with_retry('patch', u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import requests\ndef make(requests=requests):\n    def h(u):\n"
+     "        return requests.delete(u + '/api/v1/vendor/1')\n    return h\n",
+     ("make.h", "HTTP DELETE vendor")),
+    ("from requests import patch\ndef h(u, *, patch=patch):\n    return patch(u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import requests\nU = 'x'\ndef h(u, requests=None, done=requests.patch(U + '/api/v1/spool/1')):\n"
+     "    return requests\n",
+     ("<module>", "HTTP PATCH spool")),
+    ("import requests\nU = 'x'\n@register(requests.patch(U + '/api/v1/spool/1'))\n"
+     "def h(u, requests=None):\n    return requests\n",
+     ("<module>", "HTTP PATCH spool")),
+    ("import requests\ndef outer(requests):\n    def h(u, requests=requests):\n"
+     "        return requests.patch(u + '/api/v1/spool/1')\n    return h\n",
+     None),
+    ("import requests\ndef h(u, requests=other):\n    return requests.patch(u + '/api/v1/spool/1')\n",
+     None),
+    ("import requests\ndef h(u, requests=requests):\n    requests = make()\n"
+     "    return requests.patch(u + '/api/v1/spool/1')\n",
+     None),
+], ids=["requests-as-its-own-default", "http_retry-as-its-own-default", "a-factorys-default",
+        "a-verb-as-its-own-default", "a-write-in-a-shadowing-functions-default",
+        "a-write-in-a-shadowing-functions-decorator", "a-default-read-from-an-outer-parameter",
+        "a-default-of-another-name", "a-default-its-body-binds-again"])
+def test_a_same_named_default_and_what_runs_around_a_function_are_judged_where_they_run(source, key):
+    """The check of Group 68's review fixes (K6): E8's shadow rule read
+    `def h(u, requests=requests)` as a name of h's own, so a real write through
+    it went unseen (the scanner before E8 counted it), and a function's
+    decorators and defaults were judged inside it, where its parameters hid a
+    write. Python reads both in the scope around the function. The last three
+    stay no HTTP call: a default read from outer's own parameter, a default of
+    another name, and a body that binds the name again. RED on d8f91436: {} for
+    the first six."""
+    want = {} if key is None else {("routes_x.py",) + key: 1}
+    assert dict(_keys(source, module="routes_x.py")) == want, LIMITS_CHANGED
