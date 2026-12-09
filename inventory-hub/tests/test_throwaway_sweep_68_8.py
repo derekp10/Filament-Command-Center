@@ -131,8 +131,40 @@ def test_a_test_vendor_holding_a_real_filament_stays_and_the_filament_keeps_it(f
     assert fake.delete_log == []
     assert fake.records["filament"][30]["vendor"]["id"] == 7
     # Said, with why (the review of Group 68, E6: it was left in silence).
-    assert res["kept"] == [f"vendor #7 ('{P}e2e_vendor_ab12'): a filament without the prefix is on it"]
+    assert res["kept"] == [f"vendor #7 ('{P}e2e_vendor_ab12'): filament #30 ('Galaxy Black') is on it, "
+                           f"without the prefix"]
     assert res["young"] == 0
+
+
+@pytest.mark.parametrize("names, said", [
+    (["Silk Gold", "Rose"], "filaments #30 ('Silk Gold') and #31 ('Rose') are on it, without the prefix"),
+    (["A", "B", "C", "D", "E"], "filaments #30 ('A'), #31 ('B'), #32 ('C') and 2 more are on it, "
+                                "without the prefix"),
+])
+def test_a_kept_test_vendor_names_every_real_filament_on_it(fake, names, said):
+    """The end check of Group 68 (C1): a kept vendor said only "a filament without the
+    prefix is on it", and the summary told a person to delete it by hand, which clears
+    that filament's manufacturer. It names them now, as a teardown's warning does."""
+    fake.add("vendor", 7, name=f"{P}e2e_vendor_ab12", registered=OLD)
+    for i, name in enumerate(names):
+        _filament(fake, 30 + i, name, vendor_id=7)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["kept"] == [f"vendor #7 ('{P}e2e_vendor_ab12'): {said}"]
+
+
+def test_a_test_vendor_with_no_time_still_names_a_real_filament_on_it(fake):
+    """C1: kept for its time, it said nothing of the real filament on it."""
+    fake.add("vendor", 7, name=f"{P}e2e_vendor_ab12", registered=None)
+    _filament(fake, 30, "Galaxy Black", vendor_id=7)
+
+    res = conftest.run_test_record_sweep(URL, now=NOW)
+
+    assert fake.delete_log == []
+    assert res["kept"] == [f"vendor #7 ('{P}e2e_vendor_ab12'): Spoolman gave no time FCC can read for it, "
+                           f"and filament #30 ('Galaxy Black') is on it, without the prefix"]
 
 
 def test_a_record_less_than_an_hour_old_stays(fake):
@@ -309,8 +341,8 @@ def test_a_filament_given_a_freed_number_under_the_vendor_keeps_the_vendor(fake,
 
     assert fake.delete_log == []
     assert fake.records["filament"][30]["vendor"]["id"] == 7
-    assert res["kept"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): a filament was put on it after "
-                           f"the sweep read the list"]
+    assert res["kept"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): filament #30 ('Silk Gold') was put on "
+                           f"it after the sweep read the list"]
 
 
 def test_another_runs_test_record_under_the_number_is_left_to_its_own_age(fake, monkeypatch):
@@ -437,8 +469,8 @@ def test_a_vendor_that_gained_a_filament_meanwhile_is_kept_and_the_filament_keep
 
     assert _deletes(fake) == ["filament/30"]
     assert fake.records["filament"][number]["vendor"]["id"] == 7
-    assert res["kept"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): a filament was put on it after "
-                           f"the sweep read the list"]
+    assert res["kept"] == [f"vendor #7 ('{P}cascade_vendor_ab12'): filament #{number} ('Galaxy Black') was "
+                           f"put on it after the sweep read the list"]
 
 
 def test_a_vendors_filaments_are_read_by_its_id_and_checked_by_their_own(fake, monkeypatch):
@@ -523,7 +555,8 @@ def test_the_summary_names_what_was_deleted_refused_left_and_kept():
                    "kept": []}),
         ("start", {"deleted": [], "refused": [], "young": 0, "kept": []}),
         ("end", {"deleted": [], "refused": ["filament #30 ('__fcc_test_x'): HTTP 500: locked"], "young": 2,
-                 "kept": ["vendor #7 ('__fcc_test_v'): a filament without the prefix is on it",
+                 "kept": ["vendor #7 ('__fcc_test_v'): filament #30 ('Galaxy Black') is on it, without "
+                          "the prefix",
                           "filament #31 ('__fcc_test_y'): Spoolman gave no time FCC can read for it"]}),
         ("end", {"unread": "its spool list answered HTTP 503"}),
     ])
@@ -535,9 +568,11 @@ def test_the_summary_names_what_was_deleted_refused_left_and_kept():
         "🧹 The test-record sweep at the end of the run left 2 test record(s) less than an hour "
         "old (a live run's, maybe this one's): a later run's sweep deletes them if they are still there.",
         "🧹 The test-record sweep at the end of the run kept 2 record(s) that no sweep deletes as "
-        "they are: vendor #7 ('__fcc_test_v'): a filament without the prefix is on it; "
-        "filament #31 ('__fcc_test_y'): Spoolman gave no time FCC can read for it. Look at them in "
-        "dev's Spoolman, and delete any that are a test's by hand.",
+        "they are: vendor #7 ('__fcc_test_v'): filament #30 ('Galaxy Black') is on it, without the "
+        "prefix; filament #31 ('__fcc_test_y'): Spoolman gave no time FCC can read for it. Look at them "
+        "in dev's Spoolman, and delete any that are a test's by hand, but a vendor only once no "
+        "filament is on it: Spoolman deletes a vendor that still has filaments and clears their "
+        "manufacturer, so move a filament that isn't a test's to its own manufacturer first.",
         "🧹 The test-record sweep at the end of the run couldn't read dev's Spoolman "
         "(its spool list answered HTTP 503), so it deleted nothing.",
     ]

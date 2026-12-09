@@ -2087,6 +2087,17 @@ def _filaments_on_vendor(spoolman_url: str, vid):
             and str(f["vendor"].get("id")) == str(vid)], None
 
 
+def _records_on_it(kind: str, ids, names, verbs=("is", "are"), tail="on it") -> str:
+    """'filament #30 ('Silk Gold') is on it', 'filaments #30 ('A') and #31 ('B') are on
+    it'; past three, 'and N more'. A record with no name in `names` is its number."""
+    named = [f"#{x} ({names[x]!r})" if names.get(x) else f"#{x}" for x in ids[:3]]
+    if len(ids) > 3:
+        named.append(f"{len(ids) - 3} more")
+    if len(named) == 1:
+        return f"{kind} {named[0]} {verbs[0]} {tail}"
+    return f"{kind}s " + ", ".join(named[:-1]) + " and " + named[-1] + f" {verbs[1]} {tail}"
+
+
 def _vendor_left_why(spoolman_url: str, vid) -> typing.Optional[str]:
     """Read right before a test's vendor is deleted at a teardown: None while no
     filament is on it, else the words of a PytestWarning saying why it stays.
@@ -2428,17 +2439,24 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
     # Each record the sweep would take, by id: 'going', 'young' or 'kept'; one
     # without the prefix is 'foreign'.
     spool_fate, filament_fate = {}, {}
+    filament_names = {}
 
-    def held(entity, rid, name, rec, on_it, fates, what_on_it):
+    def held(entity, rid, name, rec, on_it, fates, what_on_it, names_on=None):
         """A prefixed filament or vendor: its fate from its own age, then what is
-        on it. Adds it to the plan, young or kept as it goes."""
+        on it. Adds it to the plan, young or kept as it goes. A record without the
+        prefix on it is named (the end check of Group 68, C1: "a filament without
+        the prefix is on it", and the summary's "delete any that are a test's by
+        hand" cleared that filament's manufacturer)."""
         when = age(rec)
         fate_on = [fates.get(x, "foreign") for x in on_it]
+        foreign = [x for x, fate in zip(on_it, fate_on) if fate == "foreign"]
+        real = (_records_on_it(what_on_it, foreign, names_on or {}) + ", without the prefix") if foreign else ""
         if when == "no time":
-            plan["kept"].append(f"{label(entity, rid, name)}: Spoolman gave no time FCC can read for it")
+            plan["kept"].append(f"{label(entity, rid, name)}: Spoolman gave no time FCC can read for it"
+                                + (f", and {real}" if real else ""))
             return "kept"
-        if "foreign" in fate_on:
-            plan["kept"].append(f"{label(entity, rid, name)}: a {what_on_it} without the prefix is on it")
+        if foreign:
+            plan["kept"].append(f"{label(entity, rid, name)}: {real}")
             return "kept"
         if "kept" in fate_on:
             plan["kept"].append(f"{label(entity, rid, name)}: a {what_on_it} on it is kept")
@@ -2484,6 +2502,7 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
         vid = _record_id(vendor)
         if vid is not None:
             filaments_on.setdefault(vid, []).append(fid)
+        filament_names[fid] = fil.get("name") if isinstance(fil.get("name"), str) else None
         if not named(fil.get("name")):
             continue
         filament_fate[fid] = held("filament", fid, fil.get("name"), fil, spools_on.get(fid, []),
@@ -2494,7 +2513,8 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
         name = vendor.get("name") if isinstance(vendor, dict) else None
         if vid is None or not named(name) or name == SHARED_TEST_VENDOR:
             continue
-        held("vendor", vid, name, vendor, filaments_on.get(vid, []), filament_fate, "filament")
+        held("vendor", vid, name, vendor, filaments_on.get(vid, []), filament_fate, "filament",
+             filament_names)
     return plan
 
 
@@ -2528,7 +2548,10 @@ def _sweep_recheck(spoolman_url: str, entity: str, entry: dict):
         if on_it is None:
             return "unread", f"couldn't read its filaments again before deleting it ({why})"
         if on_it:
-            return "kept", "a filament was put on it after the sweep read the list"
+            ids = [_record_id(f) for f in on_it]
+            names = {_record_id(f): f.get("name") if isinstance(f.get("name"), str) else None for f in on_it}
+            return "kept", _records_on_it("filament", ids, names, ("was", "were"),
+                                          "put on it after the sweep read the list")
     return "go"
 
 
@@ -2621,7 +2644,10 @@ def sweep_summary_lines(results) -> typing.List[str]:
         if res.get("kept"):
             lines.append(f"🧹 The test-record sweep {at} kept {len(res['kept'])} record(s) that no "
                          f"sweep deletes as they are: " + "; ".join(res["kept"]) + ". Look at them in "
-                         f"dev's Spoolman, and delete any that are a test's by hand.")
+                         f"dev's Spoolman, and delete any that are a test's by hand, but a vendor only "
+                         f"once no filament is on it: Spoolman deletes a vendor that still has filaments "
+                         f"and clears their manufacturer, so move a filament that isn't a test's to its "
+                         f"own manufacturer first.")
     return lines
 
 
