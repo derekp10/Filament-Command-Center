@@ -65,6 +65,10 @@ MARKER_MAGIC = "FCC_DEV_SPOOLMAN marker v1"      # its first line
 
 # --- addresses -----------------------------------------------------------------------------------
 _NUMERIC_HOST = re.compile(r"^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$")
+# http: or https: and the run of slashes and backslashes after it (WHATWG skips any such run).
+_HTTP_SCHEME_RUN = re.compile(r"^(https?):[\\/]*", re.I)
+# A scheme with its '//': the address names its host after it.
+_SCHEME_AND_HOST = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
 
 
 def _norm_host(host):
@@ -98,10 +102,20 @@ def addr(url):
     A backslash is read as a slash, as requests (urllib3) and a browser read it in an http(s)
     address: it ends the host. Group 68's review (A2): urlsplit alone read
     'http://192.168.1.29:7912\\@127.0.0.1:7913' as 127.0.0.1:7913, where requests sends it to
-    192.168.1.29:7912 (and with '/..' after it, as a clean request)."""
-    text = str(url).strip().replace("\\", "/")
-    if "//" not in text:
-        text = "http://" + text
+    192.168.1.29:7912 (and with '/..' after it, as a clean request).
+
+    After http: or https:, any run of slashes and backslashes, none included, is read as '//', as a
+    browser reads it ('http:\\192.168.1.29:7912', 'http:///192.168.1.29:7912'), and an address
+    with no scheme gets 'http://' from what it begins with, never from a '//' further on (the check
+    of Group 68's review fixes, H3: with every backslash made a slash first, one backslash or three
+    after the scheme held no '//', and read as host 'http' or '' on port 80; and a scheme-less
+    address with a backslash at its end read as host '', no port). One that begins with slashes
+    or backslashes ('//192.168.1.29:7912') names its host after them."""
+    text = str(url).strip()
+    text = _HTTP_SCHEME_RUN.sub(lambda m: m.group(1) + "://", text, count=1)
+    text = text.replace("\\", "/")
+    if not _SCHEME_AND_HOST.match(text):
+        text = "http://" + text.lstrip("/")
     parts = urllib.parse.urlsplit(text)
     try:
         port = parts.port

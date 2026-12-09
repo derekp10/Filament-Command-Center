@@ -87,6 +87,25 @@ PROD_SPOOLMAN = [
     "http://192.168.1.29:7912\\@127.0.0.1:7913",
     "http://192.168.1.29:7912\\@127.0.0.1:7913/..",   # urllib3 drops the '/..': a clean request to prod
     "http:\\\\192.168.1.29:7912",                     # backslashes after the scheme
+    # A browser skips any run of '/' and '\' after http: or https: (WHATWG's URL parsing), so each of
+    # these is 192.168.1.29:7912 to it. Read with every backslash made a slash first, the run of one,
+    # three or a mix held no '//', and the guard read host 'http' or '', port 80: not prod (the check
+    # of Group 68's review fixes, H3; requests refuses them all, InvalidURL).
+    "http:\\192.168.1.29:7912",                       # one backslash
+    "http:\\\\\\192.168.1.29:7912",                   # three
+    "http:\\/\\192.168.1.29:7912",                    # a mix
+    "http:/192.168.1.29:7912",                        # one slash
+    "http:///192.168.1.29:7912",                      # three slashes
+    "http:192.168.1.29:7912",                         # none
+    "HTTPS:\\192.168.1.29:7912",
+    "http:\\192.168.1.29:7912\\api",
+    # Written without a scheme: read as http. A backslash at its end made a '//' that the guard took
+    # for the scheme's, and it read host '', no port: not prod.
+    "192.168.1.29:7912\\\\",
+    "192.168.1.29:7912\\/x",
+    "//192.168.1.29:7912",                            # with no scheme, as a page's link reads it
+    "\\\\192.168.1.29:7912",
+    "///192.168.1.29:7912",
 ]
 NOT_PROD_SPOOLMAN = [
     "http://192.168.1.29:7913",                  # dev Spoolman
@@ -107,6 +126,8 @@ PROD_FCC = [
     "http://0xC0A8011D:8000",
     "http://192.168.1.29:80x0",                  # a port that can't be read
     "http://192.168.1.29:8000\\@localhost:8000/..",   # a backslash ends the host (A2)
+    "http:\\192.168.1.29:8000",                       # one backslash after the scheme (H3)
+    "http:/TRUENAS:8000",
 ]
 NOT_PROD_FCC = [
     "http://localhost:8000",                     # dev FCC
@@ -191,11 +212,13 @@ def test_a_device_path_it_cant_read_counts_as_prod(guard):
 
 def test_this_pc_is_loopback_only(guard):
     for url in ("http://localhost:8000", "http://LOCALHOST.:8000", "http://127.0.0.1:8123", "http://[::1]:8000",
-                "http://127.0.0.2:8000", "http://[::ffff:127.0.0.1]:8000"):
+                "http://127.0.0.2:8000", "http://[::ffff:127.0.0.1]:8000",
+                "http:\\localhost:8000"):                    # a browser's localhost too (H3)
         assert guard.names_this_pc(url), url
     for url in ("http://192.168.1.29:8000", "http://truenas.lan:8000", "http://localhost.example:8000",
                 "http://192.168.1.50:8000", "http://localhost:80x0",
-                "http://192.168.1.29:8000\\@localhost:8000/.."):    # a backslash ends the host (A2)
+                "http://192.168.1.29:8000\\@localhost:8000/..",     # a backslash ends the host (A2)
+                "http:\\192.168.1.29:8000", "http:/192.168.1.29:8000"):   # prod's, to a browser (H3)
         assert not guard.names_this_pc(url), url
 
 
