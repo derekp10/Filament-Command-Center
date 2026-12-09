@@ -778,12 +778,22 @@ def test_every_script_that_writes_or_names_prod_reaches_the_one_guard():
     assert set(ALLOWED) <= set(_scripts_outside_the_app()), "ALLOWED names a script that is gone"
 
 
-@pytest.mark.parametrize("name", ("backup_database.py", "export_to_csv.py", "update_from_csv.py",
-                                  "dump_spoolman.py"))
+def _console_scripts():
+    """Every script in utilities/ but project_config.py, the library they share: each prints."""
+    return sorted(f for f in os.listdir(UTILITIES) if f.endswith(".py") and f != "project_config.py")
+
+
+def test_the_console_pin_reads_every_kept_script():
+    assert {n + ".py" for n in KEPT} | {"backup_database.py"} <= set(_console_scripts()), _console_scripts()
+
+
+@pytest.mark.parametrize("name", _console_scripts())
 def test_every_kept_script_shows_what_the_console_cant_as_a_question_mark(name):
     """Group 68's review (A4): with the output piped on Windows (cp1252), an emoji raised after the
     work was done, and the script ended with exit status 1. Each script's main() starts with
-    project_config.safe_console(). RED on ecfdb201 for every one."""
+    project_config.safe_console(). RED on ecfdb201 for every one. The check of the review fixes
+    (J1): a list of four left audit_duplicates.py out, which prints emoji too; every script in
+    utilities/ is read now. RED on d8f91436 for audit_duplicates.py."""
     tree = ast.parse(open(os.path.join(UTILITIES, name), encoding="utf-8").read())
     mains = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
     assert len(mains) == 1, name
