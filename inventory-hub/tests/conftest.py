@@ -244,6 +244,29 @@ else:
     # What the folder held as the run began: the copy alone, no store file.
     SESSION_DATA_DIR_STARTED_WITH = sorted(os.listdir(FCC_TEST_DATA_DIR))
 
+# A host shell's FCC switches never reach the backend under test (the check of
+# Group 68's review fixes, its critic's suspicion). The containers set FCC_DEV
+# (Group 68.4) and FCC_PRINT_FILE_DOWNLOADS (68.6) in docker-compose.yml; a host
+# run means neither, and a test of either sets it itself (monkeypatch.setenv).
+# Left in a shell, FCC_PRINT_FILE_DOWNLOADS=off turned every print-end charge test
+# red, and FCC_DEV=1 with no config.json (FCC's defaults name prod's port) made
+# every get_api_urls a test doesn't stand in refuse. Taken out here, before any
+# backend module reads them (both are read at each call), so a child process the
+# run starts goes without them too; the run's summary says what was taken out.
+HOST_SWITCHES = ("FCC_DEV", "FCC_PRINT_FILE_DOWNLOADS")
+HOST_SWITCHES_TAKEN_OUT = {name: os.environ.pop(name) for name in HOST_SWITCHES
+                           if name in os.environ}
+
+
+def host_switch_lines(taken_out) -> list:
+    """The summary's line for the switches this run took out of its shell, if any."""
+    if not taken_out:
+        return []
+    said = ", ".join(f"{name}={value!r}" for name, value in taken_out.items())
+    return [f"ℹ️ This shell set {said}: the run went without "
+            f"{'it' if len(taken_out) == 1 else 'them'}. Only FCC's containers set "
+            f"these, and a test of one sets it itself."]
+
 # ---------------------------------------------------------------------------
 # The host never writes the container's hub.log (Group 45, review test-infra-1)
 # ---------------------------------------------------------------------------
@@ -851,8 +874,11 @@ def pytest_runtest_makereport(item, call):
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """One line at the end of every run: how long it took and, for a run with
     browser tests, how loaded the machine was against this PC's usual times.
-    Above it, what the test-record sweep did (Group 68.8), when it did anything."""
+    Above it, what the test-record sweep did (Group 68.8), when it did anything,
+    and the FCC switches the run took out of its shell, when it took any."""
     for line in sweep_summary_lines(_SWEEP["results"]):
+        terminalreporter.write_line(line)
+    for line in host_switch_lines(HOST_SWITCHES_TAKEN_OUT):
         terminalreporter.write_line(line)
     if _RUN["start"] is None:
         return
