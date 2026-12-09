@@ -53,18 +53,24 @@ run had written by then ("nothing was written" when that is so). Run them in thi
                        prod-locations-at-stage.json: what `locations` builds from), and snapshots
                        dev Spoolman's counts and max ids for the swap's identity guard. Writes only
                        in the stage folder, a new one per run, which it names in the stage pointer
-                       (THE STAGE FOLDER, below).
+                       (THE STAGE FOLDER, below). A copy that fails SQLite's integrity check, or
+                       whose counts don't match prod's API, ends it with exit status 4, and swap and
+                       the phases that write dev's data (locations, fixtures, seeds) refuse that
+                       folder until a stage passes (Group 68's check of the review fixes, J5 / Z1).
    2. -- a person stops the dev Spoolman app in TrueNAS (never the prod one), right after
          `stage`: a write to dev in between (a test run) makes the swap's identity guard refuse --
-   3. swap             dev Spoolman DOWN, prod UP. Refuses unless: dev doesn't answer and prod
-                       does; dev FCC tracks no print (every printer IDLE in the latch, the fetch
-                       queue empty); the target's own folder holds dev's marker and prod's
-                       database folder holds none; the target is not prod's file
+   3. swap             dev Spoolman DOWN, prod UP. Refuses unless: the stage passed (its copy's
+                       integrity check said ok, and its counts match prod's API); dev doesn't
+                       answer and prod does; dev FCC tracks no print (every printer IDLE in the
+                       latch, the fetch queue empty); the target's own folder holds dev's
+                       marker and prod's database folder holds none; the target is not prod's file
                        (os.path.samefile) and doesn't hold prod's live bytes or the staged copy's
                        (sha256); and the target file, copied locally and opened read-only,
-                       matches the stage snapshot of dev's counts and max ids (that one only shows
-                       nothing wrote dev after `stage`: it can't tell dev's file from prod's while
-                       their counts match, which is why the marker comes first). Then backs the
+                       matches the stage snapshot of dev's counts and max ids (a difference shows
+                       something wrote dev after `stage`; a match can't rule out an edit, or a
+                       record made and deleted, since dev's Spoolman gives a deleted highest id to
+                       the next record made; and it can't tell dev's file from prod's while their
+                       counts match, which is why the marker comes first). Then backs the
                        target up, overwrites it IN PLACE with shutil.copyfile (its owner and
                        permissions on TrueNAS stay), and checks the hash.
    4. -- a person starts the dev Spoolman app in TrueNAS --
@@ -1142,10 +1148,58 @@ def load_stage_report(required=True):
 # --------------------------------------------------------------------------
 def _stage_failed_words():
     """What a stage whose copy failed leaves (Group 68's review, A9: it said "nothing else was
-    written"): this run's folder, named in the stage pointer, so the later phases refuse until a
-    stage passes and never read the last run's folder (which `stage` said stays as it is)."""
-    return ("The stage pointer names this run's folder, %s, which holds no copy, so the later phases "
-            "refuse until a stage passes. Run stage again." % STAGE_DIR)
+    written"; the check of its fixes, J5: it said every later phase refuses, while five of the seven
+    went on): this run's folder, named in the stage pointer and holding no copy, which swap and the
+    phases that write dev's data refuse until a stage passes (stage_failure), and which no phase reads
+    as the last run's folder (`stage` said that one stays as it is)."""
+    return ("The stage pointer names this run's folder, %s, which holds no copy: swap and the phases that "
+            "write dev's data (locations, fixtures and seeds) refuse it until a stage passes, and the "
+            "read-only ones say so. Run stage again." % STAGE_DIR)
+
+
+# The phases after `stage` that write dev's data: with --apply, each refuses a run whose stage didn't
+# pass, as swap does (Group 68's check of the review fixes, J5: after a failed stage, fixtures wrote
+# dev's #123, locations --use-live-locations wrote dev's locations.json, and seeds --apply ended the run
+# saying its folder held a full copy of prod's database).
+WRITES_DEV_DATA = ("locations", "fixtures", "seeds")
+
+
+def stage_check_failure(rep):
+    """Why a stage report's copy failed its check, or None: SQLite's integrity check didn't say ok, or
+    the copy's counts don't match prod's API (Group 68's check of the review fixes, Z1: `stage` told
+    the person to swap such a copy in, and swap's guards all passed with it)."""
+    bad = []
+    integrity = rep.get("integrity")
+    if integrity is None:
+        bad.append("the stage report holds no integrity check of the copy")
+    elif integrity != "ok":
+        lines = str(integrity).strip().splitlines()
+        bad.append("SQLite's integrity check of the copy said %r" % " ".join(lines[:2]))
+    match = rep.get("counts_match")
+    if match is None:
+        bad.append("the stage report holds no count of the copy against prod's API")
+    elif match is not True:
+        api = rep.get("prod_api_counts") or {}
+        copy = {k: ((rep.get("tables") or {}).get(k) or {}).get("rows") for k in api}
+        bad.append("the copy's counts (%s) don't match prod's API (%s)"
+                   % (", ".join("%s %s" % kv for kv in copy.items()) or "none",
+                      ", ".join("%s %s" % kv for kv in api.items()) or "not read"))
+    return "; ".join(bad) or None
+
+
+def stage_failure():
+    """Why this run's stage didn't pass, or None: its folder holds no stage report (its copy failed, or
+    `stage --apply` never ran there), the report can't be read, or its copy failed its check."""
+    path = stage_path(STAGE_REPORT)
+    if not os.path.exists(path):
+        return "%s holds no %s: its copy failed, or `stage --apply` never ran there" % (STAGE_DIR, STAGE_REPORT)
+    try:
+        rep = load_json(path)
+    except (OSError, ValueError) as exc:
+        return "its %s can't be read (%s)" % (STAGE_REPORT, exc)
+    if not isinstance(rep, dict):
+        return "its %s isn't a stage report" % STAGE_REPORT
+    return stage_check_failure(rep)
 
 
 def phase_stage(args):
@@ -1216,9 +1270,15 @@ def phase_stage(args):
     _say("copied prod db: %s | integrity %s | counts match the API: %s"
          % (rep["prod_db"], rep["integrity"], rep["counts_match"]))
     _say("stage report: %s" % stage_path(STAGE_REPORT))
+    failed = stage_check_failure(rep)
+    if failed:
+        # Group 68's check of the review fixes (Z1): it said NEXT ... `swap --apply` all the same.
+        _say("\nThe copy failed its check: %s. Don't swap it in: swap and the phases that write dev's data "
+             "refuse this run's folder. Run `stage --apply` again: it makes a new folder." % failed)
+        return 4
     _say("The stage folder: %s" % STAGE_FOLDER_HOLDS)
     _say("\nNEXT: stop the dev Spoolman app in TrueNAS (NOT prod's), then run `swap --apply`.")
-    return 0 if rep["integrity"] == "ok" and rep["counts_match"] else 4
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -1315,8 +1375,12 @@ def target_guard_problems(staged_sha=None):
 
 def check_target_identity(snapshot):
     """Guard (b), last: copy dev's database file locally, open THAT read-only, and compare its counts
-    and max ids with the stage snapshot of dev's API. A match says nothing wrote dev after `stage`;
-    it can't tell dev's file from prod's while their counts match (target_guard_problems can).
+    and max ids with the stage snapshot of dev's API. A difference says something wrote dev after
+    `stage`, or the target isn't dev's file. A match can't rule out a write (Group 68's check of the
+    review fixes, the critic: it said "nothing wrote dev"): an edit leaves the counts and max ids as
+    they were, and so does a record made and deleted, since dev's Spoolman gives a deleted highest id
+    to the next record made (Group 68.9). The swap backs the target up either way. And it can't tell
+    dev's file from prod's while their counts match (target_guard_problems can).
     Returns (ok, identity_of_the_file)."""
     work = stage_path(".tmp-swap-%d" % os.getpid())
     _makedirs(work)
@@ -1344,6 +1408,12 @@ def phase_swap(args):
     _say("prod's live database:    %s" % PROD_SPOOLMAN_DB)
 
     problems = []
+    failed = stage_check_failure(rep)
+    if failed:
+        # Group 68's check of the review fixes (Z1): swap read only the copy's hash, so a copy that failed
+        # SQLite's integrity check, or didn't match prod's counts, passed every guard.
+        problems.append("the staged copy failed its check at the stage (%s): run `stage --apply` again, with "
+                        "dev Spoolman up" % failed)
     dev_up, dev_why = spoolman_answers(DEV_SPOOLMAN_URL)
     prod_up, prod_why = spoolman_answers(PROD_SPOOLMAN_URL)
     _say("dev  Spoolman (%s): %s" % (DEV_SPOOLMAN_URL, dev_why))
@@ -2711,6 +2781,16 @@ def _main(argv=None):
     del WRITTEN[:]
     _say("refresh_dev_from_prod %s%s | stage %s" % (args.phase, "" if args.apply else " (DRY RUN)",
                                                     STAGE_DIR or "none (this phase uses none)"))
+    if STAGE_DIR and args.phase not in ("init-marker", "stage", "swap"):     # swap says it among its guards
+        failed = stage_failure()
+        if failed and args.apply and args.phase in WRITES_DEV_DATA:
+            _say("REFUSED: this run's stage didn't pass (%s): swap and the phases that write dev's data "
+                 "(locations, fixtures and seeds) refuse it until a stage passes. Run `stage --apply` again: "
+                 "it makes a new folder. Nothing was read or written." % failed)
+            return 2
+        if failed:
+            _say("NOTE: this run's stage didn't pass (%s). Run `stage --apply` again before swap and the "
+                 "phases that write dev's data." % failed)
     try:
         return PHASES[args.phase](args)
     except Refused as exc:

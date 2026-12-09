@@ -696,8 +696,9 @@ def test_a_relative_stage_folder_is_named_in_full(refresh, monkeypatch, tmp_path
 
 def test_a_stage_whose_copy_fails_says_what_it_wrote(refresh, monkeypatch, tmp_path, capsys):
     """Group 68's review (A9): a copy that failed part-way said "nothing else was written", though
-    `stage` had made this run's folder and named it in the stage pointer (so the later phases refuse
-    until a stage passes, as they should, and never read the last run's folder). RED on ecfdb201."""
+    `stage` had made this run's folder and named it in the stage pointer (so swap and the phases that
+    write dev's data refuse it until a stage passes, and no phase reads the last run's folder). RED on
+    ecfdb201."""
     monkeypatch.setattr(refresh, "STAGE_DIR", None)
     _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path)
     earlier = str(tmp_path / ".captures" / "dev-refresh-2026-11-13-090000")
@@ -714,6 +715,71 @@ def test_a_stage_whose_copy_fails_says_what_it_wrote(refresh, monkeypatch, tmp_p
     assert run != earlier
     assert f"The stage pointer names this run's folder, {run}, which holds no copy" in out, out
     assert f"the last run's stage folder, {earlier}, stays as it is" in out, out
+
+
+@pytest.mark.parametrize("bad", ["integrity", "counts"])
+def test_a_stage_whose_copy_fails_its_check_says_not_to_swap_it_and_swap_refuses_it(refresh, monkeypatch,
+                                                                                   tmp_path, capsys, bad):
+    """The check of the review fixes, Z1: a copy that failed SQLite's integrity check, or whose counts
+    didn't match prod's API, ended `stage` with exit status 4 and "NEXT: ... run `swap --apply`", and
+    swap read only the copy's hash, so every guard passed. RED on d8f91436."""
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    _stand_in_for_prod_and_dev(refresh, monkeypatch, tmp_path)
+    if bad == "integrity":
+        monkeypatch.setattr(refresh, "db_report", lambda path: {
+            "integrity": "*** in database main ***\nPage 17: btree page has too few cells",
+            "tables": {"vendor": {"rows": 0}, "filament": {"rows": 0}, "spool": {"rows": 0}}})
+        said = "SQLite's integrity check of the copy said '*** in database main *** Page 17: btree page"
+    else:
+        monkeypatch.setattr(refresh, "get_json", lambda url: [{"id": 1}] if url.endswith("/spool?allow_archived=true")
+                            else [])
+        said = "the copy's counts (vendor 0, filament 0, spool 0) don't match prod's API (vendor 0, filament 0, spool 1)"
+    assert refresh.main(["stage", "--apply"]) == 4
+    out = capsys.readouterr().out
+    assert "NEXT: stop the dev Spoolman app" not in out, out
+    assert f"The copy failed its check: {said}" in out, out
+    assert "Don't swap it in" in out
+    for name, answer in (("spoolman_answers", lambda url: (url != refresh.DEV_SPOOLMAN_URL, "made up")),
+                         ("latch_state", lambda: (True, "every printer IDLE")),
+                         ("fetch_queue_state", lambda: (True, "empty")),
+                         ("target_guard_problems", lambda staged_sha=None: ([], {})),
+                         ("check_target_identity", lambda snapshot: (True, snapshot))):
+        monkeypatch.setattr(refresh, name, answer)
+    monkeypatch.setattr(refresh, "side_files", lambda path: [])
+    assert refresh.main(["swap"]) == 2
+    out = capsys.readouterr().out
+    assert "DRY RUN: every guard passes" not in out, out
+    assert f"the staged copy failed its check at the stage ({said}" in out, out
+
+
+@pytest.mark.parametrize("report", ["none", "failed-check"])
+def test_after_a_stage_that_didnt_pass_the_phases_that_write_dev_data_refuse(refresh, monkeypatch, tmp_path,
+                                                                            capsys, report):
+    """The check of the review fixes, J5: A9's words said every later phase refuses until a stage
+    passes; fixtures, locations --use-live-locations and seeds --apply went on and wrote dev's data
+    (seeds then ended the run, saying its folder held a full copy of prod's database). With --apply
+    they refuse now, as swap does; the read-only phases say so and go on. RED on d8f91436."""
+    monkeypatch.setattr(refresh, "STAGE_DIR", None)
+    run = tmp_path / ".captures" / "dev-refresh-2026-12-08-010203"
+    run.mkdir(parents=True)
+    if report == "failed-check":
+        (run / "stage-report.json").write_text(json.dumps({"integrity": "ok", "counts_match": False,
+                                                           "prod_api_counts": {"spool": 3},
+                                                           "tables": {"spool": {"rows": 2}}}), encoding="utf-8")
+    refresh.write_stage_pointer(str(run))
+    for argv in (["fixtures", "--apply"], ["locations", "--apply", "--use-live-locations"], ["seeds", "--apply"]):
+        seen = _note_the_folder(refresh, monkeypatch, argv[0])
+        assert refresh.main(argv) == 2, argv
+        out = capsys.readouterr().out
+        assert "REFUSED: this run's stage didn't pass" in out and "Nothing was read or written." in out, out
+        assert seen == [], argv
+    assert os.path.exists(refresh.STAGE_POINTER), "the run isn't ended"
+    for argv in (["verify-spoolman"], ["count"], ["checklist", "--apply"], ["fixtures"]):
+        seen = _note_the_folder(refresh, monkeypatch, argv[0])
+        assert refresh.main(argv) == 0, argv
+        out = capsys.readouterr().out
+        assert "NOTE: this run's stage didn't pass" in out, out
+        assert seen == [str(run)], argv
 
 
 def _stand_in_for_seeds(refresh, monkeypatch, problems=()):
@@ -734,7 +800,8 @@ def _stand_in_for_seeds(refresh, monkeypatch, problems=()):
 def _a_run_in_progress(refresh, tmp_path):
     run = tmp_path / ".captures" / "dev-refresh-2026-12-08-010203"
     run.mkdir(parents=True)
-    (run / "stage-report.json").write_text(json.dumps({"at": "2026-12-08T01:02:03"}), encoding="utf-8")
+    (run / "stage-report.json").write_text(json.dumps({"at": "2026-12-08T01:02:03", "integrity": "ok",
+                                                       "counts_match": True}), encoding="utf-8")
     refresh.write_stage_pointer(str(run))
     return run
 
@@ -825,7 +892,7 @@ def _swap_scene(refresh, tmp_path, monkeypatch, *, marker=True, prod_marker=Fals
             os.link(prod, db)                   # prod's own file under another name
         except OSError as exc:
             pytest.skip(f"no hard links here: {exc}")
-    report = {"prod_db": {"sha256": _sha(staged)}}
+    report = {"prod_db": {"sha256": _sha(staged)}, "integrity": "ok", "counts_match": True}   # a stage that passed its check
     if snapshot:
         report["dev_identity"] = refresh.identity_from_db(str(db))
     (stage / "stage-report.json").write_text(json.dumps(report), encoding="utf-8")
@@ -1303,6 +1370,9 @@ def test_refresh_names_the_address_that_didnt_answer(refresh, tmp_path, monkeypa
         return 0
 
     monkeypatch.setitem(refresh.PHASES, "fixtures", patch_phase)
+    os.makedirs(refresh.STAGE_DIR, exist_ok=True)
+    with open(os.path.join(refresh.STAGE_DIR, "stage-report.json"), "w", encoding="utf-8") as fh:
+        json.dump({"integrity": "ok", "counts_match": True}, fh)     # a stage that passed
     assert refresh.main(["fixtures", "--apply"]) == 2
     out = capsys.readouterr().out
     assert "didn't answer the PATCH" in out and "may or may not have landed" in out, out
@@ -1369,7 +1439,7 @@ def _locations_scene(refresh, tmp_path, monkeypatch, *, live_changed=False, db_c
     _spoolman_db(str(db), spools=3)
     report = {"prod_locations": {"sha256": hashlib.sha256(live_text.encode("utf-8")).hexdigest(),
                                  "mtime": "2026-11-09T19:06:31", "rows": len(prod_rows)},
-              "prod_db": {"mtime": refresh._iso(os.stat(db).st_mtime)}}
+              "prod_db": {"mtime": refresh._iso(os.stat(db).st_mtime)}, "integrity": "ok", "counts_match": True}
     (stage / "stage-report.json").write_text(json.dumps(report), encoding="utf-8")
     at_stage = refresh.strip_creds(prod_rows) + [
         {"LocationID": "AT-STAGE-ONLY", "Type": "Cart", "Name": "Only in the stage copy", "parent_id": "SHELF-1"}]
