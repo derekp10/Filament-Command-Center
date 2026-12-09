@@ -51,6 +51,11 @@ control's own text is exempt: a disabled fieldset's legend and paragraph, and a
 paragraph in an aria-disabled pane, had been exempted with it. Those cases start
 the change and run the guard in one task, so the old guards meet it as it starts
 however slow the run.
+
+The check of that review (L3, L4): a last frame was taken as sure where Chromium
+draws another end (an easing that doesn't end at 1, an iterationStart, a negative
+endDelay, frames added to what is under them), and a step a page starts from
+transitionend or animationend was missed, the page being read between its steps.
 """
 from __future__ import annotations
 
@@ -616,6 +621,112 @@ def test_an_animation_that_doesnt_keep_its_end_is_read_on_its_elements_own_look(
     assert (result["offenders"], result["scored"], result["unseen"]) == ([], 4, 1), result
     for anim in ("dimto", "toonly"):
         assert float(page.evaluate(f"getComputedStyle(document.getElementById('{anim}')).opacity")) > 0.9
+
+
+def _dim(offender):
+    """How much the offender's groups dim it, read from its `dimmed` words; 1 for none."""
+    k = 1.0
+    for words in offender["dimmed"]:
+        k *= float(words.split()[1])
+    return k
+
+
+def test_an_end_the_page_wont_draw_is_read_as_it_is(isolated_page):
+    """The check of Group 68's review, L3: past the wait, a look still running was
+    read at its last keyframe whenever its fill kept it, but Chromium draws another
+    end when an easing doesn't end at 1 (a linear() one, on the keyframes or the
+    whole effect), the effect starts part-way (iterationStart), its end is cut short
+    (a negative endDelay) or its frames are added to what is under them (composite
+    add, by WAAPI or animation-composition). Each is now read as it is; a plain one,
+    an ease-in-out and a steps() one are still read at their end. RED on d8f91436:
+    the four that start at 0.1 or 0.55 were read at full strength, and the two
+    added ones at 0.1, where they are drawn at 0.6 and end at 0.7."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        @keyframes up { from { opacity: .1 } to { opacity: 1 } }
+        @keyframes nudge { from { opacity: 0 } to { opacity: .1 } }
+        .go #css-linear { animation: up 60s linear(0, 1, 0.1) forwards; }
+        .go #css-add { animation: nudge 60s linear forwards; animation-composition: add; }
+        .go #plain { animation: up 60s linear forwards; }
+        .go #eased { animation: up 60s ease-in-out forwards; }
+        .go #stepped { animation: up 60s steps(3, jump-none) forwards; }
+        .row { color: #e0e0e0; }</style>
+      <div id="root" style="padding: 8px">
+        <div id="css-linear"><span id="t-css-linear" class="row">a linear() easing</span></div>
+        <div id="start-half"><span id="t-start-half" class="row">an iterationStart</span></div>
+        <div id="cut-short"><span id="t-cut-short" class="row">a negative endDelay</span></div>
+        <div id="eases-back"><span id="t-eases-back" class="row">the effect's linear()</span></div>
+        <div id="adds" style="opacity: .6"><span id="t-adds" class="row">composite add</span></div>
+        <div id="css-add" style="opacity: .6"><span id="t-css-add" class="row">animation-composition</span></div>
+        <div id="plain"><span id="t-plain" class="row">plain</span></div>
+        <div id="eased"><span id="t-eased" class="row">ease-in-out</span></div>
+        <div id="stepped"><span id="t-stepped" class="row">steps()</span></div>
+      </div>""")
+    result = _score_as_it_starts(page, "#root", """() => {
+        document.getElementById('root').classList.add('go');
+        const up = [{ opacity: .1 }, { opacity: 1 }];
+        const run = { duration: 60000, fill: 'forwards' };
+        document.getElementById('start-half').animate(up, { ...run, iterationStart: 0.5 });
+        document.getElementById('cut-short').animate(up, { ...run, endDelay: -50000 });
+        document.getElementById('eases-back').animate(up, { ...run, easing: 'linear(0, 1, 0)' });
+        document.getElementById('adds').animate([{ opacity: 0 }, { opacity: .1 }], { ...run, composite: 'add' });
+    }""", min_ratio=100)
+    read = {o["id"]: round(_dim(o), 2) for o in result["offenders"]}
+    assert read == {"t-css-linear": 0.1, "t-start-half": 0.55, "t-cut-short": 0.1, "t-eases-back": 0.1,
+                    "t-adds": 0.6, "t-css-add": 0.6,
+                    "t-plain": 1.0, "t-eased": 1.0, "t-stepped": 1.0}, result
+
+
+_CHAIN_SPAN = '<div id="f"><span id="p" class="t">words</span></div>'
+_CHAINS = {
+    "a fade out and back, by transitionend": (
+        '<div id="f" style="opacity: 1; transition: opacity .2s linear"><span id="p" class="t">words</span></div>',
+        "() => { const f = document.getElementById('f');"
+        " f.addEventListener('transitionend', () => { f.style.opacity = '1'; }, { once: true });"
+        " f.style.opacity = '0'; }",
+        "rgb(224, 224, 224)", 1.0),
+    "a readable colour to a dim one, by transitionend": (
+        '<span id="p" style="color: #e0e0e0; transition: color .2s linear">words</span>',
+        "() => { const p = document.getElementById('p');"
+        " p.addEventListener('transitionend', () => { p.style.color = '#303030'; }, { once: true });"
+        " p.style.color = '#c0c0c0'; }",
+        "rgb(48, 48, 48)", 1.0),
+    "a readable opacity to a dim one, by animationend": (
+        '<style>@keyframes a1 { from { opacity: 1 } to { opacity: .9 } }'
+        ' @keyframes a2 { from { opacity: .9 } to { opacity: .15 } }'
+        ' .s1 { animation: a1 .2s linear forwards } .s2 { animation: a2 .2s linear forwards }</style>' + _CHAIN_SPAN,
+        "() => { const f = document.getElementById('f');"
+        " f.addEventListener('animationend', () => { f.classList.remove('s1'); f.classList.add('s2'); },"
+        " { once: true }); f.classList.add('s1'); }",
+        "rgb(49, 49, 49)", 0.15),                  # #e0e0e0 painted at 0.15 over #121212
+    "the same, by the finished promise (caught before the fix too)": (
+        _CHAIN_SPAN,
+        "() => { const f = document.getElementById('f');"
+        " const a = f.animate([{ opacity: 1 }, { opacity: .9 }], { duration: 200, fill: 'forwards' });"
+        " a.finished.then(() => f.animate([{ opacity: .9 }, { opacity: .15 }],"
+        " { duration: 200, fill: 'forwards' })); }",
+        "rgb(49, 49, 49)", 0.15),
+}
+
+
+@pytest.mark.parametrize("case", list(_CHAINS))
+def test_a_step_a_page_starts_from_the_last_ones_end_is_waited_out_too(isolated_page, case):
+    """The check of Group 68's review, L4: an animation's finished promise settles
+    before the browser sends transitionend or animationend, so a next step a page
+    starts from those events (Bootstrap's way) wasn't running yet when the guard
+    looked again, and the page was read between its steps: a fade out and back was
+    counted as not drawn, and a readable colour or opacity chained to a dim one
+    passed. One task now goes by after each ending, so those handlers run first.
+    RED on d8f91436, all but the finished promise's: the fade was read as not drawn,
+    the colour at #c0c0c0 and the opacity at 0.9."""
+    markup, start, fg, dim = _CHAINS[case]
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        .t { color: #e0e0e0; }</style><div id="root" style="padding: 8px">""" + markup + "</div>")
+    result = _score_as_it_starts(page, "#root", start, min_ratio=100)
+    assert (result["scored"], result["unseen"]) == (1, 0), result
+    offender = result["offenders"][0]
+    assert (offender["fg"], round(_dim(offender), 2)) == (fg, dim), result
 
 
 def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count(isolated_page):

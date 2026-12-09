@@ -2669,7 +2669,12 @@ def _sweep_test_records(request):
 # transition or animation on the root, inside it or on one of its ancestors that
 # changes an opacity, a colour, a background colour or a filter, and ends within
 # 2 s (every one FCC has: its longest is popIn's 0.3 s), is waited out, for up to
-# four rounds (one ending can start another), and the page is then read as it is.
+# four rounds, since one ending can start another: after each ending one task goes
+# by before the guard looks again, so a step a page starts from transitionend or
+# animationend (Bootstrap's way) is running by then, as one started from the
+# finished promise is (the check of the review, L4: such a chain was read between
+# its steps); a step started later, by a timer of the page's own, isn't waited
+# for. The page is then read as it is.
 # So a window fading in is scored as it will be drawn, never at the moment a test
 # reads it (the container suite caught four at opacity 0.44), and a hovered or
 # focused button (Bootstrap changes its colours over 0.15 s) in its end colours,
@@ -2679,7 +2684,13 @@ def _sweep_test_records(request):
 # (endless, paused, or ending later) is read at the frame it ends on only where
 # that frame is sure: a transition's last (it ends on its element's own look), an
 # animation's last (its first, played backwards) only when its fill keeps that
-# frame and its keyframes name it. An animation that doesn't keep its end goes
+# frame, its keyframes name it and nothing moves its end off it: no
+# iterationStart, no end cut short (a negative endDelay; going back, a negative
+# delay), only easings that end where they start and finish (the keywords,
+# cubic-bezier() and steps(); going back, no steps() that jump at the start; a
+# linear() is read as it is), and every frame replacing what is under it, never
+# added to it (the check of the review, L3: each of those left a "sure" frame
+# Chromium never draws). An animation that doesn't keep its end goes
 # back to its element's own look, which may not be its last frame (a blink-out
 # read at its last frame was counted as not drawn), so anything else is read as it
 # is now, and text that inherits the colour of an ancestor still changing then
@@ -2818,9 +2829,21 @@ async (root, opts) => {
     // element's own look, its last frame. An animation ends on its last frame going
     // forward (its first going back, its direction and iterations counted) only
     // when its fill keeps that frame and its keyframes name it (offset 1 going
-    // forward, 0 going back); without such a fill it goes back to its element's own
-    // look, which may be no frame of it (a blink-out, a dim, a WAAPI end left out).
+    // forward, 0 going back), and nothing moves its end off that frame (below);
+    // without such a fill it goes back to its element's own look, which may be no
+    // frame of it (a blink-out, a dim, a WAAPI end left out).
     const isTransition = (a) => typeof CSSTransition !== 'undefined' && a instanceof CSSTransition;
+    // An easing whose output is 1 at 1 (toEnd) or 0 at 0: the keywords and
+    // cubic-bezier() always; steps() at 1, and at 0 unless they jump at the start.
+    // A linear() (its points may end anywhere) and anything else: no.
+    const EASE_KEYWORDS = new Set(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']);
+    const easingKeeps = (e, toEnd) => {
+        const s = String(e === undefined || e === null ? 'linear' : e).trim().toLowerCase();
+        if (EASE_KEYWORDS.has(s) || s.startsWith('cubic-bezier(')) return true;
+        if (s === 'step-start' || s === 'step-end' || s.startsWith('steps(')) return toEnd || !/start|both/.test(s);
+        return false;
+    };
+    const replaces = (c) => c === undefined || c === null || c === 'replace' || c === 'auto';
     const endFrame = (a) => {
         if (a.playState !== 'running') return null;
         const effect = a.effect;
@@ -2841,6 +2864,16 @@ async (root, opts) => {
             : true;
         // Forward, it ends where its last turn ends; backward, where its first begins.
         const onLast = rate > 0 ? turnForward(n - 1) : !turnForward(0);
+        // Nothing may move that end off the frame (the check of the review, L3): a
+        // start part-way through a turn, an end cut short (forward a negative
+        // endDelay, back a negative delay), an easing that doesn't end where the
+        // frame is (the whole effect's, or a keyframe's), or frames added to what is
+        // under them.
+        if ((t.iterationStart || 0) !== 0) return null;
+        if ((rate > 0 ? t.endDelay : t.delay) < 0) return null;
+        if (!easingKeeps(t.easing, onLast)) return null;
+        if (!replaces(effect.composite) || !replaces(effect.iterationComposite)) return null;
+        if (frames.some((f) => !replaces(f.composite) || !easingKeeps(f.easing, onLast))) return null;
         const frame = onLast ? frames[frames.length - 1] : frames[0];
         return frame.computedOffset === (onLast ? 1 : 0) ? frame : null;
     };
@@ -2931,6 +2964,16 @@ async (root, opts) => {
     // on the root, inside it or on an ancestor that changes what is read here, and
     // ends within settleMs, is waited out (one ending can start another), and the
     // page is then read as it is. Only what still runs is read by its end frame.
+    // A finished promise settles before the browser sends transitionend and
+    // animationend, so after each ending one task goes by before the next look:
+    // a next step a page starts from those events is running by then (the check of
+    // the review, L4). A MessageChannel's task, since a test may pause Playwright's
+    // clock, which holds every setTimeout; the animations run on regardless.
+    const nextTask = () => new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+        channel.port2.postMessage(0);
+    });
     const TOUCHES_PROPERTY = new Set(['opacity', 'color', 'background-color', 'background', 'filter', 'all']);
     const TOUCHES_KEY = new Set(['opacity', 'color', 'backgroundColor', 'background', 'filter']);
     const touches = (a) => {
@@ -2970,6 +3013,7 @@ async (root, opts) => {
                 Promise.allSettled(ending.map((a) => a.finished)),
                 new Promise((resolve) => setTimeout(resolve, left + 50)),
             ]);
+            await nextTask();
         }
     }
     if (!root.isConnected) return { error: 'root_gone' };
