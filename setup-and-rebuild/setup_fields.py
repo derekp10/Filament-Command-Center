@@ -100,8 +100,36 @@ def _forget_field_list(entity_type):
     _FIELD_LISTS.pop(entity_type, None)
 
 
-# The entities whose field list couldn't be read, each counted once in PROBLEMS (Group 68's review).
-_LISTS_UNREAD = set()
+# The fields whose entity's field list couldn't be read when their turn came, by entity: why the
+# read failed (each reason once) and the fields' labels (Group 68's review, B5). A list that couldn't
+# be read isn't kept, so a field after it reads it again and is checked: the run's end names, in one
+# problem per entity, only the fields that went unchecked, with how many of the entity's fields this
+# run tried (_FIELDS_TRIED). It said every field of the entity had (the check of the review fixes, G3).
+_LISTS_UNREAD = {}
+_FIELDS_TRIED = {}
+
+
+def _quoted_list(names):
+    quoted = [f"“{n}”" for n in names]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
+def _note_lists_unread():
+    """One problem per entity with fields its unread field list kept from being checked."""
+    for entity_type, unread in _LISTS_UNREAD.items():
+        names = unread["names"]
+        tried = max(_FIELDS_TRIED.get(entity_type, 0), len(names))
+        why = "; ".join(unread["why"])
+        if len(names) < tried:
+            verb = "wasn't" if len(names) == 1 else "weren't"
+            what = (f" for {len(names)} of FCC's {tried} {entity_type} fields, so {_quoted_list(names)} "
+                    f"{verb} checked or set up")
+        elif tried == 1:
+            what = f", so FCC's {entity_type} field {_quoted_list(names)} wasn't checked or set up"
+        else:
+            what = f", so none of FCC's {tried} {entity_type} fields was checked or set up"
+        _problem(f"Spoolman's {entity_type} field list couldn't be read ({why}){what}: run the update again"
+                 f" once Spoolman answers")
 
 
 def _parse_choices(raw):
@@ -208,23 +236,25 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
     order, unit and default value the field has, which Spoolman's POST would otherwise reset.
     With a list that couldn't be read, nothing is sent for the field (Group 68's review, B5: it
     went as it always had, every setting reset, and the run could still end successful), and the
-    run counts one problem for its entity, so update.sh says it failed and mails it. A rebuild
+    run counts one problem for its entity, naming each field that went unchecked
+    (_note_lists_unread), so update.sh says it failed and mails it. A rebuild
     (force_reset) still goes: its migration read the field first. Every request has a timeout.
     A POST that fails is said by what it left (_post_failed): a field that is there keeps what
     Spoolman had, and is never "isn't set up" (Group 68's review, X2).
     """
     print(f"🔧 Processing {entity_type} field: {name} ({key})...")
 
+    _FIELDS_TRIED[entity_type] = _FIELDS_TRIED.get(entity_type, 0) + 1
     rows, why = _field_list(entity_type)
     existing = None
     if why and not force_reset:
         print(f"   ❌ Couldn't read Spoolman's {entity_type} field list ({why}), so this field wasn't checked"
               f" or changed: a POST without its settings would reset its place in Spoolman's list, its"
               f" unit and its default value.")
-        if entity_type not in _LISTS_UNREAD:
-            _LISTS_UNREAD.add(entity_type)
-            _problem(f"Spoolman's {entity_type} field list couldn't be read ({why}), so FCC's {entity_type}"
-                     f" fields weren't checked or set up: run the update again once Spoolman answers")
+        unread = _LISTS_UNREAD.setdefault(entity_type, {"why": [], "names": []})
+        if why not in unread["why"]:
+            unread["why"].append(why)
+        unread["names"].append(name)
         return
     if why:
         print(f"   ⚠️ Couldn't read Spoolman's {entity_type} field list ({why}), so this rebuild sends the"
@@ -801,6 +831,8 @@ print("\n--- Setting up VENDOR Fields ---")
 # (text-typed, JSON-string-wrapped on the wire — see JSON_STRING_FIELDS in
 # spoolman_api.py).
 create_field("vendor", "website", "Vendor Website", "text")
+
+_note_lists_unread()
 
 if not PROBLEMS:
     print("\n🎉 All Fields Configured Successfully!")

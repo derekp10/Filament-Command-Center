@@ -248,6 +248,45 @@ def test_one_field_list_it_cant_read_is_never_a_successful_run(settled, capsys):
     assert "All Fields Configured Successfully" not in out
 
 
+def test_a_field_list_that_answers_later_in_the_run_names_only_the_fields_it_missed(settled, capsys):
+    """The check of Group 68's review fixes (G3): a field list that couldn't be read isn't kept,
+    so the fields after it read it again and are checked. The problem said every one of FCC's
+    spool fields went unchecked when one read failed; it names the fields that did, with how many
+    there are, and an entity whose every read failed says so. RED on d8f91436."""
+    script, fake, before = settled
+    real_get = fake.get
+    calls = {"spool": 0}
+
+    def get(url, **kw):
+        if str(url).endswith("/api/v1/field/spool"):
+            calls["spool"] += 1
+            if calls["spool"] <= 2:
+                return _Resp(503, {"message": "unavailable (test)"})
+        if str(url).endswith("/api/v1/field/vendor"):
+            return _Resp(503, {"message": "unavailable (test)"})
+        if str(url).endswith("/api/v1/field/filament"):
+            raise spoolman_api.requests.exceptions.ConnectTimeout("no answer (test)")
+        return real_get(url, **kw)
+
+    fake.get = get
+    ns, out = _run(script, fake, capsys)
+    assert fake.posts == []
+    assert fake.fields == before, "a setting was changed"
+    spool_fields = out.count("🔧 Processing spool field:")
+    filament_fields = out.count("🔧 Processing filament field:")
+    assert out.count("✅ Already set up.") == spool_fields - 2      # the spool fields after the two reads
+    unread = [p for p in ns["PROBLEMS"] if p.startswith("Spoolman's ")]
+    assert unread == [
+        f"Spoolman's spool field list couldn't be read (HTTP 503) for 2 of FCC's {spool_fields} spool fields, so "
+        f"“Physical Source” and “Physical Source Slot” weren't checked or set up: run the update again once "
+        f"Spoolman answers",
+        f"Spoolman's filament field list couldn't be read (no answer: no answer (test)), so none of FCC's "
+        f"{filament_fields} filament fields was checked or set up: run the update again once Spoolman answers",
+        "Spoolman's vendor field list couldn't be read (HTTP 503), so FCC's vendor field “Vendor Website” wasn't "
+        "checked or set up: run the update again once Spoolman answers",
+    ], ns["PROBLEMS"]
+
+
 def _refusing(fake, refuse, answer=None, error=None):
     """fake's POST, with the field POSTs `refuse` names ((entity, key) pairs) refused with
     `answer` (a _Resp) or raising `error`, as a Spoolman that won't take them; the rest go on."""
