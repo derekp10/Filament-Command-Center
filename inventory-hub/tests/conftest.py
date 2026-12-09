@@ -2641,8 +2641,10 @@ def _sweep_test_records(request):
 # the nearest control around it (a button, input, select, textarea, option, a link
 # with an href, or an element with a control's role: button, link, option, tab, a
 # menu item, checkbox, radio or switch), and when that control is :disabled or
-# aria-disabled="true", its opacity and that of the disabled containers around it
-# are left out. Any other text keeps every opacity in its score (the review, F3: a
+# aria-disabled="true", sits inside an aria-disabled element (ARIA: that covers the
+# controls it holds) or is an option of a disabled select, its opacity and that of
+# the disabled containers around it are left out. Any other text keeps every
+# opacity in its score (the review, F3: a
 # disabled fieldset's legend and paragraphs, or a paragraph in an aria-disabled
 # pane, were exempted with it). The control's colours are still held to the line,
 # and its opacity still counts toward the 5% skip.
@@ -2834,8 +2836,11 @@ async (root, opts) => {
         return L;
     };
     // WCAG exempts an inactive control: the opacities its own text's score leaves
-    // out, those of its nearest control when that is disabled and of the disabled
-    // containers around that control. Other text (a legend, a paragraph) keeps all.
+    // out. Text belongs to its nearest control, which is inactive when it is
+    // :disabled or aria-disabled itself, when an element around it is aria-disabled
+    // (ARIA: that covers the controls it holds), or, for an option, when its select
+    // is disabled; then that control's opacity and those of the disabled containers
+    // around it are left out. Other text (a legend, a paragraph, a label) keeps all.
     const CONTROL = 'button, input, select, textarea, option, a[href], [role="button"], [role="link"], '
         + '[role="option"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], '
         + '[role="menuitemradio"], [role="checkbox"], [role="radio"], [role="switch"]';
@@ -2843,9 +2848,13 @@ async (root, opts) => {
     const exemptFor = (el) => {
         const out = new Set();
         const control = el.closest(CONTROL);
-        if (!control || !control.matches(INACTIVE)) return out;
+        if (!control) return out;
+        const around = control.parentElement;
+        const inactive = control.matches(INACTIVE)
+            || !!(around && around.closest('[aria-disabled="true"], select:disabled'));
+        if (!inactive) return out;
         out.add(control);
-        for (let n = control.parentElement; n; n = n.parentElement) if (n.matches(INACTIVE)) out.add(n);
+        for (let n = around; n; n = n.parentElement) if (n.matches(INACTIVE)) out.add(n);
         return out;
     };
     // One pixel as painted: `inner` (the text's colour, or nothing) in the innermost

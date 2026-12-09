@@ -629,7 +629,12 @@ def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count
     at 0.35 leaves its opacity out of the score of the button it disables, never of
     its legend or its paragraph, and an aria-disabled pane at 0.35 of the paragraph
     in it, each read at about 2.7:1 as a person sees it. RED on 4d7e8c94: the
-    legend and both paragraphs passed at full strength."""
+    legend and both paragraphs passed at full strength.
+
+    A control is inactive when an element around it is aria-disabled too (ARIA: that
+    covers the controls it holds), and an option when its select is disabled: the
+    pane's button, and the option of a disabled select at 0.35, keep both opacities
+    out of their scores. RED on e4590c71, the first F3 fix, which reported both."""
     page = isolated_page
     page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
         .dim { opacity: 0.65; background: #6c757d; color: #ffffff; border: 0; padding: 6px; }
@@ -644,10 +649,15 @@ def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count
           <p id="para" class="words">paragraph</p>
           <button id="inner" class="dim">inner</button>
         </fieldset>
-        <div id="pane" aria-disabled="true" style="opacity: 0.35"><p id="pane-para" class="words">pane</p></div>
+        <div id="pane" aria-disabled="true" style="opacity: 0.35"><p id="pane-para" class="words">pane</p>
+          <button id="pane-btn" class="dim">pane button</button></div>
+        <select id="sel" disabled style="opacity: 0.35">
+          <option id="opt" class="words" style="background: #121212">option</option></select>
       </div>""")
     offenders = {o["id"]: o for o in conftest.contrast_offenders(page.locator("#root"))}
     assert sorted(offenders) == ["enabled", "faint", "legend", "pane-para", "para"], offenders
+    scored = {o["id"]: o for o in conftest.contrast_offenders(page.locator("#root"), min_ratio=100)}
+    assert (scored["pane-btn"]["dimmed"], scored["opt"]["dimmed"]) == ([], []), (scored["pane-btn"], scored["opt"])
     assert offenders["enabled"]["dimmed"] == ["opacity 0.65 on button#enabled.dim"], offenders["enabled"]
     assert (offenders["faint"]["fg"], offenders["faint"]["bg"], offenders["faint"]["dimmed"]) == \
         ("rgb(102, 102, 102)", "rgb(85, 85, 85)", []), offenders["faint"]
