@@ -616,7 +616,28 @@ The check of the review fixes ran as a workflow on `d8f91436` (`wf_10ccf7f7-ef7`
 | L3 the guard read as sure an end that an easing, `iterationStart`, a negative `endDelay` or an added composite moves; L4 a step chained from `transitionend` or `animationend` was read between its steps | yellow | `b98dccf5` |
 | L5 the double-click sweep's slow-run skip hid a page that holds a press up itself | yellow | `0d2d3148` |
 
-Named by the check outside its findings, and fixed: the dev-refusal tests left Flask's testing flag off for every test after them (`47b7bf92`), and conftest left a shell's `FCC_DEV` and `FCC_PRINT_FILE_DOWNLOADS` in place, where the switch turned every print-end charge test red (`45628c81`; review 1 had left it open). Filed, not fixed (Feature-Buglist.md, 2026-12-08): restart recovery with downloads on, prod's and older, at a stopped screen and an idle one; midclt's crash as it exits; setup_fields' rebuild leftovers; the attributes test's scratch filament, the audit test's real Undo and two smaller sweep notes; and three unproven notes on the backup script and the field re-check. Left as it is: `double_click_over`'s late-target rule counts only the page's own handling of the press that brings the target, so work the page queues for later that brings it late still reads as a slow run.
+Named by the check outside its findings, and fixed: the dev-refusal tests left Flask's testing flag off for every test after them (`47b7bf92`), and conftest left a shell's `FCC_DEV` and `FCC_PRINT_FILE_DOWNLOADS` in place, where the switch turned every print-end charge test red (`45628c81`; review 1 had left it open). Filed, not fixed (Feature-Buglist.md, 2026-12-08): restart recovery with downloads on, prod's and older, at a stopped screen and an idle one; midclt's crash as it exits; setup_fields' rebuild leftovers; the attributes test's scratch filament, the audit test's real Undo and two smaller sweep notes; and three unproven notes on the backup script and the field re-check (the end check proved the third, below). Left as it is: `double_click_over`'s late-target rule counts only the page's own handling of the press that brings the target, so work the page queues for later that brings it late still reads as a slow run.
+
+The end check read the check's fixes (`d8f91436..e4e4d5c9`) as three Agent-tool reviewers (A: the deploy and its field setup, the prod guard, the by-hand scripts and the backup; B: the downloads-off path and the canaries; C: the sweep, the contrast guard, the double-click helper and the docs), each keeping a progress file: 22 findings, one orange (B5) and the rest yellow, every one checked inline before it was fixed. Each is fixed on `g68-endcheck-fixes`, each code fix with a test proved red on `e4e4d5c9` (the old file beside the new test), the rest in words:
+
+| Finding | Severity | Fix |
+|---|---|---|
+| B5 the context check let an abort anywhere in a function, a sibling page's `own_the_buffer` and a persistent context's `pages[0]` through | orange | `736a29a9` |
+| C1 the sweep's summary told a person to delete by hand a kept test vendor a real filament is on | yellow | `14817cf7` |
+| A2 a tab, CR or LF in an address's scheme read prod as not prod (new with H3's fix) | yellow | `6f94949e` |
+| A1 setup_fields' "Already set up." left a lost rebuild answer's problem standing, and the run's mail said every save using the field fails | yellow | `3b20f0ad` |
+| A3 a SpoolID typed over still wrote another spool in a sheet trimmed to its edited columns, or between two spools of one filament made in one minute | yellow | `4e39d7cf` |
+| B1 with downloads off, the 🔕 line said "nothing was charged" over a print FCC held from before a restart the printer was silent at; B2 a printer that answered at the restart read as one FCC couldn't see | yellow | `14ca8a78` |
+| C4, C5, C6 the double-click helper failed a page whose 700 ms shield still works, counted a press's handling twice, and blamed work between the presses on the first | yellow | `95a4bdee` |
+| B7 the buffer's clear and post checks missed a joined address and a POST sent by `request()` or `fetch()` | yellow | `8d8cbd9e` |
+| B6 the route check passed a route handed on through `*args`, a decorated handler and a route kept in a slot | yellow | `30378134` |
+| B9 the canary's third pass dropped its timers' throws; B3 the K4 rule missed the output `communicate()` and `check_output()` give | yellow | `21bd1ab5` |
+| B8 a Jinja tag inside an HTML comment read as no tag | yellow | `22748c78` |
+| C2 the contrast guard didn't wait for a step started at a transform's end (Bootstrap's `shown.bs.modal`); C3 it read a scroll-driven animation at its last frame | yellow | `e544767d` |
+| B4 the pin test missed an address kept in a name, a stylesheet's href set in JavaScript and a src Jinja writes | yellow | `8141d947` |
+| A4 four more of Excel 2013's date looks were written as edits (the CLAUDE.md sentence said "a date") | yellow | `5ec330be` |
+| A5 the by-hand canary's docstrings claimed eight request forms it doesn't see (none in the repo) | yellow | `74bcd249`, words |
+| A6 the buglist's re-check note described a repeat that doesn't happen (proven: no Activity Log line, 6 hub.log WARNINGs a pass); C7 the restart-recovery item said recovery never asks what FCC holds | yellow | `426a45de`, words |
 
 ### The runs
 
@@ -630,7 +651,7 @@ Named by the check outside its findings, and fixed: the dev-refusal tests left F
 
 ## Owed to CLAUDE.md at the merge
 
-> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the first review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item), and the second review's beside its record above; the check of the review's fixes in the commit that records it.
+> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the first review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item), and the second review's beside its record above; the check of the review's fixes in the commit that records it, and the end check's in the commit that records it.
 
 - **Testing, "A plain `pytest tests/` run is NOT offline":** the throwaway sweep now runs at the start and end of every run that reaches dev's Spoolman (no longer only with `RUN_INTEGRATION`), and covers archived spools, spools with no comment and test vendors (68.8).
 - **Testing, the scripted-modal bullet ("a test that fills `state.heldSpools` calls `conftest.own_the_buffer`"):** the `page` fixture owns the buffer by default; `@pytest.mark.shared_buffer` is for a test that means dev's (68.7). The "Shared fixtures" bullet loses `with_held_spool`.
