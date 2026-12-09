@@ -1890,10 +1890,12 @@ async function load(env, i, errors, diagnostics, between, keepTimers) {
 
 // Runs the zero-delay timers script i queued, charged to it, once a later
 // script has loaded (pass 3): each a timer of its own (inTimer), with the
-// rounds of the ones they queue.
-async function runLate(env, i, timers) {
+// rounds of the ones they queue. A throw in one goes into diagnostics
+// (diagnostics_pass3): a failure when the first pass saw none from that
+// script's timers (the end check of Group 68, B9: they were thrown away).
+async function runLate(env, i, timers, diagnostics) {
   current = i;
-  await fireTimers(env, [], () => scripts[i].name, undefined, timers);
+  await fireTimers(env, diagnostics, () => scripts[i].name, undefined, timers);
   current = -1;
   sink = null;
 }
@@ -2286,13 +2288,14 @@ async function plantedPass(definers, late) {
     });
   }
   let waiting = null;  // pass 3: the timers the script before queued
+  const diagnostics = [];  // pass 3: its late timers' throws
   for (let i = 0; i < scripts.length; i++) {
     const kept = await load(env, i, errors, [], undefined, late);
-    if (waiting) await runLate(env, waiting[0], waiting[1]);
+    if (waiting) await runLate(env, waiting[0], waiting[1], diagnostics);
     waiting = late ? [i, kept] : null;
   }
-  if (waiting) await runLate(env, waiting[0], waiting[1]);
-  return { errors, reads };
+  if (waiting) await runLate(env, waiting[0], waiting[1], diagnostics);
+  return { errors, reads, diagnostics };
 }
 
 // Where offset `at` of script s's source is in its stack frames: the line
@@ -2406,6 +2409,7 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     errors: one.errors,
     errors_pass2: two.errors,
     errors_pass3: three.errors,
+    diagnostics_pass3: three.diagnostics,
     diagnostics: one.diagnostics,
     early_reads: early,
     late_reads: late,
@@ -2531,9 +2535,23 @@ def late_timer_problems(result: dict) -> list:
     reported there. The second pass's throws are no failure: it runs the
     timers as the first pass does (the check of the review's fixes, K3: they
     were read from a second pass that emulated the late order, and a correct
-    page could throw there)."""
+    page could throw there). A zero-delay timer that throws there and didn't
+    in the first pass is one too: the next script changed what it relies on
+    (a namespace it calls into, replaced), and every name it would set after
+    the throw goes unjudged (the end check of Group 68, B9: the third pass threw
+    its timers' throws away)."""
     first = {e["script"] for e in result["errors"]}
     out = []
+    timed = {d["script"] for d in result.get("diagnostics", []) if d.get("phase") == "timer"}
+    for d in result.get("diagnostics_pass3", []):
+        if d.get("phase") != "timer" or d["script"] in timed:
+            continue
+        text = (f"  - a zero-delay timer {d['script']} queued while it loaded throws when it runs only once "
+                f"the next script has loaded, as a browser may (in the other order it didn't: the next script "
+                f"changes what it relies on): {d['message']}")
+        if d.get("at"):
+            text += f"\n      at {d['at']}"
+        out.append(text)
     for e in result.get("errors_pass3", []):
         if e["script"] in first:
             continue
@@ -2684,12 +2702,14 @@ def test_each_allowed_early_read_is_still_read_early_and_says_why(page_load):
 def test_no_script_throws_only_when_a_zero_delay_timer_runs_late(page_load):
     problems = late_timer_problems(page_load)
     assert not problems, _msg(
-        "These scripts throw while they load if the script before them runs its zero-delay timers only "
-        "once they have loaded, as a browser may (a script fetched ahead runs without a wait):",
+        "These scripts throw while they load, or these zero-delay timers throw, when a script's zero-delay "
+        "timers run only once the next script has loaded, as a browser may (a script fetched ahead runs "
+        "without a wait):",
         "\n".join(problems),
-        "Every name such a script reads after the throw goes unjudged, an allowed early read's script "
-        "included. Define the name while the script before it loads, outside the timer, or read it later "
-        "(on DOMContentLoaded, or in a handler).")
+        "Every name such a script reads, or such a timer sets, after the throw goes unjudged, an allowed "
+        "early read's script included. Define the name while the script before it loads, outside the timer, "
+        "or read it later (on DOMContentLoaded, or in a handler); and keep a namespace a timer calls into "
+        "whole, never replaced by the next script.")
 
 
 def test_no_script_reads_window_dot_a_top_level_const_at_load(page_load):
@@ -2802,10 +2822,13 @@ def test_every_assertion_message_here_is_a_string():
 # output (a subprocess's stdout or stderr, what capsys read, or a name built from them) in a tuple,
 # a list, a dict or a set goes through saferepr, which cuts it to about 240 characters: the middle
 # of the output, often the line that says why, is lost. A string message is shown whole. Ten such
-# messages were left in Group 68.4's, 68.9's and 45.9's tests. It can't see a message a helper
-# builds, a container kept in a name first, output reached through a name it wasn't assigned from
-# (a parameter), or an assert outside a function.
+# messages were left in Group 68.4's, 68.9's and 45.9's tests. A run's output is an attribute of
+# those names, what capsys read, or what a call that reads a run answers: communicate(),
+# check_output(), getoutput() and getstatusoutput() (the end check of Group 68, B3: they were
+# missed). It can't see a message a helper builds, a container kept in a name first, output
+# reached through a name it wasn't assigned from (a parameter), or an assert outside a function.
 _OUTPUT_ATTRS = frozenset({"stdout", "stderr", "out", "err", "output"})
+_OUTPUT_CALLS = frozenset({"readouterr", "communicate", "check_output", "getoutput", "getstatusoutput"})
 _CONTAINER_MESSAGES = (ast.Tuple, ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp,
                        ast.GeneratorExp)
 
@@ -2816,8 +2839,11 @@ def _mentions_output(node, names) -> bool:
             return True
         if isinstance(n, ast.Name) and n.id in names:
             return True
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "readouterr":
-            return True
+        if isinstance(n, ast.Call):
+            f = n.func
+            called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+            if called in _OUTPUT_CALLS:
+                return True
     return False
 
 
@@ -2877,6 +2903,24 @@ def test_the_run_output_rule_sees_each_shape():
         "    assert e, f'{proc.returncode}: {out[-3000:]}'\n"
         "    assert f, out\n")
     assert [line for line, _ in run_output_in_loose_messages(ast.parse(src))] == [5, 6, 7], _msg(
+        run_output_in_loose_messages(ast.parse(src)))
+
+
+def test_the_run_output_rule_sees_the_stdlibs_other_ways_to_read_a_run():
+    """The end check of Group 68 (B3): output taken by communicate(), check_output() or
+    getoutput() was no run's output to the rule, so such a message held in a tuple passed.
+    RED on e4e4d5c9: none of the three was caught."""
+    src = (
+        "\n"
+        "def t(p, subprocess):\n"
+        "    out, err = p.communicate(timeout=60)\n"
+        "    log = subprocess.check_output(['x'], text=True)\n"
+        "    status, said = subprocess.getstatusoutput('x')\n"
+        "    assert a, (p.returncode, out[-3000:], err[-3000:])\n"
+        "    assert b, [len(log), log[-3000:]]\n"
+        "    assert c, (status, said)\n"
+        "    assert d, (p.returncode, 'fine')\n")
+    assert [line for line, _ in run_output_in_loose_messages(ast.parse(src))] == [6, 7, 8], _msg(
         run_output_in_loose_messages(ast.parse(src)))
 
 
@@ -3519,6 +3563,26 @@ def test_a_throw_only_a_late_zero_delay_timer_causes_is_reported(page_scripts, l
     assert len(problems) == 1 and problems[0].startswith(f"  - {nxt} throws while it loads"), _msg(problems)
     assert "(fakeLateFn: only a zero-delay timer of the script before it defines it)" in problems[0], _msg(problems)
     assert early_read_problems(result, {(nxt, "fakeLateFn"): "allowed, for this test"}) == [], _msg(result["early_reads"])
+
+
+def test_a_timer_that_throws_only_once_the_next_script_has_loaded_is_reported(page_scripts, load_dir):
+    """The end check of Group 68 (B9): the third pass runs each script's zero-delay timers
+    once the next script has loaded, as a browser may, and threw their own throws away. A
+    timer that calls into a namespace the next script replaces throws only in that order,
+    and every name it would set after the throw goes unjudged. RED on e4e4d5c9: nothing
+    reported it."""
+    queuer = "FAKE defining fakeAppB9 and queueing a timer that calls fakeAppB9.init"
+    nxt = "FAKE right after it replacing fakeAppB9"
+    page = with_fake(page_scripts, "window.fakeAppB9 = { init() { return 1; } };\n"
+                     "setTimeout(() => { fakeAppB9.init(); }, 0);", queuer, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "window.fakeAppB9 = { other: 1 };", nxt, after=queuer)
+    result = run_page(page, load_dir, "timer-late-own-throw")
+    assert result["errors"] == [] and result["diagnostics"] == [], _msg(result["errors"], result["diagnostics"])
+    problems = late_timer_problems(result)
+    assert len(problems) == 1, _msg(problems)
+    assert problems[0].startswith(f"  - a zero-delay timer {queuer} queued while it loaded throws when it "
+                                  f"runs only once the next script has loaded"), _msg(problems)
+    assert "fakeAppB9.init is not a function" in problems[0], _msg(problems)
 
 
 def test_titlebar_fit_takes_its_real_load_path(page_scripts, load_dir):
