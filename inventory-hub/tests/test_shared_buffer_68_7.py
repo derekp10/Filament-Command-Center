@@ -28,11 +28,13 @@ Offline, the source check:
   passed (Group 68's review, D2 and D3; the check of its fixes, K1). A name
   given the route (`r = route`, `r = route if x else None`) holds it too.
 - No test names /api/buffer/clear, however its address is put together (a
-  relative path, a `+` of pieces, an f-string, a piece of a urljoin): the
-  `clean_buffer` fixture is gone, because its clear emptied dev's buffer before
-  four unmarked tests (review, D1; the check of its fixes, K2). No test posts
-  /api/state/buffer unless it is marked `shared_buffer` or ALLOWED_BUFFER_POSTS
-  says why it never reaches dev (K2).
+  relative path, a `+` of pieces, an f-string, a urljoin, a str.join or a
+  posixpath.join, the path split across their pieces too): the `clean_buffer`
+  fixture is gone, because its clear emptied dev's buffer before four unmarked
+  tests (review, D1; the check of its fixes, K2; the end check of Group 68, B7).
+  No test posts /api/state/buffer (by `.post()`, `.request("POST", ...)` or
+  `.fetch(..., method="POST")`) unless it is marked `shared_buffer` or
+  ALLOWED_BUFFER_POSTS says why it never reaches dev (K2; B7).
 - Every browser context or page a test makes itself (browser.new_context,
   browser.new_page, the new_context fixture, launch_persistent_context) is owned
   by the function that makes it before any page of it loads, or never reaches
@@ -56,8 +58,8 @@ it to (stored in an attribute, then passed on from another function), a pattern
 or handler built in a way it can't read here (each is reported, not passed), a
 request to any route other than /api/buffer/clear sent with `page.request` or
 Python's `requests` (and a POST of /api/state/buffer whose address is held in a
-name, or sent with `.fetch()`), an address put together at run time
-(`"/".join(...)`, `.format()`, a name holding part of it), a page loaded inside
+name, or whose method is), an address put together at run time (`.format()`, a
+name holding part of it, a join of a list held in a name), a page loaded inside
 a class's method or by a helper more than one call deep, a context a helper
 makes and returns for its caller to own (the function that makes one owns it),
 a page made by `new_page()` on a browser whose name doesn't say it is one, and
@@ -958,11 +960,42 @@ def _docstrings(tree) -> set:
     return out
 
 
+def _address_text(node):
+    """The text of an address a test puts together, each part it can't read as '**':
+    _strings_of's, or the pieces of a urljoin, a str.join of a list or tuple written there
+    or a posixpath / os.path join, joined with runs of '/' made one (the end check of Group
+    68, B7: a path split across a urljoin's two pieces was never seen). None when it reads
+    none of them."""
+    text = _strings_of(node, {})
+    if text is not None or not isinstance(node, ast.Call):
+        return text
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+
+    def piece(n):
+        read = _address_text(n)
+        return "**" if read is None else read
+    if name == "urljoin" and len(node.args) >= 2:
+        joined = piece(node.args[0]) + "/" + piece(node.args[1])
+    elif (name == "join" and isinstance(func, ast.Attribute) and isinstance(func.value, ast.Constant)
+          and isinstance(func.value.value, str)):
+        seq = node.args[0] if node.args else None
+        if not isinstance(seq, (ast.List, ast.Tuple)):
+            return None
+        joined = func.value.value.join(piece(e) for e in seq.elts)
+    elif name == "join" and isinstance(func, ast.Attribute) and ast.unparse(func.value) in ("posixpath", "os.path"):
+        joined = "/".join(piece(a) for a in node.args)
+    else:
+        return None
+    return re.sub(r"/{2,}", "/", joined)
+
+
 def _clear_sites(root: Path, skip=()):
     """(each place a test file names /api/buffer/clear, the ALLOWED_BUFFER_CLEARS keys
     used). An address is read whole however it is put together: a relative path, a
-    `+` of pieces, an f-string, or one piece of a urljoin (the check of the review's
-    fixes, K2: only a literal holding '/api/buffer/clear' was seen)."""
+    `+` of pieces, an f-string, one piece of a urljoin (the check of the review's
+    fixes, K2: only a literal holding '/api/buffer/clear' was seen), or a join's pieces
+    (_address_text, B7)."""
     found, used = [], set()
     for path in sorted(root.rglob("*.py")):
         if "__pycache__" in path.parts or path.name in skip:
@@ -970,8 +1003,8 @@ def _clear_sites(root: Path, skip=()):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         owner, docs = _enclosing_functions(tree), _docstrings(tree)
         hits = [n for n in ast.walk(tree)
-                if isinstance(n, (ast.Constant, ast.JoinedStr, ast.BinOp)) and id(n) not in docs
-                and "api/buffer/clear" in (_strings_of(n, {}) or "")]
+                if isinstance(n, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)) and id(n) not in docs
+                and "api/buffer/clear" in (_address_text(n) or "")]
         inside = {id(c) for h in hits for c in ast.walk(h) if c is not h}
         for n in hits:
             if id(n) in inside:
@@ -1025,6 +1058,18 @@ def test_plain(base):
     requests.post(base + "/api/buffer/clear")
 
 
+def test_split_across_urljoin(base):
+    requests.post(urljoin(base + "/api/buffer/", "clear"))
+
+
+def test_joined_pieces(base):
+    requests.post(base + "/".join(["", "api", "buffer", "clear"]))
+
+
+def test_path_joined(base):
+    requests.post(base + posixpath.join("/api", "buffer", "clear"))
+
+
 def test_another_route(base):
     requests.post(base + "/api/buffer_clear_log")
 '''
@@ -1033,7 +1078,9 @@ def test_another_route(base):
 def test_the_clear_check_reads_an_address_however_it_is_put_together(tmp_path):
     """A relative path, a piece of a urljoin, a `+` that splits the words and an f-string
     are each the clear route, named once; another route isn't (the check of the review's
-    fixes, K2: only the f-string and the plain literal were seen)."""
+    fixes, K2: only the f-string and the plain literal were seen). So is a path split
+    across a urljoin's two pieces, a str.join's or a posixpath.join's (the end check of
+    Group 68, B7: none of the three was seen)."""
     (tmp_path / "test_made_up_clears.py").write_text(MADE_UP_CLEARS, encoding="utf-8")
     found, _used = _clear_sites(tmp_path)
     assert sorted(found) == sorted(
@@ -1043,16 +1090,22 @@ def test_the_clear_check_reads_an_address_however_it_is_put_together(tmp_path):
             ("test_joined", '    requests.post(urljoin(base + "/", "api/buffer/clear"))'),
             ("test_split", '    requests.post(base + "/api/buf" + "fer/clear")'),
             ("test_formatted", '    requests.post(f"{base}/api/buffer/clear")'),
-            ("test_plain", '    requests.post(base + "/api/buffer/clear")'))), found
+            ("test_plain", '    requests.post(base + "/api/buffer/clear")'),
+            ("test_split_across_urljoin", '    requests.post(urljoin(base + "/api/buffer/", "clear"))'),
+            ("test_joined_pieces", '    requests.post(base + "/".join(["", "api", "buffer", "clear"]))'),
+            ("test_path_joined", '    requests.post(base + posixpath.join("/api", "buffer", "clear"))'))), found
 
 
 _SHARED_MARK = re.compile(r"\bmark\.shared_buffer\b")
 
 
 def _post_sites(root: Path):
-    """(each `.post()` a test file sends to /api/state/buffer from code no shared_buffer
-    mark covers, the ALLOWED_BUFFER_POSTS keys used). A mark covers its test, its class's
-    tests, or the whole module (`pytestmark`)."""
+    """(each POST a test file sends to /api/state/buffer from code no shared_buffer mark
+    covers, the ALLOWED_BUFFER_POSTS keys used). A POST is `.post(url)`, `.request("POST",
+    url)` (requests' or a session's, the method in any case) or `.fetch(url,
+    method="POST")` (Playwright's), its address read by _address_text (the end check of
+    Group 68, B7: only `.post()` with an address it read whole was seen). A mark covers its
+    test, its class's tests, or the whole module (`pytestmark`)."""
     found, used = [], set()
     for path in sorted(root.rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -1065,10 +1118,19 @@ def _post_sites(root: Path):
                    and any(_SHARED_MARK.search(ast.unparse(d)) for d in n.decorator_list)
                    for inner in ast.walk(n)}
         for n, chain in _scope_chains(tree)[1]:
-            if not (isinstance(n.func, ast.Attribute) and n.func.attr == "post"):
+            if not isinstance(n.func, ast.Attribute) or n.func.attr not in ("post", "request", "fetch"):
                 continue
-            url = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "url"), None)
-            if url is None or "api/state/buffer" not in (_strings_of(url, {}) or ""):
+            keyword = {k.arg: k.value for k in n.keywords if k.arg}
+            args = list(n.args)
+            if n.func.attr == "request":
+                method = args.pop(0) if args else keyword.get("method")
+            else:
+                method = keyword.get("method") if n.func.attr == "fetch" else ast.Constant("POST")
+            if not (isinstance(method, ast.Constant) and isinstance(method.value, str)
+                    and method.value.upper() == "POST"):
+                continue
+            url = args[0] if args else keyword.get("url", keyword.get("url_or_request"))
+            if url is None or "api/state/buffer" not in (_address_text(url) or ""):
                 continue
             defs = [f for f in chain if isinstance(f, _DEFS)]
             key = (path.relative_to(root).as_posix(), defs[-1].name if defs else None)
@@ -1120,15 +1182,39 @@ def test_reads(base):
 class TestMarked:
     def test_in_a_marked_class(self, base):
         requests.post(base + "/api/state/buffer", json={"buffer": []})
+
+
+def test_request_post(base):
+    requests.request("POST", base + "/api/state/buffer", json={"buffer": []})
+
+
+def test_session_request(session, base):
+    session.request(method="post", url=f"{base}/api/state/buffer")
+
+
+def test_fetch_post(page):
+    page.request.fetch("api/state/buffer", method="POST", data={"buffer": []})
+
+
+def test_urljoin_post(base):
+    requests.post(urljoin(base, "/api/state/buffer"), json={"buffer": []})
+
+
+def test_request_get(base):
+    requests.request("GET", base + "/api/state/buffer")
 '''
 
 
 def test_the_post_check_sees_an_unmarked_post_only(tmp_path):
-    """Two unmarked posts are seen; a marked test's, a read and a marked class's test's
-    aren't."""
+    """The unmarked posts are seen, sent by .post(), by .request("POST", ...) (requests or a
+    session's), by .fetch(..., method="POST") and to a urljoin's address; a marked test's,
+    a read (.get(), or .request("GET", ...)) and a marked class's test's aren't (the end
+    check of Group 68, B7: only .post() with an address it read whole was seen)."""
     (tmp_path / "test_made_up_posts.py").write_text(MADE_UP_POSTS, encoding="utf-8")
     found, _used = _post_sites(tmp_path)
-    assert [f.split(" (in ")[1].rstrip(")") for f in found] == ["test_unmarked", "test_unmarked_page"], found
+    assert sorted(f.split(" (in ")[1].rstrip(")") for f in found) == sorted([
+        "test_unmarked", "test_unmarked_page", "test_request_post", "test_session_request",
+        "test_fetch_post", "test_urljoin_post"]), found
 
 
 _LOADS = ("goto", "reload", "go_back", "go_forward")
