@@ -378,7 +378,8 @@ def _paths(env):
                           cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=120)
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@")]
-    assert proc.returncode == 0 and lines, (proc.returncode, proc.stdout[-3000:], proc.stderr[-3000:])
+    assert proc.returncode == 0 and lines, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}")
     got = json.loads(lines[-1][2:])
     assert got.pop("app imported") is False
     return got
@@ -500,7 +501,8 @@ def test_a_host_import_of_app_leaves_the_working_directorys_data_folder_alone(tm
                           cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=300)
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@")]
-    assert proc.returncode == 0 and lines, (proc.returncode, proc.stdout[-3000:], proc.stderr[-3000:])
+    assert proc.returncode == 0 and lines, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}")
     after = _snapshot(decoy)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     assert changed == [], f"importing app changed the working directory's data folder: {changed}"
@@ -532,7 +534,7 @@ def test_offline_with_a_reset_is_refused(args, env_extra):
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "can't be combined" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
     assert "[reset-dev]" not in out
@@ -572,7 +574,7 @@ def test_a_dev_spoolman_url_on_prods_port_is_refused():
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "prod Spoolman's" in out and "http://192.168.1.29:07912" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
 
@@ -726,7 +728,7 @@ def test_a_plugin_that_imported_the_backend_first_is_refused(tmp_path, module, w
         cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode != 0, (proc.returncode, out[-3000:])
+    assert proc.returncode != 0, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "was imported before tests/conftest.py could set FCC_DATA_DIR" in out, out[-3000:]
     assert words in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"

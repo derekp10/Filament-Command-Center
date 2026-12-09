@@ -411,7 +411,7 @@ def test_a_prod_fcc_address_stops_the_run_before_collection(tmp_path):
          os.path.join("tests", "test_offline_mode.py")],
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "INVENTORY_HUB_URL" in out and "prod FCC" in out and "http://TRUENAS:8000" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
 

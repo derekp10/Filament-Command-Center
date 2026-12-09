@@ -1261,7 +1261,7 @@ def test_reset_dev_refuses_a_dev_spoolman_url_that_names_prod(reset_dev, seed_fi
         except SystemExit as exc:
             rc = exc.code
         out = capsys.readouterr().out
-        assert rc == 2, (argv, rc, out)
+        assert rc == 2, f"{argv}: exit status {rc}:\n{out}"
         assert "REFUSED" in out and "prod Spoolman" in out, out
     assert sent == [], "a request was sent to an address that names prod"
     assert (live.read_bytes(), seed.read_bytes(), Path(reset_dev.SPOOLMAN_SEED).read_bytes()) == before

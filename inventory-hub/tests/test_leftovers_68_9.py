@@ -209,7 +209,8 @@ def test_an_adhoc_import_of_app_on_windows_leaves_the_working_folders_data_alone
     proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", _IMPORT_APP, HUB, str(root)],
                           cwd=str(cwd), env=_clean_env(), capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=300)
-    assert proc.returncode == 0 and "@@imported" in proc.stdout, (proc.stdout[-3000:], proc.stderr[-3000:])
+    assert proc.returncode == 0 and "@@imported" in proc.stdout, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}")
     assert "skips the start-up migrations" in proc.stdout, proc.stdout[-3000:]
     assert _snapshot(decoy) == before, sorted(os.listdir(decoy))
     assert sorted(os.listdir(cwd)) == ["data"], os.listdir(cwd)
@@ -241,7 +242,8 @@ def test_a_log_line_with_an_emoji_reaches_hub_log_without_utf8_mode(tmp_path):
     env["PYTHONIOENCODING"] = "utf-8"   # the console's stream only; files keep the system default
     proc = subprocess.run([sys.executable, "-B", "-c", script, HUB], cwd=str(tmp_path), env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-    assert proc.returncode == 0 and "@@done" in proc.stdout, (proc.stdout[-2000:], proc.stderr[-2000:])
+    assert proc.returncode == 0 and "@@done" in proc.stdout, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-2000:]}\nstderr:\n{proc.stderr[-2000:]}")
     assert "✅ réussi 68.9".encode("utf-8") in (tmp_path / "hub.log").read_bytes(), proc.stderr[-2000:]
 
 
@@ -264,7 +266,7 @@ def test_pytest_collects_nothing_from_the_bridge_and_errors_on_nothing():
         cwd=HUB, env=_clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "ERROR" not in out and "Interrupted" not in out, out[-3000:]
 
 

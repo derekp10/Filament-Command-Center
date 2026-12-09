@@ -2697,6 +2697,88 @@ def test_every_assertion_message_here_is_a_string():
         f"f-string.")
 
 
+# The check of the review's fixes (K4): E9's class anywhere in tests/. A message that holds a run's
+# output (a subprocess's stdout or stderr, what capsys read, or a name built from them) in a tuple,
+# a list, a dict or a set goes through saferepr, which cuts it to about 240 characters: the middle
+# of the output, often the line that says why, is lost. A string message is shown whole. Ten such
+# messages were left in Group 68.4's, 68.9's and 45.9's tests. It can't see a message a helper
+# builds, a container kept in a name first, output reached through a name it wasn't assigned from
+# (a parameter), or an assert outside a function.
+_OUTPUT_ATTRS = frozenset({"stdout", "stderr", "out", "err", "output"})
+_CONTAINER_MESSAGES = (ast.Tuple, ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp,
+                       ast.GeneratorExp)
+
+
+def _mentions_output(node, names) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute) and n.attr in _OUTPUT_ATTRS:
+            return True
+        if isinstance(n, ast.Name) and n.id in names:
+            return True
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "readouterr":
+            return True
+    return False
+
+
+def _output_names(scope) -> set:
+    """The names a function binds to a run's output, followed through names built from them."""
+    names = set()
+    while True:
+        before = len(names)
+        for n in ast.walk(scope):
+            if (isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr))
+                    and n.value is not None and _mentions_output(n.value, names)):
+                for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    names |= {x.id for x in ast.walk(target) if isinstance(x, ast.Name)}
+        if len(names) == before:
+            return names
+
+
+def run_output_in_loose_messages(tree) -> list:
+    """(line, message) of each assert whose message holds a run's output in a container."""
+    found = {}
+    for scope in ast.walk(tree):
+        if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        names = _output_names(scope)
+        for n in ast.walk(scope):
+            if (isinstance(n, ast.Assert) and isinstance(n.msg, _CONTAINER_MESSAGES)
+                    and _mentions_output(n.msg, names)):
+                found[n.lineno] = ast.unparse(n.msg)
+    return sorted(found.items())
+
+
+def test_no_assertion_message_in_tests_holds_a_runs_output_in_a_tuple():
+    """Every test file, this folder's helpers included (the check of the review's fixes, K4)."""
+    loose = []
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        loose += [f"{path.name}:{line}: {text[:90]}" for line, text in run_output_in_loose_messages(tree)]
+    assert not loose, _msg(
+        f"These asserts hold a run's output in a tuple, a list, a dict or a set, which pytest cuts to about "
+        f"240 characters, losing the middle of the output: make each an f-string "
+        f"(f\"exit status {{proc.returncode}}:\\n{{out[-3000:]}}\"), or build it with _msg(...).", loose)
+
+
+def test_the_run_output_rule_sees_each_shape():
+    """The rule above, on one made-up test: a slice of stdout, a name built from the output and
+    then sliced, and capsys's text in a dict are each caught; a tuple of other values, an
+    f-string and a plain name aren't."""
+    src = (
+        "\n"
+        "def t(capsys, proc):\n"
+        "    out = proc.stdout + proc.stderr\n"
+        "    tail = out[-3000:]\n"
+        "    assert a, (proc.returncode, proc.stdout[-3000:])\n"
+        "    assert b, [tail]\n"
+        "    assert c, {'out': capsys.readouterr().out}\n"
+        "    assert d, (x, y)\n"
+        "    assert e, f'{proc.returncode}: {out[-3000:]}'\n"
+        "    assert f, out\n")
+    assert [line for line, _ in run_output_in_loose_messages(ast.parse(src))] == [5, 6, 7], _msg(
+        run_output_in_loose_messages(ast.parse(src)))
+
+
 def test_the_instrument_sees_each_kind_of_definition(page_scripts, page_load):
     """The definer map, which every early read is judged against."""
     d = page_load["definers"]
