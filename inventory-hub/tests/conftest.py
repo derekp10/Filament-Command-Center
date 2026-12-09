@@ -2040,6 +2040,53 @@ def _record_now(spoolman_url: str, entity: str, eid):
     return "record", rec
 
 
+def _filaments_on_vendor(spoolman_url: str, vid):
+    """The filaments on vendor `vid` now: (list, None), or (None, why) when
+    Spoolman's list can't be read. Listed by `?vendor.id=` and kept only where a
+    filament's own vendor is this one (a Spoolman that doesn't know the
+    parameter answers every filament). Never raises."""
+    try:
+        r = requests.get(f"{spoolman_url}/api/v1/filament?vendor.id={vid}", timeout=15)
+    except requests.RequestException as exc:
+        return None, f"no answer ({type(exc).__name__})"
+    if not r.ok:
+        return None, f"HTTP {r.status_code}"
+    try:
+        body = r.json()
+    except ValueError:
+        return None, "an answer that wasn't JSON"
+    if not isinstance(body, list):
+        return None, "an answer that wasn't a list"
+    return [f for f in body if isinstance(f, dict) and isinstance(f.get("vendor"), dict)
+            and str(f["vendor"].get("id")) == str(vid)], None
+
+
+def _vendor_left_why(spoolman_url: str, vid) -> typing.Optional[str]:
+    """Read right before a test's vendor is deleted at a teardown: None while no
+    filament is on it, else the words of a PytestWarning saying why it stays.
+    Spoolman deletes a vendor that still has filaments and clears their
+    manufacturer, and a teardown deleted a test's vendor without looking (the
+    review of Group 68's check, L1). Never raises."""
+    on_it, why = _filaments_on_vendor(spoolman_url, vid)
+    later = ("A later run's sweep deletes it, after the test filaments on it, once it is an hour "
+             "old and no other filament is on it.")
+    if on_it is None:
+        return (f"Left the throwaway vendor #{vid} on {spoolman_url}: couldn't read its filaments "
+                f"({why}), and deleting a vendor clears the manufacturer of every filament on it. "
+                + later)
+    if not on_it:
+        return None
+    named = [f"#{_record_id(f)} ({f.get('name')!r})" for f in on_it[:3]]
+    if len(on_it) > 3:
+        named.append(f"{len(on_it) - 3} more")
+    if len(on_it) == 1:
+        which, whose = f"filament {named[0]} is", "its"
+    else:
+        which, whose = "filaments " + ", ".join(named[:-1]) + " and " + named[-1] + " are", "their"
+    return (f"Left the throwaway vendor #{vid} on {spoolman_url}: {which} on it, and deleting the "
+            f"vendor would clear {whose} manufacturer. " + later)
+
+
 def _delete_record(spoolman_url: str, entity: str, eid, made: typing.Optional[dict] = None) -> None:
     """Delete a throwaway record at a test's teardown. Never raises. A delete
     Spoolman refused or didn't answer is a PytestWarning naming the record
@@ -2057,7 +2104,11 @@ def _delete_record(spoolman_url: str, entity: str, eid, made: typing.Optional[di
     left in silence (the test's own is gone). One FCC can't read, and one with
     the test's `registered` that lost the prefix (a test that renamed it, or,
     as `registered` is kept to the second, a record made in the same second
-    under the number), is left with a PytestWarning."""
+    under the number), is left with a PytestWarning. A vendor is deleted only
+    while no filament is on it (the review of Group 68's check, L1: Spoolman
+    deletes a vendor that still has filaments and clears their manufacturer);
+    one with a filament on it, or whose filaments FCC can't read, is left with
+    a PytestWarning (_vendor_left_why)."""
     state, rec = _record_now(spoolman_url, entity, eid)
     if state == "gone":
         return
@@ -2078,6 +2129,11 @@ def _delete_record(spoolman_url: str, entity: str, eid, made: typing.Optional[di
             return
     elif not _looks_like_a_test_record(rec, entity):
         return
+    if entity == "vendor":
+        held = _vendor_left_why(spoolman_url, eid)
+        if held:
+            warnings.warn(pytest.PytestWarning(held))
+            return
     ok, why = _delete_answer(spoolman_url, entity, eid)
     if not ok:
         warnings.warn(pytest.PytestWarning(
@@ -2416,37 +2472,36 @@ def plan_test_record_sweep(spools, filaments, vendors, now) -> dict:
     return plan
 
 
-def _sweep_recheck(spoolman_url: str, entity: str, entry: dict, gone: dict):
-    """Right before a planned delete (the review of Group 68, E2: the sweep
-    deleted by the id its list read gave, so a number Spoolman gave again to a
-    record made meanwhile, another run's or a person's, was deleted as the test
-    record): the record is read again and deleted only while it is still the
-    one planned, the same `registered` and still carrying the prefix; for a
-    vendor, only while every filament on it now is one this sweep deleted
-    (Spoolman deletes a vendor that has filaments and clears their
-    manufacturer). Answers "go", "gone" (Spoolman's 404: deleted meanwhile),
-    ("kept", why) or ("unread", why). One GET and its DELETE still leave a
-    moment between them."""
+def _sweep_recheck(spoolman_url: str, entity: str, entry: dict):
+    """Right before a planned delete, the record is read again (the review of
+    Group 68, E2: dev's Spoolman gives a deleted highest id to the next record
+    made, so the number the list gave can name a record made since). It is
+    deleted only while it is still the one planned: the same `registered`, and
+    still carrying the prefix. A vendor, only while no filament is on it:
+    Spoolman deletes a vendor that has filaments and clears their manufacturer,
+    and every filament the list put on it was deleted or found gone before its
+    check, so one there now came after the list (the check of the review, L1:
+    read by number, a person's filament made under it took the number the
+    sweep had just freed, and read as one the sweep deleted). Answers "go",
+    "gone" (Spoolman's 404, or another `registered` under the number: the
+    planned record was deleted meanwhile, so nothing is said and its parent
+    goes on to its own check; L2: it was "kept", and the summary named another
+    run's live record for a person to delete), ("kept", why) or ("unread",
+    why). One GET and its DELETE still leave a moment between them."""
     state, rec = _record_now(spoolman_url, entity, entry["id"])
     if state == "gone":
         return "gone"
     if state == "unread":
         return "unread", f"couldn't read it again before deleting it ({rec})"
     if not _same_registered(rec, entry):
-        return "kept", "its number names a record made after the sweep read the list"
+        return "gone"
     if not _looks_like_a_test_record(rec, entity):
         return "kept", "it no longer carries the prefix"
     if entity == "vendor":
-        try:
-            r = requests.get(f"{spoolman_url}/api/v1/filament?vendor.id={entry['id']}", timeout=15)
-            body = r.json() if r.ok else None
-        except (requests.RequestException, ValueError) as exc:
-            return "unread", f"couldn't read its filaments again before deleting it ({type(exc).__name__})"
-        if not isinstance(body, list):
-            return "unread", "couldn't read its filaments again before deleting it"
-        on_it = [f for f in body if isinstance(f, dict) and isinstance(f.get("vendor"), dict)
-                 and str(f["vendor"].get("id")) == str(entry["id"])]
-        if any(_record_id(f) not in gone["filament"] for f in on_it):
+        on_it, why = _filaments_on_vendor(spoolman_url, entry["id"])
+        if on_it is None:
+            return "unread", f"couldn't read its filaments again before deleting it ({why})"
+        if on_it:
             return "kept", "a filament was put on it after the sweep read the list"
     return "go"
 
@@ -2485,7 +2540,7 @@ def run_test_record_sweep(spoolman_url: str, now=None) -> dict:
             if under and any(child not in gone[under] for child in rec["after"]):
                 out["refused"].append(f"{label}: not tried, since a {under} on it is still there")
                 continue
-            check = _sweep_recheck(spoolman_url, entity, rec, gone)
+            check = _sweep_recheck(spoolman_url, entity, rec)
             if check == "gone":
                 if entity in gone:
                     gone[entity].add(rec["id"])

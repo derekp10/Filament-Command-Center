@@ -18,10 +18,13 @@ from __future__ import annotations
 import os
 import sys
 import uuid
+import warnings
 
 import pytest
 import requests
 from unittest.mock import patch
+
+import conftest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -45,10 +48,18 @@ def _delete(url, entity, eid):
     68, Y3: the probe's finally deleted again, by id, the vendor its own DELETE had deleted, and
     dev's Spoolman gives a deleted highest id to the next record made, so that second delete
     could take another run's vendor, or a person's, and clear its filaments' manufacturer). A
-    record gone, of another name, or one FCC couldn't read is left alone."""
+    record gone, of another name, or one FCC couldn't read is left alone. A vendor is deleted
+    only while no filament is on it (the review of Group 68's check, L1: Spoolman clears the
+    manufacturer of every filament on a vendor it deletes); one with a filament on it, or whose
+    filaments couldn't be read, is left with a PytestWarning, for a later run's sweep."""
     try:
         if _gone(url, entity, eid):
             return
+        if entity == "vendor":
+            held = conftest._vendor_left_why(url, eid)
+            if held:
+                warnings.warn(pytest.PytestWarning(held))
+                return
         requests.delete(f"{url}/api/v1/{entity}/{eid}", timeout=10)
     except (requests.RequestException, ValueError):
         pass

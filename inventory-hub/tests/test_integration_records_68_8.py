@@ -85,6 +85,20 @@ def test_the_probe_deletes_its_own_record_and_passes_over_one_gone(fake, monkeyp
     assert fake.delete_log == ["/api/v1/vendor/7"]
 
 
+def test_the_probe_leaves_its_vendor_while_a_filament_is_on_it(fake, monkeypatch):
+    # The review of Group 68's check, L1: Spoolman clears the manufacturer of
+    # every filament on a vendor it deletes.
+    monkeypatch.setitem(merge_probe._NAMES, ("vendor", 7), "__fcc_test_g66_9_probe_ab12")
+    fake.add("vendor", 7, name="__fcc_test_g66_9_probe_ab12")
+    fake.add("filament", 70, name="Silk Gold", vendor={"id": 7, "name": "__fcc_test_g66_9_probe_ab12"})
+
+    with pytest.warns(pytest.PytestWarning, match=r"Left the throwaway vendor #7 .*filament #70"):
+        merge_probe._delete(URL, "vendor", 7)
+
+    assert fake.delete_log == []
+    assert fake.records["filament"][70]["vendor"]["id"] == 7
+
+
 class _Busy:
     """A 503 as requests answers one: raise_for_status raises HTTPError."""
     status_code, ok, text = 503, False, '{"message": "busy"}'
