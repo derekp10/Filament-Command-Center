@@ -26,7 +26,14 @@ Offline, the source check:
   handler or a function that is a parameter, a route handed on inside a tuple, a
   list, a dict or a starred argument, and a `.route(*args)` are reported, never
   passed (Group 68's review, D2 and D3; the check of its fixes, K1). A name
-  given the route (`r = route`, `r = route if x else None`) holds it too.
+  given the route (`r = route`, `r = route if x else None`) holds it too, and so
+  does a `*args` parameter a call fills past the named ones, or that a factory's
+  inner function takes it in; a decorated handler or function (its decorator
+  may hand the route anywhere: a staticmethod's or classmethod's is read), and
+  a route kept in a slot or an attribute (`held[0] = route`), are reported; a
+  route call's url= and handler= are read by name (the end check of Group 68,
+  B6: each of the first three read as a pass, and handler= before url= read
+  the handler as the pattern).
 - No test names /api/buffer/clear, however its address is put together (a
   relative path, a `+` of pieces, an f-string, a urljoin, a str.join or a
   posixpath.join, the path split across their pieces too): the `clean_buffer`
@@ -54,7 +61,8 @@ saves; and a test marked `shared_buffer` reaches dev's buffer and leaves it as
 it found it.
 
 What the source check can't see: a route held by code the handler doesn't hand
-it to (stored in an attribute, then passed on from another function), a pattern
+it to, a method of self taken by its name from any class in the file before the
+calling class's own bases in a test module it imports (B6), a pattern
 or handler built in a way it can't read here (each is reported, not passed), a
 request to any route other than /api/buffer/clear sent with `page.request` or
 Python's `requests` (and a POST of /api/state/buffer whose address is held in a
@@ -226,9 +234,13 @@ def _all_params(fn) -> list:
 
 
 def _route_param(fn):
-    """The parameter a handler takes its route in: its first, after self or cls."""
+    """The parameter a handler takes its route in: its first, after self or cls; else its
+    *args, which then holds it (the end check of Group 68, B6: a factory's `def
+    wrapped(*args, **kw)` took no route, so its `fn(*args, **kw)` went unread)."""
     names = [n for n in _params(fn) if n not in ("self", "cls")]
-    return names[0] if names else None
+    if names:
+        return names[0]
+    return fn.args.vararg.arg if getattr(fn.args, "vararg", None) is not None else None
 
 
 def _name_of(node):
@@ -537,9 +549,22 @@ def _reach(mods: _Modules, path: Path, fn, routes: set, seen: set, out: dict) ->
     name = getattr(fn, "name", "<lambda>")
     chain = mods.chain_of(path, fn)
     where = mods.rel(path)
+    decorators = [ast.unparse(d) for d in getattr(fn, "decorator_list", [])
+                  if ast.unparse(d) not in ("staticmethod", "classmethod")]
+    if decorators:
+        out["unread"].add(f"{where}:{fn.lineno} {name} is decorated ({', '.join(decorators)}): the check "
+                          "can't read where its decorator hands the route")
     for n in ast.walk(fn):
         if isinstance(n, ast.Attribute) and n.attr in PASSES_ON:
             out[n.attr].add((where, name, n.lineno))
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None \
+                and _may_hold(n.value, routes):
+            kept = [x for target in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                    for x in ast.walk(target)
+                    if isinstance(x, (ast.Subscript, ast.Attribute)) and isinstance(x.ctx, ast.Store)]
+            if kept:
+                out["unread"].add(f"{where}:{n.lineno} {ast.unparse(kept[0])} keeps the route where the check "
+                                  "can't follow it")
         if not isinstance(n, ast.Call):
             continue
         starred = next((i for i, a in enumerate(n.args) if isinstance(a, ast.Starred)), len(n.args))
@@ -564,6 +589,10 @@ def _reach(mods: _Modules, path: Path, fn, routes: set, seen: set, out: dict) ->
             if params and params[0] in ("self", "cls") and isinstance(n.func, ast.Attribute):
                 params = params[1:]
             names = {params[i] for i in positions if i < len(params)} | keywords
+            if d.args.vararg is not None and any(i >= len(params) for i in positions):
+                names.add(d.args.vararg.arg)        # past the named parameters: in *args (B6)
+            if d.args.kwarg is not None and keywords - set(params):
+                names.add(d.args.kwarg.arg)
             _reach(mods, tpath, d, names or set(params), seen, out)
 
 
@@ -628,10 +657,11 @@ def _route_sites(base_url: str, root: Path = TESTS):
                 out["unread"].add("the check can't read a route call's starred arguments")
                 sites.append((mods.rel(path), n.lineno, ", ".join(ast.unparse(a) for a in n.args), "...", out))
                 continue
-            args = list(n.args) + [k.value for k in n.keywords if k.arg in ("url", "handler")]
-            if len(args) < 2:
+            named = {k.arg: k.value for k in n.keywords if k.arg}
+            pattern = n.args[0] if n.args else named.get("url")
+            handler = n.args[1] if len(n.args) > 1 else named.get("handler")
+            if pattern is None or handler is None:
                 continue    # a Flask app.route decorator, not a browser route
-            pattern, handler = args[0], args[1]
             if not _may_catch_buffer(pattern, _visible_strings(tree, chain), base_url):
                 continue
             _read_handler(mods, path, handler, out, chain)
@@ -803,6 +833,91 @@ def test_the_check_follows_what_a_handler_hands_the_route_to(tmp_path, base_url_
     assert at('page.route("**/api/locations*", passes_on)') is None
     assert passes(at('page.route("**/*", lambda route: route.fallback())')) == (set(), False)
     assert passes(at('page.route("**/*", lambda route: isinstance(route, object) or route.fallback())')) == (set(), False)
+
+
+MADE_UP_SHAPES = '''
+held = []
+
+
+def passes_on(route):
+    route.continue_()
+
+
+def answers(route):
+    route.fulfill(body="[]")
+
+
+def recorder(fn):
+    def wrapped(*args, **kw):
+        return fn(*args, **kw)
+    return wrapped
+
+
+def passing(fn):
+    def inner(route):
+        route.continue_()
+    return inner
+
+
+@passing
+def decorated(route):
+    return False
+
+
+def other(route):
+    route.continue_()
+
+
+def helper(*args):
+    other(*args)
+
+
+def hands_to_a_varargs_helper(route):
+    helper(route)
+
+
+def stores_in_a_slot(route):
+    held[0] = route
+
+
+def test_shapes(page):
+    page.route("**/*", recorder(passes_on))
+    page.route("**/*", decorated)
+    page.route("**/*", hands_to_a_varargs_helper)
+    page.route("**/*", stores_in_a_slot)
+    page.route(handler=answers, url="**/api/locations")
+    page.route(url="**/api/locations", handler=answers)
+    page.route(handler=answers, url="**/*")
+'''
+
+
+def test_the_check_reports_a_route_handed_on_where_it_cant_follow(tmp_path, base_url_of_run):
+    """The end check of Group 68 (B6): a recording wrapper whose inner function takes the
+    route in *args and passes it on with fn(*args, **kw), a decorated handler, a helper
+    that takes the route in *args, and a route kept in a slot (held[0] = route) each read
+    as a pass; each is reported now, as a list's append was. A route call written with
+    handler= before url= read its handler as the pattern, and a correct route as one the
+    check can't read; both keywords are read by name now. RED on e4e4d5c9: the four read
+    as passes, and the keyword calls as unread sites."""
+    (tmp_path / "test_made_up_shapes.py").write_text(MADE_UP_SHAPES, encoding="utf-8")
+    sites = {(f, line): out for f, line, _pat, _h, out in _route_sites(base_url_of_run, tmp_path)}
+
+    def at(line_text):
+        line = MADE_UP_SHAPES.splitlines().index(line_text) + 1
+        return sites.get(("test_made_up_shapes.py", line))
+
+    def passes(out):
+        return {kind for kind in ("continue_", "fetch") if out[kind]}, bool(out["unread"])
+
+    for line in ('    page.route("**/*", recorder(passes_on))', '    page.route("**/*", decorated)',
+                 '    page.route("**/*", hands_to_a_varargs_helper)', '    page.route("**/*", stores_in_a_slot)'):
+        out = at(line)
+        assert out is not None and passes(out) == (set(), True), f"{line}: {out}"
+    assert any("is decorated" in u for u in at('    page.route("**/*", decorated)')["unread"])
+    assert any("keeps the route" in u for u in at('    page.route("**/*", stores_in_a_slot)')["unread"])
+    assert at('    page.route(handler=answers, url="**/api/locations")') is None
+    assert at('    page.route(url="**/api/locations", handler=answers)') is None
+    assert passes(at('    page.route(handler=answers, url="**/*")')) == (set(), False)
 
 
 MADE_UP_BACKEND = '''
