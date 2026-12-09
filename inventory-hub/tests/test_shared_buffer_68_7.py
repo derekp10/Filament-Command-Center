@@ -35,9 +35,14 @@ Offline, the source check:
   says why it never reaches dev (K2).
 - Every browser context or page a test makes itself (browser.new_context,
   browser.new_page, the new_context fixture, launch_persistent_context) is owned
-  by the function that makes it (`own_the_buffer` on it, or on a page made from
-  it) before any of them loads a page, or never reaches dev (review, critic Y2;
-  K2).
+  by the function that makes it before any page of it loads, or never reaches
+  dev (review, critic Y2; K2): `own_the_buffer` on the context owns all of its
+  pages, and on a page owns that page alone, so each page it names is owned, by
+  itself or by its context; an abort of every request owns what it is put on,
+  and only from where it is put on; and a persistent context's own page
+  (`context.pages[0]`) is one of its pages (the end check of Group 68, B5: an
+  abort anywhere in the function, owning a sibling page, and that page loaded
+  before its context was owned, each passed).
 - `with_held_spool` is gone.
 
 With the container: the context answers the page's buffer (a save never
@@ -1155,36 +1160,68 @@ def _is_value(value, call) -> bool:
     return value is call or (isinstance(value, ast.Await) and value.value is call)
 
 
-def _holders(scope, call) -> set:
-    """The names (as written: `context`, `self.page`) a context or page made by `call`
-    is held in within `scope`, and those of each page made from it."""
-    held = set()
+ROOT = "root"
+
+
+def _holders(scope, call) -> dict:
+    """The names (as written: `context`, `self.page`) a context or page made by `call` is
+    held in within `scope`, each mapped to what it holds: ROOT for what `call` made, or the
+    page of it the name holds (`_page_of`)."""
+    held = {}
     for n in ast.walk(scope):
         if isinstance(n, ast.Assign) and _is_value(n.value, call):
-            held.update(ast.unparse(t) for t in n.targets)
+            held.update((ast.unparse(t), ROOT) for t in n.targets)
         elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None and _is_value(n.value, call):
-            held.add(ast.unparse(n.target))
+            held[ast.unparse(n.target)] = ROOT
         elif isinstance(n, ast.withitem) and n.optional_vars is not None and _is_value(n.context_expr, call):
-            held.add(ast.unparse(n.optional_vars))
+            held[ast.unparse(n.optional_vars)] = ROOT
     grew = True
     while grew:
         grew = False
         for n in ast.walk(scope):
             if not isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) or n.value is None:
                 continue
-            value = n.value.value if isinstance(n.value, ast.Await) else n.value
-            if _new_page_of(value, held):
-                for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                    if ast.unparse(t) not in held:
-                        held.add(ast.unparse(t))
-                        grew = True
+            page = _page_of(n.value, held)
+            if page is None:
+                continue
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if ast.unparse(t) not in held:
+                    held[ast.unparse(t)] = page
+                    grew = True
     return held
 
 
-def _new_page_of(node, held) -> bool:
-    """Is `node` a `new_page()` call on one of `held`?"""
-    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "new_page"
-            and ast.unparse(node.func.value) in held)
+def _page_of(node, held):
+    """The page of what `call` made that `node` is, or None: a `new_page()` on a name that
+    holds it (each call its own page, named by where it is), or one of its `.pages` (a
+    persistent context's own page: the end check of Group 68, B5), by its index as
+    written. A name of `held` gives what it holds."""
+    node = node.value if isinstance(node, ast.Await) else node
+    text = ast.unparse(node)
+    if text in held:
+        return held[text]
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "new_page"
+            and held.get(ast.unparse(node.func.value)) == ROOT):
+        return ("new_page", node.lineno, node.col_offset)
+    if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "pages"
+            and held.get(ast.unparse(node.value.value)) == ROOT):
+        return ("pages", ast.unparse(node.slice))
+    return None
+
+
+def _aborts_every_request(call) -> bool:
+    """`<x>.route("**/*", lambda route: route.abort())`: nothing it is put on reaches the
+    network."""
+    if not (isinstance(call.func, ast.Attribute) and call.func.attr == "route" and len(call.args) == 2):
+        return False
+    pattern, handler = call.args
+    if not (isinstance(pattern, ast.Constant) and pattern.value == "**/*" and isinstance(handler, ast.Lambda)):
+        return False
+    params = [a.arg for a in handler.args.args]
+    body = handler.body
+    return (len(params) == 1 and isinstance(body, ast.Call) and not body.args and not body.keywords
+            and isinstance(body.func, ast.Attribute) and body.func.attr == "abort"
+            and isinstance(body.func.value, ast.Name) and body.func.value.id == params[0])
 
 
 def _loads_through(mods: _Modules, path: Path, call, chain, held) -> bool:
@@ -1204,18 +1241,17 @@ def _loads_through(mods: _Modules, path: Path, call, chain, held) -> bool:
     return False
 
 
-_ABORTS_EVERYTHING = re.compile(r"""\.route\(\s*['"]\*\*/\*['"],\s*lambda (\w+): \1\.abort\(\)\s*\)""")
-
-
 def _context_refusal(mods: _Modules, path: Path, call, chain):
     """Why a context or page `call` makes could read dev's buffer, or None. The function
-    that makes it owns it (`own_the_buffer` on it, or on a page made from it) before any
-    of them loads a page (goto, reload, back, forward, or a helper handed one that does),
-    or aborts every request (the check of the review's fixes, K2: `own_the_buffer(`
-    anywhere in the function was enough, late or on another page)."""
+    that makes it owns each page of it before that page loads (goto, reload, back,
+    forward, or a helper handed one that does), and owns every page it names, loaded or
+    not: `own_the_buffer` on the page, or on the context, which owns all of its pages,
+    or an abort of every request put on either (the check of the review's fixes, K2:
+    `own_the_buffer(` anywhere in the function was enough, late or on another page; the
+    end check, B5: an abort anywhere in it was enough, on the fixture's page or after the
+    load, owning one page owned its siblings, and a persistent context's own page,
+    `context.pages[0]`, was no page of it)."""
     scope = chain[-1] if chain else mods.mods[path][0]
-    if _ABORTS_EVERYTHING.search(ast.unparse(scope)):
-        return None
     held = _holders(scope, call)
     if not held:
         return "nothing holds what it makes, so nothing owns its buffer"
@@ -1224,18 +1260,41 @@ def _context_refusal(mods: _Modules, path: Path, call, chain):
         if not isinstance(n, ast.Call):
             continue
         at = (n.lineno, n.col_offset)
-        if _name_of(n.func) == "own_the_buffer" and n.args and ast.unparse(n.args[0]) in held:
-            owns.append(at)
-        elif isinstance(n.func, ast.Attribute) and n.func.attr in _LOADS and (
-                ast.unparse(n.func.value) in held or _new_page_of(n.func.value, held)):
-            loads.append(at)
-        elif any(ast.unparse(a) in held for a in [*n.args, *(k.value for k in n.keywords)]) and (
-                _loads_through(mods, path, n, chain, held)):
-            loads.append(at)
+        if _name_of(n.func) == "own_the_buffer" and n.args:
+            what = _page_of(n.args[0], held)
+            if what is not None:
+                owns.append((at, what))
+        elif _aborts_every_request(n):
+            what = _page_of(n.func.value, held)
+            if what is not None:
+                owns.append((at, what))
+        elif isinstance(n.func, ast.Attribute) and n.func.attr in _LOADS:
+            what = _page_of(n.func.value, held)
+            if what is not None:
+                loads.append((at, what))
+        else:
+            handed = {ast.unparse(a): _page_of(a, held) for a in [*n.args, *(k.value for k in n.keywords)]}
+            handed = {k: v for k, v in handed.items() if v is not None}
+            if handed and _loads_through(mods, path, n, chain, handed):
+                loads.extend((at, what) for what in handed.values())
+
+    def owned_by(what, before=None):
+        return min((at for at, o in owns if (o == what or o == ROOT) and (before is None or at < before)),
+                   default=None)
+
     if not owns:
         return "it never calls own_the_buffer on it, or on a page made from it"
-    if loads and min(loads) < min(owns):
-        return f"it loads a page (line {min(loads)[0]}) before own_the_buffer (line {min(owns)[0]})"
+    for at, what in sorted(loads):
+        if owned_by(what, before=at) is None:
+            first = owned_by(what)
+            return (f"it loads a page (line {at[0]}) before own_the_buffer on that page or its context"
+                    + (f" (line {first[0]})" if first else " (never)"))
+    root_is_page = isinstance(call.func, ast.Attribute) and call.func.attr == "new_page"
+    unowned = sorted(name for name, what in held.items()
+                     if (what != ROOT or root_is_page) and owned_by(what) is None)
+    if unowned:
+        return (f"it never calls own_the_buffer on {', '.join(unowned)} (a page made from it), "
+                f"or on its context")
     return None
 
 
@@ -1352,6 +1411,72 @@ def test_aborted(browser):
 
 def test_isolated(_isolated_chromium):
     _isolated_chromium.new_context().new_page().goto("/")
+
+
+def test_aborts_on_another_page(browser, page):
+    page.route("**/*", lambda route: route.abort())
+    context = browser.new_context()
+    mine = context.new_page()
+    mine.goto("/")
+
+
+def test_aborts_after_the_load(browser):
+    context = browser.new_context()
+    context.new_page().goto("/")
+    context.route("**/*", lambda route: route.abort())
+
+
+def test_owns_a_sibling_page(browser):
+    context = browser.new_context()
+    first = context.new_page()
+    second = context.new_page()
+    own_the_buffer(first, [])
+    second.goto("/")
+
+
+def test_a_second_page_never_owned(browser):
+    context = browser.new_context()
+    first = context.new_page()
+    second = context.new_page()
+    own_the_buffer(first, [])
+    _load(first)
+
+
+def test_persistent_owned_late(playwright, tmp_path):
+    context = playwright.chromium.launch_persistent_context(tmp_path)
+    context.pages[0].goto("/")
+    own_the_buffer(context, [])
+
+
+def test_persistent_page_named_owned_late(playwright, tmp_path):
+    context = playwright.chromium.launch_persistent_context(tmp_path)
+    page = context.pages[0]
+    page.goto("/")
+    own_the_buffer(context, [])
+
+
+def test_owns_each_page(browser):
+    context = browser.new_context()
+    first = context.new_page()
+    second = context.new_page()
+    own_the_buffer(first, [])
+    own_the_buffer(second, [])
+    first.goto("/")
+    _load(second)
+
+
+def test_persistent_owned_first(playwright, tmp_path):
+    context = playwright.chromium.launch_persistent_context(tmp_path)
+    own_the_buffer(context, [])
+    page = context.pages[0]
+    page.goto("/")
+    context.pages[0].reload()
+
+
+def test_aborted_page(browser):
+    page = browser.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.goto("/")
 '''
 
 
@@ -1360,13 +1485,23 @@ def test_the_context_check_sees_every_way_a_test_makes_one(tmp_path):
     after its page loads (itself, through a helper, or an unnamed page of it), one owned
     on another page and one nothing holds are each seen; one owned before its first load,
     on its page or on itself, one that aborts every request and an isolated one aren't
-    (the check of the review's fixes, K2: only the unnamed one was seen)."""
+    (the check of the review's fixes, K2: only the unnamed one was seen).
+
+    The end check of Group 68 (B5): an abort counts as owning only what it is put on,
+    before a load (one on the fixture's page, or put on the context after its page
+    loaded, passed); owning a page owns that page alone (a sibling loaded unowned, or
+    never owned, passed); and a persistent context's own page (`context.pages[0]`, held
+    in a name or not) is one of its pages (loaded before the context was owned, it
+    passed)."""
     (tmp_path / "test_made_up_contexts.py").write_text(MADE_UP_CONTEXTS, encoding="utf-8")
     flagged = sorted({b.split(" (in ")[1].split(")")[0] for b in _context_sites(tmp_path)})
     assert flagged == sorted([
         "test_new_page_on_the_browser", "test_the_new_context_fixture", "test_persistent",
         "test_owned_late", "test_owned_on_another_page", "test_owned_late_through_a_helper",
-        "test_owned_after_an_unnamed_page_loads", "test_unnamed"]), _context_sites(tmp_path)
+        "test_owned_after_an_unnamed_page_loads", "test_unnamed",
+        "test_aborts_on_another_page", "test_aborts_after_the_load", "test_owns_a_sibling_page",
+        "test_a_second_page_never_owned", "test_persistent_owned_late",
+        "test_persistent_page_named_owned_late"]), _context_sites(tmp_path)
 
 
 # --- with the container ---------------------------------------------------------------------
