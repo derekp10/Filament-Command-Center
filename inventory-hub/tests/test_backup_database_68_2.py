@@ -14,6 +14,11 @@ Group 68's review (half 1, A3 to A7): a copy cut off part-way is never left unde
 console that can't show an emoji never fails a good copy; a backup Spoolman says it made just now
 must be a file made just now; a copy in a network folder is checked by a URI SQLite takes; and a
 copy folder on prod's share is refused before any request.
+
+The check of the review's fixes (J7, Z2): a run cut short while the copy is checked or named leaves
+no .part; and the copy's newest spool is set beside the spool of that id in the live Spoolman, by
+its registered time, because Spoolman on SQLite gives a deleted highest id to the next spool made:
+a highest id that went down is a spool deleted since, never a reason to doubt the copy.
 """
 import importlib.util
 import io
@@ -23,6 +28,7 @@ import sqlite3
 import sys
 import time
 import types
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import pytest
@@ -55,10 +61,31 @@ class _Answer:
         return self._data
 
 
-def _database(path, ids):
+_FIRST = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def _when(i):
+    """When spool #i was registered, unless a test says otherwise."""
+    return _FIRST + timedelta(seconds=i)
+
+
+def _live(ids, registered=None):
+    """The live spool list, each spool's registered time as Spoolman's API answers it."""
+    registered = registered or {}
+    return [{"id": i, "registered": registered.get(i, _when(i)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for i in ids]
+
+
+def _database(path, ids, registered=None):
+    """A spool table as Spoolman's: its registered time kept as text, naive UTC, microseconds
+    written ('2026-03-25 21:42:41.000000', read from a real backup)."""
+    registered = registered or {}
     conn = sqlite3.connect(str(path))
-    conn.execute("CREATE TABLE spool (id INTEGER PRIMARY KEY)")
-    conn.executemany("INSERT INTO spool (id) VALUES (?)", [(i,) for i in ids])
+    conn.execute("CREATE TABLE spool (id INTEGER NOT NULL, registered DATETIME NOT NULL, "
+                 "PRIMARY KEY (id))")
+    conn.executemany("INSERT INTO spool (id, registered) VALUES (?, ?)",
+                     [(i, registered.get(i, _when(i)).strftime("%Y-%m-%d %H:%M:%S.000000"))
+                      for i in ids])
     conn.commit()
     conn.close()
 
@@ -84,7 +111,7 @@ def backup(monkeypatch, tmp_path):
 
     state = types.SimpleNamespace(sent=[], post=_Answer({"path": "/home/app/.local/share/spoolman/backups/spoolman.db",
                                                          "created": True}),
-                                  spools=[{"id": i} for i in (1, 2, 3)])
+                                  spools=_live((1, 2, 3)))
     import requests
 
     def post(url, *args, **kwargs):
@@ -112,9 +139,9 @@ def backup(monkeypatch, tmp_path):
     def run(*words):
         return mod.main(list(words) + ["--out", str(out)])
 
-    def made(word, name="spoolman.db", ids=(1, 2, 3), when=None):
+    def made(word, name="spoolman.db", ids=(1, 2, 3), when=None, registered=None):
         path = share[word] / "backups" / name
-        _database(path, ids)
+        _database(path, ids, registered)
         if when is not None:
             os.utime(path, (when, when))
         return path
@@ -208,20 +235,85 @@ def test_the_copy_is_named_by_spoolman_and_backup_time_and_never_written_over(ba
 
 def test_the_copy_is_checked_and_set_beside_the_live_spoolman(backup, capsys):
     backup.made("dev", ids=(1, 2, 3))
-    backup.spools = [{"id": i} for i in (1, 2, 3, 4)]
+    backup.spools = _live((1, 2, 3, 4))
     assert backup.run("dev") == 0
     out = capsys.readouterr().out
     assert "The copy holds 3 spools (highest id 3); dev's Spoolman holds 4 now (highest id 4)" in out
+    assert ("Its newest spool, #3, is the same spool in dev's Spoolman now (registered 2026-01-01 "
+            "00:00:03 UTC).") in out, out
     assert "✅ Saved dev's Spoolman backup" in out
     assert ("GET", DEV + "/api/v1/spool", {"params": {"allow_archived": "true"}, "timeout": 30}) in backup.sent
 
 
-def test_a_copy_whose_highest_id_is_above_the_live_ones_is_warned_never_a_success(backup, capsys):
-    backup.made("dev", ids=(1, 2, 3, 900))
-    backup.spools = [{"id": i} for i in (1, 2, 3)]
+@pytest.mark.parametrize("created", (True, False))
+@pytest.mark.parametrize("ids", ((1, 2, 3, 4, 5), (1, 2, 3, 900)))
+def test_a_good_copy_after_its_newest_spool_was_deleted_is_a_success(backup, capsys, created, ids):
+    """The check of Group 68's review fixes (Z2): dev's Spoolman gives a deleted highest id to the
+    next spool made, so its highest id goes DOWN when its newest spool (a test's throwaway) is
+    deleted. A backup made just before that delete, or handed back within Spoolman's 5 minutes,
+    still holds it, and the script said to check that a good copy of dev's own database was dev's,
+    with exit status 1. RED on d8f91436: exit status 1."""
+    backup.post = _Answer({"path": "/data/backups/spoolman.db", "created": created})
+    backup.made("dev", ids=ids)
+    backup.spools = _live(ids[:-1])
+    assert backup.run("dev") == 0
+    out = capsys.readouterr().out
+    newest = ids[-1]
+    assert (f"Its newest spool, #{newest}, isn't in dev's Spoolman now: it was deleted since the "
+            f"backup (Spoolman gives a deleted highest id to the next spool made, so the highest id "
+            f"can go down).") in out, out
+    assert "✅ Saved dev's Spoolman backup" in out and "check that this copy" not in out
+
+
+def test_a_spool_made_since_under_the_copys_newest_id_is_said_and_no_failure(backup, capsys):
+    """Z2: #5 was deleted after the backup and its id given to the next spool made, so the live #5
+    was registered later than the copy's, which a backup of this Spoolman can show. RED on d8f91436
+    (the words): it said nothing of the newest spool."""
+    backup.made("dev", ids=(1, 2, 3, 4, 5))
+    backup.spools = _live((1, 2, 3, 4, 5),
+                          registered={5: datetime(2026, 3, 1, 12, tzinfo=timezone.utc)})
+    assert backup.run("dev") == 0
+    out = capsys.readouterr().out
+    assert ("#5 in dev's Spoolman now was registered 2026-03-01 12:00:00 UTC, after the copy's #5 "
+            "(2026-01-01 00:00:05 UTC): #5 was deleted since the backup and its id given to a spool "
+            "made later.") in out, out
+    assert "✅ Saved dev's Spoolman backup" in out
+
+
+def test_a_live_spool_registered_before_the_copys_at_its_newest_id_is_warned_never_a_success(
+        backup, capsys):
+    """Z2: the one thing warned about is what no backup of this Spoolman can hold, a live spool
+    registered before the copy's spool of the same id. RED on d8f91436: both highest ids are 3, so
+    it was called a success."""
+    backup.made("dev", ids=(1, 2, 3), registered={3: datetime(2026, 2, 1, tzinfo=timezone.utc)})
+    backup.spools = _live((1, 2, 3), registered={3: datetime(2026, 1, 15, tzinfo=timezone.utc)})
     assert backup.run("dev") == 1
     out = capsys.readouterr().out
-    assert "highest spool id is above dev's live one" in out and "✅" not in out
+    assert ("#3 in dev's Spoolman now was registered 2026-01-15 00:00:00 UTC, before the copy's #3 "
+            "(2026-02-01 00:00:00 UTC), which no backup of dev's Spoolman can hold: check that this "
+            "copy is dev's before relying on it.") in out, out
+    assert "✅" not in out
+
+
+def test_a_registered_time_that_cant_be_read_is_said_and_no_failure(backup, capsys):
+    """Z2: with no time to set beside the copy's, the script says so; the marker is still the proof
+    of which Spoolman. RED on d8f91436 (the words)."""
+    backup.made("dev", ids=(1, 2, 3))
+    backup.spools = [{"id": 1}, {"id": 2}, {"id": 3, "registered": "soon"}]
+    assert backup.run("dev") == 0
+    out = capsys.readouterr().out
+    assert ("Couldn't set its newest spool, #3, beside dev's Spoolman's: the registered time "
+            "Spoolman answered couldn't be read.") in out, out
+    assert "✅ Saved dev's Spoolman backup" in out
+
+
+def test_both_forms_of_a_registered_time_read_as_one(backup):
+    """Z2: Spoolman keeps '2026-03-25 21:42:41.000000' (naive UTC) and answers '…T21:42:41Z'."""
+    at = backup.mod.registered_at
+    assert at("2026-03-25 21:42:41.000000") == at("2026-03-25T21:42:41Z") is not None
+    assert at("2026-03-25T23:42:41+02:00") == at("2026-03-25 21:42:41")
+    assert at("2026-03-25T21:42:41.900000Z") == at("2026-03-25 21:42:41")
+    assert at("") is None and at(None) is None and at("soon") is None and at(5) is None
 
 
 def test_a_file_spoolman_named_that_isnt_there_copies_nothing(backup, capsys):
@@ -265,6 +357,33 @@ def test_ctrl_c_during_the_copy_leaves_nothing_behind(backup, monkeypatch):
     backup.made("dev")
     monkeypatch.setattr(backup.mod.shutil, "copyfileobj", _cut_off(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
+        backup.run("dev")
+    assert os.listdir(str(backup.out)) == []
+
+
+@pytest.mark.parametrize("where", ("check", "rename", "error"))
+def test_a_run_cut_short_while_the_copy_is_checked_or_named_leaves_nothing_behind(
+        backup, monkeypatch, where):
+    """The check of Group 68's review fixes (J7): only the copy itself removed its .part. A Ctrl+C
+    while the copy was checked (a slow read over the share) or named, or an error nobody foresaw
+    there, left spoolman-dev-….db.part in the folder. RED on d8f91436: the .part stayed."""
+    backup.made("dev")
+    if where == "rename":
+        real = os.rename
+
+        def rename(src, dst, *args, **kwargs):
+            if str(src).endswith(".part"):
+                raise KeyboardInterrupt()
+            return real(src, dst, *args, **kwargs)
+        monkeypatch.setattr(os, "rename", rename)
+    else:
+        error = KeyboardInterrupt() if where == "check" else TypeError("not foreseen")
+
+        def check_copy(path):
+            assert str(path).endswith(".part") and os.path.exists(path)
+            raise error
+        monkeypatch.setattr(backup.mod, "check_copy", check_copy)
+    with pytest.raises(TypeError if where == "error" else KeyboardInterrupt):
         backup.run("dev")
     assert os.listdir(str(backup.out)) == []
 
@@ -314,8 +433,9 @@ def test_a_copy_in_a_network_folder_is_checked_by_a_uri_sqlite_takes(backup, mon
     asked = []
 
     class _Conn:
-        def execute(self, sql):
-            return types.SimpleNamespace(fetchone=lambda: (3, 3))
+        def execute(self, sql, params=()):
+            row = ("2026-01-01 00:00:03.000000",) if params else (3, 3)
+            return types.SimpleNamespace(fetchone=lambda: row)
 
         def close(self):
             pass
@@ -326,7 +446,8 @@ def test_a_copy_in_a_network_folder_is_checked_by_a_uri_sqlite_takes(backup, mon
 
     monkeypatch.setattr(backup.mod.sqlite3, "connect", connect)
     monkeypatch.setattr(backup.mod.Path, "resolve", lambda self, *a, **k: self)
-    assert backup.mod.check_copy(r"\\nas\backups\spoolman-dev-x.db") == ((3, 3), None)
+    assert backup.mod.check_copy(r"\\nas\backups\spoolman-dev-x.db") == (
+        (3, 3, "2026-01-01 00:00:03.000000"), None)
     assert asked == [("file:////nas/backups/spoolman-dev-x.db?mode=ro", True)], asked
 
 
