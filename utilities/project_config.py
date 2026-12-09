@@ -43,7 +43,9 @@ def snapshot_path(csv_path):
 
 # The sheet's last column, which ties it to its snapshot: every row of an export holds the export's
 # token there, and its snapshot holds the same (Group 68's check of the review fixes, J2: a snapshot
-# of another export, named with --exported, read the sheet's older values as edits).
+# of another export, named with --exported, read the sheet's older values as edits), each row with
+# its own spool number after a '#' ("fcc-1a2b3c4d5e6f#57"; the end check of Group 68, A3: a
+# SpoolID typed over in a sheet trimmed to a few columns sent its row's edits to another spool).
 EXPORT_COLUMN = "Export (keep as is)"
 
 

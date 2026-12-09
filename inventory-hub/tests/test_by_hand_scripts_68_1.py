@@ -147,10 +147,12 @@ def _write_rows(sheet, headers, rows):
 def _snapshot(scripts, sheet, spools, token="fcc-0123456789ab"):
     """The snapshot export_to_csv.py writes beside its CSV, here for a sheet made by hand: `spools`
     as they were exported (Group 68's review, C1), the export's token in it and in the sheet's
-    Export column (the check of the review fixes, J2)."""
+    Export column (the check of the review fixes, J2), there with each row's own spool number
+    (the end check of Group 68, A3)."""
     headers, rows = _rows(sheet)
     if EXPORT_COLUMN not in headers:
-        _write_rows(sheet, headers + [EXPORT_COLUMN], [dict(r, **{EXPORT_COLUMN: token}) for r in rows])
+        _write_rows(sheet, headers + [EXPORT_COLUMN],
+                    [dict(r, **{EXPORT_COLUMN: f"{token}#{r.get('SpoolID') or ''}"}) for r in rows])
     snap = scripts.load("export_to_csv").as_exported(spools, "http://192.168.1.29:7913",
                                                      "2026-12-08T07:00:00", token)
     with open(scripts.pc.snapshot_path(sheet), "w", encoding="utf-8") as f:
@@ -461,14 +463,16 @@ def test_a_sheet_it_cant_open_is_said_in_words(scripts, monkeypatch, capsys):
 
 def test_the_export_ties_its_csv_to_its_snapshot_and_keeps_each_spools_filament(scripts):
     """The check of the review fixes, J2 / J3: every row's last column holds the export's token, the
-    snapshot holds it too, and the snapshot keeps each spool's filament id. RED on d8f91436."""
+    snapshot holds it too, and the snapshot keeps each spool's filament id. RED on d8f91436. Each
+    row's cell names its own spool too (the end check of Group 68, A3)."""
     assert scripts.pc.EXPORT_COLUMN == EXPORT_COLUMN
     sheet = _export(scripts, [_spool(), _spool(id=6)])
     headers, rows = _rows(sheet)
     with open(scripts.pc.snapshot_path(sheet), encoding="utf-8") as f:
         snap = json.load(f)
     assert headers[-1] == EXPORT_COLUMN, headers
-    assert snap["token"].startswith("fcc-") and {r[EXPORT_COLUMN] for r in rows} == {snap["token"]}
+    assert snap["token"].startswith("fcc-")
+    assert [r[EXPORT_COLUMN] for r in rows] == [f"{snap['token']}#{r['SpoolID']}" for r in rows], rows
     assert snap["spools"]["5"]["filament_id"] == 9 and "filament" not in snap["spools"]["5"]
 
 
@@ -617,6 +621,56 @@ def test_a_row_whose_spoolid_was_typed_over_gets_nothing(scripts, capsys, keep_i
     else:
         assert ("#6: this row's registered is 2026-02-11 04:07:24, and the export's #6 was "
                 "registered 2026-03-01 12:00:00") in out, out
+
+
+@pytest.mark.parametrize("case", ["columns-trimmed", "twins"])
+def test_a_typed_over_spoolid_gets_nothing_where_the_other_cells_cant_tell(scripts, capsys, case):
+    """The end check of Group 68 (A3): J3's Filament_id and registered checks need those cells. A
+    sheet trimmed to the columns being edited has neither, and two spools of one filament made in
+    one minute (the wizard makes a batch so) can't be told apart by them once Excel shows registered
+    to the minute: row #5's SpoolID typed as 6 then sent #5's comment and its untouched used weight
+    to #6 (300 g used became 100 g). Each row's Export cell names its own spool now. RED on
+    e4e4d5c9."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    five = _spool(registered="2026-02-11T04:07:07Z")
+    six = _spool(id=6, comment="six", used_weight=300.0, registered="2026-02-11T04:07:24Z")
+    if case == "columns-trimmed":
+        six["filament"] = dict(six["filament"], id=14, name="Other")
+    sheet = _export(scripts, [five, six])
+    headers, rows = _rows(sheet)
+    if case == "columns-trimmed":
+        headers = [h for h in headers if h in ("SpoolID", "comment", "used_weight", EXPORT_COLUMN)]
+        rows = [{h: r[h] for h in headers} for r in rows]
+    else:
+        assert "registered" in headers, headers
+        rows = [dict(r, registered="2/11/2026 4:07") for r in rows]
+    rows = [dict(r, SpoolID="6", comment="dried 12-09") for r in rows if r["SpoolID"] == "5"]
+    _write_rows(sheet, headers, rows)
+    scripts.answers["/api/v1/spool"] = [five, six]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s for s in scripts.sent if s.method == "PATCH"] == []
+    out = capsys.readouterr().out
+    assert (f"#6: this row's “{EXPORT_COLUMN}” cell says it is #5's row, so its SpoolID may have "
+            f"been typed over; not written") in out, out
+
+
+def test_an_export_cell_that_names_no_spool_writes_nothing_for_its_row(scripts, capsys):
+    """A3: a row whose Export cell holds the token alone (an export from before each cell named
+    its spool, or a cell trimmed by hand) can't show whether its SpoolID was typed over, so it is
+    listed, not written, and says to export again."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool()])
+    headers, rows = _rows(sheet)
+    rows = [dict(r, comment="new note", **{EXPORT_COLUMN: r[EXPORT_COLUMN].split("#")[0]}) for r in rows]
+    _write_rows(sheet, headers, rows)
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s for s in scripts.sent if s.method == "PATCH"] == []
+    out = capsys.readouterr().out
+    assert f"#5: this row's “{EXPORT_COLUMN}” cell names no spool" in out, out
+    assert "Export again" in out, out
 
 
 def test_a_sheet_excel_saved_with_nothing_typed_writes_and_lists_nothing(scripts, capsys):

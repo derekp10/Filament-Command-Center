@@ -23,7 +23,12 @@ writes nothing; a row pasted in from another export is listed, not written. A ro
 to the spool the export held under its SpoolID (J3: a SpoolID Spoolman had given to a new spool
 after a delete, or one typed over, sent the row's edits to another spool): not when Spoolman's
 spool of that number was registered at another time than the export's, when two rows have one
-SpoolID, or when the row's own Filament_id or registered cell isn't that spool's.
+SpoolID, when the row's own Filament_id or registered cell isn't that spool's, or when its Export
+cell names another spool. Each row's Export cell holds the token and that row's own spool number
+("fcc-1a2b3c4d5e6f#57"), so a SpoolID typed over is seen whatever columns the sheet kept, two
+spools made in one minute included (the end check of Group 68, A3: a sheet trimmed to the columns
+being edited had no Filament_id or registered cell to check); a cell that names no spool writes
+nothing for its row.
 
 Excel 2013 saves many cells in its own look even when nothing in them was typed (J6): true as
 TRUE, 1000.0 as 1000, 0042 as 42, a long number as 6.92257E+12, 2026-02-11 04:07:24 as 2/11/2026
@@ -464,6 +469,13 @@ def _row_id(row):
         return None
 
 
+def _export_cell(val):
+    """An Export cell's two parts: the export's token and the spool number its row was exported
+    with ("fcc-1a2b3c4d5e6f#57" -> ("fcc-1a2b3c4d5e6f", "57"); a cell with no '#' names none)."""
+    token, _hash, sid = _text(val).partition("#")
+    return token.strip(), sid.strip()
+
+
 def same_spoolman(a, b):
     """Whether two addresses name one Spoolman: scheme, host and port compared without case, a
     default port and a trailing slash read as left out."""
@@ -489,7 +501,7 @@ def sheet_refusal(rows, headers, meta, snap_path, spoolman_url):
     if column not in (headers or ()):
         return (f"The sheet has no “{column}” column, which ties it to the export it came from. "
                 f"Export again, and keep that column as it is while you edit.")
-    tokens = sorted({_text(row.get(column)) for row in rows} - {""})
+    tokens = sorted({_export_cell(row.get(column))[0] for row in rows} - {""})
     if rows and meta["token"] not in tokens:
         return (f"This sheet and {snap_path} come from different exports (the sheet's "
                 f"{', '.join(tokens) or 'Export cells are empty'}, the snapshot's {meta['token']}), "
@@ -748,11 +760,12 @@ def main(argv=None):
                 print(f"#{sid}: {times[sid]} rows of the sheet have this SpoolID, so none of them is "
                       f"written: one of their SpoolIDs may have been typed over")
             continue
-        row_token = _text(row.get(column))
+        row_cell = _text(row.get(column))
+        row_token, named = _export_cell(row_cell)
         if row_token != token:
             refused += 1
             print(f"#{sid}: this row came from another export (its “{column}” cell holds "
-                  f"{row_token or 'nothing'}, this export's {token}), so the snapshot doesn't hold "
+                  f"{row_cell or 'nothing'}, this export's {token}), so the snapshot doesn't hold "
                   f"its values as exported; not written")
             continue
         spool = spools.get(sid)
@@ -768,6 +781,18 @@ def main(argv=None):
         if why:
             refused += 1
             print(f"#{sid}: {why}; not written")
+            continue
+        if named != str(sid):
+            # The end check of Group 68 (A3): with the Filament_id and registered columns trimmed
+            # away, or two spools made in one minute, the checks above can't see a SpoolID typed over.
+            refused += 1
+            if named:
+                print(f"#{sid}: this row's “{column}” cell says it is #{named}'s row, so its SpoolID "
+                      f"may have been typed over; not written")
+            else:
+                print(f"#{sid}: this row's “{column}” cell names no spool (it holds {row_cell}), so "
+                      f"this script can't tell whether its SpoolID was typed over; not written. "
+                      f"Export again, and keep that column as it is while you edit.")
             continue
         payload, said, listed, row_kept, row_clashes = plan_row(row, spool, fields, as_exported)
         kept += row_kept

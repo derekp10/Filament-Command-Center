@@ -11,9 +11,11 @@ Its CSV is what update_from_csv.py reads back after an edit, with the snapshot w
 (the CSV's name with .as-exported.json: each spool as exported, less its filament but for the
 filament's id), by which the update tells a person's edits from changes made in Spoolman since
 (Group 68's review, C1). Keep the two together. Every row's last column, "Export (keep as is)",
-holds the export's token, and so does the snapshot: the update writes a sheet only with its own
-export's snapshot (Group 68's check of the review fixes, J2). An export never writes over another:
-a second one in the same minute takes the name with _2.
+holds the export's token and that row's own spool number ("fcc-1a2b3c4d5e6f#57"), and the snapshot
+holds the token: the update writes a sheet only with its own export's snapshot (Group 68's check of
+the review fixes, J2), and a row only to the spool its cell names, so a SpoolID typed over is seen
+whatever columns the sheet kept (the end check of Group 68, A3). An export never writes over
+another: a second one in the same minute takes the name with _2.
 """
 import argparse
 import csv
@@ -54,7 +56,8 @@ def fetch_all_spools(spoolman_url, archived=False):
 def as_exported(spools, spoolman_url, when, token):
     """The snapshot of an export: each spool as exported, less its filament (its id kept as
     filament_id), by id (as text), with the Spoolman it came from, when, and the export's token,
-    which every row of its CSV holds too (project_config.EXPORT_COLUMN). The update reads the token
+    which every row of its CSV holds too, with its own spool number (project_config.EXPORT_COLUMN:
+    "fcc-1a2b3c4d5e6f#57"). The update reads the token
     to know a sheet's own snapshot, and filament_id and registered to know a row's spool (Group 68's
     check of the review fixes, J2 / J3)."""
     def record(spool):
@@ -189,7 +192,9 @@ def main(argv=None):
     token = "fcc-" + secrets.token_hex(6)   # letters first, so Excel never reads it as a number
     rows = [flatten_spool(s) for s in spools]
     for row in rows:
-        row[project_config.EXPORT_COLUMN] = token
+        # The row's own spool number too, so a SpoolID typed over in the sheet is seen (the end
+        # check of Group 68, A3).
+        row[project_config.EXPORT_COLUMN] = f"{token}#{row.get('SpoolID', '')}"
     keys = {"SpoolID", project_config.EXPORT_COLUMN}
     for row in rows:
         keys.update(row.keys())
