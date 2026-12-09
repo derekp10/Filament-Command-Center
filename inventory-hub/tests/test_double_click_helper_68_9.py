@@ -14,6 +14,11 @@ person's next press does there. Both helpers, `double_click` too, now read how f
 apart the page handled the two presses, on its own clock: 650 ms or more is no
 double click to the page (it reads one only under 700 ms), and the case skips,
 saying how far apart they came.
+
+The check of Group 68's review (L5): a page that held a press up itself (a handler
+that keeps the page busy, or work it queues) reads a person's real double click as
+two presses, and its second press goes through. Such a case was skipped as a slow
+run; it fails now, saying how long the page held the presses up.
 """
 from __future__ import annotations
 
@@ -102,6 +107,73 @@ def test_a_second_press_the_page_saw_late_skips_the_case_saying_how_late(isolate
     assert "longer than a double click: no real double click could be staged" in words, words
     apart = int(re.search(r"the page saw the second press (\d+) ms after the first", words).group(1))
     assert 850 <= apart < 5000, words
+    own = int(re.search(r"the page held them up for (\d+) ms of that itself", words).group(1))
+    assert own < 500, words                     # the run's slow moment, not the page's (L5)
+
+
+# A button whose first click holds the page up for 800 ms (inside its handler, or in a
+# task it queues), then brings a second button over it when window.__bring is set.
+SLOW_PAGE = """<!doctype html><html><body style="margin:0">
+<button id="first" style="position:absolute;left:0;top:0;width:200px;height:100px">first</button>
+<script>
+  window.__clicks = [];
+  const hold = (ms) => { const end = performance.now() + ms; while (performance.now() < end) {} };
+  const bring = () => {
+    if (!window.__bring) return;
+    const b = document.createElement('button');
+    b.id = 'brought';
+    b.style.cssText = 'position:absolute;left:0;top:0;width:200px;height:100px';
+    b.addEventListener('click', (ev) => window.__clicks.push('brought:' + ev.detail));
+    document.body.appendChild(b);
+  };
+  document.getElementById('first').addEventListener('click', (e) => {
+    window.__clicks.push('first:' + e.detail);
+    if (e.detail !== 1) return;
+    if (window.__how === 'in its handler') { hold(800); bring(); }
+    else setTimeout(() => { hold(800); bring(); }, 0);
+  });
+</script></body></html>"""
+
+
+def _slow_board(page, how, bring=False):
+    page.set_content(SLOW_PAGE)
+    page.evaluate("([how, bring]) => { window.__how = how; window.__bring = bring; }", [how, bring])
+    return Board(page, None, (800, 600))
+
+
+def _outcome(stage):
+    """What a staged double click came to: ("failed", words), ("skipped", words) or
+    ("went on", "")."""
+    try:
+        stage()
+    except pytest.fail.Exception as e:
+        return "failed", str(e)
+    except pytest.skip.Exception as e:
+        return "skipped", str(e)
+    return "went on", ""
+
+
+@pytest.mark.parametrize("how", ["in its handler", "in a task it queues"])
+def test_a_page_that_holds_up_its_first_press_fails_the_case_saying_how_long(isolated_page, how):
+    """A person's double click on such a page: the second press is handled 800 ms or so
+    after the first, so the page reads it as a new press and lets it through. RED on
+    d8f91436: both were skipped as "a slow run"."""
+    board = _slow_board(isolated_page, how)
+    came, words = _outcome(lambda: board.double_click([100, 50]))
+    assert came == "failed", (came, words)
+    assert "a person's real double click reads as two presses there" in words, words
+    own = int(re.search(r"held them up for (\d+) ms of that itself", words).group(1))
+    assert 500 <= own < 5000, words             # PAGE_HELD_MS; queued, the gap's own 120 ms aren't the page's
+
+
+def test_a_page_that_holds_up_the_press_that_brings_the_target_fails_too(isolated_page):
+    """double_click_over: the first press's handler holds the page up 800 ms, then brings
+    the second button. RED on d8f91436: skipped as "a slow run"."""
+    board = _slow_board(isolated_page, "in its handler", bring=True)
+    came, words = _outcome(lambda: board.double_click_over([100, 50], "#brought", "the second button"))
+    assert came == "failed", (came, words)
+    assert "held the first press up for" in words and "reads as a new one" in words, words
+    assert isolated_page.evaluate("window.__clicks") == ["first:1"]     # no second press was made
 
 
 def test_a_double_click_the_page_saw_in_time_goes_on(isolated_page):

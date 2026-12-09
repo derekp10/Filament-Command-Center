@@ -76,6 +76,7 @@ CONTROLS = ["done-ends", "done-asks", "cancel-audit", "hide", "needs-a-label", "
             "park-report", "report-open", "report-close"]
 GAP_MS = 120                 # a person's double click (p12.py's)
 SHIELD_S = 0.75              # DOUBLE_PRESS_MS (inv_cmd.js) and a little: a case starts past it
+PAGE_HELD_MS = 500           # a press the page itself held up this long fails a case, not a slow run
 
 PANEL = "#fcc-audit-panel-overlay"
 BODY = "#fcc-audit-panel-body"
@@ -447,16 +448,40 @@ SKEW = r"""() => {
 
 # Every primary press as the page handled it: performance.now() at its pointerdown, on the
 # window in the capture phase, ahead of the page's own listeners and out of their reach
-# (Chromium fires a pointerdown on a disabled button too). Run before each double click, so
-# its list holds that double click's presses; the listener goes on once per document.
+# (Chromium fires a pointerdown on a disabled button too). Beside it, when the browser made
+# the pointerdown (its timeStamp), and how long the page held the press up itself: for its
+# pointerdown and its pointerup, from when the browser made the event to a task queued at its
+# dispatch, which runs once the page is done with it (the click comes in the pointerup's
+# task). A test's own slow moment between two events isn't the page's (the check of Group
+# 68's review, L5). Run before each double click, so its lists hold that double click's
+# presses; the listeners go on once per document.
 PRESSES = r"""() => {
     if (!window.__fccPresses) {
+        const held = (i, made) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => {
+                channel.port1.close();
+                window.__fccPressHeld[i] = (window.__fccPressHeld[i] || 0) + (performance.now() - made);
+            };
+            channel.port2.postMessage(0);
+        };
         window.addEventListener('pointerdown', (e) => {
-            if (e.isPrimary && e.button === 0) window.__fccPresses.push(performance.now());
+            if (!(e.isPrimary && e.button === 0)) return;
+            const i = window.__fccPresses.push(performance.now()) - 1;
+            window.__fccPressMade[i] = e.timeStamp;
+            held(i, e.timeStamp);
+        }, true);
+        window.addEventListener('pointerup', (e) => {
+            const i = window.__fccPresses.length - 1;
+            if (e.isPrimary && e.button === 0 && i >= 0) held(i, e.timeStamp);
         }, true);
     }
     window.__fccPresses = [];
+    window.__fccPressMade = [];
+    window.__fccPressHeld = [];
 }"""
+PRESS_TIMES = ("() => [window.__fccPresses || [], window.__fccPressMade || [],"
+               " window.__fccPressHeld || []]")
 
 
 class Board:
@@ -488,15 +513,32 @@ class Board:
         """How far apart the page handled the two presses just made, by its own clock.
         Under a double click's time (SHIELD_S less 0.1 s, inside the page's DOUBLE_PRESS_MS
         of 700 ms) the page reads the second as the double click's; later, as a person's
-        next press, which it rightly lets through. A run too slow to put the second inside
-        can't test a double click: the case skips, saying how far apart they came."""
-        seen = self.page.evaluate("() => (window.__fccPresses || []).slice(0, 2)")
+        next press, which it rightly lets through. When the page itself held them up for
+        PAGE_HELD_MS or more of that (the first press's own handling, and how much later
+        than the first it handled the second, after the browser made each), it reads a
+        person's real double click as two presses: the case fails, saying so (the check of
+        Group 68's review, L5: such a page was skipped as a slow run). A run too slow to put
+        the second inside otherwise can't test a double click: the case skips, saying how
+        far apart they came."""
+        seen, made, held = self.page.evaluate(PRESS_TIMES)
         if len(seen) < 2:                       # nothing to read: the case's own checks judge it
             return
         apart = seen[1] - seen[0]
-        if apart >= (SHIELD_S - 0.1) * 1000:
-            pytest.skip(f"the page saw the second press {apart:.0f} ms after the first, longer than a double "
-                        f"click: no real double click could be staged (a slow run)")
+        if apart < (SHIELD_S - 0.1) * 1000:
+            return
+        took = held[0] if held and isinstance(held[0], (int, float)) else 0.0
+        late = max(0.0, (seen[1] - made[1]) - (seen[0] - made[0])) if len(made) >= 2 else 0.0
+        own = took + late
+        if own >= PAGE_HELD_MS:
+            pytest.fail(f"the page saw the second press {apart:.0f} ms after the first, longer than a double "
+                        f"click, and held them up for {own:.0f} ms of that itself ({took:.0f} ms over the "
+                        f"first press, then {late:.0f} ms before it handled the second): a person's real "
+                        f"double click reads as two presses there, and its second press goes through. "
+                        f"Something the first press does holds the page up (on a BUSY RUN, check the case "
+                        f"again on its own).", pytrace=False)
+        pytest.skip(f"the page saw the second press {apart:.0f} ms after the first, longer than a double "
+                    f"click: no real double click could be staged (a slow run: the page held them up for "
+                    f"{own:.0f} ms of that itself)")
 
     def double_click_over(self, xy, brought, what):
         """A double click whose first press brings `brought` (a selector) under the
@@ -519,8 +561,17 @@ class Board:
             self.page.wait_for_function(there, arg=[x, y, brought], timeout=5000)
         took = time.monotonic() - start
         if took >= SHIELD_S - 0.1:
+            seen, made, held = self.page.evaluate(PRESS_TIMES)
+            own = held[0] if held and isinstance(held[0], (int, float)) else 0.0
+            if own >= PAGE_HELD_MS:             # the page's own work, never a slow run (L5)
+                pytest.fail(f"the page took {took * 1000:.0f} ms to bring {what} under the pointer, longer than "
+                            f"a double click, and held the first press up for {own:.0f} ms of that itself: a "
+                            f"person's second press waits behind it and reads as a new one. Something the "
+                            f"first press does holds the page up (on a BUSY RUN, check the case again on its "
+                            f"own).", pytrace=False)
             pytest.skip(f"the page took {took * 1000:.0f} ms to bring {what} under the pointer, longer than a "
-                        f"double click: no real double click could be staged (a slow run)")
+                        f"double click: no real double click could be staged (a slow run: the page held the "
+                        f"first press up for {own:.0f} ms of that itself)")
         self.page.mouse.down(click_count=2)
         self.page.mouse.up(click_count=2)
         self.pressed = time.monotonic()
