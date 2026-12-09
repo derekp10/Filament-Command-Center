@@ -489,10 +489,14 @@ def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_wh
                else f"Job {print_deduct._esc(job_id)}")
         file_words = f" ('{print_deduct._esc(filename)}')" if filename else ""
         lc = lost_contact if isinstance(lost_contact, dict) else {}
-        restarted = heads_when == "restart" or lc.get("why") == "restart"
+        # Group 68's check (H2): only restart recovery's own dispatch found the end across
+        # the restart. A printer silent since the restart (its lost contact's why) whose end
+        # a live tick finds after that ended while FCC couldn't see it, as its "back" line says.
+        restarted = heads_when == "restart"
         unseen = bool(lc) and not restarted
         if heads_when == "job_change":
-            where = (" (FCC saw the printer's job change after it restarted)" if restarted
+            where = (" (FCC saw the printer's job change after it restarted)"
+                     if restarted or lc.get("why") == "restart"
                      else " (FCC saw the printer's job change after losing sight of it)" if unseen
                      else " (FCC saw the printer's job change)")
         elif restarted:
@@ -2108,8 +2112,10 @@ def _note_contact(name, state_info):
     latch = _latched(name)
     if latch:
         if cur in _IDLE_READY_STATES:
-            fate = (f"the print FCC last saw at ~{_latch_pct(latch):.0f}% ended while FCC couldn't see it; "
-                    f"🛑 Review will ask about it.")
+            # Group 68's check (H1): the promise is written only while it is true. With
+            # downloads off the edge opens no review, and its 🔕 line says the rest.
+            fate = (f"the print FCC last saw at ~{_latch_pct(latch):.0f}% ended while FCC couldn't see it"
+                    + ("; 🛑 Review will ask about it." if _downloads_on() else "."))
         else:
             # Group 65 review (WD3 / WD10): a finished or stopped screen may be another
             # print's, and a busy one no end at all: what FCC last saw, and nothing more
@@ -2722,6 +2728,20 @@ def _recover_one_print_latch(name, entry, fb_url):
         # Did NOT resume — still STOPPED/ERROR → a real cancel/failure. Fire the
         # deduct from the persisted progress (Derek's "resolve from last pull
         # status if it doesn't resume").
+        if not _downloads_on():
+            # Group 68's check (H2): with downloads off the dispatch runs no edge, so its 🔕
+            # line would say nothing was charged and no review was opened over a charge or
+            # a review FCC holds already: what FCC holds is said instead, as at the other
+            # doors. (With downloads on the edge's own ledger and review checks decide.)
+            held = _held_for_restart(name, job_id)
+            if held:
+                state.add_log_entry(
+                    f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in "
+                    f"progress when FCC restarted, and the printer is {_state_said(cur)} now. {held}",
+                    "WARNING", "ffaa00")
+                with _PRINT_TRACKER_LOCK:
+                    _PRINT_TRACKER[name] = {'state': cur}
+                return True
         if _downloads_on():         # else the 🔕 line says it (Group 68's review, X1)
             state.add_log_entry(
                 f"🛑 Recovering a cancel missed during an FCC restart on {print_deduct._esc(name)} "
@@ -2751,8 +2771,10 @@ def _recover_one_print_latch(name, entry, fb_url):
             # before the restart is said, and nothing more is dispatched.
             held = _held_for_restart(name, job_id)
             queued = cancel_fetch_store.get_pending(name, job_id) if held else None
+            # Group 68's check (H2): with downloads off a queued completion waits in the
+            # queue (held's words say so), and nothing is dispatched for it.
             queued_complete = (isinstance(queued, dict) and queued.get("kind") == "complete"
-                               and not queued.get("charging_since"))
+                               and not queued.get("charging_since") and _downloads_on())
             # Group 65 fix review 3 (WX8): the job is read whatever FCC holds, so a finished
             # screen that is another print's is said (FCC never saw that print, and charged
             # nothing for it); what FCC holds still decides what is dispatched (AV2).
@@ -2838,10 +2860,13 @@ def _recover_one_print_latch(name, entry, fb_url):
         # Group 65 fix review 4 (AY3 / WY4): what FCC already holds for the print comes first,
         # as at the other doors (a completion it queued is the queue's: no review is opened).
         # A queued cancel is fired again below: the printer is idle, and the edge computes it
-        # with its record's print-end read (the first read wins).
+        # with its record's print-end read (the first read wins). With downloads off it waits
+        # in the queue, and held's words say so (Group 68's check, H2).
         held = _held_for_restart(name, job_id)
         queued = cancel_fetch_store.get_pending(name, job_id) if held else None
-        if held and not (isinstance(queued, dict) and queued.get("kind") != "complete"):
+        fires_again = (_downloads_on() and isinstance(queued, dict)
+                       and queued.get("kind") != "complete")
+        if held and not fires_again:
             state.add_log_entry(
                 f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in "
                 f"progress when FCC restarted, and the printer is {_state_said(cur)} now. {held}",
