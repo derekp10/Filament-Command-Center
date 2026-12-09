@@ -22,14 +22,19 @@ for it (a helper's return value, a parameter, another module) and written throug
 chosen into a variable and fetched by name (`getattr(requests, verb)`); requests or urllib reached
 through importlib or __import__; a requests request prepared with a write method any way but
 `requests.Request(...)` (`PreparedRequest().prepare(method=...)`); a Session, an opener or a urllib
-Request kept in a container (a list, a dict) and used from there; and a call of the guard that
-doesn't guard the request (one run on another address). `sends_a_write` lists the forms it sees
-(Group 68's review, C4: its list said "any import form" and missed urlopen with a body, a Session
-called straight off its making, an aliased or self-held Session and a Request given its method
-after it was made; the check of the review fixes, J4: it still missed a write verb handed to a
-helper, kept in a name or put in partial(), a Session's send(), an opener's open() with a body, a
-Session bound by := or a tuple, one kept on self and used through another name, and a Request's
-get_method set to say POST).
+Request kept in a container (a list, a dict) and used from there, or kept in a second name (`t = s`)
+and written through that; a Session class kept in a name and made from it (`S = requests.Session;
+S()`), or a Session subclass the script makes; a star import (`from requests import *`, `from
+urllib.request import *`); `urlretrieve` given a body (a POST); a urllib Request given its data or
+its method by `setattr`; and a call of the guard that doesn't guard the request (one run on another
+address). `sends_a_write` lists the forms it sees (Group 68's review, C4: its list said "any import
+form" and missed urlopen with a body, a Session called straight off its making, an aliased or
+self-held Session and a Request given its method after it was made; the check of the review fixes,
+J4: it still missed a write verb handed to a helper, kept in a name or put in partial(), a Session's
+send(), an opener's open() with a body, a Session bound by := or a tuple, one kept on self and used
+through another name, and a Request's get_method set to say POST; the end check of Group 68, A5:
+the forms from a second name to setattr above were neither seen nor listed here, while its list
+still said "any import form" and "kept in a name"). No script in the repo uses any of them.
 
 Offline: each script is loaded by its path, every request is recorded and answered here, never sent.
 """
@@ -905,18 +910,20 @@ def _bound(node):
 
 
 def sends_a_write(tree):
-    """Whether a script sends anything but a read: a requests write verb in any import form
+    """Whether a script sends anything but a read: a requests write verb in these import forms
     (`requests.post`, `import requests as r`, `from requests import post`, `requests.api.post`,
     `getattr(requests, "post")`), called or only named (handed to a helper, kept in a name, put in
     `functools.partial`), `requests.request`, a requests Session's write or its `send()` (the
-    Session made by `requests.Session()` or `from requests import Session` under any name, kept in
-    a name, an attribute such as `self.s` (and that attribute reached through any other name), an
-    annotated name, a `with`, a walrus or a tuple, or called straight off its making), a
-    `requests.Request` given a write method or a body, a urllib Request with a body or a method that
-    isn't GET or HEAD (the refresh's way), or given one after it is made (`req.method = "POST"`,
-    `req.data = ...`, a `get_method` that doesn't answer GET or HEAD), `urlopen` with a body, and an
-    opener's `open()` with a body (`build_opener()`), in any import form of urllib.request (Group
-    68's review, C4; the check of the review fixes, J4)."""
+    Session made by `requests.Session()` or `from requests import Session` under any name, and
+    written through the name its making is bound to: a plain name, an attribute such as `self.s`
+    (and that attribute reached through any other name), an annotated name, a `with`, a walrus or a
+    tuple, or called straight off its making), a `requests.Request` given a write method or a body,
+    a urllib Request with a body or a method that isn't GET or HEAD (the refresh's way), or given
+    one after it is made (`req.method = "POST"`, `req.data = ...`, a `get_method` that doesn't
+    answer GET or HEAD), `urlopen` with a body, and an opener's `open()` with a body
+    (`build_opener()`), in each import form of urllib.request but a star import (Group 68's review,
+    C4; the check of the review fixes, J4). The module's docstring lists the forms it can't see (the
+    end check of Group 68, A5)."""
     req_names, verb_names, session_names, req_request_names = set(), set(), set(), set()
     urllib_names, urlreq_names, urlopen_names, opener_names = {"urllib"}, set(), set(), set()
     for node in ast.walk(tree):
