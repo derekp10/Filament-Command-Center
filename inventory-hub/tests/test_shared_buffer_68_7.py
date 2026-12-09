@@ -11,21 +11,33 @@ page exists, unless the test carries `@pytest.mark.shared_buffer`.
 Offline, the source check:
 - Every route a test registers that could catch the buffer's URL, read with
   Playwright's own URL matcher against the run's --base-url (relative globs,
-  globs inside braces, the host in any case), passes a request on with
-  `route.fallback()`, which reaches the context's buffer. It never uses
-  `route.continue_()`. It uses `route.fetch()` only where ALLOWED_FETCHES says
-  why the request it fetches is never the buffer's: both send a request to the
-  network past every route not yet asked.
+  globs inside braces, the host in any case, a compiled regex with its flags),
+  passes a request on with `route.fallback()`, which reaches the context's
+  buffer. It never uses `route.continue_()`. It uses `route.fetch()` only where
+  ALLOWED_FETCHES says why the request it fetches is never the buffer's: both
+  send a request to the network past every route not yet asked. A pattern held
+  in a name is read where the route call reads it, from that name's one binding
+  in the scope that binds it; a parameter is any pattern.
 - A handler is read with every function it hands its route to that the check
-  can find: in its own file, or in a test module that file imports (a base
-  class's helper). A route handed to a function the check can't find (an
-  imported factory, a list's append) is reported, never passed (Group 68's
-  review, D2 and D3).
-- No test posts /api/buffer/clear to dev's FCC: the `clean_buffer` fixture is
-  gone, because its clear emptied dev's buffer before four unmarked tests
-  (review, D1).
-- Every browser context a test makes itself owns its buffer (`own_the_buffer`)
-  or never reaches dev (review, critic Y2).
+  can find: one the file defines or imports from a test module, a method of
+  self by its name in the file or the test modules it imports, and
+  `module.function` in that test module. A route handed to a function the check
+  can't find (an imported factory, a list's append, another object's method), a
+  handler or a function that is a parameter, a route handed on inside a tuple, a
+  list, a dict or a starred argument, and a `.route(*args)` are reported, never
+  passed (Group 68's review, D2 and D3; the check of its fixes, K1). A name
+  given the route (`r = route`, `r = route if x else None`) holds it too.
+- No test names /api/buffer/clear, however its address is put together (a
+  relative path, a `+` of pieces, an f-string, a piece of a urljoin): the
+  `clean_buffer` fixture is gone, because its clear emptied dev's buffer before
+  four unmarked tests (review, D1; the check of its fixes, K2). No test posts
+  /api/state/buffer unless it is marked `shared_buffer` or ALLOWED_BUFFER_POSTS
+  says why it never reaches dev (K2).
+- Every browser context or page a test makes itself (browser.new_context,
+  browser.new_page, the new_context fixture, launch_persistent_context) is owned
+  by the function that makes it (`own_the_buffer` on it, or on a page made from
+  it) before any of them loads a page, or never reaches dev (review, critic Y2;
+  K2).
 - `with_held_spool` is gone.
 
 With the container: the context answers the page's buffer (a save never
@@ -37,9 +49,15 @@ it found it.
 What the source check can't see: a route held by code the handler doesn't hand
 it to (stored in an attribute, then passed on from another function), a pattern
 or handler built in a way it can't read here (each is reported, not passed), a
-request sent with `page.request` or Python's `requests` to any route other than
-/api/buffer/clear, and the server's own buffer (state.GLOBAL_BUFFER), which a
-test that posts a slot scan to dev's FCC still reads.
+request to any route other than /api/buffer/clear sent with `page.request` or
+Python's `requests` (and a POST of /api/state/buffer whose address is held in a
+name, or sent with `.fetch()`), an address put together at run time
+(`"/".join(...)`, `.format()`, a name holding part of it), a page loaded inside
+a class's method or by a helper more than one call deep, a context a helper
+makes and returns for its caller to own (the function that makes one owns it),
+a page made by `new_page()` on a browser whose name doesn't say it is one, and
+the server's own buffer (state.GLOBAL_BUFFER), which a test that posts a slot
+scan to dev's FCC still reads.
 """
 from __future__ import annotations
 
@@ -87,6 +105,17 @@ ALLOWED_BUFFER_CLEARS = {
     ("test_route_table_pin.py", None): "the route table's pin names the route",
 }
 
+# Where a test may post /api/state/buffer with no shared_buffer mark: (file, function) -> why
+# it never reaches dev's FCC.
+ALLOWED_BUFFER_POSTS = {
+    ("test_l316_charact_pulse_state.py", "test_state_buffer_roundtrip_post_then_get"): (
+        "the app's own Flask test client, in this process"),
+    ("test_l316_charact_pulse_state.py", "test_state_buffer_post_without_key_resets_to_empty"): (
+        "the app's own Flask test client, in this process"),
+    ("test_l316_charact_pulse_state.py", "test_state_buffer_post_non_list_value_rejected_400"): (
+        "the app's own Flask test client, in this process"),
+}
+
 
 def _url_matches():
     try:
@@ -124,6 +153,28 @@ def _strings_of(node, consts):
     return None
 
 
+_RE_FLAGS = {"I": re.I, "IGNORECASE": re.I, "M": re.M, "MULTILINE": re.M, "S": re.S, "DOTALL": re.S,
+             "X": re.X, "VERBOSE": re.X, "A": re.A, "ASCII": re.A, "U": re.U, "UNICODE": re.U}
+
+
+def _regex_flags(call):
+    """The flags a re.compile call passes (0 for none), or None when the check can't read
+    them: `re.I`, `flags=re.IGNORECASE | re.S` and the like are read."""
+    node = call.args[1] if len(call.args) > 1 else next(
+        (k.value for k in call.keywords if k.arg == "flags"), None)
+
+    def read(n):
+        if n is None or (isinstance(n, ast.Constant) and n.value == 0):
+            return 0
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):
+            left, right = read(n.left), read(n.right)
+            return None if left is None or right is None else left | right
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "re":
+            return _RE_FLAGS.get(n.attr)
+        return None
+    return read(node)
+
+
 def _may_catch_buffer(pattern, consts, base_url: str) -> bool:
     """Whether a route's URL pattern could match the buffer's URL, as Playwright matches
     it. A pattern it can't read counts as one that could."""
@@ -134,9 +185,15 @@ def _may_catch_buffer(pattern, consts, base_url: str) -> bool:
     if (isinstance(pattern, ast.Call) and isinstance(pattern.func, ast.Attribute)
             and pattern.func.attr == "compile" and pattern.args):
         rx = _strings_of(pattern.args[0], consts)
-        if rx is not None and "**" not in rx:
-            return re.search(rx, buffer_url) is not None
-        return True
+        flags = _regex_flags(pattern)
+        if rx is None or "**" in rx or flags is None:
+            return True
+        try:
+            # Compiled with its flags, as Playwright matches it (the check of the review's
+            # fixes, K1: they were dropped, so a re.I pattern read as no match).
+            return bool(_url_matches()(base_url, buffer_url, re.compile(rx, flags)))
+        except Exception:   # a regex re can't compile, or flags Playwright refuses
+            return True
     if isinstance(pattern, ast.Lambda) and isinstance(pattern.body, ast.Compare):
         cmp = pattern.body
         arg = pattern.args.args[0].arg if pattern.args.args else None
@@ -148,21 +205,17 @@ def _may_catch_buffer(pattern, consts, base_url: str) -> bool:
     return True
 
 
-def _module_strings(tree) -> dict:
-    """Names assigned one string literal (any scope) and never anything else."""
-    seen: dict = {}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Assign):
-            for t in n.targets:
-                if isinstance(t, ast.Name):
-                    v = n.value.value if isinstance(n.value, ast.Constant) and isinstance(n.value.value, str) else None
-                    seen.setdefault(t.id, set()).add(v)
-    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1 and None not in v}
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def _params(fn) -> list:
     a = fn.args
     return [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs]
+
+
+def _all_params(fn) -> list:
+    return _params(fn) + [v.arg for v in (fn.args.vararg, fn.args.kwarg) if v is not None]
 
 
 def _route_param(fn):
@@ -179,20 +232,124 @@ def _name_of(node):
     return None
 
 
+def _own_nodes(scope) -> list:
+    """A scope's own nodes: all of its body but the insides of a def, a lambda or a class
+    there (their names are the scope's, what they hold isn't)."""
+    own = []
+    todo = list(scope.body) if isinstance(scope.body, list) else [scope.body]
+    while todo:
+        n = todo.pop()
+        own.append(n)
+        if not isinstance(n, (*_SCOPES, ast.ClassDef)):
+            todo.extend(ast.iter_child_nodes(n))
+    return own
+
+
+def _bindings(scope) -> dict:
+    """{name: [what binds it in this scope]}, each the string of a `name = "literal"`, a
+    def, ("from", module, name) for `from module import name`, ("import", module) for an
+    import of a module, or None for any other binding (a parameter, any other assignment,
+    a loop's name). A name declared global or nonlocal here isn't the scope's; one that a
+    function inside the scope declares so also gets a None, since that function can bind
+    it again. Kept on the node."""
+    got = getattr(scope, "_fcc_bindings", None)
+    if got is not None:
+        return got
+    own = _own_nodes(scope)
+    literal = {}
+    for n in own:
+        target = (n.targets[0] if isinstance(n, ast.Assign) and len(n.targets) == 1
+                  else n.target if isinstance(n, ast.AnnAssign) else None)
+        if (isinstance(target, ast.Name) and isinstance(n.value, ast.Constant)
+                and isinstance(n.value.value, str)):
+            literal[id(target)] = n.value.value
+    got = {}
+    if isinstance(scope, _SCOPES):
+        for name in _all_params(scope):
+            got.setdefault(name, []).append(None)
+    for n in own:
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            got.setdefault(n.id, []).append(literal.get(id(n)))
+        elif isinstance(n, (*_DEFS, ast.ClassDef)):
+            got.setdefault(n.name, []).append(n if isinstance(n, _DEFS) else None)
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                got.setdefault(a.asname or a.name, []).append(
+                    ("from", n.module, a.name) if n.module and not n.level else None)
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                got.setdefault(a.asname or a.name.split(".")[0], []).append(
+                    ("import", a.name if a.asname else a.name.split(".")[0]))
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            got.setdefault(n.name, []).append(None)
+    mine = {name for n in own if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+    theirs = {name for n in ast.walk(scope) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+    for name in mine:
+        got.pop(name, None)
+    for name in theirs - mine:
+        if name in got:
+            got[name].append(None)
+    scope._fcc_bindings = got
+    return got
+
+
+def _visible_strings(tree, chain) -> dict:
+    """The names code in `chain` (the functions it sits in, outermost first) reads as one
+    string literal: a name reads as a string only where the innermost scope that binds it
+    binds it once, to that literal, and a parameter reads as any string (the check of the
+    review's fixes, K1: any same-named assignment anywhere in the file was read for a
+    helper's parameter)."""
+    names = {}
+    for scope in [tree, *chain]:
+        for name, bound in _bindings(scope).items():
+            names[name] = bound[0] if len(bound) == 1 and isinstance(bound[0], str) else None
+    return names
+
+
+def _bound_as_parameter(name, chain) -> bool:
+    """Is `name`, read by code in `chain`, a parameter of the innermost function there
+    that binds it?"""
+    for fn in reversed(chain):
+        if name in _all_params(fn):
+            return True
+        if name in _bindings(fn):
+            return False
+    return False
+
+
+def _scope_chains(tree):
+    """({id(def or lambda): the functions it sits in}, [(call, the functions it sits in)]),
+    each chain outermost first, the calls in the order they are written."""
+    funcs, calls, todo = {}, [], [(tree, ())]
+    while todo:
+        node, chain = todo.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Call):
+                calls.append((child, list(chain)))
+            if isinstance(child, _SCOPES):
+                funcs[id(child)] = list(chain)
+                todo.append((child, chain + (child,)))
+            else:
+                todo.append((child, chain))
+    calls.sort(key=lambda pair: (pair[0].lineno, pair[0].col_offset))
+    return funcs, calls
+
+
 class _Modules:
-    """Every module under a folder, parsed once: its functions by name and the modules
-    of that folder it imports."""
+    """Every module under a folder, parsed once: its functions by name, the modules of
+    that folder it imports, and the functions each function and call sits in."""
 
     def __init__(self, root: Path):
         self.root = root
         self.mods: dict = {}
+        self._scopes: dict = {}
         for path in sorted(root.rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             defs: dict = {}
             for n in ast.walk(tree):
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if isinstance(n, _DEFS):
                     defs.setdefault(n.name, []).append(n)
             imported = []
             for n in ast.walk(tree):
@@ -204,6 +361,21 @@ class _Modules:
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
+
+    def module(self, dotted: str):
+        """The module of this folder a dotted name names, or None."""
+        path = self.root / (dotted.replace(".", "/") + ".py")
+        return path if path in self.mods else None
+
+    def scopes(self, path: Path):
+        """_scope_chains for a module, worked out once."""
+        if path not in self._scopes:
+            self._scopes[path] = _scope_chains(self.mods[path][0])
+        return self._scopes[path]
+
+    def chain_of(self, path: Path, fn) -> list:
+        """The functions `fn` sits in, outermost first, then `fn` itself."""
+        return self.scopes(path)[0].get(id(fn), []) + [fn]
 
     def defs(self, path: Path, name):
         """(path, def) for each function of that name in this module, else in the modules
@@ -223,36 +395,162 @@ class _Modules:
         return found
 
 
+def _binding_of(mods: _Modules, path: Path, name, chain):
+    """What binds `name` where code in `chain` reads it: the list from the innermost scope
+    there that binds it (the module last), or None."""
+    for scope in [*reversed(chain), mods.mods[path][0]]:
+        bound = _bindings(scope).get(name)
+        if bound is not None:
+            return bound
+    return None
+
+
+def _named_defs(mods: _Modules, path: Path, name, chain, depth=0):
+    """(path, def) for each function `name` can be where code in `chain` reads it: what the
+    innermost scope that binds it binds it to, a def or a `from <test module> import`; None
+    for a name bound any other way (a parameter, an assignment) or bound nowhere here."""
+    bound = _binding_of(mods, path, name, chain)
+    if not bound:
+        return None
+    if all(isinstance(b, _DEFS) for b in bound):
+        return [(path, d) for d in bound]
+    if depth < 5 and len(bound) == 1 and isinstance(bound[0], tuple) and bound[0][0] == "from":
+        source = mods.module(bound[0][1])
+        return _named_defs(mods, source, bound[0][2], [], depth + 1) if source else None
+    return None
+
+
+def _module_named(mods: _Modules, path: Path, name, chain):
+    """The test module a name is where code in `chain` reads it (`import backend_mod as
+    be`, `from pkg import mod`), or None."""
+    bound = _binding_of(mods, path, name, chain)
+    if not bound or len(bound) != 1 or not isinstance(bound[0], tuple):
+        return None
+    b = bound[0]
+    return mods.module(b[1] if b[0] == "import" else f"{b[1]}.{b[2]}")
+
+
+def _function_of(mods: _Modules, path: Path, node, chain, kind):
+    """([(path, def)], "") for each function a handler or a callee written as `node` can
+    be, where code in `chain` reads it, or (None, why the check can't tell). A bare name is
+    what binds it there, never a parameter; `self.x` is a method by its name, in the file
+    or the test modules it imports; `module.x` is x in that test module; anything else is
+    unread (the check of the review's fixes, K1: a bare name was any def of that name in
+    the file, so `be.handle` and a parameter `handle` read as the file's own `handle`)."""
+    if isinstance(node, ast.Lambda):
+        return [(path, node)], ""
+    if isinstance(node, ast.Name):
+        if _bound_as_parameter(node.id, chain):
+            return None, f"this {kind} is a parameter, so the check can't tell what it is"
+        return _named_defs(mods, path, node.id, chain) or None, f"the check can't find this {kind}"
+    if isinstance(node, ast.Attribute):
+        if isinstance(node.value, ast.Name):
+            if node.value.id in ("self", "cls"):
+                return mods.defs(path, node.attr) or None, f"the check can't find this {kind}"
+            module = _module_named(mods, path, node.value.id, chain)
+            if module is not None:
+                found = [(module, d) for d in mods.mods[module][1].get(node.attr, [])]
+                return found or None, f"the check can't find this {kind}"
+        return None, f"the check can't tell what this {kind} is a method of"
+    return None, f"the check can't read this {kind}"
+
+
+def _may_be(node, routes) -> bool:
+    """Could this expression's value be the route itself (`route`, `route if x else None`,
+    `route or other`)?"""
+    if isinstance(node, ast.Name):
+        return node.id in routes
+    if isinstance(node, ast.IfExp):
+        return _may_be(node.body, routes) or _may_be(node.orelse, routes)
+    if isinstance(node, ast.BoolOp):
+        return any(_may_be(v, routes) for v in node.values)
+    if isinstance(node, ast.NamedExpr):
+        return _may_be(node.value, routes)
+    return False
+
+
+def _may_hold(node, routes) -> bool:
+    """Could this expression be the route, or hold it in a tuple, a list, a set, a dict or a
+    starred argument?"""
+    if _may_be(node, routes):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(_may_hold(e, routes) for e in node.elts)
+    if isinstance(node, ast.Dict):
+        return any(_may_hold(e, routes) for e in [*node.keys, *node.values] if e is not None)
+    if isinstance(node, (ast.Starred, ast.IfExp, ast.BoolOp, ast.NamedExpr)):
+        return any(_may_hold(c, routes) for c in ast.iter_child_nodes(node))
+    return False
+
+
+def _given_the_route(n, routes) -> list:
+    """The names a statement gives the route to, or a value that may hold it: `r = route`,
+    `r = route if x else None`, `(r := route)`, `pair = (route, 1)`, `for r in [route]`."""
+    if isinstance(n, ast.Assign):
+        targets, value = n.targets, n.value
+    elif isinstance(n, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and n.value is not None:
+        targets, value = [n.target], n.value
+    elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+        targets, value = [n.target], n.iter
+    elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+        targets, value = [n.optional_vars], n.context_expr
+    else:
+        return []
+    if not _may_hold(value, routes):
+        return []
+    return [t.id for target in targets for t in ast.walk(target)
+            if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)]
+
+
 def _reach(mods: _Modules, path: Path, fn, routes: set, seen: set, out: dict) -> None:
     """Note in `out` each continue_ / fetch `fn` reaches, as (file, function, line), and
     each call handing the route (held in any of `routes`) to a function the check can't
     find. A function inside `fn` takes a route in its first parameter too (a factory's
-    handler)."""
+    handler), and a name given the route holds it too (`r = route`). A route handed on
+    inside a tuple, a list, a dict or a starred argument, or handed to a parameter, is
+    reported (the check of the review's fixes, K1: only a bare name was followed, and
+    anything else was neither followed nor reported)."""
     key = (path, id(fn), frozenset(routes))
     if key in seen:
         return
     seen.add(key)
     routes = set(routes)
     for inner in ast.walk(fn):
-        if inner is not fn and isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        if inner is not fn and isinstance(inner, _SCOPES):
             routes.add(_route_param(inner))
     routes.discard(None)
+    grew = True
+    while grew:
+        grew = False
+        for n in ast.walk(fn):
+            for name in _given_the_route(n, routes):
+                if name not in routes:
+                    routes.add(name)
+                    grew = True
     name = getattr(fn, "name", "<lambda>")
+    chain = mods.chain_of(path, fn)
+    where = mods.rel(path)
     for n in ast.walk(fn):
         if isinstance(n, ast.Attribute) and n.attr in PASSES_ON:
-            out[n.attr].add((mods.rel(path), name, n.lineno))
+            out[n.attr].add((where, name, n.lineno))
         if not isinstance(n, ast.Call):
             continue
-        positions = [i for i, a in enumerate(n.args) if isinstance(a, ast.Name) and a.id in routes]
-        keywords = {k.arg for k in n.keywords if k.arg and isinstance(k.value, ast.Name) and k.value.id in routes}
-        if not positions and not keywords:
+        starred = next((i for i, a in enumerate(n.args) if isinstance(a, ast.Starred)), len(n.args))
+        positions = [i for i, a in enumerate(n.args[:starred]) if _may_be(a, routes)]
+        keywords = {k.arg for k in n.keywords if k.arg and _may_be(k.value, routes)}
+        hidden = ([a for i, a in enumerate(n.args) if i not in positions and _may_hold(a, routes)]
+                  + [k.value for k in n.keywords if k.arg not in keywords and _may_hold(k.value, routes)])
+        if not (positions or keywords or hidden):
             continue
-        callee = _name_of(n.func)
-        if isinstance(n.func, ast.Name) and callee in HARMLESS:
+        if isinstance(n.func, ast.Name) and n.func.id in HARMLESS:
             continue
-        targets = mods.defs(path, callee)
+        if hidden:
+            out["unread"].add(f"{where}:{n.lineno} {ast.unparse(n.func)}(...) gets the route inside a tuple, "
+                              "a list, a dict or a starred argument")
+            continue
+        targets, why = _function_of(mods, path, n.func, chain, "function")
         if not targets:
-            out["unread"].add(f"{mods.rel(path)}:{n.lineno} {ast.unparse(n.func)}(...) gets the route")
+            out["unread"].add(f"{where}:{n.lineno} {ast.unparse(n.func)}(...) gets the route: {why}")
             continue
         for tpath, d in targets:
             params = _params(d)
@@ -262,8 +560,11 @@ def _reach(mods: _Modules, path: Path, fn, routes: set, seen: set, out: dict) ->
             _reach(mods, tpath, d, names or set(params), seen, out)
 
 
-def _read_handler(mods: _Modules, path: Path, handler, out: dict) -> None:
-    """What a route's handler reaches (see _reach); a handler it can't find is unread."""
+def _read_handler(mods: _Modules, path: Path, handler, out: dict, chain=()) -> None:
+    """What a route's handler reaches (see _reach); a handler it can't find is unread.
+    `chain` holds the functions the route call sits in, outermost first."""
+    chain = list(chain)
+
     def unread(why):
         out["unread"].add(f"{mods.rel(path)}:{handler.lineno} {ast.unparse(handler)[:60]}: {why}")
 
@@ -276,27 +577,26 @@ def _read_handler(mods: _Modules, path: Path, handler, out: dict) -> None:
     if isinstance(handler, ast.Lambda):
         _reach(mods, path, handler, {_route_param(handler)}, set(), out)
     elif isinstance(handler, (ast.Name, ast.Attribute)):
-        targets = mods.defs(path, _name_of(handler))
+        targets, why = _function_of(mods, path, handler, chain, "handler")
         if not targets:
-            unread("the check can't find this handler")
-        for tpath, d in targets:
+            unread(why)
+        for tpath, d in targets or []:
             _reach(mods, tpath, d, {_route_param(d)}, set(), out)
     elif isinstance(handler, ast.Call):
-        callee = _name_of(handler.func)
-        if callee == "partial" and handler.args:
+        if _name_of(handler.func) == "partial" and handler.args:
             # functools.partial(h, ...): h gets the route in a parameter the partial doesn't bind.
-            targets = mods.defs(path, _name_of(handler.args[0]))
+            targets, why = _function_of(mods, path, handler.args[0], chain, "function this partial wraps")
             if not targets:
-                unread("the check can't find the function this partial wraps")
-            for tpath, d in targets:
+                unread(why)
+            for tpath, d in targets or []:
                 _reach(mods, tpath, d, set(_params(d)) - {"self", "cls"}, set(), out)
             own_attributes(handler.args[1:] + [k.value for k in handler.keywords])
         else:
             # A factory: the handler it makes is a function inside it.
-            targets = mods.defs(path, callee)
+            targets, why = _function_of(mods, path, handler.func, chain, "function that makes this handler")
             if not targets:
-                unread("the check can't find the function that makes this handler")
-            for tpath, d in targets:
+                unread(why)
+            for tpath, d in targets or []:
                 _reach(mods, tpath, d, set(), set(), out)
             own_attributes(handler.args + [k.value for k in handler.keywords])
     else:
@@ -305,22 +605,29 @@ def _read_handler(mods: _Modules, path: Path, handler, out: dict) -> None:
 
 def _route_sites(base_url: str, root: Path = TESTS):
     """(file, line, pattern text, handler text, what it reaches) for every route that
-    could catch the buffer's URL; what it reaches is {'continue_', 'fetch', 'unread'}."""
+    could catch the buffer's URL; what it reaches is {'continue_', 'fetch', 'unread'}. A
+    route call whose arguments are starred is a site the check can't read."""
     mods = _Modules(root)
     sites = []
     for path, (tree, _defs, _imported) in mods.mods.items():
-        consts = _module_strings(tree)
-        for n in ast.walk(tree):
-            if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "route"):
+        if not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "route"
+                   for n in ast.walk(tree)):
+            continue
+        for n, chain in mods.scopes(path)[1]:
+            if not (isinstance(n.func, ast.Attribute) and n.func.attr == "route"):
+                continue
+            out = {"continue_": set(), "fetch": set(), "unread": set()}
+            if any(isinstance(a, ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):
+                out["unread"].add("the check can't read a route call's starred arguments")
+                sites.append((mods.rel(path), n.lineno, ", ".join(ast.unparse(a) for a in n.args), "...", out))
                 continue
             args = list(n.args) + [k.value for k in n.keywords if k.arg in ("url", "handler")]
             if len(args) < 2:
                 continue    # a Flask app.route decorator, not a browser route
             pattern, handler = args[0], args[1]
-            if not _may_catch_buffer(pattern, consts, base_url):
+            if not _may_catch_buffer(pattern, _visible_strings(tree, chain), base_url):
                 continue
-            out = {"continue_": set(), "fetch": set(), "unread": set()}
-            _read_handler(mods, path, handler, out)
+            _read_handler(mods, path, handler, out, chain)
             sites.append((mods.rel(path), n.lineno, ast.unparse(pattern), ast.unparse(handler)[:60], out))
     return sites
 
@@ -369,8 +676,10 @@ def test_no_route_that_could_catch_the_buffer_sends_a_request_past_it(base_url_o
               for f, line, pat, h, out in sites if out["unread"]]
     assert not unread, (
         "This check can't read where these routes' handlers hand the route, so it can't tell "
-        "whether they pass a request to dev past the page's own buffer. Hand it only to "
-        "functions defined in the file or in a test module it imports, or teach the check:\n  "
+        "whether they pass a request to dev past the page's own buffer. Hand it, by itself "
+        "(never inside a tuple, a list, a dict or a starred argument), only to a function the "
+        "file defines or imports from a test module, or to a method of self, never to a "
+        "parameter or another object's method; or teach the check:\n  "
         + "\n  ".join(unread))
 
 
@@ -380,7 +689,9 @@ def test_the_check_reads_what_it_must(base_url_of_run):
     a '*' inside braces and the host in capitals could catch the buffer (each but the
     first three read as unable to before Group 68's review, D3); another path, a regex
     for another path, a predicate testing for another path, a query string and the path
-    in capitals can't; a pattern it can't read could."""
+    in capitals can't; a pattern it can't read could. A regex with re.I, or with flags it
+    can't read, could, and the same regex without the flag can't (the check of its fixes,
+    K1: the flags were dropped)."""
     tree = ast.parse("""
 page.route("**/*", a)
 page.route("**/api/**", b)
@@ -395,11 +706,15 @@ page.route(lambda url: "/api/get_contents?id=" in url, f)
 page.route("**/api/state/buffer?*", d)
 page.route("**/API/state/buffer", d)
 page.route(make_pattern(), g)
+page.route(re.compile(r"/API/STATE/BUFFER", re.I), d)
+page.route(re.compile(r"/API/STATE/BUFFER", flags=re.IGNORECASE | re.M), d)
+page.route(re.compile(r"/API/STATE/BUFFER"), d)
+page.route(re.compile(r"/api/state/buffer", FLAGS), d)
 """)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "route"]
     calls.sort(key=lambda n: n.lineno)
     got = [_may_catch_buffer(c.args[0], {}, base_url_of_run) for c in calls]
-    assert got == [True] * 7 + [False] * 5 + [True], list(zip([ast.unparse(c.args[0]) for c in calls], got))
+    assert got == [True] * 7 + [False] * 5 + [True] + [True, True, False, True], list(zip([ast.unparse(c.args[0]) for c in calls], got))
 
 
 MADE_UP_HELPERS = '''
@@ -483,6 +798,127 @@ def test_the_check_follows_what_a_handler_hands_the_route_to(tmp_path, base_url_
     assert passes(at('page.route("**/*", lambda route: isinstance(route, object) or route.fallback())')) == (set(), False)
 
 
+MADE_UP_BACKEND = '''
+def handler(route):
+    route.continue_()
+
+
+def handle(route):
+    route.continue_()
+
+
+def process(route):
+    route.continue_()
+'''
+
+MADE_UP_NAMES = '''
+import re
+import backend_mod
+import backend_mod as be
+
+
+def handler(route):
+    route.fallback()
+
+
+def handle(route):
+    route.fallback()
+
+
+def _route_all(page, pattern):
+    page.route(pattern, lambda r: r.continue_())
+
+
+def elsewhere():
+    pattern = "**/api/locations"
+    return pattern
+
+
+def _install(page, handle):
+    page.route("**/*", handle)
+
+
+def _later(route, then):
+    route.continue_()
+
+
+def hands_on_if(route):
+    _later(route if route else None, 1)
+
+
+def hands_on_in_a_keyword_if(route):
+    _later(then=1, route=route if route else None)
+
+
+def hands_on_renamed(route):
+    r = route
+    _later(r, 1)
+
+
+def hands_on_in_a_tuple(route):
+    _later(*(route, 1))
+
+
+def hands_on_in_a_list(route):
+    _later([route], 1)
+
+
+def hands_on_through_a_module(route):
+    be.process(route)
+
+
+page.route(re.compile(r"/API/STATE/BUFFER", re.I), lambda r: r.continue_())
+page.route(re.compile(r"/API/STATE/BUFFER"), lambda r: r.continue_())
+page.route("**/*", be.handle)
+page.route("**/*", backend_mod.handler)
+page.route("**/*", handler)
+page.route("**/*", hands_on_if)
+page.route("**/*", hands_on_in_a_keyword_if)
+page.route("**/*", hands_on_renamed)
+page.route("**/*", hands_on_in_a_tuple)
+page.route("**/*", hands_on_in_a_list)
+page.route("**/*", hands_on_through_a_module)
+page.route(*SPEC)
+'''
+
+
+def test_the_check_reads_each_name_where_its_route_call_reads_it(tmp_path, base_url_of_run):
+    """A pattern that is a helper's parameter could be any pattern, whatever another
+    function names the same; a compiled regex is matched with its flags; `be.handle` and
+    `backend_mod.handler` are that module's functions, never the file's own of the same
+    name; a handler that is a parameter is unread; a route handed on as `route if x else
+    None` (as a keyword too) or through `r = route` is followed; one handed on inside a
+    tuple, a list or a starred argument is unread, as is `.route(*SPEC)` (the check of the
+    review's fixes, K1: each of these but the two controls read as passing before)."""
+    (tmp_path / "backend_mod.py").write_text(MADE_UP_BACKEND, encoding="utf-8")
+    (tmp_path / "test_made_up_names.py").write_text(MADE_UP_NAMES, encoding="utf-8")
+    sites = {(f, line): out for f, line, _pat, _h, out in _route_sites(base_url_of_run, tmp_path)}
+
+    def at(line_text):
+        out = sites.get(("test_made_up_names.py", MADE_UP_NAMES.splitlines().index(line_text) + 1))
+        return None if out is None else ({k for k in ("continue_", "fetch") if out[k]}, bool(out["unread"]))
+
+    passes_on, unread, nothing = ({"continue_"}, False), (set(), True), (set(), False)
+    want = {
+        '    page.route(pattern, lambda r: r.continue_())': passes_on,
+        '    page.route("**/*", handle)': unread,
+        'page.route(re.compile(r"/API/STATE/BUFFER", re.I), lambda r: r.continue_())': passes_on,
+        'page.route(re.compile(r"/API/STATE/BUFFER"), lambda r: r.continue_())': None,
+        'page.route("**/*", be.handle)': passes_on,
+        'page.route("**/*", backend_mod.handler)': passes_on,
+        'page.route("**/*", handler)': nothing,
+        'page.route("**/*", hands_on_if)': passes_on,
+        'page.route("**/*", hands_on_in_a_keyword_if)': passes_on,
+        'page.route("**/*", hands_on_renamed)': passes_on,
+        'page.route("**/*", hands_on_in_a_tuple)': unread,
+        'page.route("**/*", hands_on_in_a_list)': unread,
+        'page.route("**/*", hands_on_through_a_module)': passes_on,
+        'page.route(*SPEC)': unread,
+    }
+    got = {text: at(text) for text in want}
+    assert got == want, "\n".join(f"{text}: {got[text]}, not {want[text]}" for text in want if got[text] != want[text])
+
+
 def test_with_held_spool_and_clean_buffer_are_gone():
     """with_held_spool assumed an ID: scan puts the spool in the server's buffer, which it
     no longer does; nothing used it. clean_buffer posted /api/buffer/clear to dev's FCC
@@ -517,29 +953,39 @@ def _docstrings(tree) -> set:
     return out
 
 
+def _clear_sites(root: Path, skip=()):
+    """(each place a test file names /api/buffer/clear, the ALLOWED_BUFFER_CLEARS keys
+    used). An address is read whole however it is put together: a relative path, a
+    `+` of pieces, an f-string, or one piece of a urljoin (the check of the review's
+    fixes, K2: only a literal holding '/api/buffer/clear' was seen)."""
+    found, used = [], set()
+    for path in sorted(root.rglob("*.py")):
+        if "__pycache__" in path.parts or path.name in skip:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        owner, docs = _enclosing_functions(tree), _docstrings(tree)
+        hits = [n for n in ast.walk(tree)
+                if isinstance(n, (ast.Constant, ast.JoinedStr, ast.BinOp)) and id(n) not in docs
+                and "api/buffer/clear" in (_strings_of(n, {}) or "")]
+        inside = {id(c) for h in hits for c in ast.walk(h) if c is not h}
+        for n in hits:
+            if id(n) in inside:
+                continue
+            key = (path.relative_to(root).as_posix(), owner.get(n))
+            if key in ALLOWED_BUFFER_CLEARS:
+                used.add(key)
+            else:
+                found.append(f"{key[0]}:{n.lineno} (in {key[1] or 'the module'})")
+    return found, used
+
+
 def test_no_test_clears_devs_buffer():
     """A test that names /api/buffer/clear could post it to dev's FCC, which empties the
     buffer every dashboard on dev shares (D1: clean_buffer did, before four unmarked
     tests). No test may, marked shared_buffer or not: such a test leaves dev's buffer as
     it found it. Only the places in ALLOWED_BUFFER_CLEARS name it, each saying why it
     never reaches dev."""
-    here = Path(__file__).name
-    found, used = [], set()
-    for path in sorted(TESTS.rglob("*.py")):
-        if "__pycache__" in path.parts or path.name == here:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        owner, docs = _enclosing_functions(tree), _docstrings(tree)
-        for n in ast.walk(tree):
-            if not (isinstance(n, ast.Constant) and isinstance(n.value, str)) or id(n) in docs:
-                continue
-            if "/api/buffer/clear" not in n.value:
-                continue
-            key = (path.relative_to(TESTS).as_posix(), owner.get(n))
-            if key in ALLOWED_BUFFER_CLEARS:
-                used.add(key)
-            else:
-                found.append(f"{key[0]}:{n.lineno} (in {key[1] or 'the module'})")
+    found, used = _clear_sites(TESTS, skip=(Path(__file__).name,))
     assert not found, (
         "These name /api/buffer/clear, which empties dev's shared scan buffer when it reaches "
         "dev's FCC. A browser test's page has a buffer of its own that starts empty "
@@ -550,40 +996,377 @@ def test_no_test_clears_devs_buffer():
     assert not stale, f"ALLOWED_BUFFER_CLEARS lists places that no longer name the route: {stale}"
 
 
-def test_every_context_a_test_makes_owns_its_buffer_or_never_reaches_dev():
-    """conftest's `context` fixture gives each page a buffer of its own; a context a test
-    makes itself (browser.new_context) has none, so its dashboard read dev's shared
-    buffer every 2 s (critic Y2: `sharp`). Each one calls conftest.own_the_buffer, aborts
-    every request, or comes from `_isolated_chromium`, whose browser has no route to any
-    network."""
-    bad = []
-    for path in sorted(TESTS.rglob("*.py")):
+MADE_UP_CLEARS = '''
+from urllib.parse import urljoin
+
+
+def test_relative(page):
+    page.request.post("api/buffer/clear")
+
+
+def test_joined(base):
+    requests.post(urljoin(base + "/", "api/buffer/clear"))
+
+
+def test_split(base):
+    requests.post(base + "/api/buf" + "fer/clear")
+
+
+def test_formatted(base):
+    requests.post(f"{base}/api/buffer/clear")
+
+
+def test_plain(base):
+    requests.post(base + "/api/buffer/clear")
+
+
+def test_another_route(base):
+    requests.post(base + "/api/buffer_clear_log")
+'''
+
+
+def test_the_clear_check_reads_an_address_however_it_is_put_together(tmp_path):
+    """A relative path, a piece of a urljoin, a `+` that splits the words and an f-string
+    are each the clear route, named once; another route isn't (the check of the review's
+    fixes, K2: only the f-string and the plain literal were seen)."""
+    (tmp_path / "test_made_up_clears.py").write_text(MADE_UP_CLEARS, encoding="utf-8")
+    found, _used = _clear_sites(tmp_path)
+    assert sorted(found) == sorted(
+        f"test_made_up_clears.py:{MADE_UP_CLEARS.splitlines().index(line) + 1} (in {name})"
+        for name, line in (
+            ("test_relative", '    page.request.post("api/buffer/clear")'),
+            ("test_joined", '    requests.post(urljoin(base + "/", "api/buffer/clear"))'),
+            ("test_split", '    requests.post(base + "/api/buf" + "fer/clear")'),
+            ("test_formatted", '    requests.post(f"{base}/api/buffer/clear")'),
+            ("test_plain", '    requests.post(base + "/api/buffer/clear")'))), found
+
+
+_SHARED_MARK = re.compile(r"\bmark\.shared_buffer\b")
+
+
+def _post_sites(root: Path):
+    """(each `.post()` a test file sends to /api/state/buffer from code no shared_buffer
+    mark covers, the ALLOWED_BUFFER_POSTS keys used). A mark covers its test, its class's
+    tests, or the whole module (`pytestmark`)."""
+    found, used = [], set()
+    for path in sorted(root.rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        funcs = {}
-        for n in ast.walk(tree):
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for inner in ast.walk(n):
-                    funcs.setdefault(id(inner), n)
-        for n in ast.walk(tree):
-            if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "new_context"):
+        whole_module = any(
+            isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
+            and _SHARED_MARK.search(ast.unparse(n.value)) for n in tree.body)
+        covered = {id(inner) for n in ast.walk(tree) if isinstance(n, (*_DEFS, ast.ClassDef))
+                   and any(_SHARED_MARK.search(ast.unparse(d)) for d in n.decorator_list)
+                   for inner in ast.walk(n)}
+        for n, chain in _scope_chains(tree)[1]:
+            if not (isinstance(n.func, ast.Attribute) and n.func.attr == "post"):
                 continue
-            if isinstance(n.func.value, ast.Name) and n.func.value.id == "_isolated_chromium":
+            url = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "url"), None)
+            if url is None or "api/state/buffer" not in (_strings_of(url, {}) or ""):
                 continue
-            fn = funcs.get(id(n))
-            body = ast.unparse(fn) if fn is not None else ""
-            owns = "own_the_buffer(" in body
-            aborts = re.search(r"""\.route\(\s*['"]\*\*/\*['"],\s*lambda (\w+): \1\.abort\(\)\s*\)""", body)
-            if not (owns or aborts):
-                bad.append(f"{path.relative_to(TESTS).as_posix()}:{n.lineno} "
-                           f"(in {fn.name if fn is not None else 'the module'})")
+            defs = [f for f in chain if isinstance(f, _DEFS)]
+            key = (path.relative_to(root).as_posix(), defs[-1].name if defs else None)
+            if key in ALLOWED_BUFFER_POSTS:
+                used.add(key)
+            elif not (whole_module or id(n) in covered):
+                found.append(f"{key[0]}:{n.lineno} (in {key[1] or 'the module'})")
+    return found, used
+
+
+def test_no_unmarked_test_posts_devs_buffer():
+    """A POST of /api/state/buffer replaces the buffer every dashboard on dev shares, as
+    /api/buffer/clear empties it. A test may send one only when it is marked shared_buffer
+    (it reads dev's buffer first and puts it back), or where ALLOWED_BUFFER_POSTS says why
+    it never reaches dev (the check of the review's fixes, K2)."""
+    found, used = _post_sites(TESTS)
+    assert not found, (
+        "These post /api/state/buffer from a test that isn't marked shared_buffer, which "
+        "replaces dev's shared scan buffer when it reaches dev's FCC. Mark the test "
+        "@pytest.mark.shared_buffer and have it put dev's buffer back as it found it, or "
+        "list it in ALLOWED_BUFFER_POSTS with why it never reaches dev:\n  " + "\n  ".join(found))
+    stale = sorted(set(ALLOWED_BUFFER_POSTS) - used)
+    assert not stale, f"ALLOWED_BUFFER_POSTS lists places that no longer post the buffer: {stale}"
+
+
+MADE_UP_POSTS = '''
+import pytest
+import requests
+
+
+def test_unmarked(base):
+    requests.post(f"{base}/api/state/buffer", json={"buffer": []})
+
+
+def test_unmarked_page(page):
+    page.request.post("api/state/buffer", data={"buffer": []})
+
+
+@pytest.mark.shared_buffer
+def test_marked(base):
+    requests.post(f"{base}/api/state/buffer", json={"buffer": []})
+
+
+def test_reads(base):
+    requests.get(f"{base}/api/state/buffer")
+
+
+@pytest.mark.shared_buffer
+class TestMarked:
+    def test_in_a_marked_class(self, base):
+        requests.post(base + "/api/state/buffer", json={"buffer": []})
+'''
+
+
+def test_the_post_check_sees_an_unmarked_post_only(tmp_path):
+    """Two unmarked posts are seen; a marked test's, a read and a marked class's test's
+    aren't."""
+    (tmp_path / "test_made_up_posts.py").write_text(MADE_UP_POSTS, encoding="utf-8")
+    found, _used = _post_sites(tmp_path)
+    assert [f.split(" (in ")[1].rstrip(")") for f in found] == ["test_unmarked", "test_unmarked_page"], found
+
+
+_LOADS = ("goto", "reload", "go_back", "go_forward")
+
+
+def _makes_its_own_context(mods: _Modules, path: Path, call, chain) -> bool:
+    """A call that makes a browser context or page conftest's context fixture never saw:
+    `<browser>.new_context()`, pytest-playwright's `new_context` fixture called by its
+    name, `launch_persistent_context()`, and `new_page()` on a browser (a name ending in
+    browser, chromium, firefox or webkit); never `_isolated_chromium`'s, whose browser
+    reaches no network (the check of the review's fixes, K2: only `.new_context()` was
+    seen)."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id == "new_context" and not _named_defs(mods, path, "new_context", chain)
+    if not isinstance(func, ast.Attribute):
+        return False
+    receiver = func.value
+    if isinstance(receiver, ast.Name) and receiver.id == "_isolated_chromium":
+        return False
+    if func.attr in ("new_context", "launch_persistent_context"):
+        return True
+    last = (receiver.id if isinstance(receiver, ast.Name)
+            else receiver.attr if isinstance(receiver, ast.Attribute) else "").lower()
+    return func.attr == "new_page" and last.endswith(("browser", "chromium", "firefox", "webkit"))
+
+
+def _is_value(value, call) -> bool:
+    return value is call or (isinstance(value, ast.Await) and value.value is call)
+
+
+def _holders(scope, call) -> set:
+    """The names (as written: `context`, `self.page`) a context or page made by `call`
+    is held in within `scope`, and those of each page made from it."""
+    held = set()
+    for n in ast.walk(scope):
+        if isinstance(n, ast.Assign) and _is_value(n.value, call):
+            held.update(ast.unparse(t) for t in n.targets)
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None and _is_value(n.value, call):
+            held.add(ast.unparse(n.target))
+        elif isinstance(n, ast.withitem) and n.optional_vars is not None and _is_value(n.context_expr, call):
+            held.add(ast.unparse(n.optional_vars))
+    grew = True
+    while grew:
+        grew = False
+        for n in ast.walk(scope):
+            if not isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) or n.value is None:
+                continue
+            value = n.value.value if isinstance(n.value, ast.Await) else n.value
+            if _new_page_of(value, held):
+                for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    if ast.unparse(t) not in held:
+                        held.add(ast.unparse(t))
+                        grew = True
+    return held
+
+
+def _new_page_of(node, held) -> bool:
+    """Is `node` a `new_page()` call on one of `held`?"""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "new_page"
+            and ast.unparse(node.func.value) in held)
+
+
+def _loads_through(mods: _Modules, path: Path, call, chain, held) -> bool:
+    """Whether a function handed one of `held` loads a page on it, one call deep (a
+    helper such as `_dashboard(page, base_url)`)."""
+    targets, _why = _function_of(mods, path, call.func, chain, "function")
+    for _tpath, d in targets or []:
+        params = _params(d)
+        if params and params[0] in ("self", "cls") and isinstance(call.func, ast.Attribute):
+            params = params[1:]
+        names = {params[i] for i, a in enumerate(call.args) if i < len(params) and ast.unparse(a) in held}
+        names |= {k.arg for k in call.keywords if k.arg and ast.unparse(k.value) in held}
+        for n in ast.walk(d):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _LOADS
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id in names):
+                return True
+    return False
+
+
+_ABORTS_EVERYTHING = re.compile(r"""\.route\(\s*['"]\*\*/\*['"],\s*lambda (\w+): \1\.abort\(\)\s*\)""")
+
+
+def _context_refusal(mods: _Modules, path: Path, call, chain):
+    """Why a context or page `call` makes could read dev's buffer, or None. The function
+    that makes it owns it (`own_the_buffer` on it, or on a page made from it) before any
+    of them loads a page (goto, reload, back, forward, or a helper handed one that does),
+    or aborts every request (the check of the review's fixes, K2: `own_the_buffer(`
+    anywhere in the function was enough, late or on another page)."""
+    scope = chain[-1] if chain else mods.mods[path][0]
+    if _ABORTS_EVERYTHING.search(ast.unparse(scope)):
+        return None
+    held = _holders(scope, call)
+    if not held:
+        return "nothing holds what it makes, so nothing owns its buffer"
+    owns, loads = [], []
+    for n in ast.walk(scope):
+        if not isinstance(n, ast.Call):
+            continue
+        at = (n.lineno, n.col_offset)
+        if _name_of(n.func) == "own_the_buffer" and n.args and ast.unparse(n.args[0]) in held:
+            owns.append(at)
+        elif isinstance(n.func, ast.Attribute) and n.func.attr in _LOADS and (
+                ast.unparse(n.func.value) in held or _new_page_of(n.func.value, held)):
+            loads.append(at)
+        elif any(ast.unparse(a) in held for a in [*n.args, *(k.value for k in n.keywords)]) and (
+                _loads_through(mods, path, n, chain, held)):
+            loads.append(at)
+    if not owns:
+        return "it never calls own_the_buffer on it, or on a page made from it"
+    if loads and min(loads) < min(owns):
+        return f"it loads a page (line {min(loads)[0]}) before own_the_buffer (line {min(owns)[0]})"
+    return None
+
+
+def _context_sites(root: Path = TESTS) -> list:
+    """Each context or page a test makes itself that could read dev's buffer, and why."""
+    mods = _Modules(root)
+    bad = []
+    for path, (tree, _defs, _imported) in mods.mods.items():
+        if not any(isinstance(n, ast.Call) and _name_of(n.func) in ("new_context", "launch_persistent_context",
+                                                                     "new_page") for n in ast.walk(tree)):
+            continue
+        for n, chain in mods.scopes(path)[1]:
+            if not _makes_its_own_context(mods, path, n, chain):
+                continue
+            why = _context_refusal(mods, path, n, chain)
+            if why:
+                owner = next((f.name for f in reversed(chain) if isinstance(f, _DEFS)), None)
+                bad.append(f"{mods.rel(path)}:{n.lineno} (in {owner or 'the module'}): {why}")
+    return bad
+
+
+def test_every_context_a_test_makes_owns_its_buffer_or_never_reaches_dev():
+    """conftest's `context` fixture gives each page a buffer of its own; a context or page
+    a test makes itself (browser.new_context, browser.new_page, the new_context fixture,
+    launch_persistent_context) has none, so its dashboard read dev's shared buffer every
+    2 s (critic Y2: `sharp`). The function that makes one calls conftest.own_the_buffer on
+    it, or on a page made from it, before any of them loads a page; or aborts every
+    request; or makes it from `_isolated_chromium`, whose browser has no route to any
+    network."""
+    bad = _context_sites()
     assert not bad, (
-        "These browser contexts are made by the test itself, so conftest's context fixture "
-        "never gives their pages a buffer of their own, and a dashboard they load reads dev's "
-        "shared buffer. Call conftest.own_the_buffer(page, []) before page.goto (as "
+        "These browser contexts or pages are made by the test itself, so conftest's context "
+        "fixture never gives their pages a buffer of their own, and a dashboard they load "
+        "reads dev's shared buffer. Call conftest.own_the_buffer(page, []) on it, in the "
+        "function that makes it and before its first page.goto (as "
         "test_audit_double_click_58_e2e.py's `board` does), or abort every request:\n  "
         + "\n  ".join(bad))
+
+
+MADE_UP_CONTEXTS = '''
+import conftest
+from conftest import own_the_buffer
+
+
+def _load(pg):
+    pg.goto("/")
+
+
+def test_new_page_on_the_browser(browser):
+    page = browser.new_page()
+    page.goto("/")
+
+
+def test_the_new_context_fixture(new_context):
+    context = new_context()
+    page = context.new_page()
+    page.goto("/")
+
+
+def test_persistent(playwright, tmp_path):
+    context = playwright.chromium.launch_persistent_context(tmp_path)
+    context.pages[0].goto("/")
+
+
+def test_owned_late(browser):
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto("/")
+    own_the_buffer(page, [])
+
+
+def test_owned_on_another_page(browser, page):
+    context = browser.new_context()
+    mine = context.new_page()
+    own_the_buffer(page, [])
+    mine.goto("/")
+
+
+def test_owned_late_through_a_helper(browser):
+    context = browser.new_context()
+    page = context.new_page()
+    _load(page)
+    conftest.own_the_buffer(page, [])
+
+
+def test_owned_after_an_unnamed_page_loads(browser):
+    context = browser.new_context()
+    context.new_page().goto("/")
+    own_the_buffer(context, [])
+
+
+def test_unnamed(browser):
+    browser.new_context().new_page().goto("/")
+
+
+def test_owned_first(browser):
+    context = browser.new_context()
+    page = context.new_page()
+    conftest.own_the_buffer(page, [])
+    _load(page)
+
+
+def test_owned_on_the_context(browser):
+    context = browser.new_context()
+    own_the_buffer(context, [])
+    context.new_page().goto("/")
+
+
+def test_aborted(browser):
+    context = browser.new_context()
+    context.route("**/*", lambda route: route.abort())
+    context.new_page().goto("/")
+
+
+def test_isolated(_isolated_chromium):
+    _isolated_chromium.new_context().new_page().goto("/")
+'''
+
+
+def test_the_context_check_sees_every_way_a_test_makes_one(tmp_path):
+    """A page from the browser, the new_context fixture, a persistent context, one owned
+    after its page loads (itself, through a helper, or an unnamed page of it), one owned
+    on another page and one nothing holds are each seen; one owned before its first load,
+    on its page or on itself, one that aborts every request and an isolated one aren't
+    (the check of the review's fixes, K2: only the unnamed one was seen)."""
+    (tmp_path / "test_made_up_contexts.py").write_text(MADE_UP_CONTEXTS, encoding="utf-8")
+    flagged = sorted({b.split(" (in ")[1].split(")")[0] for b in _context_sites(tmp_path)})
+    assert flagged == sorted([
+        "test_new_page_on_the_browser", "test_the_new_context_fixture", "test_persistent",
+        "test_owned_late", "test_owned_on_another_page", "test_owned_late_through_a_helper",
+        "test_owned_after_an_unnamed_page_loads", "test_unnamed"]), _context_sites(tmp_path)
 
 
 # --- with the container ---------------------------------------------------------------------
