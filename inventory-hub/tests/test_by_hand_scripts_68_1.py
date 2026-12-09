@@ -6,7 +6,9 @@ prod before any request (however it was named: DEV_SPOOLMAN_URL, the repo-root c
 argument; a reader takes prod only with --prod), and the one that writes does a dry run unless
 --apply. update_from_csv.py writes only the comment, the used weight and the extra fields its sheet
 changed, each extra in its wire form by its field's type, and never the location, the archived flag
-or FCC's own slot and trail fields.
+or FCC's own slot and trail fields; only with its sheet's own snapshot, to the spool its export held
+under each SpoolID, and never a cell Excel only saved in its own look (Group 68's check of the
+review fixes, J2, J3 and J6).
 
 And a source canary: every script outside inventory-hub/ (utilities/, setup-and-rebuild/, the repo
 root, ptouch-data-pullers/, docs/ and any folder added later) that sends a write to a server, or
@@ -44,6 +46,7 @@ REPO = os.path.dirname(HUB)
 UTILITIES = os.path.join(REPO, "utilities")
 KEPT = ("export_to_csv", "update_from_csv", "dump_spoolman", "audit_duplicates")
 PROD = "http://192.168.1.29:7912"
+EXPORT_COLUMN = "Export (keep as is)"   # project_config.EXPORT_COLUMN, pinned below
 
 
 def _load(name, path):
@@ -121,11 +124,29 @@ def _sheet(tmp_path, rows, name="edited.csv"):
     return str(path)
 
 
-def _snapshot(scripts, sheet, spools):
+def _rows(sheet):
+    """A sheet's column names and rows."""
+    with open(sheet, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        return list(reader.fieldnames), list(reader)
+
+
+def _write_rows(sheet, headers, rows):
+    with open(sheet, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=headers)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _snapshot(scripts, sheet, spools, token="fcc-0123456789ab"):
     """The snapshot export_to_csv.py writes beside its CSV, here for a sheet made by hand: `spools`
-    as they were exported (Group 68's review, C1)."""
+    as they were exported (Group 68's review, C1), the export's token in it and in the sheet's
+    Export column (the check of the review fixes, J2)."""
+    headers, rows = _rows(sheet)
+    if EXPORT_COLUMN not in headers:
+        _write_rows(sheet, headers + [EXPORT_COLUMN], [dict(r, **{EXPORT_COLUMN: token}) for r in rows])
     snap = scripts.load("export_to_csv").as_exported(spools, "http://192.168.1.29:7913",
-                                                     "2026-12-08T07:00:00")
+                                                     "2026-12-08T07:00:00", token)
     with open(scripts.pc.snapshot_path(sheet), "w", encoding="utf-8") as f:
         json.dump(snap, f)
     return sheet
@@ -139,6 +160,18 @@ def _export(scripts, spools):
               if f.startswith("Spoolman_Full_Firehose_") and f.endswith(".csv")]
     assert len(sheets) == 1, sheets
     return sheets[0]
+
+
+def _export_to(scripts, spools, folder):
+    """export_to_csv.py's own CSV of `spools` in `folder` (made if missing), with its snapshot: the
+    CSV's path."""
+    os.makedirs(folder, exist_ok=True)
+    before = set(os.listdir(folder))
+    scripts.answers["/api/v1/spool"] = spools
+    assert scripts.load("export_to_csv").main(["--out", folder]) == 0
+    made = [f for f in set(os.listdir(folder)) - before if f.endswith(".csv")]
+    assert len(made) == 1, made
+    return os.path.join(folder, made[0])
 
 
 def _edit(sheet, sid, **cells):
@@ -416,6 +449,224 @@ def test_a_sheet_it_cant_open_is_said_in_words(scripts, monkeypatch, capsys):
     assert scripts.sent == []
     out = capsys.readouterr().out
     assert "Couldn't read the sheet" in out and "close it there first" in out
+
+
+# --- the check of the review fixes: the sheet's own export, the row's own spool, Excel's look --------
+
+def test_the_export_ties_its_csv_to_its_snapshot_and_keeps_each_spools_filament(scripts):
+    """The check of the review fixes, J2 / J3: every row's last column holds the export's token, the
+    snapshot holds it too, and the snapshot keeps each spool's filament id. RED on d8f91436."""
+    assert scripts.pc.EXPORT_COLUMN == EXPORT_COLUMN
+    sheet = _export(scripts, [_spool(), _spool(id=6)])
+    headers, rows = _rows(sheet)
+    with open(scripts.pc.snapshot_path(sheet), encoding="utf-8") as f:
+        snap = json.load(f)
+    assert headers[-1] == EXPORT_COLUMN, headers
+    assert snap["token"].startswith("fcc-") and {r[EXPORT_COLUMN] for r in rows} == {snap["token"]}
+    assert snap["spools"]["5"]["filament_id"] == 9 and "filament" not in snap["spools"]["5"]
+
+
+def test_a_sheet_run_with_another_exports_snapshot_writes_nothing(scripts, capsys):
+    """The check of the review fixes, J2: --exported named the snapshot of a later export, which held
+    a print's charge (#5 at 150 g), so the sheet's 100 g read as an edit and was written back over
+    it. A sheet and its snapshot carry one export's token now. RED on d8f91436."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    first = _export_to(scripts, [_spool()], str(scripts.tmp / "nine"))
+    later = _export_to(scripts, [_spool(used_weight=150.0)], str(scripts.tmp / "eleven"))
+    _edit(first, 5, comment="new note")
+    scripts.answers["/api/v1/spool"] = [_spool(used_weight=150.0)]
+    del scripts.sent[:]
+    mod = scripts.load("update_from_csv")
+    assert mod.main([first, "--apply", "--exported", scripts.pc.snapshot_path(later)]) == 1
+    assert scripts.sent == []
+    out = capsys.readouterr().out
+    assert f"This sheet and {scripts.pc.snapshot_path(later)} come from different exports" in out, out
+    assert "Nothing was read or written." in out
+    assert mod.main([first, "--apply"]) == 0
+    assert [s.kwargs["json"] for s in scripts.sent if s.method == "PATCH"] == [{"comment": "new note"}]
+
+
+def test_a_row_pasted_from_another_export_is_listed_not_written(scripts, capsys):
+    """J2: a row copied in from an older sheet carries that export's values as exported. Read
+    against this sheet's snapshot, its older used weight was an edit, written back over the print
+    charged since; it is listed now, and the sheet's own rows still go. RED on d8f91436."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    older = _export_to(scripts, [_spool(), _spool(id=6, comment="six")], str(scripts.tmp / "older"))
+    newer = _export_to(scripts, [_spool(used_weight=150.0), _spool(id=6, comment="six")],
+                       str(scripts.tmp / "newer"))
+    headers, rows = _rows(newer)
+    _, old_rows = _rows(older)
+    pasted = dict([r for r in old_rows if r["SpoolID"] == "5"][0], comment="pasted note")
+    rows = [pasted if r["SpoolID"] == "5" else dict(r, comment="six, relabelled") for r in rows]
+    _write_rows(newer, headers, rows)
+    scripts.answers["/api/v1/spool"] = [_spool(used_weight=150.0), _spool(id=6, comment="six")]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([newer, "--apply"]) == 0
+    patches = [(s.url.rsplit("/", 1)[1], s.kwargs["json"]) for s in scripts.sent if s.method == "PATCH"]
+    assert patches == [("6", {"comment": "six, relabelled"})]
+    out = capsys.readouterr().out
+    assert "#5: this row came from another export" in out, out
+    assert "1 row(s) not written" in out
+
+
+def test_a_sheet_without_its_export_column_writes_nothing(scripts, capsys):
+    """J2: the column ties a sheet to its export, so a sheet without it is matched to no snapshot.
+    RED on d8f91436 (it wrote the comment)."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool()])
+    headers, rows = _rows(sheet)
+    if EXPORT_COLUMN in headers:
+        headers.remove(EXPORT_COLUMN)
+    rows = [dict({k: v for k, v in r.items() if k != EXPORT_COLUMN}, comment="new note") for r in rows]
+    _write_rows(sheet, headers, rows)
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 1
+    assert scripts.sent == []
+    out = capsys.readouterr().out
+    assert f"The sheet has no “{EXPORT_COLUMN}” column" in out and "Nothing was read or written." in out
+
+
+def test_a_sheet_exported_from_another_spoolman_writes_nothing(scripts, capsys):
+    """J2: a snapshot tells an edit from a change made since only in the Spoolman it was read from.
+    RED on d8f91436 (it wrote the export's dev sheet to another Spoolman)."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool()])
+    _edit(sheet, 5, comment="new note")
+    del scripts.sent[:]
+    mod = scripts.load("update_from_csv")
+    assert mod.main([sheet, "--apply", "--spoolman", "http://127.0.0.1:7999"]) == 1
+    assert scripts.sent == []
+    assert ("This sheet was exported from http://192.168.1.29:7913, and this run would write "
+            "http://127.0.0.1:7999") in capsys.readouterr().out
+    assert mod.main([sheet, "--apply", "--spoolman", "HTTP://192.168.1.29:7913/"]) == 0
+    assert [s.kwargs["json"] for s in scripts.sent if s.method == "PATCH"] == [{"comment": "new note"}]
+
+
+def test_a_second_export_in_the_same_minute_writes_over_nothing(scripts, monkeypatch):
+    """J2: two exports in one minute shared one name, so the second wrote over the first's CSV and
+    the edits made in it were lost. RED on d8f91436."""
+    import datetime as dt
+    mod = scripts.load("export_to_csv")
+
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 12, 8, 9, 0, 5)
+
+    monkeypatch.setattr(mod, "datetime", Frozen)
+    scripts.answers["/api/v1/spool"] = [_spool()]
+    assert mod.main(["--out", str(scripts.tmp)]) == 0
+    first = os.path.join(str(scripts.tmp), "Spoolman_Full_Firehose_2026-12-08_09-00.csv")
+    _edit(first, 5, comment="edited in the first")
+    assert mod.main(["--out", str(scripts.tmp)]) == 0
+    assert _rows(first)[1][0]["comment"] == "edited in the first"
+    assert sorted(f for f in os.listdir(str(scripts.tmp)) if f.startswith("Spoolman_Full_Firehose_")) == [
+        "Spoolman_Full_Firehose_2026-12-08_09-00.as-exported.json",
+        "Spoolman_Full_Firehose_2026-12-08_09-00.csv",
+        "Spoolman_Full_Firehose_2026-12-08_09-00_2.as-exported.json",
+        "Spoolman_Full_Firehose_2026-12-08_09-00_2.csv"]
+
+
+def test_a_spool_number_given_to_another_spool_gets_nothing(scripts, capsys):
+    """The check of the review fixes, J3: dev's Spoolman gives a deleted spool's number to the next
+    spool made, so the sheet's #230, deleted since, sent its 250 g to the new #230. RED on d8f91436."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool(id=230, used_weight=0.0, registered="2026-12-01T10:00:00Z")])
+    _edit(sheet, 230, used_weight="250")
+    scripts.answers["/api/v1/spool"] = [_spool(id=230, used_weight=0.0,
+                                               registered="2026-12-08T09:00:00Z")]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s for s in scripts.sent if s.method == "PATCH"] == []
+    assert ("#230: Spoolman's #230 was registered 2026-12-08 09:00:00, and the export's #230 "
+            "2026-12-01 10:00:00, so the number now names another spool; not written"
+            ) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("keep_its_row, same_filament", [(True, True), (False, False), (False, True)],
+                         ids=["two-rows-one-id", "another-filament", "registered-another-time"])
+def test_a_row_whose_spoolid_was_typed_over_gets_nothing(scripts, capsys, keep_its_row, same_filament):
+    """J3: row #5's SpoolID typed as 6 sent #5's comment and used weight to #6 (300 g became 100 g).
+    With #6's own row still there, two rows have one SpoolID; without it, the row's Filament_id or
+    its registered cell isn't #6's. RED on d8f91436."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    five = _spool(registered="2026-02-11T04:07:24Z")
+    six = _spool(id=6, comment="six", used_weight=300.0, registered="2026-03-01T12:00:00Z")
+    if not same_filament:
+        six["filament"] = dict(six["filament"], id=14, name="Other")
+    sheet = _export(scripts, [five, six])
+    headers, rows = _rows(sheet)
+    rows = [dict(r, SpoolID="6", comment="a") if r["SpoolID"] == "5" else r for r in rows
+            if keep_its_row or r["SpoolID"] != "6"]
+    _write_rows(sheet, headers, rows)
+    scripts.answers["/api/v1/spool"] = [five, six]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s for s in scripts.sent if s.method == "PATCH"] == []
+    out = capsys.readouterr().out
+    if keep_its_row:
+        assert "#6: 2 rows of the sheet have this SpoolID, so none of them is written" in out, out
+    elif not same_filament:
+        assert "#6: this row's Filament_id is 9, and the export's #6 was on filament #14" in out, out
+    else:
+        assert ("#6: this row's registered is 2026-02-11 04:07:24, and the export's #6 was "
+                "registered 2026-03-01 12:00:00") in out, out
+
+
+def test_a_sheet_excel_saved_with_nothing_typed_writes_and_lists_nothing(scripts, capsys):
+    """The check of the review fixes, J6: Excel 2013 saves many cells in its own look even when
+    nothing in them was typed (the verifier's real Excel run: FALSE for False, 1000 for 1000.0,
+    6.92257E+12 for a long lot number, 2/11/2026 4:07 for a time, 4-Mar for a comment of 3-4, 42 for
+    0042). Read as edits, the long numbers were listed as changed, and the two comments were written
+    to Spoolman. Its look of the registered cell still shows each row's own spool. RED on d8f91436."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    spools = [_spool(comment="3-4", lot_nr="6922572262188", external_id="88210012345678",
+                     registered="2026-02-11T04:07:24Z"),
+              _spool(id=6, comment="0042", registered="2026-02-12T08:30:59Z")]
+    sheet = _export(scripts, spools)
+    excel = {"3-4": "4-Mar", "0042": "42", "6922572262188": "6.92257E+12",
+             "88210012345678": "8.821E+13", "2026-02-11 04:07:24": "2/11/2026 4:07",
+             "2026-02-12 08:30:59": "2/12/2026 8:30", "False": "FALSE", "false": "FALSE",
+             "True": "TRUE", "true": "TRUE", "1000.0": "1000", "100.0": "100", "900.0": "900"}
+    headers, rows = _rows(sheet)
+    _write_rows(sheet, headers, [{k: excel.get(v, v) for k, v in r.items()} for r in rows])
+    scripts.answers["/api/v1/spool"] = spools
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s for s in scripts.sent if s.method == "PATCH"] == []
+    out = capsys.readouterr().out
+    assert "not written" not in out and "Wrote 0 of 0" in out, out
+
+
+def test_a_comment_edited_away_from_a_date_like_one_is_still_written(scripts):
+    """J6: Excel's look of the exported comment is no edit; a comment the person changed still is."""
+    scripts.answers["/api/v1/field/spool"] = FIELDS
+    sheet = _export(scripts, [_spool(comment="3-4")])
+    _edit(sheet, 5, comment="dried 3-4 days")
+    scripts.answers["/api/v1/spool"] = [_spool(comment="3-4")]
+    del scripts.sent[:]
+    assert scripts.load("update_from_csv").main([sheet, "--apply"]) == 0
+    assert [s.kwargs["json"] for s in scripts.sent if s.method == "PATCH"] == [
+        {"comment": "dried 3-4 days"}]
+
+
+@pytest.mark.parametrize("exported, excel", [
+    ("true", "TRUE"), ("False", "FALSE"), ("0042", "42"), ("1000.0", "1000"), ("009639", "9639"),
+    ("6922572262188", "6.92257E+12"), ("88210012345678", "8.821E+13"), ("1.50", "1.5"),
+    ("3.14159265358979", "3.141592654"), ("1e3", "1.00E+03"),
+    ("2026-02-11 04:07:24", "2/11/2026 4:07"), ("2026-02-11 04:07:44", "2/11/2026 4:08"),
+    ("2026-02-11", "2/11/2026"), ("3-4", "4-Mar"), ("3/4", "4-Mar"), ("03/04/26", "3/4/2026"),
+    ("04:07", "4:07"),
+])
+def test_excels_look_of_an_exported_value_is_no_edit(scripts, exported, excel):
+    assert excel in scripts.load("update_from_csv").excel_renderings(exported)
+
+
+@pytest.mark.parametrize("exported, typed", [("3-4", "3-5"), ("12.5", "13"), ("0042", "43"),
+                                             ("note", "NOTE"), ("2026-02-11", "2/12/2026"),
+                                             ("13-4", "4-13")])
+def test_a_value_excel_wouldnt_make_of_the_exported_one_is_an_edit(scripts, exported, typed):
+    assert typed not in scripts.load("update_from_csv").excel_renderings(exported)
 
 
 def test_a_blank_extra_cell_clears_nothing_and_an_unknown_field_is_listed(scripts, capsys):

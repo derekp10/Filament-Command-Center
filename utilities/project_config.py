@@ -41,6 +41,12 @@ def snapshot_path(csv_path):
     return os.path.splitext(csv_path)[0] + ".as-exported.json"
 
 
+# The sheet's last column, which ties it to its snapshot: every row of an export holds the export's
+# token there, and its snapshot holds the same (Group 68's check of the review fixes, J2: a snapshot
+# of another export, named with --exported, read the sheet's older values as edits).
+EXPORT_COLUMN = "Export (keep as is)"
+
+
 def safe_console():
     """A character the console can't show is printed as '?' instead of raising (Group 68's review,
     A4): with the output piped or redirected on Windows, Python writes cp1252, which has no emoji, so

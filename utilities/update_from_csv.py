@@ -15,6 +15,23 @@ One PATCH per spool, carrying only the fields written (Spoolman merges a spool's
 since 0.22, so the others stay). Without its snapshot this script reads and writes nothing:
 --exported names it when the CSV was saved under another name.
 
+A sheet and its snapshot carry the same export token, the sheet in its last column, "Export (keep
+as is)" (Group 68's check of the review fixes, J2: a snapshot of another export, named with
+--exported, read the sheet's older values as edits, and wrote a print's charge back over). A sheet
+without that column, a snapshot of another export, or one of another Spoolman than this run writes,
+writes nothing; a row pasted in from another export is listed, not written. A row is written only
+to the spool the export held under its SpoolID (J3: a SpoolID Spoolman had given to a new spool
+after a delete, or one typed over, sent the row's edits to another spool): not when Spoolman's
+spool of that number was registered at another time than the export's, when two rows have one
+SpoolID, or when the row's own Filament_id or registered cell isn't that spool's.
+
+Excel 2013 saves many cells in its own look even when nothing in them was typed (J6): true as
+TRUE, 1000.0 as 1000, 0042 as 42, a long number as 6.92257E+12, 2026-02-11 04:07:24 as 2/11/2026
+4:07, a comment of 3-4 as 4-Mar. excel_renderings() reads those looks as the value exported; a look
+it doesn't know reads as an edit, which the dry run lists first. Excel does the same to what you
+type there: a comment typed as a bare number or date is saved in Excel's look, so give it a word
+too, or set it in FCC.
+
 What it writes (Group 68.1):
   - `comment` (a blank cell clears it);
   - `used_weight`;
@@ -43,6 +60,10 @@ import io
 import json
 import math
 import os
+import re
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import urlsplit
 
 import requests
 
@@ -88,8 +109,9 @@ def _read_list(url, what):
 
 
 def read_snapshot(path):
-    """The spools as export_to_csv.py exported them, by id, and where and when: ({id: record},
-    words), or (None, why) for a snapshot that isn't there or can't be read."""
+    """The spools as export_to_csv.py exported them, by id, and the export's details: ({id: record},
+    {"words": where and when, "token": the export's token, "spoolman": the Spoolman it read}), or
+    (None, why) for a snapshot that isn't there or can't be read."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -108,22 +130,30 @@ def read_snapshot(path):
             continue
         if isinstance(rec, dict):
             out[sid] = rec
-    return out, "exported from %s at %s" % (data.get("spoolman") or "?", data.get("exported_at") or "?")
+    def text(key):
+        val = data.get(key)
+        return val.strip() if isinstance(val, str) and val.strip() else None
+
+    return out, {"words": "exported from %s at %s" % (text("spoolman") or "?",
+                                                      text("exported_at") or "?"),
+                 "token": text("token"), "spoolman": text("spoolman")}
 
 
 def read_sheet(path):
-    """The sheet's rows, or None with why printed. The export writes UTF-8 with no byte-order mark,
-    which Excel 2013 saves back byte for byte while nothing in it is typed outside plain English;
-    a letter typed there with an accent is saved in Windows' own code page, which no reading puts
-    right beside the UTF-8 around it (Group 68's review, C2: it stopped with a traceback). A mark
-    would be worse: Excel 2013 then saves every emoji and arrow as "?", silently."""
+    """The sheet's rows and its column names, or (None, None) with why printed. The export writes
+    UTF-8 with no byte-order mark, and Excel 2013 keeps that encoding while nothing typed in the
+    sheet is outside plain English; it does save many cells in its own look (excel_renderings: Group
+    68's check of the review fixes, J6, where these words said it saved the sheet back byte for
+    byte). A letter typed there with an accent is saved in Windows' own code page, which no reading
+    puts right beside the UTF-8 around it (Group 68's review, C2: it stopped with a traceback). A
+    mark would be worse: Excel 2013 then saves every emoji and arrow as "?", silently."""
     try:
         with open(path, "rb") as f:
             raw = f.read()
     except OSError as e:
         print(f"❌ Couldn't read the sheet: {e}. If it is open in Excel, close it there first. "
               f"Nothing was read or written.")
-        return None
+        return None, None
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as e:
@@ -133,8 +163,10 @@ def read_sheet(path):
               f"letter or symbol typed there that isn't plain English (é, ü, —) can't be read back "
               f"beside the export's own. Type that edit in plain letters, or make it in FCC or in "
               f"Spoolman. Nothing was read or written.")
-        return None
-    return list(csv.DictReader(io.StringIO(text, newline="")))
+        return None, None
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    rows = list(reader)
+    return rows, list(reader.fieldnames or ())
 
 
 def _stored(raw):
@@ -242,6 +274,269 @@ def _archived(text):
     raise CellError(f"isn't true or false: {text!r}")
 
 
+# --- Excel's own look of a cell (Group 68's check of the review fixes, J6) -------------------------
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_PLAIN_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
+_SCI_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$")
+_DATE_TIME = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{2})(?::(\d{2}))?$")
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+_US_DATE = re.compile(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})$")
+_MONTH_DAY = re.compile(r"^(\d{1,2})[-/](\d{1,2})$")
+_TIME = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+
+
+def _sci(value, places, trim):
+    """A number in Excel's scientific look with `places` decimals (6.92257E+12), its trailing zeros
+    dropped with `trim` (8.821E+13)."""
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    exp = value.adjusted() if value else 0
+    step = Decimal(1).scaleb(-places)
+    mant = value.scaleb(-exp).quantize(step, rounding=ROUND_HALF_UP)
+    if mant >= 10:
+        mant = (mant / 10).quantize(step, rounding=ROUND_HALF_UP)
+        exp += 1
+    text = format(mant, "f")
+    if trim and "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return f"{sign}{text}E{'+' if exp >= 0 else '-'}{abs(exp):02d}"
+
+
+def _excel_general(value):
+    """Excel's General look for a number: a whole number of up to 11 digits as it is, a longer one
+    as 6.92257E+12, a decimal in 11 characters at most with its trailing zeros dropped; None under
+    0.0001, a look this script doesn't model."""
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    if value == 0:
+        return "0"
+    if value == value.to_integral_value():
+        digits = str(int(value))
+        return sign + (digits if len(digits) <= 11 else _sci(value, 5, True))
+    if value < Decimal("0.0001"):
+        return None
+    places = 11 - (len(str(int(value))) if value >= 1 else 1) - 1
+    if places <= 0:
+        whole = value.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        return _excel_general(-whole if sign else whole)
+    shown = value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    return sign + format(shown, "f").rstrip("0").rstrip(".")
+
+
+def _a_date(year, month, day):
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def excel_renderings(text):
+    """`text`, and what Excel 2013 (US English) saves in its place when a sheet holding it is opened
+    and saved as CSV with nothing typed in that cell (Group 68's check of the review fixes, J6: an
+    untouched export came back with 25 columns rewritten, and a comment of 3-4 as 4-Mar, or of 0042
+    as 42, was then written to Spoolman as the person's edit). Excel reads a cell as true / false,
+    a number or a date where it can: true as TRUE, 0042 as 42, 1000.0 as 1000, 6922572262188 as
+    6.92257E+12, 1e3 as 1.00E+03, 2026-02-11 04:07:24 as 2/11/2026 4:07 (or 4:08, from 30 seconds),
+    2026-02-11 as 2/11/2026, 3-4 as 4-Mar, 03/04/26 as 3/4/2026, 04:07 as 4:07. Any other look Excel
+    gives a cell (a percentage, money, a fraction, a month's name, a formula) reads as an edit, which
+    the dry run lists before anything is written."""
+    text = (text or "").strip()
+    out = {text}
+    low = text.lower()
+    if low in ("true", "false"):
+        out.add(low.upper())
+        return out
+    if _PLAIN_NUMBER.match(text):
+        shown = _excel_general(Decimal(text))
+        if shown is not None:
+            out.add(shown)
+        return out
+    if _SCI_NUMBER.match(text):
+        out.add(_sci(Decimal(text), 2, False))
+        return out
+    m = _DATE_TIME.match(text)
+    if m:
+        year, month, day, hour, minute = (int(g) for g in m.groups()[:5])
+        second = int(m.group(6) or 0)
+        if _a_date(year, month, day) and hour < 24 and minute < 60 and second < 60:
+            when = datetime(year, month, day, hour, minute, second)
+            for t in (when, when + timedelta(seconds=30)):
+                out.add(f"{t.month}/{t.day}/{t.year} {t.hour}:{t.minute:02d}")
+        return out
+    m = _ISO_DATE.match(text)
+    if m:
+        year, month, day = (int(g) for g in m.groups())
+        if _a_date(year, month, day):
+            out.add(f"{month}/{day}/{year}")
+        return out
+    m = _US_DATE.match(text)
+    if m:
+        month, day, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        year = int(y) if len(y) == 4 else (2000 + int(y) if int(y) < 30 else 1900 + int(y))
+        if _a_date(year, month, day):
+            out.add(f"{month}/{day}/{year}")
+        return out
+    m = _MONTH_DAY.match(text)
+    if m:
+        month, day = int(m.group(1)), int(m.group(2))
+        if _a_date(2000, month, day):   # Excel gives it this year; 2000 lets 2-29 through
+            out.add(f"{day}-{_MONTHS[month - 1]}")
+        return out
+    m = _TIME.match(text)
+    if m:
+        hour, minute, second = int(m.group(1)), int(m.group(2)), m.group(3)
+        if hour < 24 and minute < 60 and (second is None or int(second) < 60):
+            out.add(f"{hour}:{minute:02d}" + (f":{int(second):02d}" if second is not None else ""))
+    return out
+
+
+# --- which spool a row is, and which export (Group 68's check of the review fixes, J2 / J3) -------
+
+_SHEET_TIMES = (
+    ("%Y-%m-%d %H:%M:%S", "second"), ("%Y-%m-%d %H:%M", "minute"), ("%Y-%m-%d", "day"),
+    ("%m/%d/%Y %H:%M:%S", "second"), ("%m/%d/%Y %H:%M", "minute"), ("%m/%d/%Y", "day"),
+    ("%m/%d/%Y %I:%M:%S %p", "second"), ("%m/%d/%Y %I:%M %p", "minute"), ("%m/%d/%y %H:%M", "minute"),
+    ("%d/%m/%Y %H:%M:%S", "second"), ("%d/%m/%Y %H:%M", "minute"), ("%d/%m/%Y", "day"),
+    ("%d/%m/%y %H:%M", "minute"), ("%d.%m.%Y %H:%M:%S", "second"), ("%d.%m.%Y %H:%M", "minute"),
+    ("%d.%m.%Y", "day"),
+)
+
+
+def _shown(raw):
+    """A Spoolman time as the export writes it in the sheet: 2026-02-11 04:07:24."""
+    return _text(raw)[:19].replace("T", " ")
+
+
+def _instant(raw):
+    """A Spoolman time read, in UTC to the second, or None."""
+    try:
+        when = datetime.fromisoformat(_text(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is not None:
+        when = when.astimezone(timezone.utc).replace(tzinfo=None)
+    return when.replace(microsecond=0)
+
+
+def same_time(cell, raw):
+    """Whether a sheet's time cell shows Spoolman's time `raw`: True, False, or None for a cell this
+    script can't read as a time. The cell is read in the export's own look, in Excel's, and in a few
+    other countries' (to the minute, or the day, where the cell shows no more)."""
+    shown = _shown(raw)
+    try:
+        when = datetime.strptime(shown, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    cell = _text(cell)
+    if cell in excel_renderings(shown):
+        return True
+    read = False
+    for fmt, grain in _SHEET_TIMES:
+        try:
+            seen = datetime.strptime(cell, fmt)
+        except ValueError:
+            continue
+        read = True
+        if grain == "second" and seen == when:
+            return True
+        if grain == "minute" and seen in (when.replace(second=0),
+                                          (when + timedelta(seconds=30)).replace(second=0)):
+            return True
+        if grain == "day" and seen.date() == when.date():
+            return True
+    return False if read else None
+
+
+def _cell(row, name):
+    """A row's cell under the column `name`, in any case, stripped ("" when it has none)."""
+    for key, val in row.items():
+        if key and key.strip().lower() == name.lower():
+            return _text(val)
+    return ""
+
+
+def _row_id(row):
+    """A row's SpoolID as a number, or None."""
+    try:
+        return int(_text(row.get("SpoolID") or row.get("id")))
+    except ValueError:
+        return None
+
+
+def same_spoolman(a, b):
+    """Whether two addresses name one Spoolman: scheme, host and port compared without case, a
+    default port and a trailing slash read as left out."""
+    def key(url):
+        parts = urlsplit(url.strip())
+        scheme = parts.scheme.lower()
+        port = parts.port or {"http": 80, "https": 443}.get(scheme)
+        return scheme, (parts.hostname or "").lower(), port, parts.path.rstrip("/")
+
+    if not a or not b:
+        return False
+    try:
+        return key(a) == key(b)
+    except ValueError:
+        return a.strip().rstrip("/") == b.strip().rstrip("/")
+
+
+def sheet_refusal(rows, headers, meta, snap_path, spoolman_url):
+    """Why a sheet may not be written with this snapshot to this Spoolman, or None (Group 68's check
+    of the review fixes, J2): it has no Export column, its rows hold another export's token, or the
+    snapshot read another Spoolman."""
+    column = project_config.EXPORT_COLUMN
+    if column not in (headers or ()):
+        return (f"The sheet has no “{column}” column, which ties it to the export it came from. "
+                f"Export again, and keep that column as it is while you edit.")
+    tokens = sorted({_text(row.get(column)) for row in rows} - {""})
+    if rows and meta["token"] not in tokens:
+        return (f"This sheet and {snap_path} come from different exports (the sheet's "
+                f"{', '.join(tokens) or 'Export cells are empty'}, the snapshot's {meta['token']}), "
+                f"so the snapshot can't tell your edits from changes made in Spoolman since. Name "
+                f"this sheet's own snapshot with --exported, or export again and redo the edits.")
+    if not same_spoolman(meta["spoolman"], spoolman_url):
+        return (f"This sheet was exported from {meta['spoolman'] or 'a Spoolman its snapshot does not name'}, "
+                f"and this run would write {spoolman_url}: a snapshot tells your edits from changes "
+                f"made since only in the Spoolman it was read from. Export from {spoolman_url} and "
+                f"redo the edits.")
+    return None
+
+
+def not_this_spool(row, spool, exported):
+    """Why a row may not be written to the spool Spoolman has under its SpoolID now, or None (Group
+    68's check of the review fixes, J3: rows were matched by their SpoolID cell alone, so a number
+    Spoolman had given to a new spool after a delete, or a SpoolID typed over, sent a row's edits to
+    another spool). Spoolman's spool must be the export's (registered at the same time), and the
+    row's own Filament_id and registered cells must be that spool's."""
+    sid = spool.get("id")
+    was, now = exported.get("registered"), spool.get("registered")
+    if _text(was) and _text(now):
+        a, b = _instant(was), _instant(now)
+        if a is not None and b is not None:
+            moved = a != b
+        else:
+            moved = _text(was) != _text(now)
+        if moved:
+            return (f"Spoolman's #{sid} was registered {_shown(now)}, and the export's #{sid} "
+                    f"{_shown(was)}, so the number now names another spool")
+    cell, fid = _cell(row, "Filament_id"), exported.get("filament_id")
+    if cell and fid is not None:
+        try:
+            differs = float(cell) != float(fid)
+        except (TypeError, ValueError):
+            differs = cell != _text(fid)
+        if differs:
+            return (f"this row's Filament_id is {cell}, and the export's #{sid} was on filament "
+                    f"#{fid}, so the row may be another spool's, its SpoolID typed over (this script "
+                    f"never changes a spool's filament)")
+    cell = _cell(row, "registered")
+    if cell and _text(was) and same_time(cell, was) is False:
+        return (f"this row's registered is {cell}, and the export's #{sid} was registered "
+                f"{_shown(was)}, so the row may be another spool's, its SpoolID typed over")
+    return None
+
+
 def _meet(new, was, now, same):
     """How a sheet's cell meets its spool as exported (`was`) and as Spoolman has it now (`now`):
     "as exported" (no edit, and no change since), "kept" (no edit; Spoolman changed it since, and
@@ -273,6 +568,8 @@ def plan_row(row, spool, fields, exported):
     if "comment" in columns:
         new = _text(row[columns["comment"]])
         was, now = _text(exported.get("comment")), _text(spool.get("comment"))
+        if new in excel_renderings(was):
+            new = was   # what was exported, in Excel's look: no edit (J6)
         how = _meet(new, was, now, lambda a, b: a == b)
         if how == "write":
             payload["comment"] = new
@@ -315,6 +612,8 @@ def plan_row(row, spool, fields, exported):
                 new, was = _archived(cell), bool(exported.get("archived"))
             else:
                 new, was = _text(cell), _text(exported.get(name))
+                if new in excel_renderings(was):
+                    new = was
         except CellError as e:
             listed.append(f"{name} {e}: not written")
             continue
@@ -325,7 +624,7 @@ def plan_row(row, spool, fields, exported):
         if name not in columns:
             continue
         cell, was = _text(row[columns[name]]), exported.get(name)
-        if cell == "":
+        if cell == "" or cell in excel_renderings(_text(was)):
             continue
         try:
             differs = abs(float(cell) - float(was)) > 0.05 if was is not None else True
@@ -347,7 +646,7 @@ def plan_row(row, spool, fields, exported):
         raw_was = exported_extra.get(key)
         field = fields.get(key)
         was, now = _stored(raw_was), _stored(stored_extra.get(key))
-        if text == _text(raw_was):            # as exported, letter for letter
+        if text in excel_renderings(_text(raw_was)):   # as exported, as it was or in Excel's look
             if field is not None and key not in FCC_OWN_EXTRAS and not _same(now, was):
                 kept += 1
             continue
@@ -397,18 +696,27 @@ def main(argv=None):
     if not os.path.isfile(args.csv_path):
         print(f"❌ No such file: {args.csv_path}")
         return 1
-    exported, source = read_snapshot(args.exported or project_config.snapshot_path(args.csv_path))
+    snap_path = args.exported or project_config.snapshot_path(args.csv_path)
+    exported, meta = read_snapshot(snap_path)
     if exported is None:
-        print(f"❌ No export snapshot for this sheet: {source}. export_to_csv.py writes one beside its "
+        print(f"❌ No export snapshot for this sheet: {meta}. export_to_csv.py writes one beside its "
               f"CSV, and this script needs it to tell your edits from changes made in Spoolman since "
               f"the export (without it, a spool weighed or charged since would get its old weight "
               f"back). Name it with --exported, or export again and redo the edits. Nothing was "
               f"read or written.")
         return 1
-    rows = read_sheet(args.csv_path)
+    if not meta["token"]:
+        print(f"❌ {snap_path} has no export token, so this script can't tell whether it belongs to "
+              f"this sheet. Export again and redo the edits. Nothing was read or written.")
+        return 1
+    rows, headers = read_sheet(args.csv_path)
     if rows is None:
         return 1
-    print(f"Sheet: {os.path.abspath(args.csv_path)} ({len(rows)} rows), {source}")
+    refusal = sheet_refusal(rows, headers, meta, snap_path, spoolman_url)
+    if refusal:
+        print(f"❌ {refusal} Nothing was read or written.")
+        return 1
+    print(f"Sheet: {os.path.abspath(args.csv_path)} ({len(rows)} rows), {meta['words']}")
     print("Writing the changes." if args.apply else "Dry run: nothing is written (--apply writes).")
 
     field_list = _read_list(f"{spoolman_url}/api/v1/field/spool", "its spool fields")
@@ -420,13 +728,32 @@ def main(argv=None):
         return 1
     spools = {s.get("id"): s for s in spool_list if isinstance(s, dict)}
 
-    changed = written = failed = no_id = kept = clashes = 0
+    times = {}
     for row in rows:
-        raw_id = _text(row.get("SpoolID") or row.get("id"))
-        try:
-            sid = int(raw_id)
-        except ValueError:
+        sid = _row_id(row)
+        if sid is not None:
+            times[sid] = times.get(sid, 0) + 1
+    said_twice = set()
+    token, column = meta["token"], project_config.EXPORT_COLUMN
+    changed = written = failed = no_id = kept = clashes = refused = 0
+    for row in rows:
+        sid = _row_id(row)
+        if sid is None:
             no_id += 1
+            continue
+        if times[sid] > 1:
+            refused += 1
+            if sid not in said_twice:
+                said_twice.add(sid)
+                print(f"#{sid}: {times[sid]} rows of the sheet have this SpoolID, so none of them is "
+                      f"written: one of their SpoolIDs may have been typed over")
+            continue
+        row_token = _text(row.get(column))
+        if row_token != token:
+            refused += 1
+            print(f"#{sid}: this row came from another export (its “{column}” cell holds "
+                  f"{row_token or 'nothing'}, this export's {token}), so the snapshot doesn't hold "
+                  f"its values as exported; not written")
             continue
         spool = spools.get(sid)
         if spool is None:
@@ -436,6 +763,11 @@ def main(argv=None):
         if as_exported is None:
             print(f"#{sid}: not in the export's snapshot, so this script can't tell your edits from "
                   f"changes made in Spoolman since; not written")
+            continue
+        why = not_this_spool(row, spool, as_exported)
+        if why:
+            refused += 1
+            print(f"#{sid}: {why}; not written")
             continue
         payload, said, listed, row_kept, row_clashes = plan_row(row, spool, fields, as_exported)
         kept += row_kept
@@ -463,6 +795,9 @@ def main(argv=None):
 
     if no_id:
         print(f"{no_id} row(s) have no SpoolID this script can read; skipped.")
+    if refused:
+        print(f"{refused} row(s) not written: they may not be the spool their SpoolID names, or came "
+              f"from another export (the lines above say which).")
     if kept:
         print(f"{kept} cell(s) changed in Spoolman since the export and not in the sheet: left as "
               f"Spoolman has them.")
