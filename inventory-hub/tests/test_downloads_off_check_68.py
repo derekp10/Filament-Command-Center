@@ -246,6 +246,69 @@ def test_a_stopped_print_fcc_holds_nothing_for_is_said_as_found_at_the_restart(m
     assert edges == []
 
 
+# --------------------------------------------------------------------------- #
+# The end check of Group 68 (B1, B2): the end a live tick finds after a restart #
+# --------------------------------------------------------------------------- #
+
+def _silent_at_the_restart(monkeypatch, clock):
+    print_tracker_store.save({"XL": dict(LATCH, seen_at=clock["t"] - 100)})
+
+    def silent(fb, name):
+        prusalink_api._note_probe_failure(name, "timeout")
+        return None
+    monkeypatch.setattr(prusalink_api, "get_printer_state", silent)
+    print_monitor._recover_print_tracker_on_start()
+
+
+@pytest.mark.parametrize("back", ["STOPPED", "IDLE", "FINISHED"])
+@pytest.mark.parametrize("kind, held_words", [
+    ("ledger", "FCC had already recorded its deduct."),
+    ("review", "Its review is waiting in 🛑 Review."),
+    ("cancel", WAITS),
+    ("complete", WAITS),
+])
+def test_what_fcc_holds_is_said_when_a_printer_silent_at_the_restart_answers(
+        monkeypatch, logs, clock, off, back, kind, held_words):
+    """B1: the printer didn't answer at the restart, so recovery restored the latch and
+    asked nothing, and the live tick that found the end wrote the 🔕 line ("nothing was
+    charged and no review was opened here") over a ledger entry or a waiting review, and
+    left a queued record unnamed. What FCC holds is said, as at the restart's own doors."""
+    _hold(kind)
+    _silent_at_the_restart(monkeypatch, clock)
+    clock["t"] += 600
+    _tick(monkeypatch, {"state": back}, dict(JOB, progress=1.0) if back == "FINISHED" else None)
+    assert not any(m.startswith("🔕") for m in logs), logs
+    assert logs[-1] == (f"⚠️ XL: a print ('x.gcode', ~40%) was in progress when FCC restarted, and the printer "
+                        f"is {SCREEN[back]} now. {held_words}"), logs
+    assert _queued() == ([kind] if kind in ("cancel", "complete") else [])
+    assert len(cancel_review_store.list_pending()) == (1 if kind == "review" else 0)
+
+
+@pytest.mark.parametrize("at_restart, then, words", [
+    ("ATTENTION", "IDLE", "ended after FCC restarted, and FCC couldn't tell whether it finished or was cancelled"),
+    ("ATTENTION", "STOPPED", "was cancelled after FCC restarted"),
+    ("BUSY", "IDLE", "ended after FCC restarted, and FCC couldn't tell whether it finished or was cancelled"),
+])
+def test_a_printer_that_answered_at_the_restart_ended_after_it_never_while_fcc_couldnt_see_it(
+        monkeypatch, logs, clock, off, at_restart, then, words):
+    """B2: at the restart the printer answered (at a prompt, or busy) with no job FCC could
+    read, so recovery kept the latch, stamped as found across the restart. FCC saw the
+    printer at every tick after and wrote no lost-contact line, yet the 🔕 line said the
+    print ended "while FCC couldn't see the printer"."""
+    print_tracker_store.save({"XL": dict(LATCH, seen_at=clock["t"] - 100)})
+    monkeypatch.setattr(prusalink_api, "get_printer_state", lambda fb, name: {"state": at_restart})
+    monkeypatch.setattr(prusalink_api, "get_printer_job", lambda fb, name: None)
+    print_monitor._recover_print_tracker_on_start()
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": at_restart}, None)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": then}, None)
+    assert not any("📡" in m for m in logs), logs
+    _before, quiet = _before_the_quiet_line(logs)
+    assert quiet == (f"🔕 XL: Job 7 ('x.gcode') {words}. Print-file downloads are off on this FCC, so "
+                     f"nothing was charged and no review was opened here.")
+
+
 @pytest.mark.parametrize("now, kind, first, edge", [
     ("FINISHED", "complete", "✅ XL: FCC saw 'x.gcode' finish before it restarted and had queued its deduct",
      "_on_completion_edge"),

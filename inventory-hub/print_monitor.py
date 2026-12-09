@@ -485,15 +485,35 @@ def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_wh
     if _downloads_on():
         return False
     try:
+        lc = lost_contact if isinstance(lost_contact, dict) else {}
+        restarted = heads_when == "restart"
+        if lc.get("why") == "restart" and not restarted:
+            # The end check of Group 68 (B1): a latch restored across a restart whose end a
+            # live tick finds: what FCC already holds for that print is said, as at restart
+            # recovery's own doors (a printer silent at the restart reached none of them, and
+            # this line said "nothing was charged" over a ledger entry or a waiting review).
+            held = _held_for_restart(printer_name, job_id)
+            if held:
+                try:
+                    pct = max(0.0, min(1.0, float(lc.get("progress") or 0.0))) * 100
+                except (TypeError, ValueError):
+                    pct = 0.0
+                state.add_log_entry(
+                    f"⚠️ {print_deduct._esc(printer_name)}: a print ('{print_deduct._esc(filename)}', "
+                    f"~{pct:.0f}%) was in progress when FCC restarted, and the printer is "
+                    f"{_state_said(str(lc.get('back_state') or '').upper())} now. {held}",
+                    "WARNING", "ffaa00")
+                return True
         job = ("A print" if print_deduct_ledger._is_blank_job(job_id)
                else f"Job {print_deduct._esc(job_id)}")
         file_words = f" ('{print_deduct._esc(filename)}')" if filename else ""
-        lc = lost_contact if isinstance(lost_contact, dict) else {}
         # Group 68's check (H2): only restart recovery's own dispatch found the end across
-        # the restart. A printer silent since the restart (its lost contact's why) whose end
-        # a live tick finds after that ended while FCC couldn't see it, as its "back" line says.
-        restarted = heads_when == "restart"
-        unseen = bool(lc) and not restarted
+        # the restart. A printer silent since the restart whose end a live tick finds after
+        # that ended while FCC couldn't see it, as its "back" line says. The end check (B2):
+        # only one silent at the restart (its latch's `silent`); one that answered there (at a
+        # prompt, or busy, with no job FCC could read) FCC saw at every tick since, and its
+        # print ended after FCC restarted.
+        unseen = bool(lc) and not restarted and (lc.get("why") != "restart" or bool(lc.get("silent")))
         if heads_when == "job_change":
             where = (" (FCC saw the printer's job change after it restarted)"
                      if restarted or lc.get("why") == "restart"
@@ -503,6 +523,8 @@ def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_wh
             where = " while FCC was restarting"
         elif unseen:
             where = " while FCC couldn't see the printer"
+        elif lc.get("why") == "restart":
+            where = " after FCC restarted"
         else:
             where = ""
         tail = ", and FCC couldn't tell whether it finished or was cancelled" if unsure else ""
@@ -1869,10 +1891,15 @@ def _lost_contact_from(entry, cur):
     back_at (now), back_state (what the printer says now), why: "lost"}."""
     if not entry or int(entry.get('misses') or 0) < _LOST_AFTER_MISSES:
         return None
-    return {"progress": print_deduct._reached_at_least(entry.get('progress', 0.0) or 0.0,
-                                                      entry.get('swap_log'), entry.get('pause_progress')),
-            "seen_at": entry.get('seen_at'), "lost_at": entry.get('lost_at'),
-            "back_at": time.time(), "back_state": cur, "why": entry.get('lost_why') or "lost"}
+    out = {"progress": print_deduct._reached_at_least(entry.get('progress', 0.0) or 0.0,
+                                                     entry.get('swap_log'), entry.get('pause_progress')),
+           "seen_at": entry.get('seen_at'), "lost_at": entry.get('lost_at'),
+           "back_at": time.time(), "back_state": cur, "why": entry.get('lost_why') or "lost"}
+    if entry.get('lost_silent'):
+        # The end check of Group 68 (B2): stamped across a restart the printer was silent at
+        # (_recover_one_print_latch), as against one it answered at.
+        out["silent"] = True
+    return out
 
 
 def _confirms_latch(entry, job):
@@ -1923,6 +1950,7 @@ def _end_lost_stretch(entry, job=None, keep_bound=False):
     entry.pop('misses', None)
     entry.pop('lost_at', None)
     entry.pop('lost_why', None)
+    entry.pop('lost_silent', None)
     if entry.get('filename'):
         entry['seen_at'] = time.time()
     elif not keep_bound:
@@ -2674,6 +2702,9 @@ def _recover_one_print_latch(name, entry, fb_url):
             restored['misses'] = max(int(restored.get('misses') or 0), _LOST_AFTER_MISSES)
             restored.setdefault('lost_at', restored.get('seen_at') or time.time())
             restored['lost_why'] = 'restart'
+            # The end check of Group 68 (B2): the printer didn't answer, as against the
+            # restore below of one that answered at a prompt (stamped 'restart' too).
+            restored['lost_silent'] = True
         with _PRINT_TRACKER_LOCK:
             _PRINT_TRACKER[name] = restored
         if fb_url:
