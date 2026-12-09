@@ -12,35 +12,42 @@ What it reads (Group 68's review, F4: it saw only a quoted https:// src or href 
 https://, http:// or // (protocol-relative); an import in an inline <script> (`import ... from`,
 `import(...)`, `importScripts(...)`); and an @import or url() in a <style> block or a style
 attribute; in static/js and static/css, the same imports, @imports and url()s, and a script's src
-set to an outside address. Each outside address is read for its version where the CDN puts it
-(jsDelivr's npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's
-ajax/libs/<name>/<version>/), so a /1.2.3/ folder further on is no version (it passed
-`sweetalert2@11/dist/1.2.3/x.js`), and an address on a CDN this test can't read fails as such.
+set to an outside address. A tag is read as the HTML tokenizer reads one: a quote opens a value
+only after its '=', and a '>' inside a quoted value doesn't end the tag (the check of the review's
+fixes, K7: `<link media="(width > 600px)" href=...>` ended at the media query's '>', and its
+address went unread); and in JavaScript an address may be in quotes or in a backtick literal with
+no ${...} (K7). Each outside address is read for its version where the CDN puts it (jsDelivr's
+npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's ajax/libs/<name>/<version>/), so
+a /1.2.3/ folder further on is no version (it passed `sweetalert2@11/dist/1.2.3/x.js`), and an
+address on a CDN this test can't read fails as such.
 
-What it can't see: an address built from pieces in JavaScript, or loaded any other way (a fetch,
-a worker), and a library a page writes into the DOM as HTML.
+What it can't see: an address built from pieces in JavaScript (a backtick literal holding ${...}
+among them), or loaded any other way (a fetch, a worker), a library a page writes into the DOM as
+HTML, and a character reference in a tag's value (`&amp;`), read as written.
 
 Offline: reads the templates and static files, sends nothing.
 """
 import os
 import re
 
+import pytest
+
 HUB = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEMPLATES = os.path.join(HUB, "templates")
 STATIC = os.path.join(HUB, "static")
 
-_ADDRESS = r"(?:https?:)?//[^\s\"'<>()]+"
-# A <script> or <link> tag's src or href: quoted with " or ', or not quoted.
-_TAG = re.compile(r"<(?:script|link)\b[^>]*>", re.IGNORECASE)
-_TAG_URL = re.compile(r"""\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
+_ADDRESS = r"(?:https?:)?//[^\s\"'`<>()]+"
+# A JavaScript string holding an address: in quotes, or a backtick literal with no ${...} (the
+# check of the review's fixes, K7). The address is the first group that matched.
+_JS_LITERAL = r"""(?:["'](""" + _ADDRESS + r""")["']|`(?![^`]*\$\{)(""" + _ADDRESS + r""")`)"""
 # An import in JavaScript: `import x from "…"`, `import "…"`, `import("…")`, `importScripts("…")`.
-_JS_IMPORT = re.compile(r"""\bimport(?:Scripts)?\s*(?:\(\s*|[^;'"()]*?\bfrom\s*|)["'](""" + _ADDRESS + r""")["']""")
+_JS_IMPORT = re.compile(r"""\bimport(?:Scripts)?\s*(?:\(\s*|[^;'"`()]*?\bfrom\s*|)""" + _JS_LITERAL)
 # A script's src set in JavaScript: `.src = "…"` or `setAttribute("src", "…")`.
-_JS_SRC = re.compile(r"""(?:\.src\s*=\s*|setAttribute\(\s*["']src["']\s*,\s*)["'](""" + _ADDRESS + r""")["']""")
+_JS_SRC = re.compile(r"""(?:\.src\s*=\s*|setAttribute\(\s*["'`]src["'`]\s*,\s*)""" + _JS_LITERAL)
 # CSS: `@import "…"`, `@import url(…)`, `url(…)`.
 _CSS = re.compile(r"""(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?(""" + _ADDRESS + r""")""", re.IGNORECASE)
-_SCRIPT_BODY = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
-_STYLE_BODY = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.IGNORECASE | re.DOTALL)
+# The start of a <script>, <link> or <style> tag; its attributes are read by _tag_attributes.
+_TAG_START = re.compile(r"<(script|link|style)(?=[\s/>])", re.IGNORECASE)
 _STYLE_ATTR = re.compile(r"""\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 
 # Where each CDN keeps the version in its addresses.
@@ -60,30 +67,95 @@ def _outside(url: str) -> bool:
     return bool(re.match(r"^(?:https?:)?//", url.strip(), re.IGNORECASE))
 
 
+def _tag_attributes(text: str, i: int):
+    """(end, [(name, value), ...]) of the start tag whose name ends at `i`, read as the HTML
+    tokenizer reads its attributes: a quote opens a value only after the attribute's '=', a '>'
+    inside a quoted value doesn't end the tag, and an unquoted value runs to a space or a '>'. None
+    when the tag never ends (the check of the review's fixes, K7)."""
+    attrs, n = [], len(text)
+    while i < n:
+        while i < n and (text[i].isspace() or text[i] == "/"):
+            i += 1
+        if i >= n:
+            return None
+        if text[i] == ">":
+            return i + 1, attrs
+        j = i + 1                       # an '=' first is part of the name
+        while j < n and not text[j].isspace() and text[j] not in "/>=":
+            j += 1
+        name, i = text[i:j].lower(), j
+        while i < n and text[i].isspace():
+            i += 1
+        value = ""
+        if i < n and text[i] == "=":
+            i += 1
+            while i < n and text[i].isspace():
+                i += 1
+            if i < n and text[i] in "\"'":
+                close = text.find(text[i], i + 1)
+                if close < 0:
+                    return None
+                value, i = text[i + 1:close], close + 1
+            else:
+                j = i
+                while j < n and not text[j].isspace() and text[j] != ">":
+                    j += 1
+                value, i = text[i:j], j
+        attrs.append((name, value))
+    return None
+
+
+def _start_tags(text: str):
+    """(offset, tag name, attributes, end) of each <script>, <link> and <style> start tag."""
+    for m in _TAG_START.finditer(text):
+        read = _tag_attributes(text, m.end())
+        if read is not None:
+            yield m.start(), m.group(1).lower(), read[1], read[0]
+
+
+def _bodies(text: str, tag: str):
+    """(offset, text) of each <tag> element's body: from its start tag's end to its end tag."""
+    end_tag = re.compile(r"</" + tag + r"\s*>", re.IGNORECASE)
+    for _at, name, _attrs, end in _start_tags(text):
+        if name == tag:
+            close = end_tag.search(text, end)
+            if close:
+                yield end, text[end:close.start()]
+
+
+def _js_urls(js: str):
+    """(offset, address) of each import or script src in a piece of JavaScript."""
+    for rx in (_JS_IMPORT, _JS_SRC):
+        for m in rx.finditer(js):
+            yield m.start(), next(g for g in m.groups() if g is not None)
+
+
 def _template_urls(text: str):
     """(offset, address) of each outside address a template loads."""
-    for tag in _TAG.finditer(text):
-        for m in _TAG_URL.finditer(tag.group(0)):
-            url = next(g for g in m.groups() if g is not None)
-            if _outside(url):
-                yield tag.start(), url.strip()
-    for body in _SCRIPT_BODY.finditer(text):
-        for rx in (_JS_IMPORT, _JS_SRC):
-            for m in rx.finditer(body.group(1)):
-                yield body.start(1) + m.start(), m.group(1)
-    for body in list(_STYLE_BODY.finditer(text)) + list(_STYLE_ATTR.finditer(text)):
-        css = next(g for g in body.groups() if g is not None)
-        start = next(body.start(i) for i, g in enumerate(body.groups(), 1) if g is not None)
+    for at, name, attrs, _end in _start_tags(text):
+        if name in ("script", "link"):
+            for attr, url in attrs:
+                if attr in ("src", "href") and _outside(url):
+                    yield at, url.strip()
+    for start, js in _bodies(text, "script"):
+        for at, url in _js_urls(js):
+            yield start + at, url
+    styles = list(_bodies(text, "style"))
+    for m in _STYLE_ATTR.finditer(text):
+        g = 1 if m.group(1) is not None else 2
+        styles.append((m.start(g), m.group(g)))
+    for start, css in styles:
         for m in _CSS.finditer(css):
             yield start + m.start(), m.group(1)
 
 
 def _static_urls(name: str, text: str):
     """(offset, address) of each outside address a static file loads."""
-    rxs = (_CSS,) if name.endswith(".css") else (_JS_IMPORT, _JS_SRC)
-    for rx in rxs:
-        for m in rx.finditer(text):
+    if name.endswith(".css"):
+        for m in _CSS.finditer(text):
             yield m.start(), m.group(1)
+    else:
+        yield from _js_urls(text)
 
 
 def _outside_urls():
@@ -193,3 +265,38 @@ def test_the_reader_sees_each_way_a_page_loads_a_library():
         "https://cdnjs.cloudflare.com/ajax/libs/foo/2.0/x.png": False,
         "//cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css": True}, f"Judged: {exact}"
     assert _version("//cdn.example.com/x.png") is None, "An unknown CDN is read as one"
+
+
+FOO = "https://cdn.jsdelivr.net/npm/foo@1/x.js"
+
+
+@pytest.mark.parametrize("where,text,want", [
+    ("template", '<link rel="stylesheet" media="(width > 600px)" href="https://cdn.jsdelivr.net/npm/foo@1/x.css">',
+     ["https://cdn.jsdelivr.net/npm/foo@1/x.css"]),
+    ("template", f'<script data-x="a>b" src="{FOO}"></script>', [FOO]),
+    ("template", f"<script data-x='a>b' src={FOO}></script>", [FOO]),
+    ("template", f"<script>import(`{FOO}`);</script>", [FOO]),
+    ("template", f"<script>s.src = `{FOO}`;</script>", [FOO]),
+    ("static", f"import(`{FOO}`);", [FOO]),
+    ("static", f"s.src = `{FOO}`;", [FOO]),
+    ("static", f"s.setAttribute(`src`, `{FOO}`);", [FOO]),
+    ("template", f'<script data-note="src={FOO}"></script>', []),
+    ("template", f'<script data-x="a>b">import("{FOO}");</script>', [FOO]),
+    ("static", "import(`https://cdn.jsdelivr.net/npm/foo@${v}/x.js`);", []),
+    ("template", "<script>s.src = `https://cdn.jsdelivr.net/npm/foo@${v}/x.js`;</script>", []),
+    ("template", f"<script data-x=a'b src={FOO}></script>", [FOO]),
+], ids=["a-quoted-gt-before-href", "a-quoted-gt-before-src", "a-single-quoted-gt-then-an-unquoted-src",
+        "a-backtick-import-inline", "a-backtick-src-inline", "a-backtick-import-in-js",
+        "a-backtick-src-in-js", "a-backtick-setattribute-in-js", "src-written-inside-another-value",
+        "a-body-after-a-quoted-gt", "a-backtick-import-built-from-pieces",
+        "a-backtick-src-built-from-pieces", "a-quote-inside-an-unquoted-value"])
+def test_a_tag_and_a_literal_are_read_as_the_browser_reads_them(where, text, want):
+    """The check of Group 68's review fixes (K7): the tag reader ended a tag at its first '>', a
+    quoted one too, and the JavaScript reader took an address only in quotes, so an unpinned
+    library loaded through any of these passed unseen, not even as an unknown CDN. A src written
+    inside another attribute's value is no src; a script's body after a quoted '>' is still read;
+    a backtick literal holding ${...} is built from pieces (not seen, as the docstring says); and
+    a quote inside an unquoted value opens nothing. RED on d8f91436: the first eight read
+    nothing, and the ninth reads the src written inside another value."""
+    got = [url for _at, url in (_template_urls(text) if where == "template" else _static_urls("x.js", text))]
+    assert got == want, f"Read {got} from {text!r}"
