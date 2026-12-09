@@ -13,7 +13,8 @@ files the test reads, so nothing reaches a NAS, GitHub or Spoolman. They check:
   - a failed field setup still restarts the app, and the run ends FINISHED WITH ERRORS, status 1,
     with one mail naming each failed step and its last lines (a failed stop or start too);
   - the mail's JSON is valid however its text reads, and a mail TrueNAS couldn't send is said in
-    TrueNAS's own words: update.sh waits for the mail job (`midclt call -job mail.send`; without
+    TrueNAS's own words, read past the progress bar midclt draws first (Group 68's check, G1; the
+    bar stays out of the job's output and the mail): update.sh waits for the mail job (`midclt call -job mail.send`; without
     -job midclt answers as soon as the mail is queued, so a failed send was never seen: Group 68's
     review, B2), and a job that answered False (its network settings keep it from mailing) is said;
   - midclt's job option works in both of its forms: TrueNAS 24.10's midclt reads `-j` as taking a
@@ -137,6 +138,21 @@ echo "update.sh ran python3 in a way this test doesn't know: $*" >&2
 exit 99
 ''',
     "midclt": r'''#!/bin/bash
+# As a job, TrueNAS's midclt draws a progress bar on stderr while it waits (-jp progressbar, its
+# default; ProgressBar in truenas_api_client's utils.py): a line end at the job's first update, then
+# each draw goes back up a line (terminal escapes and a carriage return) and writes "Status: ..." and
+# "Total Progress: [...] 0.00%" with no line end; the last draw, as the call returns or raises, gets
+# one. Only then does midclt print the job's answer (stdout), or its error, trace and extra (stderr).
+EMPTY='________________________________________'
+FULL='########################################'
+bar() {    # $1 the job's status, $2 the bar's last percent (0 or 100)
+    local fill="$EMPTY" pct='0.00%'
+    if [ "$2" = 100 ]; then fill="$FULL"; pct='100.00%'; fi
+    printf '\n' >&2
+    printf '\033[2K\033[A\033[2K\rStatus: (none)\nTotal Progress: [%s] 0.00%%' "$EMPTY" >&2
+    printf '\033[2K\033[A\033[2K\rStatus: %s\nTotal Progress: [%s] %s' "$1" "$fill" "$pct" >&2
+    printf '\033[2K\033[A\033[2K\rStatus: %s\nTotal Progress: [%s] %s\n' "$1" "$fill" "$pct" >&2
+}
 # FAKE_NEW_MIDCLT_FAIL: a 25.04-style midclt, whose -j is a flag: "-job" is argparse's usage error
 # (status 2, nothing called), and "-j" is the job form.
 if [ "$1" = call ] && [ "${FAKE_NEW_MIDCLT_FAIL:-}" = 1 ]; then
@@ -156,15 +172,29 @@ if [ "$1" = call ] && [ "$2" = -job ] && [ "$3" = mail.send ]; then
     printf 'mail.send\n' >> "$FAKE_CALLS"
     printf '%s\n' "$4" >> "$FAKE_MAILS"
     if [ "${FAKE_MAIL_FAIL:-}" = 1 ]; then
+        bar "(none)" 0
         echo "[EFAULT] Failed to send email: [Errno 111] Connection refused" >&2
         echo "Traceback (most recent call last):" >&2
         echo '  File "/usr/lib/python3/dist-packages/middlewared/plugins/mail.py", line 402, in send_raw' >&2
         exit 1
     fi
+    if [ "${FAKE_MAIL_GLUED_FAIL:-}" = 1 ]; then
+        # midclt draws the bar from a thread of its own (the job's callback), so a draw can land
+        # after the bar's last line end, leaving "Total Progress: ..." with no line end, and the
+        # error then goes on that line; another can land between the error and its line end.
+        bar "(none)" 0
+        printf '\033[2K\033[A\033[2K\rStatus: (none)\nTotal Progress: [%s] 0.00%%' "$EMPTY" >&2
+        printf '[EFAULT] Failed to send email: [Errno 111] Connection refused' >&2
+        printf '\033[2K\033[A\033[2K\rStatus: (none)\nTotal Progress: [%s] 0.00%%\n' "$EMPTY" >&2
+        echo "Traceback (most recent call last):" >&2
+        exit 1
+    fi
     if [ "${FAKE_MAIL_DENIED_FAIL:-}" = 1 ]; then
+        bar "(none)" 100
         echo False
         exit 0
     fi
+    bar "(none)" 100
     echo True
     exit 0
 fi
@@ -180,12 +210,23 @@ if [ "$1" = call ] && [ "$2" = -job ]; then
     printf '%s %s\n' "$3" "$4" >> "$FAKE_CALLS"
     case "$3" in
         app.stop)
-            [ "${FAKE_STOP_FAIL:-}" = 1 ] && { echo "[EFAULT] Failed to stop the app" >&2; exit 1; }
-            echo "Status: Stopped"
+            if [ "${FAKE_STOP_FAIL:-}" = 1 ]; then
+                bar "Stopping app" 0
+                echo "[EFAULT] Failed to stop the app" >&2
+                exit 1
+            fi
+            bar "Stopped app" 100
+            echo null
             ;;
         app.start)
-            [ "${FAKE_START_FAIL:-}" = 1 ] && { echo "[EFAULT] Failed 'up' action for 'inventory-hub' app" >&2; exit 1; }
-            echo "Status: Started"
+            if [ "${FAKE_START_FAIL:-}" = 1 ]; then
+                bar "Starting app" 0
+                echo "[EFAULT] Failed 'up' action for 'inventory-hub' app." >&2
+                echo "Traceback (most recent call last):" >&2
+                exit 1
+            fi
+            bar "Started app" 100
+            echo null
             ;;
     esac
     exit 0
@@ -351,12 +392,15 @@ def test_a_failed_field_setup_still_restarts_the_app_and_ends_with_errors(deploy
 
 @needs_bash
 def test_a_failed_app_start_says_fcc_may_be_down(deploy):
+    """The mail's sentence carries TrueNAS's reason, whose line comes first in midclt's output, so a
+    long trace after it (the mail keeps the last 40 lines) can't cut it. RED on d8f91436 (the
+    sentence had no reason)."""
     r = deploy(start=True)
     assert r.code == 1, r.out
     assert "COMPLETE" not in r.out and "❌ FINISHED WITH ERRORS: 1 step failed" in r.out
     (mail,) = r.mails
-    assert "FCC may be down" in mail["text"]
-    assert "Failed 'up' action" in mail["text"]
+    assert ("Starting the app (inventory-hub) failed (TrueNAS said: [EFAULT] Failed 'up' action for "
+            "'inventory-hub' app), so FCC may be down: start it in TrueNAS, under Apps.") in mail["text"]
 
 
 @needs_bash
@@ -365,7 +409,8 @@ def test_a_failed_app_stop_still_tries_the_start(deploy):
     assert r.code == 1, r.out
     assert r.steps == ALL_STEPS + ["mail.send"], r.out
     (mail,) = r.mails
-    assert "Stopping the app (inventory-hub) failed; the update tried to start it anyway." in mail["text"]
+    assert ("Stopping the app (inventory-hub) failed (TrueNAS said: [EFAULT] Failed to stop the app); "
+            "the update tried to start it anyway.") in mail["text"]
 
 
 @needs_bash
@@ -400,12 +445,39 @@ def test_the_mail_waits_for_truenas_to_send_it(deploy):
 
 @needs_bash
 def test_a_mail_truenas_couldnt_send_is_said_in_its_words(deploy):
-    """A failed send is said with TrueNAS's own first line, never its trace. RED on a71a3371."""
-    r = deploy(start=True, mail=True)
+    """A failed send is said with TrueNAS's own reason, never its trace. RED on a71a3371; and on
+    d8f91436 (Group 68's check, G1), whose stand-in drew no progress bar: midclt draws one before
+    its error, so the output's first line, the one the run said, was the bar's blank line."""
+    r = deploy(stop=True, mail=True)
     assert r.code == 1, r.out
-    assert "⚠️ TrueNAS couldn't send the mail about it: [EFAULT] Failed to send email: [Errno 111] Connection refused" in r.out
-    assert "Traceback" not in r.out
+    assert "⚠️ TrueNAS couldn't send the mail about it: [EFAULT] Failed to send email: [Errno 111] Connection refused." in r.out
+    assert "Traceback" not in r.out.split("couldn't send the mail about it", 1)[1]
     assert "❌ FINISHED WITH ERRORS" in r.out
+
+
+@needs_bash
+def test_a_mail_truenas_couldnt_send_is_said_with_the_bar_drawn_over_its_words(deploy):
+    """midclt draws its bar from a thread of its own, so a draw can share a line with its error.
+    The reason is still read whole. RED on d8f91436."""
+    r = deploy(stop=True, mail_glued=True)
+    assert r.code == 1, r.out
+    assert "⚠️ TrueNAS couldn't send the mail about it: [EFAULT] Failed to send email: [Errno 111] Connection refused." in r.out
+
+
+@needs_bash
+@pytest.mark.parametrize("faults", [{}, {"stop": True, "start": True}], ids=["worked", "stop-and-start-failed"])
+def test_midclts_progress_bar_stays_out_of_the_output_and_the_mail(deploy, faults):
+    """The bar is drawn for a terminal: its escapes and its Status and Total Progress lines are no
+    words for the cron job's output or the mail. Its answer and its error stay. RED on d8f91436."""
+    r = deploy(**faults)
+    for text in [r.out] + [m["text"] for m in r.mails]:
+        assert "\x1b" not in text and "\r" not in text, repr(text)
+        assert "Total Progress" not in text and "Status: " not in text, text
+    if faults:
+        assert "[EFAULT] Failed to stop the app" in r.out
+        assert "[EFAULT] Failed 'up' action for 'inventory-hub' app." in r.mails[0]["text"]
+    else:
+        assert r.out.count("\nnull\n") == 2, r.out           # the stop's and the start's answers
 
 
 @needs_bash

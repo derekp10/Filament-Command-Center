@@ -27,10 +27,33 @@ TARGET_DIR="${FCC_UPDATE_TARGET_DIR:-/mnt/LeftBankPool1/App_Data/InventoryHub}"
 
 PROBLEMS=()
 
-# A TrueNAS job through midclt, waiting for it: its output (both streams) is printed, its status is
-# returned. TrueNAS 24.10's midclt reads -j as taking a value, so "-job" is "-j ob", true; 25.04's and
-# later read -j as a flag, where "-job" is argparse's usage error (status 2, nothing called), so the
-# call is made again with -j then.
+# midclt's own lines, without the progress bar it draws on stderr while it waits for a job (-jp
+# progressbar, its default). The bar comes before anything else midclt prints: a line end, then
+# "Status: ..." and "Total Progress: [...] 0.00%" lines, each drawn again in place with terminal
+# escapes and a carriage return. Read as text, its blank first line hid TrueNAS's reason for a mail
+# it couldn't send, and its escapes went into the job's output and the mail (Group 68's check, G1).
+# The bar is drawn from a thread of its own, so a draw can share a line with midclt's words: a
+# carriage return is read as a line end, and the "Total Progress" text is taken out wherever it is.
+without_bar() {
+    printf '%s\n' "$1" \
+        | sed -e 's/\r/\n/g' -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/Total Progress: \[[#_]*\] [0-9.]*%//g' \
+        | grep -v -e '^[[:space:]]*$' -e '^Status: ' -e '^Failed to update progress bar: '
+}
+
+# TrueNAS's reason in a failed job's lines (as without_bar leaves them): its error, whose line starts
+# with the error's code ("[EFAULT] Failed to send email: ..."), else midclt's first line. A full stop
+# at its end is left off, for the sentence it goes into.
+midclt_reason() {
+    local reason
+    reason=$(printf '%s\n' "$1" | grep -m 1 '^\[E[A-Z0-9_]*\]')
+    [ -n "$reason" ] || reason=$(printf '%s\n' "$1" | head -n 1)
+    printf '%s' "${reason%.}"
+}
+
+# A TrueNAS job through midclt, waiting for it: its output (both streams, the progress bar taken out)
+# is printed, its status is returned. TrueNAS 24.10's midclt reads -j as taking a value, so "-job" is
+# "-j ob", true; 25.04's and later read -j as a flag, where "-job" is argparse's usage error (status
+# 2, nothing called), so the call is made again with -j then.
 midclt_job() {
     local out status
     out=$(midclt call -job "$@" 2>&1)
@@ -39,6 +62,7 @@ midclt_job() {
         out=$(midclt call -j "$@" 2>&1)
         status=$?
     fi
+    out=$(without_bar "$out")
     [ -n "$out" ] && printf '%s\n' "$out"
     return "$status"
 }
@@ -52,18 +76,18 @@ last_lines() {
 # python3 writes the JSON, so a quote or a line break in the text can't break it. mail.send is a
 # TrueNAS job: midclt_job waits for the send, as for app.stop and app.start below (without that wait
 # midclt answers as soon as the mail is queued, so a send that failed was never seen: Group 68's
-# review, B2). A failed send is said with TrueNAS's first line (its trace follows on the lines after),
-# and so is a send that answered False, which mail.send does when TrueNAS's network settings don't
-# allow mail.
+# review, B2). A failed send is said with TrueNAS's reason (midclt_reason; its trace follows on the
+# lines after), and so is a send that answered False, which mail.send does when TrueNAS's network
+# settings don't allow mail.
 send_mail() {
-    local json out first
+    local json out reason
     json=$(python3 -c 'import json, sys; print(json.dumps({"subject": sys.argv[1], "text": sys.argv[2]}))' "$1" "$2" 2>/dev/null)
     if [ -z "$json" ]; then
         json='{"subject": "Filament Command Center update: a step failed", "text": "A step of the Filament Command Center update failed, and the details could not be put in this mail. The output of the cron job has them."}'
     fi
     if ! out=$(midclt_job mail.send "$json"); then
-        first=$(printf '%s\n' "$out" | head -n 1)
-        echo "   ⚠️ TrueNAS couldn't send the mail about it${first:+: $first}."
+        reason=$(midclt_reason "$out")
+        echo "   ⚠️ TrueNAS couldn't send the mail about it${reason:+: $reason}."
     elif [ "$(printf '%s\n' "$out" | tail -n 1)" = "False" ]; then
         echo "   ⚠️ TrueNAS didn't send the mail about it: it answered False, as it does when its network settings don't allow mail (Network, Global Configuration, Outbound Network)."
     fi
@@ -99,7 +123,7 @@ $(last_lines "$2")"
 }
 
 main() {
-    local out status log commit where
+    local out status log commit where reason
 
     echo "🚀 STARTED: Auto-Update Sequence"
 
@@ -194,7 +218,8 @@ main() {
     echo "   ... Stopping"
     if ! out=$(midclt_job app.stop "$APP_NAME"); then
         [ -n "$out" ] && echo "$out"
-        problem "Stopping the app ($APP_NAME) failed; the update tried to start it anyway." "$out"
+        reason=$(midclt_reason "$out")
+        problem "Stopping the app ($APP_NAME) failed${reason:+ (TrueNAS said: $reason)}; the update tried to start it anyway." "$out"
     else
         [ -n "$out" ] && echo "$out"
     fi
@@ -205,7 +230,8 @@ main() {
     echo "   ... Starting"
     if ! out=$(midclt_job app.start "$APP_NAME"); then
         [ -n "$out" ] && echo "$out"
-        problem "Starting the app ($APP_NAME) failed, so FCC may be down: start it in TrueNAS, under Apps." "$out"
+        reason=$(midclt_reason "$out")
+        problem "Starting the app ($APP_NAME) failed${reason:+ (TrueNAS said: $reason)}, so FCC may be down: start it in TrueNAS, under Apps." "$out"
     else
         [ -n "$out" ] && echo "$out"
     fi
