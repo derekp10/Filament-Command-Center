@@ -7,10 +7,18 @@ helper used to fail the case (the full run of 2026-12-08: "the second press
 came too late to be one", the page taking 2.6 s). Now such a case skips,
 saying what it waited for and how long that took; only a page that never
 brings it fails. Runs under --offline: `isolated_page` has no network.
+
+Group 68's full run (also 2026-12-08): a second press that reached the page late
+landed on the question its first press had opened, and the case failed on what a
+person's next press does there. Both helpers, `double_click` too, now read how far
+apart the page handled the two presses, on its own clock: 650 ms or more is no
+double click to the page (it reads one only under 700 ms), and the case skips,
+saying how far apart they came.
 """
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -67,3 +75,41 @@ def test_a_page_that_never_brings_it_fails(isolated_page):
     board = _board(isolated_page, -1)
     with pytest.raises(PlaywrightTimeoutError):
         board.double_click_over([100, 50], "#brought", "the second button")
+
+
+@pytest.mark.parametrize("how", ["double_click", "double_click_over"])
+def test_a_second_press_the_page_saw_late_skips_the_case_saying_how_late(isolated_page, monkeypatch, how):
+    """The run slows down between the two presses, and the page sees the second 900 ms
+    after the first: a person's next press to it, so no double click was tested. RED on
+    1db45021: the case went on, and failed on what that next press did (Group 68's full
+    run: the keyboard on the page instead of on Back)."""
+    board = _board(isolated_page, 50)
+    mouse = type(isolated_page.mouse)
+    down = mouse.down
+
+    def late_second(self, *args, **kwargs):
+        if kwargs.get("click_count") == 2:
+            time.sleep(0.9)
+        return down(self, *args, **kwargs)
+
+    monkeypatch.setattr(mouse, "down", late_second)
+    with pytest.raises(pytest.skip.Exception) as caught:
+        if how == "double_click":
+            board.double_click([100, 50])
+        else:
+            board.double_click_over([100, 50], "#brought", "the second button")
+    words = str(caught.value)
+    assert "longer than a double click: no real double click could be staged" in words, words
+    apart = int(re.search(r"the page saw the second press (\d+) ms after the first", words).group(1))
+    assert 850 <= apart < 5000, words
+
+
+def test_a_double_click_the_page_saw_in_time_goes_on(isolated_page):
+    """Both presses inside a double click's time by the page's clock: no skip, the second
+    press is the double click's. RED on 1db45021: the page kept no list of its presses."""
+    board = _board(isolated_page, -1)           # nothing comes: both presses land on the first button
+    board.double_click([100, 50])
+    isolated_page.wait_for_function("() => window.__clicks.length === 2")
+    assert isolated_page.evaluate("window.__clicks") == ["first:1", "first:2"]
+    seen = isolated_page.evaluate("window.__fccPresses")
+    assert len(seen) == 2 and 0 < seen[1] - seen[0] < 650, seen

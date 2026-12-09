@@ -41,6 +41,16 @@ over its AUDIT tile at these five sizes, so where no button lands there `deck-ti
 Audit over the tile, as its hermetic twin in test_audit_no_label_58_js.py does, and its second
 press waits until Cancel Audit is under the pointer: the shield that opens with the panel is
 still proved on the real page.
+
+A run too slow for a double click can't stage one, and the case skips, saying why. A press
+whose first click brings something under the pointer waits for it a double click's time at
+most (Group 68.9), and every double click then reads how far apart the page handled its two
+presses, on the page's own clock (Group 68's full run, 2026-12-08). The page reads a second
+press as a double click's only under 700 ms after the first (inv_cmd.js's DOUBLE_PRESS_MS);
+one later is a person's next press, which it rightly lets through. In that run a second press
+on Done reached the page late, landed on the question its first press had opened, and left
+the keyboard on the page: a red that said nothing about the page. A second press the page
+saw in time that still reaches something fails, as before.
 """
 from __future__ import annotations
 
@@ -424,6 +434,19 @@ SKEW = r"""() => {
     Date.now = () => real() + window.__fccSkew;
 }"""
 
+# Every primary press as the page handled it: performance.now() at its pointerdown, on the
+# window in the capture phase, ahead of the page's own listeners and out of their reach
+# (Chromium fires a pointerdown on a disabled button too). Run before each double click, so
+# its list holds that double click's presses; the listener goes on once per document.
+PRESSES = r"""() => {
+    if (!window.__fccPresses) {
+        window.addEventListener('pointerdown', (e) => {
+            if (e.isPrimary && e.button === 0) window.__fccPresses.push(performance.now());
+        }, true);
+    }
+    window.__fccPresses = [];
+}"""
+
 
 class Board:
     """One page at one window size."""
@@ -440,6 +463,7 @@ class Board:
 
     def double_click(self, xy):
         x, y = xy
+        self.page.evaluate(PRESSES)
         self.page.mouse.move(x, y)
         self.page.mouse.down(click_count=1)
         self.page.mouse.up(click_count=1)
@@ -447,6 +471,21 @@ class Board:
         self.page.mouse.down(click_count=2)
         self.page.mouse.up(click_count=2)
         self.pressed = time.monotonic()
+        self._skip_unless_a_double_click()
+
+    def _skip_unless_a_double_click(self):
+        """How far apart the page handled the two presses just made, by its own clock.
+        Under a double click's time (SHIELD_S less 0.1 s, inside the page's DOUBLE_PRESS_MS
+        of 700 ms) the page reads the second as the double click's; later, as a person's
+        next press, which it rightly lets through. A run too slow to put the second inside
+        can't test a double click: the case skips, saying how far apart they came."""
+        seen = self.page.evaluate("() => (window.__fccPresses || []).slice(0, 2)")
+        if len(seen) < 2:                       # nothing to read: the case's own checks judge it
+            return
+        apart = seen[1] - seen[0]
+        if apart >= (SHIELD_S - 0.1) * 1000:
+            pytest.skip(f"the page saw the second press {apart:.0f} ms after the first, longer than a double "
+                        f"click: no real double click could be staged (a slow run)")
 
     def double_click_over(self, xy, brought, what):
         """A double click whose first press brings `brought` (a selector) under the
@@ -456,6 +495,7 @@ class Board:
         case skips, saying what it waited for (`what`, in words) and how long that
         took. Only a page that never brings it, in 5 s more, fails (Group 68.9)."""
         x, y = xy
+        self.page.evaluate(PRESSES)
         self.page.mouse.move(x, y)
         start = time.monotonic()
         self.page.mouse.down(click_count=1)
@@ -473,6 +513,7 @@ class Board:
         self.page.mouse.down(click_count=2)
         self.page.mouse.up(click_count=2)
         self.pressed = time.monotonic()
+        self._skip_unless_a_double_click()     # staged in time by the test's clock, but the page's decides
 
     def click(self, xy):
         self.page.mouse.click(*xy)
