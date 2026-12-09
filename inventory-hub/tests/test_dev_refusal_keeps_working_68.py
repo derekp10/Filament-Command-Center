@@ -49,9 +49,12 @@ def dev_on_prod(fcc, monkeypatch):  # noqa: F811
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     import app
-    app.app.testing = False         # an uncaught error answers as it would for the page
+    # An uncaught error answers as it would for the page. Through monkeypatch, so the flag is put
+    # back after the test: set here and left, it changed how every later test's routes answered an
+    # error (the check of Group 68's review fixes).
+    monkeypatch.setattr(app.app, "testing", False)
     return app.app.test_client()
 
 
