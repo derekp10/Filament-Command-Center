@@ -287,6 +287,42 @@ def test_a_field_list_that_answers_later_in_the_run_names_only_the_fields_it_mis
     ], ns["PROBLEMS"]
 
 
+def test_a_field_its_rebuild_couldnt_make_again_that_a_later_create_makes_is_no_problem(settled, capsys):
+    """The check of Group 68's review fixes (G4): container_slot's type migration deletes the
+    field and makes it again as text. When that POST is refused, the plain create later in the run
+    makes it, but the run still listed "isn't set up" (and its last lines said every save that uses
+    such a field fails), and the field came back at the end of Spoolman's list with no unit. Now the
+    later create's success takes that problem back, and the field keeps the place and unit it had
+    before its rebuild. The values the rebuild's delete wiped are still listed, to put back by
+    hand. RED on d8f91436."""
+    script, fake, _before = settled
+    slot = fake.field("spool", "container_slot")
+    slot["field_type"] = "integer"
+    slot.pop("default_value", None)
+    place = (slot["order"], slot["unit"])
+    fake.add("spool", 1, location="SHELF-1", extra={"container_slot": "2"})
+    real_post = fake.post
+    refused = []
+
+    def post(url, json=None, **kw):  # noqa: A002
+        if str(url).endswith("/api/v1/field/spool/container_slot") and not refused:
+            refused.append(copy.deepcopy(json))
+            fake.posts.append(("spool", "container_slot", copy.deepcopy(json)))
+            return _Resp(500, {"message": "database is locked (test)"})
+        return real_post(url, json=json, **kw)
+
+    fake.post = post
+    ns, out = _run(script, fake, capsys)
+    assert refused, "the rebuild's POST went out"
+    now = fake.field("spool", "container_slot")
+    assert now is not None and now["field_type"] == "text", now
+    assert (now.get("order"), now.get("unit")) == place, now
+    assert not [p for p in ns["PROBLEMS"] if "container_slot (\u201cContainer / MMU Slot\u201d)" in p], ns["PROBLEMS"]
+    assert [p for p in ns["PROBLEMS"] if p.startswith("container_slot's rebuild failed")], ns["PROBLEMS"]
+    assert "Every save that uses a field that isn't set up fails" not in out
+    assert "set up after all" in out, out
+
+
 def _refusing(fake, refuse, answer=None, error=None):
     """fake's POST, with the field POSTs `refuse` names ((entity, key) pairs) refused with
     `answer` (a _Resp) or raising `error`, as a Spoolman that won't take them; the rest go on."""

@@ -27,6 +27,16 @@ PROBLEMS = []
 _NOT_SET_UP = []
 _NOT_UPDATED = []
 
+# The check of Group 68's review fixes (G4). A field whose rebuild deleted it and then couldn't make
+# it again is "isn't set up" (_post_failed), and a later create in the same run can make it: the
+# container_slot migration's rebuild is followed by the plain create. _UNSET_PROBLEMS keeps each such
+# problem by (entity, key), so that create's success takes it back (_set_up_after_all), and
+# _REBUILT keeps the definition a rebuild deleted, so the field made again keeps its place in
+# Spoolman's list and its unit (_keep_settings; its default only for the same type). Before, the
+# run said "isn't set up" of a field it had made, and the field came back at the end of the list.
+_UNSET_PROBLEMS = {}
+_REBUILT = {}
+
 
 def _problem(what):
     PROBLEMS.append(what)
@@ -209,7 +219,21 @@ def _post_failed(entity_type, key, name, there, why, answered, kept):
         return
     _NOT_SET_UP.append(key)
     state = "isn't set up" if answered and there is False else "may not be set up"
-    _problem(f"{field} {state}: {why}")
+    text = f"{field} {state}: {why}"
+    _problem(text)
+    _UNSET_PROBLEMS.setdefault((entity_type, key), []).append(text)
+
+
+def _set_up_after_all(entity_type, key):
+    """A field this run said wasn't set up (or may not be) was made after all: its problems go."""
+    texts = _UNSET_PROBLEMS.pop((entity_type, key), [])
+    for text in texts:
+        if text in PROBLEMS:
+            PROBLEMS.remove(text)
+        if key in _NOT_SET_UP:
+            _NOT_SET_UP.remove(key)
+    if texts:
+        print(f"   ℹ️ It is set up after all: the failure said above no longer stands.")
 
 
 # --- API HELPER ---
@@ -322,6 +346,11 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
         print(f"   ℹ️ Found {len(existing_choices)} existing choices. Merging to protect data.")
     if existing is not None:
         _keep_settings(existing, payload)
+    elif not force_reset and (entity_type, key) in _REBUILT:
+        # Deleted by this run's rebuild, which couldn't make it again (G4): its place and unit.
+        _keep_settings(_REBUILT[(entity_type, key)], payload)
+    if force_reset and deleted is not False and existing is not None:
+        _REBUILT[(entity_type, key)] = existing
     there = None if (deleted is None and existing is not None) else (existing is not None and not deleted)
 
     def kept():
@@ -336,8 +365,12 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
                 print("   ✅ Updated.")
             else:
                 print("   ✅ Created." if not why else "   ✅ Created/Updated.")
+            _REBUILT.pop((entity_type, key), None)
+            _set_up_after_all(entity_type, key)
         elif resp.status_code == 400 and "already exists" in resp.text:
             print("   ℹ️ Already exists.")
+            _REBUILT.pop((entity_type, key), None)
+            _set_up_after_all(entity_type, key)
         else:
             print(f"   ❌ Error {resp.status_code}: {resp.text}")
             _post_failed(entity_type, key, name, there,
