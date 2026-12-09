@@ -16,14 +16,22 @@ set to an outside address. A tag is read as the HTML tokenizer reads one: a quot
 only after its '=', and a '>' inside a quoted value doesn't end the tag (the check of the review's
 fixes, K7: `<link media="(width > 600px)" href=...>` ended at the media query's '>', and its
 address went unread); and in JavaScript an address may be in quotes or in a backtick literal with
-no ${...} (K7). Each outside address is read for its version where the CDN puts it (jsDelivr's
-npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's ajax/libs/<name>/<version>/), so
-a /1.2.3/ folder further on is no version (it passed `sweetalert2@11/dist/1.2.3/x.js`), and an
-address on a CDN this test can't read fails as such.
+no ${...} (K7). In a page's JavaScript every string that is wholly an address on a library CDN
+(_LIBRARY_HOSTS: the CDNs below, unpkg, esm.sh and their kin) is judged too, wherever it stands: kept
+in a name before it is loaded, set as a stylesheet's href, or handed to a call this reader doesn't
+know (the end check of Group 68, B4: each went unread). A script's or link's src or href that Jinja
+writes from anything but url_for('static', ...) is read as an address this test can't read a
+version in (B4), so it fails until it is written out. Each outside address is read for its version
+where the CDN puts it (jsDelivr's npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's
+ajax/libs/<name>/<version>/), so a /1.2.3/ folder further on is no version (it passed
+`sweetalert2@11/dist/1.2.3/x.js`), and an address on a CDN this test can't read fails as such.
 
 What it can't see: an address built from pieces in JavaScript (a backtick literal holding ${...}
-among them), or loaded any other way (a fetch, a worker), a library a page writes into the DOM as
-HTML, and a character reference in a tag's value (`&amp;`), read as written.
+among them) or inside a longer string, a library on a site of its own (not a library CDN) that
+JavaScript loads other than by an import or a src (a stylesheet's href set to it, a fetch, a
+worker), a library a page writes into the DOM as HTML, and a character reference in a tag's value
+(`&amp;`), read as written. It over-counts one way: a library CDN's address in quotes in a
+JavaScript comment is judged as a load (write it there pinned, or without its quotes).
 
 Offline: reads the templates and static files, sends nothing.
 """
@@ -49,6 +57,16 @@ _CSS = re.compile(r"""(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?(""" + _ADDRESS +
 # The start of a <script>, <link> or <style> tag; its attributes are read by _tag_attributes.
 _TAG_START = re.compile(r"<(script|link|style)(?=[\s/>])", re.IGNORECASE)
 _STYLE_ATTR = re.compile(r"""\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+# Hosts that serve libraries: a JavaScript string that is wholly an address on one is judged
+# wherever it stands (the end check of Group 68, B4). One not in _CDNS fails as a CDN this test
+# can't read.
+_LIBRARY_HOSTS = re.compile(
+    r"^(?:https?:)?//(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|esm\.sh|cdn\.skypack\.dev|"
+    r"ga\.jspm\.io|ajax\.googleapis\.com|code\.jquery\.com|(?:stackpath|maxcdn|netdna)\.bootstrapcdn\.com|"
+    r"cdn\.tailwindcss\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)(?:[/:?#]|$)", re.IGNORECASE)
+_JS_STRING = re.compile(_JS_LITERAL)
+# A src or href Jinja writes from FCC's own static folder (B4: any other is read as unread).
+_JINJA_STATIC = re.compile(r"""^\{\{\s*url_for\(\s*['"]static['"]""")
 
 # Where each CDN keeps the version in its addresses.
 _CDNS = (
@@ -124,10 +142,17 @@ def _bodies(text: str, tag: str):
 
 
 def _js_urls(js: str):
-    """(offset, address) of each import or script src in a piece of JavaScript."""
-    for rx in (_JS_IMPORT, _JS_SRC):
+    """(offset, address) of each import or script src in a piece of JavaScript, then of every other
+    string that is wholly an address on a library CDN (B4), each string read once."""
+    seen = set()
+    for rx in (_JS_IMPORT, _JS_SRC, _JS_STRING):
         for m in rx.finditer(js):
-            yield m.start(), next(g for g in m.groups() if g is not None)
+            group = next(i for i in range(1, len(m.groups()) + 1) if m.group(i) is not None)
+            url = m.group(group)
+            if m.start(group) in seen or (rx is _JS_STRING and not _LIBRARY_HOSTS.match(url)):
+                continue
+            seen.add(m.start(group))
+            yield m.start(), url
 
 
 def _template_urls(text: str):
@@ -135,8 +160,11 @@ def _template_urls(text: str):
     for at, name, attrs, _end in _start_tags(text):
         if name in ("script", "link"):
             for attr, url in attrs:
-                if attr in ("src", "href") and _outside(url):
-                    yield at, url.strip()
+                if attr not in ("src", "href"):
+                    continue
+                url = url.strip()
+                if _outside(url) or (("{{" in url or "{%" in url) and not _JINJA_STATIC.match(url)):
+                    yield at, url
     for start, js in _bodies(text, "script"):
         for at, url in _js_urls(js):
             yield start + at, url
@@ -198,7 +226,8 @@ def test_every_outside_library_is_pinned_to_an_exact_version():
     unread = [f"{path}:{line}: {url}" for path, line, url in found if _version(url) is None]
     assert not unread, (
         "These pages load from an address this test can't read a version in (another CDN, or a site "
-        "of its own): teach _CDNS where that CDN keeps the version, or load it from one it knows:\n  "
+        "of its own): teach _CDNS where that CDN keeps the version, or load it from one it knows (an "
+        "address Jinja writes from a value: write it out in the template):\n  "
         + "\n  ".join(unread))
     loose = [f"{path}:{line}: {url} ({_version(url)[0]}: '{_version(url)[1]}')"
              for path, line, url in found if not _EXACT.match(_version(url)[1])]
@@ -298,5 +327,39 @@ def test_a_tag_and_a_literal_are_read_as_the_browser_reads_them(where, text, wan
     a backtick literal holding ${...} is built from pieces (not seen, as the docstring says); and
     a quote inside an unquoted value opens nothing. RED on d8f91436: the first eight read
     nothing, and the ninth reads the src written inside another value."""
+    got = [url for _at, url in (_template_urls(text) if where == "template" else _static_urls("x.js", text))]
+    assert got == want, f"Read {got} from {text!r}"
+
+
+@pytest.mark.parametrize("where,text,want", [
+    ("static", "const LIB = 'https://cdn.jsdelivr.net/npm/foo@1/x.js';\n"
+               "const s = document.createElement('script'); s.src = LIB;\n",
+     ["https://cdn.jsdelivr.net/npm/foo@1/x.js"]),
+    ("static", 'link.href = "https://cdn.jsdelivr.net/npm/foo@1/x.css";',
+     ["https://cdn.jsdelivr.net/npm/foo@1/x.css"]),
+    ("static", "loadScript(`https://unpkg.com/foo@1/x.js`);", ["https://unpkg.com/foo@1/x.js"]),
+    ("template", "<script>const LIB = '//cdn.jsdelivr.net/npm/foo@1/x.js'; import(LIB);</script>",
+     ["//cdn.jsdelivr.net/npm/foo@1/x.js"]),
+    ("static", "import('https://cdn.jsdelivr.net/npm/b@2.0.0/b.js');",
+     ["https://cdn.jsdelivr.net/npm/b@2.0.0/b.js"]),
+    ("template", '<script src="{{ cdn_base }}/foo.js"></script>', ["{{ cdn_base }}/foo.js"]),
+    ("template", "<link rel=\"stylesheet\" href=\"{% if x %}//a.example/x.css{% endif %}\">",
+     ["{% if x %}//a.example/x.css{% endif %}"]),
+    ("template", "<script src=\"{{ url_for('static', filename='js/x.js') }}?v=2\"></script>", []),
+    ("static", "a.href = 'https://prusament.com/';", []),
+    ("static", "const tip = 'see https://cdn.jsdelivr.net/npm/foo@1 for more';", []),
+], ids=["kept-in-a-name-first", "a-stylesheets-href-set-in-js", "handed-to-a-call-it-doesnt-know",
+        "kept-in-a-name-inline", "an-import-read-once", "a-src-jinja-writes",
+        "an-href-jinja-writes-in-an-if", "jinjas-own-static-file", "a-link-to-a-site-not-a-cdn",
+        "an-address-inside-a-longer-string"])
+def test_an_address_on_a_library_cdn_is_judged_wherever_it_stands(where, text, want):
+    """The end check of Group 68 (B4): an address kept in a name before it was loaded, a
+    stylesheet's href set in JavaScript and an address handed to a call the reader doesn't know
+    went unread, and so did a src Jinja writes. In a page's JavaScript every string that is wholly
+    an address on a library CDN is now judged, wherever it stands (read once, an import's too); a
+    link to another site isn't one, and an address inside a longer string stays unseen, as the
+    docstring says. A src or href Jinja writes from anything but url_for('static', ...) is read as
+    an address the test can't read a version in. RED on e4e4d5c9: the first four and the two Jinja
+    cases read nothing."""
     got = [url for _at, url in (_template_urls(text) if where == "template" else _static_urls("x.js", text))]
     assert got == want, f"Read {got} from {text!r}"
