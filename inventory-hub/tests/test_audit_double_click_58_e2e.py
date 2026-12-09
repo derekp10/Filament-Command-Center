@@ -354,6 +354,17 @@ RESET = r"""() => {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }"""
 
+# No audit, as after one this page ended itself (window.noteAuditEnded, quiet: no toast, no
+# log line): a case about a report window starts from none, its fake server's session made
+# inactive first, so the heartbeat noteAuditEnded asks for can't bring the audit back. RESET
+# leaves the audit alone, and a cover case before such a case leaves its audit on: the
+# heartbeat that later told the page it was gone wrote a log line the case counted as its own
+# request, or came after the case's check of the audit ("an audit is on"; Feature-Buglist's
+# 1366x640 item, red in every run of that board as one batch, found 2026-11-25).
+NO_AUDIT = r"""() => {
+    if (state.auditActive) window.noteAuditEnded({ id: state.auditId, why: 'cancel' }, { quiet: true });
+}"""
+
 # The audit this page believes in, its panel up: as a heartbeat that saw it start.
 START = r"""([id]) => {
     state.auditActive = true;
@@ -772,9 +783,10 @@ def _the_report_window_double_clicked(board, rows, control, requests, overlays, 
             board.settle()                      # past the yes's arming
         else:
             board.settle()
-            page.evaluate(RESET)
             server.session = {"active": False, "audit_end": None}
             server.logs = [LOG_ROW]
+            page.evaluate(RESET)
+            page.evaluate(NO_AUDIT)
             page.evaluate("(row) => window._renderLogsPayload({ logs: [row], status: { spoolman: true } }, true)", LOG_ROW)
             page.wait_for_selector(CONTROL_SEL[control])
             page.evaluate("() => { const b = document.getElementById('live-logs'); b.scrollTop = 0; }")
@@ -811,9 +823,10 @@ def _the_report_close_double_clicked(board, rows, requests, overlays, focus, wha
                          + FULL["groups"][1:])
     try:
         board.settle()
-        page.evaluate(RESET)
         server.session = {"active": False, "audit_end": None}
         server.logs = [LOG_ROW]
+        page.evaluate(RESET)
+        page.evaluate(NO_AUDIT)
         # Drawn as the page's own heartbeat draws it, its whole answer, so the next beat finds
         # the same answer and leaves the line as it is. Drawn from a smaller answer, the next
         # beat drew it again, at a moment of its own: the 📝 the keyboard goes back to was
