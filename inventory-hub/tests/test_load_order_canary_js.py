@@ -107,10 +107,20 @@ What it can't see:
     or <math>; `</ x>` is a comment; the text of a <script>, <style>,
     <textarea>, <title>, <noscript>, <iframe>, <xmp>, <noembed> or
     <noframes> is skipped; a <template>'s elements are its content, outside
-    the page; a named character reference outside a short list stays as
-    written), but its tags nest as written: no implied end tags or
-    elements (a <tr> written in a <table> gets no <tbody>, and a <tr> or
-    <td> outside a table is built where a browser drops it). innerHTML
+    the page; and since the check of its fixes, K5: a comment ends at -->
+    or --!>, and <!--> or <!---> at once; a numeric character reference is
+    read with or without its ';', 0, a surrogate or one past U+10FFFF as
+    U+FFFD and 128 to 159 by the Windows-1252 table; <image> is an <img>;
+    <plaintext> holds the rest as text; an <svg>'s <foreignObject>, <desc>
+    or <title>, and MathML's text elements, hold HTML again), except that a
+    named character reference outside a short list, or one written without
+    its ';' (a browser reads &amp and &copy there), stays as written; and
+    its tags nest as written: no implied end tags or elements (a <tr>
+    written in a <table> gets no <tbody>; a <tr> or <td> outside a table, or
+    a <form> inside a <form>, is built where a browser drops it; an element
+    a browser moves out of an <svg> (a <div>) or out of a <table> (foster
+    parenting) stays where it is written; and an end tag a browser makes an
+    element of, </br> or a </p> with no <p> open, builds none). innerHTML
     reads back what the element holds now, its own text first (E4: it gave
     back the last string set, so += dropped children or brought old ones
     back). An element put before one of the templates' own children goes
@@ -326,6 +336,25 @@ def _line(text: str, pos: int) -> int:
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track",
          "wbr"}
 _HEAD_ONLY = {"base", "link", "meta", "noscript", "style", "template", "title"}
+# '/>' closes an element only in these (and the elements themselves), as a browser reads it...
+_FOREIGN = {"svg", "math"}
+# ...but not inside one of these in an <svg> or a <math>, where tags are HTML again.
+_INTEGRATION = {"foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"}
+
+
+def _comment_end(text: str, start: int) -> int:
+    """Where a comment that opened just before `start` ends, as the HTML tokenizer reads
+    it: past its '-->' or '--!>', and at once for '<!-->' and '<!--->' (the check of the
+    review's fixes, K5)."""
+    if text.startswith(">", start):
+        return start + 1
+    if text.startswith("->", start):
+        return start + 2
+    ends = [(at, len(mark)) for mark in ("-->", "--!>") for at in (text.find(mark, start),) if at >= 0]
+    if not ends:
+        return len(text)
+    at, size = min(ends)
+    return at + size
 
 
 class _Dom:
@@ -338,7 +367,12 @@ class _Dom:
     <head> and <body> are implied where the page leaves them out (only a tag
     opens the <body>, not text); a <script>'s own element is left out, and so
     is what a <template>, <textarea>, <style>, <title> or <noscript> holds;
-    an element inside a Jinja block counts once, as written."""
+    an element inside a Jinja block counts once, as written. '/>' closes an
+    element only in an <svg> or a <math> (not in their <foreignObject>,
+    <desc>, <title> or text elements, where tags are HTML again): a browser
+    ignores it on an HTML element, so `<div id="a"/>` holds what follows it
+    (the check of the review's fixes, K5, the rule E5 gave the stub's own
+    reader)."""
 
     def __init__(self):
         self.spec = {"elements": [], "html": -1, "head": -1, "body": -1}
@@ -367,7 +401,17 @@ class _Dom:
             self.spec["body"] = self._add("body", attrs or {}, self.spec["html"])
             self.open = [self.spec["html"], self.spec["body"]]
 
-    def start(self, tag: str, attrs: dict, closed: bool) -> None:
+    def _in_foreign(self) -> bool:
+        """Is the open element an <svg>'s or a <math>'s, outside an integration point?"""
+        tags = [self.spec["elements"][j]["tag"] for j in self.open]
+        for k in range(len(tags) - 1, -1, -1):
+            if tags[k] in _FOREIGN:
+                return True
+            if tags[k] in _INTEGRATION and any(t in _FOREIGN for t in tags[:k]):
+                return False
+        return False
+
+    def start(self, tag: str, attrs: dict, inert: bool, slash: bool = False) -> None:
         if tag == "html":
             self._html(attrs)
         elif tag == "head":
@@ -384,8 +428,9 @@ class _Dom:
                     if self.head_done:  # after </head>, the parser puts it back in <head>
                         self._add(tag, attrs, self.spec["head"])
                         return
+            foreign = tag in _FOREIGN or self._in_foreign()
             k = self._add(tag, attrs, self.open[-1])
-            if not closed and tag not in _VOID:
+            if not (inert or tag in _VOID or (slash and foreign)):
                 self.open.append(k)
 
     def end(self, tag: str) -> None:
@@ -446,7 +491,7 @@ def _scan_tag(text: str, i: int):
             if i < 0:
                 return None
             continue
-        if c in _SPACE or c == "/":  # a '/' right before the '>' closes the tag (an <svg>'s <path />)
+        if c in _SPACE or c == "/":  # a '/' right before the '>' (an <svg>'s <path />; _Dom.start)
             i, slash = i + 1, c == "/"
             continue
         if c == ">":
@@ -551,8 +596,7 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
             return
         line = _line(text, m.start())
         if m.group(0) == "<!--":
-            end = text.find("-->", m.end())
-            pos = len(text) if end < 0 else end + 3
+            pos = _comment_end(text, m.end())
             continue
         if m.group(0) == "{%":
             st = _JINJA_STATEMENT.match(text, m.start())
@@ -595,7 +639,7 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
             if closing:
                 dom.end(tag)
                 continue
-            dom.start(tag, _dom_attributes(tag_attrs), tag in _INERT or slash)
+            dom.start(tag, _dom_attributes(tag_attrs), tag in _INERT, slash)
             if tag in _INERT:
                 pos = _skip_element(text, m.start(), tag)
             continue
@@ -949,7 +993,13 @@ STUB_JS = r"""
   // <noembed> or <noframes> holds only text, which is skipped; a
   // <template>'s elements go into its content. A value's character
   // references are read (numeric ones, and the named ones in ENTITIES, by
-  // their exact case); any other named one stays as written.
+  // their exact case); any other named one stays as written. Since the check
+  // of the review's fixes (K5): a comment ends at --> or --!>, and <!--> or
+  // <!---> at once; a numeric reference needs no ';' and reads 0, a surrogate
+  // or one past U+10FFFF as U+FFFD and 128 to 159 by the Windows-1252 table
+  // (C1_REFS); <image> is an <img>; <plaintext> holds the rest as text; and
+  // an <svg>'s <foreignObject>, <desc> or <title>, or MathML's text elements,
+  // hold HTML again (INTEGRATION).
   const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param',
                              'source', 'track', 'wbr']);
   const TEXT_ONLY = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed',
@@ -958,6 +1008,14 @@ STUB_JS = r"""
   // or a <title>'s is escaped, as a browser writes it.
   const RAW_TEXT = new Set(['script', 'style', 'noscript', 'iframe', 'xmp', 'noembed', 'noframes']);
   const FOREIGN = new Set(['svg', 'math']);
+  const INTEGRATION = new Set(['foreignobject', 'desc', 'title', 'mi', 'mo', 'mn', 'ms', 'mtext',
+                               'annotation-xml']);
+  const C1_REFS = {
+    0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026, 0x86: 0x2020, 0x87: 0x2021,
+    0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160, 0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018,
+    0x92: 0x2019, 0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014, 0x98: 0x02DC,
+    0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A, 0x9C: 0x0153, 0x9E: 0x017E, 0x9F: 0x0178,
+  };
   const ENTITIES = {
     amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'", nbsp: '\u00a0',
     hellip: '\u2026', mdash: '\u2014', ndash: '\u2013', middot: '\u00b7', bull: '\u2022', times: '\u00d7',
@@ -965,11 +1023,13 @@ STUB_JS = r"""
     rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d', larr: '\u2190', rarr: '\u2192', uarr: '\u2191',
     darr: '\u2193',
   };
-  const unescapeHtml = (s) => String(s).replace(/&(#[xX][0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]*);/g, (m, e) => {
-    if (e[0] !== '#') return Object.prototype.hasOwnProperty.call(ENTITIES, e) ? ENTITIES[e] : m;
-    const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return n >= 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : m;
-  });
+  const unescapeHtml = (s) => String(s).replace(
+    /&(?:#([xX])([0-9a-fA-F]+);?|#(\d+);?|([A-Za-z][A-Za-z0-9]*);)/g, (m, x, hex, dec, name) => {
+      if (name !== undefined) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : m;
+      const n = x ? parseInt(hex, 16) : parseInt(dec, 10);
+      if (!(n > 0 && n <= 0x10FFFF) || (n >= 0xD800 && n <= 0xDFFF)) return '\uFFFD';
+      return String.fromCodePoint(C1_REFS[n] || n);
+    });
   const SPACE = /[ \t\n\f\r]/;
   const LETTER = /[A-Za-z]/;
   // A tag's attributes, from just past its name to the '>' that ends it:
@@ -1024,15 +1084,27 @@ STUB_JS = r"""
     const n = text.length;
     const holder = newRec('#fragment', -1);
     const open = [holder];
-    const inForeign = () => open.some((r) => FOREIGN.has(r.tag));
+    const inForeign = () => {
+      for (let k = open.length - 1; k > 0; k--) {
+        if (FOREIGN.has(open[k].tag)) return true;
+        if (INTEGRATION.has(open[k].tag) && open.slice(0, k).some((r) => FOREIGN.has(r.tag))) return false;
+      }
+      return false;
+    };
     let i = 0;
     while (i < n) {
       i = text.indexOf('<', i);
       if (i < 0) break;
       const c = text[i + 1] || '';
       if (text.startsWith('<!--', i)) {
-        const e = text.indexOf('-->', i + 4);
-        i = e < 0 ? n : e + 3;
+        if (text[i + 4] === '>') i += 5;  // <!--> ends at once
+        else if (text.startsWith('->', i + 4)) i += 6;  // and so does <!--->
+        else {
+          const a = text.indexOf('-->', i + 4);
+          const b = text.indexOf('--!>', i + 4);
+          const e = a < 0 ? b : b < 0 ? a : Math.min(a, b);
+          i = e < 0 ? n : e + (e === b ? 4 : 3);
+        }
       } else if (c === '!' || c === '?') {  // a doctype, a CDATA section, ...: a comment, to the next '>'
         const e = text.indexOf('>', i + 2);
         i = e < 0 ? n : e + 1;
@@ -1050,13 +1122,15 @@ STUB_JS = r"""
       } else {
         let j = i + 2;
         while (j < n && !SPACE.test(text[j]) && text[j] !== '/' && text[j] !== '>') j++;
-        const tag = text.slice(i + 1, j).toLowerCase();
+        const named = text.slice(i + 1, j).toLowerCase();
+        const tag = named === 'image' && !inForeign() ? 'img' : named;
         const read = readTag(text, j);
         if (!read) break;
         const r = newRec(tag, -1);
         for (const [a, v] of read.attrs) if (!r.attrs.has(a)) setRecAttr(r, a, v);
         adopt(open[open.length - 1], r);
         i = read.end;
+        if (tag === 'plaintext' && !inForeign()) break;  // the rest is its text
         if (TEXT_ONLY.has(tag) && !inForeign()) {
           const close = textEnd(text, tag, i);
           if (close < 0) break;
@@ -3660,6 +3734,25 @@ STUB_AS_A_BROWSER = r"""
   box.innerHTML = '<svg><path class="p1"/><path class="p2"/></svg><span class="s1"/><i class="s2"></i>';
   if (box.querySelector('path.p2').parentNode.tagName !== 'SVG') fail('/> closes a tag in an svg');
   if (!box.querySelector('span.s1 > i.s2')) fail('/> on an HTML element is ignored');
+  // The check of the review's fixes (K5).
+  box.innerHTML = '<!--><b class="c1"></b><!---><b class="c2"></b><!-- x --!><b class="c3"></b>';
+  if (classes(box.querySelectorAll('b')) !== 'c1 c2 c3') fail("a comment's ends: " + classes(box.querySelectorAll('b')));
+  box.innerHTML = '<i data-a="&#65" data-b="&#x41x" data-c="&#0;" data-d="&#128;" data-e="&#x110000;"'
+    + ' data-f="&#xD800;" data-g="&#129;" data-h="&#;"></i>';
+  const nums = box.firstElementChild;
+  const numbered = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => nums.getAttribute('data-' + k)).join('|');
+  if (numbered !== 'A|Ax|\uFFFD|\u20AC|\uFFFD|\uFFFD|\u0081|&#;') fail('numeric references: ' + JSON.stringify(numbered));
+  box.innerHTML = '<image class="im"><b class="after-image"></b><svg><image class="svg-image"></image></svg>';
+  if (box.querySelector('.im').tagName !== 'IMG' || box.querySelector('.after-image').parentNode !== box)
+    fail('<image> is an <img>');
+  if (box.querySelector('.svg-image').tagName !== 'IMAGE') fail("an <svg>'s <image> stays one");
+  box.innerHTML = '<plaintext><b class="in-plaintext"></b>';
+  if (box.querySelector('.in-plaintext')) fail('<plaintext> holds the rest as text');
+  box.innerHTML = '<svg><foreignObject><textarea><b class="in-textarea"></b></textarea>'
+    + '<div class="fo"/><i class="in-fo"></i></foreignObject><title><div class="t"/><i class="in-t"></i></title></svg>';
+  if (box.querySelector('.in-textarea')) fail('a <textarea> in a <foreignObject> holds text');
+  if (!box.querySelector('div.fo > i.in-fo')) fail('/> in a <foreignObject> is ignored, as in HTML');
+  if (!box.querySelector('div.t > i.in-t')) fail("/> in an <svg>'s <title> is ignored, as in HTML");
 })();
 """
 
@@ -3672,7 +3765,10 @@ def test_the_stub_places_and_reads_html_as_a_browser_does(tmp_path):
     what is there and nothing else; and a script's HTML is read as the HTML
     tokenizer reads it (a repeated attribute's first value, a quote only after
     '=', <noscript>'s text, a void <param>, an unquoted value ending in '/',
-    `</ x>`, named references by their case, /> only in an <svg>)."""
+    `</ x>`, named references by their case, /> only in an <svg>; and since the
+    check of the review's fixes, K5: a comment's ends, numeric references
+    without their ';' and their replacements, <image>, <plaintext>, and HTML
+    in an <svg>'s <foreignObject> and <title>)."""
     templates = _templates(tmp_path, {"page.html": (
         "<!DOCTYPE html>\n<html><head></head>\n<body>\n"
         "<div id=\"host\"><span id=\"anchor\">x</span><span class=\"own2\">y</span></div>\n"
@@ -3685,6 +3781,32 @@ def test_the_stub_places_and_reads_html_as_a_browser_does(tmp_path):
     assert result["errors"] == [], _msg(result["errors"])
 
 
+
+
+def test_the_template_reader_closes_at_slash_only_in_an_svg_and_ends_a_comment_as_a_browser(tmp_path):
+    """A browser ignores '/>' on an HTML element: `<div id="a"/>` stays open and holds what
+    follows it, while an <svg>'s <path/>, and an <svg/> itself, close at once, and an HTML
+    element in the <svg>'s <foreignObject> ignores it again (the check of the review's
+    fixes, K5: the template reader closed every element at '/>', the rule E5 gave only
+    the stub's own reader). A comment ends at '-->' or '--!>', and at once for '<!-->' and
+    '<!--->': read to the next '-->', the page's script was lost."""
+    templates = _templates(tmp_path, {"page.html": (
+        "<!DOCTYPE html>\n<html><head></head>\n<body>\n"
+        "<div id=\"a\"/><span id=\"b\"></span>\n"
+        "<svg id=\"s\"><path id=\"p\"/><g id=\"g\"></g>"
+        "<foreignObject id=\"fo\"><div id=\"d\"/><i id=\"i\"></i></foreignObject></svg>\n"
+        "<svg id=\"s2\"/><em id=\"e\"></em>\n"
+        "<!--><u id=\"c1\"></u><!---><u id=\"c2\"></u><!-- x --!><u id=\"c3\"></u>\n"
+        "<script>window.x = 1;</script>\n"
+        "</body></html>\n")})
+    scripts = read_page_scripts(templates, tmp_path / "static", "page.html")
+    assert len(scripts) == 1, _msg(scripts)
+    elements = scripts[0]["dom"]["elements"]
+    at = {e["attrs"]["id"]: k for k, e in enumerate(elements) if e["attrs"].get("id")}
+    parents = {name: elements[k]["parent"] for name, k in at.items()}
+    want = {"a": scripts[0]["dom"]["body"], "b": at["a"], "s": at["a"], "p": at["s"], "g": at["s"], "fo": at["s"],
+            "d": at["fo"], "i": at["d"], "s2": at["a"], "e": at["a"], "c1": at["a"], "c2": at["a"], "c3": at["a"]}
+    assert parents == want, _msg({name: (parents.get(name), want[name]) for name in want if parents.get(name) != want[name]})
 
 
 def test_the_dom_by_position_on_a_made_up_page(tmp_path):
