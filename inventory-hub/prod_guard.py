@@ -93,6 +93,11 @@ def _norm_host(host):
     return str(mapped if mapped is not None else ip)
 
 
+# What a browser's URL parser drops from anywhere in an address, and from its ends (WHATWG).
+_TAB_OR_NEWLINE = re.compile(r"[\t\r\n]")
+_C0_OR_SPACE = "".join(chr(c) for c in range(0x21))
+
+
 def addr(url):
     """(host, port) of a URL from its parts: the host in _norm_host's spelling, the port as a number
     ('07912' is 7912; the scheme's default when none is written: 80 for http, 443 for https). An
@@ -110,8 +115,13 @@ def addr(url):
     of Group 68's review fixes, H3: with every backslash made a slash first, one backslash or three
     after the scheme held no '//', and read as host 'http' or '' on port 80; and a scheme-less
     address with a backslash at its end read as host '', no port). One that begins with slashes
-    or backslashes ('//192.168.1.29:7912') names its host after them."""
-    text = str(url).strip()
+    or backslashes ('//192.168.1.29:7912') names its host after them.
+
+    A tab, CR or LF anywhere in it is dropped first, as a browser (WHATWG) and urlsplit drop it, and
+    then what a browser strips from its ends (the end check of Group 68, A2: read after the slash
+    rewrite, 'http:<tab>//192.168.1.29:7912' kept a second '//' behind the scheme's, and read as
+    host '' on port 80; 'ht<tab>tp://...' as host 'http')."""
+    text = _TAB_OR_NEWLINE.sub("", str(url)).strip().strip(_C0_OR_SPACE)
     text = _HTTP_SCHEME_RUN.sub(lambda m: m.group(1) + "://", text, count=1)
     text = text.replace("\\", "/")
     if not _SCHEME_AND_HOST.match(text):

@@ -106,6 +106,15 @@ PROD_SPOOLMAN = [
     "//192.168.1.29:7912",                            # with no scheme, as a page's link reads it
     "\\\\192.168.1.29:7912",
     "///192.168.1.29:7912",
+    # A tab, CR or LF anywhere is dropped before anything else is read, as a browser and urlsplit
+    # drop it. Read after the slash rewrite, it left a second '//' behind the scheme's, and the
+    # guard read host '' or 'http': not prod (the end check of Group 68, A2; requests refuses each).
+    "http:\t//192.168.1.29:7912",
+    "http:\n//192.168.1.29:7912",
+    "https:\r\n//192.168.1.29:7912",
+    "ht\ttp://192.168.1.29:7912",
+    "http:\t\\192.168.1.29:7912",
+    "http://192.168.1.29:79\t12",
 ]
 NOT_PROD_SPOOLMAN = [
     "http://192.168.1.29:7913",                  # dev Spoolman
@@ -113,6 +122,7 @@ NOT_PROD_SPOOLMAN = [
     "http://localhost:7913",
     "http://192.168.1.29",                       # port 80
     "http://localhost:8000",
+    "http:\t//192.168.1.29:7913",                # a tab after dev's scheme (A2)
 ]
 PROD_FCC = [
     "http://192.168.1.29:8000",
@@ -128,6 +138,8 @@ PROD_FCC = [
     "http://192.168.1.29:8000\\@localhost:8000/..",   # a backslash ends the host (A2)
     "http:\\192.168.1.29:8000",                       # one backslash after the scheme (H3)
     "http:/TRUENAS:8000",
+    "http:\t//192.168.1.29:8000",                     # a tab after the scheme (A2)
+    "h\nttp://192.168.1.29:8000",
 ]
 NOT_PROD_FCC = [
     "http://localhost:8000",                     # dev FCC
