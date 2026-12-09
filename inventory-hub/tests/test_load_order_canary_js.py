@@ -39,11 +39,19 @@ How (node's `vm`: no browser, no container, so it runs under --offline):
      first planted on window as an accessor that records who read it and
      returns undefined. The defining script's own definition replaces it (a
      const / let / class shadows it), so a read recorded while an EARLIER
-     script runs is an early read.
+     script runs is an early read. Pass 3 does the same with each script's
+     zero-delay timers run only once the next script has loaded, as a browser
+     may when that script was fetched ahead, so a read by the next script of
+     a name only such a timer defines is recorded, and a throw only that
+     order makes is a failure (the check of the review's fixes, K3: pass 2
+     ran the timers early and held what they set from the next script,
+     dropping it when that script set the name itself, so `X = X || {}` in
+     both lost the timer's members, and a later script's correct call threw
+     there, a red nothing could allow).
 The stub runs only what runs at load: document.readyState is 'loading' while
 the scripts run, fetch never answers, and of the events only DOMContentLoaded
-and load fire, once, after every script (pass 1 only: pass 2 never fires them,
-so a read inside a handler is never charged to anyone). Promise callbacks run
+and load fire, once, after every script (pass 1 only: passes 2 and 3 never fire
+them, so a read inside a handler is never charged to anyone). Promise callbacks run
 when each script ends, as at the browser's microtask checkpoint, and so do the
 zero-delay timers it queued (setTimeout / setInterval with no delay or one
 <= 0; an interval once; then up to two rounds of the ones they queue): while
@@ -182,7 +190,7 @@ What it can't see:
     moved to a later file while an earlier one reads state.X at load is not
     seen (only names on window and top-level declarations are planted);
   - an `'X' in window` / hasOwnProperty / getOwnPropertyDescriptor check of a
-    name pass 2 planted: the accessor is there, so the check says "present"
+    name passes 2 and 3 planted: the accessor is there, so the check says "present"
     before the defining script has run. The check itself records nothing; a
     read of X the code then makes is reported, although a browser would have
     skipped it (FCC has no such check today).
@@ -1835,7 +1843,7 @@ function describe(e, phase) {
   return { message, at, stack: frames.slice(0, 5) };
 }
 
-let current = -1;     // the script running now; pass 2 charges every read to it
+let current = -1;     // the script running now; passes 2 and 3 charge every read to it
 let inTimer = false;  // running one of its zero-delay timers
 let sink = null;      // where a promise rejected now is filed: { list, script, phase }
 process.on('unhandledRejection', (reason) => {
@@ -1862,7 +1870,10 @@ function runOne(env, i, errors) {
 // promise it rejected is reported while it is still the script charged, then
 // runs the zero-delay timers it queued. between(), if given, runs before
 // those timers (pass 1 files there what the script itself defined).
-async function load(env, i, errors, diagnostics, between) {
+// Loads script i: its code, the microtasks it queued, then its zero-delay timers;
+// or, with keepTimers, hands its zero-delay timers back unrun (pass 3 runs them
+// once the next script has loaded, run_late).
+async function load(env, i, errors, diagnostics, between, keepTimers) {
   current = i;
   sink = { list: errors, script: scripts[i].name, phase: 'promise' };
   env.stub.running(scripts[i].name);
@@ -1870,7 +1881,19 @@ async function load(env, i, errors, diagnostics, between) {
   runOne(env, i, errors);
   await tick();
   if (between) between();
-  await fireTimers(env, diagnostics, () => scripts[i].name);
+  const kept = keepTimers ? env.stub.takeTimers() : null;
+  if (!keepTimers) await fireTimers(env, diagnostics, () => scripts[i].name);
+  current = -1;
+  sink = null;
+  return kept;
+}
+
+// Runs the zero-delay timers script i queued, charged to it, once a later
+// script has loaded (pass 3): each a timer of its own (inTimer), with the
+// rounds of the ones they queue.
+async function runLate(env, i, timers) {
+  current = i;
+  await fireTimers(env, [], () => scripts[i].name, undefined, timers);
   current = -1;
   sink = null;
 }
@@ -1882,11 +1905,12 @@ const TIMER_CAP = 100;   // timers run at a time, at most
 // microtasks it queues), or those an event's handlers queued, once they have
 // all run. what(t) names a timer, for a throw in it and for what it queues;
 // a throw in one is a diagnostic, not a load error. done(name), if given, is
-// told each one's name once it and its microtasks have run.
-async function fireTimers(env, diagnostics, what, done) {
+// told each one's name once it and its microtasks have run. first, if given,
+// is the first round's batch (timers taken earlier), in place of the queue.
+async function fireTimers(env, diagnostics, what, done, first) {
   let fired = 0;
   for (let round = 0; round < TIMER_ROUNDS; round++) {
-    const batch = env.stub.takeTimers();
+    const batch = round === 0 && first ? first : env.stub.takeTimers();
     if (!batch.length) break;
     for (const t of batch.slice(0, TIMER_CAP - fired)) {
       fired += 1;
@@ -2222,38 +2246,31 @@ async function pass1() {
   return { errors, diagnostics, definers, lexical, onWindowLater, handlerOf, overlaps, spans, timerNames };
 }
 
-// Pass 2: every defined name planted on window, each read charged to the
-// script running when it happens, with the line it was read at. A script's
-// read of a name it defines itself also keeps the outermost frame of the
-// page's own code under it (the whole stack is taken for those), which says
-// whether the read was made while the statement declaring the name ran. A
-// name only a zero-delay timer defines stays planted through the next
-// script's own load-time code once the timer has set it (a browser may run
-// the timer only after that script has loaded): those reads are recorded and
-// get undefined, while every other read gets the value the timer set. Only
-// the definer's own timer's write is held so: any other write (the next
-// script setting the name itself) is that script's value from then on, as it
-// is in a browser whichever runs first (Group 68's review, E1: the next
-// script's own write was held too, so it read back undefined and threw).
-async function pass2(definers, timerNames) {
+// Passes 2 and 3: every defined name planted on window, each read charged to
+// the script running when it happens, with the line it was read at. A
+// script's read of a name it defines itself also keeps the outermost frame of
+// the page's own code under it (the whole stack is taken for those), which
+// says whether the read was made while the statement declaring the name ran.
+// The first write of a name makes it a plain property, whoever writes it.
+// Pass 2 runs each script's zero-delay timers once it has loaded, as pass 1
+// does; pass 3 runs them only once the next script has loaded too (late), as
+// a browser may when that script was fetched ahead, so the next script reads
+// a name only such a timer defines before the timer sets it, and a value
+// both set is whatever that order leaves (the check of the review's fixes,
+// K3: pass 2 ran the timers early and held the value they set from the next
+// script, then dropped it when that script set the name itself, so a
+// namespace both made with `X = X || {}` lost the timer's members). Group
+// 68's review, E1: the next script's own write was held too, so it read back
+// undefined and threw; a write is its writer's in either order.
+async function plantedPass(definers, late) {
   const env = freshContext();
   const errors = [];
   const reads = [];
   for (const [name] of definers) {
     if (Object.prototype.hasOwnProperty.call(env.sandbox, name)) continue;
-    const definer = definers.get(name);
-    const timerName = timerNames.has(name);
-    let held = false;
-    let heldValue;
     Object.defineProperty(env.sandbox, name, {
       configurable: true, enumerable: false,
       get() {
-        if (held && !(current === definer + 1 && !inTimer)) {
-          if (current > definer + 1) {  // past the next script: a plain property from now on
-            Object.defineProperty(env.sandbox, name, { value: heldValue, writable: true, configurable: true, enumerable: true });
-          }
-          return heldValue;
-        }
         if (current < 0) return undefined;
         const own = definers.get(name) === current;
         const limit = Error.stackTraceLimit;
@@ -2264,12 +2281,17 @@ async function pass2(definers, timerNames) {
         return undefined;
       },
       set(value) {
-        if (timerName && current === definer && inTimer) { held = true; heldValue = value; return; }
         Object.defineProperty(env.sandbox, name, { value, writable: true, configurable: true, enumerable: true });
       },
     });
   }
-  for (let i = 0; i < scripts.length; i++) await load(env, i, errors, []);
+  let waiting = null;  // pass 3: the timers the script before queued
+  for (let i = 0; i < scripts.length; i++) {
+    const kept = await load(env, i, errors, [], undefined, late);
+    if (waiting) await runLate(env, waiting[0], waiting[1]);
+    waiting = late ? [i, kept] : null;
+  }
+  if (waiting) await runLate(env, waiting[0], waiting[1]);
   return { errors, reads };
 }
 
@@ -2308,12 +2330,13 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     return;
   }
   const one = await pass1();
-  const two = await pass2(one.definers, one.timerNames);
+  const two = await plantedPass(one.definers, false);
+  const three = await plantedPass(one.definers, true);
   const early = [];
   const late = [];
   const seen = new Set();
   let selfReads = 0;
-  for (const [name, reader, at, timer, outer] of two.reads) {
+  for (const [name, reader, at, timer, outer] of [...two.reads, ...three.reads]) {
     let definer = one.definers.get(name);
     let lexical = one.lexical.has(name);
     // A name only a zero-delay timer of its definer defined (Group 68.10): a
@@ -2382,10 +2405,11 @@ function inItsDeclaration(spans, i, name, outer, timer) {
     order: scripts.map((s) => s.name),
     errors: one.errors,
     errors_pass2: two.errors,
+    errors_pass3: three.errors,
     diagnostics: one.diagnostics,
     early_reads: early,
     late_reads: late,
-    reads_recorded: two.reads.length,
+    reads_recorded: two.reads.length + three.reads.length,
     self_reads: selfReads,
     definers,
     lexical: [...one.lexical],
@@ -2497,17 +2521,20 @@ def early_read_problems(result: dict, allowed: dict) -> list:
     return out
 
 
-def pass2_problems(result: dict) -> list:
-    """The scripts that throw while they load only in the second pass, where a
-    name only a zero-delay timer of the script before defines is still
-    undefined while they load, as it is when a browser runs that timer only
-    once they have loaded (Group 68's review, E1: nothing read the second
-    pass's throws, and each one stops its script, so every read it would make
-    after the throw went unjudged). A script that throws in the first pass is
-    reported there."""
+def late_timer_problems(result: dict) -> list:
+    """The scripts that throw while they load only in the third pass, which runs
+    each script's zero-delay timers once the next script has loaded, as a
+    browser may: a name only a zero-delay timer of the script before defines is
+    still undefined while they load (Group 68's review, E1: nothing read these
+    throws, and each one stops its script, so every read it would make after
+    the throw went unjudged). A script that throws in the first pass is
+    reported there. The second pass's throws are no failure: it runs the
+    timers as the first pass does (the check of the review's fixes, K3: they
+    were read from a second pass that emulated the late order, and a correct
+    page could throw there)."""
     first = {e["script"] for e in result["errors"]}
     out = []
-    for e in result.get("errors_pass2", []):
+    for e in result.get("errors_pass3", []):
         if e["script"] in first:
             continue
         names = sorted({r["name"] for r in result["early_reads"]
@@ -2655,7 +2682,7 @@ def test_each_allowed_early_read_is_still_read_early_and_says_why(page_load):
 
 
 def test_no_script_throws_only_when_a_zero_delay_timer_runs_late(page_load):
-    problems = pass2_problems(page_load)
+    problems = late_timer_problems(page_load)
     assert not problems, _msg(
         "These scripts throw while they load if the script before them runs its zero-delay timers only "
         "once they have loaded, as a browser may (a script fetched ahead runs without a wait):",
@@ -3424,14 +3451,13 @@ def test_a_timer_queued_by_a_timer_defines_after_the_next_script_too(page_script
 
 
 def test_the_next_scripts_own_write_of_a_timer_name_is_its_own(page_scripts, load_dir):
-    """The second pass holds the value a zero-delay timer gives a name from the
-    next script (a browser may run the timer only once that script has
-    loaded), but only the definer's own timer's write: the next script's own
-    write of the name is its value from then on, as in a browser whichever
-    runs first (Group 68's review, E1: its own write was held too, so it read
-    back undefined, threw in the second pass, which nothing read, and every
-    read after the throw went unjudged). The namespace idiom is one early read,
-    and a later script's name read after it is still judged."""
+    """The third pass runs a zero-delay timer only once the next script has
+    loaded, as a browser may, so the next script's own write of a name the
+    timer sets is its value until the timer runs (Group 68's review, E1: the
+    late order was emulated, its own write was held too, so it read back
+    undefined, threw where nothing read it, and every read after the throw
+    went unjudged). The namespace idiom is one early read, and a later
+    script's name read after it is still judged."""
     queuer = "FAKE queueing a timer that makes fakeShared and fakeNs"
     nxt = "FAKE right after it writing them itself"
     last = "FAKE defining fakeLater"
@@ -3445,17 +3471,40 @@ def test_the_next_scripts_own_write_of_a_timer_name_is_its_own(page_scripts, loa
                            "if (window.fakeLater) {}", nxt, after=queuer)
     page = with_fake(page, "window.fakeLater = 1;", last, after=nxt)
     result = run_page(page, load_dir, "timer-name-own-write")
-    assert result["errors"] == [] and result.get("errors_pass2") == [], _msg(result["errors"], result.get("errors_pass2"))
+    assert result["errors"] == [] and result.get("errors_pass3") == [], _msg(result["errors"], result.get("errors_pass3"))
     assert _early(result) == {(nxt, "fakeNs", queuer), (nxt, "fakeLater", last)}, _msg(
         "Only the idiom's read of fakeNs and the read of a later script's name are early (not the next "
         "script's read of its own fakeShared).", result["early_reads"])
-    assert pass2_problems(result) == [], _msg(pass2_problems(result))
+    assert late_timer_problems(result) == [], _msg(late_timer_problems(result))
+
+
+def test_a_namespace_a_timer_and_the_next_script_both_make_keeps_both_members(page_scripts, load_dir):
+    """A zero-delay timer and the next script that each run `X = X || {}` and add
+    a member leave both members whichever runs first, so a later script's call
+    of the timer's member works (the check of the review's fixes, K3: pass 2
+    ran the timer early and held what it set from the next script, then
+    dropped it when that script set the name itself, so the later script
+    threw there, a red nothing could allow). The third pass runs the timer
+    once the next script has loaded; nothing is held or replayed. The next
+    script's guarded read of the name is the one early read."""
+    queuer = "FAKE queueing a timer that adds fakeNsK3.init"
+    nxt = "FAKE right after it adding fakeNsK3.other"
+    last = "FAKE calling fakeNsK3.init"
+    page = with_fake(page_scripts, "setTimeout(() => { window.fakeNsK3 = window.fakeNsK3 || {}; "
+                     "fakeNsK3.init = () => 1; }, 0);", queuer, after="js/modules/titlebar_prefs.js")
+    page = with_fake(page, "window.fakeNsK3 = window.fakeNsK3 || {};\nfakeNsK3.other = 2;", nxt, after=queuer)
+    page = with_fake(page, "if (fakeNsK3.init() !== 1 || fakeNsK3.other !== 2) throw new Error('lost a member');",
+                     last, after=nxt)
+    result = run_page(page, load_dir, "timer-shared-namespace")
+    assert result["errors"] == [] and result.get("errors_pass3") == [], _msg(result["errors"], result.get("errors_pass3"))
+    assert late_timer_problems(result) == [], _msg(late_timer_problems(result))
+    assert _early(result) == {(nxt, "fakeNsK3", queuer)}, _msg(result["early_reads"])
 
 
 def test_a_throw_only_a_late_zero_delay_timer_causes_is_reported(page_scripts, load_dir):
     """The next script calls a function only the script before it defines,
     in a zero-delay timer: fine when the timer runs first (the first pass), a
-    throw when it runs once the next script has loaded (the second pass, as a
+    throw when it runs once the next script has loaded (the third pass, as a
     browser may). The throw is its own failure (Group 68's review, E1), so
     allowing the early read can't hide it, nor a later name read after it."""
     queuer = "FAKE queueing a timer that defines fakeLateFn"
@@ -3465,8 +3514,8 @@ def test_a_throw_only_a_late_zero_delay_timer_causes_is_reported(page_scripts, l
     page = with_fake(page, "fakeLateFn();", nxt, after=queuer)
     result = run_page(page, load_dir, "timer-late-throw")
     assert result["errors"] == [], _msg(result["errors"])
-    assert [e["script"] for e in result.get("errors_pass2", [])] == [nxt], _msg(result.get("errors_pass2"))
-    problems = pass2_problems(result)
+    assert [e["script"] for e in result.get("errors_pass3", [])] == [nxt], _msg(result.get("errors_pass3"))
+    problems = late_timer_problems(result)
     assert len(problems) == 1 and problems[0].startswith(f"  - {nxt} throws while it loads"), _msg(problems)
     assert "(fakeLateFn: only a zero-delay timer of the script before it defines it)" in problems[0], _msg(problems)
     assert early_read_problems(result, {(nxt, "fakeLateFn"): "allowed, for this test"}) == [], _msg(result["early_reads"])
