@@ -1340,9 +1340,11 @@ window.commitBulkMove = () => {
     // What a tile says about a spool's label (Group 58.2). A missing status on a spool
     // nobody has reached yet says nothing: that is most spools, as on the search cards
     // (58.5). A found spool with a real label read and no status: the check failed.
+    // Group 69.6b: a spool found by a scanner's read of its old label (a link to the old
+    // sheet, `old_label`) says so: an old label was read, but no FCC label.
     const _labelWords = (row, found) => {
         const words = [];
-        if (found && !row.label_read) words.push('✅ found, no label read');
+        if (found && !row.label_read) words.push(row.old_label ? '✅ found by its old label' : '✅ found, no label read');
         if (row.label_status === true) words.push('🏷️ needs a label');
         else if (found && row.label_read && row.label_status === null) words.push('label status unknown');
         return words;
@@ -1511,6 +1513,12 @@ window.commitBulkMove = () => {
         const tag = `#${row.id}`;
         if (row.flagged_here) return `${tag} is marked: it needs a label`;
         if (row.label_status === true) return `${tag} is still flagged for a new label`;
+        // Group 69.6b (Derek's call 2, (c)): its old label was read, which is no FCC label.
+        if (row.old_label) {
+            return row.label_status === false
+                ? `${tag} was found by its old label, not its FCC label`
+                : `${tag} was found by its old label: it has no FCC label yet`;
+        }
         if (!row.label_read) return `No label was read for ${tag}`;
         if (row.label_status === null) return `${tag}'s label was read, but FCC couldn't confirm it`;
         return `${tag}'s label was read`;

@@ -5994,8 +5994,31 @@ AUDIT_GONE_WHY = "no longer in Spoolman"
 
 # How a spool was found (the session's `found_by`): by a real read of its label, or
 # by anything else (a typed id, an SPL: label, a bare number, a search card, a tile).
+# Group 69.6b: or by a scanner's read of its OLD label, a link to a row of Derek's old
+# spreadsheet (sheet_link_row), which is no FCC label read and writes nothing.
 AUDIT_FOUND_BY_LABEL = "label"
 AUDIT_FOUND_NO_LABEL = "no_label"
+AUDIT_FOUND_BY_OLD_LABEL = "old_label"
+AUDIT_OLD_LABEL_HOW = "by its old label"
+
+
+def sheet_link_row(text):
+    """The row a scan of an old spreadsheet label names, or None (Group 69.6b; Derek,
+    2026-12-09: "NO QR CODES EXIST WITH LEG:! ... Legacy QR codes will have a QR that
+    links to the old google Sheet Link, which contains the legacy ID in the link, because
+    it links to a row in the sheet, the RowID and the ID are the same"). resolve_scan's
+    link branch (6) reads such a link by its `range=<row>`; this is that one test, for
+    the audit's words. A typed LEG: / LEGACY: / OLD: is FCC's own shortcut for a legacy
+    id, never a label, so it is no old label read."""
+    raw = str(text or '').strip().strip('"').strip("'")
+    lower = raw.lower()
+    if not any(x in lower for x in ['http', 'www.', '.com', 'google', '/', '\\', '{', '}', '[', ']']):
+        return None
+    if re.search(r'prusament\.com/spool/', raw, re.IGNORECASE):
+        return None
+    m = re.search(r'range=(\d+)', urllib.parse.unquote(raw), re.IGNORECASE)
+    return m.group(1) if m else None
+
 
 # What other scans are told during an audit. A failed resolve_scan passes its own
 # words instead (`msg`). An ambiguous legacy label never gets here: it skips the
@@ -6700,6 +6723,8 @@ def _audit_found_words(sid, how):
     #57 (12 left)" (Derek, 2026-11-03: a find on screen must never pass for a label)."""
     if how is None:
         return f"Found #{sid}"
+    if how == AUDIT_OLD_LABEL_HOW:      # Group 69.6b: an old label was read, no FCC label
+        return f"Found #{sid} {AUDIT_OLD_LABEL_HOW}"
     return f"Found #{sid}{' ' + how if how else ''}, no label read"
 
 

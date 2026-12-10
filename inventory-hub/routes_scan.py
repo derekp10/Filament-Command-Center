@@ -1713,6 +1713,14 @@ AUDIT_FIND_SOURCE = 'audit_find'
 SEARCH_CARD_SOURCE = 'search'
 
 
+def _is_old_label_read(source, text):
+    """A scanner's read of a spool's OLD label: a link to a row of Derek's old
+    spreadsheet (logic.sheet_link_row), the only old label there is (Group 69.6b: FCC
+    prints no LEG: QR, and a typed LEG: is FCC's own shortcut, read as typing). It is
+    no FCC label read, so it confirms nothing; the audit says how the spool was found."""
+    return source == 'barcode' and logic.sheet_link_row(text) is not None
+
+
 def _audit_find_how(source, text):
     """How a spool scan the audit takes found its spool, for the find's Activity Log
     line and `heard` (logic._audit_found_words): None for a real read of its label
@@ -1725,6 +1733,8 @@ def _audit_find_how(source, text):
     search card's click during an audit with the panel hidden read "with Find a spool"."""
     if _is_label_read(source, str(text or '')):
         return None
+    if _is_old_label_read(source, text):
+        return logic.AUDIT_OLD_LABEL_HOW        # Group 69.6b: "Found #57 by its old label"
     if source == AUDIT_FIND_SOURCE:
         return "with Find a spool"
     if source == SEARCH_CARD_SOURCE:
@@ -1803,6 +1813,18 @@ def _verify_spool_label(sid, data, source, text, quiet=False):
         f"❌ Failed to verify Spool #{sid} label: {html.escape(str(err), quote=False)}", "ERROR", "ff4444"
     )
     return 'failed'
+
+
+def _audit_old_label_note(sid, source, text):
+    """Group 69.6b (Derek's call 2, (c): "Say it, write nothing"): a spool the audit took
+    by a scanner's read of its old label is noted so (`found_by`), so the panel says
+    "found by its old label" where it said "no label read". Nothing is written. A real
+    label read of the same spool, before or after, wins (_audit_label_check)."""
+    if not _is_old_label_read(source, text):
+        return
+    found_by = state.AUDIT_SESSION.setdefault('found_by', {})
+    if found_by.get(str(sid)) != logic.AUDIT_FOUND_BY_LABEL:
+        found_by[str(sid)] = logic.AUDIT_FOUND_BY_OLD_LABEL
 
 
 def _audit_label_check(sid, source, text):
@@ -1944,6 +1966,7 @@ def api_identify_scan():
                 trouble = _audit_label_check(res.get('id'), source, text)
                 if trouble:
                     answer['warning'] = trouble
+                _audit_old_label_note(res.get('id'), source, text)
             return jsonify(answer)
 
     # Group 58.2: "Needs a label" means the last spool an audit found, so with no
