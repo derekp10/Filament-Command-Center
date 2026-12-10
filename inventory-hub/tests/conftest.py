@@ -13,8 +13,10 @@ Usage:
   calls `own_the_buffer` (tests/test_shared_buffer_68_7.py holds every test to
   both), and since the check of the end check's fixes every context is owned
   at its birth all the same (`_own_every_context_at_birth`), so a page that
-  check can't see is owned too, and a request a test sends that would write
-  dev's buffer is refused unsent (`DevBufferWrite`).
+  check can't see is owned too, a request a test sends that would write
+  dev's buffer is refused unsent (`DevBufferWrite`), and a route handler that
+  passes its page's buffer request on to dev reaches the page's own buffer
+  instead, and fails its test (`_no_buffer_request_passed_on`).
 
 Fixtures keep existing tests working unchanged — they only take effect when
 imported or requested explicitly.
@@ -953,10 +955,11 @@ def context(context, request):
     context route a test adds later, so a test's own `own_the_buffer(page,
     initial)` and a harness that answers the buffer on the context itself both
     still win. A route handler that passes a request on uses `route.fallback()`,
-    which reaches this one; `route.continue_()` and `route.fetch()` send it to
-    dev past it (tests/test_shared_buffer_68_7.py holds every handler that could
-    see the buffer to that). A test that means dev's buffer carries
-    `@pytest.mark.shared_buffer`, reads dev's buffer first and leaves it as it
+    which reaches this one; `route.continue_()` and `route.fetch()` would send it
+    to dev past it (tests/test_shared_buffer_68_7.py holds every handler that could
+    see the buffer to that, and conftest answers such a continue_() or fetch()
+    from this buffer instead, failing the test: N9). A test that means dev's
+    buffer carries `@pytest.mark.shared_buffer`, reads dev's buffer first and leaves it as it
     found it. The server's own buffer (state.GLOBAL_BUFFER) is still dev's: a
     test whose scan the server answers from it answers that scan in the page.
     pytest-playwright made this context through Browser.new_context, which owns
@@ -1276,9 +1279,11 @@ class DevBufferWrite(AssertionError):
 _FCC_PORT = (prod_guard.addr(DEFAULT_BASE_URL) or ("", 8000))[1]
 
 
-def devs_buffer_write(method, url, item):
+def devs_buffer_write(method, url, item, page=False):
     """What `method url`, sent while `item` (the running test, or None) runs, would do to
-    dev FCC's shared scan buffer ("empties", "replaces"), or None."""
+    dev FCC's shared scan buffer ("empties", "replaces"), or None. A page's own request
+    that a route handler passes on (`page`) reads it too ("reads"): the page's buffer is
+    its context's own (N9)."""
     import posixpath
     import re
     from urllib.parse import unquote
@@ -1288,10 +1293,11 @@ def devs_buffer_write(method, url, item):
     text = url.decode("utf-8", "replace") if isinstance(url, (bytes, bytearray)) else str(url)
     parts = urlsplit(text)
     path = posixpath.normpath(re.sub(r"/{2,}", "/", "/" + unquote(parts.path))).rstrip("/").lower()
+    verb = str(method or "GET").upper()
     if path == "/api/buffer/clear":
         what = "empties"
-    elif path == "/api/state/buffer" and str(method or "GET").upper() == "POST" and owns_its_buffer(item):
-        what = "replaces"
+    elif path == "/api/state/buffer" and owns_its_buffer(item) and (verb == "POST" or page):
+        what = "replaces" if verb == "POST" else "reads"
     else:
         return None
     if parts.netloc:
@@ -1343,7 +1349,7 @@ def _refuse_devs_buffer_writes() -> None:
         send_checked.fcc_refuses_buffer_writes = True
         requests.Session.send = send_checked
     try:
-        from playwright.sync_api import APIRequestContext
+        from playwright.sync_api import APIRequestContext, Route
     except ImportError:
         return
     for name, verb in (("fetch", None), ("get", "GET"), ("post", "POST"), ("put", "PUT"),
@@ -1351,6 +1357,151 @@ def _refuse_devs_buffer_writes() -> None:
         call = getattr(APIRequestContext, name)
         if not getattr(call, "fcc_refuses_buffer_writes", False):
             setattr(APIRequestContext, name, _checked_request(call, verb))
+    for name in ("continue_", "fetch"):
+        call = getattr(Route, name)
+        if not getattr(call, "fcc_refuses_buffer_writes", False):
+            setattr(Route, name, _guarded_pass(call, name))
+    for name in ("fulfill", "abort", "fallback"):
+        call = getattr(Route, name)
+        if not getattr(call, "fcc_refuses_buffer_writes", False):
+            setattr(Route, name, _unless_settled(call))
+
+
+# The check of the end check's fixes (N9): tests/test_shared_buffer_68_7.py follows a route
+# handler to each function it hands the route to, and a hand-on it can't follow (a route taken
+# out of *args or **kw by a subscript, a factory's decorated inner handler) passed while the
+# handler sent the page's buffer request past the page's own buffer to dev. So Route.continue_
+# and Route.fetch are judged as they go: the page's request for dev FCC's shared scan buffer (a
+# read or a save of it, in a test not marked shared_buffer, or a clear, in any) is never passed
+# on. Either falls back instead, so the page's own buffer answers it as route.fallback() would;
+# a fetch() hands its handler an empty answer that sent nothing (_RefusedFetch), and what that
+# handler call does with the route after it does nothing (the next handler, the page's own
+# buffer, gets the route as Playwright hands it on); and either fails the test at its end,
+# naming the request (_no_buffer_request_passed_on). Never an exception in the handler: one
+# there closes Playwright's whole connection, the session's browser with it.
+_REFUSED_PASSES = []
+
+
+class _RefusedFetch:
+    """What a refused route.fetch() hands its handler: an empty JSON answer that sent
+    nothing (the page's own buffer answered the page). The test fails at its end, so what the
+    handler makes of it doesn't matter."""
+    status = 200
+    status_text = "OK"
+    ok = True
+    headers = {"content-type": "application/json"}
+    headers_array = [{"name": "content-type", "value": "application/json"}]
+
+    def __init__(self, route, kwargs):
+        try:
+            self.url = kwargs.get("url") or route.request.url
+        except Exception:  # noqa: BLE001 - a route Playwright can't describe
+            self.url = kwargs.get("url") or ""
+
+    def body(self):
+        return b"[]"
+
+    def text(self):
+        return "[]"
+
+    def json(self):
+        return []
+
+    def dispose(self):
+        return None
+
+
+def _route_pass(route, how, kwargs):
+    """Why `route.<how>(**kwargs)`, called by a test's route handler, would pass the page's
+    request for dev's buffer on to dev (and the record of it), or None."""
+    item = _BUFFER_TEST[0]
+    try:
+        request = route.request
+        method = kwargs.get("method") or request.method
+        url = kwargs.get("url") or request.url
+    except Exception:  # noqa: BLE001 - a route Playwright can't describe: nothing to judge
+        return None
+    what = devs_buffer_write(method, url, item, page=True)
+    if not what:
+        return None
+    why = (f"{item.nodeid}: a route handler passed the page's {str(method).upper()} {url} on with "
+           f"route.{how}(), which {what} the scan buffer every dashboard on dev shares")
+    _REFUSED_PASSES.append(why)
+    return why
+
+
+def _handler_call():
+    """The route handler call running now: the sync API runs each in a greenlet of its own."""
+    try:
+        import greenlet
+    except ImportError:   # no sync API here
+        return None
+    return greenlet.getcurrent()
+
+
+def _answered_here(route):
+    """Whether conftest answered `route` itself in the handler call running now. Playwright
+    hands the same route to the next handler once one falls back, so the mark holds in that
+    call only: the next handler (the page's own buffer) answers it as usual."""
+    mark = getattr(route, "_fcc_answered_in", None)
+    return mark is not None and mark is _handler_call()
+
+
+def _guarded_pass(call, how):
+    """`call` (Route.continue_ or Route.fetch), never passing the page's buffer request on."""
+    import functools
+
+    @functools.wraps(call)
+    def passed(self, *args, **kwargs):
+        if _answered_here(self):
+            return _RefusedFetch(self, kwargs) if how == "fetch" else None
+        why = _route_pass(self, how, kwargs)
+        if not why:
+            return call(self, *args, **kwargs)
+        try:
+            self.fallback(**{k: v for k, v in kwargs.items() if k in ("url", "method", "headers", "post_data")})
+        except Exception:  # noqa: BLE001 - a route already handled: the test fails at its end anyway
+            pass
+        self._fcc_answered_in = _handler_call()
+        return _RefusedFetch(self, kwargs) if how == "fetch" else None
+    passed.fcc_refuses_buffer_writes = True
+    return passed
+
+
+def _unless_settled(call):
+    """`call` (Route.fulfill, .abort or .fallback), doing nothing in a handler call whose
+    route conftest answered itself (_guarded_pass): it goes on as if its fetch() had answered."""
+    import functools
+
+    @functools.wraps(call)
+    def unless(self, *args, **kwargs):
+        if _answered_here(self):
+            return None
+        return call(self, *args, **kwargs)
+    unless.fcc_refuses_buffer_writes = True
+    return unless
+
+
+@pytest.fixture(autouse=True)
+def _no_buffer_request_passed_on():
+    """N9: a test whose route handler passed its page's request for dev's scan buffer on fails
+    at its end, naming each; conftest answered each continue_() and fetch() from the page's own
+    buffer instead, so nothing reached dev."""
+    del _REFUSED_PASSES[:]
+    yield
+    say_refused_passes()
+
+
+def say_refused_passes():
+    """Raise DevBufferWrite naming each pass recorded since the test began, once each, and
+    forget them (what _no_buffer_request_passed_on runs at a test's end)."""
+    refused = list(dict.fromkeys(_REFUSED_PASSES))
+    del _REFUSED_PASSES[:]
+    if refused:
+        raise DevBufferWrite(
+            "\n".join(refused) + "\nconftest answered each from the page's own buffer instead, so "
+            "nothing reached dev (the check of the end check's fixes, N9). Pass the page's request on "
+            "with route.fallback(), which reaches its own buffer, or answer it in the handler.")
 
 
 _refuse_devs_buffer_writes()

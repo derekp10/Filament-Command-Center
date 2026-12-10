@@ -78,8 +78,13 @@ saves; and a test marked `shared_buffer` reaches dev's buffer and leaves it as
 it found it.
 
 What the source check can't see: a route held by code the handler doesn't hand
-it to, a method of self taken by its name from any class in the file before the
-calling class's own bases in a test module it imports (B6), a pattern
+it to, a route taken out of a *args or **kw parameter by a subscript (`args[0]`,
+`kw["route"]`) and handed on, a factory's decorated inner handler (the check of
+the end check's fixes, N9: each passed; conftest judges every route.continue_()
+and route.fetch() as it goes, answering a pass of the page's buffer request from
+its own buffer instead, and fails the test), a method of self taken by
+its name from any class in the file before the calling class's own bases in a
+test module it imports (B6), a pattern
 or handler built in a way it can't read here (each is reported, not passed), a
 request to any route other than /api/buffer/clear sent with `page.request` or
 Python's `requests` (and a POST of /api/state/buffer whose address is held in a
@@ -137,6 +142,17 @@ ALLOWED_FETCHES = {
            "/api/state/buffer itself"),
     ("test_move_result_consumers_e2e.py", "_route"): (
         1, "only for GET /api/locations, after _route has answered /api/state/buffer itself"),
+    ("test_shared_buffer_68_7.py", "_fetches_the_buffer"): (
+        1, "it proves conftest's run-time refusal of such a fetch (N9), in a browser with no network "
+           "and at a made-up host"),
+}
+
+# Every route.continue_() a route that could see the buffer reaches, by (file, function): why
+# it is no pass to dev (the check of the end check's fixes, N9).
+ALLOWED_PASSES = {
+    ("test_shared_buffer_68_7.py", "_passes_the_buffer_on"): (
+        "it proves conftest's run-time answer to such a pass (N9), in a browser with no network and "
+        "at a made-up host"),
 }
 
 # Where a test may name /api/buffer/clear: (file, function or None for module level) -> why
@@ -721,9 +737,15 @@ def test_no_route_that_could_catch_the_buffer_sends_a_request_past_it(base_url_o
     read counts as one that could."""
     sites = _route_sites(base_url_of_run)
     assert len(sites) >= 30, f"the check reads too few routes ({len(sites)}): its reading broke"
+
+    def passes(out):
+        return {c for c in out["continue_"] if (c[0], c[1]) not in ALLOWED_PASSES}
     bad = [f"{f}:{line}  .route({pat}, {h}) reaches continue_() at "
-           + ", ".join(f"{cf}:{cl} ({cfn})" for cf, cfn, cl in sorted(out["continue_"]))
-           for f, line, pat, h, out in sites if out["continue_"]]
+           + ", ".join(f"{cf}:{cl} ({cfn})" for cf, cfn, cl in sorted(passes(out)))
+           for f, line, pat, h, out in sites if passes(out)]
+    used = {(c[0], c[1]) for *_rest, out in sites for c in out["continue_"]}
+    assert not set(ALLOWED_PASSES) - used, (
+        f"ALLOWED_PASSES lists passes no route reaches any more: {sorted(set(ALLOWED_PASSES) - used)}")
     assert not bad, (
         "These route handlers could see the page's /api/state/buffer and pass a request on "
         "to the network past the browser context's own buffer, so a buffer save would reach "
@@ -1861,12 +1883,59 @@ _BUFFER_JS = """async (save) => {
 }"""
 
 
-def _opened(page):
-    """`page` at a made-up address its context answers, so a relative fetch has a host."""
-    page.context.route("http://fcc.test/", lambda route: route.fulfill(
-        status=200, content_type="text/html", body=_BIRTH_DOC))
-    page.goto("http://fcc.test/")
+def _opened(page, at="http://fcc.test/"):
+    """`page` at a made-up address (`at`) its context answers, so a relative fetch has a host."""
+    page.context.route(at, lambda route: route.fulfill(status=200, content_type="text/html", body=_BIRTH_DOC))
+    page.goto(at)
     return page
+
+
+def _passes_the_buffer_on(route):
+    route.continue_()
+
+
+def _fetches_the_buffer(route):
+    route.fulfill(response=route.fetch())
+
+
+def test_a_handler_that_passes_the_buffers_request_on_never_reaches_dev(_isolated_chromium):
+    """The check of the end check's fixes (N9): the route check follows what a handler hands
+    its route to, and a hand-on it can't follow (out of *args or **kw by a subscript, a
+    factory's decorated inner handler) passed while the handler sent the page's buffer request
+    to dev. Each pass is judged as it goes: a continue_() or fetch() of the page's buffer
+    request is answered by the page's own buffer instead, the fetch() handing its handler an
+    empty answer that sent nothing (never an exception there: one closes Playwright's whole
+    connection), and the test fails at its end naming each. (This browser has no network, and
+    the page's host, at the FCC's port, is made up.)"""
+    context = _isolated_chromium.new_context()
+    try:
+        page = _opened(context.new_page(), "http://fcc.test:8000/")
+        page.route("**/api/state/buffer", _passes_the_buffer_on)
+        assert page.evaluate(_BUFFER_JS, [{"id": 5}]) == [{"id": 5}], "the page's own buffer answered"
+        passed = list(conftest._REFUSED_PASSES)
+        assert len(passed) == 2 and all("route.continue_()" in p for p in passed), passed
+        assert "POST http://fcc.test:8000/api/state/buffer" in passed[0] and "replaces" in passed[0], passed
+        assert "GET http://fcc.test:8000/api/state/buffer" in passed[1] and "reads" in passed[1], passed
+    finally:
+        context.close()
+    fetching = _isolated_chromium.new_context()
+    try:
+        page = _opened(fetching.new_page(), "http://fcc.test:8000/")
+        conftest.own_the_buffer(page.context, [{"id": 9}])
+        page.route("**/api/state/buffer", _fetches_the_buffer)
+        page.route("**/api/state/buffer", _fetches_the_buffer)   # a second refused handler, then the page's own
+        assert page.evaluate(_BUFFER_JS, None) == [{"id": 9}], "the page's own buffer answered"
+        fetched = conftest._REFUSED_PASSES[2:]
+        assert len(fetched) == 2 and all("route.fetch()" in p and "reads" in p for p in fetched), fetched
+        page.wait_for_timeout(50)   # the session's browser lives on (an exception in the handler closed it)
+        with pytest.raises(conftest.DevBufferWrite) as said:
+            conftest.say_refused_passes()   # what fails such a test at its end
+        words = str(said.value)
+        assert words.count("route.continue_()") == 2 and words.count("route.fetch()") == 1, words
+        assert "nothing reached dev" in words and not conftest._REFUSED_PASSES, words
+    finally:
+        del conftest._REFUSED_PASSES[:]   # proved above: not this test's failure
+        fetching.close()
 
 
 def test_every_context_owns_a_buffer_from_its_birth(_isolated_chromium):
