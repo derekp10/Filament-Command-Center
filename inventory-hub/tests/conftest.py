@@ -11,7 +11,9 @@ Usage:
   own that starts empty (Group 68.7), so it never reads or writes dev's shared
   one unless the test is marked `shared_buffer`; a context a test makes itself
   calls `own_the_buffer` (tests/test_shared_buffer_68_7.py holds every test to
-  both).
+  both), and since the check of the end check's fixes every context is owned
+  at its birth all the same (`_own_every_context_at_birth`), so a page that
+  check can't see is owned too.
 
 Fixtures keep existing tests working unchanged — they only take effect when
 imported or requested explicitly.
@@ -833,6 +835,17 @@ def new_root_strays(root, at_start, said):
             if name not in at_start and name not in said and os.path.exists(os.path.join(root, name))]
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """The test whose marks judge each browser context made from here to its end
+    (`owns_its_buffer`), set before any of its fixtures is."""
+    _BUFFER_TEST[0] = item
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    _BUFFER_TEST[0] = None
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item, nextitem):
     at_start = _ROOT_STRAYS["at_start"]
@@ -944,7 +957,10 @@ def context(context, request):
     see the buffer to that). A test that means dev's buffer carries
     `@pytest.mark.shared_buffer`, reads dev's buffer first and leaves it as it
     found it. The server's own buffer (state.GLOBAL_BUFFER) is still dev's: a
-    test whose scan the server answers from it answers that scan in the page."""
+    test whose scan the server answers from it answers that scan in the page.
+    pytest-playwright made this context through Browser.new_context, which owns
+    it at its birth too (`_own_every_context_at_birth`); this buffer is newer,
+    so it is the one that answers, and the one kept."""
     if request.node.get_closest_marker("shared_buffer") is None:
         request.node._fcc_buffer = own_the_buffer(context, [])
     yield context
@@ -1181,6 +1197,63 @@ def own_the_buffer(page, initial):
                           body=_json.dumps(held["buffer"]))
     page.route("**/api/state/buffer", handle)
     return held
+
+
+# The check of the end check's fixes (N6, N7, N12, N13): tests/test_shared_buffer_68_7.py
+# reads where a test owns a context it makes itself, and a page it couldn't name (a second
+# tab, `page.context.new_page()`, a sibling a helper makes, a persistent context's page held
+# through an `if` or a loop), an abort that stops one request (`times=1`), or an
+# own_the_buffer that runs later than it is written (in a handler, a branch, a later lap, or
+# on a name bound again to a second context) passed while its dashboard read dev's buffer.
+# So every context owns a buffer from its birth: Browser.new_context, Browser.new_page and
+# BrowserType.launch_persistent_context give the context they make a buffer of its own,
+# empty, before they hand it back, in every test but one marked `shared_buffer` (which means
+# dev's buffer), and outside any test. It is the context's oldest route, so the `context`
+# fixture's buffer, a test's own and a harness's all answer first, and `route.fallback()`
+# reaches it. Not covered: the async API (no test uses it), a browser reached through
+# connect_over_cdp (its contexts are made elsewhere), and a test that takes the route off
+# again (`context.unroute_all()`) before a page of it loads.
+_BUFFER_TEST = [None]   # the test being set up, run or torn down (pytest_runtest_setup)
+
+
+def owns_its_buffer(item) -> bool:
+    """Whether a context made while `item` runs gets a buffer of its own at its birth:
+    yes, but in a test marked `shared_buffer`, and outside a test (None) too."""
+    return item is None or item.get_closest_marker("shared_buffer") is None
+
+
+def _own_at_birth(make, page):
+    """`make`, a Playwright method that makes a context (or, `page`, a page in a context
+    of its own), giving that context a buffer of its own before it hands it back."""
+    import functools
+
+    @functools.wraps(make)
+    def made(self, *args, **kwargs):
+        out = make(self, *args, **kwargs)
+        if owns_its_buffer(_BUFFER_TEST[0]):
+            own_the_buffer(out.context if page else out, [])
+        return out
+    made.fcc_owns_its_buffer = True
+    return made
+
+
+BIRTH_OWNERS = (("Browser", "new_context", False), ("Browser", "new_page", True),
+                ("BrowserType", "launch_persistent_context", False))
+
+
+def _own_every_context_at_birth() -> None:
+    try:
+        import playwright.sync_api as sync_api
+    except ImportError:   # no Playwright here, so no browser to own
+        return
+    for cls_name, name, page in BIRTH_OWNERS:
+        cls = getattr(sync_api, cls_name)
+        current = getattr(cls, name)
+        if not getattr(current, "fcc_owns_its_buffer", False):
+            setattr(cls, name, _own_at_birth(current, page))
+
+
+_own_every_context_at_birth()
 
 
 def quiet_heartbeat(page) -> None:

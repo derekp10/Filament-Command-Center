@@ -51,7 +51,17 @@ Offline, the source check:
   and only from where it is put on; and a persistent context's own page
   (`context.pages[0]`) is one of its pages (the end check of Group 68, B5: an
   abort anywhere in the function, owning a sibling page, and that page loaded
-  before its context was owned, each passed).
+  before its context was owned, each passed); an abort with `times=` owns
+  nothing (the check of the end check's fixes, N6).
+- Every browser context owns a buffer of its own from its birth, in every test
+  but one marked `shared_buffer` (conftest wraps Browser.new_context,
+  Browser.new_page and BrowserType.launch_persistent_context), so a page the
+  rule above can't see is owned all the same (N6, N7, N12, N13: a page it
+  couldn't name, `page.context.new_page()`, a sibling a helper makes, a
+  persistent context's page through an `if` or a loop, an abort with `times=`,
+  an own_the_buffer in a handler, a branch or a later lap, or on a name bound
+  again, each passed while its dashboard read dev's buffer); proved in a
+  browser with no network.
 - `with_held_spool` is gone.
 
 With the container: the context answers the page's buffer (a save never
@@ -72,7 +82,13 @@ a class's method or by a helper more than one call deep, a context a helper
 makes and returns for its caller to own (the function that makes one owns it),
 a page made by `new_page()` on a browser whose name doesn't say it is one, and
 the server's own buffer (state.GLOBAL_BUFFER), which a test that posts a slot
-scan to dev's FCC still reads.
+scan to dev's FCC still reads. The context rule also reads an own_the_buffer
+where it is written, not when it runs (in a handler, a branch or a later lap),
+a name bound again to a second context as the first, and neither a page held
+through an `if` or a loop, a page a helper makes, nor an `unroute`: each is
+covered at run time by the birth ownership above, which in turn doesn't see
+the async API, a browser reached through connect_over_cdp, or a test that
+takes the birth route off (`context.unroute_all()`) before a page loads.
 """
 from __future__ import annotations
 
@@ -1411,9 +1427,11 @@ def _page_of(node, held):
 
 
 def _aborts_every_request(call) -> bool:
-    """`<x>.route("**/*", lambda route: route.abort())`: nothing it is put on reaches the
-    network."""
-    if not (isinstance(call.func, ast.Attribute) and call.func.attr == "route" and len(call.args) == 2):
+    """`<x>.route("**/*", lambda route: route.abort())`, with no keyword: nothing it is put
+    on reaches the network. One with `times=` stops only that many requests (the check of
+    the end check's fixes, N6: `times=1` read as owning the page)."""
+    if not (isinstance(call.func, ast.Attribute) and call.func.attr == "route" and len(call.args) == 2
+            and not call.keywords):
         return False
     pattern, handler = call.args
     if not (isinstance(pattern, ast.Constant) and pattern.value == "**/*" and isinstance(handler, ast.Lambda)):
@@ -1678,6 +1696,12 @@ def test_aborted_page(browser):
     page = browser.new_page()
     page.route("**/*", lambda route: route.abort())
     page.goto("/")
+
+
+def test_aborted_once(browser):
+    page = browser.new_page()
+    page.route("**/*", lambda route: route.abort(), times=1)
+    page.goto("/")
 '''
 
 
@@ -1702,7 +1726,98 @@ def test_the_context_check_sees_every_way_a_test_makes_one(tmp_path):
         "test_owned_after_an_unnamed_page_loads", "test_unnamed",
         "test_aborts_on_another_page", "test_aborts_after_the_load", "test_owns_a_sibling_page",
         "test_a_second_page_never_owned", "test_persistent_owned_late",
-        "test_persistent_page_named_owned_late"]), _context_sites(tmp_path)
+        "test_persistent_page_named_owned_late", "test_aborted_once"]), _context_sites(tmp_path)
+
+
+_BIRTH_DOC = "<!doctype html><title>fcc</title>"
+# The page's own read of its buffer, after an optional save, as the dashboard does both.
+_BUFFER_JS = """async (save) => {
+    const at = '/api/state/buffer';
+    try {
+        if (save) await fetch(at, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                   body: JSON.stringify({buffer: save})});
+        return await (await fetch(at)).json();
+    } catch (e) {
+        return 'unanswered: ' + e;
+    }
+}"""
+
+
+def _opened(page):
+    """`page` at a made-up address its context answers, so a relative fetch has a host."""
+    page.context.route("http://fcc.test/", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=_BIRTH_DOC))
+    page.goto("http://fcc.test/")
+    return page
+
+
+def test_every_context_owns_a_buffer_from_its_birth(_isolated_chromium):
+    """The check of the end check's fixes (N6, N7, N12, N13): the context rule above
+    reads where a test owns what it makes, so a page it couldn't name or an ownership that
+    ran later than it was written passed while its dashboard read dev's buffer. conftest
+    now owns every context at its birth: a page of a context the test made, a sibling of
+    it no name of the test holds (`page.context.new_page()`), and a page the browser made
+    in a context of its own each read and save a buffer of their own, never the network
+    (this browser has none: an unowned read fails)."""
+    context = _isolated_chromium.new_context()
+    try:
+        first = _opened(context.new_page())
+        assert first.evaluate(_BUFFER_JS, None) == []
+        assert first.evaluate(_BUFFER_JS, [{"id": 57}]) == [{"id": 57}]
+        sibling = _opened(first.context.new_page())
+        assert sibling.evaluate(_BUFFER_JS, None) == [{"id": 57}], "its context's buffer"
+    finally:
+        context.close()
+    page = _isolated_chromium.new_page()
+    try:
+        assert _opened(page).evaluate(_BUFFER_JS, None) == []
+    finally:
+        page.context.close()
+
+
+def test_a_context_is_owned_at_its_birth_unless_its_test_means_devs_buffer(monkeypatch, request):
+    """Each of Playwright's three ways to make a context is wrapped, the running test is
+    the one whose marks judge it, and a test marked `shared_buffer` (which means dev's
+    buffer) gets no buffer at birth; a persistent context and a page the browser makes are
+    owned as a context is (a stand-in for each: the real persistent one is another
+    browser)."""
+    from playwright.sync_api import Browser, BrowserType
+
+    for cls, name, _page in ((Browser, "new_context", False), (Browser, "new_page", True),
+                             (BrowserType, "launch_persistent_context", False)):
+        assert getattr(getattr(cls, name), "fcc_owns_its_buffer", False), f"{cls.__name__}.{name}"
+    assert conftest._BUFFER_TEST[0] is request.node
+
+    class Marked:
+        def get_closest_marker(self, name):
+            return object() if name == "shared_buffer" else None
+
+    class Plain:
+        def get_closest_marker(self, name):
+            return None
+
+    assert conftest.owns_its_buffer(None) and conftest.owns_its_buffer(Plain())
+    assert not conftest.owns_its_buffer(Marked())
+
+    routed = []
+
+    class Context:
+        def route(self, pattern, handler):
+            routed.append(pattern)
+
+    class Page:
+        context = Context()
+
+    persistent = conftest._own_at_birth(lambda self, *a, **k: Context(), False)
+    in_its_own = conftest._own_at_birth(lambda self, *a, **k: Page(), True)
+    monkeypatch.setattr(conftest, "_BUFFER_TEST", [Plain()])
+    persistent(None, "profile")
+    in_its_own(None)
+    assert routed == ["**/api/state/buffer"] * 2
+    monkeypatch.setattr(conftest, "_BUFFER_TEST", [Marked()])
+    persistent(None, "profile")
+    in_its_own(None)
+    assert routed == ["**/api/state/buffer"] * 2, "a test marked shared_buffer means dev's buffer"
 
 
 # --- with the container ---------------------------------------------------------------------

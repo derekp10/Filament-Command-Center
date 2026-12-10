@@ -317,6 +317,9 @@ class TestIsolatedBrowser:
         """The dead proxy is the layer that stops WebSockets. Prove it holds on
         its own, so losing the context route could not open a hole either."""
         context = _isolated_chromium.new_context()
+        # conftest gives every context a buffer route at its birth: take it off, so
+        # this one has none.
+        context.unroute_all()
         try:
             _assert_nothing_escaped(_probe_every_channel(context.new_page()))
         finally:
