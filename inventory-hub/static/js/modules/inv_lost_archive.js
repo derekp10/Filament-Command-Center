@@ -35,6 +35,11 @@ console.log("🚀 Loaded Module: ARCHIVE LOST SPOOLS");
 // ticks (the accumulator keeps it from a checkbox). The window takes no scan: processScan
 // closes it (window.closeLostArchiveForScan, the audit report's rule) and the scan goes on,
 // its answer on top. While its question is up, the question holds scans (Group 40.3).
+// A double press does what one did (the review checklist's lens 2): the button's pointer
+// press and 📦 Archive's shield the next press, which would land in what they opened; a
+// person's Enter or Space presses nothing in the window for DOUBLE_PRESS_MS after a key
+// opened it or its question closed; and the button opens nothing for DOUBLE_PRESS_MS after
+// the window closed (a double Enter on Cancel lands on it: the audit report's rule).
 // No QR in the window: a write-off is a job for a desk, not the scanner (Claude's call 2,
 // kept by Derek, 2026-12-09). The question keeps its QRs, as every question does.
 
@@ -45,7 +50,11 @@ console.log("🚀 Loaded Module: ARCHIVE LOST SPOOLS");
     // Each spool is read and written once; an outage costs two reads (logic's Undo cutoff),
     // so a long list in a slow Spoolman is the slowest case: Undo's figure.
     const ARCHIVE_TIMEOUT_MS = 120000;
+    // A double press does what one press did (review checklist 2, Group 58's figure): the
+    // second press of a double click or a double Enter starts under this after the first.
+    const DOUBLE_PRESS_MS = 700;
     let _current = null;       // the open window's handle
+    let _closedAt = 0;         // when the last window closed: its opener takes no second press
 
     const esc = (v) => (typeof window.escHtml === 'function'
         ? window.escHtml(v)
@@ -284,6 +293,7 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
         }
         try { handle.cleanup(); } catch (_) { /* noop */ }
         if (_current === handle) _current = null;
+        _closedAt = Date.now();
         const a = document.activeElement;
         const back = _opener(handle);
         if (!(opts && opts.keepFocus) && back && (!a || a === document.body)) {
@@ -385,6 +395,9 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
             },
             onCancel: (info) => {
                 if (handle._laQuestion === asked) handle._laQuestion = null;
+                // The keyboard goes back to 📦 Archive: the second Enter of a double Enter
+                // on the question's Cancel lands there, and would ask again.
+                handle._keyQuietUntil = Date.now() + DOUBLE_PRESS_MS;
                 if (handle._laClosed || (info && info.superseded)) return;
                 shield();
                 const go = _q(handle, '[data-la-go]');
@@ -400,6 +413,23 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
         if (typeof window.isTopOverlay === 'function' && !window.isTopOverlay(handle.element)) return;
         if (typeof window.fccShortcutsUp === 'function' && window.fccShortcutsUp()) return;
         if (e.ctrlKey || e.altKey || e.metaKey) return;
+        // The window took the keyboard as a key opened it, or as its question closed: the
+        // second press of a double Enter or Space on the button that did it lands here, on
+        // the first spool's tick or on 📦 Archive, which asks again. For a moment a person's
+        // Enter and Space press nothing in the window (a Space presses on its keyup, which a
+        // keydown whose default is prevented leaves alone). A scan's keys are the scan
+        // accumulator's, as ever.
+        if ((e.key === 'Enter' || e.key === ' ') && Date.now() < (handle._keyQuietUntil || 0)
+            && e.target && handle.panel.contains(e.target)) {
+            const scan = e.key === 'Enter'
+                ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
+                : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
+            if (!scan) {
+                e.preventDefault();
+                if (e.key === 'Enter') e.stopImmediatePropagation();
+                return;
+            }
+        }
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             if (handle.busy || !_rows(handle).length) return;
             e.preventDefault();
@@ -436,6 +466,9 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
         const o = opts || {};
         const rows = window.lostArchiveRows(o.rows);
         if (!rows.length) return null;
+        // A window that just closed gave the keyboard back to its opener: the second press
+        // of a double Enter on its Cancel or ✕ lands there, and opens nothing.
+        if (Date.now() - _closedAt < DOUBLE_PRESS_MS) return null;
         _ensureStyle();
         if (_current) _close(_current, { keepFocus: true });   // opening again replaces it
         const openedAt = Date.now();
@@ -453,6 +486,11 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
         handle._laRows = rows;
         handle._laPlace = o.place || 'UNKNOWN';
         handle._laHost = o.host || null;
+        // It opens over its button. `byKey`: a key pressed it, so the window's first keys
+        // wait a moment (_onKey); a pointer pressed it, so the second press of that double
+        // click reaches nothing in the window (a row's tick, Select all, ✕ or Cancel).
+        if (o.byKey === true) handle._keyQuietUntil = Date.now() + DOUBLE_PRESS_MS;
+        else if (o.byKey === false) shield();
         handle._opener = o.opener || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
         handle.panel.addEventListener('click', (e) => {
             if (e.target.closest('[data-la-close], [data-la-cancel]')) {
@@ -460,7 +498,13 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
                 _close(handle);
                 return;
             }
-            if (e.target.closest('[data-la-go]')) { _ask(handle); return; }
+            if (e.target.closest('[data-la-go]')) {
+                // The question opens over the window, and its Cancel takes a click at once:
+                // the second press of a double click here reaches nothing in it.
+                if (e.detail) shield();
+                _ask(handle);
+                return;
+            }
             // A row pressed is the highlighted one, its tick taking the keyboard, so the
             // arrows and Space go on from there.
             const row = e.target.closest('.fcc-la-row');

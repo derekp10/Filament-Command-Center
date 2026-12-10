@@ -1315,9 +1315,11 @@ const _lostArchiveBar = (rows, locId) => {
     btn.setAttribute('data-lost-archive-open', '');
     btn.textContent = '📦 Archive lost spools…';
     btn.title = 'Write off the spools you have looked for everywhere: each is set to 0 g and archived, still at Unknown. It asks first.';
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
         if (typeof window.openLostArchive !== 'function') return;
-        window.openLostArchive({ rows, place: locId, host: document.getElementById('manageModal'), opener: btn });
+        // byKey: a click with no pointer press behind it (Enter or Space): the window
+        // shields a pointer's double click, and holds a key's second press a moment.
+        window.openLostArchive({ rows, place: locId, host: document.getElementById('manageModal'), opener: btn, byKey: !(e && e.detail) });
     });
     const note = document.createElement('span');
     note.className = 'text-light';

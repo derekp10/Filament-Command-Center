@@ -21,7 +21,10 @@ the answer's words toasted and the view read again; a refusal keeps the ticks an
 on the window; no answer says FCC can't tell; Escape closes only the top window; a scan
 closes the window and goes on (its Space ticks nothing), and while the question is up a scan
 is held; both close with the Location window; Tab stays inside; the ?s open this help; text
-is escaped; contrast. RED on e3b293a7: there is no button and no window.
+is escaped; contrast. RED on e3b293a7: there is no button and no window. A double press does
+what one did (review checklist 2): a pointer's double click on the button or on 📦 Archive
+N…, a key's double press on the button, a double Enter on Cancel or on the question's Cancel;
+those six RED on 8a9c7a7c.
 """
 from __future__ import annotations
 
@@ -351,6 +354,144 @@ def test_a_double_click_cant_answer_the_question(board):
     page.wait_for_timeout(800)
     page.locator(YES).click()
     page.wait_for_function("() => window.__posts.length === 1")
+
+
+# --- a double press (review checklist 2: the second press lands on what the first brought) --
+
+def _centre(page, selector):
+    box = page.locator(selector).first.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def _lay_at(page, selector, x, y):
+    """Lays `selector` (position: fixed) with its centre on (x, y), as the double-click sweep
+    lays a door's button where its question's answer opens (test_double_click_questions_62_3_e2e),
+    and checks a press there reaches it."""
+    assert page.evaluate("""([sel, x, y]) => {
+        const el = document.querySelector(sel);
+        for (const [k, v] of [['position', 'fixed'], ['z-index', '5'], ['margin', '0'], ['left', '0px'], ['top', '0px']]) {
+            el.style.setProperty(k, v, 'important');
+        }
+        for (let i = 0; i < 3; i++) {          // a transformed ancestor moves a fixed box: measure, shift
+            const r = el.getBoundingClientRect();
+            el.style.setProperty('left', (parseFloat(el.style.left) + x - (r.left + r.width / 2)) + 'px', 'important');
+            el.style.setProperty('top', (parseFloat(el.style.top) + y - (r.top + r.height / 2)) + 'px', 'important');
+        }
+        const hit = document.elementFromPoint(x, y);
+        return !!hit && (hit === el || el.contains(hit));
+    }""", [selector, x, y])
+
+
+def _double_click(page, x, y, gap_ms=200):
+    """A person's double click at (x, y), its second press `gap_ms` after the first: what
+    the first press opened has settled by then (a question lays itself out a frame after it
+    opens, so a faster pair can land beside the button it means to reach), and a double
+    click's second press starts under 700 ms after its first (Group 58's rule). The second
+    is one press, its `detail` 2: Playwright's click_count=2 is a whole double click, two
+    presses of its own."""
+    page.mouse.click(x, y)
+    page.wait_for_timeout(gap_ms)
+    page.mouse.move(x, y)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+
+
+def test_a_double_click_on_the_button_presses_nothing_in_the_window(board):
+    """The window opens over the button: the second click of a double click on 📦 Archive lost
+    spools… landed on the row under the pointer and ticked it (or on Select all, ✕ or Cancel).
+    The opening press shields the next one (window.fccShieldNextPress)."""
+    page = board
+    open_window(page)
+    x, y = _centre(page, f'{ROW}[data-la-id="57"] .fcc-spool-tile')
+    page.keyboard.press("Escape")
+    page.wait_for_selector(WINDOW, state="detached")
+    page.wait_for_timeout(800)
+    _lay_at(page, BUTTON, x, y)
+    _double_click(page, x, y)
+    page.wait_for_selector(ROW)
+    page.wait_for_timeout(150)
+    assert ticked(page) == [] and page.evaluate("window.__ticks") == 0
+    assert page.locator(WINDOW).count() == 1
+    # A click there a moment later is a person's: it ticks.
+    page.wait_for_timeout(800)
+    page.mouse.click(x, y)
+    assert ticked(page) == [57]
+    no_errors(page)
+
+
+@pytest.mark.parametrize("key", ["Enter", "Space"])
+def test_a_double_press_of_a_key_on_the_button_ticks_nothing(board, key):
+    """The window gives the first spool the keyboard as it opens, so the second press of a
+    double Enter or Space on 📦 Archive lost spools… ticked it."""
+    page = board
+    show(page, LOST)
+    page.locator(BUTTON).focus()
+    page.keyboard.press(key)
+    page.keyboard.press(key)
+    page.wait_for_selector(ROW)
+    page.wait_for_timeout(150)
+    assert ticked(page) == [] and page.evaluate("window.__ticks") == 0
+    assert focused(page) == "row:57"
+    page.wait_for_timeout(800)          # a moment only: the next press is a person's
+    page.keyboard.press(key)
+    assert ticked(page) == [57]
+    no_errors(page)
+
+
+def test_a_double_enter_on_cancel_closes_the_window_once(board):
+    """Cancel gives the keyboard back to 📦 Archive lost spools…, so the second Enter of a
+    double Enter on Cancel opened the window again."""
+    page = board
+    open_window(page)
+    page.wait_for_timeout(800)          # past the opening click's shield
+    page.locator(WINDOW + " [data-la-cancel]").focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert page.locator(WINDOW).count() == 0
+    assert focused(page) == "button"
+    page.wait_for_timeout(800)
+    page.keyboard.press("Enter")        # a moment later it opens again
+    page.wait_for_selector(ROW)
+    no_errors(page)
+
+
+def test_a_double_enter_on_the_questions_cancel_asks_once(board):
+    """The question's Cancel gives the keyboard back to 📦 Archive N…, so the second Enter of
+    a double Enter on Cancel asked the question again."""
+    page = board
+    open_window(page)
+    ask(page, [57])
+    page.wait_for_function("() => document.activeElement && document.activeElement.matches('#fcc-lost-archive-confirm .fcc-apc-no')")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert page.locator(QUESTION).count() == 0
+    assert focused(page) == "go"
+    assert ticked(page) == [57] and page.evaluate("window.__posts") == []
+    page.wait_for_timeout(800)
+    page.keyboard.press("Enter")        # a moment later it asks again
+    page.wait_for_selector(QUESTION + " .fcc-apc-panel")
+    no_errors(page)
+
+
+def test_a_double_click_on_archive_presses_nothing_in_the_question(board):
+    """The question opens over the window, and its Cancel takes a click at once: the second
+    click of a double click on 📦 Archive N…, landing on it, took the question away."""
+    page = board
+    open_window(page)
+    ask(page, [57])
+    x, y = _centre(page, NO)
+    page.keyboard.press("Escape")
+    page.wait_for_selector(QUESTION, state="detached")
+    page.wait_for_timeout(800)
+    _lay_at(page, GO, x, y)
+    _double_click(page, x, y)
+    page.wait_for_selector(QUESTION + " .fcc-apc-panel")
+    page.wait_for_timeout(200)
+    assert page.locator(QUESTION).count() == 1
+    assert page.evaluate("window.__posts") == []
+    no_errors(page)
 
 
 # --- the answer ----------------------------------------------------------------------
