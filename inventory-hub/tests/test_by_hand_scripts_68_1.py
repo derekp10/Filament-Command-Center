@@ -13,28 +13,35 @@ review fixes, J2, J3 and J6).
 And a source canary: every script outside inventory-hub/ (utilities/, setup-and-rebuild/, the repo
 root, ptouch-data-pullers/, docs/ and any folder added later) that sends a write to a server, or
 names prod Spoolman's port or prod FCC's address, reaches the one prod guard
-(inventory-hub/prod_guard.py, directly or through utilities/project_config.py), unless it is
-allowed below with its reason. What the canary can't see: an address built from pieces (a host in
-one variable, ":8000" in another) doesn't name prod to it, though such a script's writes still
-need the guard; a write sent through a module other than requests or urllib (http.client, httpx,
-a subprocess running curl); a Session or a urllib Request made somewhere the script can't be read
-for it (a helper's return value, a parameter, another module) and written through there; a verb
-chosen into a variable and fetched by name (`getattr(requests, verb)`); requests or urllib reached
-through importlib or __import__; a requests request prepared with a write method any way but
+(inventory-hub/prod_guard.py, directly or through utilities/project_config.py), unless it is allowed
+below with its reason. What the canary can't see: an address built from pieces (a host in one
+variable, ":8000" in another) doesn't name prod to it, though such a script's writes still need the
+guard; a write sent through a module other than requests or urllib (http.client, httpx, a subprocess
+running curl); a Session or a urllib Request made somewhere the script can't be read for it (a
+helper's return value, a parameter, another module) and written through there; a verb chosen into a
+variable and fetched by name (`getattr(requests, verb)`); requests or urllib reached through
+importlib or __import__; a requests request prepared with a write method any way but
 `requests.Request(...)` (`PreparedRequest().prepare(method=...)`); a Session, an opener or a urllib
-Request kept in a container (a list, a dict) and used from there, or kept in a second name (`t = s`)
-and written through that; a Session class kept in a name and made from it (`S = requests.Session;
-S()`), or a Session subclass the script makes; a star import (`from requests import *`, `from
-urllib.request import *`); `urlretrieve` given a body (a POST); a urllib Request given its data or
-its method by `setattr`; and a call of the guard that doesn't guard the request (one run on another
-address). `sends_a_write` lists the forms it sees (Group 68's review, C4: its list said "any import
-form" and missed urlopen with a body, a Session called straight off its making, an aliased or
-self-held Session and a Request given its method after it was made; the check of the review fixes,
-J4: it still missed a write verb handed to a helper, kept in a name or put in partial(), a Session's
-send(), an opener's open() with a body, a Session bound by := or a tuple, one kept on self and used
-through another name, and a Request's get_method set to say POST; the end check of Group 68, A5:
-the forms from a second name to setattr above were neither seen nor listed here, while its list
-still said "any import form" and "kept in a name"). No script in the repo uses any of them.
+Request kept in a container (a list, a dict) and used from there; a module, a call or a class of
+requests or urllib reached by anything but an import or a plain assignment (a parameter, a return
+value, a container); a Session subclass or a requests Request subclass the script makes; a star
+import (`from requests import *`, `from urllib.request import *`); `urlretrieve` given a body (a
+POST); a urllib Request given its data or its method by `setattr`; and a call of the guard that
+doesn't guard the request (one run on another address). `sends_a_write` lists the forms it sees
+(Group 68's review, C4: its list said "any import form" and missed urlopen with a body, a Session
+called straight off its making, an aliased or self-held Session and a Request given its method after
+it was made; the check of the review fixes, J4: it still missed a write verb handed to a helper,
+kept in a name or put in partial(), a Session's send(), an opener's open() with a body, a Session
+bound by := or a tuple, one kept on self and used through another name, and a Request's get_method
+set to say POST; the end check of Group 68, A5: a Session, an opener or a Request kept in a
+container or a second name, a Session class kept in a name, a Session subclass, a star import,
+`urlretrieve` with a body and `setattr` were neither seen nor listed here, while its list still said
+"any import form" and "kept in a name"; the check of the end check's fixes, M3: a Session bound in a
+class body, requests, urllib.request, urlopen, build_opener or a Request class kept in a name, a
+urllib Request subclass that sets its method and getattr on a Session's making were neither seen nor
+listed, and a second name for a Session, an opener or a Request and a Session class kept in a name,
+listed, are seen now).
+No script in the repo uses any of them.
 
 Offline: each script is loaded by its path, every request is recorded and answered here, never sent.
 """
@@ -915,15 +922,19 @@ def sends_a_write(tree):
     `getattr(requests, "post")`), called or only named (handed to a helper, kept in a name, put in
     `functools.partial`), `requests.request`, a requests Session's write or its `send()` (the
     Session made by `requests.Session()` or `from requests import Session` under any name, and
-    written through the name its making is bound to: a plain name, an attribute such as `self.s`
-    (and that attribute reached through any other name), an annotated name, a `with`, a walrus or a
-    tuple, or called straight off its making), a `requests.Request` given a write method or a body,
-    a urllib Request with a body or a method that isn't GET or HEAD (the refresh's way), or given
-    one after it is made (`req.method = "POST"`, `req.data = ...`, a `get_method` that doesn't
-    answer GET or HEAD), `urlopen` with a body, and an opener's `open()` with a body
-    (`build_opener()`), in each import form of urllib.request but a star import (Group 68's review,
-    C4; the check of the review fixes, J4). The module's docstring lists the forms it can't see (the
-    end check of Group 68, A5)."""
+    written through the name its making is bound to: a plain name, an attribute assigned as
+    `self.s = ...` or a name bound in a class body (either reached through any name: `c.s`, `C.s`),
+    a second name it is assigned to (`t = s`), an annotated name, a `with`, a walrus or a tuple, or
+    called straight off its making, or handed to `getattr` with a write verb), a `requests.Request`
+    given a write method or a body, a urllib Request with a body or a method that isn't GET or HEAD
+    (the refresh's way), or given one after it is made (`req.method = "POST"`, `req.data = ...`, a
+    `get_method` that doesn't answer GET or HEAD), a urllib Request subclass whose `method` or
+    `get_method` doesn't say GET or HEAD, `urlopen` with a body, and an opener's `open()` with a body
+    (`build_opener()`), in each import form of urllib.request but a star import, and through a name
+    a plain assignment gives a module, a call or a class of either (`R = requests`,
+    `ur = urllib.request`, `go = urllib.request.urlopen`, `S = requests.Session`) (Group 68's review,
+    C4; the check of the review fixes, J4; the check of the end check's fixes, M3). The module's
+    docstring lists the forms it can't see (the end check of Group 68, A5)."""
     req_names, verb_names, session_names, req_request_names = set(), set(), set(), set()
     urllib_names, urlreq_names, urlopen_names, opener_names = {"urllib"}, set(), set(), set()
     for node in ast.walk(tree):
@@ -957,6 +968,25 @@ def sends_a_write(tree):
                         urlopen_names.add(a.asname or a.name)
                     elif a.name in ("build_opener", "OpenerDirector"):
                         opener_names.add(a.asname or a.name)
+    # M3: a module, a call or a class of either kept in a name by a plain assignment (`R = requests`,
+    # `ur = urllib.request`, `go = urllib.request.urlopen`, `S = requests.Session`), followed on.
+    kinds = ((req_names, req_names, ("api", "sessions", "models")), (urllib_names, urllib_names, ("request",)),
+             (urlreq_names, urllib_names, ("Request",)), (urlopen_names, urllib_names, ("urlopen",)),
+             (opener_names, urllib_names, ("build_opener", "OpenerDirector")),
+             (session_names, req_names, ("Session", "session")), (req_request_names, req_names, ("Request",)))
+    bindings = [(node, target, value) for node in ast.walk(tree) for target, value in _bound(node)]
+    while True:
+        before = sum(len(names) for names, _, _ in kinds)
+        for _, target, value in bindings:
+            if not isinstance(target, ast.Name):
+                continue
+            for names, bases, attrs in kinds:
+                if ((isinstance(value, ast.Name) and value.id in names)
+                        or (isinstance(value, ast.Attribute) and value.attr in attrs
+                            and _base_name(value) in bases)):
+                    names.add(target.id)
+        if sum(len(names) for names, _, _ in kinds) == before:
+            break
 
     def makes(value, attr, names):
         """Whether `value` calls urllib's or requests' `attr` (Session, Request, build_opener) in an
@@ -970,19 +1000,6 @@ def sends_a_write(tree):
         return isinstance(func, ast.Name) and func.id in names
 
     sessions, session_attrs, url_requests, openers = set(), set(), set(), set()
-    for node in ast.walk(tree):
-        for target, value in _bound(node):
-            held = _dotted(target)
-            if held is None:
-                continue
-            if makes(value, ("Session", "session"), session_names):
-                sessions.add(held)
-                if isinstance(target, ast.Attribute):
-                    session_attrs.add(target.attr)
-            if makes(value, ("Request",), urlreq_names):
-                url_requests.add(held)
-            if makes(value, ("build_opener", "OpenerDirector"), opener_names):
-                openers.add(held)
 
     def is_session(node):
         return (_dotted(node) in sessions or makes(node, ("Session", "session"), session_names)
@@ -990,6 +1007,44 @@ def sends_a_write(tree):
 
     def is_opener(node):
         return _dotted(node) in openers or makes(node, ("build_opener", "OpenerDirector"), opener_names)
+
+    # A binding in a class body is an attribute of its class (M3: `class C: s = requests.Session()`
+    # is written through `self.s` or `C.s`), and a second name for one is that one (`t = s`).
+    class_level = {id(stmt) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for stmt in c.body}
+    while True:
+        before = len(sessions) + len(session_attrs) + len(url_requests) + len(openers)
+        for node, target, value in bindings:
+            held = _dotted(target)
+            if held is None:
+                continue
+            if is_session(value):
+                sessions.add(held)
+                if isinstance(target, ast.Attribute):
+                    session_attrs.add(target.attr)
+                elif id(node) in class_level:
+                    session_attrs.add(held)
+            if makes(value, ("Request",), urlreq_names) or _dotted(value) in url_requests:
+                url_requests.add(held)
+            if is_opener(value):
+                openers.add(held)
+        if len(sessions) + len(session_attrs) + len(url_requests) + len(openers) == before:
+            break
+    # A urllib Request subclass that sets its method (M3: Python's documented way, "Subclasses may
+    # indicate a different default method by setting the method attribute in the class itself").
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.ClassDef) and any(
+                (isinstance(b, ast.Name) and b.id in urlreq_names)
+                or (isinstance(b, ast.Attribute) and b.attr == "Request" and _base_name(b) in urllib_names)
+                for b in node.bases)):
+            continue
+        for stmt in node.body:
+            if any(isinstance(t, ast.Name) and t.id == "method" and not _is_get_or_head(v)
+                   for t, v in _bound(stmt)):
+                return True
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "get_method":
+                said = [r.value for r in ast.walk(stmt) if isinstance(r, ast.Return)]
+                if not said or not all(v is not None and _is_get_or_head(v) for v in said):
+                    return True
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in WRITE_VERBS and (
@@ -1027,7 +1082,7 @@ def sends_a_write(tree):
             return True
         if (isinstance(func, ast.Call) and _call_name(func.func) == "getattr" and len(func.args) >= 2
                 and isinstance(func.args[1], ast.Constant) and func.args[1].value in WRITE_VERBS
-                and (_base_name(func.args[0]) in req_names or _dotted(func.args[0]) in sessions)):
+                and (_base_name(func.args[0]) in req_names or is_session(func.args[0]))):
             return True
         if ((isinstance(func, ast.Attribute) and name == "urlopen" and _base_name(func) in urllib_names)
                 or (isinstance(func, ast.Name) and name in urlopen_names)):
@@ -1120,6 +1175,29 @@ def _scripts_outside_the_app():
      "c = C()\nc.s.post('http://x')", True),
     ("from urllib.request import Request, urlopen\nreq = Request('http://x')\n"
      "req.get_method = lambda: 'POST'\nurlopen(req)", True),
+    # The check of the end check's fixes, M3: forms neither seen nor listed (and two that were
+    # listed as unseen: a second name for a Session, a Session class kept in a name).
+    ("import requests\nclass Client:\n    session = requests.Session()\n    def go(self):\n"
+     "        self.session.post('http://x')", True),
+    ("import requests\nclass Client:\n    session = requests.Session()\nClient.session.put('http://x')", True),
+    ("import requests\nR = requests\nR.post('http://x')", True),
+    ("import urllib.request\nur = urllib.request\nur.urlopen('http://x', b'{}')", True),
+    ("import urllib.request\ngo = urllib.request.urlopen\ngo('http://x', data=b'{}')", True),
+    ("from urllib.request import Request\nR = Request\nR('http://x', data=b'{}')", True),
+    ("import urllib.request\nmake = urllib.request.build_opener\nmake().open('http://x', b'{}')", True),
+    ("from urllib.request import Request\nclass Put(Request):\n    method = 'PUT'", True),
+    ("import urllib.request\nclass Post(urllib.request.Request):\n    def get_method(self):\n"
+     "        return 'POST'", True),
+    ("import requests\ngetattr(requests.Session(), 'post')('http://x')", True),
+    ("import requests\ns = requests.Session()\nt = s\nt.post('http://x')", True),
+    ("import requests\nS = requests.Session\nS().delete('http://x')", True),
+    ("from urllib.request import Request\nreq = Request('http://x')\nr2 = req\nr2.data = b'{}'", True),
+    ("import urllib.request\no = urllib.request.build_opener()\np = o\np.open('http://x', b'{}')", True),
+    ("import urllib.request\nclass Head(urllib.request.Request):\n    method = 'HEAD'", False),
+    ("import requests\nR = requests\nR.get('http://x')", False),
+    ("import requests\nclass Client:\n    session = requests.Session()\n    def go(self):\n"
+     "        self.session.get('http://x')", False),
+    ("import urllib.request\ngo = urllib.request.urlopen\ngo('http://x', timeout=5)", False),
     ("import urllib.request\nurllib.request.urlopen('http://x', timeout=5)", False),
     ("from urllib.request import Request\nreq = Request('http://x')\nreq.method = 'GET'", False),
     ("import requests\ngetattr(requests, 'get')('http://x')", False),
