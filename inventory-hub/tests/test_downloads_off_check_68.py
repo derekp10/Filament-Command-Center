@@ -309,6 +309,122 @@ def test_a_printer_that_answered_at_the_restart_ended_after_it_never_while_fcc_c
                      f"nothing was charged and no review was opened here.")
 
 
+# --------------------------------------------------------------------------- #
+# The check of the end check's fixes (N1, N2, N4)                              #
+# --------------------------------------------------------------------------- #
+
+def _answered_at_a_prompt(monkeypatch):
+    monkeypatch.setattr(prusalink_api, "get_printer_state", lambda fb, name: {"state": "ATTENTION"})
+    monkeypatch.setattr(prusalink_api, "get_printer_job", lambda fb, name: None)
+    print_monitor._recover_print_tracker_on_start()
+
+
+def _new_process():
+    print_monitor._PRINT_TRACKER.clear()
+    print_monitor._CONTACT.clear()
+    prusalink_api._LAST_PROBE_FAILURE.clear()
+
+
+@pytest.mark.parametrize("then, words", [
+    ("IDLE", "ended while FCC couldn't see the printer, and FCC couldn't tell whether it finished or was "
+             "cancelled"),
+    ("STOPPED", "was cancelled while FCC couldn't see the printer"),
+])
+def test_a_printer_that_answered_at_the_restart_then_went_silent_ended_while_fcc_couldnt_see_it(
+        monkeypatch, logs, clock, off, edges, then, words):
+    """N1: B2's printer answered at the restart (at a prompt, with no job FCC could read), so
+    its latch wasn't marked silent; FCC then lost sight of it, said in its 📡 "Lost contact"
+    line, and the end it found after read "after FCC restarted" right under the 📡 back line's
+    "ended while FCC couldn't see it". Such a latch, once FCC has said it lost sight of the
+    printer, reads as one FCC couldn't see."""
+    print_tracker_store.save({"XL": dict(LATCH, seen_at=clock["t"] - 100)})
+    _answered_at_a_prompt(monkeypatch)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": "ATTENTION"}, None)
+    for _ in range(4):
+        clock["t"] += 10
+        _tick(monkeypatch, None)
+    clock["t"] += 600
+    _tick(monkeypatch, {"state": then}, None)
+    before, quiet = _before_the_quiet_line(logs)
+    assert any(m.startswith("📡 Lost contact with XL") for m in before), logs
+    assert quiet == (f"🔕 XL: Job 7 ('x.gcode') {words}. Print-file downloads are off on this FCC, so "
+                     f"nothing was charged and no review was opened here.")
+
+
+def test_a_blip_after_a_restart_the_printer_answered_at_is_no_lost_sight(monkeypatch, logs, clock, off, edges):
+    """N1's guard: one failed probe is no lost stretch (no 📡 line), so the end still reads
+    as found after FCC restarted."""
+    print_tracker_store.save({"XL": dict(LATCH, seen_at=clock["t"] - 100)})
+    _answered_at_a_prompt(monkeypatch)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": "ATTENTION"}, None)
+    clock["t"] += 10
+    _tick(monkeypatch, None)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": "STOPPED"}, None)
+    assert not any("📡" in m for m in logs), logs
+    _before, quiet = _before_the_quiet_line(logs)
+    assert quiet.startswith("🔕 XL: Job 7 ('x.gcode') was cancelled after FCC restarted."), quiet
+
+
+@pytest.mark.parametrize("then, words", [
+    ("IDLE", "ended after FCC restarted, and FCC couldn't tell whether it finished or was cancelled"),
+    ("STOPPED", "was cancelled after FCC restarted"),
+])
+def test_a_second_restart_the_printer_answered_at_ends_what_the_first_one_marked(
+        monkeypatch, logs, clock, off, edges, then, words):
+    """N2: silent at a first restart (its latch marked so, and saved), the printer answered
+    at a second restart (at a prompt, with no job FCC could read) and FCC saw it at every tick
+    after, yet its end read "while FCC couldn't see the printer": the second restore kept the
+    first one's mark."""
+    print_tracker_store.save({"XL": dict(LATCH, seen_at=clock["t"] - 100)})
+
+    def silent(fb, name):
+        prusalink_api._note_probe_failure(name, "timeout")
+        return None
+    monkeypatch.setattr(prusalink_api, "get_printer_state", silent)
+    print_monitor._recover_print_tracker_on_start()
+    clock["t"] += 10
+    _tick(monkeypatch, None)
+    assert print_tracker_store.load()["XL"].get("lost_silent") is True
+    _new_process()
+    clock["t"] += 600
+    _answered_at_a_prompt(monkeypatch)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": "ATTENTION"}, None)
+    clock["t"] += 10
+    _tick(monkeypatch, {"state": then}, None)
+    _before, quiet = _before_the_quiet_line(logs)
+    assert quiet == (f"🔕 XL: Job 7 ('x.gcode') {words}. Print-file downloads are off on this FCC, so "
+                     f"nothing was charged and no review was opened here.")
+
+
+@pytest.mark.parametrize("back, now_words", [
+    ("PRINTING", " and a different job is printing now"),
+    ("ATTENTION", ", and the printer is at ATTENTION with another print now"),
+])
+@pytest.mark.parametrize("kind, held_words", [
+    ("ledger", "FCC had already recorded its deduct."),
+    ("review", "Its review is waiting in 🛑 Review."),
+    ("cancel", WAITS),
+])
+def test_a_job_change_after_a_silent_restart_says_another_print_replaced_the_held_one(
+        monkeypatch, logs, clock, off, edges, back, now_words, kind, held_words):
+    """N4: silent at the restart over a print FCC holds, the printer answered later on another
+    job, and B1's line said the held print "was in progress when FCC restarted, and the
+    printer is printing now", as if that print were printing again, with its deduct already
+    recorded. A job change is said as restart recovery's own doors say it."""
+    _hold(kind)
+    _silent_at_the_restart(monkeypatch, clock)
+    clock["t"] += 600
+    _tick(monkeypatch, {"state": back}, {"job_id": 8, "filename": "y.gcode", "progress": 0.1})
+    assert [m for m in logs if m.startswith("⚠️")] == [
+        f"⚠️ XL: a print ('x.gcode', ~40%) was in progress when FCC restarted{now_words}. {held_words}"], logs
+    assert not any(m.startswith("🔕") for m in logs), logs
+    assert edges == []
+
+
 @pytest.mark.parametrize("now, kind, first, edge", [
     ("FINISHED", "complete", "✅ XL: FCC saw 'x.gcode' finish before it restarted and had queued its deduct",
      "_on_completion_edge"),

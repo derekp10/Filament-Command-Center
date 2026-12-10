@@ -498,10 +498,18 @@ def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_wh
                     pct = max(0.0, min(1.0, float(lc.get("progress") or 0.0))) * 100
                 except (TypeError, ValueError):
                     pct = 0.0
+                back = str(lc.get('back_state') or '').upper()
+                if heads_when == "job_change":
+                    # The check of the end check's fixes (N4): another print replaced the held
+                    # one, said as restart recovery's own doors say it (the printer "printing
+                    # now" read as if the held print were printing again).
+                    now_words = (" and a different job is printing now" if back in _INPROGRESS_PRINT_STATES
+                                 else f", and the printer is at {print_deduct._esc(back)} with another print now")
+                else:
+                    now_words = f", and the printer is {_state_said(back)} now"
                 state.add_log_entry(
                     f"⚠️ {print_deduct._esc(printer_name)}: a print ('{print_deduct._esc(filename)}', "
-                    f"~{pct:.0f}%) was in progress when FCC restarted, and the printer is "
-                    f"{_state_said(str(lc.get('back_state') or '').upper())} now. {held}",
+                    f"~{pct:.0f}%) was in progress when FCC restarted{now_words}. {held}",
                     "WARNING", "ffaa00")
                 return True
         job = ("A print" if print_deduct_ledger._is_blank_job(job_id)
@@ -903,11 +911,20 @@ def _track_print_edge(printer_name, state_info, fb_url):
         # Group 65.1 (1): a latched print's failed probe is stamped on the latch (the
         # first one's time, and a count). The stamps ride the latch file, so an end FCC
         # sees only after it lost sight of the print can say so, across a restart too.
+        with _CONTACT_LOCK:
+            said_lost = bool((_CONTACT.get(printer_name) or {}).get("said"))
         with _PRINT_TRACKER_LOCK:
             entry = _PRINT_TRACKER.get(printer_name)
             if entry is not None and entry.get('filename'):
                 entry['misses'] = int(entry.get('misses') or 0) + 1
                 entry.setdefault('lost_at', time.time())
+                if said_lost and entry.get('lost_why') == 'restart':
+                    # The check of the end check's fixes (N1): a latch stamped across a restart
+                    # the printer answered at, which FCC has lost sight of since (its 📡 "Lost
+                    # contact" line, _note_contact, said this tick or before): an end found
+                    # after that ended while FCC couldn't see the printer, as the 📡 back line
+                    # says, never "after FCC restarted" under it.
+                    entry['lost_silent'] = True
             elif entry is not None:
                 # Group 65 fix review 4 (WY6): with no print latched, when FCC lost sight of the
                 # printer, so a print FCC first meets at a park knows when FCC last saw the
@@ -2720,9 +2737,13 @@ def _recover_one_print_latch(name, entry, fb_url):
         cur_jid = cur_jid if cur_jid not in (None, '', '0', 0) else None
         if cur_jid is not None and str(cur_jid) == str(job_id):
             # Same job still running → it RESUMED. Restore the latch (incl. the
-            # progress high-water) so normal detection continues from here.
+            # progress high-water) so normal detection continues from here. It answered at
+            # this restart, so an earlier silent restart's mark goes (the check of the end
+            # check's fixes, N2).
+            resumed = dict(entry)
+            resumed.pop('lost_silent', None)
             with _PRINT_TRACKER_LOCK:
-                _PRINT_TRACKER[name] = dict(entry)
+                _PRINT_TRACKER[name] = resumed
             return True
         # A DIFFERENT job is printing → the old one ended during the outage and
         # we can't tell cancel from completion → the AMBIGUOUS REVIEW, as the live
@@ -2951,6 +2972,10 @@ def _recover_one_print_latch(name, entry, fb_url):
     # job read names the latched print, still at the park FCC read (or at a prompt FCC
     # read no park for): then FCC sees its own print, and its park's read stands.
     restored = dict(entry)
+    # The check of the end check's fixes (N2): the printer answered at this restart, so a
+    # mark an earlier restart it was silent at left (`lost_silent`, saved with the latch)
+    # no longer holds: its end found after this one ended after FCC restarted.
+    restored.pop('lost_silent', None)
     try:
         job = prusalink_api.get_printer_job(fb_url, name) or {}
     except Exception:
