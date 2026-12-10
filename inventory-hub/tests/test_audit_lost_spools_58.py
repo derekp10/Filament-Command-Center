@@ -375,6 +375,149 @@ def test_the_trail_rule_says_no_place_for_unknown():
 
 
 # ---------------------------------------------------------------------------
+# An old trail of Unknown, wherever a trail is read (Group 69.4)
+# ---------------------------------------------------------------------------
+# Group 58 stopped FCC writing such trails and taught the eject to read one as no
+# home. Return, the Unknown list, the cards and a re-scan onto the spool's own head
+# still read one as a place: Return said "#1 came from UNKNOWN, which isn't in the
+# location list any more", and the Unknown list showed a spool running on a head.
+
+TRAILS = ["UNKNOWN", "unknown", ' "UNKNOWN" ']
+
+
+def _on_a_head_with_a_lost_trail(env, trail, sid=1, head="XL-1", **more):
+    """A spool FCC loaded before Group 58's rule: it runs on a head, its trail Unknown."""
+    add_spool(env, sid, head, physical_source=trail, physical_source_slot="", **more)
+
+
+def _a_box_feeding(env, slots, box="LR-MDB-3"):
+    env["rows"].append({"LocationID": box, "Name": "Box 3", "Type": "Dryer Box", "Max Spools": "2",
+                        "parent_id": "LR", "extra": {"slot_targets": slots}})
+
+
+def _return_plan(env, head="XL-1"):
+    res = env["client"].post("/api/quickswap/return", json={"toolhead": head, "dry_run": True})
+    assert res.status_code == 200, res.get_data(as_text=True)
+    plan = res.get_json()
+    assert plan["action"] == "return_plan", plan
+    return plan
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_a_return_reads_an_unknown_trail_as_no_trail(env, trail):
+    """Two free slots feed the head, so the person picks one; the words say it has no slot."""
+    _on_a_head_with_a_lost_trail(env, trail)
+    _a_box_feeding(env, {"1": "XL-1", "2": "XL-1"})
+    plan = _return_plan(env)
+    assert plan["recorded"] == {"box": None, "slot": None}
+    assert plan["needs_choice"] is True and plan["box"] == "LR-MDB-3"
+    assert plan["note"] == "#1 has no recorded slot; 2 free slots feed XL-1"
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_a_return_with_one_free_feed_slot_is_one_tap(env, trail):
+    _on_a_head_with_a_lost_trail(env, trail)
+    _a_box_feeding(env, {"1": "XL-1"})
+    plan = _return_plan(env)
+    assert (plan["box"], plan["slot"], plan["source"], plan["needs_choice"]) == ("LR-MDB-3", "1", "feed_slot", False)
+    assert plan["recorded"] == {"box": None, "slot": None}
+    assert plan["note"] == "#1 has no recorded slot; LR-MDB-3 slot 1 is the only free slot that feeds XL-1"
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_a_returns_words_never_name_unknown(env, trail):
+    """A Return that waits for a slot choice logs the plan's words, and an older page
+    is shown them: "#1 came from UNKNOWN, which isn't in the location list any more"."""
+    _on_a_head_with_a_lost_trail(env, trail)
+    _a_box_feeding(env, {"1": "XL-1", "2": "XL-1"})
+    res = env["client"].post("/api/quickswap/return", json={"toolhead": "XL-1", "confirmed_toolheads": []})
+    answer = res.get_json()
+    assert res.status_code == 200 and answer["action"] == "return_choose_slot", answer
+    assert answer["msg"].startswith("#1 has no recorded slot; 2 free slots feed XL-1")
+    assert "UNKNOWN" not in " ".join(log_text(env)).upper()
+    assert spools(env)[1]["location"] == "XL-1"
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_a_one_tap_return_lands_in_the_free_feed_slot(env, trail):
+    _on_a_head_with_a_lost_trail(env, trail)
+    _a_box_feeding(env, {"1": "XL-1"})
+    res = env["client"].post("/api/quickswap/return", json={"toolhead": "XL-1", "confirmed_toolheads": []})
+    assert res.status_code == 200 and res.get_json()["action"] == "return_done", res.get_data(as_text=True)
+    assert spools(env)[1]["location"] == "LR-MDB-3" and _extra(env, 1)["container_slot"] == "1"
+    assert "UNKNOWN" not in " ".join(log_text(env)).upper()
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_the_unknown_list_never_lists_a_spool_on_a_head(env, trail):
+    """It showed in the Unknown list as a DEPLOYED ghost while it ran on XL-1."""
+    _on_a_head_with_a_lost_trail(env, trail, fcc_pre_audit_location=NOTE)
+    add_spool(env, 2, "UNKNOWN", fcc_pre_audit_location=NOTE)
+    client = env["client"]
+    assert [row["id"] for row in client.get("/api/get_contents?id=UNKNOWN").get_json()] == [2]
+    assert [row["id"] for row in client.get("/api/get_contents?id=UNKNOWN&strict=1").get_json()] == [2]
+    batch = client.get("/api/get_contents?ids=UNKNOWN&ids=XL-1").get_json()["contents"]
+    assert [row["id"] for row in batch["UNKNOWN"]] == [2]
+    assert [(row["id"], row["is_ghost"], row["location"]) for row in batch["XL-1"]] == [(1, False, "XL-1")]
+
+
+def test_a_spool_filed_at_unknown_with_no_trail_is_still_listed(env):
+    add_spool(env, 2, "UNKNOWN")
+    add_spool(env, 3, "UNKNOWN", physical_source="LR-MDB-2", physical_source_slot="3")
+    assert [row["id"] for row in env["client"].get("/api/get_contents?id=UNKNOWN").get_json()] == [2, 3]
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_its_cards_say_where_it_is(env, trail):
+    """A scan, the scan buffer's refresh and a search drew it as a ghost "at UNKNOWN",
+    deployed on XL-1."""
+    _on_a_head_with_a_lost_trail(env, trail)
+    seen = scan(env, "ID:1")
+    assert (seen["location"], seen["is_ghost"], seen["deployed_to"]) == ("XL-1", False, None)
+    card = env["client"].post("/api/spools/refresh", json={"spools": [1]}).get_json()["1"]
+    assert (card["location"], card["is_ghost"], card["deployed_to"]) == ("XL-1", False, None)
+    (hit,) = [row for row in spoolman_api.search_inventory(query="red") if row["id"] == 1]
+    assert (hit["location"], hit["is_ghost"]) == ("XL-1", False)
+
+
+@pytest.mark.parametrize("trail", TRAILS)
+def test_a_rescan_onto_its_own_head_drops_the_unknown_trail(env, trail):
+    """A re-scan onto the head it runs on kept any trail, this one too."""
+    _on_a_head_with_a_lost_trail(env, trail)
+    res = logic.perform_smart_move("XL-1", [1], origin="manual")
+    assert res["status"] == "success", res
+    extra = _extra(env, 1)
+    assert spools(env)[1]["location"] == "XL-1"
+    assert extra["physical_source"] == "" and extra["physical_source_slot"] == ""
+
+
+def test_a_rescan_onto_its_own_head_gives_it_the_one_free_feed_slot(env):
+    """With no trail, the 13.6 reverse-binding records the one free slot feeding the head."""
+    _on_a_head_with_a_lost_trail(env, "UNKNOWN")
+    _a_box_feeding(env, {"1": "XL-1"})
+    res = logic.perform_smart_move("XL-1", [1], origin="manual")
+    assert res["status"] == "success" and res.get("recorded_source") == "LR-MDB-3:1", res
+    extra = _extra(env, 1)
+    assert extra["physical_source"] == "LR-MDB-3" and extra["physical_source_slot"] == "1"
+
+
+def test_a_rescan_keeps_a_real_trail(env):
+    add_spool(env, 1, "XL-1", physical_source="LR-MDB-2", physical_source_slot="3")
+    assert logic.perform_smart_move("XL-1", [1], origin="manual")["status"] == "success"
+    extra = _extra(env, 1)
+    assert extra["physical_source"] == "LR-MDB-2" and extra["physical_source_slot"] == "3"
+
+
+@pytest.mark.parametrize("value, lost", [
+    ("UNKNOWN", True), ("unknown", True), (' "UNKNOWN" ', True), ('"Unknown"', True),
+    ("", False), (None, False), ("LR-MDB-1", False), ("UNKNOWN-1", False), ("XL-1", False),
+])
+def test_the_one_rule(value, lost):
+    import locations_db
+    assert locations_db.is_lost_trail(value) is lost
+
+
+# ---------------------------------------------------------------------------
 # A place holding a ':' (finding 8)
 # ---------------------------------------------------------------------------
 

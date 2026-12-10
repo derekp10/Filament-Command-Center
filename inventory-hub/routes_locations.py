@@ -146,6 +146,8 @@ def build_locations_response(spools=None):
                 # [ALEX FIX] Ghost Occupancy Count
                 # Ensure deployed items still count towards their home box's total
                 p_source = str(extra.get('physical_source', '')).upper().strip().replace('"', '')
+                if locations_db.is_lost_trail(p_source):
+                    p_source = ''   # Group 69.4: Unknown is no trail
                 if p_source and p_source != loc:
                     occupancy_map[p_source] = occupancy_map.get(p_source, 0) + 1
 

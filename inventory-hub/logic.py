@@ -1319,7 +1319,7 @@ def _ghost_trail_from(current_loc, current_extra, printer_map, loc_info_map):
     trail, the 13.6 reverse-binding and the eject's unassign prompt apply.
     """
     if (_is_single_occupancy(current_loc, printer_map, loc_info_map)
-            or str(current_loc or '').strip().strip('"').upper() == 'UNKNOWN'):
+            or locations_db.is_lost_trail(current_loc)):
         return "", ""
     return current_loc, current_extra.get('container_slot') or ""
 
@@ -3160,6 +3160,11 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # to-Slot loses its home. Only overwrite physical_source when
             # the spool is genuinely arriving from somewhere else.
             existing_source = str(current_extra.get('physical_source', '') or '').strip().strip('"')
+            if locations_db.is_lost_trail(existing_source):
+                # Group 69.4: an old trail of Unknown is no trail to keep. A re-scan
+                # onto the head it runs on drops it (and the 13.6 reverse-binding
+                # below may record the one free slot feeding the head).
+                existing_source = ''
             is_already_here = (current_loc == target) and bool(existing_source)
             _recorded_here = None   # the feed slot 13.6 records (40.0d), reported once written
             # Group 42.6 (Derek's Q-A, 2026-09-18): head to head, a spool from a
@@ -4356,7 +4361,7 @@ def _eject_destination(spool_data, printer_map, homeless_destination=None):
             state.logger.info(
                 f"🛑 Stale ghost trail: #{spool_data.get('id')}'s saved source {_src} is a toolhead — not returning there.")
             saved_source = None
-        elif _src == 'UNKNOWN':
+        elif locations_db.is_lost_trail(_src):
             state.logger.info(f"🛑 Stale ghost trail: #{spool_data.get('id')}'s saved source is Unknown, "
                               f"the lost list, not a home — not returning there.")
             saved_source = None
@@ -7558,6 +7563,8 @@ def get_live_spools_data(spool_ids, spools=None):
                 extra = spool_data.get('extra', {})
                 is_ghost = False
                 p_source = str(extra.get('physical_source', '')).strip().replace('"', '')
+                if locations_db.is_lost_trail(p_source):
+                    p_source = ''   # Group 69.4: Unknown is no trail, so no "at UNKNOWN" card
                 if p_source and sloc.upper() != p_source.upper():
                     is_ghost = True
                 ghost_slot = str(extra.get('physical_source_slot', '')).strip('"')
