@@ -276,6 +276,9 @@ WRAPPER_WRITERS = {
         "and raws (its raw text, for the log line)",
     "archive_takeoff.take_off":
         "returns (landed, why); a write that didn't land is only in its why (Group 63.2)",
+    "logic._write_off_one":
+        "returns (kind, grams or why[, raw error]); a write that didn't land is only in its "
+        "kind ('failed' or 'unsure') and its why (Group 69.1)",
 }
 # Their bare names, for a call inside their own module: {"_move_write": "logic._move_write"}.
 _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
@@ -292,6 +295,7 @@ FAILURE_PARTS = {
     "attr_migration.restore_extras": (1,),                      # (restored, failures, recovered)
     "routes_config_attrs._strip_choice_from_carriers": (1, 2),  # (stripped, errors, raws)
     "archive_takeoff.take_off": (0, 1),                         # (landed, why)
+    "logic._write_off_one": (0, 1),                             # (kind, grams or why, raw error)
 }
 
 # Check 2: these report a failed write only by what they return: None from
@@ -385,6 +389,10 @@ HOW_IT_FAILS = {
         f"{WRAPPER_WRITERS['archive_takeoff.take_off']}, with no log line: when it didn't "
         "land, write the spool down for the retry (archive_takeoff.note_stuck) and say where "
         "it still is (\"WARNING\"), as api_spool_update does"),
+    "logic._write_off_one": (
+        f"{WRAPPER_WRITERS['logic._write_off_one']}, with no log line: log each distinct raw "
+        "error (\"ERROR\") and list its spool as failed, or as unsure when FCC couldn't tell, "
+        "as archive_lost_spools does"),
 }
 
 # Check 2's deliberate exceptions: each site, keyed like WRITE_SITES, whose calls
@@ -445,6 +453,9 @@ WRITE_SITES = {
         (2, "perform_toolhead_delete_cascade"),
     # A legacy record's (no snapshot) location-only restore, and its Smart Load ejection's.
     ("logic.py", "perform_undo", "update_spool"): (2, "perform_undo"),
+    # Group 69.1: a lost spool written off as used up from the Unknown list.
+    ("logic.py", "_write_off_one", "update_spool"): (1, "_write_off_one"),
+    ("logic.py", "archive_lost_spools", "logic._write_off_one"): (1, "archive_lost_spools"),
     # The writes through FCC's own wrappers (WRAPPER_WRITERS). The audit's park
     # and file loops (_audit_park_locked, _audit_file_extras) are named nowhere
     # in the section, so their anchors are None.

@@ -367,6 +367,69 @@ def test_loose_spools_list_has_no_gray_on_gray_text(page: Page, base_url: str, a
 
 
 @pytest.mark.usefixtures("require_server")
+def test_the_unknown_lists_archive_window_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 69.1: the Unknown view's 📦 Archive lost spools… over the real dashboard: its
+    button (hovered too), the window (a row highlighted, a row ticked, a spool with no total
+    that can't be ticked), its question, and the notice a refusal leaves on it. Made-up
+    spools: /api/get_contents is answered in the browser, and so is every write
+    (test_text_size_guard._read_only; the write-off's own refusal by a route of this test's),
+    and the heartbeat is stopped, so nothing redraws the list and nothing reaches dev.
+    (Hermetic twin: test_unknown_archive_69_js.py.)"""
+    import json as _json
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only
+
+    def _row(sid, display, grams, color, capacity=1000.0, place="SHELF-1", slot="2"):
+        return {"id": sid, "display": display, "color": color, "color_direction": "longitudinal", "slot": "",
+                "location": "UNKNOWN", "archived": False, "is_ghost": False, "deployed_to": None,
+                "remaining_weight": grams, "initial_weight": capacity, "capacity": capacity,
+                "details": {"lost_from": {"place": place, "slot": slot, "on": "2026-11-01"}} if place else {}}
+    rows = [_row(901, "#901 Some Brand PLA (Gold)", 600.0, "F9E352"),
+            _row(902, "#902 Some Brand PETG (Red Blue)", 120.5, "BA0C2F,0047BB", place=""),
+            _row(903, "#903 Some Brand PLA (White)", None, "FFFFFF", capacity=None)]
+    _read_only(page, extra_get={"/api/get_contents": rows})
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.route("**/api/unknown/archive", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=_json.dumps({"success": False, "msg": "Archiving lost spools is off while an audit is running."})))
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openLostArchive === 'function' && typeof state !== 'undefined'")
+    page.evaluate("""() => {
+        if (!state.allLocations.some((l) => l.LocationID === 'UNKNOWN')) {
+            state.allLocations.push({ LocationID: 'UNKNOWN', Name: 'Unknown', Type: 'Unknown' });
+        }
+        state.locationsLoaded = true;
+        state.heldSpools = [];
+        window.openManage('UNKNOWN');
+    }""")
+    button = page.locator("#manage-contents-list [data-lost-archive-open]")
+    expect(button).to_be_visible()
+    # The guard scores a root's descendants: the button's row is the root, and the button
+    # is shown to be among what it scores.
+    bar = button.locator("..")
+    assert_contrast(bar)
+    assert any("Archive lost spools" in o.get("text", "") for o in conftest.contrast_offenders(bar, min_ratio=100))
+    button.hover()
+    assert_contrast(bar)
+    button.click()
+    panel = page.locator("#fcc-lost-archive .fcc-la-panel")
+    expect(panel.locator(".fcc-la-row.kb-active")).to_have_count(1)
+    assert_contrast(panel)
+    panel.locator('.fcc-la-row[data-la-id="901"] .fcc-la-chk').click()          # a ticked row
+    assert_contrast(panel)
+    go = panel.locator("[data-la-go]")
+    go.hover()
+    assert_contrast(panel)
+    go.click()
+    question = page.locator("#fcc-lost-archive-confirm .fcc-apc-panel")
+    expect(question).to_be_visible()
+    assert_contrast(question)
+    question.locator(".fcc-apc-yes").click()                                    # answered by the route above
+    expect(panel.locator("[data-la-notice]")).to_be_visible()
+    assert_contrast(panel)
+
+
+@pytest.mark.usefixtures("require_server")
 def test_audit_panel_and_pill_are_readable(page: Page, base_url: str, assert_contrast):
     """Group 58: the audit panel had no guard. Every kind of tile, the refusal
     notice, the note, the buttons, and the pill the panel leaves behind on the

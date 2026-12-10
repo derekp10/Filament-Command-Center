@@ -3716,6 +3716,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (window.closeAuditReportForScan) window.closeAuditReportForScan(upper, capturedAt);
     // Group 66.9 review round 2 (R2P7): the Merge manufacturers window takes no scan either.
     if (window.closeVendorMergeForScan) window.closeVendorMergeForScan();
+    // Group 69.1: nor does the Unknown list's 📦 Archive lost spools (its question, when it is
+    // up, holds every scan above).
+    if (window.closeLostArchiveForScan) window.closeLostArchiveForScan();
 
     // Group 58: the commands below never reach the server's audit gate.
     const auditRefusal = state.auditActive ? _auditCommandRefusal(upper) : '';

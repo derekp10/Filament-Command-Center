@@ -2277,6 +2277,29 @@ def contents_batch(ids, spools=None):
             "contents": {lid: buckets.get(lid.upper(), []) for lid in wanted}}
 
 
+@app.route('/api/unknown/archive', methods=['POST'])
+def api_unknown_archive():
+    """Group 69.1: write off lost spools from the Unknown list as used up (the window's
+    📦 Archive; Derek, 2026-12-09: "Set them to 0g"). Body {ids: [spool ids]}, the
+    spools the window showed ticked. Refused before anything is read with no ids (400),
+    and while a bulk move is armed or an audit runs (/api/undo's words): either one is
+    working on places this would change under it. The work, and every check of each
+    spool right before its write, is logic.archive_lost_spools."""
+    data = request.get_json(silent=True)
+    ids = data.get('ids') if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"success": False, "msg": logic.UNKNOWN_ARCHIVE_NONE_MSG}), 400
+    if (state.BULK_MOVE_SESSION or {}).get('active'):
+        msg = "Archiving lost spools is off while a bulk move is armed. Commit or cancel the bulk move first."
+        state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg})
+    if (state.AUDIT_SESSION or {}).get('active'):
+        msg = "Archiving lost spools is off while an audit is running. Finish or cancel the audit first."
+        state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg})
+    return jsonify(logic.archive_lost_spools(ids))
+
+
 @app.route('/api/loose_spools', methods=['GET'])
 def api_loose_spools():
     """Every loose spool, for the Loose spools list (Group 58.4). Read-only: one

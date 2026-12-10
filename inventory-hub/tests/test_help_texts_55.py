@@ -287,6 +287,9 @@ SCRIPT_DRAWN = {
     "refill-place": ("inv_details.js", "fccCornerHelpHtml('fcc-refill-place')"),
     # Group 66.9: the merge window's ? and its question's, through window.fccCornerHelpHtml.
     "vendor-merge": ("inv_vendor_merge.js", "fccCornerHelpHtml('fcc-vendor-merge'"),
+    # Group 69.1: the Unknown list's Archive lost spools window, the same way (its question's
+    # ? is confirmActivePrint's, for its ids.overlay).
+    "lost-archive": ("inv_lost_archive.js", "fccCornerHelpHtml('fcc-lost-archive'"),
 }
 
 

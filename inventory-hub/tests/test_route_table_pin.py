@@ -109,6 +109,7 @@ EXPECTED_ROUTES = [
     ("/api/state/buffer", "GET,POST", "api_state_buffer"),
     ("/api/state/queue", "GET,POST", "api_state_queue"),
     ("/api/undo", "POST", "api_undo"),
+    ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),
     ("/api/vendors", "GET", "api_vendors"),
     ("/api/vendors", "POST", "api_create_vendor"),

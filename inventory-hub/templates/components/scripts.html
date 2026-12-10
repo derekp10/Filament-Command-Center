@@ -59,7 +59,7 @@
      the picker's "🖨️ Print new label" path can call window.addToQueue. -->
 <script src="{{ url_for('static', filename='js/modules/duplicate_picker.js') }}?v=1.6"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.7"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.8"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_search.js') }}?v=1.5"></script>
 <!-- Group 49.2a: the ⚠️ Low-stock list, opened by the title bar's ⚠️ count
@@ -68,10 +68,12 @@
 <!-- Group 58.4: the 🧺 Loose spools list, opened from the Locations window (and,
      with tier 'confirm', from the audit panel). -->
 <script src="{{ url_for('static', filename='js/modules/inv_loose.js') }}?v=1.3"></script>
+<!-- Group 69.1: 📦 Archive lost spools, opened from the Unknown list's view. -->
+<script src="{{ url_for('static', filename='js/modules/inv_lost_archive.js') }}?v=1.0"></script>
 <!-- Group 58 (Derek's answers of 2026-11-03, A2): 🔎 Find a spool, opened over the
      audit panel (its button and its / key). -->
 <script src="{{ url_for('static', filename='js/modules/inv_audit_find.js') }}?v=1.2"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=3.7"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=3.8"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_weigh_out.js') }}?v=2.12"></script>
 
 <!-- Phase 3: Quick-Swap. It reads state.printerMap (cached by inv_loc_mgr.js's
@@ -89,7 +91,7 @@
 <script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.9"></script>
 <!-- Group 55.3: the in-app help's words, one entry per daily dialog. After
      shortcuts_registry.js, whose window.registerHelp each entry calls. -->
-<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.3"></script>
+<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.4"></script>
 <!-- Shared drag-to-park engine for the search FAB + Activity-Log pill. Must load
      before fab_drag.js, which wires both affordances to window.makeDraggablePill. -->
 <script src="{{ url_for('static', filename='js/modules/draggable_pill.js') }}?v=1.2"></script>

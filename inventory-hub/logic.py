@@ -13,6 +13,7 @@ import spoolman_api
 import locations_db
 import stock_report
 import archive_takeoff  # Group 63.2: a stuck spool's take-off, tried before a move onto its place
+import weigh_stamps  # Group 69.1: a write-off of lost spools is FCC's own change of their used weight
 
 
 def _active_print_info_for_location(location_str, printer_map=None):
@@ -7686,6 +7687,161 @@ def park_audit_missing(audit_id, ids, today=None, file_ids=None, file_where=None
         return _audit_park_locked(audit_id, ids, today, file_ids, file_where)
     finally:
         _AUDIT_END_LOCK.release()
+
+
+# --- Group 69.1: write off lost spools from the Unknown list -------------------------
+
+UNKNOWN_ARCHIVE_NONE_MSG = "No spools were named, so nothing was archived."
+UNKNOWN_ARCHIVE_UNREAD = "couldn't be read from Spoolman"
+
+
+def _write_off_where(rec):
+    """Why a ticked spool that left Unknown stays as it is: where FCC has it now."""
+    place = str((rec or {}).get('location') or '').strip().strip('"').strip()
+    return f"now at {place}" if place else "now Unassigned"
+
+
+def _words_bare(text):
+    """refusal_words' sentence, for inside a parenthesis: no full stop at its end."""
+    return str(text or '').strip().rstrip('.')
+
+
+def _write_off_one(sid, buffered):
+    """One ticked spool (Group 69.1), read strictly right before its write and written
+    off only while it is still lost: its own location Unknown, not archived, not in the
+    scan buffer, with a known total. Holds the spool's write lock from its read to its
+    write, as FCC's weight writes do (spoolman_api.spool_lock), so a charge can't land
+    between them. Answers ('archived', grams it had), ('stayed', why), ('failed', why,
+    raw error or None) or ('unsure', why, raw error): a write whose answer was lost and
+    whose read-back couldn't tell (update_spool's own, take_unanswered)."""
+    with spoolman_api.spool_lock(sid):
+        if _undo_outage():   # 69.3's rule: two reads with no answer, and the rest aren't tried
+            return 'failed', UNKNOWN_ARCHIVE_UNREAD, None
+        rec, answered = spoolman_api.get_spool_answer(sid)
+        _undo_note_read(answered)
+        if isinstance(rec, dict) and rec.get('id') is None:
+            return 'stayed', "no longer in Spoolman"
+        if not spoolman_api.is_record_of(rec, sid):
+            return 'failed', UNKNOWN_ARCHIVE_UNREAD, None
+        if str(rec.get('archived')).strip().lower() == 'true':
+            return 'stayed', "archived already"
+        if not stock_report.lost(rec):
+            return 'stayed', _write_off_where(rec)
+        if sid in buffered:
+            return 'stayed', "in the scan buffer"
+        cap = spoolman_api.effective_initial_weight(rec)
+        if cap is None:
+            return 'stayed', "no total on record to set to 0 g (archive it in its own window)"
+        try:
+            used = float(rec.get('used_weight') or 0)
+        except (TypeError, ValueError):
+            used = 0.0
+        had = stock_report.remaining_g(rec)
+        # Used up: 0 g left, archived where it is, at Unknown (the archive edge leaves a
+        # place the write names alone), its audit's note kept; an older pre-archive note
+        # cleared, so a weigh that brings it back keeps it at Unknown (63.1's rule).
+        payload = {"used_weight": cap, "archived": True, "location": "UNKNOWN"}
+        notes = spoolman_api._archive_note_extras(rec.get('extra'), "UNKNOWN")
+        if notes:
+            payload["extra"] = notes
+        sent_at = time.time()
+        if not spoolman_api.update_spool(sid, payload):
+            err = spoolman_api.LAST_SPOOLMAN_ERROR
+            told = spoolman_api.take_unanswered(sid)
+            if not (told and told.get('landed')):
+                words = _words_bare(spoolman_api.refusal_words(err or '')) or "Spoolman refused it"
+                if told and told.get('landed') is None:
+                    return 'unsure', words, err
+                return 'failed', words, err
+        weigh_stamps.note_own_change(sid, cap - used, at=sent_at)
+        return 'archived', max(0.0, had if had is not None else cap - used)
+
+
+def _write_off_groups(rows):
+    """{why: [ids]} in the order the reasons came, so each reason is said once."""
+    out = {}
+    for row in rows:
+        out.setdefault(row["why"], []).append(row["id"])
+    return out
+
+
+def _write_off_sentences(archived, stayed, failed, unsure, esc):
+    """The write-off's words, for its toast (`esc` passes text as it is) and its
+    Activity Log line (`esc` escapes it): what was archived, then what was left alone
+    and why, what failed and why, each reason once."""
+    out = []
+    if archived:
+        ids_done = [a["id"] for a in archived]
+        out.append(f"Archived {_undo_names(ids_done)} at ❓ Unknown as used up.")
+    for why, sids in _write_off_groups(stayed).items():
+        out.append(f"Left {_undo_names(sids)} alone: {esc(why)}.")
+    for why, sids in _write_off_groups(failed).items():
+        out.append(f"Couldn't archive {_undo_names(sids)} ({esc(why)}).")
+    for why, sids in _write_off_groups(unsure).items():
+        verb = "was" if len(sids) == 1 else "were"
+        out.append(f"FCC couldn't tell whether {_undo_names(sids)} {verb} archived ({esc(why)}): "
+                   f"look in the Unknown list.")
+    if archived:
+        out.append("Weigh it to bring it back." if len(archived) == 1 else "Weigh one to bring it back.")
+    return out
+
+
+def archive_lost_spools(ids):
+    """Write off lost spools from the Unknown list (Group 69.1; POST /api/unknown/archive,
+    the window's 📦 Archive). Derek, 2026-12-09: written off as used up, "Set them to 0g.
+    Currently Archive is meant for spools that are used up": each spool's used weight goes
+    to its total, which archives it, and it stays at Unknown with its audit's note. Only a
+    spool still lost is written (`_write_off_one`); one that turned up, is in the scan
+    buffer, is archived already, has no known total or is gone from Spoolman stays as it
+    is, named with why. A weigh brings one back, in stock at Unknown.
+
+      {success, archived: [{id, grams}], stayed: [{id, why}], failed: [{id, why}], msg}
+
+    `success` when nothing failed (`failed` holds a write FCC couldn't tell landed too,
+    `unsure: true`). One Activity Log line names every spool archived and the grams it
+    had, so a mistake can be put right by hand (update_spool writes its own 📦 line per
+    spool), and one ERROR line per refusal, each said once. The route refuses an empty
+    list, and refuses while an audit runs or a bulk move is armed, before this runs."""
+    _undo_reads_begin()
+    seen, order = set(), []
+    for raw in ids or []:
+        if isinstance(raw, bool):
+            continue
+        try:
+            sid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if sid in seen:
+            continue
+        seen.add(sid)
+        order.append(sid)
+    buffered = _scan_buffer_ids()
+    archived, stayed, failed, unsure, raw_errors = [], [], [], [], {}
+    for sid in order:
+        out = _write_off_one(sid, buffered)
+        if out[0] == 'archived':
+            archived.append({"id": sid, "grams": round(out[1], 1)})
+        elif out[0] == 'stayed':
+            stayed.append({"id": sid, "why": out[1]})
+        else:
+            (unsure if out[0] == 'unsure' else failed).append({"id": sid, "why": out[1]})
+            if out[2]:
+                raw_errors.setdefault(out[2], []).append(sid)
+    for err, sids in raw_errors.items():
+        state.add_log_entry(f"❌ Couldn't archive lost {_undo_names(sids)} at Unknown: {_audit_esc(err)}",
+                            "ERROR", "ff4444")
+    msg = " ".join(_write_off_sentences(archived, stayed, failed, unsure, lambda t: t)) or "Nothing was archived."
+    said = _write_off_sentences(archived, stayed, failed, unsure, _audit_esc)
+    if archived:
+        listed = _and_list(f"#{a['id']} ({a['grams']:.0f} g)" for a in archived)
+        noun = "spool" if len(archived) == 1 else "spools"
+        said[0] = f"📦 Archived {len(archived)} lost {noun} at ❓ Unknown as used up (0 g left): {listed}."
+    else:
+        said.insert(0, "📦 Nothing was archived at ❓ Unknown.")
+    quiet = not (stayed or failed or unsure)
+    state.add_log_entry(" ".join(said), "INFO" if quiet else "WARNING", "00ccff" if quiet else "ffaa00")
+    return {"success": not (failed or unsure), "archived": archived, "stayed": stayed,
+            "failed": failed + [dict(u, unsure=True) for u in unsure], "msg": msg}
 
 
 def process_audit_scan(scan_result, how=None):

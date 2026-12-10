@@ -66,6 +66,13 @@
                 'A one-spool dryer marked 🔗 attached goes with its own spool from toolhead to toolhead.',
             ],
             scopes: ['Quick-Swap'],
+        }, {
+            title: '📦 Archive lost spools (the Unknown list)',
+            when: '[data-lost-archive-open]',
+            lines: [
+                'Unknown lists the spools FCC has lost track of, each marked ❓ Lost with the audit that lost it. Scan one where you find it, then the label of the place it goes.',
+                '📦 Archive lost spools… opens a list to tick the ones you have looked for everywhere: after one question they are written off as used up (0 g left) and archived, still at Unknown.',
+            ],
         }],
     });
 
@@ -162,6 +169,22 @@
             'Skip: save as filament left keeps no empty weight: your number is saved as the filament left, as Net does.',
         ],
         scopes: ['Weigh window'],
+    });
+
+    // Group 69.1: the Unknown list's 📦 Archive lost spools (inv_lost_archive.js), and its question.
+    help({
+        key: 'lost-archive',
+        title: 'Archive lost spools',
+        match: { overlay: ['fcc-lost-archive', 'fcc-lost-archive-confirm'] },
+        lines: [
+            "Unknown holds the spools FCC has lost track of: an audit puts each spool it expected and didn't find there, with a note saying which audit lost it.",
+            'Tick the spools you have looked for everywhere (Select all ticks them all), then press 📦 Archive. FCC asks first, listing every spool you ticked, and the question opens on Cancel.',
+            'Each spool is written off as used up: set to 0 g left and archived, still at Unknown with its note. The Activity Log names the grams each one had.',
+            "A spool that turned up meanwhile (FCC has it somewhere else now, or it is in your scan buffer) is left as it is, and FCC says so. A spool with no total on record can't be set to 0 g, so it can't be ticked: archive it in its own window.",
+            "There is no Undo. If a spool turns up later, weigh it: it comes back in stock at Unknown, its note kept, and scanning it then a place's label puts it there.",
+            'A scan closes this list and goes on as a scan. While the question is up, any other scan is ignored, and the question says so: scan it again once you have answered.',
+        ],
+        scopes: ['Archive Lost Spools'],
     });
 
     // Group 63.1: a spool weighed back into stock after it left a toolhead.
