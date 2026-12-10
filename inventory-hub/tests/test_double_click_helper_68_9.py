@@ -29,6 +29,15 @@ the presses that isn't the first press's own (a timer, an answer, work it queued
 later) lets the case go on with a note, its own checks judging what the second press
 did, where it failed the case, blamed on the first press. `judge_presses` and
 `press_handling` are pure, and their cases here run on made-up press records.
+
+The check of the end check's fixes (P1): a second press the page handled inside its
+700 ms window is judged by the case's own checks, however late the test made it: the
+staged press reaches the page no sooner than a person's, so a shield that eats a person's
+eats it, and one that gets through gets through a person's double click too. It skipped
+from 650 ms, and a page with no shield whose first click took 505 to 600 ms went unseen.
+Past the window the judge still models a person (a 25 ms band of such a page still skips,
+and a shield armed in its click handler can read red near 600 ms: P2). Staging the second
+press at a person's pace, without waiting for the page, would close both: a buglist item.
 """
 from __future__ import annotations
 
@@ -247,6 +256,42 @@ def test_a_double_click_the_page_saw_in_time_goes_on(isolated_page):
     assert len(seen) == 2 and 0 < seen[1] - seen[0] < 650, seen
 
 
+# A button over a deck button, with no shield: its click takes itself away and holds the
+# page window.__hold ms, so the second press of a double click lands on the deck.
+NO_SHIELD_PAGE = """<!doctype html><html><body style="margin:0">
+<button id="deck" style="position:absolute;left:0;top:0;width:200px;height:100px">deck</button>
+<button id="first" style="position:absolute;left:0;top:0;width:200px;height:100px">first</button>
+<script>
+  window.__clicks = []; window.__hold = 0;
+  const hold = (ms) => { const end = performance.now() + ms; while (performance.now() < end) {} };
+  document.getElementById('deck').addEventListener('click', (e) => window.__clicks.push('deck:' + e.detail));
+  document.getElementById('first').addEventListener('click', (e) => {
+    window.__clicks.push('first:' + e.detail);
+    e.currentTarget.remove();
+    hold(window.__hold);
+  });
+</script></body></html>"""
+
+
+@pytest.mark.parametrize("hold", [480, 520])
+def test_a_page_with_no_shield_whose_first_click_is_slow_is_judged_not_skipped(isolated_page, hold):
+    """The check of the end check's fixes (P1): the first click takes its button away and holds
+    the page `hold` ms, and nothing eats the second press, which lands on the deck under it, as
+    a person's would. The staged second press reaches the page inside the 700 ms window, so
+    the case goes on and its own checks see the deck pressed. RED on faeeed3d at 520 ms: it
+    skipped, its words saying the page kept a person's second press inside its window."""
+    isolated_page.set_content(NO_SHIELD_PAGE)
+    isolated_page.evaluate("(ms) => { window.__hold = ms; }", hold)
+    board = Board(isolated_page, None, (800, 600))
+    came, words = _outcome(lambda: board.double_click([100, 50]))
+    seen = isolated_page.evaluate("window.__fccPresses.map((r) => r.down)")
+    if seen[1] - seen[0] >= DOUBLE_PRESS_MS - 5:
+        pytest.skip(f"the run was slow: the page handled the second press {seen[1] - seen[0]:.0f} ms after the first")
+    assert came == "went on", f"{came}: {words}"
+    isolated_page.wait_for_function("() => window.__clicks.length === 2")
+    assert isolated_page.evaluate("window.__clicks") == ["first:1", "deck:2"]
+
+
 # --- the verdicts on made-up press records (the end check of Group 68, C4 to C6) -----------
 
 def _press(down, made=None, up=None, down_done=None, up_done=None):
@@ -269,13 +314,18 @@ def test_each_events_handling_is_counted_once():
     assert "the page's own handling of the first press, 307 ms," in words, words
 
 
-@pytest.mark.parametrize("hold, came", [(530, "skipped"), (600, "failed")])
+@pytest.mark.parametrize("hold, came", [(530, "in time"), (575, "skipped"), (600, "failed")])
 def test_a_case_fails_only_where_a_persons_second_press_would_pass_the_window(hold, came):
     """C4: the page's first click holds it `hold` ms. A person's second press reaches it
     about 100 ms (the first press held down) plus the hold after the first: 630 ms, inside
     its 700 ms window, where its shield eats it, or 700 ms, past it. The staged second press
-    is made only once the browser has the first press's answer, later than a person's: a
-    page still inside its window skips (no real double click could be staged), never fails."""
+    is made only once the browser has the first press's answer, later than a person's. One
+    the page still handles inside its window (530 ms: 662 ms after the first) is judged by
+    the case's own checks, since any shield counting from the first press eats it there, so
+    a press that gets through would get through a person's double click too (the check of
+    the end check's fixes, P1: it skipped from 650 ms, and a page with no shield went
+    unseen). Past the window, a page still inside it for a person skips (575 ms), never
+    fails."""
     first = _press(100, made=99, up=102, down_done=102 + hold + 1, up_done=102 + hold + 1)
     verdict, words = judge_presses([first, _press(102 + hold + 130, made=102 + hold + 125)])
     assert verdict == came, f"{verdict}: {words}"
@@ -298,5 +348,8 @@ def test_work_between_the_presses_is_never_blamed_on_the_first_press():
 def test_presses_in_time_or_one_press_alone_judge_nothing():
     first = _press(100, made=99, up=103, down_done=101, up_done=104)
     assert judge_presses([first, _press(400, made=399)]) == ("in time", "")
+    # inside the 700 ms window by the page's clock, made late by the test or not (P1)
+    assert judge_presses([first, _press(794, made=793)]) == ("in time", "")
+    assert judge_presses([first, _press(795, made=794)])[0] == "skipped"
     assert judge_presses([first]) == ("unread", "")
     assert judge_presses([]) == ("unread", "")

@@ -78,6 +78,7 @@ GAP_MS = 120                 # a person's double click (p12.py's)
 SHIELD_S = 0.75              # DOUBLE_PRESS_MS (inv_cmd.js) and a little: a case starts past it
 DOUBLE_PRESS_MS = 700        # inv_cmd.js: a second press under this after the last is the double click's
 PERSON_PRESS_MS = 100        # how long a person holds a double click's first press down
+IN_WINDOW_MS = DOUBLE_PRESS_MS - 5   # a second press the page handled sooner is inside its window
 
 PANEL = "#fcc-audit-panel-overlay"
 BODY = "#fcc-audit-panel-body"
@@ -527,8 +528,14 @@ def press_handling(first):
 
 def judge_presses(presses):
     """What a staged double click's two presses (PRESSES records, as PRESS_TIMES reads them)
-    were to the page: ("in time", "") when it handled the second inside a double click's time
-    (SHIELD_S less 0.1 s, inside its DOUBLE_PRESS_MS), else one of:
+    were to the page: ("in time", "") when it handled the second inside its DOUBLE_PRESS_MS
+    window (IN_WINDOW_MS, a few ms short of it for the clocks' rounding), else one of the three
+    below. The staged second press is made only once the browser has the first press's answer,
+    so it reaches the page no sooner than a person's would: inside the window, any shield that
+    counts from the first press (or later) and is armed by then eats it, so the case's own checks
+    judge it exactly, a press that gets through getting through a person's double click too (the
+    check of the end check's fixes, P1: it was "in time" only under 650 ms, and a page with no
+    shield whose first click took 505 to 600 ms skipped, its bug unseen). Past the window:
       - ("failed", words): its own handling of the first press would hold a person's second
         press past DOUBLE_PRESS_MS, so a person's double click reads as two presses there (the
         check of Group 68's review, L5: such a page was skipped as a slow run);
@@ -548,7 +555,7 @@ def judge_presses(presses):
     if a is None or b is None:
         return "unread", ""
     apart = b - a
-    if apart < SHIELD_S * 1000 - 100:
+    if apart < IN_WINDOW_MS:
         return "in time", ""
     on_down, on_up, person = press_handling(first)
     own = on_down + on_up
@@ -559,7 +566,10 @@ def judge_presses(presses):
             f"pointerdown, {on_up:.0f} ms over its pointerup and click): a person's second press waits "
             f"behind that and reaches the page about {person:.0f} ms after the first, past its "
             f"{DOUBLE_PRESS_MS} ms window, so it reads as a new press and goes through. Something the "
-            f"first press does holds the page up (on a BUSY RUN, check the case again on its own).")
+            f"first press does holds the page up (on a BUSY RUN, check the case again on its own; and a "
+            f"shield the page arms in its click handler, as FCC's page shield is armed, counts its "
+            f"{DOUBLE_PRESS_MS} ms from there, so a first click handled a little over 600 ms can read red "
+            f"here while a person's second press is still eaten: the check of the end check's fixes, P2).")
     made_a, made_b = _ms(first.get("made")), _ms(second.get("made"))
     made_apart = made_b - made_a if made_a is not None and made_b is not None else apart
     if made_apart < SHIELD_S * 1000 - 100:
@@ -573,7 +583,9 @@ def judge_presses(presses):
         f"the page saw the second press {apart:.0f} ms after the first, longer than a double click: no "
         f"real double click could be staged (a slow run: the test made the second press "
         f"{made_apart:.0f} ms after the first, and the page's own handling of the first press, "
-        f"{own:.0f} ms, keeps a person's second press inside its {DOUBLE_PRESS_MS} ms window)")
+        f"{own:.0f} ms, would let a person's second press reach the page about {person:.0f} ms after "
+        f"the first, inside its {DOUBLE_PRESS_MS} ms window, where only the page's own shield, if it "
+        f"has one, eats it: a press the test makes this late can't show which)")
 
 
 class Board:
