@@ -2870,36 +2870,59 @@ def test_every_assertion_message_here_is_a_string():
 # messages were left in Group 68.4's, 68.9's and 45.9's tests. A run's output is an attribute of
 # those names, what capsys read, or what a call that reads a run answers: communicate(),
 # check_output(), getoutput() and getstatusoutput() (the end check of Group 68, B3: they were
-# missed). It can't see a message a helper builds, a container kept in a name first, output
-# reached through a name it wasn't assigned from (a parameter), or an assert outside a function.
+# missed), and os.popen(), read under the other names the file gives these calls (an import's
+# `as`, or a plain assignment: the check of the end check's fixes, N10). It can't see a message a
+# helper builds, a container kept in a name first, output reached through a name it wasn't
+# assigned from (a parameter), a call handed in or wrapped (functools.partial, a lambda), or an
+# assert outside a function.
 _OUTPUT_ATTRS = frozenset({"stdout", "stderr", "out", "err", "output"})
-_OUTPUT_CALLS = frozenset({"readouterr", "communicate", "check_output", "getoutput", "getstatusoutput"})
+_OUTPUT_CALLS = frozenset({"readouterr", "communicate", "check_output", "getoutput", "getstatusoutput",
+                           "popen"})
 _CONTAINER_MESSAGES = (ast.Tuple, ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp,
                        ast.GeneratorExp)
 
 
-def _mentions_output(node, names) -> bool:
+def _named(node):
+    """The name a call's function, or a value, goes by: `x.check_output` and `check_output`
+    both read `check_output`."""
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
+
+
+def _output_calls(tree) -> frozenset:
+    """_OUTPUT_CALLS and the other names the file gives them (N10): an import's `as`
+    (`from subprocess import check_output as run_it`) and a plain assignment
+    (`grab = subprocess.check_output`)."""
+    calls = set(_OUTPUT_CALLS)
+    while True:
+        before = len(calls)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom):
+                calls |= {a.asname for a in n.names if a.asname and a.name in calls}
+            elif isinstance(n, ast.Assign) and _named(n.value) in calls:
+                calls |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+        if len(calls) == before:
+            return frozenset(calls)
+
+
+def _mentions_output(node, names, calls=_OUTPUT_CALLS) -> bool:
     for n in ast.walk(node):
         if isinstance(n, ast.Attribute) and n.attr in _OUTPUT_ATTRS:
             return True
         if isinstance(n, ast.Name) and n.id in names:
             return True
-        if isinstance(n, ast.Call):
-            f = n.func
-            called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-            if called in _OUTPUT_CALLS:
-                return True
+        if isinstance(n, ast.Call) and _named(n.func) in calls:
+            return True
     return False
 
 
-def _output_names(scope) -> set:
+def _output_names(scope, calls=_OUTPUT_CALLS) -> set:
     """The names a function binds to a run's output, followed through names built from them."""
     names = set()
     while True:
         before = len(names)
         for n in ast.walk(scope):
             if (isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr))
-                    and n.value is not None and _mentions_output(n.value, names)):
+                    and n.value is not None and _mentions_output(n.value, names, calls)):
                 for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
                     names |= {x.id for x in ast.walk(target) if isinstance(x, ast.Name)}
         if len(names) == before:
@@ -2909,13 +2932,14 @@ def _output_names(scope) -> set:
 def run_output_in_loose_messages(tree) -> list:
     """(line, message) of each assert whose message holds a run's output in a container."""
     found = {}
+    calls = _output_calls(tree)
     for scope in ast.walk(tree):
         if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        names = _output_names(scope)
+        names = _output_names(scope, calls)
         for n in ast.walk(scope):
             if (isinstance(n, ast.Assert) and isinstance(n.msg, _CONTAINER_MESSAGES)
-                    and _mentions_output(n.msg, names)):
+                    and _mentions_output(n.msg, names, calls)):
                 found[n.lineno] = ast.unparse(n.msg)
     return sorted(found.items())
 
@@ -2966,6 +2990,28 @@ def test_the_run_output_rule_sees_the_stdlibs_other_ways_to_read_a_run():
         "    assert c, (status, said)\n"
         "    assert d, (p.returncode, 'fine')\n")
     assert [line for line, _ in run_output_in_loose_messages(ast.parse(src))] == [6, 7, 8], _msg(
+        run_output_in_loose_messages(ast.parse(src)))
+
+
+def test_the_run_output_rule_sees_popen_and_the_other_names_a_file_gives_a_call():
+    """The check of the end check's fixes (N10): os.popen(...).read() was no run's output to
+    the rule, and neither was a call the file named otherwise (`from subprocess import
+    check_output as run_it`, `grab = subprocess.check_output`), so such a message held in a
+    tuple passed. RED on e6860277: none of the three was caught."""
+    src = (
+        "\n"
+        "from subprocess import check_output as run_it\n"
+        "import subprocess\n"
+        "def t(cmd):\n"
+        "    piped = os.popen(cmd).read()\n"
+        "    aliased = run_it(['x'], text=True)\n"
+        "    grab = subprocess.check_output\n"
+        "    kept = grab(['y'])\n"
+        "    assert a, (1, piped[-3000:])\n"
+        "    assert b, (1, aliased[-3000:])\n"
+        "    assert c, [kept]\n"
+        "    assert d, (1, 'fine', grab)\n")
+    assert [line for line, _ in run_output_in_loose_messages(ast.parse(src))] == [9, 10, 11], _msg(
         run_output_in_loose_messages(ast.parse(src)))
 
 
