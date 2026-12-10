@@ -7180,7 +7180,10 @@ def api_cancel_deduct_confirm():
                             "remaining": None if remaining is None else round(remaining, 1),
                             # Group 49.2b: a spool archived by hand (43.2) was no stock
                             # before this charge, so it can't be what ran a filament out.
-                            "was_archived": bool(spool.get('archived'))})
+                            "was_archived": bool(spool.get('archived')),
+                            # Group 69.6c: nor was a pick at ❓ Unknown (a charge that
+                            # empties it takes it off Unknown, so only this says so).
+                            "was_lost": stock_report.lost(spool)})
 
     if errors:
         # Re-queue ONLY the spools that DIDN'T apply, so a retry can't double-

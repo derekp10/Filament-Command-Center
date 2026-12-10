@@ -2,10 +2,18 @@
 Log warning when a write takes a filament under the line.
 
 Stock is counted per FILAMENT: all of its in-stock spools added up. A spool is
-in stock when it isn't archived and has grams left (remaining > 0). A spool
-whose remaining Spoolman can't work out (no weight on the spool or its
-filament) still counts as in stock, with unknown grams: FCC can't call it
-empty, and a filament holding one is never judged low.
+in stock when it isn't archived, isn't at ❓ Unknown and has grams left
+(remaining > 0). A spool whose remaining Spoolman can't work out (no weight on
+the spool or its filament) still counts as in stock, with unknown grams: FCC
+can't call it empty, and a filament holding one is never judged low.
+
+  lost  a spool at ❓ Unknown (`lost`: its own location; an audit parks the
+       spools it didn't find there) is no stock (Group 69.6c; Derek, 2026-12-09:
+       "Stop counting, say so"): a spool nobody can find won't print, and its
+       grams kept a filament off Low. A filament's row says how many it has
+       there and their grams (`lost`, its words from `lost_words`: "+ 1 lost at
+       ❓ Unknown (600 g)"), and so does the warning, so he can look for them
+       before buying more.
 
   low  a filament with stock whose in-stock spools add up to less than
        `low_stock_g` grams (config, ⚙️ Behavior, default 250);
@@ -82,6 +90,7 @@ import requests  # type: ignore
 
 import state  # type: ignore
 import config_loader  # type: ignore
+import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 
 DEFAULT_LOW_STOCK_G = 250.0
@@ -184,13 +193,53 @@ def remaining_g(spool):
     return cap - (_num(spool.get('used_weight')) or 0.0)
 
 
+def lost(spool):
+    """At ❓ Unknown: the spool's own location names the lost list
+    (locations_db.names_unknown, any case), where an audit parks the spools it
+    didn't find (Group 69.6c)."""
+    return isinstance(spool, dict) and locations_db.names_unknown(spool.get('location'))
+
+
 def in_stock(spool):
-    """Not archived, with grams left (or an unknown remaining: FCC can't call
-    that spool empty)."""
-    if not isinstance(spool, dict) or spool.get('archived'):
+    """Not archived, not lost (at ❓ Unknown: Group 69.6c), with grams left (or an
+    unknown remaining: FCC can't call that spool empty)."""
+    if not isinstance(spool, dict) or spool.get('archived') or lost(spool):
         return False
     rem = remaining_g(spool)
     return rem is None or rem > 0
+
+
+def lost_of(spools):
+    """(spools, grams, spools of unknown weight) at ❓ Unknown that would be stock
+    anywhere else: not archived, with grams left or an unknown remaining
+    (Group 69.6c). A lost spool at 0 g is no news: found, it holds nothing. The
+    grams are summed with math.fsum, as stock_of sums them."""
+    rems, count, unknown = [], 0, 0
+    for s in spools or []:
+        if not lost(s) or s.get('archived'):
+            continue
+        rem = remaining_g(s)
+        if rem is None:
+            count += 1
+            unknown += 1
+        elif rem > 0:
+            count += 1
+            rems.append(rem)
+    return count, math.fsum(rems), unknown
+
+
+def lost_words(count, grams, unknown):
+    """"+ 1 lost at ❓ Unknown (600 g)": a row's lost spools in words (Derek's
+    words, 2026-12-09), the page's and the warning's alike. Whole grams, rounded
+    half up as the row's grams are; "≥" when a spool's weight is unknown, as the
+    row's stock says it; "weight unknown" when none is known."""
+    if not count:
+        return ''
+    if unknown >= count:
+        said = "weight unknown" if count == 1 else "weights unknown"
+    else:
+        said = f"{'≥ ' if unknown else ''}{math.floor(round(grams, 6) + 0.5):.0f} g"
+    return f"+ {count} lost at ❓ Unknown ({said})"
 
 
 def stock_of(spools):
@@ -501,6 +550,10 @@ def build_report():
             row["no_spools"] = True
         elif kind == "excluded":
             row["stock_unknown"] = unknown > 0   # a spool of unknown weight: grams is a floor
+        # Group 69.6c: the spools at ❓ Unknown its stock leaves out, said on its row.
+        n, g, u = lost_of(by_fid[fid]["spools"]) if fid in by_fid else (0, 0.0, 0)
+        if n:
+            row["lost"] = {"spools": n, "grams": round(g, 1), "unknown": u, "words": lost_words(n, g, u)}
         lists[kind].append(row)
     low, out, excluded = lists["low"], lists["out"], lists["excluded"]
     low.sort(key=lambda r: (r["grams"], r["display"].lower(), r["filament_id"]))
@@ -712,7 +765,13 @@ def _changes_from_details(details):
     review Apply can charge a spool archived by hand (Group 43.2), and that
     spool was no stock before the charge. Without it, the spool's record after
     the charge tells (`_crossing`); on the automatic deduct a charged spool was
-    always in stock, since a head's spools are read from the non-archived list."""
+    always in stock, since a head's spools are read from the non-archived list.
+
+    A charge may say `was_lost` too (the spool was at ❓ Unknown before it, Group
+    69.6c): a review Apply's pick can be such a spool, no stock before the charge,
+    and one the charge emptied has left Unknown (the archive edge blanks its
+    place), so its record can't tell. Each change is marked `charged`: a charge
+    never moves a spool to Unknown, so one there after it was there before it."""
     merged = {}
     for d in details or []:
         if not isinstance(d, dict):
@@ -728,16 +787,19 @@ def _changes_from_details(details):
         c = merged.get(sid)
         if c is None:
             merged[sid] = {"sid": sid, "fid": None, "grams": grams, "after_g": after,
-                           "was_archived": was_archived}
+                           "was_archived": was_archived, "was_lost": d.get('was_lost') is True}
         else:
             c["grams"] += grams
             c["after_g"] = min(c["after_g"], after)
+            c["was_lost"] = c["was_lost"] or d.get('was_lost') is True
     out = []
     for c in merged.values():
         before_g = c["after_g"] + c["grams"]
         before_in = None if c["was_archived"] is None else (not c["was_archived"] and before_g > 0)
+        if c["was_lost"]:
+            before_in = False   # Group 69.6c: at ❓ Unknown before the charge, no stock
         out.append({"sid": c["sid"], "fid": None, "before_g": before_g, "after_g": c["after_g"],
-                    "before_in": before_in, "after_in": None})
+                    "before_in": before_in, "after_in": None, "charged": True})
     return out
 
 
@@ -809,6 +871,10 @@ def _crossing(group, spools, threshold):
             # A charge never archives a spool it leaves grams on, so a spool
             # archived with grams left was archived before the charge too.
             before_in = c["before_g"] > 0 and (fresh_in or c["after_g"] <= 0)
+        if c.get("charged") and lost(rec):
+            # Group 69.6c: a charge never moves a spool to ❓ Unknown, so one there
+            # now was there before it: no stock before the charge, as after it.
+            before_in = False
         if before_in:
             before_parts.append(c["before_g"])
             before_n += 1
@@ -835,14 +901,17 @@ def _crossing(group, spools, threshold):
         return None   # excluded: neither low nor out is news
     # The Activity Log renders a message as HTML, and these names are free text.
     name = html.escape(" ".join(filament_names(fil)), quote=False)
+    # Group 69.6c: the spools at ❓ Unknown its stock leaves out, in the row's words.
+    said = lost_words(*lost_of(list(by_id.values())))
+    tail_lost = f" · {said}" if said else ""
     if before_count > 0 and after_count == 0:
         ids = ", ".join(f"#{s}" for s in sorted(emptied, key=lambda s: (_num(s) is None, _num(s) or 0)))
         tail = "was its last spool" if len(emptied) == 1 else "were its last spools"
-        return f"⚠️ {name} is out: {ids} {tail} in stock", _log_colour(fil), "out"
+        return f"⚠️ {name} is out: {ids} {tail} in stock{tail_lost}", _log_colour(fil), "out"
     if after_count > 0 and not under_line(before_total, threshold) and under_line(after_total, threshold):
         noun = "spool" if after_count == 1 else "spools"
-        return (f"⚠️ {name} is running low: {grams_text(after_total, threshold)} g left in {after_count} {noun}",
-                _log_colour(fil), "low")
+        return (f"⚠️ {name} is running low: {grams_text(after_total, threshold)} g left in {after_count} "
+                f"{noun}{tail_lost}", _log_colour(fil), "low")
     return None
 
 

@@ -2135,6 +2135,14 @@ def is_lost_trail(value):
     ghost row in the Unknown list) and the cards' "where it came from" (search,
     the scan buffer, a scan's answer). Any case, with or without JSON quotes or
     spaces round it. Nothing is written for it: the spool's next move replaces it."""
+    return names_unknown(value)
+
+
+def names_unknown(value):
+    """True when a place id names Unknown, the lost list: UNKNOWN in any case, with
+    or without JSON quotes or spaces round it. The one test behind is_lost_trail (a
+    spool's recorded source) and, since Group 69.6c, Low stock's lost rule (a spool's
+    own location, stock_report.lost)."""
     return str(value if value is not None else '').replace('"', '').strip().upper() == 'UNKNOWN'
 
 
