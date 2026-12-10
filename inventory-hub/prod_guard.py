@@ -15,11 +15,12 @@ putting a folder on sys.path:
 
 What counts as prod:
   - Prod Spoolman: port 7912 on ANY host name (an alias such as truenas.lan, or the port spelled
-    '07912'), any address a caller adds (`also`), and an address whose port can't be read.
+    '07912'), any address a caller adds (`also`), and an address it can't read (its port, or a
+    '%' escape in its host or port, which Python's urllib decodes before it connects).
   - Prod FCC: port 8000 on any spelling of prod's host (192.168.1.29, TRUENAS, truenas.local, in
     any case, with a trailing dot, as an IPv4-mapped IPv6 address such as [::ffff:192.168.1.29],
     or a number the system reads as that address, such as 3232235805), any address a caller adds,
-    and an address whose port can't be read. Dev's FCC is on port 8000 too (localhost), so the
+    and an address it can't read, as for Spoolman. Dev's FCC is on port 8000 too (localhost), so the
     port alone can't tell them apart: the test harness also refuses an FCC that isn't this PC
     (names_this_pc).
   - Prod's share: App_Data\\Spoolman and App_Data\\InventoryHub on any host name, in any spelling
@@ -98,11 +99,44 @@ _TAB_OR_NEWLINE = re.compile(r"[\t\r\n]")
 _C0_OR_SPACE = "".join(chr(c) for c in range(0x21))
 
 
+def _split(url):
+    """addr()'s reading of `url`: urlsplit's parts, after what a browser drops, urllib's unwrap
+    ('<...>' and 'URL:' around an address) and the slash rules addr() describes."""
+    text = _TAB_OR_NEWLINE.sub("", str(url)).strip().strip(_C0_OR_SPACE)
+    if text[:1] == "<" and text[-1:] == ">":
+        text = text[1:-1].strip().strip(_C0_OR_SPACE)
+    if text[:4].upper() == "URL:":
+        text = text[4:].strip().strip(_C0_OR_SPACE)
+    text = _HTTP_SCHEME_RUN.sub(lambda m: m.group(1) + "://", text, count=1)
+    text = text.replace("\\", "/")
+    if not _SCHEME_AND_HOST.match(text):
+        text = "http://" + text.lstrip("/")
+    return urllib.parse.urlsplit(text)
+
+
+def _escaped_host(parts):
+    """True when the host or port holds a '%' escape (what follows the last '@' of the netloc)."""
+    return "%" in parts.netloc.rpartition("@")[2]
+
+
+def unreadable_why(url):
+    """Why addr(url) is None, in words; None when the address can be read."""
+    parts = _split(url)
+    if _escaped_host(parts):
+        return "its host or port holds a %-escape, which Python's urllib decodes"
+    try:
+        parts.port
+    except ValueError:
+        return "its port can't be read"
+    return None
+
+
 def addr(url):
     """(host, port) of a URL from its parts: the host in _norm_host's spelling, the port as a number
     ('07912' is 7912; the scheme's default when none is written: 80 for http, 443 for https). An
     address written without a scheme ('192.168.1.29:7912') is read as http. None when the port
-    can't be read. Addresses are compared this way, never as strings.
+    can't be read, or when the host or port holds a '%' escape (unreadable_why says which).
+    Addresses are compared this way, never as strings.
 
     A backslash is read as a slash, as requests (urllib3) and a browser read it in an http(s)
     address: it ends the host. Group 68's review (A2): urlsplit alone read
@@ -120,13 +154,18 @@ def addr(url):
     A tab, CR or LF anywhere in it is dropped first, as a browser (WHATWG) and urlsplit drop it, and
     then what a browser strips from its ends (the end check of Group 68, A2: read after the slash
     rewrite, 'http:<tab>//192.168.1.29:7912' kept a second '//' behind the scheme's, and read as
-    host '' on port 80; 'ht<tab>tp://...' as host 'http')."""
-    text = _TAB_OR_NEWLINE.sub("", str(url)).strip().strip(_C0_OR_SPACE)
-    text = _HTTP_SCHEME_RUN.sub(lambda m: m.group(1) + "://", text, count=1)
-    text = text.replace("\\", "/")
-    if not _SCHEME_AND_HOST.match(text):
-        text = "http://" + text.lstrip("/")
-    parts = urllib.parse.urlsplit(text)
+    host '' on port 80; 'ht<tab>tp://...' as host 'http').
+
+    A '%' escape in the host or port makes an address it can't read: Python's urllib.request
+    decodes the host before it connects, so 'http://192.168.1.29%3A7912' goes to 192.168.1.29:7912,
+    which urlsplit reads as host '192.168.1.29%3a7912' on port 80 (the check of the end check's
+    fixes, M1: the dev refresh's http() uses urllib, and its `fixtures --apply` PATCHed prod's
+    spool #123). requests and a browser don't decode it (a browser refuses the address), so no
+    address a person means holds one; a '%' in the login part never reaches the host. urllib also
+    unwraps '<http://...>' and 'URL:http://...', so the guard reads the address inside them."""
+    parts = _split(url)
+    if _escaped_host(parts):
+        return None
     try:
         port = parts.port
     except ValueError:
@@ -156,11 +195,11 @@ def prod_spoolman_ports(also=()):
 
 def names_prod_spoolman(url, also=()):
     """Why `url` names prod Spoolman, or None: its port is 7912 (or the port of an address in
-    `also`), on any host name; it is one of prod Spoolman's addresses (or in `also`); or its port
-    can't be read."""
+    `also`), on any host name; it is one of prod Spoolman's addresses (or in `also`); or it can't be
+    read (unreadable_why)."""
     a = addr(url)
     if a is None:
-        return "its port can't be read"
+        return unreadable_why(url)
     if a[1] in prod_spoolman_ports(also):
         return "port %s is prod Spoolman's, on any host name" % a[1]
     if a in prod_spoolman_addrs(also):
@@ -170,10 +209,10 @@ def names_prod_spoolman(url, also=()):
 
 def names_prod_fcc(url, also=()):
     """Why `url` names prod FCC, or None: port 8000 on any spelling of prod's host, an address in
-    `also`, or a port that can't be read."""
+    `also`, or an address it can't read (unreadable_why)."""
     a = addr(url)
     if a is None:
-        return "its port can't be read"
+        return unreadable_why(url)
     if a[1] == PROD_FCC_PORT and a[0] in PROD_HOSTS:
         return "it is prod FCC's address (port %d on prod's host)" % PROD_FCC_PORT
     if a in _addrs(also):

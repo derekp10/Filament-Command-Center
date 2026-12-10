@@ -1347,6 +1347,15 @@ def test_refresh_reads_an_address_by_its_parts(refresh, monkeypatch):
         refresh.http("GET", "http://192.168.1.29:79x2/api/v1/info")
     assert refresh.dev_spoolman_refusal("http://192.168.1.29:79x2") == "its port can't be read"
     assert refresh.dev_spoolman_refusal("http://192.168.1.29:7913") is None
+    # urllib decodes a '%' escape in the host before it connects: 'http://192.168.1.29%3A7912' goes
+    # to prod's port, so main() refuses it and http() sends nothing to it (the check of the end
+    # check's fixes, M1: both read it as host '192.168.1.29%3a7912' on port 80, and `fixtures
+    # --apply` PATCHed prod's spool #123).
+    pct = "http://192.168.1.29%3A7912"
+    assert refresh.dev_spoolman_refusal(pct) == "its host or port holds a %-escape, which Python's urllib decodes"
+    for method in ("GET", "PATCH"):
+        with pytest.raises(refresh.Refused, match="%-escape"):
+            refresh.http(method, pct + "/api/v1/spool/123", {"location": "TEST-BOX"})
     for dev in ("http://192.168.1.29:7913/api/v1/spool/1", "http://192.168.1.29:07913/api/v1/spool/1"):
         with pytest.raises(AssertionError, match="sent a real request"):     # dev gets its writes
             refresh.http("PATCH", dev, {"location": "TEST-BOX"})

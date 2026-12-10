@@ -533,7 +533,8 @@ def _rmtree(path):
 def _addr(url):
     """(host, port) of a URL from its parsed parts (prod_guard.addr): the host in one spelling, the
     port as a number ('07912' is 7912; the scheme's default when none is written). None when the
-    port can't be read. Addresses are compared this way, never as strings."""
+    port can't be read, or the host holds a '%' escape, which urllib decodes before it connects.
+    Addresses are compared this way, never as strings."""
     return prod_guard.addr(url)
 
 
@@ -550,7 +551,7 @@ def _prod_ports():
 
 def dev_spoolman_refusal(url):
     """Why `url` can't be dev Spoolman, or None: its port is prod's (on any host name), it is one of
-    prod's addresses, or its port can't be read."""
+    prod's addresses, or it can't be read (its port, or a '%' escape in its host or port)."""
     return prod_guard.names_prod_spoolman(url, also=(PROD_SPOOLMAN_URL,))
 
 
@@ -560,7 +561,7 @@ def http(method, url, payload=None, timeout=30):
     method = method.upper()
     addr = _addr(url)
     if addr is None:
-        raise Refused("refusing %s %s: its port can't be read" % (method, url))
+        raise Refused("refusing %s %s: %s" % (method, url, prod_guard.unreadable_why(url)))
     if prod_guard.names_prod_fcc(url):
         raise Refused("refusing %s %s: it is prod FCC's address, which this script never asks anything"
                       % (method, url))

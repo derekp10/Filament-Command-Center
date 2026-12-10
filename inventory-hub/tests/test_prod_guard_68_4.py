@@ -82,6 +82,16 @@ PROD_SPOOLMAN = [
     "HTTP://[::1]:7912",                         # any host on prod's port
     "192.168.1.29:7912",                         # no scheme
     "http://192.168.1.29:79x2",                  # a port that can't be read
+    # A '%' escape in the host or port: Python's urllib.request decodes the host before it connects,
+    # so it sends the first of these to 192.168.1.29:7912, where urlsplit read host
+    # '192.168.1.29%3a7912' on port 80: not prod (the check of the end check's fixes, M1; the dev
+    # refresh's http() uses urllib). The guard can't read such an address, so it is prod's.
+    "http://192.168.1.29%3A7912",
+    "http://192.168.1.29%3a07912/api/v1/spool/123",
+    "http://truenas%3A7912",
+    "http://%31%39%32.168.1.29%3A7912",
+    "<http://192.168.1.29:7912>",                # urllib unwraps these two (M1's fuzz)
+    "<URL:http://192.168.1.29:7912>",
     # A backslash ends the host for requests and for a browser alike: the request goes to
     # 192.168.1.29:7912, which urlsplit alone read as 127.0.0.1:7913 (Group 68's review, A2).
     "http://192.168.1.29:7912\\@127.0.0.1:7913",
@@ -135,6 +145,7 @@ PROD_FCC = [
     "http://3232235805:8000",                    # the same address, as one number
     "http://0xC0A8011D:8000",
     "http://192.168.1.29:80x0",                  # a port that can't be read
+    "http://192.168.1.29%3A8000",                # a '%' escape urllib decodes (M1)
     "http://192.168.1.29:8000\\@localhost:8000/..",   # a backslash ends the host (A2)
     "http:\\192.168.1.29:8000",                       # one backslash after the scheme (H3)
     "http:/TRUENAS:8000",
@@ -184,6 +195,13 @@ def test_dev_and_other_addresses_are_not_prod_spoolman(guard, url):
 def test_prod_spoolman_says_why(guard):
     assert guard.names_prod_spoolman("http://truenas.lan:07912") == "port 7912 is prod Spoolman's, on any host name"
     assert guard.names_prod_spoolman("http://192.168.1.29:79x2") == "its port can't be read"
+    pct = "its host or port holds a %-escape, which Python's urllib decodes"
+    assert guard.names_prod_spoolman("http://192.168.1.29%3A7912") == pct
+    assert guard.names_prod_fcc("http://192.168.1.29%3A8000") == pct
+    assert guard.unreadable_why("http://192.168.1.29:7913") is None
+    # A '%' in the login part never reaches the host: urllib can't connect with a login there at all.
+    assert guard.names_prod_spoolman("http://someone%40x:pw@192.168.1.29:7913") is None
+    assert guard.names_this_pc("http://localhost%3A8000") is False
     # an address a caller adds (the refresh's FCC_REFRESH_PROD_SPOOLMAN_URL) is prod's, and so is its port
     assert guard.names_prod_spoolman("http://10.0.0.99:7999", also=("http://10.0.0.99:7999",))
     assert guard.names_prod_spoolman("http://elsewhere:7999", also=("http://10.0.0.99:7999",))
