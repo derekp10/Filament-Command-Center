@@ -37,6 +37,18 @@ def old_label_spool(env, sid=57, legacy="120", **extra):
                     initial_weight=1000.0, archived=False, filament=filament)
 
 
+def two_spools_one_row(env, **extra):
+    """Two spools of the filament the old sheet's row names, #57 (with `extra`) and #58,
+    both at LR-MDB-1: the row's link opens the legacy picker (resolve_scan's ambiguous
+    answer). In dev's copy of Derek's data 36 of the 135 legacy numbers have two or more
+    spools (2026-12-09)."""
+    old_label_spool(env, 57, **extra)
+    filament = {"id": 7, "name": "Red", "material": "PLA", "color_hex": "72071C", "external_id": "120",
+                "vendor": {"id": 1, "name": "Some Brand"}, "extra": {}}
+    env["fake"].add("spool", 58, {}, location="LR-MDB-1", remaining_weight=300.0, used_weight=700.0,
+                    initial_weight=1000.0, archived=False, filament=filament)
+
+
 def panel_row(sid):
     body = app_module.app.test_client().get("/api/audit_session").get_json()
     return next(r for key in ("expected", "rogue", "trail") for r in body[key] if r["id"] == sid)
@@ -139,3 +151,55 @@ def test_it_matches_what_the_scan_path_reads():
     finally:
         logic._resolve_legacy_spool_lookup = original
     assert seen == [logic.sheet_link_row(LINK)]
+
+
+# --- an old label whose row has several spools: the legacy picker's pick --------------------
+# Claude's check of the group (2026-12-10): the link opens the legacy picker, and its pick
+# came back as a typed ID: (Group 61's rule: a pick from the list is no label scan), so the
+# audit said "no label read" of a spool found by its old label. The ambiguous answer now says
+# the scan was a scanner's read of an old label (`old_label`), and the page sends the pick
+# with source "old_label" (inv_cmd.js), which reads no label and says how the spool was found.
+
+def test_an_old_labels_row_with_two_spools_marks_its_picker(env):
+    """RED on f0825ee1: the ambiguous answer had no `old_label`."""
+    two_spools_one_row(env)
+    start(env, "LR-MDB-1")
+    answer = scan_answer(LINK, source="barcode")
+    assert answer["type"] == "ambiguous"
+    assert sorted(c["id"] for c in answer["candidates"]) == [57, 58]
+    assert answer["old_label"] is True
+    assert scan_answer(LINK, source="keyboard")["old_label"] is False      # typed or pasted: typing
+    assert scan_answer("LEG:120", source="barcode")["old_label"] is False   # no LEG: label exists
+    assert env["fake"].patches == []
+
+
+@pytest.mark.parametrize("status", [True, False, None], ids=["flagged", "confirmed", "no-status"])
+def test_the_pick_after_an_old_label_is_said_so_and_writes_nothing(env, status):
+    """RED on f0825ee1: "Found #57, no label read"."""
+    two_spools_one_row(env, **({} if status is None else {"needs_label_print": status}))
+    start(env, "LR-MDB-1")
+    answer = scan_answer("ID:57", source="old_label")
+    assert answer["heard"].startswith("Found #57 by its old label"), answer["heard"]
+    assert found_by(57) == logic.AUDIT_FOUND_BY_OLD_LABEL
+    row = panel_row(57)
+    assert row["old_label"] is True and row["label_read"] is False
+    assert env["fake"].patches == []
+
+
+def test_a_real_label_read_after_the_pick_wins(env):
+    two_spools_one_row(env)
+    start(env, "LR-MDB-1")
+    scan_answer("ID:57", source="old_label")
+    scan_answer("ID:57", source="barcode")
+    row = panel_row(57)
+    assert row["label_read"] is True and row["old_label"] is False
+
+
+def test_the_picks_source_is_never_a_label_read(env):
+    """A pin: outside an audit too, so a flagged spool picked after its old label keeps its
+    flag (only a scanner's ID: read is a label read, routes_scan._is_label_read)."""
+    import routes_scan
+    assert routes_scan._is_label_read("old_label", "ID:57") is False
+    two_spools_one_row(env, needs_label_print=True)
+    scan_answer("ID:57", source="old_label", ask=False)
+    assert env["fake"].patches == []

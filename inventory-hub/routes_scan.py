@@ -1711,13 +1711,22 @@ def _is_label_read(source, text):
 # is 'barcode', so neither is ever a label read (_is_label_read).
 AUDIT_FIND_SOURCE = 'audit_find'
 SEARCH_CARD_SOURCE = 'search'
+# The legacy picker's pick when the scan that opened it was a scanner's read of an old
+# label (the ambiguous answer's `old_label`, inv_cmd.js): no label read either, but the
+# audit says the spool was found by its old label (Group 69.6b; Claude's check, 2026-12-10).
+OLD_LABEL_PICK_SOURCE = 'old_label'
 
 
 def _is_old_label_read(source, text):
     """A scanner's read of a spool's OLD label: a link to a row of Derek's old
     spreadsheet (logic.sheet_link_row), the only old label there is (Group 69.6b: FCC
     prints no LEG: QR, and a typed LEG: is FCC's own shortcut, read as typing). It is
-    no FCC label read, so it confirms nothing; the audit says how the spool was found."""
+    no FCC label read, so it confirms nothing; the audit says how the spool was found.
+    When the link's row has several spools it opens the legacy picker, and the pick comes
+    back as `ID:<n>` with source OLD_LABEL_PICK_SOURCE: the same read, its spool picked from
+    the list (Claude's check of the group, 2026-12-10: it read "no label read")."""
+    if source == OLD_LABEL_PICK_SOURCE:
+        return str(text or '').strip().upper().startswith('ID:')
     return source == 'barcode' and logic.sheet_link_row(text) is not None
 
 
@@ -1727,7 +1736,8 @@ def _audit_find_how(source, text):
     (_is_label_read), "with Find a spool" for a pick in the panel's 🔎 Find a spool
     (source 'audit_find', inv_audit_find.js), "with a search" for a search card's click
     (source 'search', the search panel's), and '' for any other find, which read no
-    label either (a typed id, an SPL: label, a bare number, the legacy picker's pick).
+    label either (a typed id, an SPL: label, a bare number, the legacy picker's pick, which
+    reads "by its old label" when an old label's read opened the picker).
     Group 58, Derek, 2026-11-03: a find with no label read logged "Found #110 (5 left)",
     the words of a label read; and the two picks on screen shared one source, so a
     search card's click during an audit with the panel hidden read "with Find a spool"."""
@@ -2046,6 +2056,9 @@ def api_identify_scan():
             "type": "ambiguous",
             "legacy_id": res.get('legacy_id'),
             "candidates": res.get('candidates') or [],
+            # A scanner's read of an old label (Group 69.6b): the page sends the pick as
+            # one (OLD_LABEL_PICK_SOURCE), so an audit says how the spool was found.
+            "old_label": _is_old_label_read(source, text),
         })
 
     if res['type'] == 'location':

@@ -15,7 +15,7 @@ RED on e3b293a7 unless a test says it pins what was already right.
 from __future__ import annotations
 
 from test_audit_no_label_58_js import audit, begin, live, page61, scanned, strip_says, tile_says  # noqa: F401
-from test_audit_old_label_69_6b import LINK, old_label_spool
+from test_audit_old_label_69_6b import LINK, old_label_spool, two_spools_one_row
 from test_audit_session_58 import env, session  # noqa: F401  (env: the fixture)
 
 
@@ -52,3 +52,29 @@ def test_a_typed_link_still_reads_no_label_read(live, env):
     scanned(live, LINK, source="keyboard")
     strip_says(live, "No label was read for #57")
     tile_says(live, 57, "✅ found, no label read")
+
+
+def test_the_legacy_pickers_pick_after_an_old_label_says_so(live, env):
+    """When the old sheet's row has several spools, the link opens the legacy picker over the
+    panel, and its pick was said as "no label read" (Claude's check of the group, 2026-12-10).
+    RED on f0825ee1."""
+    two_spools_one_row(env)
+    begin(live, env)
+    scanned(live, LINK, source="barcode")
+    live.wait_for_selector("#fcc-legacy-picker-overlay")
+    live.select_option("#fcc-legacy-picker-sel", "57")
+    live.click("#fcc-legacy-picker-use")
+    strip_says(live, "#57 was found by its old label: it has no FCC label yet")
+    tile_says(live, 57, "✅ found by its old label")
+    assert env["fake"].patches == []
+
+
+def test_a_typed_links_pick_still_reads_no_label_read(live, env):
+    """A pin: a link typed or pasted is typing, and so is its pick."""
+    two_spools_one_row(env)
+    begin(live, env)
+    scanned(live, LINK, source="keyboard")
+    live.wait_for_selector("#fcc-legacy-picker-overlay")
+    live.select_option("#fcc-legacy-picker-sel", "57")
+    live.click("#fcc-legacy-picker-use")
+    strip_says(live, "No label was read for #57")

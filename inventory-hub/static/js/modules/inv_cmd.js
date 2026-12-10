@@ -4214,7 +4214,16 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // label scanned while it is open keeps the scan's source.
                 if (typeof window.showLegacySpoolPicker === 'function') {
                     window.showLegacySpoolPicker(res, {
-                        onSelect: (sid, source) => { processScan(`ID:${sid}`, source || 'keyboard'); },
+                        // Group 69.6b (Claude's check, 2026-12-10): a pick that answers a
+                        // scanner's read of an old label (the server's `old_label`: a link to
+                        // a row of the old sheet that several spools share) goes as one,
+                        // source 'old_label', so an audit says "found by its old label"; it
+                        // reads no label. A listed spool's own ID: label scanned here is still
+                        // a label read ('barcode').
+                        onSelect: (sid, source) => {
+                            const how = source || 'keyboard';
+                            processScan(`ID:${sid}`, res.old_label === true && how !== 'barcode' ? 'old_label' : how);
+                        },
                         onAbort: () => { /* user cancelled or chose to re-print */ },
                     });
                 } else {
