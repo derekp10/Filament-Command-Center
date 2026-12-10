@@ -62,6 +62,8 @@ from __future__ import annotations
 import io
 import os
 
+import time
+
 import pytest
 from PIL import Image
 
@@ -706,6 +708,15 @@ _CHAINS = {
         " f.addEventListener('transitionend', (e) => { if (e.propertyName === 'transform')"
         " f.style.opacity = '.15'; }); f.style.transform = 'translateY(10px)'; }",
         "rgb(49, 49, 49)", 0.15),
+    # The check of the end check's fixes (P4): an ending on a ::before or ::after wasn't
+    # waited for. RED on 9d1cf851: read at full strength.
+    "an end on a ::after starts a dim opacity step": (
+        '<style>#f::after { content: "."; display: inline-block; transition: transform .2s linear }'
+        ' #f.go::after { transform: translateX(10px) }</style>' + _CHAIN_SPAN,
+        "() => { const f = document.getElementById('f');"
+        " f.addEventListener('transitionend', () => { f.style.opacity = '.15'; }, { once: true });"
+        " f.classList.add('go'); }",
+        "rgb(49, 49, 49)", 0.15),
     "the same, by the finished promise (caught before the fix too)": (
         _CHAIN_SPAN,
         "() => { const f = document.getElementById('f');"
@@ -757,6 +768,35 @@ def test_a_scroll_driven_look_is_read_as_it_is_drawn(isolated_page):
     result = _score_as_it_starts(page, "#root", "() => {}", min_ratio=100)
     assert (result["scored"], result["unseen"]) == (1, 0), result
     assert round(_dim(result["offenders"][0]), 2) == 0.1, result
+
+
+@pytest.mark.parametrize("how", ["css", "waapi"])
+def test_an_animation_on_no_timeline_is_read_as_it_is_drawn_and_not_waited_for(isolated_page, how):
+    """The check of the end check's fixes (P3): an animation on no timeline (CSS's
+    animation-timeline: none, or WAAPI's new Animation(effect, null)) never moves: Chromium
+    draws it at its start, and its finished never comes. The guard waited the whole 2 s for it
+    (for good under a paused clock), then read its last keyframe. It is read as it is drawn now,
+    and not waited for. RED on 9d1cf851: read at full strength, drawn at 0.1, after 2 s."""
+    page = isolated_page
+    page.set_content("""<style>html, body { background: #121212; margin: 0; font: 16px sans-serif; }
+        @keyframes up { from { opacity: .1 } to { opacity: 1 } }
+        #f.css { animation: up 1s linear forwards; animation-timeline: none; }
+        #f.waapi { opacity: .1; }
+        .t { color: #e0e0e0; }</style>
+      <div id="root" style="padding: 8px"><div id="f"><span id="p" class="t">words</span></div></div>""")
+    start = ("() => { document.getElementById('f').classList.add('css'); }" if how == "css" else
+             "() => { const f = document.getElementById('f'); f.classList.add('waapi');"
+             " new Animation(new KeyframeEffect(f, [{ opacity: .1 }, { opacity: 1 }],"
+             " { duration: 1000, fill: 'forwards' }), null).play(); }")
+    began = time.monotonic()
+    result = _score_as_it_starts(page, "#root", start, min_ratio=100)
+    took = time.monotonic() - began
+    timelines = page.evaluate("() => document.getElementById('f').getAnimations()"
+                              ".map((a) => [a.playState, a.timeline])")
+    assert timelines == [["running", None]], timelines
+    assert (result["scored"], result["unseen"]) == (1, 0), result
+    assert round(_dim(result["offenders"][0]), 2) == 0.1, result
+    assert took < 1.5, f"The guard waited {took:.2f} s for an animation that never moves"
 
 
 def test_a_disabled_controls_own_dimming_is_left_out_but_its_colours_still_count(isolated_page):

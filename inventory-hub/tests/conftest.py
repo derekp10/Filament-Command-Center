@@ -3226,10 +3226,16 @@ async (root, opts) => {
         return false;
     };
     const replaces = (c) => c === undefined || c === null || c === 'replace' || c === 'auto';
+    // Only an animation on the document's own timeline moves with the page's time: a
+    // scroll- or view-driven one is drawn where the scroll puts it (C3), and one on no
+    // timeline is held at its start, its finished never coming (the check of the end
+    // check's fixes, P3: it was read at its last frame, after a 2 s wait, held for good
+    // under a paused clock). Neither is read at its end, nor waited for.
+    const onDocumentTimeline = (a) => !!a.timeline
+        && (typeof DocumentTimeline === 'undefined' || a.timeline instanceof DocumentTimeline);
     const endFrame = (a) => {
         if (a.playState !== 'running') return null;
-        // A scroll- or view-driven animation is drawn where the scroll puts it (C3).
-        if (a.timeline && typeof DocumentTimeline !== 'undefined' && !(a.timeline instanceof DocumentTimeline)) return null;
+        if (!onDocumentTimeline(a)) return null;
         const effect = a.effect;
         if (!effect || typeof effect.getKeyframes !== 'function' || typeof effect.getTiming !== 'function') return null;
         const frames = effect.getKeyframes();
@@ -3353,20 +3359,25 @@ async (root, opts) => {
     // animationend, so after each ending one task goes by before the next look:
     // a next step a page starts from those events is running by then (the check of
     // the review, L4). A MessageChannel's task, since a test may pause Playwright's
-    // clock, which holds every setTimeout; the animations run on regardless.
+    // clock, which holds every setTimeout; the animations run on regardless. (A page that
+    // pauses an animation the guard waits for, under a paused clock, still holds the wait:
+    // its way out is a setTimeout.)
     const nextTask = () => new Promise((resolve) => {
         const channel = new MessageChannel();
         channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
         channel.port2.postMessage(0);
     });
+    // A ::before or ::after counts as its element: a step a page starts from its
+    // transitionend or animationend is waited out too (the check of the end check's
+    // fixes, P4). Only the wait reads it: an element's look (settled) is its own.
     const inReach = (a) => {
         const effect = a.effect;
         const target = effect && effect.target;
-        if (!target || effect.pseudoElement) return false;
+        if (!target) return false;
         return target === root || root.contains(target) || target.contains(root);
     };
     const msLeft = (a) => {
-        if (a.playState !== 'running') return null;
+        if (a.playState !== 'running' || !onDocumentTimeline(a)) return null;
         const effect = a.effect;
         if (!effect || typeof effect.getComputedTiming !== 'function') return null;
         const timing = effect.getComputedTiming();
