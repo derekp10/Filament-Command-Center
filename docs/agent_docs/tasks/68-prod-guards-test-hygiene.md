@@ -11,7 +11,7 @@
 
 No Spoolman write surface changes, except that 68.11's field-definition writes keep what they don't mean to change.
 
-> **Status: TODO, filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine"). Seventh in the recommended order, after 62, 63, 64 + 65, 66 and 67. **68.3 was pulled forward:** its fix landed on `dev` that night as one commit, `e918b3f`, and ships with the next release; only the stub's removal is left here. The group opens with four questions for Derek (Decisions), asked cold and one at a time; nothing else waits on him.
+> **Status: DONE — merged to `dev` `MERGE_SHA` on 2026-12-09** (Derek's OK: "Merge, unless something above requires more investigation or refinement of those tools mentioned"), built 2026-12-08 on `feature/group-68-prod-guards-test-hygiene` with two reviews, three checks of their fixes and their runs (`completed-archive.md`). Filed 2026-11-16 (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Grounded 2026-11-17**, read-only, on `dev` @ `95531a6`. No script, app, container, Spoolman or printer was run or asked. Every member is still live except 68.3. Three parts are only partly as written:
 > - **68.6's picture of dev predates dev's 2026-11-13 refresh from prod.** Dev's review cards and fetch queue were emptied that day, and its records now hold spools on the heads, so the next print end would make dev charge its own copies (still never prod).
 > - **68.1's "a 200 that isn't JSON raises"** in `migrate_filament_attributes.py` holds only for JSON of the wrong shape. Since requests 2.27 (this PC has 2.32 and 2.33) a decode error is a `RequestException`, which the script catches and calls a "Network error".
@@ -108,6 +108,8 @@ The quotes are from `dev` @ `95531a6`, without their routing tags; "…" marks a
 - **If you don't answer: (c).** The stub stays. Once the new `update.sh` runs, nothing calls it, and it is one small file.
 
 ### Claude's calls (for veto)
+
+> **Derek's review (2026-12-09): all kept but 68.11's retirement DELETEs.** The spreadsheet round trip as built: *"this is probably fine. Export I could see mostly being used to get a copy, if say we really needed FCC's version over Spoolmans. It was more a just in case thing from the past. I think we have better ways of dealing with stuff now that FCC is a bit more fleshed out."* The retired fields: setup_fields is meant to retire a field itself, safely (*"Use of this should only be done with a backup in place and a thurogh compare to make sure that only the intended items were removed afterwords"*), so taking its DELETEs out was the opposite of its purpose: the buglist's "setup_fields retires a field itself again, safely" holds his words and the direction.
 
 - **68.1, whatever Call 1 decides.**
   - A script that stays and writes keeps its work in `main()` under `if __name__ == "__main__":`, so importing it sends nothing. It takes dev's address from 68.4's guard, refuses prod before any request, prints the Spoolman it will write first, and does a dry run unless given `--apply`.
