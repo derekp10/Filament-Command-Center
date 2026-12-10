@@ -601,6 +601,7 @@ LOAD_MIN_TESTS = 30       # fewer comparable browser tests: no factor, just the 
 SLOW_REQUEST_S = 2.0      # a request slower than this is named on a failure
 HUB_LOG = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "hub.log"))
 DEV_SPOOLMAN_HOST = "192.168.1.29"
+_HUB_LOG_AT = []   # the hub.log dev's container writes, found at its first use (container_hub_log)
 _RUN = {"start": None, "browser": {}}
 
 
@@ -658,9 +659,36 @@ def _write_json(path, data):
         pass
 
 
-def hub_log_size(path=HUB_LOG):
+def container_hub_log(tests_dir=os.path.dirname(os.path.abspath(__file__))):
+    """The hub.log dev's container writes. It serves the main checkout's inventory-hub/
+    (docker-compose's bind mount), so from a git worktree (Claude's fix branches) that is the
+    main checkout's file: the worktree's own inventory-hub/ holds none, and the request log read
+    nothing there, every red saying 0 (Group 68's runs). In the main checkout, or where git can't
+    say (no git, not a repo), the file beside tests/ (HUB_LOG), as before."""
+    own = os.path.abspath(os.path.join(tests_dir, "..", "hub.log"))
     try:
-        return os.path.getsize(path)
+        out = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir"], cwd=tests_dir,
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return own
+    found = [ln.strip() for ln in (out.stdout or "").splitlines() if ln.strip()]
+    if out.returncode != 0 or len(found) != 2:
+        return own
+    git_dir, common = (os.path.normcase(os.path.abspath(os.path.join(tests_dir, p))) for p in found)
+    if git_dir == common:          # the main checkout itself
+        return own
+    return os.path.join(os.path.dirname(common), "inventory-hub", "hub.log")
+
+
+def _hub_log():
+    if not _HUB_LOG_AT:
+        _HUB_LOG_AT.append(container_hub_log())
+    return _HUB_LOG_AT[0]
+
+
+def hub_log_size(path=None):
+    try:
+        return os.path.getsize(path or _hub_log())
     except OSError:
         return 0
 
@@ -674,22 +702,44 @@ def _read_from(path, offset):
         return ""
 
 
-def count_spoolman_timeouts(offset, path=HUB_LOG, host=DEV_SPOOLMAN_HOST):
-    """Read timeouts to dev Spoolman that FCC logged since byte `offset` of
-    hub.log. Only lines naming the dev Spoolman host count: a host process can
-    write a hub.log too (state.py's handler logs to 'hub.log' in its working
-    directory; conftest detaches it only in this process), with mocked hosts.
-    A file now smaller than `offset` rotated meanwhile: the rest of the old file
-    is `<path>.1`, and the new one is read from its start."""
+def _hub_log_since(offset, path):
+    """hub.log's text from byte `offset`. A file now smaller than `offset` rotated
+    meanwhile: the rest of the old file is `<path>.1`, and the new one is read from
+    its start."""
     try:
         size = os.path.getsize(path)
     except OSError:
-        return 0
+        return ""
     if size < offset:
-        text = _read_from(path + ".1", offset) + _read_from(path, 0)
-    else:
-        text = _read_from(path, offset)
+        return _read_from(path + ".1", offset) + _read_from(path, 0)
+    return _read_from(path, offset)
+
+
+def count_spoolman_timeouts(offset, path=None, host=DEV_SPOOLMAN_HOST):
+    """Read timeouts to dev Spoolman that FCC logged since byte `offset` of
+    hub.log (the one dev's container writes: container_hub_log). Only lines
+    naming the dev Spoolman host count: a host process can write a hub.log too
+    (state.py's handler logs to 'hub.log' in its working directory; conftest
+    detaches it only in this process), with mocked hosts."""
+    text = _hub_log_since(offset, path or _hub_log())
     return sum(1 for ln in text.splitlines() if "Read timed out" in ln and host in ln)
+
+
+def count_spoolman_unreached(offset, path=None, host=DEV_SPOOLMAN_HOST):
+    """Connections to dev Spoolman FCC logged it couldn't make since byte
+    `offset` of hub.log (requests' "Max retries exceeded", caused by a
+    NewConnectionError or a ConnectTimeoutError): dev's Spoolman wasn't there, as
+    surely as a read timeout says so. The browser run on 191d0088 had one red, a
+    list read it refused, and the request log said "read timeouts: 0" (hub.log
+    then held 53 such lines since its last rotation, and no read timeout). A line
+    that also says "Read timed out" (a retried read) is a timeout, counted there.
+    Not seen: a connection dropped mid-answer ("Connection aborted"), whose words
+    name no host."""
+    text = _hub_log_since(offset, path or _hub_log())
+    return sum(1 for ln in text.splitlines()
+               if host in ln and "Read timed out" not in ln
+               and ("Max retries exceeded" in ln or "NewConnectionError" in ln
+                    or "ConnectTimeoutError" in ln))
 
 
 def request_start(req):
@@ -718,11 +768,12 @@ def request_duration(req, started, now=None):
     return (time.time() if now is None else now) - started
 
 
-def format_request_log(net, timeouts, now=None):
+def format_request_log(net, timeouts, now=None, unreached=0):
     """The section a failed browser test's report gets: its slow requests, the
-    ones that never finished, and FCC's dev-Spoolman timeouts during the test.
-    It answers "was this red load noise?" without a re-run. `net["pending"]`
-    maps each in-flight request to (method, url, start time in epoch seconds)."""
+    ones that never finished, and FCC's dev-Spoolman timeouts and the connections
+    to it FCC couldn't make during the test. It answers "was this red load
+    noise?" without a re-run. `net["pending"]` maps each in-flight request to
+    (method, url, start time in epoch seconds)."""
     now = time.time() if now is None else now
     lines = []
     for method, url, took in net.get("slow", []):
@@ -732,6 +783,7 @@ def format_request_log(net, timeouts, now=None):
     if not lines:
         lines.append(f"  no request took over {SLOW_REQUEST_S:.0f} s")
     lines.append(f"  dev Spoolman read timeouts FCC logged during this test: {timeouts}")
+    lines.append(f"  connections to dev Spoolman FCC couldn't make during this test: {unreached}")
     return "\n".join(lines)
 
 
@@ -881,8 +933,11 @@ def pytest_runtest_makereport(item, call):
             except Exception:
                 pass
         try:
-            timeouts = count_spoolman_timeouts(getattr(item, "_fcc_hub_offset", 0))
-            rep.sections.append(("FCC request log (Group 45.1)", format_request_log(net, timeouts)))
+            offset = getattr(item, "_fcc_hub_offset", 0)
+            timeouts = count_spoolman_timeouts(offset)
+            unreached = count_spoolman_unreached(offset)
+            rep.sections.append(("FCC request log (Group 45.1)",
+                                 format_request_log(net, timeouts, unreached=unreached)))
         except Exception:  # diagnostics must never turn a red into an error
             pass
 
