@@ -356,6 +356,67 @@ def test_a_rebuild_whose_answer_was_lost_is_no_problem_once_a_later_create_finds
     assert "set up after all" in out, out
 
 
+@pytest.mark.parametrize("rebuild", ["refused", "lost, nothing landed"])
+def test_a_last_create_whose_answer_was_lost_but_landed_is_no_problem(settled, capsys, rebuild):
+    """The check of the end check's fixes (M2): A1's take-back ran only when a later create of
+    the field found it set up. The container_slot migration's rebuild failed (refused, or its
+    answer lost with nothing landed), the plain create after it landed with its answer lost,
+    and no create came after that one: the run ended saying the field isn't set up, and
+    "Every save that uses a field that isn't set up fails", over a field Spoolman had as asked.
+    The run's end reads such a field again."""
+    script, fake, _before = settled
+    slot = fake.field("spool", "container_slot")
+    slot["field_type"] = "integer"
+    slot.pop("default_value", None)
+    fake.add("spool", 1, location="SHELF-1", extra={"container_slot": "2"})
+    real_post = fake.post
+    posts = []
+
+    def post(url, json=None, **kw):  # noqa: A002
+        if str(url).endswith("/api/v1/field/spool/container_slot"):
+            posts.append(copy.deepcopy(json))
+            if len(posts) == 1 and rebuild == "refused":
+                fake.posts.append(("spool", "container_slot", copy.deepcopy(json)))
+                return _Resp(500, {"message": "database is locked (test)"})
+            if len(posts) > 1:
+                real_post(url, json=json, **kw)      # the plain create lands, and its answer is lost
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=15)")
+        return real_post(url, json=json, **kw)
+
+    fake.post = post
+    ns, out = _run(script, fake, capsys)
+    assert len(posts) == 2, "the rebuild's POST, then the plain create's"
+    now = fake.field("spool", "container_slot")
+    assert now is not None and now["field_type"] == "text" and now["name"] == "Container / MMU Slot", now
+    assert not [p for p in ns["PROBLEMS"] if "container_slot (\u201cContainer / MMU Slot\u201d)" in p], ns["PROBLEMS"]
+    assert "container_slot" not in ns["_NOT_SET_UP"], ns["_NOT_SET_UP"]
+    assert "Every save that uses a field that isn't set up fails" not in out
+    assert "set up after all" in out, out
+
+
+def test_a_field_still_missing_at_the_runs_end_stays_a_problem(settled, capsys):
+    """M2's guard: the end's read takes back only a field Spoolman has as the run asked, so a
+    rebuild and a plain create that were both refused still end the run saying so."""
+    script, fake, _before = settled
+    slot = fake.field("spool", "container_slot")
+    slot["field_type"] = "integer"
+    slot.pop("default_value", None)
+    fake.add("spool", 1, location="SHELF-1", extra={"container_slot": "2"})
+    real_post = fake.post
+
+    def post(url, json=None, **kw):  # noqa: A002
+        if str(url).endswith("/api/v1/field/spool/container_slot"):
+            fake.posts.append(("spool", "container_slot", copy.deepcopy(json)))
+            return _Resp(500, {"message": "database is locked (test)"})
+        return real_post(url, json=json, **kw)
+
+    fake.post = post
+    ns, out = _run(script, fake, capsys)
+    assert fake.field("spool", "container_slot") is None
+    assert "container_slot" in ns["_NOT_SET_UP"], ns["_NOT_SET_UP"]
+    assert "Every save that uses a field that isn't set up fails" in out
+
+
 def _refusing(fake, refuse, answer=None, error=None):
     """fake's POST, with the field POSTs `refuse` names ((entity, key) pairs) refused with
     `answer` (a _Resp) or raising `error`, as a Spoolman that won't take them; the rest go on."""

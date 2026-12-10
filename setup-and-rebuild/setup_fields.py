@@ -36,6 +36,9 @@ _NOT_UPDATED = []
 # run said "isn't set up" of a field it had made, and the field came back at the end of the list.
 _UNSET_PROBLEMS = {}
 _REBUILT = {}
+# What each field POST of this run asked Spoolman for, by (entity, key): the run's end reads a field
+# it still says isn't set up against it (_settle_unset_problems).
+_ASKED = {}
 
 
 def _problem(what):
@@ -360,6 +363,7 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
     def kept():
         return _kept_words(existing, payload, existing_choices)
 
+    _ASKED[(entity_type, key)] = payload
     try:
         resp = requests.post(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}", json=payload, timeout=15)
         if resp.status_code in [200, 201]:
@@ -393,6 +397,28 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             raise
     finally:
         _forget_field_list(entity_type)
+
+
+def _settle_unset_problems():
+    """The check of the end check's fixes (M2): a field POST whose answer was lost may have landed,
+    and the run took back what it said of such a field only when a later create of it found it set
+    up (A1). The last create of a field has none after it (the container_slot migration's plain
+    create, after its rebuild), so the run ended saying the field wasn't set up while Spoolman had
+    it as asked. At the run's end, one read of each entity's field list for the fields it still
+    says that of: one Spoolman has as the run asked is set up after all. A list that can't be read
+    leaves them as said."""
+    for entity_type in sorted({entity for entity, _key in _UNSET_PROBLEMS}):
+        rows, why = _read_field_list(entity_type)
+        if why:
+            continue
+        for row in rows:
+            key = row.get("key")
+            asked = _ASKED.get((entity_type, key))
+            if ((entity_type, key) in _UNSET_PROBLEMS and asked is not None
+                    and _already_set_up(row, asked, _parse_choices(row.get("choices", [])))):
+                print(f"\nℹ️ The {entity_type} field {key} is set up in Spoolman as this run asked:"
+                      f" a POST whose answer was lost landed.")
+                _set_up_after_all(entity_type, key)
 
 
 # --- FIELDS FCC RETIRED (Group 68.11) ---
@@ -870,6 +896,7 @@ print("\n--- Setting up VENDOR Fields ---")
 create_field("vendor", "website", "Vendor Website", "text")
 
 _note_lists_unread()
+_settle_unset_problems()
 
 if not PROBLEMS:
     print("\n🎉 All Fields Configured Successfully!")
