@@ -129,6 +129,23 @@ def test_a_double_click_asks_once(board):
     assert board.evaluate("window.__flags") == [{"id": 57, "type": "spool", "say": True}]
 
 
+@pytest.mark.parametrize("key", ["Enter", "Space"])
+def test_a_double_press_of_a_key_asks_once(board, key):
+    """The answer comes back at once, and a key's click carries no `detail`, so the second
+    press of a double Enter or Space flagged the label a second time: two log lines and two
+    toasts (Claude's check of the group, 2026-12-10, the review checklist's lens 2)."""
+    with_the_line(board)
+    board.focus(BUTTON)
+    board.keyboard.press(key)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-success')")
+    board.keyboard.press(key)
+    board.wait_for_timeout(150)
+    assert len(board.evaluate("window.__flags")) == 1
+    board.wait_for_timeout(750)          # a moment later it is a person's next press
+    board.keyboard.press(key)
+    board.wait_for_function("() => window.__flags.length === 2")
+
+
 def test_a_press_while_one_is_out_asks_nothing(board):
     with_the_line(board)
     board.evaluate("() => { window.__flagHeld = true; }")

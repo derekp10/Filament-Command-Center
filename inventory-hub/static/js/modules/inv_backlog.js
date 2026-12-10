@@ -383,12 +383,16 @@ document.addEventListener('inventory:sync-pulse', () => {
 // {id, type, say: true}, which flags the label again and writes its own line, and
 // toasts the answer's words, which the pill's list also shows on its own line (its
 // overlay covers the toast layer). A press while one is out for that record asks
-// nothing, and neither does the second click of a double click (`detail` 2). A real
+// nothing, and neither does the second click of a double click (`detail` 2), nor a press
+// under 700 ms after the last one for that record: a key's click carries no `detail`, and
+// the answer is back in a moment, so the second press of a double Enter or Space flagged
+// it again (Claude's check of the group, 2026-12-10). A real
 // <button>: a person's Enter or Space presses it by the scan accumulator's rules
 // (personMayPress). The click is window.fccReflagClick, so a hermetic harness can
 // press it (tests/test_label_scan_says_69_6a_js.py).
 (() => {
     const out = new Set();
+    const pressedAt = new Map();     // the last press for each record: a double press asks once
     const say = (msg, ok, fromPill) => {
         showToast(msg, ok ? 'success' : 'warning', ok ? 4000 : 7000);
         if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice(msg);
@@ -403,6 +407,9 @@ document.addEventListener('inventory:sync-pulse', () => {
         const id = parseInt(btn.getAttribute('data-reflag-id'), 10);
         const key = `${type}:${id}`;
         if (!Number.isFinite(id) || out.has(key)) return;
+        const now = Date.now();
+        if (now - (pressedAt.get(key) || 0) < 700) return;
+        pressedAt.set(key, now);
         out.add(key);
         const fromPill = !!btn.closest('#fcc-log-pill-overlay');
         if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice('');
