@@ -82,6 +82,39 @@ def test_the_button_sits_between_queue_and_help(page: Page, base_url: str):
     assert abs(q_t - l_t) < 2 and abs(h_t - l_t) < 2 and l_h >= 30, boxes
 
 
+def _count_agrees_with_the_list(page):
+    """The heartbeat's count against the list, up to 4 heartbeats apart. A read
+    dev's Spoolman didn't answer, on either side (the list's `success: false`,
+    the count's stale "?"), is no count to compare: the next heartbeat may have
+    one (the browser run on 191d0088: one list read Spoolman refused failed the
+    test outright). Only a dev Spoolman that left one side unread in every try
+    fails it, saying so."""
+    btn = page.locator(BTN)
+    seen = []
+    unread = 0
+    for _ in range(4):
+        report = page.evaluate("() => fetch('/api/stock_report', {cache: 'no-store'}).then((r) => r.json())")
+        shown = _count(page)
+        if report.get("success") is not True or shown.endswith("?"):
+            unread += 1
+            seen.append((shown, (report.get("error") or "no list") if report.get("success") is not True
+                         else "count stale"))
+            page.wait_for_timeout(6000)                   # the next heartbeat may read it
+            continue
+        low, out = len(report["low"]), len(report["out"])
+        seen.append((shown, low, out))
+        if shown == str(low + out):
+            assert (btn.get_attribute("data-low"), btn.get_attribute("data-out")) == (str(low), str(out))
+            # Out of the box the button shows Low and Out apart (57.3).
+            assert f"Low {low}, Out {out} (" in (btn.get_attribute("aria-label") or "")
+            return
+        page.wait_for_timeout(6000)                       # one more heartbeat
+    if unread == len(seen):
+        pytest.fail(f"dev Spoolman left the count or the list unread in all {len(seen)} tries "
+                    f"(dev's Spoolman, not FCC: see the run's hub.log): {seen}")
+    pytest.fail(f"the count never matched the list: {seen}")
+
+
 @pytest.mark.usefixtures("require_server")
 def test_the_count_is_the_lists_low_and_out(page: Page, base_url: str):
     """The real heartbeat's count against the real list (both read from dev
@@ -90,22 +123,33 @@ def test_the_count_is_the_lists_low_and_out(page: Page, base_url: str):
     _read_only(page)
     page.goto(base_url)
     _painted(page)
-    btn = page.locator(BTN)
-    seen = []
-    for _ in range(4):
-        report = page.evaluate("() => fetch('/api/stock_report', {cache: 'no-store'}).then((r) => r.json())")
-        assert report.get("success") is True, report
-        low, out = len(report["low"]), len(report["out"])
-        shown = _count(page)
-        seen.append((shown, low, out))
-        assert not shown.endswith("?"), f"the heartbeat couldn't count (dev Spoolman slow?): {seen}"
-        if shown == str(low + out):
-            assert (btn.get_attribute("data-low"), btn.get_attribute("data-out")) == (str(low), str(out))
-            # Out of the box the button shows Low and Out apart (57.3).
-            assert f"Low {low}, Out {out} (" in (btn.get_attribute("aria-label") or "")
+    _count_agrees_with_the_list(page)
+
+
+@pytest.mark.usefixtures("require_server")
+def test_a_list_read_spoolman_didnt_answer_is_tried_again(page: Page, base_url: str):
+    """The browser run on 191d0088 (Group 68): one list read dev's Spoolman
+    refused (FCC's 502 `spoolman_unreachable`, from a connection it couldn't
+    make) failed the comparison outright, though dev's count and list agreed.
+    Here the first list read after the page has painted answers that refusal;
+    the next heartbeat's read is dev's own."""
+    _read_only(page)
+    page.goto(base_url)
+    _painted(page)
+    refused = []
+
+    def once(route):
+        if refused:
+            route.fallback()
             return
-        page.wait_for_timeout(6000)                       # one more heartbeat
-    pytest.fail(f"the count never matched the list: {seen}")
+        refused.append(route.request.url)
+        route.fulfill(status=502, content_type="application/json", body=json.dumps({
+            "success": False, "error": "spoolman_unreachable",
+            "msg": "Spoolman didn't answer, so FCC can't tell what is low right now. Try again in a moment."}))
+
+    page.route("**/api/stock_report", once)
+    _count_agrees_with_the_list(page)
+    assert len(refused) == 1, "the stand-in refused no list read"
 
 
 @pytest.mark.usefixtures("require_server")

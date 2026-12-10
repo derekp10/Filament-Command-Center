@@ -37,7 +37,11 @@ window.isToolheadType(type) and window.isHeadOrPrinterType(type), in the
          regex's source, or a list to split;
        - a string holding a word that is split into a list right where it is
          written, whatever the separator ('tool,mmu,direct load'.split(','),
-         'Tool Head,MMU Slot'.split(','), its .split( on the next line too);
+         'Tool Head,MMU Slot'.split(','), its .split( on the next line too), or
+         that is the whole value given to a name (a const / let / var, a later
+         declarator of one, const A = 1, W = 'tool,mmu', or a plain assignment;
+         a comment after it allowed), split later by that name in the same
+         script (const W = 'tool,mmu'; ... W.split(','));
        - a quoted first argument holding a word, of .includes / .indexOf /
          .lastIndexOf / .startsWith / .endsWith / .match / .matchAll / .search
          or RegExp() (type.includes('Toolbox')).
@@ -73,13 +77,17 @@ What the rules don't see: a Type built from pieces none of which is a head Type
 or a word ('No ' + 'MMU Direct Load'), or spelled another way ('Tool-Head'); a
 Type inside a longer string (some HTML, a selector '[data-type="Tool Head"]') or
 in a template's markup outside a <script> (an onclick attribute, an <option>); a
-list of words in a string split anywhere but right after it (const W =
-'tool,mmu'; then W.split(','), or a literal in parentheses), since a rule for
-every string with a comma would trip on prose ('Pick a tool, then a slot'); a
-'|' list or a split list in a template literal that also holds a ${...}; a
-regex literal right after ')', which the lexer reads as a division (if (ok)
-/mmu/i.test(t)); and 'head', 'slot' or 'direct' on their own (the slot picker's
-'head' kind and FCC's DIRECT spools would trip a rule that read them).
+list of words in a string split anywhere but right after it or by the name it
+was given (kept in a property, obj.W = 'tool,mmu'; then
+obj.W.split(','); passed to a function; a literal in parentheses; a split inside
+a template's ${...}), since a rule for every string with a comma would trip on
+prose ('Pick a tool, then a slot'); a '|' list or a split list in a template
+literal that also holds a ${...}; and 'head', 'slot' or 'direct' on their own
+(the slot picker's 'head' kind and FCC's DIRECT spools would trip a rule that
+read them). A '/' right after a ')' that closes an if, while, for or for await
+head starts a regex (if (ok) /mmu/i.test(t)); after any other ')' it is a
+division, as in JavaScript (Group 68.10: the lexer read every '/' after a ')' as
+a division; the review of Group 68, E7: and a for await head's as one too).
 """
 from __future__ import annotations
 
@@ -134,7 +142,10 @@ class _Lost(Exception):
 
 
 # After these words a '/' starts a regex literal; after any other word, a number,
-# ')' or ']' it is a division.
+# ']' or a ')' it is a division, except a ')' that closes the head of an if, while
+# or for (Group 68.10): what follows it is a statement, where a '/' starts a regex
+# (if (ok) /mmu/i.test(t)).
+_HEAD_WORDS_BEFORE_PAREN = frozenset({"if", "while", "for", "for await"})
 _REGEX_AFTER_WORDS = frozenset({
     "return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void",
     "throw", "instanceof", "yield", "await"})
@@ -199,10 +210,19 @@ def _template(src: str, i: int, out: list) -> int:
 
 def _code(src: str, i: int, out: list, nested: bool = False) -> int:
     n, depth, regex_ok = len(src), 0, True
+    # One entry per open '(': True when it opens an if / while / for head. The last
+    # word read, kept until any other token (whitespace and comments keep it).
+    parens, last_word = [], None
     while i < n:
         c = src[i]
         if c.isspace():
             i += 1
+        elif c == "(":
+            parens.append(last_word in _HEAD_WORDS_BEFORE_PAREN)
+            i, regex_ok, last_word = i + 1, True, None
+        elif c == ")":
+            head = parens.pop() if parens else False
+            i, regex_ok, last_word = i + 1, head, None
         elif src.startswith("//", i):
             j = src.find("\n", i)
             j = n if j < 0 else j
@@ -217,9 +237,9 @@ def _code(src: str, i: int, out: list, nested: bool = False) -> int:
         elif c in "'\"":
             j = _string_end(src, i)
             out.append(("str", i, j))
-            i, regex_ok = j, False
+            i, regex_ok, last_word = j, False, None
         elif c == "`":
-            i, regex_ok = _template(src, i, out), False
+            i, regex_ok, last_word = _template(src, i, out), False, None
         elif c == "/":
             j = _regex_end(src, i) if regex_ok else None
             if j is None:
@@ -227,19 +247,24 @@ def _code(src: str, i: int, out: list, nested: bool = False) -> int:
             else:
                 out.append(("regex", i, j))
                 i, regex_ok = j, False
+            last_word = None
         elif c == "{":
-            i, depth, regex_ok = i + 1, depth + 1, True
+            i, depth, regex_ok, last_word = i + 1, depth + 1, True, None
         elif c == "}":
             if nested and depth == 0:
                 return i + 1
-            i, depth, regex_ok = i + 1, depth - 1, True
+            i, depth, regex_ok, last_word = i + 1, depth - 1, True, None
         else:
             m = _WORD.match(src, i)
             if m:
                 regex_ok = m.group(0) in _REGEX_AFTER_WORDS
+                # `for await (` opens a for head too (the review of Group 68, E7).
+                last_word = ("for await" if last_word == "for" and m.group(0) == "await"
+                             else m.group(0))
                 i = m.end()
             else:
-                regex_ok = c not in ")]"
+                regex_ok = c != "]"
+                last_word = None
                 i += 1
     if nested:
         raise _Lost("a ${ in a template literal never closes", i)
@@ -297,6 +322,11 @@ class _Source:
                 inner = self.text[start + 1:end - 1]
             yield kind, start, end, inner
 
+    def in_literal_or_comment(self, pos: int) -> bool:
+        """Whether text[pos] is inside a string, template, regex literal or a
+        comment (a template's ${...} counts as inside it)."""
+        return any(start <= pos < end for _kind, start, end in self.tokens)
+
     def block_span(self):
         """Inside inv_core.js's @fcc-toolhead-types block, or None. Only inv_core.js
         has one: a marked copy anywhere else is still a copy."""
@@ -330,6 +360,28 @@ _TEST_CALL_BEFORE = re.compile(
 # A literal split into a list right where it is written ('tool,mmu'.split(','),
 # its `.split(` on the next line too), whatever the separator.
 _SPLIT_AFTER = re.compile(r"\s*\??\.\s*split\s*\(")
+# A literal that is the whole value given to a name, `const W = 'tool,mmu';` (or
+# let or var, a later declarator of one, `const A = 1, W = 'tool,mmu';`, or a
+# plain assignment, `W = 'tool,mmu';`), whose name is split into a list later in
+# the same script (W.split(','), W?.split(';')): the words kept in a list, written
+# in two steps (Group 68.10). The name is no property's (obj.W = ...), and the '='
+# is a plain one (not ==, =>, +=). The value ends at a ';', a ',', a ')', the line's
+# end or the end of the source, a comment after it allowed (`const W = 'tool,mmu'
+# // the head words`). Group 68.10 read only a first declarator with nothing but
+# a ';', a ',' or the line's end after it (the review of Group 68, E7).
+_NAMED_BEFORE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*$")
+_VALUE_ENDS = re.compile(r"[ \t]*(?:/\*(?s:.*?)\*/[ \t]*)*(?:[;,)]|//|\r?\n|$)")
+
+
+def _split_later(src, start: int, end: int) -> bool:
+    """The literal at src.text[start:end] is the whole value given to a name, and
+    that name is split later in the same source, in code (not in a literal or a
+    comment; not a property of the same name, obj.W.split)."""
+    named = _NAMED_BEFORE.search(src.text[max(0, start - 120):start])
+    if not named or not _VALUE_ENDS.match(src.text, end):
+        return False
+    use = re.compile(r"(?<![\w$.])" + re.escape(named.group(1)) + _SPLIT_AFTER.pattern)
+    return any(not src.in_literal_or_comment(m.start()) for m in use.finditer(src.text, end))
 
 
 def _holds_type_words(inner: str) -> bool:
@@ -371,10 +423,12 @@ def substring_tests_of_a_type(name: str, text: str, first_line: int = 1) -> list
         regex's source, or a list to split;
       - a string holding a word that is split into a list right where it is
         written, whatever the separator ('tool,mmu'.split(','), 'Tool
-        Head,MMU Slot'.split(','), its .split( on the next line too): the
-        words, or the Types, kept in a list. A template literal with a ${...}
-        in it is a built string (a key, some HTML), and isn't read as a '|'
-        string or a split list;
+        Head,MMU Slot'.split(','), its .split( on the next line too), or that
+        is the whole value given to a name (a const / let / var, a later
+        declarator, a plain assignment; a comment after it allowed) split
+        later by that name (const W = 'tool,mmu'; ... W.split(',')): the
+        words, or the Types, kept in a list. A template literal with a ${...} in it is a built string (a key,
+        some HTML), and isn't read as a '|' string or a split list;
       - a quoted first argument holding a word, of .includes / .indexOf /
         .lastIndexOf / .startsWith / .endsWith / .match / .matchAll / .search or
         RegExp() (type.includes('Toolbox'), new RegExp('\\bmmu\\b')).
@@ -390,6 +444,7 @@ def substring_tests_of_a_type(name: str, text: str, first_line: int = 1) -> list
                 or _norm(inner) in _HEAD_WORDS
                 or ("|" in inner and not built)
                 or (_SPLIT_AFTER.match(src.text, end) and not built)
+                or (kind != "regex" and not built and _split_later(src, start, end))
                 or _TEST_CALL_BEFORE.search(src.text[max(0, start - 60):start])):
             hits.append(start)
     return src.report(hits)
@@ -614,12 +669,37 @@ def test_a_copy_is_caught(line):
     "const HEAD_WORDS = 'Tool, MMU, Direct Load'\n  .split(/,\\s*/);\n"
     "const isHead = HEAD_WORDS.some((w) => t.includes(w));",
     "const HEAD_WORDS = `tool mmu`.split(' ');\nconst isHead = HEAD_WORDS.some((w) => t.includes(w));",
+    # Group 68.10: kept in a const / let / var and split later by its name.
+    "const W = 'tool,mmu,direct load';\nconst isHead = W.split(',').some((w) => t.includes(w));",
+    "let HEADS = 'Tool Head;MMU Slot';\nfunction isHead(t) { return HEADS?.split(';').includes(t); }",
+    "var W = `tool mmu`, n = 2;\nif (W\n  .split(' ').some((w) => t.includes(w))) go();",
+    # Group 68.10: a regex right after a ')' that closes an if / while / for head.
+    "if (ok) /mmu/i.test(t) && go();",
+    "while (next()) /tool/.test(t) || stop();",
+    "for (const t of list) /direct\\s*load/i.test(t) && go(t);",
+    "if (a(b) && c) /^tool head$/i.test(t) && go();",
+    # The review of Group 68 (E7): a later declarator, a plain assignment, a
+    # default parameter, a comment after the value, and a for await head.
+    "const A = 1, W = 'tool,mmu';\nconst isHead = W.split(',').some((w) => t.includes(w));",
+    "let A = {x: 1}, W = 'Tool Head;MMU Slot';\nif (W.split(';').includes(t)) go();",
+    "W = 'tool,mmu';\nconst isHead = W.split(',').some((w) => t.includes(w));",
+    "const f = (W = 'tool mmu') => W.split(' ').includes(t);",
+    "const W = 'tool,mmu' // the head words\nconst isHead = W.split(',').some((w) => t.includes(w));",
+    "const W = 'tool,mmu' /* the head words */;\nconst isHead = W.split(',').some((w) => t.includes(w));",
+    "for await (const t of list) /mmu/i.test(t) && go(t);",
 ], ids=["indexOf", "regex-test", "includes", "startsWith", "match-regex", "RegExp", "search-backtick",
         "hoisted-regex-of-the-list", "hoisted-lower-case-regex-match", "hoisted-substring-regex",
         "words-list", "hoisted-words-list", "list-of-regexes", "escaped-word-starts",
         "RegExp-of-escaped-words", "joined-regex-source", "joined-list-split", "type-from-pieces",
         "space-before-paren", "comma-split-words", "space-split-words", "comma-split-types",
-        "semicolon-split-words", "split-on-the-next-line", "template-split"])
+        "semicolon-split-words", "split-on-the-next-line", "template-split",
+        "const-split-later", "let-split-later-optional", "var-split-on-a-later-line",
+        "regex-after-if-head", "regex-after-while-head", "regex-after-for-head",
+        "regex-after-a-head-holding-a-call",
+        "later-declarator-split-later", "declarator-after-an-object-split-later",
+        "assignment-split-later", "default-parameter-split-later",
+        "line-comment-after-the-value", "block-comment-after-the-value",
+        "regex-after-for-await-head"])
 def test_a_substring_test_is_caught(line):
     first = line.split("\n")[0]
     assert substring_tests_of_a_type(M, "let a;\n" + line + "\n") == [f"{M}:2: {first}"]
@@ -684,10 +764,29 @@ def test_the_marked_block_allows_no_substring_test():
     "const ids = `${row.toolhead_id}-${slot}`.split('-');\n",
     "const kinds = 'tooltip,popover'.split(',');\n",
     "const fields = lineOf(text).split(','); const label = `Tool ${n + 1}`;\n",
+    # Group 68.10: a ')' that closes a call, not a head, still leaves a division
+    # (read as a regex, "/ mmu(b) /" would hold a word and be caught).
+    "const r = f(tool) / mmu(b) / 2;\n",
+    "if ((a + b) / tool / 2 > mmu) go();\n",
+    # A declared string that is never split by its name, a split of another
+    # name, of a property of the same name, or one in a comment or a string.
+    "const W = 'Pick a tool, then a slot'; showToast(W);\n",
+    "const W = 'tool,mmu'; const a = NEW.split(','); const b = W2.split(','); const c = o.W.split(',');\n",
+    "const W = 'tool,mmu'; // W.split(',') was the old way\nconst m = 'W.split(1)';\n",
+    "const KINDS = 'tooltip,popover'; const k = KINDS.split(',');\n",
+    # A comparison or an arrow before the literal gives it to no name (the
+    # review of Group 68, E7), and neither does a property's '='.
+    "const ok = a == 'tool,mmu'; const k = a.split(',');\n",
+    "const f = (x) => 'tool,mmu'; const k = x.split(',');\n",
+    "obj.W = 'tool,mmu'; const k = W.split(',');\n",
 ], ids=["comment", "block-comment", "prose", "tooltip-community", "feed-kind", "variable",
         "division", "quote-in-regex", "template-expression", "tooltip-regex", "template-key",
         "a-word-in-words", "longer-words", "prose-with-a-comma", "split-without-a-word",
-        "built-template-split", "tooltip-split", "split-of-no-literal"])
+        "built-template-split", "tooltip-split", "split-of-no-literal",
+        "division-after-a-call", "division-after-a-paren-in-an-if-head",
+        "declared-never-split", "other-names-split", "split-in-a-comment-or-string",
+        "declared-without-a-word",
+        "comparison-is-no-assignment", "arrow-is-no-assignment", "property-is-not-the-name"])
 def test_unrelated_code_passes(text):
     assert copies_of_the_list(M, text) == [] and substring_tests_of_a_type(M, text) == []
 

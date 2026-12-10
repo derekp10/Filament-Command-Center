@@ -3162,6 +3162,83 @@ def forget_field_note():
     _FIELD_NOTES.last = None
 
 
+# Group 68.11: the properties of a Spoolman extra field's definition, as its field
+# list answers them and its field POST takes them.
+_FIELD_PROPERTIES = ("name", "field_type", "order", "unit", "default_value", "choices", "multi_choice")
+
+
+def _default_within(raw, choices):
+    """A choice field's default value (Spoolman's JSON text: '"A"', or '["A", "B"]' for a
+    multi-choice field) kept to `choices`: as it was when all of it is one of them, the part that
+    is when some is, None when none is. Group 68's review (B1): Spoolman checks a POST's default
+    against the choices the POST sends, before it stores anything ("Default value is not valid",
+    HTTP 400), and a rebuild's POST comes after the field's DELETE, so a default naming the choice
+    the rebuild removes left the field missing and every filament's tags gone (the boot clean-up,
+    PURGE and Sweep Unused). A default FCC can't read is left as it was."""
+    if not isinstance(raw, str):
+        return raw
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return raw
+    allowed = set(choices or [])
+    if isinstance(value, list):
+        kept = [v for v in value if v in allowed]
+        if len(kept) == len(value):
+            return raw
+        return json.dumps(kept) if kept else None
+    if isinstance(value, str):
+        return raw if value in allowed else None
+    return raw
+
+
+def field_post_payload(existing, **change):
+    """Group 68.11: the body of a POST of an extra field, from Spoolman's own
+    definition of it (`existing`, an entry of its field list) plus the change
+    (`name=`, `field_type=`, `choices=`, `multi_choice=`; a None is no change).
+
+    Spoolman's field POST replaces the whole definition (0.27.1): a property left
+    out is reset. An omitted `order` becomes 0, so the field moves to the end of
+    Spoolman's list and Settings' Restore Spoolman Field Order is undone; a unit or
+    a default value left out is gone. So every property Spoolman gave is echoed
+    when present and not None, and the change is laid over it. A choice field keeps
+    its `choices` (Spoolman refuses a POST that drops one) and its `multi_choice`,
+    true unless Spoolman said false: a null must never bring a multi-choice field
+    back single, which would make every record holding two choices invalid. Any
+    other type sends neither. A default value goes only while the type stays as
+    Spoolman gave it (an old type's default may be no value of the new type), and a
+    choice field's default keeps only the choices the POST sends (_default_within).
+    `existing` that isn't a dict is no definition: the change alone goes. Builds a
+    body; sends nothing. Every field POST of FCC's goes through it, but Restore
+    Spoolman Field Order's, which sets `order` itself."""
+    base = existing if isinstance(existing, dict) else {}
+    out = {}
+    for prop in _FIELD_PROPERTIES:
+        value = base.get(prop)
+        if value is not None:
+            out[prop] = list(value) if isinstance(value, list) else value
+    for prop, value in change.items():
+        if value is not None:
+            out[prop] = list(value) if isinstance(value, list) else value
+    field_type = out.get("field_type")
+    if field_type == "choice":
+        if change.get("multi_choice") is None:
+            out["multi_choice"] = base.get("multi_choice") is not False
+        if change.get("default_value") is None and out.get("default_value") is not None \
+                and out.get("choices") is not None:
+            kept = _default_within(out["default_value"], out["choices"])
+            if kept is None:
+                out.pop("default_value")
+            else:
+                out["default_value"] = kept
+    else:
+        out.pop("choices", None)
+        out.pop("multi_choice", None)
+    if change.get("default_value") is None and base.get("field_type") not in (None, field_type):
+        out.pop("default_value", None)
+    return out
+
+
 def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, multi=False):
     """Idempotent register-if-missing for a Spoolman extra field schema.
 
@@ -3181,15 +3258,41 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
     answer False, as if the field weren't registered. The review of Group 67 (B2):
     a False is "not registered" only when a read showed the field missing; with the
     list unread, or the register's answer lost, the note says FCC can't tell.
+
+    Group 68's review: a list Spoolman answered with an HTTP error is a list FCC couldn't read
+    (B4): nothing is sent, as for no answer. It used to POST a bare {name, field_type}, and
+    Spoolman's POST replaces a field's whole definition, so a field that was there lost its order,
+    unit and default value. Dev's refusal of prod's Spoolman (DevRefusesProdSpoolman) is no answer
+    either (A10): FCC can't tell.
     """
     _FIELD_NOTES.last = {}
-    sm_url, _ = config_loader.get_api_urls()
     listed = False      # True once a read of the field list showed the field missing
     payload = None
     try:
+        sm_url, _ = config_loader.get_api_urls()
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
+        if not r.ok:
+            why = refusal_words(f"HTTP {r.status_code}: {(r.text or '')[:400]}")
+            state.logger.warning(
+                f"Couldn't read Spoolman's {entity_type} field list to check {key} ({why}), "
+                f"so FCC sent nothing for it.")
+            _FIELD_NOTES.last = {'why': why, 'unsure': True}
+            return False
         if r.ok:
             existing = r.json()
+            # The check of Group 68's review fixes (G2): only a list of field records says
+            # whether the field is there. An empty object or an empty string iterated as an
+            # empty list, so the field read as missing and a bare register went out, which
+            # resets a field that is there (B4's harm); any other such body put a Python
+            # error in the line a person reads.
+            if not (isinstance(existing, list)
+                    and all(isinstance(f, dict) and isinstance(f.get('key'), str) for f in existing)):
+                why = "Spoolman's answer couldn't be read."
+                state.logger.warning(
+                    f"Couldn't read Spoolman's {entity_type} field list to check {key} (it answered "
+                    f"{(r.text or '')[:200]!r}, not a list of fields), so FCC sent nothing for it.")
+                _FIELD_NOTES.last = {'why': why, 'unsure': True}
+                return False
             existing_field = next((f for f in existing if f.get('key') == key), None)
             if existing_field:
                 # Field exists. Update the label in-place if it drifted from
@@ -3199,14 +3302,11 @@ def ensure_extra_field(entity_type, key, name, field_type="text", choices=None, 
                 # data on a label-only refresh (Session C rename of
                 # "Prusament Manufacturing Date" → "Manufacturing Date").
                 if existing_field.get('name') != name:
-                    update_payload = {
-                        "name": name,
-                        "field_type": existing_field.get('field_type', field_type),
-                    }
-                    if existing_field.get('field_type') == 'choice':
-                        update_payload['multi_choice'] = existing_field.get('multi_choice', False)
-                        if 'choices' in existing_field:
-                            update_payload['choices'] = existing_field['choices']
+                    # Group 68.11: everything else as Spoolman has it (its order, unit,
+                    # default value, choices), or the POST resets it.
+                    update_payload = field_post_payload(
+                        existing_field, name=name,
+                        field_type=existing_field.get('field_type') or field_type)
                     try:
                         upd = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}",
                                             json=update_payload, timeout=5)
@@ -3434,9 +3534,11 @@ def _fields_to_check():
 def _read_field_keys(entity, quiet=False):
     """The keys of Spoolman's `entity` fields: (keys, None), or (None, why), in
     refusal_words' words, when FCC couldn't read the list (one hub.log WARNING unless
-    `quiet`)."""
-    sm_url, _ = config_loader.get_api_urls()
+    `quiet`). Group 68's review (A10): dev's refusal of prod's Spoolman (get_api_urls raises
+    DevRefusesProdSpoolman) is such a failure, so the field re-check waits instead of stopping
+    for good."""
     try:
+        sm_url, _ = config_loader.get_api_urls()
         r = requests.get(f"{sm_url}/api/v1/field/{entity}", timeout=5)
         if r.ok:
             fields = r.json()
@@ -3916,15 +4018,12 @@ def ensure_filament_attributes_cleaned():
 
         c_resp = requests.post(
             f"{sm_url}/api/v1/field/filament/filament_attributes",
-            json={
-                "name": field.get("name") or "Filament Attributes",
-                "field_type": field.get("field_type") or "choice",
-                # `is not False` rather than a dict-default: an explicit null
-                # from Spoolman would be forwarded verbatim and could bring the
-                # field back SINGLE-choice, invalidating every multi-tag record.
-                "multi_choice": field.get("multi_choice") is not False,
-                "choices": new_choices,
-            },
+            # Group 68.11: the field as it was before the DELETE (its order, unit and
+            # default value too), with the cleaned choices; `multi_choice` true unless
+            # Spoolman said false (field_post_payload).
+            json=field_post_payload(field, name=field.get("name") or "Filament Attributes",
+                                    field_type=field.get("field_type") or "choice",
+                                    choices=new_choices),
             timeout=15,
         )
         if not c_resp.ok:
@@ -4079,15 +4178,11 @@ def update_extra_field_choices(entity_type, key, new_choices):
                 field = target.get('name') or key
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
-                
-                # PUT requires all required config parameters, not just the choices delta
-                payload = {
-                    "name": target["name"],
-                    "field_type": target["field_type"],
-                    "multi_choice": target.get("multi_choice", False),
-                    "choices": updated_choices
-                }
-                
+
+                # The POST replaces the whole definition: everything else goes as
+                # Spoolman has it (Group 68.11: its order, unit and default value too).
+                payload = field_post_payload(target, choices=updated_choices)
+
                 post_r = requests.post(f"{sm_url}/api/v1/field/{entity_type}/{key}", json=payload, timeout=5)
                 if post_r.ok:
                     return {"success": True, "msg": "Choices updated"}

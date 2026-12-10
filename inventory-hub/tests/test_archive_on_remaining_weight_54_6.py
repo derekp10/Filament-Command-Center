@@ -410,9 +410,19 @@ def test_the_saves_own_take_off_takes_an_unread_spool_off_a_printing_head(client
 def test_control_a_spool_read_with_no_known_capacity_is_still_archived(http):
     """Control (green on d60c86e too): the edge needs a record, not a capacity. A
     spool FCC read, with no weight of its own and none on its filament, weighed to
-    nothing left is archived and Unassigned, its note saying where it was."""
+    nothing left is sent archived and Unassigned, its note saying where it was.
+
+    PIN UPDATED DELIBERATELY (Group 68.9): Spoolman 0.27.1 refuses a remaining_weight
+    on a spool with no initial weight of its own ("remaining_weight can only be used
+    if initial_weight is set.", a 400 for the whole PATCH), and the fake now does too,
+    so nothing is written and update_spool says it failed. It passed before only
+    because the fake stored remaining_weight as sent. No spool in dev's copy of prod's
+    data (301, read 2026-12-08) lacks an initial weight of its own."""
     http.add("spool", 57, {}, location="CR-SHELF", initial_weight=None, used_weight=None, archived=False)
-    assert sm_api.update_spool(57, {"remaining_weight": 0}) is not None, sm_api.LAST_SPOOLMAN_ERROR
+    assert sm_api.update_spool(57, {"remaining_weight": 0}) is None
+    assert "HTTP 400" in (sm_api.LAST_SPOOLMAN_ERROR or ""), sm_api.LAST_SPOOLMAN_ERROR
     (_entity, _sid, body), = http.patches
     assert body["archived"] is True and body["location"] == "", body
     assert body["extra"]["fcc_pre_archive_location"] == '"CR-SHELF"', body
+    spool = http.records["spool"][57]
+    assert spool["archived"] is False and spool["location"] == "CR-SHELF", spool

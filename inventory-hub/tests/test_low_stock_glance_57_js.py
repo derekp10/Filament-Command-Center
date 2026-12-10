@@ -73,6 +73,14 @@ document.addEventListener('keydown', (e) => { if (e.key === '/') window.__slashP
 window.__backlogAnswers = [];
 window.__backlogUrls = [];
 const __take = (q) => (q.length > 1 ? q.shift() : q[0]);
+// Answers held until the test releases them, by name (a.hold).
+window.__held = {};
+window.__release = (name) => {
+    const waiting = window.__held[name];
+    if (!waiting) throw new Error('no answer is held as ' + name);
+    delete window.__held[name];
+    waiting.forEach((r) => r());
+};
 const __respond = (a) => {
     // a.hang: a request that never settles (a link dropped without closing it).
     if (a && a.hang) return new Promise(() => {});
@@ -82,6 +90,10 @@ const __respond = (a) => {
         : Promise.resolve({ ok: a.status >= 200 && a.status < 300, status: a.status,
                             json: () => (a.notJson ? Promise.reject(new SyntaxError("Unexpected token '<'"))
                                 : Promise.resolve(JSON.parse(JSON.stringify(a.body)))) });
+    // a.hold: held until window.__release(a.hold), so an older answer lands after
+    // a newer one however slow the run (a fixed delay let a slow run pass with the
+    // older answer first, testing nothing: Group 68.9).
+    if (a && a.hold) return new Promise((r) => { (window.__held[a.hold] = window.__held[a.hold] || []).push(r); }).then(go);
     return a && a.delay ? new Promise((r) => setTimeout(r, a.delay)).then(go) : go();
 };
 window.fetch = function (url, opts) {
@@ -140,6 +152,20 @@ def _answer(body, status=200, **kw):
     a = {"status": status, "body": body}
     a.update(kw)
     return a
+
+
+def _held(page, name):
+    """Whether the answer held as `name` is still waiting for its release."""
+    return page.evaluate("(n) => n in window.__held", name)
+
+
+def _release(page, name):
+    """Lets the answer held as `name` land."""
+    page.evaluate("(n) => window.__release(n)", name)
+
+
+NOTHING_TESTED = ("the older answer held as {!r} had landed before the newer one painted, "
+                  "so this run tested nothing about their order")
 
 
 # The look these tests pin: Settings -> Low stock count on One number, and
@@ -482,12 +508,15 @@ def test_a_slash_while_it_reads_stays_in_the_list(bar):
     """'/' is the list's filter key; while it reads (or shows an error) it went
     on to the global search, whose panel opening closed a list opened from the
     title bar (Group 57 review). RED before the fix: it reached the page."""
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, delay=1500)])
+    # Held until the test releases it (a 1500 ms delay went red on a slow run,
+    # read as ready before the first '/').
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, hold="list")])
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
     assert bar.evaluate("(s) => document.querySelector(s).dataset.stockState", BODY) == "loading"
     bar.keyboard.press("/")
     assert bar.evaluate("() => window.__slashPassed") == 0
+    bar.evaluate("() => window.__release('list')")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     bar.keyboard.press("/")                                   # ready: it focuses the filter
     assert bar.evaluate("() => document.activeElement.hasAttribute('data-stock-filter')")
@@ -498,13 +527,14 @@ def test_the_tabs_row_keeps_its_room_with_bootstraps_hidden_rule(bar):
     """The page here carries Bootstrap's [hidden]{display:none!important}: the
     row must not use the hidden attribute (RED on 2d166e5: its room collapsed
     on the real page while the list read, and the list jumped 42 px)."""
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, delay=1200)])
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, hold="list")])   # held: see above
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
     top = lambda: bar.evaluate("(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)", BODY)
     reading = top()
     # Measured while it reads, or the test compares ready with ready (round 2).
     assert bar.evaluate("(s) => document.querySelector(s).dataset.stockState", BODY) == "loading"
+    bar.evaluate("() => window.__release('list')")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     assert top() == reading
     assert bar.evaluate("() => getComputedStyle(document.querySelector('[data-stock-tools]')).display") == "flex"
@@ -576,13 +606,18 @@ def test_an_older_heartbeat_never_paints_over_the_lists_own_read(bar):
 def test_the_lists_own_read_never_paints_over_a_newer_heartbeat(bar):
     """The other way round (Group 57 review, round 2): the list's read is slow
     (two whole-list reads), and a heartbeat sent after it began lands first with
-    a newer count; the list's older count must not paint over it."""
+    a newer count; the list's older count must not paint over it. The list's
+    answer is held until the heartbeat has painted (Group 68.9: a 900 ms hold
+    let a slow run land it first)."""
     _render(bar, GOOD)
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, delay=900)])
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT, hold="list")])
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
+    bar.wait_for_function("() => 'list' in window.__held")         # its request is sent, and held
     assert _beat(bar, dict(GOOD, count=13, low=2), _clock(bar)) is True
     assert _btn(bar)["num"] == "13"
+    assert _held(bar, "list"), NOTHING_TESTED.format("list")
+    _release(bar, "list")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     assert _btn(bar)["num"] == "13" and _btn(bar)["read"] == "ok", _btn(bar)
 
@@ -622,16 +657,20 @@ def test_a_tick_sent_before_the_lists_read_never_paints_over_it(bar):
     """Through the real tick (round 2: nothing pinned that the tick passes its
     send time): its answer is held back while the list reads and lands after
     the list's count; the count stays the list's. RED with the tick's
-    {sentAt} dropped."""
+    {sentAt} dropped. The test waits for the tick's own end (it signals
+    inventory:sync-pulse once drawn), not a fixed time (Group 68.9)."""
     _render(bar, GOOD)
-    bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"low_stock": dict(GOOD, count=12)}, delay=900)])
+    bar.evaluate("() => { window.__drawn = 0; document.addEventListener('inventory:sync-pulse', () => { window.__drawn += 1; }); }")
+    bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"low_stock": dict(GOOD, count=12)}, hold="tick")])
     bar.evaluate("() => window._dashboardPulseTickOnce()")       # sent first, lands last
+    bar.wait_for_function("() => 'tick' in window.__held")         # its request is sent, and held
     bar.evaluate("(a) => { window.__answers = a; }", [_answer(REPORT)])
     bar.locator(BTN).click()
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     assert _btn(bar)["num"] == "4"
-    bar.wait_for_function("() => window.__pulseUrls.length === 1")
-    bar.wait_for_timeout(1200)                                  # the held answer has landed
+    assert _held(bar, "tick"), NOTHING_TESTED.format("tick")
+    _release(bar, "tick")
+    bar.wait_for_function("() => window.__drawn === 1", timeout=5000)        # the held tick has landed
     assert _btn(bar)["num"] == "4", _btn(bar)
 
 
@@ -824,14 +863,17 @@ def test_an_older_tick_fcc_didnt_answer_marks_no_newer_count_stale(both):
     bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"low_stock": GOOD, "label_backlog": {"read_ok": True, "count": 53}})])
     bar.evaluate("() => window._dashboardPulseTickOnce()")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').dataset.read === 'ok'")
-    bar.evaluate("(a) => { window.__pulse = a; }", [_answer(None, network=True, delay=900)])
+    bar.evaluate("(a) => { window.__pulse = a; }", [_answer(None, network=True, hold="tick")])
     bar.evaluate("() => window._dashboardPulseTickOnce()")          # sent first, fails last
+    bar.wait_for_function("() => 'tick' in window.__held")         # its request is sent, and held
     bar.evaluate("(a) => { window.__answers = a; window.__backlogAnswers = [a[1]]; }", [_answer(REPORT), _answer(_items(7))])
     bar.evaluate("() => window.fetchBacklog()")
     bar.locator(BTN).click()
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'ready'", arg=BODY)
     bar.wait_for_function("() => window.__backlogUrls.length === 1")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').textContent.indexOf('(7)') >= 0")
+    assert _held(bar, "tick"), NOTHING_TESTED.format("tick")
+    _release(bar, "tick")
     bar.wait_for_function("() => window.__pulseFails === 1")
     assert (_btn(bar)["num"], _btn(bar)["read"]) == ("4", "ok"), _btn(bar)
     k = _backlog_btn(bar)
@@ -846,11 +888,14 @@ def test_an_older_ticks_backlog_count_never_paints_over_the_windows_read(both):
     fixed time, which a slow run outlasted with nothing checked (round 5)."""
     bar = both
     bar.evaluate("() => { window.__drawn = 0; document.addEventListener('inventory:sync-pulse', () => { window.__drawn += 1; }); }")
-    bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"label_backlog": {"read_ok": True, "count": 53}}, delay=900)])
+    bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"label_backlog": {"read_ok": True, "count": 53}}, hold="tick")])
     bar.evaluate("() => window._dashboardPulseTickOnce()")          # sent first, lands last
+    bar.wait_for_function("() => 'tick' in window.__held")         # its request is sent, and held
     bar.evaluate("(a) => { window.__backlogAnswers = a; }", [_answer(_items(7))])
     bar.evaluate("() => window.fetchBacklog()")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').textContent.indexOf('(7)') >= 0")
+    assert _held(bar, "tick"), NOTHING_TESTED.format("tick")
+    _release(bar, "tick")
     bar.wait_for_function("() => window.__drawn === 1", timeout=5000)        # the held tick has landed
     k = _backlog_btn(bar)
     assert (k["text"], k["read"]) == ("🏷️ Backlog (7)", "ok"), k
@@ -878,12 +923,15 @@ def test_a_newer_failed_tick_keeps_an_older_backlog_read_stale(both):
     bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"label_backlog": {"read_ok": True, "count": 53}})])
     bar.evaluate("() => window._dashboardPulseTickOnce()")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').dataset.read === 'ok'")
-    bar.evaluate("(a) => { window.__backlogAnswers = a; }", [_answer(_items(7), delay=900)])
+    bar.evaluate("(a) => { window.__backlogAnswers = a; }", [_answer(_items(7), hold="backlog")])
     bar.evaluate("() => window.fetchBacklog()")                       # sent first, lands last
+    bar.wait_for_function("() => 'backlog' in window.__held")         # its request is sent, and held
     bar.evaluate("(a) => { window.__pulse = a; }", [_answer(None, network=True)])
     bar.evaluate("() => window._dashboardPulseTickOnce()")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').dataset.read === 'failed'")
     assert _backlog_btn(bar)["text"] == "🏷️ Backlog (53)?"
+    assert _held(bar, "backlog"), NOTHING_TESTED.format("backlog")
+    _release(bar, "backlog")
     bar.wait_for_function("() => document.getElementById('btn-backlog-count').textContent.indexOf('(7)') >= 0")
     k = _backlog_btn(bar)
     assert (k["text"], k["read"]) == ("🏷️ Backlog (7)?", "failed") and "(FCC didn't answer just now)" in k["title"], k
@@ -950,12 +998,15 @@ def test_an_older_failed_list_read_marks_no_newer_count_stale(bar):
     (round 4: unpinned; stamped with the time it failed, it marked the
     heartbeat's fresh count stale)."""
     _render(bar, GOOD)
-    bar.evaluate("(a) => { window.__answers = a; }", [_answer(None, network=True, delay=900)])
+    bar.evaluate("(a) => { window.__answers = a; }", [_answer(None, network=True, hold="list")])
     bar.locator(BTN).click()
     bar.wait_for_selector(PANEL)
+    bar.wait_for_function("() => 'list' in window.__held")         # its request is sent, and held
     bar.evaluate("(a) => { window.__pulse = a; }", [_answer({"low_stock": dict(GOOD, count=13, low=2)})])
     bar.evaluate("() => window._dashboardPulseTickOnce()")
     bar.wait_for_function("(s) => document.querySelector(s).textContent.trim() === '13'", arg=NUM)
+    assert _held(bar, "list"), NOTHING_TESTED.format("list")
+    _release(bar, "list")
     bar.wait_for_function("(s) => document.querySelector(s).dataset.stockState === 'error'", arg=BODY)
     assert (_btn(bar)["num"], _btn(bar)["read"]) == ("13", "ok"), _btn(bar)
 

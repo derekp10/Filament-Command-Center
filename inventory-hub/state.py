@@ -110,7 +110,11 @@ logger.addHandler(c_handler)
 # longer"). It kept 6 of 1 MB, and from 2026-02-16 to 02-19 one repeated line
 # filled four of them and pushed out everything logged before. At today's rate
 # (~66 KB a month) 100 MB never fills; a burst like February's takes ~38 days.
-f_handler = RotatingFileHandler('hub.log', maxBytes=5_000_000, backupCount=19, delay=True)
+# encoding (Group 68.9): on a Windows host Python opens a file in the system's code page
+# (cp1252), which can't hold an emoji, so the first log line with one was lost and left a
+# 0-byte hub.log. The container's python:3.9-slim runs with a UTF-8 locale: the same bytes.
+f_handler = RotatingFileHandler('hub.log', maxBytes=5_000_000, backupCount=19, delay=True,
+                                encoding='utf-8')
 f_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
 logger.addHandler(f_handler)
 

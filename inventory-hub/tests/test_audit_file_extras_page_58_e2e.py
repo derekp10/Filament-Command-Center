@@ -37,7 +37,7 @@ SIZES = [(1600, 1300, "Standard"), (1366, 768, "Standard"), (390, 844, "Standard
 def _writes_answered_here(route):
     """Every request that isn't a GET is answered in this browser: nothing is written to dev."""
     if route.request.method == "GET":
-        route.continue_()
+        route.fallback()
         return
     route.fulfill(status=200, content_type="application/json", body='{"success": true, "status": "success"}')
 

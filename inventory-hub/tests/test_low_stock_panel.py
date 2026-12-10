@@ -80,7 +80,13 @@ window.fetch = function (url, opts) {
                                    : Promise.resolve(JSON.parse(JSON.stringify(a.body)))),
         });
     };
-    if (a && a.hold) return new Promise((r) => { window.__release = () => r(go()); });
+    if (a && a.hold) return new Promise((r) => {
+        // window.__holding counts the answers held now, so a test can say one is
+        // still out when the person acts (the review of Group 68, Y1).
+        window.__holding = (window.__holding || 0) + 1;
+        let done = false;
+        window.__release = () => { if (!done) { done = true; window.__holding -= 1; r(go()); } };
+    });
     return a && a.delay ? new Promise((r) => setTimeout(r, a.delay)).then(go) : go();
 };
 window.processScan = function (txt, source) { window.__scans.push([txt, source]); };
@@ -911,14 +917,19 @@ def test_it_asks_only_when_opened_and_never_again_on_its_own(panel):
 
 
 def test_a_stale_answer_never_paints_over_a_newer_one(panel):
+    """The first answer is held until the second has painted (the review of
+    Group 68, Y1's class: held 500 ms, a slow run let it land before the
+    re-open, and the test passed without the token check)."""
     page, open_ = panel
     slow = copy.deepcopy(REPORT)
     slow["low"] = slow["low"][:1]
     slow["out"], slow["excluded"] = [], []
-    open_(_answer(slow, delay=500), _answer(EMPTY))
+    open_(_answer(slow, hold=True), _answer(EMPTY))
     page.evaluate("window.openLowStockPanel()")             # re-opened before the first answer
     _wait_state(page, "empty")
-    page.wait_for_timeout(800)
+    assert page.evaluate("window.__holding") == 1           # the first answer is still out
+    page.evaluate("() => { window.__release(); return new Promise((r) => setTimeout(r, 100)); }")
+    page.wait_for_timeout(300)
     assert _state(page) == "empty"
     assert page.locator("#fcc-low-stock-overlay").count() == 1
 
@@ -1030,9 +1041,10 @@ def test_the_empty_and_error_states_are_readable(panel, assert_contrast):
 
 def test_the_loading_state_is_readable(panel, assert_contrast):
     page, open_ = panel
-    open_(_answer(REPORT, delay=1500))
+    open_(_answer(REPORT, hold=True))                       # held: a slow run can't land it first
     assert _state(page) == "loading"
     assert_contrast(page.locator(PANEL))
+    page.evaluate("() => window.__release()")
 
 
 # --- Derek, 2026-10-20: the list comes back -------------------------------------------
@@ -1242,20 +1254,24 @@ def test_a_one_key_label_scanned_onto_a_reason_is_still_a_scan(panel):
 def test_a_quiet_re_read_never_takes_the_focus_from_an_open_dialog(panel):
     """browser-4 (orange): the re-read after a change landed while the next
     dialog's note was being typed and moved the focus onto a row behind it.
-    RED on 87533d7."""
+    RED on 87533d7. The re-read is held until the note is typed (the review of
+    Group 68, Y1: held 900 ms, a slow run landed it first and the test passed
+    whatever inv_stock.js did)."""
     page, open_ = panel
-    open_(_answer(REPORT), _answer(_after_marking(REPORT, 164), delay=900),
+    open_(_answer(REPORT), _answer(_after_marking(REPORT, 164), hold=True),
           writes=[_ok("Prusament - PLA - Galaxy Black")])
     _wait_state(page, "ready")
     page.keyboard.press("Delete")
     page.locator(DIALOG + " input[value='discontinued']").check()
     page.locator(DIALOG + " [data-stock-dlg-save]").click()
     page.wait_for_function("() => !document.querySelector('#fcc-low-stock-reason') && window.__fetches.length === 2")
-    page.keyboard.press("Delete")                             # the next row's dialog, while the re-read is out
+    page.keyboard.press("Delete")                             # a dialog again (#164's: the list shows it until the re-read lands)
     page.locator(DIALOG + " input[value='other']").check()
     note = page.locator(DIALOG + " [data-stock-note-input]")
     note.focus()
     page.keyboard.type("Only sold in")
+    assert page.evaluate("window.__holding") == 1             # still out: it lands now, under the dialog
+    page.evaluate("() => window.__release()")
     page.wait_for_function(f"() => document.querySelectorAll({json.dumps(BODY)} + ' .fcc-stock-row').length === 1")
     assert _focused(page)["note"] is True
     page.keyboard.type(" Europe")
@@ -1264,9 +1280,10 @@ def test_a_quiet_re_read_never_takes_the_focus_from_an_open_dialog(panel):
 
 def test_a_quiet_re_read_keeps_the_list_and_filter_moved_to_meanwhile(panel):
     """browser-5: it used to put back the list and filter it set out with.
-    RED on 87533d7."""
+    RED on 87533d7. The re-read is held until the person has moved to Out
+    (the review of Group 68, Y1, as the test above)."""
     page, open_ = panel
-    open_(_answer(REPORT), _answer(_after_marking(REPORT, 164), delay=900),
+    open_(_answer(REPORT), _answer(_after_marking(REPORT, 164), hold=True),
           writes=[_ok("Prusament - PLA - Galaxy Black")])
     _wait_state(page, "ready")
     page.keyboard.press("Delete")
@@ -1274,9 +1291,40 @@ def test_a_quiet_re_read_keeps_the_list_and_filter_moved_to_meanwhile(panel):
     page.locator(DIALOG + " [data-stock-dlg-save]").click()
     page.wait_for_function("() => !document.querySelector('#fcc-low-stock-reason') && window.__fetches.length === 2")
     page.keyboard.press("ArrowRight")                         # Out, while the re-read is out
+    assert page.evaluate("window.__holding") == 1             # still out: it lands now, on Out
+    page.evaluate("() => window.__release()")
     page.wait_for_function(f"() => document.querySelector({json.dumps(PANEL)} + ' [data-stock-tab=excluded] [data-stock-count]').textContent === '2'")
     assert [t[2] for t in _tabs(page)] == [False, True, False]
     assert _active_fid(page) == "20"
+
+
+def test_an_older_re_read_never_paints_over_a_newer_one_on_the_same_list(panel):
+    """Two changes in a row send two quiet re-reads on one list; the first one's
+    answer, held until the second has painted, is older and must not paint.
+    No test held this (the token check in _load): the stale-answer test above
+    re-opens the panel, which draws a new list, so it stays green without it
+    (found while closing the review of Group 68's Y1)."""
+    page, open_ = panel
+    one = _after_marking(REPORT, 164)
+    open_(_answer(REPORT), _answer(one, hold=True), _answer(_after_marking(one, 88)),
+          writes=[_ok("Prusament - PLA - Galaxy Black"), _ok("Overture - PETG - Red Blue")])
+    _wait_state(page, "ready")
+    page.keyboard.press("Delete")                             # #164
+    page.locator(DIALOG + " input[value='discontinued']").check()
+    page.locator(DIALOG + " [data-stock-dlg-save]").click()
+    page.wait_for_function("() => !document.querySelector('#fcc-low-stock-reason') && window.__fetches.length === 2")
+    page.keyboard.press("ArrowDown")                          # the list still shows #164 until it is read again
+    assert _active_fid(page) == "88"
+    page.keyboard.press("Delete")                             # #88, while the first re-read is out
+    page.locator(DIALOG + " input[value='discontinued']").check()
+    page.locator(DIALOG + " [data-stock-dlg-save]").click()
+    excluded = f"{json.dumps(PANEL)} + ' [data-stock-tab=excluded] [data-stock-count]'"
+    page.wait_for_function(f"() => window.__fetches.length === 3 && document.querySelector({excluded}).textContent === '3'")
+    assert page.evaluate("window.__holding") == 1             # the first re-read is still out
+    page.evaluate("() => { window.__release(); return new Promise((r) => setTimeout(r, 100)); }")
+    page.wait_for_timeout(300)
+    assert [s["url"].split("/")[-2] for s in page.evaluate("window.__sent")] == ["164", "88"]
+    assert [t[1] for t in _tabs(page)] == ["0", "2", "3"]      # the newer read's; the older had "1", "2", "2"
 
 
 def test_try_again_after_a_failed_re_read_comes_back_to_the_same_list(panel):

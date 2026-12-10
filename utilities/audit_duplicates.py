@@ -1,6 +1,8 @@
 import csv
 import os
 
+import project_config
+
 CSV_FILE = "3D Print Supplies - Filament.csv"
 
 # --- CONFIGURATION ---
@@ -118,5 +120,12 @@ def scan_for_duplicates():
         print(f"\nFound {duplicate_count} items with multiple entries.")
         print("These rows will be merged into single Filament definitions in Spoolman.")
 
-if __name__ == "__main__":
+def main():
+    # Group 68's check of the review fixes (J1): an emoji printed to a console that can't show it
+    # (cp1252, the output piped on Windows) raised, as in every other by-hand script before A4.
+    project_config.safe_console()
     scan_for_duplicates()
+
+
+if __name__ == "__main__":
+    main()

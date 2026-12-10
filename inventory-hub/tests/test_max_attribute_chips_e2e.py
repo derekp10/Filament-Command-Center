@@ -178,10 +178,10 @@ def _stub_reads(page: Page) -> None:
                 route.fulfill(status=200, content_type="application/json", body=json.dumps(served[path]),
                               headers={"X-FCC-Spool-Read": "ok"})
             else:
-                route.continue_()
+                route.fallback()
             return
         if method == "POST" and path in READ_POSTS:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body="{}")
 

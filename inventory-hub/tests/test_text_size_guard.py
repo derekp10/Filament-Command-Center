@@ -74,10 +74,10 @@ def _read_only(page: Page, extra_get=None):
             if u.path in served:
                 route.fulfill(status=200, content_type="application/json", body=_json.dumps(served[u.path]))
                 return
-            route.continue_()
+            route.fallback()
             return
         if method == "POST" and u.path in READ_POSTS:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body="{}")
 

@@ -20,9 +20,9 @@ import json
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 MODULES = ["inv_core.js", "weight_utils.js", "inv_weigh_out.js"]
 

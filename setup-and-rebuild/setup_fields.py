@@ -15,6 +15,41 @@ DATA_FOLDER_NAME = "3D Print Data"
 LISTS_FILENAME = "3D Print Supplies - Lists.csv"
 FILAMENT_FILENAME = "3D Print Supplies - Filament.csv"
 
+# Every step that failed, in words (Group 68.3): the last line says how the run went, and a run with
+# any ends with exit status 1, which update.sh reads and mails. A field that isn't set up makes every
+# save that uses it fail, and so does a choice or a type a field couldn't be given, so a run that left
+# either is never "successful".
+PROBLEMS = []
+
+# The fields whose POST failed, by what that left (Group 68's review, X2), for the run's last lines: one
+# that isn't in Spoolman (or may not be), which FCC's next start names too, and one that is there as it
+# was, which only this run names (FCC's start checks that a field is there, never its type or choices).
+_NOT_SET_UP = []
+_NOT_UPDATED = []
+
+# The check of Group 68's review fixes (G4). A field whose rebuild deleted it and then couldn't make
+# it again is "isn't set up" (_post_failed), and a later create in the same run can make it: the
+# container_slot migration's rebuild is followed by the plain create. _UNSET_PROBLEMS keeps each such
+# problem by (entity, key), so that create's success takes it back (_set_up_after_all), and
+# _REBUILT keeps the definition a rebuild deleted, so the field made again keeps its place in
+# Spoolman's list and its unit (_keep_settings; its default only for the same type). Before, the
+# run said "isn't set up" of a field it had made, and the field came back at the end of the list.
+_UNSET_PROBLEMS = {}
+_REBUILT = {}
+# What each field POST of this run asked Spoolman for, by (entity, key): the run's end reads a field
+# it still says isn't set up against it (_settle_unset_problems).
+_ASKED = {}
+
+
+def _problem(what):
+    PROBLEMS.append(what)
+
+
+def _short(text, limit=200):
+    """Spoolman's answer, cut to a line for the problem list."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit] + "..."
+
 # --- PATH FINDER HELPER ---
 def find_file(filename):
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +66,178 @@ def find_file(filename):
         current_dir = parent_dir
     print(f"⚠️ Warning: Could not find '{filename}'.")
     return None
+
+# --- FIELD LIST (Group 68.11) ---
+# Spoolman's field POST replaces a field's whole definition (0.27.1): a property left out is
+# reset. An omitted `order` becomes 0, so the field moves to the end of Spoolman's list (every
+# update undid Settings' Restore Spoolman Field Order), and a unit or a default value left out
+# is gone. So a run reads each entity's field list once (_field_list), leaves a field already
+# set up as asked alone, and otherwise sends the order, unit and default value the field has
+# (_keep_settings). FCC's own field writers follow the same rule (spoolman_api.field_post_payload);
+# this script can't import that module (it would pull in Flask and FCC's state).
+_FIELD_LISTS = {}
+
+
+def _read_field_list(entity_type):
+    """Spoolman's field list for entity_type: (fields, None), or (None, why) when it couldn't be
+    read (no answer, an HTTP error, a 200 whose body isn't JSON or isn't a list). Entries that
+    aren't objects are left out. Never raises."""
+    try:
+        resp = requests.get(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}", timeout=5)
+    except Exception as e:   # no answer: a RequestException, or anything else
+        return None, f"no answer: {e}"
+    if resp.status_code != 200:
+        return None, f"HTTP {resp.status_code}"
+    try:
+        rows = resp.json()
+    except ValueError:
+        return None, "its answer wasn't JSON"
+    if not isinstance(rows, list):
+        return None, "its answer wasn't a list"
+    return [f for f in rows if isinstance(f, dict)], None
+
+
+def _field_list(entity_type):
+    """The entity's field list, read once per run and kept until this run writes a field of
+    that entity (_forget_field_list). A list that couldn't be read isn't kept: the next field
+    reads it again."""
+    if entity_type not in _FIELD_LISTS:
+        rows, why = _read_field_list(entity_type)
+        if why:
+            return None, why
+        _FIELD_LISTS[entity_type] = rows
+    return _FIELD_LISTS[entity_type], None
+
+
+def _forget_field_list(entity_type):
+    _FIELD_LISTS.pop(entity_type, None)
+
+
+# The fields whose entity's field list couldn't be read when their turn came, by entity: why the
+# read failed (each reason once) and the fields' labels (Group 68's review, B5). A list that couldn't
+# be read isn't kept, so a field after it reads it again and is checked: the run's end names, in one
+# problem per entity, only the fields that went unchecked, with how many of the entity's fields this
+# run tried (_FIELDS_TRIED). It said every field of the entity had (the check of the review fixes, G3).
+_LISTS_UNREAD = {}
+_FIELDS_TRIED = {}
+
+
+def _quoted_list(names):
+    quoted = [f"“{n}”" for n in names]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
+def _note_lists_unread():
+    """One problem per entity with fields its unread field list kept from being checked."""
+    for entity_type, unread in _LISTS_UNREAD.items():
+        names = unread["names"]
+        tried = max(_FIELDS_TRIED.get(entity_type, 0), len(names))
+        why = "; ".join(unread["why"])
+        if len(names) < tried:
+            verb = "wasn't" if len(names) == 1 else "weren't"
+            what = (f" for {len(names)} of FCC's {tried} {entity_type} fields, so {_quoted_list(names)} "
+                    f"{verb} checked or set up")
+        elif tried == 1:
+            what = f", so FCC's {entity_type} field {_quoted_list(names)} wasn't checked or set up"
+        else:
+            what = f", so none of FCC's {tried} {entity_type} fields was checked or set up"
+        _problem(f"Spoolman's {entity_type} field list couldn't be read ({why}){what}: run the update again"
+                 f" once Spoolman answers")
+
+
+def _parse_choices(raw):
+    """A field's choices as Spoolman gave them: a list (an old Spoolman answered a string)."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = [c.strip() for c in raw.strip('[]').replace('"', '').split(',') if c.strip()]
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _already_set_up(existing, payload, existing_choices):
+    """True when Spoolman's definition already is what this run would send: the same name and
+    type and, for a choice field, the same multi_choice and every choice the run merged."""
+    if existing.get("name") != payload["name"] or existing.get("field_type") != payload["field_type"]:
+        return False
+    if payload["field_type"] != "choice":
+        return True
+    if bool(existing.get("multi_choice")) != bool(payload.get("multi_choice")):
+        return False
+    return set(payload.get("choices") or []) <= set(existing_choices)
+
+
+def _keep_settings(existing, payload):
+    """The field's order, unit and default value as Spoolman has them, onto the POST, so the
+    POST resets none of them. A default value only while the type stays the same: an old type's
+    default may be no value of the new type (the container_slot migration's rebuild)."""
+    for prop in ("order", "unit"):
+        if existing.get(prop) is not None:
+            payload[prop] = existing[prop]
+    if existing.get("default_value") is not None and existing.get("field_type") == payload["field_type"]:
+        payload["default_value"] = existing["default_value"]
+
+
+def _kept_words(existing, payload, existing_choices):
+    """What a field Spoolman wouldn't update keeps, from the definition it has and the POST it
+    refused, and what that means for a save (Group 68's review, X2)."""
+    kept, saves = [], []
+    if existing.get("name") != payload["name"]:
+        kept.append(f"its label stays “{existing.get('name')}”")
+    if existing.get("field_type") != payload["field_type"]:
+        kept.append(f"its type stays {existing.get('field_type')}")
+        saves.append("a save FCC makes of it may fail")
+    elif payload["field_type"] == "choice":
+        if bool(existing.get("multi_choice")) != bool(payload.get("multi_choice")):
+            kept.append("it stays " + ("multi-choice" if existing.get("multi_choice") else "single-choice"))
+            saves.append("a save FCC makes of it may fail")
+        have = set(existing_choices)
+        lacks = [c for c in (payload.get("choices") or []) if c not in have]
+        if lacks:
+            shown = ", ".join(f"“{c}”" for c in lacks[:5])
+            more = f" and {len(lacks) - 5} more" if len(lacks) > 5 else ""
+            kept.append(f"its choices lack {shown}{more}")
+            saves.insert(0, "a save that uses a choice it lacks fails")
+    if not kept:
+        return "Spoolman keeps it as it was"
+    words = "Spoolman keeps it as it was: " + "; ".join(kept)
+    if saves:
+        return words + ", so " + " and ".join(dict.fromkeys(saves))
+    return words + ". Saves still work: only Spoolman's own label is out of date"
+
+
+def _post_failed(entity_type, key, name, there, why, answered, kept):
+    """A field POST that failed, in words (Group 68's review, X2: every failure read "isn't set
+    up", and the run's last lines pointed at FCC's next start, which checks only that a field is
+    there). `there`: the field is in Spoolman as it was (True), isn't (False), or may not be (None:
+    its rebuild's delete got no answer). A POST with no answer may have landed: "may not". `kept`
+    makes the words for what a field that is there keeps."""
+    field = f"{entity_type} field {key} (“{name}”)"
+    if there:
+        _NOT_UPDATED.append(key)
+        if answered:
+            _problem(f"{field} couldn't be updated: {why}. {kept()}")
+        else:
+            _problem(f"{field} may not have been updated: {why}. If it wasn't, {kept()}")
+        return
+    _NOT_SET_UP.append(key)
+    state = "isn't set up" if answered and there is False else "may not be set up"
+    text = f"{field} {state}: {why}"
+    _problem(text)
+    _UNSET_PROBLEMS.setdefault((entity_type, key), []).append(text)
+
+
+def _set_up_after_all(entity_type, key):
+    """A field this run said wasn't set up (or may not be) was made after all: its problems go."""
+    texts = _UNSET_PROBLEMS.pop((entity_type, key), [])
+    for text in texts:
+        if text in PROBLEMS:
+            PROBLEMS.remove(text)
+        if key in _NOT_SET_UP:
+            _NOT_SET_UP.remove(key)
+    if texts:
+        print(f"   ℹ️ It is set up after all: the failure said above no longer stands.")
+
 
 # --- API HELPER ---
 def create_field(entity_type, key, name, f_type, choices=None, multi=False, force_reset=False, error_check=False):
@@ -50,20 +257,56 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             (excluding the legitimate "already exists" 400). Use on
             high-stakes fields where a silent setup failure would later
             present as runtime data corruption.
+
+    Group 68.11: the field is looked up in the entity's field list first (_field_list). One
+    already set up as asked is left alone ("Already set up."); any other POST carries the
+    order, unit and default value the field has, which Spoolman's POST would otherwise reset.
+    With a list that couldn't be read, nothing is sent for the field (Group 68's review, B5: it
+    went as it always had, every setting reset, and the run could still end successful), and the
+    run counts one problem for its entity, naming each field that went unchecked
+    (_note_lists_unread), so update.sh says it failed and mails it. A rebuild
+    (force_reset) still goes: its migration read the field first. Every request has a timeout.
+    A POST that fails is said by what it left (_post_failed): a field that is there keeps what
+    Spoolman had, and is never "isn't set up" (Group 68's review, X2).
     """
     print(f"🔧 Processing {entity_type} field: {name} ({key})...")
 
+    _FIELDS_TRIED[entity_type] = _FIELDS_TRIED.get(entity_type, 0) + 1
+    rows, why = _field_list(entity_type)
+    existing = None
+    if why and not force_reset:
+        print(f"   ❌ Couldn't read Spoolman's {entity_type} field list ({why}), so this field wasn't checked"
+              f" or changed: a POST without its settings would reset its place in Spoolman's list, its"
+              f" unit and its default value.")
+        unread = _LISTS_UNREAD.setdefault(entity_type, {"why": [], "names": []})
+        if why not in unread["why"]:
+            unread["why"].append(why)
+        unread["names"].append(name)
+        return
+    if why:
+        print(f"   ⚠️ Couldn't read Spoolman's {entity_type} field list ({why}), so this rebuild sends the"
+              f" field without its place in Spoolman's list, its unit and its default value.")
+    else:
+        existing = next((f for f in rows if f.get("key") == key), None)
+
+    # Whether a rebuild's delete went through: True (the field is gone until its POST lands), False
+    # (no rebuild, or Spoolman refused the delete) or None (the delete got no answer: it may be gone).
+    deleted = False
     if force_reset:
         print(f"   ⚠️ Force Reset enabled. Deleting old definition (will wipe stored values)...")
         try:
-            del_resp = requests.delete(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}")
+            del_resp = requests.delete(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}", timeout=30)
             # FIX: Spoolman returns 200 OK with list of remaining fields on success
             if del_resp.status_code in [200, 204]:
                 print("   🗑️ Deleted old field.")
+                deleted = True
             elif del_resp.status_code == 404:
                 print("   ℹ️ Old field not found (clean start).")
+                deleted = True
             else:
                 print(f"   ⚠️ Delete status {del_resp.status_code}: {del_resp.text}")
+                _problem(f"{entity_type} field {key}: Spoolman refused to delete it for its rebuild "
+                         f"(HTTP {del_resp.status_code}: {_short(del_resp.text)})")
                 if error_check:
                     raise RuntimeError(
                         f"create_field force_reset DELETE failed for {entity_type}/{key}: "
@@ -73,58 +316,73 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
             raise
         except Exception as e:
             print(f"   ❌ Connection Error during delete: {e}")
+            deleted = None
+            _problem(f"{entity_type} field {key}: no answer to its delete for the rebuild ({_short(e)})")
             if error_check:
                 raise
+        finally:
+            _forget_field_list(entity_type)
 
-    # --- [ALEX FIX] FETCH EXISTING CHOICES TO PREVENT "CANNOT REMOVE" ERROR ---
+    # --- [ALEX FIX] MERGE WITH THE EXISTING CHOICES, TO PREVENT "CANNOT REMOVE" ERROR ---
     existing_choices = []
-    if f_type == "choice" and not force_reset:
-        try:
-            # Query the entire entity list instead of the specific key
-            get_resp = requests.get(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}")
-            if get_resp.status_code == 200:
-                all_fields = get_resp.json()
-                
-                # Dig through the list to find our specific field
-                for field in all_fields:
-                    if field.get('key') == key:
-                        raw_existing = field.get('choices', [])
-                        
-                        if isinstance(raw_existing, str):
-                            try: raw_existing = json.loads(raw_existing)
-                            except: raw_existing = [c.strip() for c in raw_existing.strip('[]').replace('"', '').split(',') if c.strip()]
-                            
-                        if isinstance(raw_existing, list):
-                            existing_choices = raw_existing
-                            
-                        if existing_choices:
-                            print(f"   ℹ️ Found {len(existing_choices)} existing choices. Merging to protect data.")
-                        break # Found it, stop searching
-        except Exception as e:
-            print(f"   ⚠️ Could not fetch existing choices: {e}")
+    if f_type == "choice" and not force_reset and existing is not None:
+        existing_choices = _parse_choices(existing.get('choices', []))
 
     payload = {"name": name, "field_type": f_type}
     if f_type == "choice":
         payload["multi_choice"] = multi
-        
+
         # [ALEX FIX] Combine CSV choices with Existing DB choices
         merged_choices = set()
-        if choices: 
+        if choices:
             merged_choices.update(choices)
-        if existing_choices: 
+        if existing_choices:
             merged_choices.update(existing_choices)
-            
+
         if merged_choices:
             payload["choices"] = sorted([c for c in list(merged_choices) if str(c).strip()])
 
+    if existing is not None and not force_reset and _already_set_up(existing, payload, existing_choices):
+        print("   ✅ Already set up.")
+        # A POST earlier in this run whose answer was lost (the container_slot rebuild's) landed
+        # after all: what the run said of the field goes (the end check of Group 68, A1).
+        _REBUILT.pop((entity_type, key), None)
+        _set_up_after_all(entity_type, key)
+        return
+    if existing_choices:
+        print(f"   ℹ️ Found {len(existing_choices)} existing choices. Merging to protect data.")
+    if existing is not None:
+        _keep_settings(existing, payload)
+    elif not force_reset and (entity_type, key) in _REBUILT:
+        # Deleted by this run's rebuild, which couldn't make it again (G4): its place and unit.
+        _keep_settings(_REBUILT[(entity_type, key)], payload)
+    if force_reset and deleted is not False and existing is not None:
+        _REBUILT[(entity_type, key)] = existing
+    there = None if (deleted is None and existing is not None) else (existing is not None and not deleted)
+
+    def kept():
+        return _kept_words(existing, payload, existing_choices)
+
+    _ASKED[(entity_type, key)] = payload
     try:
-        resp = requests.post(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}", json=payload)
+        resp = requests.post(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}", json=payload, timeout=15)
         if resp.status_code in [200, 201]:
-            print("   ✅ Created/Updated.")
+            if force_reset:
+                print("   ✅ Re-created.")
+            elif existing is not None:
+                print("   ✅ Updated.")
+            else:
+                print("   ✅ Created." if not why else "   ✅ Created/Updated.")
+            _REBUILT.pop((entity_type, key), None)
+            _set_up_after_all(entity_type, key)
         elif resp.status_code == 400 and "already exists" in resp.text:
             print("   ℹ️ Already exists.")
+            _REBUILT.pop((entity_type, key), None)
+            _set_up_after_all(entity_type, key)
         else:
             print(f"   ❌ Error {resp.status_code}: {resp.text}")
+            _post_failed(entity_type, key, name, there,
+                         f"Spoolman answered HTTP {resp.status_code}: {_short(resp.text)}", True, kept)
             if error_check:
                 raise RuntimeError(
                     f"create_field POST failed for {entity_type}/{key}: "
@@ -134,31 +392,55 @@ def create_field(entity_type, key, name, f_type, choices=None, multi=False, forc
         raise
     except Exception as e:
         print(f"   ❌ Connection Error: {e}")
+        _post_failed(entity_type, key, name, there, f"Spoolman didn't answer ({_short(e)})", False, kept)
         if error_check:
             raise
+    finally:
+        _forget_field_list(entity_type)
 
-def delete_field(entity_type, key, error_check=False):
-    """Actively retires and removes a deprecated field from Spoolman."""
-    print(f"🧹 Retiring {entity_type} field: {key}...")
-    try:
-        resp = requests.delete(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}/{key}")
-        if resp.status_code in [200, 204]:
-            print("   ✅ Retired and deleted.")
-        elif resp.status_code == 404:
-            print("   ℹ️ Already removed (Not Found).")
-        else:
-            print(f"   ⚠️ Could not retire {resp.status_code}: {resp.text}")
-            if error_check:
-                raise RuntimeError(
-                    f"delete_field failed for {entity_type}/{key}: "
-                    f"{resp.status_code} {resp.text}"
-                )
-    except RuntimeError:
-        raise
-    except Exception as e:
-        print(f"   ❌ Connection Error during retire: {e}")
-        if error_check:
-            raise
+
+def _settle_unset_problems():
+    """The check of the end check's fixes (M2): a field POST whose answer was lost may have landed,
+    and the run took back what it said of such a field only when a later create of it found it set
+    up (A1). The last create of a field has none after it (the container_slot migration's plain
+    create, after its rebuild), so the run ended saying the field wasn't set up while Spoolman had
+    it as asked. At the run's end, one read of each entity's field list for the fields it still
+    says that of: one Spoolman has as the run asked is set up after all. A list that can't be read
+    leaves them as said."""
+    for entity_type in sorted({entity for entity, _key in _UNSET_PROBLEMS}):
+        rows, why = _read_field_list(entity_type)
+        if why:
+            continue
+        for row in rows:
+            key = row.get("key")
+            asked = _ASKED.get((entity_type, key))
+            if ((entity_type, key) in _UNSET_PROBLEMS and asked is not None
+                    and _already_set_up(row, asked, _parse_choices(row.get("choices", [])))):
+                print(f"\nℹ️ The {entity_type} field {key} is set up in Spoolman as this run asked:"
+                      f" a POST whose answer was lost landed.")
+                _set_up_after_all(entity_type, key)
+
+
+# --- FIELDS FCC RETIRED (Group 68.11) ---
+# label_printed (spools and filaments) and spoolman_reprint (filaments) were retired in March
+# 2026, and every update deleted them again. They have long been gone from Spoolman, and a
+# field's delete wipes its value on every record, so a field of one of those names made again
+# later (by a person, for their own use) was erased at the next update. A run now only says
+# when one is there.
+RETIRED_FIELDS = (("spool", "label_printed"), ("filament", "label_printed"), ("filament", "spoolman_reprint"))
+
+
+def note_retired_fields():
+    """Says, for each field FCC retired that Spoolman has, that FCC leaves it alone. Writes
+    nothing. A list that couldn't be read says nothing here: create_field says it."""
+    for entity_type, key in RETIRED_FIELDS:
+        rows, why = _field_list(entity_type)
+        if why:
+            continue
+        if any(f.get("key") == key for f in rows):
+            print(f"ℹ️ Spoolman has a {entity_type} field named {key}, which FCC retired in March 2026."
+                  f" FCC no longer deletes it at an update (a field's delete wipes its value on every"
+                  f" {entity_type}): delete it in Spoolman's settings if nothing uses it.")
 
 
 def _read_field_definition(entity_type, key):
@@ -171,21 +453,15 @@ def _read_field_definition(entity_type, key):
     wasn't JSON raised ValueError out of the migration (and an entry that wasn't an
     object, AttributeError). On a rebuild that failed after its DELETE, that came
     before every snapshotted value was printed, and either way it stopped
-    setup_fields before every field set up after the migration, on every deploy."""
-    try:
-        resp = requests.get(f"{SPOOLMAN_IP}/api/v1/field/{entity_type}", timeout=5)
-    except Exception as e:   # no answer: a RequestException, or anything else
-        return None, f"no answer: {e}"
-    if resp.status_code != 200:
-        return None, f"HTTP {resp.status_code}"
-    try:
-        rows = resp.json()
-    except ValueError:
-        return None, "its answer wasn't JSON"
-    if not isinstance(rows, list):
-        return None, "its answer wasn't a list"
+    setup_fields before every field set up after the migration, on every deploy.
+
+    Group 68.11: one read of the list (_read_field_list), never the run's kept copy,
+    so a migration always reads afresh."""
+    rows, why = _read_field_list(entity_type)
+    if why:
+        return None, why
     for f in rows:
-        if isinstance(f, dict) and f.get("key") == key:
+        if f.get("key") == key:
             return f, None
     return None, None
 
@@ -268,6 +544,20 @@ def _print_slot_values(snapshot, sids):
         print(f"      #{sid}: {json.loads(snap['value'])} (at {snap['location'] or 'no location'})")
 
 
+def _plain_value(raw):
+    """A stored extra as a person reads it (Group 68.9): the value a text field's wire form
+    holds ('"4"' is 4), and a blank as the word blank."""
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = raw
+    if value is None or value == "":
+        return "blank"
+    return str(value)
+
+
 def _restore_container_slot(sid, snap):
     """Put one snapshotted value back through a fresh read-merge-write of the
     spool's whole `extra`. Answers 'restored', 'kept', 'gone' or 'failed'.
@@ -294,7 +584,7 @@ def _restore_container_slot(sid, snap):
         extra = {}
     if "container_slot" in extra:
         print(f"   ℹ️ Spool #{sid} was given a slot value since the rebuild "
-              f"({extra.get('container_slot')!r}); kept that one.")
+              f"({_plain_value(extra.get('container_slot'))}); kept that one.")
         return "kept"
     now_at = _spool_place(record)
     if now_at != was_at:
@@ -360,6 +650,8 @@ def migrate_container_slot_to_text():
         # Nothing read, nothing written: the next deploy checks again (review R3-3).
         print(f"   ⚠️ Couldn't read Spoolman's spool field list ({why}); skipping the"
               f" container_slot migration this run, with nothing changed.")
+        _problem(f"container_slot's type wasn't checked: Spoolman's spool field list couldn't be read "
+                 f"({why}). Nothing was changed; the next update checks again.")
         return
 
     if field is None:
@@ -382,13 +674,19 @@ def migrate_container_slot_to_text():
         resp = requests.get(f"{SPOOLMAN_IP}/api/v1/spool", params={"allow_archived": "true"}, timeout=15)
         if resp.status_code != 200:
             print(f"   ❌ Could not list spools for snapshot ({resp.status_code}); aborting migration.")
+            _problem(f"container_slot is still type {current_type!r}: its migration couldn't list the spools "
+                     f"(HTTP {resp.status_code}), so it changed nothing.")
             return
         rows = resp.json()
     except (requests.RequestException, ValueError) as e:
         print(f"   ❌ Snapshot failed: {e}; aborting migration.")
+        _problem(f"container_slot is still type {current_type!r}: its migration couldn't list the spools "
+                 f"({_short(e)}), so it changed nothing.")
         return
     if not isinstance(rows, list):
         print("   ❌ Spoolman's spool list wasn't a list; aborting migration.")
+        _problem(f"container_slot is still type {current_type!r}: Spoolman's spool list wasn't a list, "
+                 f"so its migration changed nothing.")
         return
     for sp in rows:
         if not isinstance(sp, dict) or sp.get("id") is None:
@@ -416,6 +714,9 @@ def migrate_container_slot_to_text():
             print("   ❌ Spoolman may no longer hold these values, and none was restored. Put them back by hand,"
                   " or restore the Spoolman backup the deploy took:")
             _print_slot_values(snapshot, list(snapshot))
+            _problem(f"container_slot's rebuild failed, and Spoolman may no longer hold {len(snapshot)} "
+                     f"spools' slot values: they are listed above, to put back by hand or from the backup "
+                     f"the update took.")
         return
 
     # 4. Restore each snapshotted value through a fresh read-merge-write.
@@ -434,6 +735,8 @@ def migrate_container_slot_to_text():
         print("   ❌ Spoolman no longer holds these values. Put them back by hand, or restore the"
               " Spoolman backup the deploy took:")
         _print_slot_values(snapshot, failed)
+        _problem(f"container_slot's migration couldn't put back {len(failed)} spools' slot values: they are "
+                 f"listed above, to put back by hand or from the backup the update took.")
 
 
 # --- CHOICE EXTRACTOR ---
@@ -523,10 +826,8 @@ create_field("spool", "spool_temp", "Temp Resistance", "text")
 create_field("spool", "product_url", "Product Page Link", "text") # [ALEX FIX] New custom field
 create_field("spool", "purchase_url", "Purchase Link", "text") # Spool-level purchase/re-order link
 
-# --- RETIRE LEGACY FIELDS ---
-delete_field("spool", "label_printed")
-delete_field("filament", "label_printed")
-delete_field("filament", "spoolman_reprint")
+# --- FIELDS FCC RETIRED (Group 68.11: no update deletes a field any more) ---
+note_retired_fields()
 
 # --- CONTAINER SLOT (idempotent) ---
 # Steady-state behavior: just ensure the field exists as `text`. The
@@ -594,4 +895,24 @@ print("\n--- Setting up VENDOR Fields ---")
 # spoolman_api.py).
 create_field("vendor", "website", "Vendor Website", "text")
 
-print("\n🎉 All Fields Configured Successfully!")
+_note_lists_unread()
+_settle_unset_problems()
+
+if not PROBLEMS:
+    print("\n🎉 All Fields Configured Successfully!")
+else:
+    _count = "1 problem" if len(PROBLEMS) == 1 else f"{len(PROBLEMS)} problems"
+    print(f"\n❌ Field setup finished with {_count}:")
+    for _what in PROBLEMS:
+        print(f"   - {_what}")
+    if _NOT_SET_UP:
+        print("   Every save that uses a field that isn't set up fails. FCC's next start says in its Activity Log"
+              " which of its fields aren't set up in Spoolman.")
+    if _NOT_UPDATED:
+        print("   A field that couldn't be updated keeps what Spoolman had: FCC's start checks that each of its"
+              " fields is there, never its type or its choices, so a new choice or type it refused is named"
+              " only here.")
+    # Loaded under another name (the tests), it says so and goes on; run as a script (update.sh), the
+    # status tells the deploy.
+    if __name__ == "__main__":
+        sys.exit(1)

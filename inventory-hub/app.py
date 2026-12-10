@@ -152,10 +152,27 @@ from app_core import app, add_header  # noqa: E402
 # FilaBridge credentials seed that also used it went in Group 56.5.)
 import startup_migrations  # noqa: E402
 from startup_migrations import MAX_LOCATIONS_BACKUPS, _prune_locations_backups  # noqa: E402
-startup_migrations.run_startup_migrations()
-startup_migrations.resurface_pending_cancel_reviews()
-startup_migrations.resurface_pending_archive_takeoffs()
-startup_migrations.resurface_pending_attr_migrations()
+
+
+def _skip_startup_on_this_host():
+    """True for an ad-hoc `import app` on a Windows host (Group 68.9): `python -c "import app"`,
+    or a script that imports it, with no FCC_DATA_DIR. The start-up migrations, the backup prune
+    and the re-surfaces would then work on the data/ folder of whatever the working folder is
+    (from inventory-hub/, dev's live data) and log into its hub.log. FCC never starts that way:
+    dev's and prod's containers run Linux and start app.py as __main__, and a host test run sets
+    FCC_DATA_DIR. `python app.py` on Windows still runs them."""
+    return os.name == 'nt' and not os.environ.get('FCC_DATA_DIR') and __name__ != '__main__'
+
+
+if _skip_startup_on_this_host():
+    print("FCC: an import of app on Windows with no FCC_DATA_DIR skips the start-up migrations and "
+          "re-surfaces, which would work on the working folder's data/. Run app.py itself, or set "
+          "FCC_DATA_DIR, to run them.")
+else:
+    startup_migrations.run_startup_migrations()
+    startup_migrations.resurface_pending_cancel_reviews()
+    startup_migrations.resurface_pending_archive_takeoffs()
+    startup_migrations.resurface_pending_attr_migrations()
 
 # [ALEX FIX] Suppress Werkzeug Console Spam (Fixes Infinite Log Growth)
 log = logging.getLogger('werkzeug')
@@ -346,12 +363,15 @@ from print_monitor import (  # noqa: E402,F401
 
 
 if __name__ == '__main__':
+    # Group 68.4: dev's FCC never starts against prod's Spoolman (it exits with status 2 and says
+    # why, before anything below reads or writes Spoolman).
+    config_loader.refuse_dev_start()
     state.logger.info(f"🛠️ Server {VERSION} Started")
     # L293 — opt-in dev-mode auto-reload. Set `FCC_DEV=1` (or `true`) in
     # the dev environment to have werkzeug watch files and restart the
     # server on edits. Defaults to off so the TrueNAS prod image keeps
     # its current behavior (one long-lived process, no reload churn).
-    _dev = str(os.environ.get('FCC_DEV', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+    _dev = config_loader.dev_mode()
     # ALSO opt into Jinja2 template auto-reload in dev — without this,
     # `use_reloader=True` only re-execs the Python process on .py edits;
     # template (.html) edits stay cached by Jinja2 for the lifetime of the
@@ -398,6 +418,12 @@ if __name__ == '__main__':
             state.logger.warning(
                 f"printer-creds check raised at boot (monitor still starting): "
                 f"{_creds_boot_err}")
+        # Group 68.6: dev's FCC downloads no print file (FCC_PRINT_FILE_DOWNLOADS=off in
+        # docker-compose.yml), and its start says so in hub.log. Never stops the start.
+        try:
+            print_monitor._note_print_file_downloads_off()
+        except Exception as _downloads_boot_err:
+            state.logger.warning(f"print-file downloads check raised at boot: {_downloads_boot_err}")
         print_monitor._start_cancel_monitor()
         # Group 67's D1 (Derek, 2026-12-07): a field ensure_required_extras couldn't check
         # (Spoolman wasn't answering yet) is checked again once Spoolman answers, and said.

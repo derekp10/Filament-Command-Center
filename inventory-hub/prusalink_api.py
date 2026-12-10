@@ -115,13 +115,75 @@ def footer_usage_present(gcode_content: str) -> bool:
     return bool(gcode_content) and _GCODE_G_RE.search(gcode_content) is not None
 
 
+# --- Group 68.6: a FCC that downloads no print file ---------------------------
+# Dev's FCC watches the same printers as prod's, and downloaded every print file
+# too: two downloads of one file at once slowed prod's (INDX job 1142, 2026-11-13).
+# Dev's docker-compose.yml sets FCC_PRINT_FILE_DOWNLOADS=off, so dev's FCC downloads
+# no print file and charges no print, while its printer states, its print latch and
+# its printing questions go on as before. Prod never sets it: unset means on.
+_DOWNLOADS_OFF_WORDS = ("off", "0", "false", "no")
+_DOWNLOADS_ON_WORDS = ("on", "1", "true", "yes", "")
+
+
+def _downloads_switch_word():
+    """FCC_PRINT_FILE_DOWNLOADS as FCC reads it: None when unset, else its word,
+    lower-cased, spaces and one pair of matching quotes around it dropped (Group
+    68's review, C5: Compose's list form keeps quotes as part of the value, so a
+    quoted edit of dev's line, `- FCC_PRINT_FILE_DOWNLOADS="off"`, read as on)."""
+    value = os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
+    if value is None:
+        return None
+    word = str(value).strip()
+    if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'":
+        word = word[1:-1].strip()
+    return word.lower()
+
+
+def print_file_downloads_on() -> bool:
+    """False only when FCC_PRINT_FILE_DOWNLOADS reads off, 0, false or no (any
+    case, spaces and one pair of quotes around it ignored); anything else, unset
+    included, is on, as prod has always been (FCC's start names a value it reads
+    as neither: print_file_downloads_unread). Read at each call, so a test can set
+    it. Never raises. It lives here, beside the download it stops, because
+    prusalink_api imports nothing of FCC's: the print monitor's gates call it
+    module-qualified."""
+    try:
+        word = _downloads_switch_word()
+        return word is None or word not in _DOWNLOADS_OFF_WORDS
+    except Exception:
+        return True
+
+
+def print_file_downloads_unread():
+    """FCC_PRINT_FILE_DOWNLOADS as it is set, when FCC reads it as neither off nor
+    on (on, 1, true, yes, or blank), so downloads are on; else None. For FCC's start
+    note (Group 68's review, C5: a typo, "of", left dev downloading, silently).
+    Never raises."""
+    try:
+        word = _downloads_switch_word()
+        if word is None or word in _DOWNLOADS_OFF_WORDS or word in _DOWNLOADS_ON_WORDS:
+            return None
+        return os.environ.get("FCC_PRINT_FILE_DOWNLOADS")
+    except Exception:
+        return None
+
+
 # --- Cancelled-print partial usage (FilaBridge absorption §9.2, slice 3) ------
 
 def _download_file_bytes(ip_address: str, api_key: str, filename: str) -> Optional[bytes]:
     """Download a print file's raw bytes from PrusaLink. After a print STOPS the
     file un-404s (it's locked + 404 while printing), so this works at cancel
-    time. Returns the bytes, or None on failure."""
+    time. Returns the bytes, or None on failure.
+
+    Group 68.6: while print-file downloads are off (print_file_downloads_on), it
+    sends no request and answers None, with one line. The print monitor's gates
+    stop every print end and the download queue before they get here: this is the
+    backstop for a caller they don't cover."""
     filename = filename.lstrip('/')
+    if not print_file_downloads_on():
+        print(f"download_gcode_content: print-file downloads are off on this FCC "
+              f"(FCC_PRINT_FILE_DOWNLOADS), so {filename} wasn't downloaded")
+        return None
     url = f"http://{ip_address}/{filename}"
     headers = {'X-Api-Key': api_key} if api_key else {}
     try:

@@ -303,24 +303,45 @@ def test_structural_archived_badges(page: Page, reset_dom_state_js: str):
     assert name_line_badges.count() == 0, "Archived badge found on color name line — should only appear in Row 3!"
 
 
+# One made-up spool for each location badge a buffer card draws (Row 1.5), with the
+# badge's colour and words. No id here is a dev spool.
+BUFFER_BADGES = [
+    ({"id": 990101, "display": "#990101 Badge test on a shelf", "color": "3A7BD5", "location": "SHELF-1"},
+     "bg-info", "📍 SHELF-1"),
+    ({"id": 990102, "display": "#990102 Badge test deployed", "color": "E0A030",
+      "location": "DRYBOX-1", "is_ghost": True, "slot": "2"},
+     "bg-warning", "📍 Deployed: DRYBOX-1 (Slot 2)"),
+    ({"id": 990103, "display": "#990103 Badge test unassigned", "color": "888888"},
+     "bg-secondary", "Unassigned"),
+    ({"id": 990104, "display": "#990104 Badge test lost", "color": "72071C", "location": "UNKNOWN"},
+     "bg-warning", "❓ Unknown"),
+]
+
+
 def test_structural_buffer_location_badge(page: Page, reset_dom_state_js: str):
-    """Verifies that every spool card in the main buffer displays a location badge (Row 1.5)."""
+    """Every spool card in the buffer shows its own location badge (Row 1.5): its
+    place in blue, a spool deployed from a box in yellow with its slot, an
+    unassigned one in grey, one at Unknown in yellow.
+
+    Group 68.7: this test read dev's shared buffer and skipped when it was empty,
+    as it nearly always was, and since every browser test owns its buffer it
+    could never run. It seeds its own now; the heartbeat is quieted and the
+    buffer's refresh answered here, so no made-up id reaches dev's server."""
+    import conftest
+    conftest.quiet_heartbeat(page)
+    page.route("**/api/spools/refresh", lambda route: route.fulfill(
+        status=200, content_type="application/json", body="{}"))
+    conftest.own_the_buffer(page, [spool for spool, _tone, _words in BUFFER_BADGES])
     page.goto("http://localhost:8000")
     page.evaluate(reset_dom_state_js)
-    page.wait_for_timeout(200)
-    page.wait_for_selector('.fcc-spool-card, nav', state='visible')
-    page.wait_for_timeout(1000)
 
-    buffer_cards = page.locator('.fcc-spool-card.buffer-item')
-    count = buffer_cards.count()
-    if count == 0:
-        pytest.skip("No buffer cards rendered to verify.")
-
-    for i in range(count):
-        card = buffer_cards.nth(i)
-        # Row 1.5 badge: bg-info (located), bg-warning (deployed/ghost), or bg-secondary (unassigned)
-        loc_badge = card.locator('.badge.bg-info, .badge.bg-warning, .badge.bg-secondary')
-        assert loc_badge.count() > 0, f"Buffer card #{i} is missing a location badge in Row 1.5!"
+    cards = page.locator('.fcc-spool-card.buffer-item')
+    expect(cards).to_have_count(len(BUFFER_BADGES))
+    for spool, tone, words in BUFFER_BADGES:
+        card = cards.filter(has=page.locator(f'[onclick*="openSpoolDetails({spool["id"]})"]'))
+        expect(card, f"#{spool['id']} has no buffer card").to_have_count(1)
+        expect(card.locator(f".badge.{tone}", has_text=words),
+               f"#{spool['id']}'s card has no {tone} badge reading {words!r}").to_have_count(1)
 
 
 def test_wizard_escape_warns_when_dirty(page: Page, reset_dom_state_js: str):

@@ -44,14 +44,26 @@ Three checks:
      _check_fcc_fields does, and the start says what failed in the Activity
      Log, a field that isn't set up in red). A site with more thrown-away calls than its entry allows has
      every one of them reported.
-     Only those three shapes of a thrown-away result (a bare statement, an
-     awaited one, `_ =`) are seen, and only on a call the
-     scanner reads as a write; everything else passes, such as a result
-     stored and never read, a tuple unpacked with its failure part ignored,
-     `__ = ...`, `ok and update_spool(...)`, a list or a conditional
-     expression of writes as a statement, a write in a lambda or handed to a
-     thread, and a call through a local alias (`upd = spoolman_api.update_spool`,
-     registered as a value, then `upd(...)`).
+     Since Group 68.10 two more shapes are seen, on a call the scanner reads
+     as a write: a result bound by an assignment to a name its function (or,
+     at module level, the module) never reads (`res = update_spool(...)`, or
+     `__ = ...`), and a result unpacked into names with every part that says
+     failure bound to `_` or to a name never read (`landed, _ =
+     take_off(...)` keeps its failure part, `ok, _, n = restore_extras(...)`
+     throws its away: FAILURE_PARTS names each wrapper's parts; a result
+     unpacked from a writer it doesn't list counts as thrown away only when
+     every name is). A name read anywhere in that function counts as read,
+     before the assignment or in a nested function too; a `del` of it is no
+     read (`res = ...; del res` throws the result away). A name the
+     function's `global` statement gives counts as read when the module reads
+     it anywhere, and one its `nonlocal` statement gives when its outermost
+     function does (the review of Group 68, E8: both were reported as never
+     read). Everything else passes, such as `ok and update_spool(...)`, a list
+     or a conditional expression of writes as a statement, a write in a lambda
+     or handed to a thread, a starred unpack, a result kept in an attribute or
+     a subscript, a result stored in a class body (a class attribute, read as
+     `K.R`), `a = b = writer(...)`, and a call through a local alias (`upd =
+     spoolman_api.update_spool`, registered as a value, then `upd(...)`).
   3. The section holds each anchor. A site may carry a doc anchor, a string
      CLAUDE.md's write-surface section must hold (from the line
      "## Spool / Filament write surfaces" to "### Weight-entry surfaces"):
@@ -113,11 +125,22 @@ What counts as a write call site:
     http_retry import request_with_retry [as r]`, or `*`). <requests> is
     exactly: a name bound by `import requests [as x]`, `import
     requests.<sub>` (which binds `requests`), `import requests.api as x` or
-    `from requests import api [as x]`; any attribute chain ending in
-    `.requests` (`spoolman_api.requests`, which needs no import of its own);
-    or either of those followed by `.api` (`requests.api`). <http_retry> is a
-    name bound by `import http_retry [as x]`, or any chain ending in
-    `.http_retry`. A name bound any other way is neither (see "Not seen").
+    `from requests import api [as x]`; an attribute chain ending in
+    `.requests` whose root is a module this file imports
+    (`spoolman_api.requests`, which needs no import of its own); or either of
+    those followed by `.api` (`requests.api`). <http_retry> is a name bound by
+    `import http_retry [as x]`, or a chain ending in `.http_retry` whose root
+    is a module this file imports. A name bound any other way is neither (see
+    "Not seen"), and so is a name a parameter or a local of the function the
+    call is in binds again, whatever an import bound to it (the review of
+    Group 68, E8: `import cache` and a parameter named cache made
+    cache.requests.delete(u) an HTTP DELETE), except a parameter whose
+    default is that same name (`def h(u, requests=requests)`, a common seam
+    for tests): Python reads a default in the scope around the function, so
+    the parameter holds what the name holds there (the check of the review's
+    fixes, K6). A def's decorators, defaults and annotations, a lambda's
+    defaults and a class's decorators, bases and keywords run in the scope
+    around them, and are judged there (K6).
     The callee reads
     "HTTP <VERB> <target>", the verb "?" when it isn't written as a literal and
     the target taken from the URL argument's text: spool / filament / vendor /
@@ -131,14 +154,14 @@ Scope: the flat backend modules, inventory-hub/*.py, non-recursive (CLAUDE.md
 "Backend module map"), as test_requests_timeout_canary.py and
 test_no_direct_extra_patch.py scan; test_*.py and conftest.py there are left
 out, as the image's .dockerignore leaves them out. Every other Python file is
-out of scope. Those that write to Spoolman (2026-11-09):
+out of scope. Those that write to Spoolman (2026-12-08):
 setup-and-rebuild/setup_fields.py, a deploy tool with its own tests
 (test_setup_fields_migration_54_4.py, test_setup_fields_idempotent.py); the
-other setup-and-rebuild scripts (migrate_filament_attributes.py,
-migrate_inventory.py, migrate_spool_links.py, reset_dev.py); the hand-run
-utilities/ scripts (backup_database.py, debug_test.py, repair_db_fields.py,
-test_assignment.py, update_from_csv.py); clean_choices.py at the repo root;
-and _backup/sync_spoolman.py.
+dev tools setup-and-rebuild/reset_dev.py and refresh_dev_from_prod.py (their
+own tests); the hand-run utilities/backup_database.py and update_from_csv.py;
+and docs/readme-demo/seed.py, the README demo's. Group 68.1 deleted the rest,
+and tests/test_by_hand_scripts_68_1.py holds every script outside
+inventory-hub/ that writes, or names prod, to the one prod guard.
 
 Not seen, so no check can see it either:
   * an HTTP verb chosen into a variable (`send = requests.post if new else
@@ -147,9 +170,12 @@ Not seen, so no check can see it either:
   * requests or http_retry bound any other way: by assignment (`rq =
     spoolman_api.requests` or `http = requests`, then `rq.patch(...)`), or
     imported from another backend module (`from spoolman_api import
-    requests`, `from attr_migration import http_retry`); and the retry helper
+    requests`, `from attr_migration import http_retry`); the retry helper
     aliased by assignment (`rr = http_retry.request_with_retry`, then
-    `rr("patch", ...)`);
+    `rr("patch", ...)`); and either reached through a module a `from` import
+    gave (`from x import spoolman_api`, then `spoolman_api.requests.patch(...)`),
+    since a name a `from` import binds is read as no module (no backend module
+    imports one that way, 2026-12-08; the review of Group 68, E8);
   * a requests Session (none in the backend; a test's patch of
     `requests.<verb>` can't reach one either), urllib and http.client;
   * a write helper or wrapper reached through getattr (`getattr(spoolman_api,
@@ -158,14 +184,19 @@ Not seen, so no check can see it either:
     is in WRAPPER_WRITERS. Its own write is a new site (check 1), and the
     registration message asks whether it belongs there.
 
-Counted, though it may not be a Spoolman write at all: any attribute chain
-ending in `.requests` or `.http_retry` is read as that module, so an unrelated
-`self.requests.delete(rid)` registers as "HTTP DELETE other"; and any
+Counted, though it may not be a Spoolman write at all: any
 `<anything>.<name>(...)` of a write helper's or a wrapper's name is read as
 that helper, so `cache.update_spool(sid, x)` registers as update_spool, and
 another object's `backup.restore_extras(rows)` as
-attr_migration.restore_extras, with check 2 on its result. None is in the
-backend today (2026-11-09). Such a call fails check 1 like any new site:
+attr_migration.restore_extras, with check 2 on its result; and a chain ending
+in `.requests` or `.http_retry` whose root is a module this file imports is
+read as that module whatever the module holds under that name (`import x`,
+then `x.requests.patch(...)`), even when the module's name is bound again at
+module level (`x = X()`): only a parameter or a local of the call's own
+function is followed (E8). Since Group 68.10 a chain whose root is
+anything else (`self.requests.delete(rid)`, a parameter's
+`cache.http_retry.request_with_retry(...)`) is no HTTP call: it used to
+register as "HTTP DELETE other". None is in the backend today (2026-12-08). Such a call fails check 1 like any new site:
 rename it, or register it with a comment saying what it really is (and, for a
 result it drops, an ALLOWED_DISCARDS entry saying the same).
 test_a_documented_blind_spot_is_not_seen and
@@ -248,6 +279,20 @@ WRAPPER_WRITERS = {
 }
 # Their bare names, for a call inside their own module: {"_move_write": "logic._move_write"}.
 _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
+
+# Check 2, a result unpacked into names (Group 68.10): for each wrapper that
+# returns a tuple, the positions that say a write failed (WRAPPER_WRITERS' own
+# words). An unpack that binds every one of them to `_`, or to a name its function
+# never reads, throws the failure away. test_every_tuple_wrapper_has_its_failure_parts
+# keeps this equal to the wrappers whose words say "returns (".
+FAILURE_PARTS = {
+    "logic._swap_out_write": (0,),                              # (landed, location, slot)
+    "logic._audit_park_one": (1,),                              # (stay why, fail why, record)
+    "logic._audit_file_one": (1,),                              # (stay why, fail why, record)
+    "attr_migration.restore_extras": (1,),                      # (restored, failures, recovered)
+    "routes_config_attrs._strip_choice_from_carriers": (1, 2),  # (stripped, errors, raws)
+    "archive_takeoff.take_off": (0, 1),                         # (landed, why)
+}
 
 # Check 2: these report a failed write only by what they return: None from
 # update_spool / update_filament / update_vendor and create_*, False from delete_*
@@ -562,9 +607,11 @@ class _Bindings:
         self.retry_funcs = set()     # from http_retry import request_with_retry [as r]
         self.writers = {}            # from spoolman_api import update_spool [as us] -> {"us": "update_spool"}
         self.wrappers = {}           # from logic import _move_write [as mw] -> {"mw": "logic._move_write"}
+        self.modules = set()         # every name an `import x [as y]` binds (x's first part, or y)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
+                    self.modules.add(a.asname or a.name.split(".", 1)[0])
                     if a.name == "requests":
                         self.requests.add(a.asname or "requests")
                     elif a.name == "requests.api" and a.asname:
@@ -617,6 +664,152 @@ def _discarded_calls(tree):
             value = value.value
         if isinstance(value, ast.Call):
             out.add(id(value))
+    return out
+
+
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _own_names(func, params=True):
+    """(bound, global_names, nonlocal_names) of a function or a lambda: the names
+    its parameters and its own body bind (an assignment, a for or with target, a
+    del, an except name, a nested def's or class's name; not a nested def's,
+    lambda's or class's body, nor a comprehension's own variable, though a walrus
+    in one binds here), and the names its global and nonlocal statements give
+    (the review of Group 68, E8). An import binds a name too, but isn't counted
+    here: _Bindings reads every import, in a function or not, for what it binds.
+    With params=False, the names its body binds alone."""
+    a = func.args
+    bound = set()
+    if params:
+        bound = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}
+        bound |= {x.arg for x in (a.vararg, a.kwarg) if x is not None}
+    glob, nonl = set(), set()
+    todo = list(func.body) if isinstance(func.body, list) else [func.body]
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(n.name)
+            # Its decorators, defaults and bases run here; its body doesn't.
+            todo.extend(n.decorator_list)
+            if isinstance(n, ast.ClassDef):
+                todo.extend(n.bases + [k.value for k in n.keywords])
+            else:
+                todo.extend(n.args.defaults + [d for d in n.args.kw_defaults if d is not None])
+        elif isinstance(n, ast.Lambda):
+            todo.extend(n.args.defaults + [d for d in n.args.kw_defaults if d is not None])
+        elif isinstance(n, ast.Global):
+            glob.update(n.names)
+        elif isinstance(n, ast.Nonlocal):
+            nonl.update(n.names)
+        elif isinstance(n, _COMPREHENSIONS):
+            for g in n.generators:          # its own variables (g.target) stay its own
+                todo.extend([g.iter] + list(g.ifs))
+            todo.extend([n.key, n.value] if isinstance(n, ast.DictComp) else [n.elt])
+        else:
+            if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+                bound.add(n.id)
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                bound.add(n.name)
+            todo.extend(ast.iter_child_nodes(n))
+    return bound - glob - nonl, glob, nonl
+
+
+def _alias_params(func):
+    """The parameters whose default is the same name (`def h(u, requests=requests)`,
+    a common seam for tests). Python reads a default in the scope around the
+    function, so such a parameter holds what that name holds there, unless the
+    body binds it again (the check of the review's fixes, K6: E8's shadow rule
+    read it as the function's own name, and a real write through it went
+    unseen)."""
+    a = func.args
+    positional = a.posonlyargs + a.args
+    pairs = list(zip(positional[len(positional) - len(a.defaults):], a.defaults))
+    pairs += [(x, d) for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None]
+    same = {x.arg for x, d in pairs if isinstance(d, ast.Name) and d.id == x.arg}
+    return same - _own_names(func, params=False)[0]
+
+
+def _result_bindings(tree):
+    """{id of a Call: (names, read)} for a call whose result an assignment binds
+    to plain names (Group 68.10): `res = writer(...)` gives ["res"], an unpack
+    `landed, _ = writer(...)` gives ["landed", "_"], an annotated assignment and an
+    awaited call likewise. `read` holds each of those names that is read: anywhere
+    in the innermost function holding the assignment (its nested functions too),
+    or in the module for one at module level; a name its function's `global`
+    statement gives, anywhere in the module; and one its `nonlocal` statement
+    gives, anywhere in its outermost function (the review of Group 68, E8: both
+    were reported as never read). A `del` of a name is no read. Left out, as kept
+    somewhere this can't follow: a starred unpack, an attribute or subscript
+    target, a nested unpack, `a = b = writer(...)`, and an assignment in a class
+    body (a class attribute, read as K.R; E8)."""
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+
+    reads_cache, names_cache = {}, {}
+
+    def reads_of(scope):
+        if id(scope) not in reads_cache:
+            reads_cache[id(scope)] = {n.id for n in ast.walk(scope)
+                                      if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        return reads_cache[id(scope)]
+
+    def own_names(func):
+        if id(func) not in names_cache:
+            names_cache[id(func)] = _own_names(func)
+        return names_cache[id(func)]
+
+    def scope_of(node):
+        """The innermost function or class holding `node`, else the module."""
+        up = parents.get(id(node))
+        while up is not None and not isinstance(up, _FUNCTIONS + (ast.ClassDef,)):
+            up = parents.get(id(up))
+        return up if up is not None else tree
+
+    def outermost_function(func):
+        out, up = func, parents.get(id(func))
+        while up is not None:
+            if isinstance(up, _FUNCTIONS):
+                out = up
+            up = parents.get(id(up))
+        return out
+
+    def is_read(name, scope):
+        if scope is tree:
+            return name in reads_of(tree)
+        _bound, glob, nonl = own_names(scope)
+        if name in glob:
+            return name in reads_of(tree)
+        if name in nonl:
+            return name in reads_of(outermost_function(scope))
+        return name in reads_of(scope)
+
+    out = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(value, ast.Await):
+            value = value.value
+        if not isinstance(value, ast.Call):
+            continue
+        if isinstance(target, ast.Name):
+            names = [target.id]
+        elif isinstance(target, (ast.Tuple, ast.List)) and target.elts and all(
+                isinstance(e, ast.Name) for e in target.elts):
+            names = [e.id for e in target.elts]
+        else:
+            continue
+        scope = scope_of(node)
+        if isinstance(scope, ast.ClassDef):
+            continue
+        out[id(value)] = (names, {name for name in names if is_read(name, scope)})
     return out
 
 
@@ -679,24 +872,78 @@ class _SiteFinder(ast.NodeVisitor):
         self.module = module
         self.sites = []
         self._scope = []
+        self._funcs = []           # the functions and lambdas we are in, innermost last
+        self._own = {}             # id of a function: _own_names(it) + (_alias_params(it),)
         self._called = set()       # ids of the func nodes already recorded as a call
         self._discarded = _discarded_calls(tree)
+        self._bound = _result_bindings(tree)
         self._b = _Bindings(tree)
 
     # -- where we are --------------------------------------------------------
-    def _scoped(self, name, node):
+    def _scoped(self, name, node, inside):
+        """Visit `inside`, the parts of a def, a class or a lambda that run in its own scope."""
         self._scope.append(name)
-        self.generic_visit(node)
+        is_function = isinstance(node, _FUNCTIONS)
+        if is_function:
+            self._funcs.append(node)
+        for part in inside:
+            self.visit(part)
+        if is_function:
+            self._funcs.pop()
         self._scope.pop()
 
+    def _outside(self, node):
+        """Visit what a def, a lambda or a class runs in the scope around it: its
+        decorators, defaults and annotations, or its bases and keywords (the check
+        of the review's fixes, K6: visited inside it, a write there was taken for
+        the inner function's, and that function's parameters hid it)."""
+        for part in getattr(node, "decorator_list", []):
+            self.visit(part)
+        if isinstance(node, ast.ClassDef):
+            for part in node.bases + [k.value for k in node.keywords]:
+                self.visit(part)
+            return
+        a = node.args
+        for part in a.defaults + [d for d in a.kw_defaults if d is not None]:
+            self.visit(part)
+        if isinstance(node, ast.Lambda):
+            return
+        for x in a.posonlyargs + a.args + a.kwonlyargs + [v for v in (a.vararg, a.kwarg) if v]:
+            if x.annotation is not None:
+                self.visit(x.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+
+    def _shadowed(self, name):
+        """Does a parameter or a local of a function we are in (the innermost
+        first, out to the first that names it in a global statement) rebind
+        `name`? Then it is that function's own name, never what an import bound
+        to it (the review of Group 68, E8: `import cache` and a parameter named
+        cache made cache.requests.delete(u) an HTTP write). A parameter whose
+        default is that same name holds what the name holds around the function,
+        so the search goes on outward (the check of the review's fixes, K6)."""
+        for func in reversed(self._funcs):
+            if id(func) not in self._own:
+                self._own[id(func)] = _own_names(func) + (_alias_params(func),)
+            bound, glob, _nonl, aliases = self._own[id(func)]
+            if name in glob:
+                return False
+            if name in aliases:
+                continue
+            if name in bound:
+                return True
+        return False
+
     def visit_FunctionDef(self, node):
-        self._scoped(node.name, node)
+        self._outside(node)
+        self._scoped(node.name, node, node.body)
 
     visit_AsyncFunctionDef = visit_FunctionDef
     visit_ClassDef = visit_FunctionDef
 
     def visit_Lambda(self, node):
-        self._scoped("<lambda>", node)
+        self._outside(node)
+        self._scoped("<lambda>", node, [node.body])
 
     def _add(self, callee, node, discarded=False):
         self.sites.append(Site(self.module, ".".join(self._scope) or "<module>",
@@ -739,11 +986,35 @@ class _SiteFinder(ast.NodeVisitor):
             self._add(writer + AS_VALUE, node)
 
     # -- calls ---------------------------------------------------------------
+    def _dropped(self, writer, node):
+        """How the call's result is thrown away, in words, or False: a bare
+        statement, an awaited one or `_ =` (the first three shapes), a name never
+        read, or an unpack whose failure parts are all `_` or never read."""
+        if id(node) in self._discarded:
+            return THROWN_AWAY
+        bound = self._bound.get(id(node))
+        if bound is None:
+            return False
+        names, reads = bound
+
+        def unread(name):
+            return name == "_" or name not in reads
+
+        if len(names) == 1:
+            if names[0] == "_":
+                return THROWN_AWAY
+            return f"its result stored in {names[0]} and never read" if unread(names[0]) else False
+        parts = [i for i in FAILURE_PARTS.get(writer, range(len(names))) if i < len(names)]
+        if parts and all(unread(names[i]) for i in parts):
+            told = ", ".join(names[i] for i in parts)
+            return f"its failure part unpacked into {told} and never read"
+        return False
+
     def visit_Call(self, node):
         writer = self._writer_named(node.func)
         if writer:
             self._called.add(id(node.func))
-            self._add(writer, node, id(node) in self._discarded)
+            self._add(writer, node, self._dropped(writer, node))
         else:
             http = self._http_call(node)
             if http and http[0] not in HTTP_READ_VERBS:
@@ -752,26 +1023,43 @@ class _SiteFinder(ast.NodeVisitor):
                           id(node) in self._discarded)
         self.generic_visit(node)
 
+    def _imported(self, name, names):
+        """Is `name` one of the import-bound `names` here: bound by an import and
+        not rebound by a parameter or a local of the function we are in?"""
+        return name in names and not self._shadowed(name)
+
+    def _on_a_module(self, node):
+        """Is the root of the attribute chain `node` a module this file imports?
+        (Group 68.10: `self.requests` or a parameter's `.http_retry` is no module;
+        the review of Group 68, E8: nor is a parameter or a local that has a
+        module's name.)"""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and self._imported(node.id, self._b.modules)
+
     def _is_requests(self, node):
         """Does `node` name the requests module (or requests.api)? A name an
-        import bound to it, any attribute chain ending in `.requests`
-        (`spoolman_api.requests`, which a module can use with no import of its
-        own), or either of those followed by `.api`."""
+        import bound to it, an attribute chain ending in `.requests` whose root
+        is a module this file imports (`spoolman_api.requests`, which a module
+        can use with no import of its own), or either of those followed by
+        `.api`. A name a parameter or a local rebinds is neither."""
         if isinstance(node, ast.Name):
-            return node.id in self._b.requests
+            return self._imported(node.id, self._b.requests)
         if isinstance(node, ast.Attribute):
             if node.attr == "requests":
-                return True
+                return self._on_a_module(node.value)
             if node.attr == "api":
                 return self._is_requests(node.value)
         return False
 
     def _is_retry(self, node):
         """Does `node` name the http_retry module? A name an import bound to it,
-        or any attribute chain ending in `.http_retry`."""
+        or an attribute chain ending in `.http_retry` whose root is a module this
+        file imports; a name a parameter or a local rebinds is neither."""
         if isinstance(node, ast.Name):
-            return node.id in self._b.retry
-        return isinstance(node, ast.Attribute) and node.attr == "http_retry"
+            return self._imported(node.id, self._b.retry)
+        return (isinstance(node, ast.Attribute) and node.attr == "http_retry"
+                and self._on_a_module(node.value))
 
     def _http_call(self, node):
         """(verb, URL node) when `node` is an HTTP call, else None."""
@@ -785,12 +1073,12 @@ class _SiteFinder(ast.NodeVisitor):
             if func.attr == "request_with_retry" and self._is_retry(func.value):
                 return _verb(_arg(node, 0, "method")), _arg(node, 1, "url")
         if isinstance(func, ast.Name):
-            if func.id in b.requests_funcs:
+            if self._imported(func.id, b.requests_funcs):
                 verb = b.requests_funcs[func.id]
                 if verb == "request":
                     return _verb(_arg(node, 0, "method")), _arg(node, 1, "url")
                 return verb, _arg(node, 0, "url")
-            if func.id in b.retry_funcs:
+            if self._imported(func.id, b.retry_funcs):
                 return _verb(_arg(node, 0, "method")), _arg(node, 1, "url")
         # getattr(requests, verb)(url, ...): http_retry's own dispatch.
         if (isinstance(func, ast.Call) and isinstance(func.func, ast.Name)
@@ -881,9 +1169,12 @@ def _allowances(allowed):
     return sorted(allowed.items())
 
 
+THROWN_AWAY = "its result thrown away"
+
+
 def _thrown_away(sites):
     """The sites' calls of a FAILS_BY_RETURN_VALUE helper whose result is thrown
-    away as a bare statement, an awaited statement or `_ =`."""
+    away (_SiteFinder._dropped's shapes)."""
     return [s for s in sites if s.discarded and s.callee in FAILS_BY_RETURN_VALUE]
 
 
@@ -905,8 +1196,8 @@ def silent_failures(sites, allowed=None):
         if n <= ok:
             continue
         note = f" ({n} thrown away here, ALLOWED_DISCARDS allows {ok})" if ok else ""
-        out.append(f"{s.module}:{s.line}  {s.function}  -> {s.callee}(...), its result "
-                   f"thrown away{note}")
+        how = s.discarded if isinstance(s.discarded, str) else THROWN_AWAY
+        out.append(f"{s.module}:{s.line}  {s.function}  -> {s.callee}(...), {how}{note}")
     return out
 
 
@@ -1360,6 +1651,103 @@ def test_an_awaited_result_thrown_away_is_reported():
     assert offenders == ["synthetic.py:3  handler  -> create_spool(...), its result thrown away"]
 
 
+@pytest.mark.parametrize("body,how", [
+    ("    res = spoolman_api.update_spool(sid, {})\n", "its result stored in res and never read"),
+    ("    res: dict = spoolman_api.update_spool(sid, {})\n", "its result stored in res and never read"),
+    ("    __ = spoolman_api.update_spool(sid, {})\n", "its result stored in __ and never read"),
+    ("    landed, _ = archive_takeoff.take_off(sid, 'XL-1')\n",
+     "its failure part unpacked into landed, _ and never read"),
+    ("    _, _ = archive_takeoff.take_off(sid, 'XL-1')\n",
+     "its failure part unpacked into _, _ and never read"),
+    ("    ok, _, n = attr_migration.restore_extras(u, rows)\n    return ok, n\n",
+     "its failure part unpacked into _ and never read"),
+    ("    a, b, c = routes_config_attrs._strip_choice_from_carriers(sid, 'x')\n    return a\n",
+     "its failure part unpacked into b, c and never read"),
+    # The review of Group 68 (E8): a del is no read, and the docstring said it passed.
+    ("    res = spoolman_api.update_spool(sid, {})\n    del res\n",
+     "its result stored in res and never read"),
+], ids=["stored-never-read", "annotated", "double-underscore", "unpacked-neither-read",
+        "unpacked-to-underscores", "failures-to-underscore", "failures-never-read",
+        "stored-then-deleted"])
+def test_a_result_stored_or_unpacked_and_never_read_is_reported(body, how):
+    """Group 68.10: these passed (a tuple unpacked with its failure part ignored,
+    a result stored and never read)."""
+    offenders = silent_failures(_sites(
+        "import spoolman_api, archive_takeoff, attr_migration, routes_config_attrs\n"
+        "def handler(sid, u, rows):\n" + body
+    ))
+    callee = offenders[0].rsplit("-> ", 1)[-1].split("(...)")[0] if offenders else None
+    assert offenders == [f"synthetic.py:3  handler  -> {callee}(...), {how}"]
+
+
+def test_a_result_read_anywhere_in_its_function_is_not_reported():
+    sites = _sites(
+        "import spoolman_api, archive_takeoff, attr_migration\n"
+        "def handler(sid, u, rows):\n"
+        "    res = spoolman_api.update_spool(sid, {})\n"
+        "    def later():\n"
+        "        return res\n"                                   # read in a nested function
+        "    landed, _ = archive_takeoff.take_off(sid, 'XL-1')\n"
+        "    if not landed:\n"
+        "        return later()\n"
+        "    _, why = archive_takeoff.take_off(sid, 'XL-2')\n"     # its why says failure too
+        "    ok, failures, _ = attr_migration.restore_extras(u, rows)\n"
+        "    return why, failures\n"
+    )
+    assert len(sites) == 4 and silent_failures(sites) == []
+
+
+def test_a_global_a_nonlocal_and_a_class_body_result_are_followed():
+    """The review of Group 68 (E8): each was reported as never read."""
+    sites = _sites(
+        "import spoolman_api\n"
+        "LAST = None\n"
+        "def store(sid):\n"
+        "    global LAST\n"
+        "    LAST = spoolman_api.update_spool(sid, {})\n"     # read by another function
+        "def last():\n"
+        "    return LAST\n"
+        "def outer(sid):\n"
+        "    res = None\n"
+        "    def inner():\n"
+        "        nonlocal res\n"
+        "        res = spoolman_api.update_spool(sid, {})\n"  # read by the outer function
+        "    inner()\n"
+        "    return res\n"
+        "class K:\n"
+        "    R = spoolman_api.update_spool(1, {})\n"          # a class attribute, read as K.R
+        "def k():\n"
+        "    return K.R\n"
+    )
+    assert len(sites) == 3 and silent_failures(sites) == []
+
+
+def test_a_global_or_a_nonlocal_result_never_read_is_reported():
+    offenders = silent_failures(_sites(
+        "import spoolman_api\n"
+        "def store(sid):\n"
+        "    global LAST\n"
+        "    LAST = spoolman_api.update_spool(sid, {})\n"
+        "def outer(sid):\n"
+        "    res = None\n"
+        "    def inner():\n"
+        "        nonlocal res\n"
+        "        res = spoolman_api.update_spool(sid, {})\n"
+        "    inner()\n"
+    ))
+    assert offenders == [
+        "synthetic.py:4  store  -> update_spool(...), its result stored in LAST and never read",
+        "synthetic.py:9  outer.inner  -> update_spool(...), its result stored in res and never read",
+    ]
+
+
+def test_an_import_inside_a_function_binds_no_local_of_its_own():
+    """An import in a function is read as an import (_Bindings), never as a
+    local that hides one (the review of Group 68, E8's shadow rule)."""
+    assert _keys("def h(u):\n    import requests\n    requests.patch(u + '/api/v1/spool/1')\n") == {
+        ("synthetic.py", "h", "HTTP PATCH spool"): 1}
+
+
 def test_a_kept_or_raising_result_is_not_reported():
     sites = _sites(
         "import spoolman_api\n"
@@ -1794,13 +2182,15 @@ BOOT_KEY = ("spoolman_api.py", "ensure_required_extras", "ensure_extra_field")
 
 def _boot_sites(dropped, kept=0, module="spoolman_api.py"):
     """A boot registration with `dropped` bare ensure_extra_field calls, then
-    `kept` more whose result it keeps."""
+    `kept` more whose result it keeps (and reads: since Group 68.10 a result
+    stored and never read counts as thrown away)."""
     return _sites(
         "def ensure_extra_field(entity, key, name):\n"
         "    return False\n"
         "def ensure_required_extras():\n"
         + "".join(f"    ensure_extra_field('spool', 'k{i}', 'K{i}')\n" for i in range(dropped))
-        + "".join(f"    ok{i} = ensure_extra_field('vendor', 'v{i}', 'V{i}')\n" for i in range(kept)),
+        + "".join(f"    ok{i} = ensure_extra_field('vendor', 'v{i}', 'V{i}')\n" for i in range(kept))
+        + (f"    return [{', '.join(f'ok{i}' for i in range(kept))}]\n" if kept else ""),
         module=module)
 
 
@@ -1888,6 +2278,16 @@ def test_a_helper_check_2_cannot_place_is_reported():
     assert "HOW_IT_FAILS" in helper_group_message(["x"])
 
 
+def test_every_tuple_wrapper_has_its_failure_parts():
+    """FAILURE_PARTS lists exactly the wrappers whose words say they return a
+    tuple, each part inside the tuple the words name."""
+    tuples = {q: words for q, words in WRAPPER_WRITERS.items() if words.startswith("returns (")}
+    assert set(FAILURE_PARTS) == set(tuples)
+    for qual, parts in FAILURE_PARTS.items():
+        size = tuples[qual][len("returns ("):].split(")", 1)[0].count(",") + 1
+        assert parts and all(0 <= p < size for p in parts), qual
+
+
 # --- What the docstring says the scanner can't see, and counts anyway (review rb-5) --
 
 LIMITS_CHANGED = (
@@ -1913,20 +2313,88 @@ LIMITS_CHANGED = (
     "import http.client\ndef h(host):\n    c = http.client.HTTPConnection(host)\n"
     "    c.request('PATCH', '/api/v1/spool/1')\n",
     "import spoolman_api\ndef h(i):\n    getattr(spoolman_api, 'update_spool')(i, {})\n",
+    "from x import spoolman_api\ndef h(u, i):\n    spoolman_api.requests.patch(f'{u}/api/v1/spool/{i}')\n",
 ], ids=["requests-by-assignment", "module-alias-by-assignment", "requests-from-a-backend-module",
         "http_retry-from-a-backend-module", "retry-helper-by-assignment", "verb-in-a-variable",
-        "session", "urllib", "http-client", "getattr-on-spoolman_api"])
+        "session", "urllib", "http-client", "getattr-on-spoolman_api",
+        "requests-through-a-from-imported-module"])
 def test_a_documented_blind_spot_is_not_seen(source):
     assert _keys(source, module="routes_x.py") == {}, LIMITS_CHANGED
 
 
 @pytest.mark.parametrize("source,callee", [
-    ("class Registry:\n    def drop(self, rid):\n        return self.requests.delete(rid)\n",
-     "HTTP DELETE other"),
-    ("def h(cache, u):\n    return cache.http_retry.request_with_retry('post', u)\n", "HTTP POST other"),
     ("def h(cache, sid, x):\n    return cache.update_spool(sid, x)\n", "update_spool"),
     ("def h(backup, rows):\n    return backup.restore_extras(rows)\n", "attr_migration.restore_extras"),
-], ids=["a-requests-attribute", "an-http_retry-attribute", "a-write-helpers-name",
-        "a-wrappers-name"])
+    ("import cache\ndef h(u):\n    return cache.requests.delete(u)\n", "HTTP DELETE other"),
+    ("import cache\ndef h(u):\n    global cache\n    return cache.requests.delete(u)\n",
+     "HTTP DELETE other"),
+    ("import cache\ncache = make()\ndef h(u):\n    return cache.requests.delete(u)\n",
+     "HTTP DELETE other"),
+], ids=["a-write-helpers-name", "a-wrappers-name", "an-imported-modules-requests",
+        "an-imported-modules-requests-under-global", "a-module-name-bound-again-at-module-level"])
 def test_a_documented_over_count_is_counted(source, callee):
     assert [s.callee for s in _sites(source, module="routes_x.py")] == [callee], LIMITS_CHANGED
+
+
+@pytest.mark.parametrize("source", [
+    "class Registry:\n    def drop(self, rid):\n        return self.requests.delete(rid)\n",
+    "def h(cache, u):\n    return cache.http_retry.request_with_retry('post', u)\n",
+    "def h(u):\n    return make().requests.patch(u + '/api/v1/spool/1')\n",
+    "from x import cache\ndef h(u):\n    return cache.requests.post(u + '/api/v1/spool')\n",
+    # The review of Group 68 (E8): a parameter or a local with a module's name.
+    "import cache\ndef h(cache, u):\n    return cache.requests.delete(u)\n",
+    "import cache\ndef h(u):\n    cache = make()\n    return cache.requests.delete(u)\n",
+    "import cache\nh = lambda cache, u: cache.http_retry.request_with_retry('post', u)\n",
+    "import cache\ndef outer(cache):\n    def h(u):\n        return cache.requests.delete(u)\n    return h\n",
+    "import requests\ndef h(requests, u):\n    return requests.patch(u + '/api/v1/spool/1')\n",
+    "from requests import post\ndef h(post, u):\n    return post(u + '/api/v1/spool')\n",
+], ids=["self-requests", "a-parameters-http_retry", "a-calls-requests", "a-from-imported-name",
+        "a-parameter-named-as-a-module", "a-local-named-as-a-module",
+        "a-lambda-parameter-named-as-a-module", "an-outer-functions-parameter",
+        "a-parameter-named-requests", "a-parameter-named-as-a-verb"])
+def test_a_requests_chain_not_rooted_in_an_imported_module_is_no_http_call(source):
+    """Group 68.10: these registered as "HTTP DELETE other" and the like; and
+    the review of Group 68 (E8), a parameter or a local with an import's name."""
+    assert _sites(source, module="routes_x.py") == [], LIMITS_CHANGED
+
+
+@pytest.mark.parametrize("source,key", [
+    ("import requests\ndef h(u, requests=requests):\n    return requests.patch(u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import http_retry\ndef h(u, http_retry=http_retry):\n"
+     "    return http_retry.request_with_retry('patch', u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import requests\ndef make(requests=requests):\n    def h(u):\n"
+     "        return requests.delete(u + '/api/v1/vendor/1')\n    return h\n",
+     ("make.h", "HTTP DELETE vendor")),
+    ("from requests import patch\ndef h(u, *, patch=patch):\n    return patch(u + '/api/v1/spool/1')\n",
+     ("h", "HTTP PATCH spool")),
+    ("import requests\nU = 'x'\ndef h(u, requests=None, done=requests.patch(U + '/api/v1/spool/1')):\n"
+     "    return requests\n",
+     ("<module>", "HTTP PATCH spool")),
+    ("import requests\nU = 'x'\n@register(requests.patch(U + '/api/v1/spool/1'))\n"
+     "def h(u, requests=None):\n    return requests\n",
+     ("<module>", "HTTP PATCH spool")),
+    ("import requests\ndef outer(requests):\n    def h(u, requests=requests):\n"
+     "        return requests.patch(u + '/api/v1/spool/1')\n    return h\n",
+     None),
+    ("import requests\ndef h(u, requests=other):\n    return requests.patch(u + '/api/v1/spool/1')\n",
+     None),
+    ("import requests\ndef h(u, requests=requests):\n    requests = make()\n"
+     "    return requests.patch(u + '/api/v1/spool/1')\n",
+     None),
+], ids=["requests-as-its-own-default", "http_retry-as-its-own-default", "a-factorys-default",
+        "a-verb-as-its-own-default", "a-write-in-a-shadowing-functions-default",
+        "a-write-in-a-shadowing-functions-decorator", "a-default-read-from-an-outer-parameter",
+        "a-default-of-another-name", "a-default-its-body-binds-again"])
+def test_a_same_named_default_and_what_runs_around_a_function_are_judged_where_they_run(source, key):
+    """The check of Group 68's review fixes (K6): E8's shadow rule read
+    `def h(u, requests=requests)` as a name of h's own, so a real write through
+    it went unseen (the scanner before E8 counted it), and a function's
+    decorators and defaults were judged inside it, where its parameters hid a
+    write. Python reads both in the scope around the function. The last three
+    stay no HTTP call: a default read from outer's own parameter, a default of
+    another name, and a body that binds the name again. RED on d8f91436: {} for
+    the first six."""
+    want = {} if key is None else {("routes_x.py",) + key: 1}
+    assert dict(_keys(source, module="routes_x.py")) == want, LIMITS_CHANGED

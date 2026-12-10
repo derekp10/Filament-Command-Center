@@ -459,6 +459,92 @@ def _capture_end_heads(printer_name, job_id, fb_url, heads_when=None):
     return {"heads": heads, "source": source, "at": at, "at_s": started}
 
 
+def _downloads_on():
+    """prusalink_api.print_file_downloads_on, never raising (on when FCC can't tell).
+    Group 68's review (C6, X1): a line that promises a charge, a split or a 🛑 card
+    is written only while it is true, so with downloads off the 🔕 line stands alone."""
+    try:
+        return prusalink_api.print_file_downloads_on()
+    except Exception:
+        return True
+
+
+def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_when=None,
+                   lost_contact=None):
+    """Group 68.6: True when this FCC downloads no print file (dev's
+    FCC_PRINT_FILE_DOWNLOADS=off: prusalink_api.print_file_downloads_on). The three
+    dispatchers then run no edge: nothing is recorded (no fetch record, no heads
+    read, no review card, no ledger entry), and the end is said in one Activity Log
+    line, so a print end on such a FCC is never silent. `ended` says how it ended
+    ("was cancelled", "finished", "ended"), `unsure` that FCC couldn't tell which;
+    the dispatcher's own `heads_when` and `lost_contact` say where FCC found the end
+    (across a restart, at a job change, after losing sight of the printer), which
+    the line says too, since it stands for the lines that would otherwise come first
+    (Group 68's review, X1). The print latch has moved on already: _track_print_edge
+    updates it before any dispatch, and the monitor's tick saves it. Never raises."""
+    if _downloads_on():
+        return False
+    try:
+        lc = lost_contact if isinstance(lost_contact, dict) else {}
+        restarted = heads_when == "restart"
+        if lc.get("why") == "restart" and not restarted:
+            # The end check of Group 68 (B1): a latch restored across a restart whose end a
+            # live tick finds: what FCC already holds for that print is said, as at restart
+            # recovery's own doors (a printer silent at the restart reached none of them, and
+            # this line said "nothing was charged" over a ledger entry or a waiting review).
+            held = _held_for_restart(printer_name, job_id)
+            if held:
+                try:
+                    pct = max(0.0, min(1.0, float(lc.get("progress") or 0.0))) * 100
+                except (TypeError, ValueError):
+                    pct = 0.0
+                back = str(lc.get('back_state') or '').upper()
+                if heads_when == "job_change":
+                    # The check of the end check's fixes (N4): another print replaced the held
+                    # one, said as restart recovery's own doors say it (the printer "printing
+                    # now" read as if the held print were printing again).
+                    now_words = (" and a different job is printing now" if back in _INPROGRESS_PRINT_STATES
+                                 else f", and the printer is at {print_deduct._esc(back)} with another print now")
+                else:
+                    now_words = f", and the printer is {_state_said(back)} now"
+                state.add_log_entry(
+                    f"⚠️ {print_deduct._esc(printer_name)}: a print ('{print_deduct._esc(filename)}', "
+                    f"~{pct:.0f}%) was in progress when FCC restarted{now_words}. {held}",
+                    "WARNING", "ffaa00")
+                return True
+        job = ("A print" if print_deduct_ledger._is_blank_job(job_id)
+               else f"Job {print_deduct._esc(job_id)}")
+        file_words = f" ('{print_deduct._esc(filename)}')" if filename else ""
+        # Group 68's check (H2): only restart recovery's own dispatch found the end across
+        # the restart. A printer silent since the restart whose end a live tick finds after
+        # that ended while FCC couldn't see it, as its "back" line says. The end check (B2):
+        # only one silent at the restart (its latch's `silent`); one that answered there (at a
+        # prompt, or busy, with no job FCC could read) FCC saw at every tick since, and its
+        # print ended after FCC restarted.
+        unseen = bool(lc) and not restarted and (lc.get("why") != "restart" or bool(lc.get("silent")))
+        if heads_when == "job_change":
+            where = (" (FCC saw the printer's job change after it restarted)"
+                     if restarted or lc.get("why") == "restart"
+                     else " (FCC saw the printer's job change after losing sight of it)" if unseen
+                     else " (FCC saw the printer's job change)")
+        elif restarted:
+            where = " while FCC was restarting"
+        elif unseen:
+            where = " while FCC couldn't see the printer"
+        elif lc.get("why") == "restart":
+            where = " after FCC restarted"
+        else:
+            where = ""
+        tail = ", and FCC couldn't tell whether it finished or was cancelled" if unsure else ""
+        state.add_log_entry(
+            f"🔕 {print_deduct._esc(printer_name)}: {job}{file_words} {ended}{where}{tail}. Print-file "
+            f"downloads are off on this FCC, so nothing was charged and no review was opened here.",
+            "INFO", "6cb2eb")
+    except Exception:
+        pass
+    return True
+
+
 def _edge_kwargs(start_spools=None, swap_log=None, heads_when=None, **more):
     """The edge's optional keyword arguments that carry something: a handler (or a
     test's strict stand-in) from before them sees exactly the call it always did."""
@@ -541,7 +627,11 @@ def _dispatch_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                           lost_contact=None):
     """Run the cancel-edge action OFF the heartbeat thread, so a slow gcode
     download never stalls the pulse. Synchronous when _CANCEL_DEDUCT_RUN_ASYNC
-    is False (tests)."""
+    is False (tests). Nothing runs while print-file downloads are off (Group 68.6,
+    _downloads_off), which says so."""
+    if _downloads_off(printer_name, job_id, filename, "was cancelled", heads_when=heads_when,
+                      lost_contact=lost_contact):
+        return
     extra = _edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
                          lost_contact=lost_contact)
     if _CANCEL_DEDUCT_RUN_ASYNC:
@@ -634,7 +724,10 @@ def _dispatch_completion_edge(printer_name, filename, job_id, fb_url, start_spoo
                               swap_log=None, heads_when=None, lost_contact=None):
     """Run the completion-edge action OFF the heartbeat thread (mirrors
     _dispatch_cancel_edge). Synchronous when _CANCEL_DEDUCT_RUN_ASYNC is False
-    (tests)."""
+    (tests). Nothing runs while print-file downloads are off (Group 68.6)."""
+    if _downloads_off(printer_name, job_id, filename, "finished", heads_when=heads_when,
+                      lost_contact=lost_contact):
+        return
     kwargs = {"start_spools": start_spools, "swap_log": swap_log}
     kwargs.update(_edge_kwargs(heads_when=heads_when, lost_contact=lost_contact))
     if _CANCEL_DEDUCT_RUN_ASYNC:
@@ -786,7 +879,10 @@ def _dispatch_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
                              lost_contact=None):
     """Run the ambiguous-edge action OFF the heartbeat thread (mirrors
     _dispatch_cancel_edge). Synchronous when _CANCEL_DEDUCT_RUN_ASYNC is False
-    (tests)."""
+    (tests). Nothing runs while print-file downloads are off (Group 68.6)."""
+    if _downloads_off(printer_name, job_id, filename, "ended", unsure=True, heads_when=heads_when,
+                      lost_contact=lost_contact):
+        return
     kwargs = {"progress_unknown": progress_unknown, "unmeasured_reason": unmeasured_reason}
     kwargs.update(_edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
                                lost_contact=lost_contact))
@@ -815,11 +911,20 @@ def _track_print_edge(printer_name, state_info, fb_url):
         # Group 65.1 (1): a latched print's failed probe is stamped on the latch (the
         # first one's time, and a count). The stamps ride the latch file, so an end FCC
         # sees only after it lost sight of the print can say so, across a restart too.
+        with _CONTACT_LOCK:
+            said_lost = bool((_CONTACT.get(printer_name) or {}).get("said"))
         with _PRINT_TRACKER_LOCK:
             entry = _PRINT_TRACKER.get(printer_name)
             if entry is not None and entry.get('filename'):
                 entry['misses'] = int(entry.get('misses') or 0) + 1
                 entry.setdefault('lost_at', time.time())
+                if said_lost and entry.get('lost_why') == 'restart':
+                    # The check of the end check's fixes (N1): a latch stamped across a restart
+                    # the printer answered at, which FCC has lost sight of since (its 📡 "Lost
+                    # contact" line, _note_contact, said this tick or before): an end found
+                    # after that ended while FCC couldn't see the printer, as the 📡 back line
+                    # says, never "after FCC restarted" under it.
+                    entry['lost_silent'] = True
             elif entry is not None:
                 # Group 65 fix review 4 (WY6): with no print latched, when FCC lost sight of the
                 # printer, so a print FCC first meets at a park knows when FCC last saw the
@@ -1059,11 +1164,13 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     took = ", ".join(f"T{print_deduct._esc(p)} #{print_deduct._esc(s)}"
                                      for p, s in sorted((snap or {}).items(), key=lambda kv: str(kv[0]))
                                      if s is not None)
+                    # Group 68's review (C6): the charging advice only while FCC charges.
+                    advice = (" If a spool was changed at that prompt, the one it replaced is charged "
+                              "nothing for this print: weigh it to true it up." if _downloads_on() else "")
                     state.add_log_entry(
                         f"⚠️ {print_deduct._esc(printer_name)}: FCC couldn't read which spools were on the heads "
                         f"while job {print_deduct._esc(snap_jid)} was parked, so it takes the spools on them now"
-                        f"{f' ({took})' if took else ''} as the print's start. If a spool was changed at that "
-                        f"prompt, the one it replaced is charged nothing for this print: weigh it to true it up.",
+                        f"{f' ({took})' if took else ''} as the print's start.{advice}",
                         "WARNING", "ffaa00")
                 except Exception:
                     pass
@@ -1117,10 +1224,14 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             _d = ", ".join(
                                 f"T{ev.get('position')}: #{ev.get('from_sid')} → #{ev.get('to_sid')}"
                                 for ev in (e.get('swap_log') or [])[-_added:])
+                            # Group 68's review (C6): no split promised while downloads are off.
+                            _then = (": FCC splits its grams at the change." if _downloads_on() else
+                                     ". FCC records the change; print-file downloads are off on this "
+                                     "FCC, so it charges nothing for this print.")
                             state.add_log_entry(
                                 f"🔁 {printer_name}: resumed job {swap_jid} at {_at}"
                                 f"{', after a run-out,' if swap_runout else ''} with a spool "
-                                f"changed ({_d}): FCC splits its grams at the change.",
+                                f"changed ({_d}){_then}",
                                 "INFO", "6cb2eb")
                         elif late_was is not None:
                             # Group 65 fix review 5 (WZ2 / AZ2): FCC met this print at its park and
@@ -1135,11 +1246,14 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                 _after = f" {_late} s"
                             except (TypeError, ValueError):
                                 _after = ""
+                            _then = ("so if a spool was changed at that prompt before then, the one it "
+                                     "replaced is charged nothing for this print: weigh it to true it up."
+                                     if _downloads_on() else
+                                     "so a spool changed at that prompt before then wasn't seen.")
                             state.add_log_entry(
                                 f"⚠️ {print_deduct._esc(printer_name)}: resumed job {print_deduct._esc(swap_jid)} "
                                 f"at {_at}. FCC read its heads{f' ({_heads})' if _heads else ''} only{_after} after "
-                                f"it first saw the print parked, so if a spool was changed at that prompt before "
-                                f"then, the one it replaced is charged nothing for this print: weigh it to true it up.",
+                                f"it first saw the print parked, {_then}",
                                 "WARNING", "ffaa00")
                         else:
                             _heads = ", ".join(
@@ -1161,21 +1275,22 @@ def _track_print_edge(printer_name, state_info, fb_url):
             # progress_unknown so the review is a non-destructive "weigh the spool"
             # prompt instead of a misleading 0g computed at 0% (the 1053 bug).
             progress_unknown = not prev_job.get('progress_sampled', False)
-            try:
-                changed = (f"print job changed ({print_deduct._esc(job_changed[0])}→"
-                           f"{print_deduct._esc(job_changed[1])})")
-                if _queued_completion(printer_name, prev_job['job_id'], prev_job['filename']):
-                    # Group 65 fix review 4 (fix review 3's known gap): FCC queued the outgoing
-                    # print as finished, so nothing reviews it: the queue's line says so.
-                    state.add_log_entry(f"ℹ️ {print_deduct._esc(printer_name)}: {changed}.", "INFO")
-                else:
-                    detail = ("without measuring its progress — surfacing a review to weigh"
-                              if progress_unknown else
-                              "without a sampled end state — reviewing the previous job "
-                              "(couldn't confirm completed vs cancelled)")
-                    state.add_log_entry(f"❓ {print_deduct._esc(printer_name)}: {changed} {detail}.", "INFO")
-            except Exception:
-                pass
+            if _downloads_on():     # else the 🔕 line says it (Group 68's review, X1)
+                try:
+                    changed = (f"print job changed ({print_deduct._esc(job_changed[0])}→"
+                               f"{print_deduct._esc(job_changed[1])})")
+                    if _queued_completion(printer_name, prev_job['job_id'], prev_job['filename']):
+                        # Group 65 fix review 4 (fix review 3's known gap): FCC queued the outgoing
+                        # print as finished, so nothing reviews it: the queue's line says so.
+                        state.add_log_entry(f"ℹ️ {print_deduct._esc(printer_name)}: {changed}.", "INFO")
+                    else:
+                        detail = ("without measuring its progress — surfacing a review to weigh"
+                                  if progress_unknown else
+                                  "without a sampled end state — reviewing the previous job "
+                                  "(couldn't confirm completed vs cancelled)")
+                        state.add_log_entry(f"❓ {print_deduct._esc(printer_name)}: {changed} {detail}.", "INFO")
+                except Exception:
+                    pass
             _dispatch_ambiguous_edge(printer_name, prev_job['filename'],
                                      prev_job['job_id'], prev_job['progress'], fb_url,
                                      progress_unknown=progress_unknown,
@@ -1476,24 +1591,25 @@ def _track_print_edge(printer_name, state_info, fb_url):
             f"(print too short to sample between heartbeats) — no partial deduct.",
             "INFO")
     if park_change is not None:
-        try:
-            # Group 65 fix review 3 (AX4): "after losing sight of the printer" only when it did.
-            # Fix review 4 (WY8): after a restart, said as one (FCC itself was down).
-            lc = park_change.get('lost_contact') or {}
-            found = ("" if not lc else " FCC found after it restarted" if lc.get('why') == 'restart'
-                     else " FCC found after losing sight of the printer")
-            changed = (f"print job changed ({print_deduct._esc(park_change['from'])}→"
-                       f"{print_deduct._esc(park_change['to'])}) at a park{found}")
-            if _queued_completion(printer_name, park_change['job_id'], park_change['filename']):
-                # Fix review 4 (fix review 3's known gap): FCC queued the outgoing print as
-                # finished, so nothing reviews it: the queue's line says so.
-                state.add_log_entry(f"ℹ️ {print_deduct._esc(printer_name)}: {changed}.", "INFO")
-            else:
-                state.add_log_entry(
-                    f"❓ {print_deduct._esc(printer_name)}: {changed} — "
-                    f"reviewing the previous job (couldn't confirm completed vs cancelled).", "INFO")
-        except Exception:
-            pass
+        if _downloads_on():     # else the 🔕 line says it (Group 68's review, X1)
+            try:
+                # Group 65 fix review 3 (AX4): "after losing sight of the printer" only when it did.
+                # Fix review 4 (WY8): after a restart, said as one (FCC itself was down).
+                lc = park_change.get('lost_contact') or {}
+                found = ("" if not lc else " FCC found after it restarted" if lc.get('why') == 'restart'
+                         else " FCC found after losing sight of the printer")
+                changed = (f"print job changed ({print_deduct._esc(park_change['from'])}→"
+                           f"{print_deduct._esc(park_change['to'])}) at a park{found}")
+                if _queued_completion(printer_name, park_change['job_id'], park_change['filename']):
+                    # Fix review 4 (fix review 3's known gap): FCC queued the outgoing print as
+                    # finished, so nothing reviews it: the queue's line says so.
+                    state.add_log_entry(f"ℹ️ {print_deduct._esc(printer_name)}: {changed}.", "INFO")
+                else:
+                    state.add_log_entry(
+                        f"❓ {print_deduct._esc(printer_name)}: {changed} — "
+                        f"reviewing the previous job (couldn't confirm completed vs cancelled).", "INFO")
+            except Exception:
+                pass
         _dispatch_ambiguous_edge(printer_name, park_change['filename'], park_change['job_id'],
                                  park_change['progress'], fb_url,
                                  progress_unknown=not park_change.get('progress_sampled', False),
@@ -1523,9 +1639,10 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 # another), so the heads are read when FCC saw the printer again, and
                 # Decision 1 compares them with the start snapshot.
                 snapshot["park_heads"] = fire['park_heads']
-                if fire.get('start_late') is not None:
+                if fire.get('start_late') is not None and _downloads_on():
                     # Group 65 fix review 6 (WU1): the park's read landed only on a retry, maybe
-                    # after a spool was changed at the prompt: said, as a resume says it.
+                    # after a spool was changed at the prompt: said, as a resume says it. Not
+                    # while downloads are off (Group 68's review, C6): no card is opened.
                     try:
                         _heads = ", ".join(
                             f"T{print_deduct._esc(h.get('position'))} #{print_deduct._esc(h.get('sid'))}"
@@ -1791,10 +1908,15 @@ def _lost_contact_from(entry, cur):
     back_at (now), back_state (what the printer says now), why: "lost"}."""
     if not entry or int(entry.get('misses') or 0) < _LOST_AFTER_MISSES:
         return None
-    return {"progress": print_deduct._reached_at_least(entry.get('progress', 0.0) or 0.0,
-                                                      entry.get('swap_log'), entry.get('pause_progress')),
-            "seen_at": entry.get('seen_at'), "lost_at": entry.get('lost_at'),
-            "back_at": time.time(), "back_state": cur, "why": entry.get('lost_why') or "lost"}
+    out = {"progress": print_deduct._reached_at_least(entry.get('progress', 0.0) or 0.0,
+                                                     entry.get('swap_log'), entry.get('pause_progress')),
+           "seen_at": entry.get('seen_at'), "lost_at": entry.get('lost_at'),
+           "back_at": time.time(), "back_state": cur, "why": entry.get('lost_why') or "lost"}
+    if entry.get('lost_silent'):
+        # The end check of Group 68 (B2): stamped across a restart the printer was silent at
+        # (_recover_one_print_latch), as against one it answered at.
+        out["silent"] = True
+    return out
 
 
 def _confirms_latch(entry, job):
@@ -1845,6 +1967,7 @@ def _end_lost_stretch(entry, job=None, keep_bound=False):
     entry.pop('misses', None)
     entry.pop('lost_at', None)
     entry.pop('lost_why', None)
+    entry.pop('lost_silent', None)
     if entry.get('filename'):
         entry['seen_at'] = time.time()
     elif not keep_bound:
@@ -1910,18 +2033,24 @@ def _say_other_end(name, fire, job, cur, restart=False, held=False):
     ended = "finished" if cur in _COMPLETE_TERMINAL_STATES else "stopped"
     jid = (job or {}).get('job_id')
     tail = "" if held else f", and 🛑 Review asks about {was}"
+    # Group 68's review (X1): with print-file downloads off nothing is charged or reviewed,
+    # so only what FCC saw is said; the latched print's end is the 🔕 line's.
+    charging = _downloads_on()
     if jid not in (None, '', '0', 0):
         other = f"job {print_deduct._esc(jid)}" + (f" ('{print_deduct._esc(job.get('filename'))}')"
                                                     if job.get('filename') else "")
+        more = (f" FCC never saw {other} print, so it charged nothing for it (weigh its spools to "
+                f"true them up){tail}." if charging else "")
         state.add_log_entry(
             f"📡 {shown}: the print that {ended} {unseen} is {other}, not {was}, the "
-            f"one FCC last saw. FCC never saw {other} print, so it charged nothing for it (weigh its spools to "
-            f"true them up){tail}.", "WARNING", "ffaa00")
+            f"one FCC last saw.{more}", "WARNING", "ffaa00")
     elif held:
+        more = (": FCC never saw it print, so it charged nothing for it (weigh its spools to true them up)"
+                if charging else "")
         state.add_log_entry(
-            f"📡 {shown}: another print {ended} {unseen}, and FCC couldn't read which: FCC never saw it print, so "
-            f"it charged nothing for it (weigh its spools to true them up).", "WARNING", "ffaa00")
-    else:
+            f"📡 {shown}: another print {ended} {unseen}, and FCC couldn't read which{more}.",
+            "WARNING", "ffaa00")
+    elif charging:
         state.add_log_entry(
             f"📡 {shown}: FCC couldn't read which print {ended} {unseen.replace('FCC', 'it')}, so {was} goes "
             f"to 🛑 Review instead of being charged as {ended}.", "WARNING", "ffaa00")
@@ -2028,8 +2157,10 @@ def _note_contact(name, state_info):
     latch = _latched(name)
     if latch:
         if cur in _IDLE_READY_STATES:
-            fate = (f"the print FCC last saw at ~{_latch_pct(latch):.0f}% ended while FCC couldn't see it; "
-                    f"🛑 Review will ask about it.")
+            # Group 68's check (H1): the promise is written only while it is true. With
+            # downloads off the edge opens no review, and its 🔕 line says the rest.
+            fate = (f"the print FCC last saw at ~{_latch_pct(latch):.0f}% ended while FCC couldn't see it"
+                    + ("; 🛑 Review will ask about it." if _downloads_on() else "."))
         else:
             # Group 65 review (WD3 / WD10): a finished or stopped screen may be another
             # print's, and a busy one no end at all: what FCC last saw, and nothing more
@@ -2136,7 +2267,13 @@ def _process_pending_cancel_fetches(states, fb_url):
     second one until it ends. After a restart nothing is claimed, so a record the
     live edge wrote before a download that died with FCC is retried here, by the
     same state gate.
+
+    Group 68.6: while print-file downloads are off, it does nothing: a record
+    already queued stays queued, and keeps its 72-hour window for when they are on
+    again (FCC's start says in hub.log how many wait: _note_print_file_downloads_off).
     """
+    if not prusalink_api.print_file_downloads_on():
+        return
     pendings = cancel_fetch_store.list_pending()
     if not pendings:
         return
@@ -2518,6 +2655,13 @@ def _held_for_restart(printer, job_id):
         rec = cancel_fetch_store.get_pending(printer, job_id)
         if not isinstance(rec, dict):
             return None
+        if not _downloads_on():
+            # Group 68's review (X1): the queue downloads nothing while they are off.
+            if rec.get("charging_since"):
+                return ("A deduct of it had begun charging its spools before the restart; print-file "
+                        "downloads are off on this FCC, so FCC says what became of it once they are on again.")
+            return ("FCC had already queued it, and print-file downloads are off on this FCC, so it "
+                    "waits in the download queue until they are on again.")
         if rec.get("kind") != "complete":
             return "FCC had already queued it, so it opens its review once the printer is idle."
         if rec.get("charging_since"):
@@ -2575,6 +2719,9 @@ def _recover_one_print_latch(name, entry, fb_url):
             restored['misses'] = max(int(restored.get('misses') or 0), _LOST_AFTER_MISSES)
             restored.setdefault('lost_at', restored.get('seen_at') or time.time())
             restored['lost_why'] = 'restart'
+            # The end check of Group 68 (B2): the printer didn't answer, as against the
+            # restore below of one that answered at a prompt (stamped 'restart' too).
+            restored['lost_silent'] = True
         with _PRINT_TRACKER_LOCK:
             _PRINT_TRACKER[name] = restored
         if fb_url:
@@ -2590,9 +2737,13 @@ def _recover_one_print_latch(name, entry, fb_url):
         cur_jid = cur_jid if cur_jid not in (None, '', '0', 0) else None
         if cur_jid is not None and str(cur_jid) == str(job_id):
             # Same job still running → it RESUMED. Restore the latch (incl. the
-            # progress high-water) so normal detection continues from here.
+            # progress high-water) so normal detection continues from here. It answered at
+            # this restart, so an earlier silent restart's mark goes (the check of the end
+            # check's fixes, N2).
+            resumed = dict(entry)
+            resumed.pop('lost_silent', None)
             with _PRINT_TRACKER_LOCK:
-                _PRINT_TRACKER[name] = dict(entry)
+                _PRINT_TRACKER[name] = resumed
             return True
         # A DIFFERENT job is printing → the old one ended during the outage and
         # we can't tell cancel from completion → the AMBIGUOUS REVIEW, as the live
@@ -2608,10 +2759,11 @@ def _recover_one_print_latch(name, entry, fb_url):
                 f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when "
                 f"FCC restarted and a different job is printing now. {held}", "WARNING", "ffaa00")
         else:
-            state.add_log_entry(
-                f"❓ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when FCC "
-                f"restarted and a different job is printing now — surfacing a review (couldn't "
-                f"confirm completed vs cancelled).", "WARNING", "ffaa00")
+            if _downloads_on():     # else the 🔕 line says it (Group 68's review, X1)
+                state.add_log_entry(
+                    f"❓ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress when FCC "
+                    f"restarted and a different job is printing now — surfacing a review (couldn't "
+                    f"confirm completed vs cancelled).", "WARNING", "ffaa00")
             _dispatch_ambiguous_edge(name, filename, job_id, progress, fb_url,
                                      progress_unknown=not progress_sampled,
                                      **_edge_kwargs(print_deduct._validated_start_spools(entry, job_id),
@@ -2628,10 +2780,25 @@ def _recover_one_print_latch(name, entry, fb_url):
         # Did NOT resume — still STOPPED/ERROR → a real cancel/failure. Fire the
         # deduct from the persisted progress (Derek's "resolve from last pull
         # status if it doesn't resume").
-        state.add_log_entry(
-            f"🛑 Recovering a cancel missed during an FCC restart on {print_deduct._esc(name)} "
-            f"('{print_deduct._esc(filename)}', ~{pct:.0f}%) — printer still {print_deduct._esc(cur)}.",
-            "WARNING", "ffaa00")
+        if not _downloads_on():
+            # Group 68's check (H2): with downloads off the dispatch runs no edge, so its 🔕
+            # line would say nothing was charged and no review was opened over a charge or
+            # a review FCC holds already: what FCC holds is said instead, as at the other
+            # doors. (With downloads on the edge's own ledger and review checks decide.)
+            held = _held_for_restart(name, job_id)
+            if held:
+                state.add_log_entry(
+                    f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in "
+                    f"progress when FCC restarted, and the printer is {_state_said(cur)} now. {held}",
+                    "WARNING", "ffaa00")
+                with _PRINT_TRACKER_LOCK:
+                    _PRINT_TRACKER[name] = {'state': cur}
+                return True
+        if _downloads_on():         # else the 🔕 line says it (Group 68's review, X1)
+            state.add_log_entry(
+                f"🛑 Recovering a cancel missed during an FCC restart on {print_deduct._esc(name)} "
+                f"('{print_deduct._esc(filename)}', ~{pct:.0f}%) — printer still {print_deduct._esc(cur)}.",
+                "WARNING", "ffaa00")
         # Hotfix 2026-11-11: the heads are read now ("restart": FCC was down, so FCC
         # itself moved nothing meanwhile) and checked against the persisted start
         # snapshot and swap log.
@@ -2656,8 +2823,10 @@ def _recover_one_print_latch(name, entry, fb_url):
             # before the restart is said, and nothing more is dispatched.
             held = _held_for_restart(name, job_id)
             queued = cancel_fetch_store.get_pending(name, job_id) if held else None
+            # Group 68's check (H2): with downloads off a queued completion waits in the
+            # queue (held's words say so), and nothing is dispatched for it.
             queued_complete = (isinstance(queued, dict) and queued.get("kind") == "complete"
-                               and not queued.get("charging_since"))
+                               and not queued.get("charging_since") and _downloads_on())
             # Group 65 fix review 3 (WX8): the job is read whatever FCC holds, so a finished
             # screen that is another print's is said (FCC never saw that print, and charged
             # nothing for it); what FCC holds still decides what is dispatched (AV2).
@@ -2699,7 +2868,9 @@ def _recover_one_print_latch(name, entry, fb_url):
             # during the restart. Still FINISHED, and the job read names it: a
             # completion. Idempotent via the (printer, job_id) ledger, so a double
             # restart can't double-deduct.
-            if queued_complete:
+            if not _downloads_on():
+                pass                # the 🔕 line says it (Group 68's review, X1)
+            elif queued_complete:
                 # Group 65 fix review 4 (WY5): FCC saw this print finish before it restarted
                 # (the finished screen may be another print's, said above): its queued deduct
                 # goes on, from the spools read when it finished.
@@ -2741,10 +2912,13 @@ def _recover_one_print_latch(name, entry, fb_url):
         # Group 65 fix review 4 (AY3 / WY4): what FCC already holds for the print comes first,
         # as at the other doors (a completion it queued is the queue's: no review is opened).
         # A queued cancel is fired again below: the printer is idle, and the edge computes it
-        # with its record's print-end read (the first read wins).
+        # with its record's print-end read (the first read wins). With downloads off it waits
+        # in the queue, and held's words say so (Group 68's check, H2).
         held = _held_for_restart(name, job_id)
         queued = cancel_fetch_store.get_pending(name, job_id) if held else None
-        if held and not (isinstance(queued, dict) and queued.get("kind") != "complete"):
+        fires_again = (_downloads_on() and isinstance(queued, dict)
+                       and queued.get("kind") != "complete")
+        if held and not fires_again:
             state.add_log_entry(
                 f"⚠️ {print_deduct._esc(name)}: a print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in "
                 f"progress when FCC restarted, and the printer is {_state_said(cur)} now. {held}",
@@ -2752,10 +2926,11 @@ def _recover_one_print_latch(name, entry, fb_url):
             with _PRINT_TRACKER_LOCK:
                 _PRINT_TRACKER[name] = {'state': cur}
             return True
-        state.add_log_entry(
-            f"❓ A print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress on {print_deduct._esc(name)} when FCC "
-            f"restarted and it's now {print_deduct._esc(cur or 'idle')} — surfacing a review (couldn't "
-            f"confirm completed vs cancelled).", "WARNING", "ffaa00")
+        if _downloads_on():         # else the 🔕 line says it (Group 68's review, X1)
+            state.add_log_entry(
+                f"❓ A print ('{print_deduct._esc(filename)}', ~{pct:.0f}%) was in progress on {print_deduct._esc(name)} when FCC "
+                f"restarted and it's now {print_deduct._esc(cur or 'idle')} — surfacing a review (couldn't "
+                f"confirm completed vs cancelled).", "WARNING", "ffaa00")
         _dispatch_ambiguous_edge(name, filename, job_id, progress, fb_url,
                                  progress_unknown=not progress_sampled,
                                  unmeasured_reason="unsampled",
@@ -2797,6 +2972,10 @@ def _recover_one_print_latch(name, entry, fb_url):
     # job read names the latched print, still at the park FCC read (or at a prompt FCC
     # read no park for): then FCC sees its own print, and its park's read stands.
     restored = dict(entry)
+    # The check of the end check's fixes (N2): the printer answered at this restart, so a
+    # mark an earlier restart it was silent at left (`lost_silent`, saved with the latch)
+    # no longer holds: its end found after this one ended after FCC restarted.
+    restored.pop('lost_silent', None)
     try:
         job = prusalink_api.get_printer_job(fb_url, name) or {}
     except Exception:
@@ -2847,6 +3026,37 @@ def _cancel_monitor_loop():
         archive_takeoff.start_retry_pass()
         # Adaptive cadence: fast while the fleet is busy, slow when idle.
         time.sleep(_CANCEL_MONITOR_FAST_S if busy else _CANCEL_MONITOR_IDLE_S)
+
+
+def _note_print_file_downloads_off():
+    """Group 68.6: at FCC's start, one hub.log WARNING when this FCC downloads no
+    print file (dev's FCC_PRINT_FILE_DOWNLOADS=off), with how many prints wait in
+    its download queue until downloads are on again; and one when the switch is set
+    to a value FCC reads as neither off nor on, so downloads are on (Group 68's
+    review, C5). Not in the Activity Log: dev's reloader starts FCC again at every
+    save. Writes nothing else; never raises."""
+    try:
+        if prusalink_api.print_file_downloads_on():
+            odd = prusalink_api.print_file_downloads_unread()
+            if odd is not None:
+                state.logger.warning(
+                    f"FCC_PRINT_FILE_DOWNLOADS is {odd!r}, which FCC reads as neither off (off, 0, "
+                    f"false or no) nor on (on, 1, true or yes), so print-file downloads are on: this "
+                    f"FCC charges prints as prod does.")
+            return
+        waiting = ""
+        try:
+            count = len(cancel_fetch_store.list_pending() or [])
+        except Exception:
+            count = 0
+        if count:
+            waiting = (f" {count} print{'s' if count != 1 else ''} "
+                       f"{'wait' if count != 1 else 'waits'} in its download queue until they are on again.")
+        state.logger.warning(
+            "Print-file downloads are off (FCC_PRINT_FILE_DOWNLOADS): this FCC charges no print."
+            + waiting)
+    except Exception:
+        pass
 
 
 def _note_printers_missing_credentials():

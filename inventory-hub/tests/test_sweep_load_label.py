@@ -9,7 +9,9 @@ re-run. So conftest.py now:
     labelled BUSY RUN at LOAD_WARN or above;
   - adds an "FCC request log" section to a failed browser test's report: the
     page's requests slower than SLOW_REQUEST_S, the ones still in flight, and
-    the dev-Spoolman read timeouts FCC logged in hub.log during the test.
+    the dev-Spoolman read timeouts FCC logged in hub.log during the test, and
+    since Group 68's runs the connections to dev Spoolman it couldn't make, read
+    from the hub.log of the checkout dev's container serves.
 
 These pins drive the helpers and both hooks directly, with no browser and no
 container.
@@ -17,6 +19,9 @@ container.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import time
 import types
 
@@ -110,6 +115,78 @@ def test_a_missing_log_counts_nothing(tmp_path):
     assert conftest.count_spoolman_timeouts(0, path=str(tmp_path / "nope.log")) == 0
 
 
+# FCC's own words (2026-12-10, the browser run on 191d0088): a list read dev's Spoolman refused.
+UNREACHED = ("2026-12-10 04:10:43,058 - WARNING - Low-stock list: Spoolman didn't answer: "
+             "HTTPConnectionPool(host='192.168.1.29', port=7913): Max retries exceeded with url: "
+             "/api/v1/spool?allow_archived=true (Caused by NewConnectionError(\"HTTPConnection("
+             "host='192.168.1.29', port=7913): Failed to establish a new connection: [Errno 111] "
+             "Connection refused\"))\n")
+CONNECT_TIMEOUT = ("2026-12-10 04:11:00,000 - ERROR - get_all_spools failed: HTTPConnectionPool("
+                   "host='192.168.1.29', port=7913): Max retries exceeded with url: /api/v1/spool "
+                   "(Caused by ConnectTimeoutError(<urllib3.connection.HTTPConnection object at 0x1>, "
+                   "'Connection to 192.168.1.29 timed out. (connect timeout=5)'))\n")
+RETRIED_READ = ("2026-12-10 04:12:00,000 - ERROR - get_all_spools failed: HTTPConnectionPool("
+                "host='192.168.1.29', port=7913): Max retries exceeded with url: /api/v1/spool "
+                "(Caused by ReadTimeoutError(\"HTTPConnectionPool(host='192.168.1.29', port=7913): "
+                "Read timed out. (read timeout=5)\"))\n")
+
+
+def test_connections_fcc_couldnt_make_to_dev_spoolman_count_too(tmp_path):
+    """The browser run on 191d0088 had one red: a list read dev's Spoolman refused (requests'
+    NewConnectionError), and its request log said "read timeouts: 0". hub.log then held 53
+    such lines since its last rotation, and no read timeout. A refused or unanswered connection
+    is counted on a line of its own; a retried read that timed out is still a timeout; only
+    lines after the test's offset and naming dev Spoolman's host count, across a rotation too."""
+    log = tmp_path / "hub.log"
+    log.write_text(UNREACHED * 3, encoding="utf-8")
+    offset = log.stat().st_size
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(UNREACHED + OTHER + UNREACHED.replace("192.168.1.29", "mock-spoolman")
+                + CONNECT_TIMEOUT + RETRIED_READ + TIMEOUT)
+    assert conftest.count_spoolman_unreached(offset, path=str(log)) == 2
+    assert conftest.count_spoolman_timeouts(offset, path=str(log)) == 2
+    assert conftest.count_spoolman_unreached(0, path=str(tmp_path / "nope.log")) == 0
+    before = (UNREACHED * 7 + OTHER * 50).encode("utf-8")      # logged before the test began
+    (tmp_path / "hub.log.1").write_bytes(before + (UNREACHED * 3).encode("utf-8"))
+    log.write_bytes(CONNECT_TIMEOUT.encode("utf-8"))
+    assert conftest.count_spoolman_unreached(len(before), path=str(log)) == 4
+
+
+def test_a_run_from_a_git_worktree_reads_the_hub_log_of_the_checkout_dev_serves(tmp_path):
+    """Dev's container writes the hub.log of the checkout it serves (docker-compose binds the
+    main checkout's inventory-hub/), and a git worktree's own inventory-hub/ holds none: run
+    from one (Claude's fix branches), the request log read a file nothing writes, and every red
+    said 0. It reads the main checkout's; in the main checkout, or outside git, the file beside
+    tests/, as before."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git isn't on PATH")
+
+    def run(*args, cwd):
+        subprocess.run([git, "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args],
+                       cwd=cwd, check=True, capture_output=True)
+
+    main = tmp_path / "main"
+    (main / "inventory-hub" / "tests").mkdir(parents=True)
+    (main / "inventory-hub" / "tests" / "keep.txt").write_text("x", encoding="utf-8")
+    run("init", "-q", cwd=main)
+    run("add", ".", cwd=main)
+    run("commit", "-q", "-m", "x", cwd=main)
+    run("worktree", "add", "-q", str(tmp_path / "wt"), cwd=main)
+
+    def got(tests_dir):
+        return os.path.normcase(os.path.abspath(conftest.container_hub_log(str(tests_dir))))
+
+    main_log = os.path.normcase(os.path.abspath(main / "inventory-hub" / "hub.log"))
+    assert got(tmp_path / "wt" / "inventory-hub" / "tests") == main_log
+    assert got(main / "inventory-hub" / "tests") == main_log
+    plain = tmp_path / "plain" / "inventory-hub" / "tests"
+    plain.mkdir(parents=True)
+    if subprocess.run([git, "rev-parse", "--git-dir"], cwd=plain, capture_output=True).returncode == 0:
+        pytest.skip("the temp folder is inside a git repo here")
+    assert got(plain) == os.path.normcase(os.path.abspath(plain.parent / "hub.log"))
+
+
 # --- the failure section ------------------------------------------------------
 
 def test_the_request_log_names_slow_and_unfinished_requests():
@@ -119,6 +196,12 @@ def test_the_request_log_names_slow_and_unfinished_requests():
     assert "slow (6.2 s): GET /api/locations" in text
     assert "never finished (4.5 s so far): POST /api/identify_scan" in text
     assert "dev Spoolman read timeouts FCC logged during this test: 7" in text
+
+
+def test_the_request_log_names_the_connections_fcc_couldnt_make():
+    text = conftest.format_request_log({"slow": [], "pending": {}}, 0, unreached=1)
+    assert "dev Spoolman read timeouts FCC logged during this test: 0" in text
+    assert "connections to dev Spoolman FCC couldn't make during this test: 1" in text
 
 
 def _req(**timing):
@@ -167,6 +250,8 @@ def test_a_failed_browser_test_gets_the_request_log(run_state, monkeypatch):
     calls = []
     monkeypatch.setattr(conftest, "count_spoolman_timeouts",
                         lambda offset: calls.append(("count", offset)) or 12)
+    monkeypatch.setattr(conftest, "count_spoolman_unreached",
+                        lambda offset: calls.append(("unreached", offset)) or 3)
     fake_page = types.SimpleNamespace(wait_for_timeout=lambda ms: calls.append(("pump", ms)))
     item = types.SimpleNamespace(nodeid="x::y", fixturenames=["page"], _fcc_hub_offset=73_912,
                                  _fcc_page=fake_page,
@@ -175,15 +260,17 @@ def test_a_failed_browser_test_gets_the_request_log(run_state, monkeypatch):
     _run_hook(item, rep)
     (title, body), = rep.sections
     assert title == "FCC request log (Group 45.1)"
-    assert "GET /api/locations" in body and ": 12" in body
+    assert "GET /api/locations" in body and "during this test: 12" in body
+    assert "couldn't make during this test: 3" in body
     # Review: count from THIS test's hub.log offset, after letting the page
     # dispatch request events still queued behind the last Playwright call.
-    assert calls == [("pump", 1), ("count", 73_912)], calls
+    assert calls == [("pump", 1), ("count", 73_912), ("unreached", 73_912)], calls
     assert run_state["browser"] == {}, "a red's time must not enter the history"
 
 
 def test_a_closed_page_never_turns_the_red_into_an_error(run_state, monkeypatch):
     monkeypatch.setattr(conftest, "count_spoolman_timeouts", lambda offset: 0)
+    monkeypatch.setattr(conftest, "count_spoolman_unreached", lambda offset: 0)
 
     def closed(ms):
         raise RuntimeError("Target page, context or browser has been closed")

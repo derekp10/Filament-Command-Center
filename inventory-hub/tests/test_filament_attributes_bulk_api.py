@@ -100,7 +100,10 @@ def _req(method, url, *, attempts=4, backoff=0.75, **kwargs):
     raise last
 
 
-SCRATCH_FILAMENT_NAME = "__fcc_attr_test__"
+# Group 68's review, Y5: it carries the throwaway prefix, so the test-record sweep
+# (conftest, Group 68.8) deletes one a killed run left. It was "__fcc_attr_test__",
+# which no sweep matched.
+SCRATCH_FILAMENT_NAME = "__fcc_test_attr_scratch__"
 
 
 @pytest.fixture(scope="module")
@@ -133,7 +136,7 @@ def scratch_filament(api_base_url):
         )
 
     # Group 38.10 — ADOPT means own it. `created_id` used to be set only on the
-    # create branch, so an interrupted run left `__fcc_attr_test__` in dev
+    # create branch, so an interrupted run left the scratch filament in dev
     # Spoolman permanently: the next run adopted it, skipped teardown for the
     # same reason, and re-leaked it forever. The fixture is self-healing by name
     # but was never self-CLEANING. Deleting an adopted record is safe — the name

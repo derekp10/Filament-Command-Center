@@ -293,14 +293,35 @@ def test_a_field_list_answered_with_an_error_is_one_fcc_couldnt_check(sm):
     assert note.get("unsure") is True and "database is locked" in note["why"], note
 
 
-def test_a_field_list_answered_with_an_error_then_a_register_that_lands_says_nothing(sm):
-    """Spoolman's POST of a field adds it or updates it, so with the list unread a
-    register that lands may have added nothing: no "set it up" line."""
+def test_a_field_list_answered_with_an_error_sends_nothing_and_is_one_fcc_couldnt_check(sm):
+    """Group 68's review (B4): with the list answered with an error, FCC can't tell whether
+    the field is there, and a bare register would reset the order, unit and default value of
+    one that is (Spoolman's POST replaces a field's whole definition). Nothing is sent; the
+    start says it couldn't check, and the re-check tries again. RED on ecfdb201: the register
+    went out and, landing, said nothing."""
     _all_but(sm)
     sm.script("GET", "/api/v1/field/vendor", (503, {"message": "database is locked"}))
     spoolman_api.ensure_required_extras()
-    assert ("vendor", "website") in _registered(sm)
-    assert sm.lines == []
+    assert "/api/v1/field/vendor/website" not in sm.posts
+    assert sm.lines == [("INFO", f"ℹ️ {START}it couldn't check whether 1 of its fields is set up in Spoolman: "
+                                 f"Vendor Website (Spoolman refused it: database is locked). {CHECKS_AGAIN}")], sm.lines
+    assert [item[2] for item in spoolman_api.fields_unchecked()] == ["website"]
+
+
+@pytest.mark.parametrize("body", [{}, "", None, {"fields": [{"key": "website"}]}, [1],
+                                  [{"key": "other", "name": "Other"}, "website"]],
+                         ids=["empty-object", "empty-string", "null", "object", "a-number", "a-string-entry"])
+def test_a_field_list_answered_with_something_else_sends_nothing_and_is_one_fcc_couldnt_check(sm, body):
+    """The check of Group 68's review fixes (G2): a 200 whose body isn't a list of field
+    records is a list FCC couldn't read, as an error is (B4). An empty object or an empty
+    string iterated as a list with nothing in it, so the field read as missing and a bare
+    register went out, resetting the order, unit and default of a field that is there; any
+    other such body put a Python error in the line a person reads. RED on d8f91436."""
+    _all_but(sm)
+    sm.script("GET", "/api/v1/field/vendor", (200, body))
+    assert spoolman_api.ensure_extra_field("vendor", "website", "Vendor Website", "text") is False
+    assert "/api/v1/field/vendor/website" not in sm.posts
+    assert spoolman_api.last_field_note() == {"why": "Spoolman's answer couldn't be read.", "unsure": True}
 
 
 def test_one_field_is_said_in_the_singular(sm):
@@ -395,15 +416,19 @@ def test_setup_script_fields_whose_list_couldnt_be_read_are_info_never_red(sm):
     filament field list answering 503, FCC can't tell whether its filament fields of that
     kind are there, and most likely they are. One INFO line naming the reason (Spoolman's
     words, escaped), no ERROR line, and those fields left for the re-check. A guard (the
-    review of D1, B6 and B10): counted as missing, this goes red."""
+    review of D1, B6 and B10): counted as missing, this goes red. Since Group 68's review
+    (B4) FCC's own filament fields, which each read the same list first, are fields it
+    couldn't check too: nothing is sent for them (a bare register would reset a field's
+    order, unit and default value)."""
     _all_but(sm)
-    own = sum(1 for e, *_ in OWN if e == "filament")      # each reads the list before its register
-    sm.script("GET", "/api/v1/field/filament", *[(503, {"message": "db <b>locked</b> & busy"})] * (own + 1))
+    own = [k for e, k, _n, _t in OWN if e == "filament"]   # each reads the list before its register
+    sm.script("GET", "/api/v1/field/filament", *[(503, {"message": "db <b>locked</b> & busy"})] * (len(own) + 1))
     spoolman_api.ensure_required_extras()
     script = [k for e, k, _n, _t in _script_fields() if e == "filament"]
     assert len(script) > 3, "the line names its reason, not its fields"
+    assert not [p for p in sm.posts if p.startswith("/api/v1/field/filament/")], sm.posts
     assert sm.lines == [("INFO", (
-        f"ℹ️ {START}it couldn't check whether {len(script)} of its fields are set up in Spoolman (Spoolman "
-        f"refused it: db &lt;b&gt;locked&lt;/b&gt; &amp; busy). {CHECKS_AGAIN}"))], sm.lines
+        f"ℹ️ {START}it couldn't check whether {len(own) + len(script)} of its fields are set up in Spoolman "
+        f"(Spoolman refused it: db &lt;b&gt;locked&lt;/b&gt; &amp; busy). {CHECKS_AGAIN}"))], sm.lines
     assert sm.errors == [], "a field FCC couldn't check is no error"
-    assert [item[2] for item in spoolman_api.fields_unchecked()] == script
+    assert [item[2] for item in spoolman_api.fields_unchecked()] == own + script

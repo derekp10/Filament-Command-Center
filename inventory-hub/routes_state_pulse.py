@@ -245,10 +245,16 @@ def api_get_logs_route():
     # frontend sees audit_active=True and auto-opens the panel.
     _check_audit_idle_timeout()
     _check_bulk_move_idle_timeout()
-    sm_url, _ = config_loader.get_api_urls()
     sm_ok = False
-    try: sm_ok = requests.get(f"{sm_url}/api/v1/health", timeout=3).ok
-    except: pass
+    try:
+        # Group 68's review (A1): on dev, with a config naming prod's Spoolman, get_api_urls
+        # refuses (config_loader.DevRefusesProdSpoolman). This route serves the Activity Log,
+        # where the refusal says why (and the heartbeat's logs section calls it), so it answers
+        # with Spoolman down: it used to answer an HTML 500, and the line was never shown.
+        sm_url, _ = config_loader.get_api_urls()
+        sm_ok = requests.get(f"{sm_url}/api/v1/health", timeout=3).ok
+    except Exception:
+        pass
 
     return jsonify({
         "logs": state.RECENT_LOGS,

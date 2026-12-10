@@ -32,9 +32,9 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import state  # noqa: E402
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js  # noqa: E402
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js  # noqa: E402
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 
 @pytest.fixture(autouse=True)

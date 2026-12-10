@@ -487,18 +487,14 @@ def _recreate_field_payload(attr_field, new_choices):
     dict-default does not protect against Spoolman explicitly returning null,
     which would forward null and could bring the field back SINGLE-choice —
     silently making every multi-tag record invalid.
+
+    Group 68.11: built by spoolman_api.field_post_payload, the one rule every
+    field POST of FCC's follows.
     """
-    out = {
-        "name": attr_field.get("name") or "Filament Attributes",
-        "field_type": attr_field.get("field_type") or "choice",
-        "multi_choice": attr_field.get("multi_choice") is not False,
-        "choices": new_choices,
-    }
-    for k in ("order", "unit", "default_value"):
-        v = attr_field.get(k)
-        if v is not None:
-            out[k] = v
-    return out
+    attr_field = attr_field if isinstance(attr_field, dict) else {}
+    return spoolman_api.field_post_payload(
+        attr_field, name=attr_field.get("name") or "Filament Attributes",
+        field_type=attr_field.get("field_type") or "choice", choices=new_choices)
 
 
 def _build_restore_payloads(raw_fils, drop):
