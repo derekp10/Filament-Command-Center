@@ -259,8 +259,10 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
     """Group 49.2a — the ⚠️ Low-stock list over the real dashboard: its tabs and
     filter, its rows on every list (one highlighted), tags and Buy links, the
     exclusion dialog, its error state, and the search panel's button
-    that opens it. /api/stock_report is stubbed, so no dev data is read, and
-    nothing is saved. (Hermetic twin: test_low_stock_panel.py.)"""
+    that opens it, and since Group 69.6c a row's amber "+ 1 lost at ❓ Unknown" chip
+    (on a Low row and an Out row, the Low one highlighted). /api/stock_report is
+    stubbed, so no dev data is read, and nothing is saved. (Hermetic twin:
+    test_low_stock_panel.py.)"""
     import json as _json
     answers = [
         (200, {
@@ -268,10 +270,14 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
             "low": [{"filament_id": 88, "display": "Overture - PETG - Red Blue", "color": "BA0C2F,0047BB",
                      "color_direction": "coaxial", "grams": 220.4, "spools": 2, "spools_total": 2,
                      "attributes": ["Silk"], "excluded": None,
-                     "buy_url": "https://shop.example/s?q=Overture"}],
+                     "buy_url": "https://shop.example/s?q=Overture",
+                     "lost": {"spools": 1, "grams": 600.0, "unknown": 0,
+                              "words": "+ 1 lost at \u2753 Unknown (600 g)"}}],
             "out": [{"filament_id": 20, "display": "Generic - PLA - Lipstick Red", "color": "ff0000",
                      "color_direction": "longitudinal", "grams": 0, "spools": 0, "spools_total": 1,
-                     "attributes": [], "excluded": None, "buy_url": None}],
+                     "attributes": [], "excluded": None, "buy_url": None,
+                     "lost": {"spools": 2, "grams": None, "unknown": 2,
+                              "words": "+ 2 lost at \u2753 Unknown (weight unknown)"}}],
             "excluded": [{"filament_id": 41, "display": "Sunlu - PLA - Glow Green", "color": "55ff55",
                               "color_direction": "longitudinal", "grams": 120.0, "spools": 2, "spools_total": 3,
                               "attributes": [], "buy_url": None,
@@ -292,6 +298,9 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
     page.locator("#global-search-low-stock").click()
     panel = page.locator("#fcc-low-stock-overlay .fcc-stock-panel")
     expect(panel.locator(".fcc-stock-row.kb-active")).to_have_count(1)
+    expect(panel.locator(".fcc-stock-row.kb-active [data-stock-lost]")).to_have_count(1)   # 69.6c's chip
+    import conftest   # local: keeps this file's header out of other branches' merges
+    assert any("lost at" in o.get("text", "") for o in conftest.contrast_offenders(panel, min_ratio=100))
     assert_contrast(panel)
     for key in ("out", "excluded"):                  # every list, the excluded one with its note
         panel.locator(f"[data-stock-tab='{key}']").click()
