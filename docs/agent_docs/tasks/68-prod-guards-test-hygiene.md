@@ -639,6 +639,28 @@ The end check read the check's fixes (`d8f91436..e4e4d5c9`) as three Agent-tool 
 | A5 the by-hand canary's docstrings claimed eight request forms it doesn't see (none in the repo) | yellow | `74bcd249`, words |
 | A6 the buglist's re-check note described a repeat that doesn't happen (proven: no Activity Log line, 6 hub.log WARNINGs a pass); C7 the restart-recovery item said recovery never asks what FCC holds | yellow | `426a45de`, words |
 
+The check of the end check's fixes read `e4e4d5c9..faeeed3d` as three Agent-tool reviewers (M: the prod guard, the by-hand scripts, the field setup and the pin test; N: the downloads-off path and the shared-buffer and load-order checks; P: the sweep, the contrast guard, the double-click rule and the docs), each keeping a progress file: 24 findings (M 6, N 13, P 5), one red (M1) and three orange, every one checked inline before it was fixed. Each is fixed on `g68-endcheck-fixes`, each code fix with a test proved red on the commit before it, the rest in words:
+
+| Finding | Severity | Fix |
+|---|---|---|
+| M1 the prod guard read `http://192.168.1.29%3A7912` as port 80, while urllib, which the dev refresh's `http()` uses, decodes the host and connects to prod's Spoolman (`fixtures --apply` PATCHed prod's #123, up to a socket tripwire) | red | `390c56ff` |
+| N3 the restart-recovery buglist item left out the door a printer silent at the restart takes, and said the ledger keeps a finished print's charge, which a STOPPED or ERROR screen drops | orange | `b5924656`, words |
+| P1 the double-click judge skipped a page with no shield whose first press took 505 to 600 ms; P2 it failed a page whose shield, armed in the click handler, eats a person's second press | orange | `ce4d55bf` |
+| N6, N7, N12, N13 the context check missed a page it couldn't name, a sibling no name of the test held, an abort with `times=` and an ownership that ran later than it was written | orange | `489312ef` |
+| N8 the clear and post checks read a urljoin glued, not resolved, and missed a doubled slash, dot segments and a `%` format | yellow | `e0a707e6` |
+| N1, N2, N4 a restart latch that lost contact wasn't marked silent, an answered restore kept an earlier restart's mark, and a job change read "the printer is printing now" | yellow | `780116e0` |
+| N5 CLAUDE.md's restart-end sentences said less than the code does | yellow | `afbbca19`, words |
+| M2 setup_fields said a plain create whose lost answer had landed was not set up | yellow | `7133e71c` |
+| N9 the route check passed a hand-on it can't follow (a subscript of `*args` or `**kw`, a factory's decorated handler) | yellow | `fbb20bef` |
+| N11 a Jinja tag in an inert element's content or a data block's body read as no tag to the load-order canary (B8 covered a comment), and a comment or inert element a part left open ran on unseen | yellow | `e6860277` |
+| N10 the run-output rule missed `os.popen()` and a call under another name | yellow | `e536a247` |
+| M3 the by-hand canary missed a Session bound in a class body, a module, call or class kept in a name, a urllib Request subclass and `getattr` on a Session's making | yellow | `18bd191c` |
+| M5, M6 the pin test read 14 hosts in lower case in script bodies only, passed a Jinja value that only started with `url_for('static', ...)`, and read `url_for` of FCC's own route red | yellow | `9d1cf851` |
+| P3, P4 the contrast guard read an animation on no timeline at its end after a 2 s wait (for good under a paused clock), and didn't wait for an ending on a `::before` or `::after` (both latent) | yellow | `f92e4d6e` |
+| P5 the checklist's timed-sequence lens and the buglist said the double-click rule as the code doesn't count it; M4 the re-check note counted its six WARNINGs wrong | yellow | `564fe682`, words |
+
+Named outside the findings, while fixing N9: an exception raised inside a sync route handler closes Playwright's connection, and the next test on the session's browser hung, so conftest's run-time answer never raises there (filed as a lead on the buglist's hung-run item). Filed, not fixed: staging the double-click sweep's second press at a person's pace, which closes P1's last 25 ms band and P2; and N3's restart-recovery item stays 🟠 on the buglist (prod's code, older than the group).
+
 ### The runs
 
 - Half 1's full run (`8f663dc5`): 12,947 passed, 1 failed, 51 skipped, 98:31, load 1.18x. The red was the double-click sweep's second press arriving 2.6 s late at 1280x800 (14 spools, the deck tile); such a case is a skip since 68.9 (3).
@@ -652,7 +674,7 @@ The end check read the check's fixes (`d8f91436..e4e4d5c9`) as three Agent-tool 
 
 ## Owed to CLAUDE.md at the merge
 
-> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the first review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item), and the second review's beside its record above; the check of the review's fixes in the commit that records it, and the end check's in the commit that records it.
+> **All written:** half 1's in `c570456b`, half 2's in `232d95e5`, the first review's fixes in `c4e127f6` and `a30875c1` (checked 2026-12-08 against CLAUDE.md, item by item), and the second review's beside its record above; the check of the review's fixes in the commit that records it, and the end check's in the commit that records it, and the check of its fixes' in the commit that records it.
 
 - **Testing, "A plain `pytest tests/` run is NOT offline":** the throwaway sweep now runs at the start and end of every run that reaches dev's Spoolman (no longer only with `RUN_INTEGRATION`), and covers archived spools, spools with no comment and test vendors (68.8).
 - **Testing, the scripted-modal bullet ("a test that fills `state.heldSpools` calls `conftest.own_the_buffer`"):** the `page` fixture owns the buffer by default; `@pytest.mark.shared_buffer` is for a test that means dev's (68.7). The "Shared fixtures" bullet loses `with_held_spool`.
