@@ -13,7 +13,8 @@ Usage:
   calls `own_the_buffer` (tests/test_shared_buffer_68_7.py holds every test to
   both), and since the check of the end check's fixes every context is owned
   at its birth all the same (`_own_every_context_at_birth`), so a page that
-  check can't see is owned too.
+  check can't see is owned too, and a request a test sends that would write
+  dev's buffer is refused unsent (`DevBufferWrite`).
 
 Fixtures keep existing tests working unchanged — they only take effect when
 imported or requested explicitly.
@@ -1254,6 +1255,105 @@ def _own_every_context_at_birth() -> None:
 
 
 _own_every_context_at_birth()
+
+
+# The check of the end check's fixes (N8): tests/test_shared_buffer_68_7.py reads an address
+# a test writes out, so one put together at run time (a `%` or a `.format()`, a
+# PurePosixPath, a name holding part of it, a urljoin of a base it can't read) passed. So
+# each request a test sends through requests (each redirect's hop too) or a Playwright
+# request context is judged as it goes, and one that would write dev FCC's shared scan
+# buffer is refused unsent (DevBufferWrite): anything to /api/buffer/clear, from any test,
+# and a POST of /api/state/buffer from a test not marked `shared_buffer`, at this run's FCC
+# port on any host, at an address with no host (a Playwright context's base URL), or at one
+# whose host or port can't be read, the path read as Werkzeug reads it (its escapes
+# decoded, runs of '/' made one, its dot segments resolved; in any case). Outside a test
+# nothing is refused. Not covered: urllib, http.client, a raw socket, a subprocess, and a
+# page's own fetch (its buffer is its context's own, and no page sends /api/buffer/clear).
+class DevBufferWrite(AssertionError):
+    """A request a test sent that would write dev FCC's shared scan buffer, refused unsent."""
+
+
+_FCC_PORT = (prod_guard.addr(DEFAULT_BASE_URL) or ("", 8000))[1]
+
+
+def devs_buffer_write(method, url, item):
+    """What `method url`, sent while `item` (the running test, or None) runs, would do to
+    dev FCC's shared scan buffer ("empties", "replaces"), or None."""
+    import posixpath
+    import re
+    from urllib.parse import unquote
+
+    if item is None:
+        return None
+    text = url.decode("utf-8", "replace") if isinstance(url, (bytes, bytearray)) else str(url)
+    parts = urlsplit(text)
+    path = posixpath.normpath(re.sub(r"/{2,}", "/", "/" + unquote(parts.path))).rstrip("/").lower()
+    if path == "/api/buffer/clear":
+        what = "empties"
+    elif path == "/api/state/buffer" and str(method or "GET").upper() == "POST" and owns_its_buffer(item):
+        what = "replaces"
+    else:
+        return None
+    if parts.netloc:
+        at = prod_guard.addr(text)
+        if at is not None and at[1] != _FCC_PORT:
+            return None
+    return what
+
+
+def _refuse_buffer_write(method, url) -> None:
+    item = _BUFFER_TEST[0]
+    what = devs_buffer_write(method, url, item)
+    if what:
+        raise DevBufferWrite(
+            f"{item.nodeid} sent {str(method).upper()} {url}, which {what} the scan buffer every "
+            f"dashboard on dev shares, so conftest refused it unsent (the check of the end check's "
+            f"fixes, N8). A browser test's page has a buffer of its own (conftest's context "
+            f"fixture); a test of the route itself uses the app's test client; a test that means "
+            f"dev's buffer is marked shared_buffer, reads it first, puts it back and never clears it.")
+
+
+def _checked_request(call, verb):
+    """`call`, a Playwright request context's method, refusing a write of dev's buffer."""
+    import functools
+
+    @functools.wraps(call)
+    def checked(self, url_or_request, *args, **kwargs):
+        method = verb or kwargs.get("method") or getattr(url_or_request, "method", None) or "GET"
+        _refuse_buffer_write(method, getattr(url_or_request, "url", url_or_request))
+        return call(self, url_or_request, *args, **kwargs)
+    checked.fcc_refuses_buffer_writes = True
+    return checked
+
+
+def _refuse_devs_buffer_writes() -> None:
+    import functools
+
+    try:
+        import requests
+    except ImportError:   # no requests here: nothing of it to check
+        requests = None
+    if requests is not None and not getattr(requests.Session.send, "fcc_refuses_buffer_writes", False):
+        send = requests.Session.send
+
+        @functools.wraps(send)
+        def send_checked(self, request, **kwargs):
+            _refuse_buffer_write(request.method, request.url)
+            return send(self, request, **kwargs)
+        send_checked.fcc_refuses_buffer_writes = True
+        requests.Session.send = send_checked
+    try:
+        from playwright.sync_api import APIRequestContext
+    except ImportError:
+        return
+    for name, verb in (("fetch", None), ("get", "GET"), ("post", "POST"), ("put", "PUT"),
+                       ("patch", "PATCH"), ("delete", "DELETE"), ("head", "HEAD")):
+        call = getattr(APIRequestContext, name)
+        if not getattr(call, "fcc_refuses_buffer_writes", False):
+            setattr(APIRequestContext, name, _checked_request(call, verb))
+
+
+_refuse_devs_buffer_writes()
 
 
 def quiet_heartbeat(page) -> None:

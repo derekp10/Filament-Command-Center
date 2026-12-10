@@ -42,6 +42,13 @@ Offline, the source check:
   No test posts /api/state/buffer (by `.post()`, `.request("POST", ...)` or
   `.fetch(..., method="POST")`) unless it is marked `shared_buffer` or
   ALLOWED_BUFFER_POSTS says why it never reaches dev (K2; B7).
+- Either address is read as Werkzeug reads it: a urljoin as it resolves too,
+  dot segments resolved and runs of '/' made one; and conftest judges each
+  request a test sends through requests (a redirect's hop too) or a Playwright
+  request context as it goes, refusing unsent one that would write dev's
+  buffer however its address was put together (the check of the end check's
+  fixes, N8: a urljoin's `./`, `../` or replaced last segment, and a doubled
+  slash Werkzeug redirects, each read as another path).
 - Every browser context or page a test makes itself (browser.new_context,
   browser.new_page, the new_context fixture, launch_persistent_context) is owned
   by the function that makes it before any page of it loads, or never reaches
@@ -77,7 +84,9 @@ or handler built in a way it can't read here (each is reported, not passed), a
 request to any route other than /api/buffer/clear sent with `page.request` or
 Python's `requests` (and a POST of /api/state/buffer whose address is held in a
 name, or whose method is), an address put together at run time (`.format()`, a
-name holding part of it, a join of a list held in a name), a page loaded inside
+`%`, a PurePosixPath, a name holding part of it, a join of a list held in a
+name: conftest refuses at run time a request a test sends that would write
+dev's buffer, N8), a page loaded inside
 a class's method or by a helper more than one call deep, a context a helper
 makes and returns for its caller to own (the function that makes one owns it),
 a page made by `new_page()` on a browser whose name doesn't say it is one, and
@@ -93,6 +102,8 @@ takes the birth route off (`context.unroute_all()`) before a page loads.
 from __future__ import annotations
 
 import ast
+import itertools
+import posixpath
 import re
 from pathlib import Path
 from urllib.parse import urljoin
@@ -131,6 +142,9 @@ ALLOWED_FETCHES = {
 # Where a test may name /api/buffer/clear: (file, function or None for module level) -> why
 # it never reaches dev's FCC.
 ALLOWED_BUFFER_CLEARS = {
+    ("conftest.py", "devs_buffer_write"): (
+        "it compares the path of a request a test sends with the route, to refuse that request "
+        "unsent (the check of the end check's fixes, N8)"),
     ("test_assignment_logic.py", "test_buffer_clear_endpoint"): (
         "the app's own Flask test client, in this process"),
     ("test_route_table_pin.py", None): "the route table's pin names the route",
@@ -139,6 +153,9 @@ ALLOWED_BUFFER_CLEARS = {
 # Where a test may post /api/state/buffer with no shared_buffer mark: (file, function) -> why
 # it never reaches dev's FCC.
 ALLOWED_BUFFER_POSTS = {
+    ("test_shared_buffer_68_7.py", "test_conftest_refuses_a_buffer_write_unsent"): (
+        "a made-up host (fcc.invalid) that resolves nowhere, and conftest refuses it unsent: it "
+        "proves that refusal"),
     ("test_l316_charact_pulse_state.py", "test_state_buffer_roundtrip_post_then_get"): (
         "the app's own Flask test client, in this process"),
     ("test_l316_charact_pulse_state.py", "test_state_buffer_post_without_key_resets_to_empty"): (
@@ -1092,33 +1109,49 @@ def _docstrings(tree) -> set:
 
 
 def _address_text(node):
-    """The text of an address a test puts together, each part it can't read as '**':
-    _strings_of's, or the pieces of a urljoin, a str.join of a list or tuple written there
-    or a posixpath / os.path join, joined with runs of '/' made one (the end check of Group
-    68, B7: a path split across a urljoin's two pieces was never seen). None when it reads
-    none of them."""
+    """The text of an address a test puts together, each part it can't read as '**', one
+    reading a line: _strings_of's, or the pieces of a urljoin, a str.join of a list or
+    tuple written there or a posixpath / os.path join, joined (the end check of Group 68,
+    B7: a path split across a urljoin's two pieces was never seen). A urljoin is read both
+    as its pieces glued with '/' and as urljoin resolves them, and every reading with runs
+    of '/' made one, and again with its dot segments resolved, as Werkzeug reads a path
+    (the check of the end check's fixes, N8: a base whose last segment urljoin replaces, a
+    `./` or `../` piece, and a doubled slash, which Werkzeug redirects to the merged path
+    and a POST follows, each read as another path). None when it reads none of them."""
+    readings = _address_readings(node)
+    return None if readings is None else "\n".join(readings)
+
+
+def _path_readings(text):
+    """`text` with runs of '/' made one, and again with its dot segments resolved."""
+    flat = re.sub(r"/{2,}", "/", text)
+    return list(dict.fromkeys([flat, posixpath.normpath(flat)])) if flat else [flat]
+
+
+def _address_readings(node):
     text = _strings_of(node, {})
-    if text is not None or not isinstance(node, ast.Call):
-        return text
+    if text is not None:
+        return _path_readings(text)
+    if not isinstance(node, ast.Call):
+        return None
     func = node.func
     name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
 
-    def piece(n):
-        read = _address_text(n)
-        return "**" if read is None else read
+    def pieces(n):
+        return _address_readings(n) or ["**"]
     if name == "urljoin" and len(node.args) >= 2:
-        joined = piece(node.args[0]) + "/" + piece(node.args[1])
+        joined = [j for a in pieces(node.args[0]) for b in pieces(node.args[1]) for j in (a + "/" + b, urljoin(a, b))]
     elif (name == "join" and isinstance(func, ast.Attribute) and isinstance(func.value, ast.Constant)
           and isinstance(func.value.value, str)):
         seq = node.args[0] if node.args else None
         if not isinstance(seq, (ast.List, ast.Tuple)):
             return None
-        joined = func.value.value.join(piece(e) for e in seq.elts)
+        joined = [func.value.value.join(p) for p in itertools.product(*(pieces(e) for e in seq.elts))]
     elif name == "join" and isinstance(func, ast.Attribute) and ast.unparse(func.value) in ("posixpath", "os.path"):
-        joined = "/".join(piece(a) for a in node.args)
+        joined = ["/".join(p) for p in itertools.product(*(pieces(a) for a in node.args))]
     else:
         return None
-    return re.sub(r"/{2,}", "/", joined)
+    return list(dict.fromkeys(r for j in joined for r in _path_readings(j)))
 
 
 def _clear_sites(root: Path, skip=()):
@@ -1201,6 +1234,22 @@ def test_path_joined(base):
     requests.post(base + posixpath.join("/api", "buffer", "clear"))
 
 
+def test_urljoin_last_segment(base):
+    requests.post(urljoin(base + "/api/buffer/x", "clear"))
+
+
+def test_urljoin_dot(base):
+    requests.post(urljoin(base + "/api/buffer/", "./clear"))
+
+
+def test_urljoin_dotdot(base):
+    requests.post(urljoin(base + "/api/state/", "../buffer/clear"))
+
+
+def test_doubled_slash(base):
+    requests.post(base + "/api/" + "/buffer/clear")
+
+
 def test_another_route(base):
     requests.post(base + "/api/buffer_clear_log")
 '''
@@ -1224,7 +1273,25 @@ def test_the_clear_check_reads_an_address_however_it_is_put_together(tmp_path):
             ("test_plain", '    requests.post(base + "/api/buffer/clear")'),
             ("test_split_across_urljoin", '    requests.post(urljoin(base + "/api/buffer/", "clear"))'),
             ("test_joined_pieces", '    requests.post(base + "/".join(["", "api", "buffer", "clear"]))'),
-            ("test_path_joined", '    requests.post(base + posixpath.join("/api", "buffer", "clear"))'))), found
+            ("test_path_joined", '    requests.post(base + posixpath.join("/api", "buffer", "clear"))'),
+            ("test_urljoin_last_segment", '    requests.post(urljoin(base + "/api/buffer/x", "clear"))'),
+            ("test_urljoin_dot", '    requests.post(urljoin(base + "/api/buffer/", "./clear"))'),
+            ("test_urljoin_dotdot", '    requests.post(urljoin(base + "/api/state/", "../buffer/clear"))'),
+            ("test_doubled_slash", '    requests.post(base + "/api/" + "/buffer/clear")'))), found
+
+
+def test_the_address_reader_resolves_a_urljoin_and_dot_segments():
+    """The check of the end check's fixes (N8): a urljoin was read as its two pieces
+    glued with '/', so a base whose last segment urljoin replaces, or a `./` or `../`
+    piece, read as another path; a doubled slash, which Werkzeug answers with a redirect to
+    the merged path that a POST follows, read as written. Each reading now has its dot
+    segments resolved, and a urljoin is read as urljoin resolves it too."""
+    def reads(src):
+        return _address_text(ast.parse(src, mode="eval").body) or ""
+    for src in ('urljoin(base + "/api/state/x", "buffer")', 'urljoin(base + "/api/state/x/", "../buffer")',
+                'base + "/api//state/./buffer"'):
+        assert "api/state/buffer" in reads(src), (src, reads(src))
+    assert "api/state/buffer" not in reads('urljoin(base + "/api/state/", "../buffer_log")')
 
 
 _SHARED_MARK = re.compile(r"\bmark\.shared_buffer\b")
@@ -1727,6 +1794,57 @@ def test_the_context_check_sees_every_way_a_test_makes_one(tmp_path):
         "test_aborts_on_another_page", "test_aborts_after_the_load", "test_owns_a_sibling_page",
         "test_a_second_page_never_owned", "test_persistent_owned_late",
         "test_persistent_page_named_owned_late", "test_aborted_once"]), _context_sites(tmp_path)
+
+
+_REFUSED = [
+    # (method, address, the test marked shared_buffer, refused)
+    ("POST", "http://localhost:8000/api/buffer/clear", False, True),
+    ("POST", "http://localhost:8000/api/buffer/clear", True, True),
+    ("POST", "http://localhost:8000/api/state/buffer", False, True),
+    ("POST", "http://localhost:8000/api/state/buffer", True, False),
+    ("GET", "http://localhost:8000/api/state/buffer", False, False),
+    ("post", "http://127.0.0.1:8000//api//state/./buffer/", False, True),
+    ("POST", "http://localhost:8000/api/state/x/../buffer", False, True),
+    ("POST", "http://localhost:8000/api%2Fbuffer%2Fclear", False, True),
+    ("POST", "http://dev-box.lan:8000/API/Buffer/Clear", False, True),
+    ("POST", "http://localhost:80%30/api/buffer/clear", False, True),
+    ("POST", "/api/buffer/clear", False, True),
+    ("POST", "http://localhost:8100/api/buffer/clear", False, False),
+    ("POST", "http://localhost:8000/api/buffer/clear_log", False, False),
+    ("POST", "http://localhost:8000/api/state/buffers", False, False),
+]
+
+
+@pytest.mark.parametrize("method, url, marked, refused", _REFUSED)
+def test_what_conftest_reads_as_a_write_of_devs_buffer(method, url, marked, refused):
+    """The check of the end check's fixes (N8): the source check reads only an address a
+    test writes out, so conftest also judges each request as it goes: anything to
+    /api/buffer/clear, and a POST of /api/state/buffer from a test not marked
+    shared_buffer, at this run's FCC port on any host (or a relative address, or one whose
+    host or port can't be read), the path read as Werkzeug reads it."""
+    class Item:
+        def get_closest_marker(self, name):
+            return object() if marked and name == "shared_buffer" else None
+
+    assert bool(conftest.devs_buffer_write(method, url, Item())) is refused
+    assert conftest.devs_buffer_write(method, url, None) is None, "outside a test, nothing is refused"
+
+
+def test_conftest_refuses_a_buffer_write_unsent(isolated_page):
+    """requests (a redirect's hop too) and Playwright's request contexts are refused before
+    they send a write of dev's buffer, however its address was put together. Each address
+    names a made-up host, so a refusal that failed could reach nothing."""
+    with pytest.raises(conftest.DevBufferWrite, match="empties the scan buffer"):
+        requests.post(urljoin("http://fcc.invalid:8000/api/state/", "../buffer/clear"), timeout=5)
+    with pytest.raises(conftest.DevBufferWrite, match="replaces the scan buffer"):
+        requests.post("http://fcc.invalid:8000/api/state/%s" % "buffer", json={"buffer": []}, timeout=5)
+    with pytest.raises(conftest.DevBufferWrite, match="empties the scan buffer"):
+        requests.Session().request("post", "http://fcc.invalid:8000/api//buffer/clear", timeout=5)
+    api = isolated_page.context.request
+    with pytest.raises(conftest.DevBufferWrite, match="empties the scan buffer"):
+        api.post("http://fcc.invalid:8000/api/buffer/clear")
+    with pytest.raises(conftest.DevBufferWrite, match="replaces the scan buffer"):
+        api.fetch("/api/state/buffer", method="post", data={"buffer": []})
 
 
 _BIRTH_DOC = "<!doctype html><title>fcc</title>"
