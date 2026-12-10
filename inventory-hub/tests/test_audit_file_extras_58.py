@@ -1030,6 +1030,25 @@ def test_one_undo_puts_both_back_the_filed_group_first(places):
     assert state.UNDO_STACK == []
 
 
+def test_the_filed_group_shares_the_outage_count(env):
+    """Group 69.3: two reads with no answer stop every read after them, the filed
+    group's too, so a Spoolman that isn't answering costs two timeouts, not four."""
+    for sid, slot in ((10, "1"), (11, "2")):
+        add_spool(env, sid, "LR-MDB-1", container_slot=slot)
+    for sid, slot in ((20, "3"), (21, "4")):
+        add_spool(env, sid, "LR-MDB-2", container_slot=slot)
+    start(env, "LR-MDB-1")
+    scan(env, "ID:20")
+    scan(env, "ID:21")
+    assert yes(env)["filed"] == [20, 21]
+    env["fake"].down = True
+    env["fake"].gets.clear()
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Couldn't read 4 spools from Spoolman, so FCC can't tell where they are now. "
+                            "Nothing was undone; try again in a moment.")
+    assert len([p for p in env["fake"].gets if p.startswith("/api/v1/spool/")]) == 2
+
+
 def test_the_undo_asks_about_no_head(places):
     env = places
     _filed_and_parked(env)

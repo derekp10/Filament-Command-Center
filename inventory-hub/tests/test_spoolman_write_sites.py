@@ -443,8 +443,8 @@ WRITE_SITES = {
     # A spool deployed to the deleted head is un-deployed; one on it is unassigned.
     ("logic.py", "perform_toolhead_delete_cascade", "update_spool"):
         (2, "perform_toolhead_delete_cascade"),
-    # A move's restore, a Smart Load ejection's, and a Swap's displaced spool.
-    ("logic.py", "perform_undo", "update_spool"): (3, "perform_undo"),
+    # A legacy record's (no snapshot) location-only restore, and its Smart Load ejection's.
+    ("logic.py", "perform_undo", "update_spool"): (2, "perform_undo"),
     # The writes through FCC's own wrappers (WRAPPER_WRITERS). The audit's park
     # and file loops (_audit_park_locked, _audit_file_extras) are named nowhere
     # in the section, so their anchors are None.
@@ -463,8 +463,9 @@ WRITE_SITES = {
     # where it sat before that slot, or Unassigned.
     ("logic.py", "perform_smart_eject", "logic._move_write"): (1, "perform_smart_eject"),
     ("logic.py", "perform_smart_eject", "logic._swap_out_write"): (1, "perform_smart_eject"),
-    # An audit park's restore, and its filed group's.
-    ("logic.py", "perform_undo", "logic._move_write"): (1, "perform_undo"),
+    # Every restore with a snapshot (a move's, a Smart Load ejection's, a Swap's
+    # displaced spool), an audit park's included (Group 69.2), and its filed group's.
+    ("logic.py", "perform_undo", "logic._move_write"): (3, "perform_undo"),
     ("logic.py", "perform_undo", "logic._undo_filed"): (1, "perform_undo"),
 
     # --- print_deduct.py: print usage and the 🛑 review ---

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -1151,13 +1152,31 @@ def test_an_ordinary_undo_still_says_every_spool(env):
     assert done["msg"].count("is back in CR-CT-1-R1") == 5
 
 
-def test_an_ordinary_undo_with_a_deleted_spool_still_refuses(env):
+def test_an_ordinary_undo_drops_a_deleted_spool_and_names_it(env):
+    """PIN UPDATED DELIBERATELY (Group 69.2): it refused, "Couldn't read #1 from
+    Spoolman", at every press, so a deleted spool blocked this Undo, and every older
+    one, for good. A deleted spool is dropped and named, at the question and the Yes."""
+    _ordinary_move(env, 1, 2)
+    del spools(env)[1]
+    asked = ask_undo(env)
+    assert asked["requires_confirm"] is True, asked
+    assert asked["msg"] == "Undo: put #2 back in CR-CT-1-R1? #1 is no longer in Spoolman."
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [2] and done["dropped"] == [1], done
+    assert "is back in CR-CT-1-R1" in done["msg"] and done["msg"].endswith(". #1 is no longer in Spoolman.")
+    assert spools(env)[2]["location"] == "CR-CT-1-R1" and state.UNDO_STACK == []
+
+
+def test_an_ordinary_undo_whose_every_spool_was_deleted_clears_it(env):
     _ordinary_move(env, 1)
     del spools(env)[1]
     asked = ask_undo(env)
-    assert asked["success"] is False
-    assert asked["msg"] == ("Couldn't read #1 from Spoolman, so FCC can't tell whether this undo changes a "
-                            "printing head. Nothing was undone; try again in a moment.")
+    assert asked["msg"] == ("Undo: #1 is no longer in Spoolman, so nothing from this move can go back. "
+                            "Clear it from Undo?")
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [] and done["dropped"] == [1], done
+    assert done["msg"] == "↩️ Undo: nothing went back. #1 is no longer in Spoolman."
+    assert env["fake"].patches == [] and state.UNDO_STACK == []
 
 
 def test_an_ordinary_undo_still_asks_about_a_head_a_spool_reached(env, monkeypatch):
@@ -1176,3 +1195,212 @@ def test_an_ordinary_records_slot_isnt_checked(env):
     add_spool(env, 9, "LR-MDB-1", container_slot="1")
     done = yes_undo(env)
     assert done["success"] is True and spools(env)[1]["location"] == "LR-MDB-1"
+
+
+# ---------------------------------------------------------------------------
+# Ordinary Undo keeps what it couldn't put back (Group 69.2)
+# ---------------------------------------------------------------------------
+# It took its record off the stack first, so a spool it couldn't put back (a write
+# refused, a read with no answer) was lost to Undo Last Move. It now puts a copy
+# holding only those spools back in the record's own place, the park's rule.
+
+def test_an_ordinary_restore_that_fails_keeps_only_that_spool_on_undo(env, monkeypatch):
+    _ordinary_move(env, 1, 2, 3)
+    (before,) = state.UNDO_STACK
+    asked = ask_undo(env)
+    real_patch = _refuse_writes(env, monkeypatch, 2)
+    done = yes_undo(env, asked)
+    assert done["success"] is False and done["restored"] == [1, 3] and done["retry"] == [2], done
+    assert "nope (test)" in done["msg"] and done["msg"].endswith("Press Undo Last Move again to try it again.")
+    assert spools(env)[2]["location"] == "SHELF-1"
+    (after,) = state.UNDO_STACK
+    assert after["id"] == before["id"] and after["moves"] == {2: "CR-CT-1-R1"}
+    assert list(after["extras"]) == [2] and list(after["labels"]) == [2]
+
+    monkeypatch.setattr(spoolman_api.requests, "patch", real_patch)
+    again = ask_undo(env)
+    assert again["undo_id"] == asked["undo_id"] and again["msg"] == "Undo: put #2 back in CR-CT-1-R1?"
+    assert yes_undo(env, again)["restored"] == [2]
+    assert spools(env)[2]["location"] == "CR-CT-1-R1" and state.UNDO_STACK == []
+
+
+def test_an_ordinary_retry_goes_back_under_a_move_made_meanwhile(env, monkeypatch):
+    _ordinary_move(env, 1, 2)
+    add_spool(env, 7, "SHELF-1")
+    asked = ask_undo(env)
+    real = env["fake"].patch
+
+    def patch(url, json=None, timeout=None, **kw):           # noqa: A002
+        if url.rstrip("/").endswith("/spool/2"):
+            logic._push_undo({"target": "SHELF-1", "moves": {7: "CR"}, "extras": {}, "labels": {},
+                              "summary": "newer", "origin": ""})
+            return _Resp(500, {"message": "nope (test)"})
+        return real(url, json=json, timeout=timeout, **kw)
+
+    monkeypatch.setattr(spoolman_api.requests, "patch", patch)
+    assert yes_undo(env, asked)["retry"] == [2]
+    assert [r["summary"] for r in state.UNDO_STACK] == ["Moved 2 -> SHELF-1", "newer"]
+
+
+def test_an_ordinary_restore_that_landed_and_timed_out_counts(env, monkeypatch):
+    """update_spool's timeout is a READ timeout: the write landed, and is read back."""
+    _ordinary_move(env, 1, 2)
+    asked = ask_undo(env)
+    _lands_but_times_out(env, monkeypatch, 2)
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [1, 2], done
+    assert spools(env)[2]["location"] == "CR-CT-1-R1" and state.UNDO_STACK == []
+    assert any("re-read shows it there: counted as moved" in m for m, _c, _ in env["logs"]), env["logs"]
+
+
+def test_an_ordinary_spool_unreadable_at_the_yes_waits_for_a_retry(env, monkeypatch):
+    _ordinary_move(env, 1, 2)
+    asked = ask_undo(env)
+    end = _blip_reads_of(env, monkeypatch, 2)
+    done = yes_undo(env, asked)
+    assert done["success"] is False and done["restored"] == [1] and done["retry"] == [2], done
+    assert done["msg"] == ("Undo could not put back #2 (could not be read from Spoolman). "
+                           "Press Undo Last Move again to try it again.")
+    assert [p[1] for p in env["fake"].patches] == [1] and spools(env)[2]["location"] == "SHELF-1"
+    end()
+    assert yes_undo(env)["restored"] == [2] and state.UNDO_STACK == []
+
+
+def test_an_ordinary_refusals_words_are_escaped_in_the_log(env, monkeypatch):
+    _ordinary_move(env, 1)
+    asked = ask_undo(env)
+    _refuse_writes(env, monkeypatch, 1, message="<b>no</b>")
+    done = yes_undo(env, asked)
+    assert "<b>no</b>" in done["msg"]
+    assert any("&lt;b&gt;no&lt;/b&gt;" in m for m in errors(env)), errors(env)
+    assert not any("<b>no</b>" in m for m, _c, _ in env["logs"]), env["logs"]
+
+
+def test_a_buffer_moves_spool_rejoins_the_buffer_only_once_it_is_back(env, monkeypatch):
+    for sid in (1, 2):
+        add_spool(env, sid, "CR-CT-1-R1")
+    assert logic.perform_smart_move("SHELF-1", [1, 2], origin="buffer")["status"] == "success"
+    asked = ask_undo(env)
+    real_patch = _refuse_writes(env, monkeypatch, 2)
+    yes_undo(env, asked)
+    assert [b["id"] for b in state.GLOBAL_BUFFER] == [1]
+    monkeypatch.setattr(spoolman_api.requests, "patch", real_patch)
+    yes_undo(env)
+    assert [b["id"] for b in state.GLOBAL_BUFFER] == [2, 1]
+
+
+# ---------------------------------------------------------------------------
+# An outage costs two reads, not one per spool (Group 69.3)
+# ---------------------------------------------------------------------------
+# With Spoolman not answering, each spool's read waited out its own timeout (~3 s),
+# so a 30-spool park took most of the page's 120 s. After two reads in a row with
+# no answer the rest count as unreadable without a read; any answer (a 5xx too)
+# starts the count again. The words stay as they were.
+
+def spool_reads(env):
+    """The spool records read since the fake's GETs were last cleared, by path."""
+    return [p for p in env["fake"].gets if re.fullmatch(r"/api/v1/spool/\d+", p)]
+
+
+def _reads_counted(env, monkeypatch, silent=()):
+    """Counts each spool record read once `on` is set (`reads`, by id); a read of an id
+    in `silent` gets no answer then, as a hung Spoolman's."""
+    real_get = env["fake"].get
+    seen = {"on": False, "reads": []}
+
+    def get(url, timeout=None, **kw):
+        m = re.search(r"/api/v1/spool/(\d+)$", str(url).rstrip("/"))
+        if m and seen["on"]:
+            sid = int(m.group(1))
+            seen["reads"].append(sid)
+            if sid in silent:
+                raise TimeoutError("read timed out (test)")
+        return real_get(url, timeout=timeout, **kw)
+
+    monkeypatch.setattr(spoolman_api.requests, "get", get)
+    return seen
+
+
+def _outage(env):
+    env["fake"].down = True
+    env["fake"].gets.clear()
+
+
+def test_an_outage_at_the_question_reads_two_spools(env):
+    _park_box(env, 6)
+    _outage(env)
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Couldn't read 6 spools from Spoolman, so FCC can't tell where they are now. "
+                            "Nothing was undone; try again in a moment.")
+    assert len(spool_reads(env)) == 2
+    assert env["fake"].patches == [] and len(state.UNDO_STACK) == 1
+
+
+def test_an_outage_mid_batch_reads_two_spools_and_keeps_all_six(env, monkeypatch):
+    _park_box(env, 6)
+    asked = ask_undo(env)
+    _during_the_undo(monkeypatch, lambda: _outage(env))
+    done = yes_undo(env, asked)
+    assert done["msg"] == ("Undo could not put back 6 spools (could not be read from Spoolman). "
+                           "Press Undo Last Move again to try them again.")
+    assert len(spool_reads(env)) == 2
+    assert done["retry"] == [1, 2, 3, 4, 5, 6] and list(state.UNDO_STACK[-1]["moves"]) == [1, 2, 3, 4, 5, 6]
+
+
+def test_two_unanswered_reads_in_a_row_stop_the_reads(env, monkeypatch):
+    _park_box(env, 6)
+    asked = ask_undo(env)
+    seen = _reads_counted(env, monkeypatch, silent={2, 3})
+    _during_the_undo(monkeypatch, lambda: seen.update(on=True))
+    done = yes_undo(env, asked)
+    assert seen["reads"].count(2) == 1 and seen["reads"].count(3) == 1
+    assert not {4, 5, 6} & set(seen["reads"]), seen["reads"]
+    assert done["restored"] == [1] and done["retry"] == [2, 3, 4, 5, 6], done
+    assert list(state.UNDO_STACK[-1]["moves"]) == [2, 3, 4, 5, 6]
+
+
+def test_one_unanswered_read_between_answers_never_stops_the_reads(env, monkeypatch):
+    _park_box(env, 6)
+    asked = ask_undo(env)
+    seen = _reads_counted(env, monkeypatch, silent={2, 4})
+    _during_the_undo(monkeypatch, lambda: seen.update(on=True))
+    done = yes_undo(env, asked)
+    assert done["restored"] == [1, 3, 5, 6] and done["retry"] == [2, 4], done
+
+
+def test_a_5xx_answer_never_stops_the_reads(env, monkeypatch):
+    """A broken record is an answer: the spools after it are read and go back."""
+    _park_box(env, 6)
+    asked = ask_undo(env)
+    real_get = env["fake"].get
+
+    def broken():
+        def get(url, timeout=None, **kw):
+            if re.search(r"/api/v1/spool/(2|3)$", str(url).rstrip("/")):
+                return _Resp(500, {"message": "database is locked (test)"})
+            return real_get(url, timeout=timeout, **kw)
+        monkeypatch.setattr(spoolman_api.requests, "get", get)
+
+    _during_the_undo(monkeypatch, broken)
+    done = yes_undo(env, asked)
+    assert done["restored"] == [1, 4, 5, 6] and done["retry"] == [2, 3], done
+
+
+def test_an_ordinary_undo_in_an_outage_reads_two_spools(env):
+    _ordinary_move(env, 1, 2, 3, 4, 5, 6)
+    _outage(env)
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Couldn't read #1, #2, #3, #4, #5 and #6 from Spoolman, so FCC can't tell whether "
+                            "this undo changes a printing head. Nothing was undone; try again in a moment.")
+    assert len(spool_reads(env)) == 2 and len(state.UNDO_STACK) == 1
+
+
+def test_an_ordinary_undo_with_an_outage_mid_batch_reads_two_and_keeps_all(env, monkeypatch):
+    _ordinary_move(env, 1, 2, 3, 4, 5, 6)
+    asked = ask_undo(env)
+    _during_the_undo(monkeypatch, lambda: _outage(env))
+    done = yes_undo(env, asked)
+    assert done["msg"] == ("Undo could not put back 6 spools (could not be read from Spoolman). "
+                           "Press Undo Last Move again to try them again.")
+    assert len(spool_reads(env)) == 2 and env["fake"].patches == []
+    assert list(state.UNDO_STACK[-1]["moves"]) == [1, 2, 3, 4, 5, 6]

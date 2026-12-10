@@ -3912,6 +3912,12 @@ def _fresh_read_log_limiter():
         recheck = getattr(spoolman_api, "_FIELD_RECHECK", None)
         if isinstance(recheck, dict):
             recheck.update({"started": False, "unchecked": [], "missing": []})
+        # Group 69.3: Undo's count of reads in a row with no answer is per thread, and
+        # pytest runs every test on one: a test that stopped at the cutoff mustn't leave
+        # the next one's Undo reading nothing. (Each Undo step starts it afresh too.)
+        _logic = sys.modules.get("logic")
+        if _logic is not None and callable(getattr(_logic, "_undo_reads_begin", None)):
+            _logic._undo_reads_begin()
 
     _fresh()
     yield

@@ -4,7 +4,8 @@
 **Estimated effort:** MEDIUM–LARGE (~12–20 h, 2–3 sessions, with this project's usual ~30% overrun counted in). This is more than the proposal's ~6–10 h, because grounding found two things: 69.1 is a new window with its own write and question, and 69.2 has to drop deleted spools and keep a record's own spools together. Per member, before the overrun: 69.1 ~4–6 h · 69.2 ~2–3 h · 69.3 ~1–1.5 h · 69.4 ~0.5–1 h · 69.5 ~1–1.5 h · 69.6 ~0.5–4 h, depending on Derek's three answers. On top of that come one review pass and the full run (~70 min).
 **Risk:** **LOW–MEDIUM.** Two writes change. One is Undo: every move's Undo goes through `logic.perform_undo`. The other is a new bulk archive. Both read strictly before they write, and they say what they did. The rest is words, one stock rule and one page fix.
 
-> **Status: TODO, filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Status: IN PROGRESS, started 2026-12-09** on `feature/group-69-audit-undo-unknown` (filed 2026-11-16 by /refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Progress:** 69.4 ✅ (`521c218f`); 69.2 + 69.3 ✅ (the next commit). Left: 69.5a, 69.5b, 69.6a–c, then 69.1 (its window gets a picture before the merge). Each member's tests failed on `e3b293a7` first, as the Tests section asks.
 > Fifth in the recommended order, beside 70 and 71. Before it come 62, then 63, then 64 and 65, then 66, 67 and 68. It is ready to start. It opens with three small calls of Derek's (69.6), asked cold and one at a time. Nothing else waits on him. 69.1's window gets a picture before the merge, because it is a new look.
 > This group holds Undo's leftovers from Group 58's re-review, a one-step way to archive spools that are really lost, the audit panel's words, and three small label and stock calls.
 > Every member was checked against the code on `dev` @ `3388c7d` on 2026-11-16, and all of them are live. Line numbers drift, so re-grep before editing.
@@ -206,6 +207,7 @@ Dev's Spoolman (read on 2026-11-16, a copy of prod as of 2026-11-13) has 301 spo
 - **The words.** "Undo could not put back #57 (could not be read from Spoolman). Press Undo Last Move again to try it again." The answer carries `retry` beside them. One helper builds this for the park's answer and the ordinary one, so the two can't drift apart.
 - **`origin: 'buffer'`** puts a restored spool back at the top of the scan buffer only once its restore lands, on the first try or a retry. `unbuffered` lists only restored spools, as today.
 - **The page** needs no change.
+- **As built (2026-12-10):** the ordinary path reads through `logic._undo_read`, plain `get_spool` plus `read_outcome` (not `get_spool_answer`), so the tests that stand in for `get_spool` still intercept it; a stand-in's None reads as unreadable. A legacy record with no snapshot still restores its location alone, with no read. The ordinary success words are unchanged, plus ". #57 is no longer in Spoolman." when a spool was dropped ("↩️ Undo: nothing went back. …" when nothing else was there). Its Activity Log lines are now escaped (`_audit_esc`), as the park's are; the answer's words stay raw for the toast.
 
 ### 69.3: an outage costs two reads, not one per spool
 - **One counter per request**, kept by the Undo read helper (`_undo_guard_read`, or a thin wrapper it shares with the ordinary path after 69.2). After two reads in a row that get no answer (`get_spool_answer`'s `(None, False)`), the rest count as unreadable without a read.

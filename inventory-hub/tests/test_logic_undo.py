@@ -4,6 +4,8 @@ Moved here from the legacy project-root `tests/` directory (2026-05-12, Group
 16.1) so the regression sweep actually covers it. Covers UNDO_STACK origin
 tracking, buffer-origin restoration, and the live-spool fetch path.
 """
+import html
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -375,9 +377,12 @@ def test_undo_empty_moves_record_no_double_moved(mock_state):
         res = logic.perform_undo()
 
     assert res['success'] is True
+    assert res['msg'] == "↩️ Undo: Moved 1 -> CR"      # the toast's words stay raw
     logged = [c.args[0] for c in state.add_log_entry.call_args_list if c.args]
     line = [m for m in logged if isinstance(m, str) and m.startswith("↩️ Undo:")][-1]
-    assert line == "↩️ Undo: Moved 1 -> CR", f"unexpected legacy render: {line!r}"
+    # Group 69.2: the Activity Log line is HTML, escaped like every other Undo line
+    # (a label holds a filament's name), so it reads as the log shows it.
+    assert html.unescape(line) == "↩️ Undo: Moved 1 -> CR", f"unexpected legacy render: {line!r}"
     assert "moved Moved" not in line
 
 
