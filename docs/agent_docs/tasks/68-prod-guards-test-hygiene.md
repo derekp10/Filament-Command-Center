@@ -11,7 +11,7 @@
 
 No Spoolman write surface changes, except that 68.11's field-definition writes keep what they don't mean to change.
 
-> **Status: DONE — merged to `dev` `MERGE_SHA` on 2026-12-09** (Derek's OK: "Merge, unless something above requires more investigation or refinement of those tools mentioned"), built 2026-12-08 on `feature/group-68-prod-guards-test-hygiene` with two reviews, three checks of their fixes and their runs (`completed-archive.md`). Filed 2026-11-16 (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Status: DONE — merged to `dev` `2c2b360f` on 2026-12-09** (Derek's OK: "Merge, unless something above requires more investigation or refinement of those tools mentioned"), built 2026-12-08 on `feature/group-68-prod-guards-test-hygiene` with two reviews, three checks of their fixes and their runs (`completed-archive.md`). Filed 2026-11-16 (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Grounded 2026-11-17**, read-only, on `dev` @ `95531a6`. No script, app, container, Spoolman or printer was run or asked. Every member is still live except 68.3. Three parts are only partly as written:
 > - **68.6's picture of dev predates dev's 2026-11-13 refresh from prod.** Dev's review cards and fetch queue were emptied that day, and its records now hold spools on the heads, so the next print end would make dev charge its own copies (still never prod).
 > - **68.1's "a 200 that isn't JSON raises"** in `migrate_filament_attributes.py` holds only for JSON of the wrong shape. Since requests 2.27 (this PC has 2.32 and 2.33) a decode error is a `RequestException`, which the script catches and calls a "Network error".
