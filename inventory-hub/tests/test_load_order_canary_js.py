@@ -99,8 +99,11 @@ What it catches:
   - template constructs it can't model (a <script> inside {% if %} / {% for %},
     a block opened inside a tag included, Jinja control flow in an inline
     script or in a <script>'s tag, an {% include %} inside a tag, an async /
-    defer / module script, a CDN library it doesn't know), which fail loudly
-    with "teach the canary".
+    defer / module script, a CDN library it doesn't know, a Jinja tag inside
+    an HTML comment (the end check of Group 68, B8) or inside any other span
+    it skips, an inert element's content or a data block's body, and a
+    comment or an inert element a template leaves open at its end (the check
+    of the end check's fixes, N11)), which fail loudly with "teach the canary".
 
 What it can't see:
   - code paths the stub's DOM doesn't take. It holds the templates' elements
@@ -353,14 +356,14 @@ _INTEGRATION = {"foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext
 def _comment_end(text: str, start: int) -> int:
     """Where a comment that opened just before `start` ends, as the HTML tokenizer reads
     it: past its '-->' or '--!>', and at once for '<!-->' and '<!--->' (the check of the
-    review's fixes, K5)."""
+    review's fixes, K5); -1 when it has no end in this template."""
     if text.startswith(">", start):
         return start + 1
     if text.startswith("->", start):
         return start + 2
     ends = [(at, len(mark)) for mark in ("-->", "--!>") for at in (text.find(mark, start),) if at >= 0]
     if not ends:
-        return len(text)
+        return -1   # no end in this template (N11)
     at, size = min(ends)
     return at + size
 
@@ -605,6 +608,12 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
         line = _line(text, m.start())
         if m.group(0) == "<!--":
             end = _comment_end(text, m.end())
+            if end < 0:
+                raise CanaryCannotRead(
+                    f"{here}:{line}: this HTML comment has no end in {here}, so in the page it runs on into "
+                    f"what follows the template (in whatever includes it), hiding what the canary reads "
+                    f"there (the check of the end check's fixes, N11); end it in {here}, or {_TEACH} "
+                    f"(read_page_scripts) how to read it.")
             jinja = text.find("{%", m.end(), end)
             if jinja >= 0:
                 # The end check of Group 68 (B8): Jinja knows nothing of HTML comments.
@@ -658,7 +667,15 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
                 continue
             dom.start(tag, _dom_attributes(tag_attrs), tag in _INERT, slash)
             if tag in _INERT:
+                content_at = pos
                 pos = _skip_element(text, m.start(), tag)
+                if pos < 0:
+                    raise CanaryCannotRead(
+                        f"{here}:{line}: this <{tag}> has no </{tag}> in {here}, so in the page its content "
+                        f"runs on into what follows the template (in whatever includes it), which the "
+                        f"canary reads as live (the check of the end check's fixes, N11); close it in "
+                        f"{here}, or {_TEACH} (read_page_scripts) how to read it.")
+                _no_skipped_jinja(text, content_at, pos, here, line, f"a <{tag}>")
             continue
         closed_tag = _SCRIPT_CLOSE.search(text, scanned[0]) if scanned else None
         if not closed_tag:
@@ -689,7 +706,10 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
                 f'{where}: a <script type="module"> runs once the page is parsed, in a scope of its own; '
                 f"{_TEACH} (read_page_scripts) how to load it.")
         if kind and kind not in _JS_TYPES:
-            continue  # a data block (type="application/json" and the like): never run
+            # a data block (type="application/json" and the like): never run
+            _no_skipped_jinja(text, opened_end, closed_tag.start(), here, line,
+                              f'a data block (<script type="{kind}">)')
+            continue
         parsed = {"dom": dom.spec, "dom_at": dom.script_here()}
         if "src" in attrs:
             scripts.append(dict(_src_script((attrs["src"] or "").strip(), static, where), **parsed))
@@ -716,15 +736,31 @@ def _read_template(templates: Path, static: Path, rel: str, scripts: list, insid
         })
 
 
+def _no_skipped_jinja(text: str, start: int, end: int, here: str, line: int, what: str) -> None:
+    """Refuse a {% between `start` and `end`, a span the reader skips (`what`, opened at `line`).
+
+    The check of the end check's fixes (N11): Jinja knows nothing of HTML, so an {% if %} or
+    {% for %} opened in an inert element's content or a data block's body still decides what
+    the page holds, and an included template can end the element early. (A comment's: B8.)"""
+    jinja = text.find("{%", start, end)
+    if jinja >= 0:
+        raise CanaryCannotRead(
+            f"{here}:{_line(text, jinja)}: a {{% sits inside {what} (from {here}:{line}), whose content the "
+            f"canary skips, while Jinja runs it all the same: an {{% if %}} or {{% for %}} opened there "
+            f"still decides what the page holds, and an included template can end it early; write the "
+            f"Jinja tag outside it, or {_TEACH} (read_page_scripts) how to read it.")
+
+
 def _skip_element(text: str, start: int, tag: str) -> int:
-    """The end of an element whose content never runs as script (nested <template>s too)."""
+    """The end of an element whose content never runs as script (nested <template>s too);
+    -1 when it has no end in this template."""
     pattern = re.compile(r"<(/?)" + tag + r"\b[^>]*>", re.I)
     depth = 0
     for m in pattern.finditer(text, start):
         depth += -1 if m.group(1) else 1
         if depth == 0:
             return m.end()
-    return len(text)
+    return -1   # no end in this template (N11)
 
 
 def _src_script(src: str, static: Path, where: str) -> dict:
@@ -4236,6 +4272,29 @@ def test_a_failure_names_its_template_line(tmp_path):
     pytest.param({"page.html": "<!-- {% include 'part.html' %} -->\n",
                   "part.html": "<!-- the part -->\n<script>var a = 1;</script>\n"},
                  "sits inside an HTML comment", id="include-in-an-html-comment"),
+    # The check of the end check's fixes (N11): B8's rule held for a comment only. Jinja runs a
+    # tag inside any span the reader skips (an inert element's content, a data block's body),
+    # and a comment or an inert element a part leaves open runs on into what includes it.
+    # RED on fbb20bef: each read as plain.
+    pytest.param({"page.html": "<noscript>{% if on %}</noscript>\n<script>var a = 1;</script>\n"
+                               "<noscript>{% endif %}</noscript>\n"},
+                 "sits inside a <noscript>", id="if-in-a-noscript"),
+    pytest.param({"page.html": "<title>{% for x in xs %}</title>\n<script>var a = 1;</script>\n"
+                               "<title>{% endfor %}</title>\n"},
+                 "sits inside a <title>", id="for-in-a-title"),
+    pytest.param({"page.html": "<textarea>{% include 'part.html' %}</textarea>\n",
+                  "part.html": "</textarea><script>var a = 1;</script><textarea>\n"},
+                 "sits inside a <textarea>", id="include-in-a-textarea"),
+    pytest.param({"page.html": '<script type="text/x-template">{% if on %}</script>\n<script>var a = 1;</script>\n'
+                               '<script type="text/x-template">{% endif %}</script>\n'},
+                 "sits inside a data block", id="if-in-a-data-block"),
+    pytest.param({"page.html": "{% include 'open.html' %}{% include 'part.html' %}-->\n",
+                  "open.html": "<!-- a comment this part leaves open\n",
+                  "part.html": "<script>var a = 1;</script>\n"},
+                 "has no end in templates/open.html", id="comment-left-open-in-a-part"),
+    pytest.param({"page.html": "{% include 'open.html' %}<script>var a = 1;</script></noscript>\n",
+                  "open.html": "<noscript>\n"},
+                 "has no </noscript> in templates/open.html", id="noscript-left-open-in-a-part"),
 ])
 def test_the_reader_refuses_what_it_cannot_model(tmp_path, files, words):
     templates = _templates(tmp_path, files)
