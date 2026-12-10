@@ -1,0 +1,175 @@
+"""Group 69.6a's page half: a scan's `label_cleared` is toasted, and the Activity Log
+line's 🏷️ Flag it again flags the label again.
+
+Hermetic, so it runs under --offline: test_scanner_safe_dialogs_61_js's `page61` (the
+real overlay_mount.js, inv_core.js, inv_cmd.js and the scan accumulator), with the real
+inv_backlog.js, whose one delegated click (window.fccReflagClick) presses the button. The
+line is the server's own (routes_scan._label_cleared_words, through the real route on
+the fake Spoolman in test_label_scan_says_69_6a.py); here it is drawn into #live-logs as
+the log draws it, and the button is pressed by a real mouse.
+
+RED on e3b293a7 unless a test says it pins what was already right.
+"""
+from __future__ import annotations
+
+import pytest
+
+from test_scanner_safe_dialogs_61_js import MODULES, page61  # noqa: F401  (page61: the fixture)
+
+CLEARED = ("Confirmed Spool #57's label, so its “needs a new label” flag is cleared. A new label reads "
+           "“Some Brand · Red · PLA”. If the one you scanned doesn't, press 🏷️ Flag it again on its "
+           "Activity Log line.")
+LINE = ("🏷️ Confirmed Spool #57's label, so its “needs a new label” flag is cleared. A new label reads "
+        "“Some Brand · Red · PLA”. If the one you scanned doesn't, press Flag it again. "
+        '<button type="button" class="btn btn-sm btn-outline-warning ms-2 py-0 px-1 fcc-reflag-btn" '
+        'data-reflag-type="spool" data-reflag-id="57">🏷️ Flag it again</button>')
+AGAIN = "Spool #57 needs a new label again, so it is back in the 🏷️ Label Backlog."
+BUTTON = "#live-logs .fcc-reflag-btn"
+
+# Each toast's words, kind and how long it stays (showToast's own `dismiss` timer).
+TOASTS = r"""() => {
+    window.__toastMs = [];
+    const plain = window.setTimeout;
+    window.setTimeout = (fn, ms, ...rest) => {
+        if (fn && fn.name === 'dismiss') window.__toastMs.push(ms);
+        return plain(fn, ms, ...rest);
+    };
+}"""
+SAID = """() => Array.from(document.querySelectorAll('.toast-msg'))
+    .map((t) => [t.innerText, t.className.replace('toast-msg ', '')])"""
+
+# /api/print_queue/set_flag, answered by the test: `__flagAnswer` (null: no answer).
+FLAG_ROUTE = r"""(answer) => {
+    window.__flags = [];
+    window.__flagAnswer = answer;
+    window.__flagHeld = false;
+    const before = window.fetch;
+    window.fetch = (url, opts) => {
+        if (String(url).indexOf('/api/print_queue/set_flag') === -1) return before(url, opts);
+        window.__flags.push(JSON.parse(opts.body));
+        if (window.__flagAnswer === null) return Promise.reject(new TypeError('Failed to fetch'));
+        const answered = Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(window.__flagAnswer) });
+        if (!window.__flagHeld) return answered;
+        return new Promise((resolve) => { window.__flagRelease = () => resolve(answered); });
+    };
+}"""
+
+
+@pytest.fixture
+def board(page61):
+    """page61, with each toast's words, kind and time noted. (Not `page`: the offline
+    guard skips every test that asks for a fixture of that name, the live dashboard's.)"""
+    page61.evaluate(TOASTS)
+    return page61
+
+
+def scanned(page, answer, text="ID:57"):
+    page.evaluate("([t, a]) => { window.__answers[t] = a; window.processScan(t, 'barcode'); }", [text, answer])
+    page.wait_for_function("() => !state.processing")
+
+
+def with_the_line(page, answer=None, where="live-logs"):
+    """The backlog module, and the server's line drawn as the log draws it."""
+    page.add_script_tag(content=(MODULES / "inv_backlog.js").read_text(encoding="utf-8"))
+    page.evaluate("([line, where]) => { document.body.insertAdjacentHTML('beforeend',"
+                  " '<div id=\"' + where + '\"><div class=\"log-entry\">' + line + '</div></div>'); }", [LINE, where])
+    page.evaluate(FLAG_ROUTE, {"success": True, "msg": AGAIN} if answer is None else answer)
+
+
+# --- the scan's answer ------------------------------------------------------------------------
+
+def test_a_scan_that_cleared_a_flag_says_so_for_seven_seconds(board):
+    scanned(board, {"type": "spool", "id": 57, "display": "#57 Red", "color": "72071C", "remaining_weight": 500,
+                   "label_cleared": CLEARED})
+    board.wait_for_selector(".toast-msg.toast-warning")
+    assert [CLEARED, "toast-warning"] in board.evaluate(SAID)
+    assert 7000 in board.evaluate("window.__toastMs")
+    # It still joins the scan buffer, as any spool scan does.
+    assert board.evaluate("state.heldSpools.map((s) => s.id)") == [57]
+
+
+def test_it_is_said_in_drop_mode_too(board):
+    """The server has written it whatever the scan does next."""
+    board.evaluate("() => { state.dropMode = true; }")
+    scanned(board, {"type": "spool", "id": 57, "display": "#57 Red", "color": "72071C", "remaining_weight": 500,
+                   "label_cleared": CLEARED})
+    board.wait_for_selector(".toast-msg.toast-warning")
+    assert [CLEARED, "toast-warning"] in board.evaluate(SAID)
+
+
+def test_a_fil_scan_that_cleared_a_flag_says_so_too(board):
+    words = CLEARED.replace("Spool #57's label", "Filament #12's label and sample")
+    scanned(board, {"type": "filament", "id": 12, "display": "Red", "label_cleared": words}, text="FIL:12")
+    board.wait_for_selector(".toast-msg.toast-warning")
+    assert [words, "toast-warning"] in board.evaluate(SAID)
+
+
+def test_a_scan_with_nothing_cleared_toasts_nothing(board):
+    """A pin."""
+    scanned(board, {"type": "spool", "id": 57, "display": "#57 Red", "color": "72071C", "remaining_weight": 500})
+    board.wait_for_timeout(100)
+    assert not [t for t in board.evaluate(SAID) if "Flag it again" in t[0]]
+
+
+# --- 🏷️ Flag it again -------------------------------------------------------------------------
+
+def test_flag_it_again_posts_the_flag_and_says_so(board):
+    with_the_line(board)
+    board.click(BUTTON)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-success')")
+    assert board.evaluate("window.__flags") == [{"id": 57, "type": "spool", "say": True}]
+    assert [AGAIN, "toast-success"] in board.evaluate(SAID)
+
+
+def test_a_double_click_asks_once(board):
+    with_the_line(board)
+    board.dblclick(BUTTON)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-success')")
+    board.wait_for_timeout(100)
+    assert board.evaluate("window.__flags") == [{"id": 57, "type": "spool", "say": True}]
+
+
+def test_a_press_while_one_is_out_asks_nothing(board):
+    with_the_line(board)
+    board.evaluate("() => { window.__flagHeld = true; }")
+    board.click(BUTTON)
+    board.wait_for_timeout(750)          # past a double click: a person's second press
+    board.click(BUTTON)
+    board.evaluate("() => window.__flagRelease()")
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-success')")
+    assert len(board.evaluate("window.__flags")) == 1
+
+
+def test_a_refusal_is_said_for_seven_seconds(board):
+    with_the_line(board, {"success": False, "msg": "Spoolman refused it: database is locked"})
+    board.click(BUTTON)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-warning')")
+    assert ["Couldn't flag Spool #57 for a new label again: Spoolman refused it: database is locked",
+            "toast-warning"] in board.evaluate(SAID)
+    assert 7000 in board.evaluate("window.__toastMs")
+
+
+def test_no_answer_says_it_may_not_be_flagged(board):
+    with_the_line(board, answer=None)
+    board.evaluate("() => { window.__flagAnswer = null; }")
+    board.click(BUTTON)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-warning')")
+    assert ["FCC didn't answer, so Spool #57 may not be flagged for a new label again. Press Flag it again in a moment.",
+            "toast-warning"] in board.evaluate(SAID)
+
+
+def test_from_the_log_pills_list_its_words_are_said_on_the_list_too(board):
+    """The 📡 pill's list covers the toast layer, as for the audit report's 📝."""
+    with_the_line(board, where="fcc-log-pill-overlay")
+    board.evaluate("() => { window.__pill = []; window.logPillNotice = (m) => window.__pill.push(m); }")
+    board.click("#fcc-log-pill-overlay .fcc-reflag-btn")
+    board.wait_for_function("() => window.__pill.length === 2")
+    assert board.evaluate("window.__pill") == ["", AGAIN]
+
+
+def test_a_button_outside_the_log_does_nothing(board):
+    """A pin of the delegated click's reach: only the log's own lines."""
+    with_the_line(board, where="somewhere-else")
+    board.click("#somewhere-else .fcc-reflag-btn")
+    board.wait_for_timeout(100)
+    assert board.evaluate("window.__flags") == []

@@ -278,6 +278,7 @@
             '✔️ Mark Printed takes a row off by hand. Click a row\'s colour, number or name to open it.',
             'Scan a new label to confirm it: its row leaves the list within a few seconds. A spool\'s label also puts that spool in your scan buffer, so a place\'s label scanned next files them all there.',
             'Keep this window open while you label a batch, and scan each label as it goes on.',
+            'Outside an audit, a label scanned anywhere confirms it, and the Activity Log says what a new label reads. If you scanned an old label by mistake, its line\'s 🏷️ Flag it again puts the spool or filament back on this list.',
         ],
     });
 })();

@@ -672,6 +672,33 @@ def test_audit_report_window_is_readable(page: Page, base_url: str, assert_contr
 
 
 @pytest.mark.usefixtures("require_server")
+def test_the_label_lines_flag_it_again_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 69.6a: the 🏷️ Flag it again button on the WARNING line a label read writes when
+    it cleared a "needs a new label" flag, on the Activity Log's dark rows, at rest and
+    hovered. The line is the server's own words (test_label_scan_says_69_6a.py), drawn as
+    the heartbeat draws it; nothing is sent."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_label_scan_says_69_6a_js import LINE
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window._renderLogsPayload === 'function' && typeof state !== 'undefined'")
+    row = {"time": "01:12:13", "type": "WARNING", "color": "ffaa00", "msg": LINE}
+    page.evaluate("(row) => window._renderLogsPayload({ logs: [row], status: { spoolman: true } }, true)", row)
+    logs = page.locator("#live-logs")
+    expect(logs.locator(".fcc-reflag-btn")).to_have_count(1)
+    assert_contrast(logs)
+    scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(logs, min_ratio=100))
+    assert "Flag it again" in scored and "Confirmed Spool #57" in scored, scored   # (each text cut short)
+    settled = "(sel) => document.querySelector(sel).getAnimations().length === 0"
+    logs.locator(".fcc-reflag-btn").hover()
+    page.wait_for_timeout(50)
+    page.wait_for_function(settled, arg="#live-logs .fcc-reflag-btn")
+    assert_contrast(logs)
+
+
+@pytest.mark.usefixtures("require_server")
 def test_legacy_picker_during_an_audit_is_readable(page: Page, base_url: str, assert_contrast):
     """Group 58, Derek's second look (builder B, Q3): the legacy shared-label picker over the
     audit panel, its spools under where each stands in the audit, its line naming the

@@ -37,6 +37,7 @@ import spoolman_api  # type: ignore
 import logic  # type: ignore
 import external_parsers  # type: ignore
 import weigh_stamps  # type: ignore
+import labels_csv  # type: ignore  # Group 69.6a: what a label says (label_words)
 
 from app_core import app
 
@@ -1731,14 +1732,41 @@ def _audit_find_how(source, text):
     return ""
 
 
+REFLAG_BUTTON = ('<button type="button" class="btn btn-sm btn-outline-warning ms-2 py-0 px-1 fcc-reflag-btn" '
+                 'data-reflag-type="{kind}" data-reflag-id="{iid}">🏷️ Flag it again</button>')
+
+
+def _label_cleared_words(kind, iid, record):
+    """(Activity Log line, toast words) for a label read that cleared a "needs a new
+    label" flag. Group 69.6a (Derek, 2026-12-09): a scan still confirms the label,
+    as the Label Backlog's own workflow needs (a new label reads ID:57, as the old one
+    did), but it says so, names what a new label reads, so a person can tell whether
+    the one they scanned is it, and offers Flag it again: the line's button, which
+    posts /api/print_queue/set_flag with `say` (inv_backlog.js). The words name the
+    label from Spoolman's own fields, so the log line escapes them."""
+    fil = (record.get('filament') if kind == 'spool' else record) if isinstance(record, dict) else None
+    reads = labels_csv.label_words(fil)
+    noun = "Spool" if kind == 'spool' else "Filament"
+    what = "label" if kind == 'spool' else "label and sample"
+    said = (f"Confirmed {noun} #{iid}'s {what}, so its “needs a new label” flag is cleared. "
+            f"A new label reads “{reads}”.")
+    log = (f"🏷️ {state.esc(said)} If the one you scanned doesn't, press Flag it again."
+           + " " + REFLAG_BUTTON.format(kind=kind, iid=int(iid)))
+    toast = f"{said} If the one you scanned doesn't, press 🏷️ Flag it again on its Activity Log line."
+    return log, toast
+
+
 def _verify_spool_label(sid, data, source, text, quiet=False):
-    """A real label read confirms the label: 'verified', 'failed' (Spoolman said no,
-    with an ERROR line), 'already' (it was confirmed before this read), or None when
-    this wasn't a label read. `quiet` logs only a flip: an audit walks a shelf, and
-    the log keeps 50 lines. `data` is the spool's record."""
+    """A real label read confirms the label: 'verified', 'cleared' (Group 69.6a: it
+    was flagged for a new label, which this read cleared, said in a WARNING line
+    with Flag it again), 'failed' (Spoolman said no, with an ERROR line), 'already'
+    (it was confirmed before this read), or None when this wasn't a label read.
+    `quiet` logs only a flip: an audit walks a shelf, and the log keeps 50 lines.
+    `data` is the spool's record."""
     if not _is_label_read(source, text):
         return None
     extra = data.get('extra', {})
+    flagged = spoolman_api.label_flag(extra) is True
     raw_flag = extra.get('needs_label_print')
     # Tri-state: True = needs print, False = positively verified,
     # null/missing = unknown (legacy record predating the feature,
@@ -1762,6 +1790,9 @@ def _verify_spool_label(sid, data, source, text, quiet=False):
         return 'already'
     extra['needs_label_print'] = False
     if spoolman_api.update_spool(sid, {'extra': extra}):
+        if flagged:
+            state.add_log_entry(_label_cleared_words('spool', sid, data)[0], "WARNING", "ffaa00")
+            return 'cleared'
         state.add_log_entry(f"✔️ Spool #{sid} Label Verified", "SUCCESS", "00ff00")
         return 'verified'
     # Surface the actual Spoolman rejection body so the
@@ -2016,7 +2047,8 @@ def api_identify_scan():
         data = spoolman_api.get_spool(sid)
         label_already_verified = False  # response flag — see L128 at _verify_spool_label
         if data:
-            label_already_verified = _verify_spool_label(sid, data, source, text) == 'already'
+            verdict = _verify_spool_label(sid, data, source, text)
+            label_already_verified = verdict == 'already'
 
             info = spoolman_api.format_spool_display(data)
             
@@ -2050,6 +2082,10 @@ def api_identify_scan():
                 "deployed_to": sloc if is_ghost else None,
                 "label_already_verified": label_already_verified
             }
+            # Group 69.6a: a label read cleared its "needs a new label" flag; the page
+            # toasts these words for 7 s (its Activity Log line has Flag it again).
+            if verdict == 'cleared':
+                answer['label_cleared'] = _label_cleared_words('spool', sid, data)[1]
             # Group 58, section 8: a lost spool has turned up. It joins the buffer
             # as any scanned spool does, so the next scan says where it goes; the
             # page toasts `lost_msg` for 7 s. (In an audit it is an Extra.)
@@ -2083,10 +2119,12 @@ def api_identify_scan():
         spoolman_api.forget_read_outcomes()
         data = spoolman_api.get_filament(fid)
         label_already_verified = False  # response flag — see L128 (spool branch)
+        label_cleared = None            # Group 69.6a: the toast's words, when a read cleared a flag
         if data:
             if source == 'barcode' and text.strip().upper().startswith('FIL:'):
                 extra = data.get('extra', {})
                 raw_flag = extra.get('needs_label_print')
+                flagged = spoolman_api.label_flag(extra) is True   # Group 69.6a
                 # Tri-state semantics — see spool branch above for rationale.
                 already_verified = (
                     raw_flag is False or raw_flag == 'false' or raw_flag == 'False'
@@ -2101,7 +2139,12 @@ def api_identify_scan():
                     # code now matches the message.
                     extra['sample_printed'] = True
                     if spoolman_api.update_filament(fid, {'extra': extra}):
-                        state.add_log_entry(f"✔️ Filament #{fid} Label & Sample Verified", "SUCCESS", "00ff00")
+                        if flagged:
+                            # Group 69.6a: FIL: follows ID: (Derek, 2026-12-09).
+                            _log, label_cleared = _label_cleared_words('filament', fid, data)
+                            state.add_log_entry(_log, "WARNING", "ffaa00")
+                        else:
+                            state.add_log_entry(f"✔️ Filament #{fid} Label & Sample Verified", "SUCCESS", "00ff00")
                     else:
                         # Surface Spoolman rejection body — Item 6 regression
                         # for FIL:126 silent-fail.
@@ -2118,7 +2161,10 @@ def api_identify_scan():
                     label_already_verified = True
 
             name = data.get('name', 'Unknown Filament')
-            return jsonify({"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified})
+            answer = {"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified}
+            if label_cleared:
+                answer['label_cleared'] = label_cleared
+            return jsonify(answer)
 
         # Group 67.1: as the spool branch, a read that reached no filament is said so.
         if spoolman_api.couldnt_read('filament', fid):

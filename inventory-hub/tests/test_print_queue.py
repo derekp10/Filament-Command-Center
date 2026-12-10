@@ -95,9 +95,12 @@ def test_identify_scan_barcode_clears_flag(client):
         args, _ = mock_update.call_args
         assert args[1]['extra']['needs_label_print'] is False
         
-        # Check success log
+        # Check success log. PIN UPDATED DELIBERATELY (Group 69.6a): the spool was
+        # flagged, so its one line says the flag is cleared, with Flag it again.
         mock_log.assert_called_once()
-        assert "Label Verified" in mock_log.call_args[0][0]
+        assert "flag is cleared" in mock_log.call_args[0][0]
+        assert "fcc-reflag-btn" in mock_log.call_args[0][0]
+        assert "Flag it again" in data['label_cleared']
 
 def test_identify_scan_barcode_filament(client):
     """Test that a physical barcode scan on a filament clears

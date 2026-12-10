@@ -374,3 +374,53 @@ document.addEventListener('inventory:sync-pulse', () => {
     // most 5 s later while you're active, instead of re-reading Spoolman's whole
     // spool and filament lists for every one of them.
 });
+
+// Group 69.6a: the 🏷️ Flag it again button on the Activity Log line a label read
+// writes when it cleared a "needs a new label" flag (routes_scan._label_cleared_words;
+// Derek, 2026-12-09: keep the rule, say so, and give a way back). The line holds the
+// button itself (the audit report's 📝 pattern), so it is in #live-logs and in the
+// 📡 pill's list alike: one delegated click posts /api/print_queue/set_flag
+// {id, type, say: true}, which flags the label again and writes its own line, and
+// toasts the answer's words, which the pill's list also shows on its own line (its
+// overlay covers the toast layer). A press while one is out for that record asks
+// nothing, and neither does the second click of a double click (`detail` 2). A real
+// <button>: a person's Enter or Space presses it by the scan accumulator's rules
+// (personMayPress). The click is window.fccReflagClick, so a hermetic harness can
+// press it (tests/test_label_scan_says_69_6a_js.py).
+(() => {
+    const out = new Set();
+    const say = (msg, ok, fromPill) => {
+        showToast(msg, ok ? 'success' : 'warning', ok ? 4000 : 7000);
+        if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice(msg);
+    };
+    window.fccReflagClick = (e) => {
+        const t = e.target && e.target.closest ? e.target : null;
+        const btn = t ? t.closest('.fcc-reflag-btn') : null;
+        if (!btn || !btn.closest('#live-logs, #fcc-log-pill-overlay')) return;
+        e.preventDefault();
+        if (e.detail > 1) return;
+        const type = btn.getAttribute('data-reflag-type') === 'filament' ? 'filament' : 'spool';
+        const id = parseInt(btn.getAttribute('data-reflag-id'), 10);
+        const key = `${type}:${id}`;
+        if (!Number.isFinite(id) || out.has(key)) return;
+        out.add(key);
+        const fromPill = !!btn.closest('#fcc-log-pill-overlay');
+        if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice('');
+        const noun = type === 'filament' ? 'Filament' : 'Spool';
+        (window.fetchT || fetch)('/api/print_queue/set_flag', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, type, say: true }),
+        })
+            .then((r) => r.json())
+            .then((res) => {
+                if (res && res.success) say(String(res.msg || `${noun} #${id} needs a new label again.`), true, fromPill);
+                else say(`Couldn't flag ${noun} #${id} for a new label again: `
+                    + String((res && res.msg) || 'FCC gave no reason.'), false, fromPill);
+            }, () => say(`FCC didn't answer, so ${noun} #${id} may not be flagged for a new label again. `
+                + 'Press Flag it again in a moment.', false, fromPill))
+            .catch((err) => console.error(err))
+            .finally(() => out.delete(key));
+    };
+    document.addEventListener('click', (e) => window.fccReflagClick(e));
+})();

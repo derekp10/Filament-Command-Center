@@ -71,6 +71,22 @@ def get_best_hex(item_data):
             if seg: return seg
     return item_data.get('color_hex', '')
 
+def label_words(filament):
+    """What a spool's or a filament's printed label says, from the columns the label
+    CSV writes for it: its Brand, Color and Type, emoji spelled as the label prints
+    them ("Prusament · Galaxy Black · Silk PLA"). Group 69.6a (Derek, 2026-12-09:
+    "Possibly even list what the new label should say. so user can confirm if a new
+    label is present"): a scan that clears a "needs a new label" flag names it.
+    `filament` is the filament record; a spool's nests it."""
+    fil = filament if isinstance(filament, dict) else {}
+    vendor = fil.get('vendor') if isinstance(fil.get('vendor'), dict) else {}
+    extra = fil.get('extra') if isinstance(fil.get('extra'), dict) else {}
+    brand = sanitize_label_text(vendor.get('name', 'Unknown') if vendor else 'Unknown')
+    color = sanitize_label_text(get_color_name(dict(fil, extra=extra)))
+    kind = sanitize_label_text(get_smart_type(fil.get('material', 'Unknown'), extra))
+    return " · ".join(str(p).strip() for p in (brand, color, kind) if str(p or '').strip())
+
+
 def sanitize_label_text(text):
     if not isinstance(text, str): return str(text)
     # 🛠️ EMOJI TRANSLATION MAP — keys are the BARE base code points. Each is

@@ -198,6 +198,9 @@ def api_print_queue_set_flag():
     data = request.get_json(silent=True) or {}
     item_id = data.get('id')
     item_type = data.get('type')
+    # Group 69.6a: the Activity Log's 🏷️ Flag it again (after a label read cleared a
+    # flag) asks for words and a log line; a queue add (window.addToQueue) doesn't.
+    say = data.get('say') is True
 
     if item_id in (None, '') or not item_type:
         return jsonify({"success": False, "msg": "Missing ID or Type"})
@@ -206,6 +209,13 @@ def api_print_queue_set_flag():
         item_id = int(item_id)
     except (ValueError, TypeError):
         return jsonify({"success": False, "msg": "Legacy IDs cannot be flagged. Please scan."})
+
+    def _flagged_again(noun):
+        if not say:
+            return jsonify({"success": True})
+        msg = f"{noun} #{item_id} needs a new label again, so it is back in the 🏷️ Label Backlog."
+        state.add_log_entry(f"🏷️ {msg}", "INFO", "00ccff")
+        return jsonify({"success": True, "msg": msg})
 
     try:
         # Group 67.1: as mark_printed (its mirror).
@@ -216,7 +226,7 @@ def api_print_queue_set_flag():
             ex = sd.get('extra', {})
             ex['needs_label_print'] = True
             if spoolman_api.update_spool(item_id, {'extra': ex}):
-                return jsonify({"success": True})
+                return _flagged_again("Spool")
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
             state.logger.error(f"set_flag: spool {item_id} update failed: {err}")
             return jsonify({"success": False, "msg": spoolman_api.refusal_words(err)})
@@ -227,7 +237,7 @@ def api_print_queue_set_flag():
             ex = fd.get('extra', {})
             ex['needs_label_print'] = True
             if spoolman_api.update_filament(item_id, {'extra': ex}):
-                return jsonify({"success": True})
+                return _flagged_again("Filament")
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
             state.logger.error(f"set_flag: filament {item_id} update failed: {err}")
             return jsonify({"success": False, "msg": spoolman_api.refusal_words(err)})

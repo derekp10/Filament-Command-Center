@@ -4170,6 +4170,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // modes: drop and eject act on the spool, and the person holding
                 // it should still hear. The server has logged it.
                 if (res.lost_msg) showToast(res.lost_msg, 'warning', 7000);
+                // Group 69.6a: a label read cleared its "needs a new label" flag. Above
+                // the modes too: the server has written it, whatever the scan does next.
+                if (res.label_cleared) showToast(res.label_cleared, 'warning', 7000);
                 if (state.dropMode) { removeBufferItem(res.id); return; }
                 if (state.ejectMode) { ejectSpool(res.id, "Scan", false); return; }
 
@@ -4210,7 +4213,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 }
             } else if (res.type === 'filament') {
                 // L128 follow-up (2026-05-15): see spool branch — reverted
-                // to Activity Log only; no per-scan toast.
+                // to Activity Log only; no per-scan toast. Group 69.6a: except a
+                // FIL: read that cleared a "needs a new label" flag, which says so.
+                if (res.label_cleared) showToast(res.label_cleared, 'warning', 7000);
                 openFilamentDetails(res.id);
             } else if (res.type === 'prusament_matched') {
                 // Matched an existing spool: the backend already backfilled blank
