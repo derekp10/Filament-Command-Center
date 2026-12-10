@@ -17,21 +17,30 @@ only after its '=', and a '>' inside a quoted value doesn't end the tag (the che
 fixes, K7: `<link media="(width > 600px)" href=...>` ended at the media query's '>', and its
 address went unread); and in JavaScript an address may be in quotes or in a backtick literal with
 no ${...} (K7). In a page's JavaScript every string that is wholly an address on a library CDN
-(_LIBRARY_HOSTS: the CDNs below, unpkg, esm.sh and their kin) is judged too, wherever it stands: kept
-in a name before it is loaded, set as a stylesheet's href, or handed to a call this reader doesn't
-know (the end check of Group 68, B4: each went unread). A script's or link's src or href that Jinja
-writes from anything but url_for('static', ...) is read as an address this test can't read a
-version in (B4), so it fails until it is written out. Each outside address is read for its version
+(_LIBRARY_HOSTS: the CDNs below and jsDelivr's mirrors, unpkg, esm.sh and their kin), or wholly an
+outside address whose path is a script or a stylesheet (.js, .mjs, .css) or names a version (`@1`),
+on any host, is judged too, wherever it stands: kept in a name before it is loaded, set as a
+stylesheet's href, or handed to a call this reader doesn't know (the end check of Group 68, B4:
+each went unread); so is the JavaScript of a template's inline handler (onclick, onload), and an
+address's scheme and host are read in any case (the check of the end check's fixes, M5: a
+mirror's, another host's, a handler's and a capital scheme's went unread). A script's or link's
+src or href that Jinja writes is FCC's own only when it is wholly one url_for(...) (of any route)
+with a plain tail at most; any other is read as an address this test can't read a version in
+(B4; M5: one that only started with url_for('static', ...) passed; M6: url_for of FCC's own route
+read red), so it fails until it is written out. Each outside address is read for its version
 where the CDN puts it (jsDelivr's npm/<package>@<version>/ and gh/<user>/<repo>@<version>/, cdnjs's
 ajax/libs/<name>/<version>/), so a /1.2.3/ folder further on is no version (it passed
 `sweetalert2@11/dist/1.2.3/x.js`), and an address on a CDN this test can't read fails as such.
 
 What it can't see: an address built from pieces in JavaScript (a backtick literal holding ${...}
-among them) or inside a longer string, a library on a site of its own (not a library CDN) that
-JavaScript loads other than by an import or a src (a stylesheet's href set to it, a fetch, a
-worker), a library a page writes into the DOM as HTML, and a character reference in a tag's value
-(`&amp;`), read as written. It over-counts one way: a library CDN's address in quotes in a
-JavaScript comment is judged as a load (write it there pinned, or without its quotes).
+among them) or inside a longer string, an address Jinja writes into a JavaScript string
+(`const LIB = '{{ lib_url }}'`), a library on a site of its own whose address is neither a script
+or stylesheet's path nor a versioned one, loaded by JavaScript other than by an import or a src
+(a stylesheet's href set to it, a fetch, a worker), a library a page writes into the DOM as HTML,
+and a character reference in a tag's value (`&amp;`), read as written. It over-counts: such an
+address (on a library CDN, or a script's, stylesheet's or versioned path on any host) in quotes
+anywhere in JavaScript that loads nothing (a comment, a link a person follows, a URL's base) is
+judged as a load (write it pinned, or without its quotes; M6).
 
 Offline: reads the templates and static files, sends nothing.
 """
@@ -44,7 +53,8 @@ HUB = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEMPLATES = os.path.join(HUB, "templates")
 STATIC = os.path.join(HUB, "static")
 
-_ADDRESS = r"(?:https?:)?//[^\s\"'`<>()]+"
+# A scheme in any case: a browser reads HTTPS: as https: (the check of the end check's fixes, M5).
+_ADDRESS = r"(?:(?i:https?):)?//[^\s\"'`<>()]+"
 # A JavaScript string holding an address: in quotes, or a backtick literal with no ${...} (the
 # check of the review's fixes, K7). The address is the first group that matched.
 _JS_LITERAL = r"""(?:["'](""" + _ADDRESS + r""")["']|`(?![^`]*\$\{)(""" + _ADDRESS + r""")`)"""
@@ -57,21 +67,29 @@ _CSS = re.compile(r"""(?:@import\s+(?:url\(\s*)?|url\(\s*)["']?(""" + _ADDRESS +
 # The start of a <script>, <link> or <style> tag; its attributes are read by _tag_attributes.
 _TAG_START = re.compile(r"<(script|link|style)(?=[\s/>])", re.IGNORECASE)
 _STYLE_ATTR = re.compile(r"""\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+# An inline handler (onclick, onload, ...): its value is the page's JavaScript (M5).
+_HANDLER_ATTR = re.compile(r"""\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 # Hosts that serve libraries: a JavaScript string that is wholly an address on one is judged
 # wherever it stands (the end check of Group 68, B4). One not in _CDNS fails as a CDN this test
 # can't read.
 _LIBRARY_HOSTS = re.compile(
-    r"^(?:https?:)?//(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|esm\.sh|cdn\.skypack\.dev|"
-    r"ga\.jspm\.io|ajax\.googleapis\.com|code\.jquery\.com|(?:stackpath|maxcdn|netdna)\.bootstrapcdn\.com|"
-    r"cdn\.tailwindcss\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)(?:[/:?#]|$)", re.IGNORECASE)
+    r"^(?:https?:)?//(?:(?:[\w-]+\.)*jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|(?:cdn\.)?esm\.sh|"
+    r"cdn\.skypack\.dev|ga\.jspm\.io|ajax\.googleapis\.com|code\.jquery\.com|"
+    r"(?:stackpath|maxcdn|netdna)\.bootstrapcdn\.com|cdn\.tailwindcss\.com|fonts\.googleapis\.com|"
+    r"fonts\.gstatic\.com|(?:kit|use)\.fontawesome\.com|cdn\.datatables\.net)(?:[/:?#]|$)", re.IGNORECASE)
+# An outside address whose path is a script or a stylesheet, or names a version, on any host: a
+# library wherever it is kept (the check of the end check's fixes, M5).
+_LIBRARY_PATH = re.compile(r"^(?:https?:)?//[^/?#]+/[^?#]*?(?:\.(?:m?js|css)(?:[?#]|$)|@\d)", re.IGNORECASE)
 _JS_STRING = re.compile(_JS_LITERAL)
-# A src or href Jinja writes from FCC's own static folder (B4: any other is read as unread).
-_JINJA_STATIC = re.compile(r"""^\{\{\s*url_for\(\s*['"]static['"]""")
+# A src or href Jinja writes on FCC's own server: wholly one url_for (of any endpoint), with a plain
+# tail at most (B4; M5: one that only started with url_for('static', ...) and wrote more passed;
+# M6: url_for of another route read red).
+_JINJA_OWN = re.compile(r"""^\{\{\s*url_for\(\s*['"][\w.]+['"]\s*(?:,[^{}%]*)?\)\s*\}\}[^{}%]*$""")
 
 # Where each CDN keeps the version in its addresses.
 _CDNS = (
-    ("jsDelivr npm", re.compile(r"^https?://cdn\.jsdelivr\.net/npm/(?:@[^/@]+/)?[^/@]+@(?P<v>[^/]+)(?:/|$)")),
-    ("jsDelivr gh", re.compile(r"^https?://cdn\.jsdelivr\.net/gh/[^/@]+/[^/@]+@(?P<v>[^/]+)(?:/|$)")),
+    ("jsDelivr npm", re.compile(r"^https?://(?:[\w-]+\.)*jsdelivr\.net/npm/(?:@[^/@]+/)?[^/@]+@(?P<v>[^/]+)(?:/|$)")),
+    ("jsDelivr gh", re.compile(r"^https?://(?:[\w-]+\.)*jsdelivr\.net/gh/[^/@]+/[^/@]+@(?P<v>[^/]+)(?:/|$)")),
     ("cdnjs", re.compile(r"^https?://cdnjs\.cloudflare\.com/ajax/libs/[^/]+/(?P<v>[^/]+)/")),
 )
 _EXACT = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?$")
@@ -149,7 +167,8 @@ def _js_urls(js: str):
         for m in rx.finditer(js):
             group = next(i for i in range(1, len(m.groups()) + 1) if m.group(i) is not None)
             url = m.group(group)
-            if m.start(group) in seen or (rx is _JS_STRING and not _LIBRARY_HOSTS.match(url)):
+            if m.start(group) in seen or (rx is _JS_STRING and not (_LIBRARY_HOSTS.match(url)
+                                                                     or _LIBRARY_PATH.match(url))):
                 continue
             seen.add(m.start(group))
             yield m.start(), url
@@ -163,9 +182,13 @@ def _template_urls(text: str):
                 if attr not in ("src", "href"):
                     continue
                 url = url.strip()
-                if _outside(url) or (("{{" in url or "{%" in url) and not _JINJA_STATIC.match(url)):
+                if _outside(url) or (("{{" in url or "{%" in url) and not _JINJA_OWN.match(url)):
                     yield at, url
-    for start, js in _bodies(text, "script"):
+    scripts = list(_bodies(text, "script"))
+    for m in _HANDLER_ATTR.finditer(text):
+        g = 1 if m.group(1) is not None else 2
+        scripts.append((m.start(g), m.group(g)))
+    for start, js in scripts:
         for at, url in _js_urls(js):
             yield start + at, url
     styles = list(_bodies(text, "style"))
@@ -205,8 +228,12 @@ def _outside_urls():
 
 
 def _version(url: str):
-    """(CDN, version) of an outside address, or None for a CDN this test can't read."""
-    full = "https:" + url if url.startswith("//") else url
+    """(CDN, version) of an outside address, or None for a CDN this test can't read. Its scheme and
+    host are read in lower case, as a browser reads them (M5)."""
+    m = re.match(r"^(?:(https?):)?//([^/?#]*)(.*)$", url.strip(), re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    full = (m.group(1) or "https").lower() + "://" + m.group(2).lower() + m.group(3)
     for cdn, rx in _CDNS:
         m = rx.match(full)
         if m:
@@ -363,3 +390,42 @@ def test_an_address_on_a_library_cdn_is_judged_wherever_it_stands(where, text, w
     cases read nothing."""
     got = [url for _at, url in (_template_urls(text) if where == "template" else _static_urls("x.js", text))]
     assert got == want, f"Read {got} from {text!r}"
+
+
+@pytest.mark.parametrize("where,text,want", [
+    ("static", "link.href = 'https://gcore.jsdelivr.net/npm/foo@1/x.css';",
+     ["https://gcore.jsdelivr.net/npm/foo@1/x.css"]),
+    ("static", "const LIB = 'https://fastly.jsdelivr.net/npm/foo@1/x.js'; s.src = LIB;",
+     ["https://fastly.jsdelivr.net/npm/foo@1/x.js"]),
+    ("static", "const LIB = 'https://cdn.esm.sh/foo@1'; load(LIB);", ["https://cdn.esm.sh/foo@1"]),
+    ("static", "s.src = 'HTTPS://cdn.jsdelivr.net/npm/foo@1/x.js';", ["HTTPS://cdn.jsdelivr.net/npm/foo@1/x.js"]),
+    ("template", "<button onclick=\"loadLib('https://cdn.jsdelivr.net/npm/foo@1/x.js')\">x</button>",
+     ["https://cdn.jsdelivr.net/npm/foo@1/x.js"]),
+    ("static", "const LIB = 'https://libs.example.test/foo/x.min.js'; load(LIB);",
+     ["https://libs.example.test/foo/x.min.js"]),
+    ("template", "<script src=\"{{ url_for('static', filename='x.js') if local else cdn_url }}\"></script>",
+     ["{{ url_for('static', filename='x.js') if local else cdn_url }}"]),
+    ("template", "<script src=\"{{ url_for('static', filename='') }}{{ lib }}\"></script>",
+     ["{{ url_for('static', filename='') }}{{ lib }}"]),
+    ("template", "<link rel=\"manifest\" href=\"{{ url_for('manifest') }}\">", []),
+    ("static", "a.href = 'https://docs.example.test/guide/page';", []),
+], ids=["a-jsdelivr-mirror-href", "a-jsdelivr-mirror-kept-in-a-name", "esm-shs-cdn-host", "a-capital-scheme",
+        "an-inline-handler", "a-script-file-on-a-host-it-doesnt-name", "jinja-static-then-more-in-one-value",
+        "jinja-static-then-another-value", "url_for-of-fccs-own-route", "a-link-to-a-page"])
+def test_an_address_is_read_in_any_case_on_any_library_host_and_in_a_handler(where, text, want):
+    """The check of the end check's fixes (M5, M6): the reader knew 14 library hosts, in lower
+    case, in <script> bodies, so a library on jsDelivr's own mirrors or on a host it didn't name, a
+    scheme in capitals and an inline handler's JavaScript went unread; a Jinja src that only
+    started with url_for('static', ...) passed; and url_for of FCC's own route read red. RED on
+    18bd191c: all but the last."""
+    got = [url for _at, url in (_template_urls(text) if where == "template" else _static_urls("x.js", text))]
+    assert got == want, f"Read {got} from {text!r}"
+
+
+def test_a_version_is_read_in_any_case_and_on_jsdelivrs_mirrors():
+    """M5: a scheme or host in capitals, which a browser reads as written in lower case, and
+    jsDelivr's mirrors, which serve its npm/ and gh/ paths, are read for their version."""
+    assert _version("HTTPS://CDN.JSDELIVR.NET/npm/foo@1.2.3/x.js") == ("jsDelivr npm", "1.2.3")
+    assert _version("https://fastly.jsdelivr.net/npm/foo@1.2.3/x.js") == ("jsDelivr npm", "1.2.3")
+    assert _version("//Gcore.jsDelivr.net/gh/u/r@v1.2.3/x.js") == ("jsDelivr gh", "v1.2.3")
+    assert _version("https://libs.example.test/foo/x.min.js") is None
