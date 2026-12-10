@@ -2145,9 +2145,21 @@ window.commitBulkMove = () => {
             bodyEl.addEventListener('focus', _tileFocused, true);
         }
         // A window resized, or a notice, the note or the tally above the list that grows.
+        // Group 69.5a: what takes room from the scrolling part can take the keyboard's
+        // tile out of view at its bottom edge (a refusal's notice line, with the keyboard
+        // on the lowest tile in view), so the keyboard's tile is kept clear, as an arrow
+        // keeps it. Only the keyboard's: a tile a mouse focused stays where it is, as in
+        // _tileFocused.
         const scrollEl = _handle.element.querySelector('#fcc-audit-panel-scroll');
         if (scrollEl && typeof ResizeObserver === 'function') {
-            _dockFit = new ResizeObserver(() => _fitDock());
+            _dockFit = new ResizeObserver(() => {
+                _fitDock();
+                const el = document.activeElement;
+                if (_handle && el && el.matches && _handle.element.contains(el)
+                    && el.matches('.fcc-audit-tile:focus-visible, .fcc-audit-tile-tag:focus-visible')) {
+                    _tileClear(_cellOf(el));
+                }
+            });
             _dockFit.observe(scrollEl);
         }
         // Initial render + start the 2s poll.

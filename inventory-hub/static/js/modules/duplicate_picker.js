@@ -185,10 +185,15 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
                 type: 'spool',
                 display: c.display || `#${c.id}`,
             });
-            if (window.showToast) {
-                if (ok) window.showToast(`Added Spool #${c.id} to Print Queue`, 'success', 4000);
-                else window.showToast('Label already in queue', 'info', 4000);
-            }
+            const words = ok ? `Added Spool #${c.id} to Print Queue` : 'Label already in queue';
+            if (window.showToast) window.showToast(words, ok ? 'success' : 'info', 4000);
+            // Group 69.5b: during an audit the picker opens over the panel, and the
+            // toast layer is under it, so the panel's notice line says it too (the line
+            // as it is: no new look). The next good scan clears it, as it does a
+            // refusal. With the panel hidden the toast is in view, and the notice goes
+            // only to a report window that is open.
+            const st = (typeof state !== 'undefined') ? state : window.state;
+            if (st && st.auditActive && window.auditPanelNotice) window.auditPanelNotice(words);
         }
         // Re-labeling is the disambiguation route — don't continue the
         // original scan flow (the legacy id is still ambiguous until the

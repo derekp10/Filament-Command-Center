@@ -5,7 +5,7 @@
 **Risk:** **LOW–MEDIUM.** Two writes change. One is Undo: every move's Undo goes through `logic.perform_undo`. The other is a new bulk archive. Both read strictly before they write, and they say what they did. The rest is words, one stock rule and one page fix.
 
 > **Status: IN PROGRESS, started 2026-12-09** on `feature/group-69-audit-undo-unknown` (filed 2026-11-16 by /refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
-> **Progress:** 69.4 ✅ (`521c218f`); 69.2 + 69.3 ✅ (the next commit). Left: 69.5a, 69.5b, 69.6a–c, then 69.1 (its window gets a picture before the merge). Each member's tests failed on `e3b293a7` first, as the Tests section asks.
+> **Progress:** 69.4 ✅ (`521c218f`); 69.2 + 69.3 ✅ (`3719bd32`); 69.5a + 69.5b ✅ (the next commit). Left: 69.6a–c, then 69.1 (its window gets a picture before the merge). Each member's tests failed on `e3b293a7` first, as the Tests section asks.
 > Fifth in the recommended order, beside 70 and 71. Before it come 62, then 63, then 64 and 65, then 66, 67 and 68. It is ready to start. It opens with three small calls of Derek's (69.6), asked cold and one at a time. Nothing else waits on him. 69.1's window gets a picture before the merge, because it is a new look.
 > This group holds Undo's leftovers from Group 58's re-review, a one-step way to archive spools that are really lost, the audit panel's words, and three small label and stock calls.
 > Every member was checked against the code on `dev` @ `3388c7d` on 2026-11-16, and all of them are live. Line numbers drift, so re-grep before editing.
