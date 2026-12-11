@@ -500,14 +500,14 @@ def test_yes_sends_the_ticked_spools_toasts_the_answer_and_reads_the_list_again(
     page = board
     page.evaluate("""() => { window.__archive = { status: 200, body: {
         success: true, archived: [{ id: 57, grams: 600 }, { id: 60, grams: 300 }], stayed: [], failed: [],
-        msg: 'Archived #57 and #60 at ❓ Unknown as used up. Weigh one to bring it back.' } }; }""")
+        msg: 'Archived #57 and #60 at ❓ Unknown as used up: weigh one to bring it back.' } }; }""")
     open_window(page)
     ask(page, [57, 60])
     page.locator(YES).click()
     page.wait_for_selector(WINDOW, state="detached")
     assert page.evaluate("window.__posts") == [{"ids": [57, 60]}]
     assert page.evaluate("window.__toasts")[-1] == {
-        "msg": "Archived #57 and #60 at ❓ Unknown as used up. Weigh one to bring it back.", "type": "success", "ms": 4000}
+        "msg": "Archived #57 and #60 at ❓ Unknown as used up: weigh one to bring it back.", "type": "success", "ms": 4000}
     page.wait_for_function("() => window.__reads.some((u) => u.indexOf('id=UNKNOWN') !== -1)")
     no_errors(page)
 
@@ -516,7 +516,7 @@ def test_a_spool_left_alone_is_a_warning_toast(board):
     page = board
     page.evaluate("""() => { window.__archive = { status: 200, body: {
         success: true, archived: [{ id: 57, grams: 600 }], stayed: [{ id: 58, why: 'now at SHELF-2' }], failed: [],
-        msg: 'Archived #57 at ❓ Unknown as used up. Left #58 alone: now at SHELF-2.' } }; }""")
+        msg: 'Archived #57 at ❓ Unknown as used up: weigh it to bring it back. Left #58 alone: now at SHELF-2.' } }; }""")
     open_window(page)
     ask(page, [57, 58])
     page.locator(YES).click()

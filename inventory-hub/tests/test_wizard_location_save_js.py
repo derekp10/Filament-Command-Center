@@ -486,3 +486,17 @@ return {{ toasts: toasts().map(t => t.msg) }};
 """)
     assert any("FCC didn't answer, so #501 may or may not have moved to LR-MDB-1" in t for t in res["toasts"]), res
     assert not any("stays Unassigned" in t or "NOT moved" in t for t in res["toasts"]), res
+
+
+def test_a_clone_with_no_location_list_reads_a_trail_naming_unknown_as_no_trail(tmp_path):
+    """The check of Group 69's review fixes: an older FCC's trail naming Unknown read as
+    "deployed on a head", and the clone of a spool on a shelf started with no Location."""
+    res = _run(tmp_path, """
+return {
+  unknown: window.wizardCloneStartsBlank({ location: 'CR-CT-2-R1', extra: { physical_source: 'UNKNOWN' } }, []),
+  quoted: window.wizardCloneStartsBlank({ location: 'CR-CT-2-R1', extra: { physical_source: '"unknown"' } }, []),
+  place: window.wizardCloneStartsBlank({ location: 'XL-1', extra: { physical_source: 'LR-MDB-1' } }, []),
+};
+""")
+    assert res["unknown"] is False and res["quoted"] is False, res
+    assert res["place"] is True, res

@@ -2830,6 +2830,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     to_buffer: typing.List[typing.Dict[str, typing.Any]] = []
     # The archived spools the head write un-archived (step 4's rule), for the answer.
     unarchived: typing.List[typing.Dict[str, typing.Any]] = []
+    # The archived spools this move filed out of Unknown, still archived (W2), for the answer.
+    still_archived: typing.List[typing.Dict[str, typing.Any]] = []
     # The stored spools a Swap (`swap_out`) took out of the slot, in order.
     displaced_out: typing.List[typing.Any] = []
 
@@ -3162,6 +3164,20 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 f"📤 #{sid} was archived with {_left:.0f} g left on its record: FCC un-archived it to "
                 f"load it onto {state.esc(target)}. Weigh it if that's off.", "WARNING", "ffaa00")
 
+        def _note_still_archived():
+            # The check of Group 69's review fixes (W2): a spool written off at Unknown
+            # (or archived there) that turned up is filed where it goes still archived,
+            # since a move is no refill (Group 51.1): out of that place's list and out of
+            # stock. The scan of it says to weigh it first; when it is filed all the same,
+            # the move says so too, in its answer (`still_archived`) and its line.
+            if (_unarchive or str(spool_data.get('archived')).strip().lower() != 'true'
+                    or not locations_db.names_unknown(current_loc)):
+                return
+            still_archived.append({"id": sid, "place": target})
+            state.add_log_entry(
+                f"📦 #{sid} is archived: it is filed in {state.esc(target)} but stays archived, out of "
+                f"{state.esc(target)}'s list and out of stock. Weigh it to bring it back.", "WARNING", "ffaa00")
+
         # PRINTER MOVE
         if target in printer_map:
             # Preserve ghost trail when the spool is already deployed to
@@ -3315,6 +3331,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             if _move_write(sid, target, new_extra):
                 slot_txt = f" [Slot {seat_slot}]" if seat_slot else ""
                 state.add_log_entry(f"📦 {info['text']} -> Dryer {state.esc(target)}{slot_txt}", "INFO", info['color'])
+                _note_still_archived()
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
@@ -3349,6 +3366,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 state.add_log_entry(f"🚚 {info['text']} -> {state.esc(target)}", "INFO", info['color'])
                 if _unarchive:
                     _note_unarchived()
+                _note_still_archived()
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
@@ -3560,6 +3578,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         # chained deploy) un-archived to load them, [{id, left_g, head}]; every
         # door warns about them (window.noteUnarchived).
         result["unarchived"] = unarchived
+    if still_archived:
+        # W2: the archived spools this move filed out of Unknown still archived,
+        # [{id, place}]; every door warns about them (window.noteStillArchived).
+        result["still_archived"] = still_archived
     if auto_deploy_skipped:
         # sid(str) -> why it stayed in the box. The box placement itself stands.
         result["auto_deploy_skipped"] = auto_deploy_skipped
@@ -7970,8 +7992,11 @@ def _write_off_sentences(archived, stayed, failed, unsure, esc):
     and why, what failed and why, each reason once."""
     out = []
     if archived:
+        # The weigh sentence goes with them (the check of Group 69's review fixes, W3):
+        # last, its "it" read as the spool named just before, one left alone or not
+        # known to be archived.
         ids_done = [a["id"] for a in archived]
-        out.append(f"Archived {_undo_names(ids_done)} at ❓ Unknown as used up.")
+        out.append(f"Archived {_undo_names(ids_done)} at ❓ Unknown as used up: {_write_off_weigh(len(archived))}.")
     for why, sids in _write_off_groups(stayed).items():
         out.append(f"Left {_undo_names(sids)} alone: {esc(why)}.")
     for why, sids in _write_off_groups(failed).items():
@@ -7980,9 +8005,12 @@ def _write_off_sentences(archived, stayed, failed, unsure, esc):
         verb = "was" if len(sids) == 1 else "were"
         out.append(f"FCC couldn't tell whether {_undo_names(sids)} {verb} archived ({esc(why)}): "
                    f"look in the Unknown list.")
-    if archived:
-        out.append("Weigh it to bring it back." if len(archived) == 1 else "Weigh one to bring it back.")
     return out
+
+
+def _write_off_weigh(n):
+    """How a written-off spool comes back, for `n` spools archived."""
+    return "weigh it to bring it back" if n == 1 else "weigh one to bring it back"
 
 
 def archive_lost_spools(ids):
@@ -8041,7 +8069,8 @@ def archive_lost_spools(ids):
     if archived:
         listed = _and_list(f"#{a['id']} ({a['grams']:.0f} g)" for a in archived)
         noun = "spool" if len(archived) == 1 else "spools"
-        said[0] = f"📦 Archived {len(archived)} lost {noun} at ❓ Unknown as used up (0 g left): {listed}."
+        said[0] = (f"📦 Archived {len(archived)} lost {noun} at ❓ Unknown as used up (0 g left): {listed}. "
+                   f"{_write_off_weigh(len(archived)).capitalize()}.")
     elif unsure:
         said[0] = "📦 " + said[0]       # a write FCC couldn't tell landed: never "Nothing was archived"
     else:

@@ -95,9 +95,12 @@ const openSpoolDetails = (id, silent = false) => {
             }
 
             let locDisplay = d.location && d.location.trim() !== "" ? d.location : "Unassigned";
-            // Group 69's review (B2): a trail naming Unknown is no trail (69.4's one rule).
-            if (locDisplay === "Unassigned" && d.extra?.physical_source && !window.fccNamesUnknown(d.extra.physical_source)) {
-                locDisplay = `Deployed: ${d.extra.physical_source.replace(/"/g, '')}`;
+            // Group 69's review (B2): a trail naming Unknown is no trail (69.4's one rule), and
+            // neither is an empty one in Spoolman's wire form ('""', FCC's own clear), which
+            // read "Deployed: " (the check of its fixes).
+            const trail = String(d.extra?.physical_source || '').replace(/"/g, '').trim();
+            if (locDisplay === "Unassigned" && trail && !window.fccNamesUnknown(trail)) {
+                locDisplay = `Deployed: ${trail}`;
             }
             const locBadge = document.getElementById('detail-location-badge');
             if (locBadge) {
@@ -539,9 +542,9 @@ const openFilamentDetails = (fid, silent = false) => {
                             spools.forEach(s => {
                                 const remaining = s.remaining_weight ? Math.round(s.remaining_weight) : 0;
                                 let location = s.location || "Unassigned";
-                                if (location === "Unassigned" && s.extra?.physical_source
-                                    && !window.fccNamesUnknown(s.extra.physical_source)) {
-                                    location = s.extra.physical_source.replace(/"/g, '');
+                                const trail = String(s.extra?.physical_source || '').replace(/"/g, '').trim();
+                                if (location === "Unassigned" && trail && !window.fccNamesUnknown(trail)) {
+                                    location = trail;
                                 }
 
                                 const row = document.createElement('div');

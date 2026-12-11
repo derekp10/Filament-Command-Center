@@ -5377,9 +5377,10 @@ window.wizardCloneStartsBlank = (spool, rows) => {
     if (!loc) return false;
     if (Array.isArray(rows) && rows.length) return window.wizardIsHeadOrPrinterRow(loc, rows);
     // No location list to check: a record whose trail names another place is
-    // deployed on a head, so start blank rather than risk it.
+    // deployed on a head, so start blank rather than risk it. A trail naming Unknown
+    // is no trail (69.4's one rule; the check of Group 69's review fixes).
     const src = _wizLocKey(spool && spool.extra && spool.extra.physical_source);
-    return !!src && src !== loc;
+    return !!src && src !== loc && !window.fccNamesUnknown(src);
 };
 
 // A Location move the server asked about (an edit's `location_result`, or one new

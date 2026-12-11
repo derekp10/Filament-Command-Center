@@ -4267,6 +4267,11 @@ def audit_turned_up_msg(sid, lost, archived=False):
     off from the Unknown list, Group 69.1) is told to be weighed first: a move never
     un-archives a spool, so a place's label would file it there still archived at 0 g,
     out of that place's list and out of stock (the review of Group 69, D1)."""
+    if archived and not lost:
+        # The check of the review's fixes (W1): a spool put at Unknown by hand carries
+        # no audit's note, and the Unknown list writes it off all the same.
+        return (f"#{sid} turned up. It was archived at ❓ Unknown. "
+                "Weigh it first to bring it back, then scan where it goes.")
     if archived:
         return (f"#{sid} turned up. It was marked lost by {audit_lost_words(lost)}, then archived. "
                 "Weigh it first to bring it back, then scan where it goes.")

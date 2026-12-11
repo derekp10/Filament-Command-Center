@@ -1050,9 +1050,30 @@ window.noteUnarchived = (answer) => {
     });
     return list;
 };
+// --- A SPOOL FILED STILL ARCHIVED (the check of Group 69's review fixes, W2) ---
+// A spool written off at Unknown (or archived there) that turned up is filed where
+// it goes still archived: a move is no refill. The engine names each in
+// `still_archived` ([{id, place}]); one 7 s warning per spool, once per answer, from
+// takeIntoBuffer as noteUnarchived's. Returns the list.
+window.noteStillArchived = (answer) => {
+    const a = answer || {};
+    if (a.__fccStillArchivedNoted) return [];
+    const list = [a.still_archived, (a.smart_move || {}).still_archived, (a.location_result || {}).still_archived]
+        .find(Array.isArray) || [];
+    if (!list.length) return [];
+    try { a.__fccStillArchivedNoted = true; } catch (e) { /* a frozen answer */ }
+    list.forEach(u => {
+        if (!u || u.id == null || typeof showToast !== 'function') return;
+        const place = u.place || 'its new place';
+        showToast(`⚠️ #${u.id} is archived: it is filed in ${place} but stays archived, out of ${place}'s list `
+            + `and out of stock. Weigh it to bring it back.`, 'warning', 7000);
+    });
+    return list;
+};
 window.takeIntoBuffer = (answer, { render = true, toast = true } = {}) => {
     const a = answer || {};
     window.noteUnarchived(a);
+    window.noteStillArchived(a);
     const list = Array.isArray(a.to_buffer) ? a.to_buffer
         : ((a.smart_move && Array.isArray(a.smart_move.to_buffer)) ? a.smart_move.to_buffer : []);
     const items = list.filter(i => i && i.id != null);

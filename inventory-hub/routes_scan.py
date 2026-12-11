@@ -2232,10 +2232,16 @@ def api_identify_scan():
             # as any scanned spool does, so the next scan says where it goes; the
             # page toasts `lost_msg` for 7 s. (In an audit it is an Extra.)
             lost = spoolman_api.audit_lost_from(sloc, extra)
+            archived_now = str(data.get('archived')).strip().lower() == 'true'
             if lost:
                 answer['lost_from'] = lost
-                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(
-                    int(sid), lost, archived=str(data.get('archived')).strip().lower() == 'true')
+                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), lost, archived=archived_now)
+                state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
+            elif archived_now and locations_db.names_unknown(sloc):
+                # The check of Group 69's review fixes (W1): one put at Unknown by hand
+                # has no audit's note, and written off from the Unknown list it was
+                # filed by the next place label still archived at 0 g, unsaid.
+                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), None, archived=True)
                 state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
             return jsonify(answer)
 

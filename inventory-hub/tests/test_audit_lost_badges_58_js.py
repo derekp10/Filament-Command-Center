@@ -336,3 +336,22 @@ await __settle(60);
 return { toasts: timed().filter(t => t.msg === SPOOL.lost_msg) };
 """, SPOOL=lost["scan"], MODE=mode)
     assert res["toasts"] == [{"msg": lost["scan"]["lost_msg"], "type": "warning", "ms": 7000}]
+
+
+# --- the check of Group 69's review fixes --------------------------------------------------
+
+@pytest.mark.parametrize("trail", ['""', '"  "', "  "])
+def test_an_empty_trail_in_spoolmans_wire_form_is_no_trail_in_the_spool_window(tmp_path, lost, trail):
+    """FCC clears a trail by writing '""', its wire form, which read "Deployed: "."""
+    res = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=_unassigned_with_trail(lost, trail))
+    plain = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=_unassigned_with_trail(lost, ""))
+    assert res["text"] == plain["text"] and "Deployed" not in res["text"], res["text"]
+
+
+def test_an_empty_trail_is_no_trail_in_the_filament_windows_list(tmp_path):
+    fil = {"id": 12, "name": "Galaxy Black", "material": "PLA", "color_hex": "222222",
+           "vendor": {"id": 1, "name": "Some Brand"}, "extra": {}}
+    spools = [{"id": 57, "location": "", "remaining_weight": 600, "extra": {"physical_source": '""'}}]
+    res = _js(tmp_path, _FILAMENT_LIST, modules=DETAILS, FIL=fil, SPOOLS=spools)
+    badges = re.findall(r'<span class="badge bg-secondary me-2">(.*?)</span>', res["html"])
+    assert badges == ["Unassigned"], res["html"]

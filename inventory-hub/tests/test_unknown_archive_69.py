@@ -76,7 +76,7 @@ def test_a_ticked_lost_spool_is_written_off_at_unknown_with_its_note(env, monkey
     lost(env, 57, left=600.0)
     body = write_off(env, [57])
     assert body == {"success": True, "archived": [{"id": 57, "grams": 600.0}], "stayed": [], "failed": [],
-                    "msg": "Archived #57 at ❓ Unknown as used up. Weigh it to bring it back."}, body
+                    "msg": "Archived #57 at ❓ Unknown as used up: weigh it to bring it back."}, body
     r = rec(env, 57)
     assert r["archived"] is True and r["location"] == "UNKNOWN"
     assert r["used_weight"] == 1000.0 and r["remaining_weight"] == 0
@@ -95,7 +95,7 @@ def test_several_spools_are_named_with_the_grams_each_had(env):
         lost(env, sid, left=left)
     body = write_off(env, [57, 58, 60, 61])
     assert [a["id"] for a in body["archived"]] == [57, 58, 60, 61]
-    assert body["msg"] == "Archived 4 spools at ❓ Unknown as used up. Weigh one to bring it back."
+    assert body["msg"] == "Archived 4 spools at ❓ Unknown as used up: weigh one to bring it back."
     assert log_text(env)[-1] == ("📦 Archived 4 lost spools at ❓ Unknown as used up (0 g left): #57 (600 g), "
                                  "#58 (12 g), #60 (230 g) and #61 (100 g). Weigh one to bring it back.")
 
@@ -155,8 +155,10 @@ def test_a_reason_shared_by_several_spools_is_said_once(env, monkeypatch):
         lost(env, sid)
     monkeypatch.setattr(state, "GLOBAL_BUFFER", [{"id": 57}, {"id": 59}])
     body = write_off(env, [57, 58, 59])
-    assert body["msg"] == ("Archived #58 at ❓ Unknown as used up. Left #57 and #59 alone: in the scan buffer. "
-                           "Weigh it to bring it back.")
+    # PIN UPDATED DELIBERATELY (the check of Group 69's review fixes, W3): the weigh
+    # sentence came last, so its "it" read as #59, a spool left alone.
+    assert body["msg"] == ("Archived #58 at ❓ Unknown as used up: weigh it to bring it back. "
+                           "Left #57 and #59 alone: in the scan buffer.")
 
 
 def test_a_loaded_spool_with_an_old_unknown_trail_is_never_written(env):
@@ -334,3 +336,83 @@ def test_the_route_is_logics_and_apps():
     import routes_locations
     assert app_module.api_unknown_archive is routes_locations.api_unknown_archive
     assert logic.UNKNOWN_ARCHIVE_NONE_MSG == "No spools were named, so nothing was archived."
+
+
+# --- the check of the review's fixes (W1 to W3) ----------------------------------------------
+
+def test_the_weigh_sentence_goes_with_the_spools_archived(env):
+    """W3: it came last, so its "it" read as the spool named just before it, here one left
+    alone, in stock on a shelf."""
+    lost(env, 57)
+    lost(env, 60, location="SHELF-1")
+    body = write_off(env, [57, 60])
+    assert body["msg"] == ("Archived #57 at ❓ Unknown as used up: weigh it to bring it back. "
+                           "Left #60 alone: now at SHELF-1.")
+    assert log_text(env)[-1] == ("📦 Archived 1 lost spool at ❓ Unknown as used up (0 g left): #57 (600 g). "
+                                 "Weigh it to bring it back. Left #60 alone: now at SHELF-1.")
+
+
+def test_a_spool_put_at_unknown_by_hand_and_written_off_is_told_to_weigh_it_first(env):
+    """W1: with no audit's note its scan said nothing, and a place's label filed it there
+    still archived at 0 g."""
+    lost(env, 57, fcc_pre_audit_location="")
+    write_off(env, [57])
+    env["logs"].clear()
+    ans = scan(env, "ID:57", source="keyboard")
+    words = ("#57 turned up. It was archived at ❓ Unknown. "
+             "Weigh it first to bring it back, then scan where it goes.")
+    assert ans["lost_msg"] == words, ans.get("lost_msg")
+    assert "lost_from" not in ans
+    assert (f"\u2753 {words}", "WARNING", "ffaa00") in env["logs"], env["logs"]
+
+
+def test_a_spool_in_stock_at_unknown_with_no_note_says_nothing(env):
+    """A pin: one put at Unknown by hand and still in stock is lost by nobody."""
+    lost(env, 57, fcc_pre_audit_location="")
+    ans = scan(env, "ID:57", source="keyboard")
+    assert "lost_msg" not in ans
+
+
+def _move(env, target, ids):
+    res = env["client"].post("/api/smart_move", json={
+        "location": target, "spools": ids, "confirmed_toolheads": [], "confirmed_fed_heads": []})
+    assert res.status_code == 200, res.get_data(as_text=True)
+    return res.get_json()
+
+
+def test_a_written_off_spool_filed_on_a_shelf_is_said_to_stay_archived(env):
+    """W2: after the scan's words, a place's label still filed it there archived at 0 g,
+    out of that place's list and out of stock, and the move said only "#57 … -> SHELF-1"."""
+    lost(env, 57)
+    write_off(env, [57])
+    env["logs"].clear()
+    body = _move(env, "SHELF-1", [57])
+    assert body["status"] == "success" and body["still_archived"] == [{"id": 57, "place": "SHELF-1"}], body
+    assert rec(env, 57)["archived"] is True and rec(env, 57)["location"] == "SHELF-1"
+    said = ("📦 #57 is archived: it is filed in SHELF-1 but stays archived, out of SHELF-1's list and out of "
+            "stock. Weigh it to bring it back.")
+    assert (said, "WARNING", "ffaa00") in env["logs"], env["logs"]
+
+
+def test_a_written_off_spool_filed_in_a_box_is_said_to_stay_archived(env):
+    """W2, the dryer branch."""
+    lost(env, 57)
+    write_off(env, [57])
+    body = _move(env, "LR-MDB-1", [57])
+    assert body["status"] == "success" and body["still_archived"] == [{"id": 57, "place": "LR-MDB-1"}], body
+    assert rec(env, 57)["archived"] is True and rec(env, 57)["location"] == "LR-MDB-1"
+
+
+def test_an_archived_spool_put_away_from_anywhere_else_says_nothing_more(env):
+    """A pin: an empty spool archived off its place and put away is no find."""
+    lost(env, 57, location="", archived=True, left=0.0)
+    body = _move(env, "SHELF-1", [57])
+    assert body["status"] == "success" and "still_archived" not in body, body
+    assert not [m for m in log_text(env) if "stays archived" in m]
+
+
+def test_a_spool_in_stock_moved_out_of_unknown_says_nothing_more(env):
+    """A pin: a lost spool that turned up in stock is filed as any spool is."""
+    lost(env, 57)
+    body = _move(env, "SHELF-1", [57])
+    assert body["status"] == "success" and "still_archived" not in body, body
