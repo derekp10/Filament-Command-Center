@@ -745,7 +745,7 @@ def test_audit_report_window_is_readable(page: Page, base_url: str, assert_contr
 
 @pytest.mark.usefixtures("require_server")
 def test_the_label_lines_flag_it_again_is_readable(page: Page, base_url: str, assert_contrast):
-    """Group 69.6a: the 🏷️ Flag it again button on the WARNING line a label read writes when
+    """Group 69.6a: the 🏷️ Flag #57 again button on the WARNING line a label read writes when
     it cleared a "needs a new label" flag, on the Activity Log's dark rows, at rest and
     hovered. The line is the server's own words (test_label_scan_says_69_6a.py), drawn as
     the heartbeat draws it; nothing is sent."""
@@ -762,7 +762,7 @@ def test_the_label_lines_flag_it_again_is_readable(page: Page, base_url: str, as
     expect(logs.locator(".fcc-reflag-btn")).to_have_count(1)
     assert_contrast(logs)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(logs, min_ratio=100))
-    assert "Flag it again" in scored and "Confirmed Spool #57" in scored, scored   # (each text cut short)
+    assert "Flag #57 again" in scored and "Confirmed Spool #57" in scored, scored   # (each text cut short)
     settled = "(sel) => document.querySelector(sel).getAnimations().length === 0"
     logs.locator(".fcc-reflag-btn").hover()
     page.wait_for_timeout(50)

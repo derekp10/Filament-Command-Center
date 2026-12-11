@@ -375,7 +375,8 @@ document.addEventListener('inventory:sync-pulse', () => {
     // spool and filament lists for every one of them.
 });
 
-// Group 69.6a: the 🏷️ Flag it again button on the Activity Log line a label read
+// Group 69.6a: the 🏷️ Flag #57 again button (its words name what it flags, Group 69's
+// review, C4) on the Activity Log line a label read
 // writes when it cleared a "needs a new label" flag (routes_scan._label_cleared_words;
 // Derek, 2026-12-09: keep the rule, say so, and give a way back). The line holds the
 // button itself (the audit report's 📝 pattern), so it is in #live-logs and in the
@@ -414,6 +415,7 @@ document.addEventListener('inventory:sync-pulse', () => {
         const fromPill = !!btn.closest('#fcc-log-pill-overlay');
         if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice('');
         const noun = type === 'filament' ? 'Filament' : 'Spool';
+        const button = type === 'filament' ? `Flag filament #${id} again` : `Flag #${id} again`;
         (window.fetchT || fetch)('/api/print_queue/set_flag', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -422,10 +424,12 @@ document.addEventListener('inventory:sync-pulse', () => {
             .then((r) => r.json())
             .then((res) => {
                 if (res && res.success) say(String(res.msg || `${noun} #${id} needs a new label again.`), true, fromPill);
+                // Group 69's review (C6): an answer that was lost may have landed: its words alone.
+                else if (res && res.unsure && res.msg) say(String(res.msg), false, fromPill);
                 else say(`Couldn't flag ${noun} #${id} for a new label again: `
                     + String((res && res.msg) || 'FCC gave no reason.'), false, fromPill);
             }, () => say(`FCC didn't answer, so ${noun} #${id} may not be flagged for a new label again. `
-                + 'Press Flag it again in a moment.', false, fromPill))
+                + `Press 🏷️ ${button} in a moment.`, false, fromPill))
             .catch((err) => console.error(err))
             .finally(() => out.delete(key));
     };

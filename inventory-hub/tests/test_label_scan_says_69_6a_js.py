@@ -1,5 +1,6 @@
 """Group 69.6a's page half: a scan's `label_cleared` is toasted, and the Activity Log
-line's 🏷️ Flag it again flags the label again.
+line's 🏷️ Flag #57 again flags the label again (its words name what it flags since
+Group 69's review, C4).
 
 Hermetic, so it runs under --offline: test_scanner_safe_dialogs_61_js's `page61` (the
 real overlay_mount.js, inv_core.js, inv_cmd.js and the scan accumulator), with the real
@@ -17,12 +18,12 @@ import pytest
 from test_scanner_safe_dialogs_61_js import MODULES, page61  # noqa: F401  (page61: the fixture)
 
 CLEARED = ("Confirmed Spool #57's label, so its “needs a new label” flag is cleared. A new label reads "
-           "“Some Brand · Red · PLA”. If the one you scanned doesn't, press 🏷️ Flag it again on its "
+           "“Some Brand · Red · PLA”. If the one you scanned doesn't, press 🏷️ Flag #57 again on its "
            "Activity Log line.")
 LINE = ("🏷️ Confirmed Spool #57's label, so its “needs a new label” flag is cleared. A new label reads "
-        "“Some Brand · Red · PLA”. If the one you scanned doesn't, press Flag it again. "
+        "“Some Brand · Red · PLA”. If the one you scanned doesn't, press Flag #57 again. "
         '<button type="button" class="btn btn-sm btn-outline-warning ms-2 py-0 px-1 fcc-reflag-btn" '
-        'data-reflag-type="spool" data-reflag-id="57">🏷️ Flag it again</button>')
+        'data-reflag-type="spool" data-reflag-id="57">🏷️ Flag #57 again</button>')
 AGAIN = "Spool #57 needs a new label again, so it is back in the 🏷️ Label Backlog."
 BUTTON = "#live-logs .fcc-reflag-btn"
 
@@ -108,10 +109,10 @@ def test_a_scan_with_nothing_cleared_toasts_nothing(board):
     """A pin."""
     scanned(board, {"type": "spool", "id": 57, "display": "#57 Red", "color": "72071C", "remaining_weight": 500})
     board.wait_for_timeout(100)
-    assert not [t for t in board.evaluate(SAID) if "Flag it again" in t[0]]
+    assert not [t for t in board.evaluate(SAID) if "again" in t[0]]
 
 
-# --- 🏷️ Flag it again -------------------------------------------------------------------------
+# --- 🏷️ Flag #57 again ------------------------------------------------------------------------
 
 def test_flag_it_again_posts_the_flag_and_says_so(board):
     with_the_line(board)
@@ -171,8 +172,8 @@ def test_no_answer_says_it_may_not_be_flagged(board):
     board.evaluate("() => { window.__flagAnswer = null; }")
     board.click(BUTTON)
     board.wait_for_function("() => document.querySelector('.toast-msg.toast-warning')")
-    assert ["FCC didn't answer, so Spool #57 may not be flagged for a new label again. Press Flag it again in a moment.",
-            "toast-warning"] in board.evaluate(SAID)
+    assert ["FCC didn't answer, so Spool #57 may not be flagged for a new label again. Press 🏷️ Flag #57 again "
+            "in a moment.", "toast-warning"] in board.evaluate(SAID)
 
 
 def test_from_the_log_pills_list_its_words_are_said_on_the_list_too(board):
@@ -190,3 +191,44 @@ def test_a_button_outside_the_log_does_nothing(board):
     board.click("#somewhere-else .fcc-reflag-btn")
     board.wait_for_timeout(100)
     assert board.evaluate("window.__flags") == []
+
+
+
+def test_an_answer_fcc_couldnt_read_back_is_said_in_its_words(board):
+    """Group 69's review, C6: a flag whose answer was lost and that FCC couldn't read back
+    said "Couldn't flag Spool #57 …", and it may have landed."""
+    unsure = ("FCC couldn't tell whether Spool #57 was flagged for a new label again (Spoolman didn't answer "
+              "in time). Press it again: if it was flagged, that changes nothing.")
+    with_the_line(board, {"success": False, "unsure": True, "msg": unsure})
+    board.click(BUTTON)
+    board.wait_for_function("() => document.querySelector('.toast-msg.toast-warning')")
+    assert [unsure, "toast-warning"] in board.evaluate(SAID)
+
+
+LOG_ROW = {"time": "01:12:13", "type": "WARNING", "color": "ffaa00", "msg": LINE}
+NEWER = {"time": "01:12:20", "type": "INFO", "color": "00ccff", "msg": "📥 A newer line"}
+
+
+def test_the_keyboard_on_the_button_stays_on_it_through_a_redraw(board):
+    """Group 69's review, C5: every new line redraws the log and replaces its buttons, and
+    the keyboard fell to the page, so the person's Enter flagged nothing (the audit
+    report's 📝 kept it since Group 58 review 3)."""
+    with_the_line(board)
+    board.evaluate("(row) => window._renderLogsPayload({ logs: [row] }, true)", LOG_ROW)
+    board.focus(BUTTON)
+    board.evaluate("([a, b]) => window._renderLogsPayload({ logs: [a, b] }, true)", [NEWER, LOG_ROW])
+    assert board.evaluate("() => document.activeElement.matches('#live-logs .fcc-reflag-btn')"
+                          " && document.activeElement.getAttribute('data-reflag-id') === '57'")
+    board.keyboard.press("Enter")
+    board.wait_for_function("() => window.__flags.length === 1")
+    assert board.evaluate("window.__flags") == [{"id": 57, "type": "spool", "say": True}]
+
+
+def test_the_keyboard_goes_back_to_the_same_spools_button(board):
+    """Two lines, two spools: it goes back to the button it was on, never the other one."""
+    with_the_line(board)
+    other = dict(LOG_ROW, msg=LINE.replace("57", "58"))
+    board.evaluate("([a, b]) => window._renderLogsPayload({ logs: [a, b] }, true)", [other, LOG_ROW])
+    board.focus('#live-logs .fcc-reflag-btn[data-reflag-id="57"]')
+    board.evaluate("([n, a, b]) => window._renderLogsPayload({ logs: [n, a, b] }, true)", [NEWER, other, LOG_ROW])
+    assert board.evaluate("() => document.activeElement.getAttribute('data-reflag-id')") == "57"

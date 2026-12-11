@@ -3455,7 +3455,12 @@ const _renderLogsPayload = (d, force = false, opts = null) => {
         // fell to the page, and the report window's Close, which gives the keyboard back to
         // the 📝 it was asked from, found it gone.
         const had = document.activeElement;
-        const keep = (had && had !== logsEl && logsEl.contains(had) && had.dataset) ? had.dataset.auditReport : null;
+        const inLog = !!(had && had !== logsEl && logsEl.contains(had) && had.dataset);
+        const keep = inLog ? had.dataset.auditReport : null;
+        // So does the keyboard on a line's 🏷️ Flag #57 again (Group 69's review, C5), found
+        // again by what it flags.
+        const keepFlag = (inLog && had.classList && had.classList.contains('fcc-reflag-btn'))
+            ? [had.getAttribute('data-reflag-type'), had.getAttribute('data-reflag-id')] : null;
         logsEl.innerHTML = d.logs.map(l => {
             let extraHtml = '';
             let extraClass = '';
@@ -3471,6 +3476,12 @@ const _renderLogsPayload = (d, force = false, opts = null) => {
         if (keep) {
             const again = Array.from(logsEl.querySelectorAll('.fcc-audit-report-open'))
                 .find((b) => b.dataset.auditReport === keep);
+            if (again) { try { again.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        }
+        if (keepFlag) {
+            const again = Array.from(logsEl.querySelectorAll('.fcc-reflag-btn'))
+                .find((b) => b.getAttribute('data-reflag-type') === keepFlag[0]
+                    && b.getAttribute('data-reflag-id') === keepFlag[1]);
             if (again) { try { again.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
         }
     }

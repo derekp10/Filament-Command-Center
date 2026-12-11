@@ -23,6 +23,8 @@ test_label_scan_says_69_6a_js.py.
 """
 from __future__ import annotations
 
+import requests
+
 import app as app_module
 import spoolman_api
 from test_audit_no_label_58 import refuse_writes
@@ -32,8 +34,11 @@ LABEL = "needs_label_print"
 SHEET = "https://docs.google.com/spreadsheets/d/1AbCdEf/edit#gid=0&range={row}:{row}"
 SPOOL_SAID = ("Confirmed Spool #57's label, so its “needs a new label” flag is cleared. "
               "A new label reads “Some Brand · Red · PLA”.")
+# PIN UPDATED DELIBERATELY (Group 69's review, C4): the button names what it flags, so a
+# line that slid under the pointer can't flag another spool unseen.
 BUTTON = ('<button type="button" class="btn btn-sm btn-outline-warning ms-2 py-0 px-1 fcc-reflag-btn" '
-          'data-reflag-type="{kind}" data-reflag-id="{iid}">🏷️ Flag it again</button>')
+          'data-reflag-type="{kind}" data-reflag-id="{iid}">🏷️ {words}</button>')
+SPOOL_BUTTON = BUTTON.format(kind="spool", iid=57, words="Flag #57 again")
 
 
 def read(text):
@@ -81,12 +86,12 @@ def test_a_read_that_clears_a_flag_says_so_and_names_the_new_label(env):
     add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
     answer = read("ID:57")
     assert answer["type"] == "spool" and answer["id"] == 57
-    assert answer["label_cleared"] == (SPOOL_SAID + " If the one you scanned doesn't, press 🏷️ Flag it again "
+    assert answer["label_cleared"] == (SPOOL_SAID + " If the one you scanned doesn't, press 🏷️ Flag #57 again "
                                        "on its Activity Log line.")
     assert wire(env, "spool", 57) == "false"
-    said = lines(env, "Flag it again")
-    assert said == [("🏷️ " + SPOOL_SAID + " If the one you scanned doesn't, press Flag it again. "
-                     + BUTTON.format(kind="spool", iid=57), "WARNING")]
+    said = lines(env, "Flag #57 again")
+    assert said == [("🏷️ " + SPOOL_SAID + " If the one you scanned doesn't, press Flag #57 again. "
+                     + SPOOL_BUTTON, "WARNING")]
     assert not lines(env, "Label Verified")
 
 
@@ -96,7 +101,7 @@ def test_its_words_are_escaped_in_the_log_and_raw_in_the_toast(env):
     add_spool(env, 57, "LR-MDB-1", name="Robin's <Egg> & Blue", needs_label_print=True)
     answer = read("ID:57")
     assert "“Some Brand · Robin's <Egg> & Blue · PLA”" in answer["label_cleared"]
-    (msg, _cat), = lines(env, "Flag it again")
+    (msg, _cat), = lines(env, "Flag #57 again")
     assert "Robin's &lt;Egg&gt; &amp; Blue" in msg and "<Egg>" not in msg
 
 
@@ -118,7 +123,7 @@ def test_a_read_with_no_status_is_verified_as_before(env):
     answer = read("ID:57")
     assert "label_cleared" not in answer
     assert wire(env, "spool", 57) == "false"
-    assert lines(env, "Label Verified") and not lines(env, "Flag it again")
+    assert lines(env, "Label Verified") and not lines(env, "fcc-reflag-btn")
 
 
 def test_a_typed_id_clears_nothing(env):
@@ -136,21 +141,41 @@ def test_a_refused_write_clears_nothing_and_says_nothing_cleared(env, monkeypatc
     answer = read("ID:57")
     assert "label_cleared" not in answer
     assert wire(env, "spool", 57) == "true"
-    assert lines(env, "Failed to verify Spool #57 label") and not lines(env, "Flag it again")
+    assert lines(env, "Failed to verify Spool #57 label") and not lines(env, "fcc-reflag-btn")
 
 
 # --- a filament's label read: FIL: follows ID: (Derek, 2026-12-09) ----------------------------
 
 def test_a_fil_read_that_clears_a_flag_says_so_too(env):
+    """PIN UPDATED DELIBERATELY (Group 69's review, C1): a swatch prints its Hex and
+    R/G/B too, and the words name them; the button names the filament (C4)."""
     add_filament(env, 12, needs_label_print=True)
     answer = read("FIL:12")
     assert answer["type"] == "filament" and answer["id"] == 12
     said = ("Confirmed Filament #12's label and sample, so its “needs a new label” flag is cleared. "
-            "A new label reads “Some Brand · Red · PLA”.")
-    assert answer["label_cleared"] == said + " If the one you scanned doesn't, press 🏷️ Flag it again on its Activity Log line."
+            "A new label reads “Some Brand · Red · PLA, Hex 72071C (R114 G7 B28)”.")
+    assert answer["label_cleared"] == (said + " If the one you scanned doesn't, press 🏷️ Flag filament #12 again "
+                                       "on its Activity Log line.")
     assert wire(env, "filament", 12) == "false" and wire(env, "filament", 12, "sample_printed") == "true"
-    assert lines(env, "Flag it again") == [("🏷️ " + said + " If the one you scanned doesn't, press Flag it again. "
-                                            + BUTTON.format(kind="filament", iid=12), "WARNING")]
+    assert lines(env, "Flag filament #12 again") == [
+        ("🏷️ " + said + " If the one you scanned doesn't, press Flag filament #12 again. "
+         + BUTTON.format(kind="filament", iid=12, words="Flag filament #12 again"), "WARNING")]
+
+
+def test_a_swatchs_words_name_the_colour_a_hex_only_change_gave_it(env):
+    """Group 69's review, C1: a colour corrected in Edit Filament changes only the swatch's
+    Hex and R/G/B, and asks for a reprint. The old swatch's FIL: read matched words that
+    named Brand · Color · Type alone, so nobody pressed Flag again and the reprint was lost."""
+    add_filament(env, 12, needs_label_print=True)
+    env["fake"].records["filament"][12]["color_hex"] = "B00020"
+    answer = read("FIL:12")
+    assert "A new label reads “Some Brand · Red · PLA, Hex B00020 (R176 G0 B32)”." in answer["label_cleared"]
+
+
+def test_a_spools_words_name_no_hex(env):
+    """A spool's label prints no Hex (23.3): its words stay Brand · Color · Type."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    assert "“Some Brand · Red · PLA”." in read("ID:57")["label_cleared"]
     assert not lines(env, "Label & Sample Verified")
 
 
@@ -159,7 +184,7 @@ def test_a_fil_read_with_no_status_is_verified_as_before(env):
     add_filament(env, 12)
     answer = read("FIL:12")
     assert "label_cleared" not in answer
-    assert lines(env, "Label & Sample Verified") and not lines(env, "Flag it again")
+    assert lines(env, "Label & Sample Verified") and not lines(env, "fcc-reflag-btn")
 
 
 # --- an old label is a link to the sheet, and never a label read (Derek's veto note) ---------
@@ -225,3 +250,118 @@ def test_flag_it_again_refused_says_why_in_words(env, monkeypatch):
     assert "database is locked" in answer["msg"] and "http" not in answer["msg"].lower()
     assert not lines(env, "needs a new label again")
     assert spoolman_api.LAST_SPOOLMAN_ERROR
+
+
+
+# --- a write whose answer was lost (Group 69's review, C2 and C6) ------------------------------
+
+TIMED_OUT = "HTTPConnectionPool(host='spoolman.test', port=7000): Read timed out. (read timeout=15)"
+
+
+def _lose(env, path):
+    """The next PATCH of `path` lands and its answer is lost."""
+    env["fake"].lose_answer[("PATCH", path)] = requests.exceptions.ReadTimeout(TIMED_OUT)
+
+
+def _lose_and_go_quiet(env, monkeypatch, path):
+    """The write lands, its answer is lost, and the read-back gets no answer either."""
+    fake = env["fake"]
+    _lose(env, path)
+    real_patch = fake.patch
+
+    def patch_then_down(url, json=None, timeout=None, **kw):  # noqa: A002 (requests' kwarg)
+        try:
+            return real_patch(url, json=json, timeout=timeout, **kw)
+        except Exception:
+            fake.down = True
+            raise
+    monkeypatch.setattr(spoolman_api.requests, "patch", patch_then_down)
+
+
+UNSURE = "FCC couldn't tell whether Spool #57's label was confirmed (Spoolman didn't answer in time)."
+UNSURE_TAIL = ("If it was, its “needs a new label” flag is cleared: press {press} to keep it in the Label Backlog "
+               "if the label you scanned is the old one.")
+
+
+def test_a_label_read_whose_answer_was_lost_but_landed_says_it_cleared(env):
+    """C2: the confirm landed and its answer was lost: "❌ Failed to verify Spool #57
+    label: HTTPConnectionPool(host=...)", no toast, no button, and the flag cleared unseen."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    _lose(env, "/api/v1/spool/57")
+    answer = read("ID:57")
+    assert answer["label_cleared"].startswith(SPOOL_SAID), answer
+    assert wire(env, "spool", 57) == "false"
+    assert lines(env, "Flag #57 again") and not lines(env, "Failed to verify")
+
+
+def test_a_label_read_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    answer = read("ID:57")
+    assert answer["label_cleared"] == (
+        UNSURE + " " + UNSURE_TAIL.format(press="🏷️ Flag #57 again on its Activity Log line")), answer
+    assert lines(env, "FCC couldn't tell") == [
+        ("⚠️ " + UNSURE + " " + UNSURE_TAIL.format(press="Flag #57 again") + " " + SPOOL_BUTTON, "WARNING")]
+    assert not lines(env, "Failed to verify")
+
+
+def test_a_label_read_with_no_status_fcc_couldnt_read_back_offers_no_button(env, monkeypatch):
+    """No flag was up, so no reprint is at risk: its line, and no toast or button."""
+    add_spool(env, 57, "LR-MDB-1")
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    answer = read("ID:57")
+    assert "label_cleared" not in answer
+    assert lines(env, "FCC couldn't tell") == [("⚠️ " + UNSURE + " Scan it again to confirm it.", "WARNING")]
+
+
+def test_an_audits_label_check_whose_answer_was_lost_but_landed_confirms_it(env):
+    """In an audit the same lost answer said "its label couldn't be confirmed"."""
+    from test_audit_session_58 import start
+    add_spool(env, 57, "LR-MDB-1")
+    start(env, "LR-MDB-1")
+    _lose(env, "/api/v1/spool/57")
+    answer = scan_answer("ID:57", source="barcode")
+    assert "warning" not in answer, answer
+    assert wire(env, "spool", 57) == "false"
+
+
+def test_a_fil_read_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
+    add_filament(env, 12, needs_label_print=True)
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/filament/12")
+    answer = read("FIL:12")
+    assert answer["label_cleared"].startswith(
+        "FCC couldn't tell whether Filament #12's label was confirmed (Spoolman didn't answer in time)."), answer
+    assert lines(env, "Flag filament #12 again") and not lines(env, "Failed to verify")
+
+
+def test_flag_again_on_an_archived_spool_says_the_backlog_wont_list_it(env):
+    """Group 69's review, C3: the Backlog lists spools in stock only, and the words said
+    it was back there."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    env["fake"].records["spool"][57]["archived"] = True
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
+    said = ("Spool #57 needs a new label again, but it is archived, so the 🏷️ Label Backlog doesn't list it: "
+            "it shows there once the spool is back in stock.")
+    assert answer == {"success": True, "msg": said}
+    assert wire(env, "spool", 57) == "true"
+    assert lines(env, "needs a new label again") == [("🏷️ " + said, "INFO")]
+
+
+def test_flag_again_whose_answer_was_lost_but_landed_says_it_flagged(env):
+    """Group 69's review, C6: it said "Couldn't flag", and the flag was set."""
+    add_spool(env, 57, "LR-MDB-1")
+    _lose(env, "/api/v1/spool/57")
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
+    assert answer == {"success": True,
+                      "msg": "Spool #57 needs a new label again, so it is back in the 🏷️ Label Backlog."}
+    assert wire(env, "spool", 57) == "true"
+
+
+def test_flag_again_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
+    add_spool(env, 57, "LR-MDB-1")
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
+    assert answer == {"success": False, "unsure": True,
+                      "msg": "FCC couldn't tell whether Spool #57 was flagged for a new label again (Spoolman didn't "
+                             "answer in time). Press it again: if it was flagged, that changes nothing."}
+    assert not lines(env, "needs a new label again")

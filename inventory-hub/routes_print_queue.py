@@ -210,12 +210,35 @@ def api_print_queue_set_flag():
     except (ValueError, TypeError):
         return jsonify({"success": False, "msg": "Legacy IDs cannot be flagged. Please scan."})
 
-    def _flagged_again(noun):
+    def _flagged_again(noun, archived=False):
         if not say:
             return jsonify({"success": True})
-        msg = f"{noun} #{item_id} needs a new label again, so it is back in the 🏷️ Label Backlog."
+        if archived:
+            # Group 69's review (C3): the Backlog lists spools in stock only.
+            msg = (f"{noun} #{item_id} needs a new label again, but it is archived, so the 🏷️ Label Backlog "
+                   f"doesn't list it: it shows there once the spool is back in stock.")
+        else:
+            msg = f"{noun} #{item_id} needs a new label again, so it is back in the 🏷️ Label Backlog."
         state.add_log_entry(f"🏷️ {msg}", "INFO", "00ccff")
         return jsonify({"success": True, "msg": msg})
+
+    def _unsure(noun, kind, err, read_back):
+        """A flag write whose answer was lost (Group 69's review, C6): read it back. Landed
+        is a success; one FCC can't read back is said as such, never "Couldn't flag" (a
+        second press changes nothing if it landed). None: it wrote nothing."""
+        if not spoolman_api.write_may_have_landed(err):
+            return None
+        rec, _answered = read_back()
+        if isinstance(rec, dict) and rec.get('id') is not None:
+            if spoolman_api.label_flag(rec.get('extra')) is True:
+                state.logger.warning(f"set_flag: {kind} {item_id}'s write landed, though its answer was lost: {err}")
+                return _flagged_again(noun, archived=bool(rec.get('archived')))
+            return None
+        state.logger.warning(f"set_flag: FCC couldn't tell whether {kind} {item_id}'s write landed: {err}")
+        return jsonify({"success": False, "unsure": True,
+                        "msg": (f"FCC couldn't tell whether {noun} #{item_id} was flagged for a new label again "
+                                f"({spoolman_api.refusal_words(err).rstrip('.')}). Press it again: if it was "
+                                f"flagged, that changes nothing.")})
 
     try:
         # Group 67.1: as mark_printed (its mirror).
@@ -226,9 +249,12 @@ def api_print_queue_set_flag():
             ex = sd.get('extra', {})
             ex['needs_label_print'] = True
             if spoolman_api.update_spool(item_id, {'extra': ex}):
-                return _flagged_again("Spool")
+                return _flagged_again("Spool", archived=bool(sd.get('archived')))
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
             state.logger.error(f"set_flag: spool {item_id} update failed: {err}")
+            said = _unsure("Spool", "spool", err, lambda: spoolman_api.get_spool_answer(item_id))
+            if said is not None:
+                return said
             return jsonify({"success": False, "msg": spoolman_api.refusal_words(err)})
         elif item_type == 'filament':
             fd, why = _queue_item('filament', item_id)
@@ -240,6 +266,9 @@ def api_print_queue_set_flag():
                 return _flagged_again("Filament")
             err = spoolman_api.LAST_SPOOLMAN_ERROR or "Spoolman rejected the update"
             state.logger.error(f"set_flag: filament {item_id} update failed: {err}")
+            said = _unsure("Filament", "filament", err, lambda: spoolman_api.get_filament_answer(item_id))
+            if said is not None:
+                return said
             return jsonify({"success": False, "msg": spoolman_api.refusal_words(err)})
         return jsonify({"success": False, "msg": f"Unknown type: {item_type}"})
     except Exception as e:
