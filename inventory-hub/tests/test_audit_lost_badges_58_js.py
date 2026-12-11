@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -228,6 +229,50 @@ def test_the_spool_window_of_a_spool_no_audit_lost_is_as_it_was(tmp_path, lost):
     res = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=lost["details_plain"])
     assert res["text"] == "❓ Unknown" and res["cls"] == "badge bg-warning text-dark ms-2 me-1"
     assert res["title"] == "Physically lost — last known location unknown. Click to open the Unknown bucket."
+
+
+def _unassigned_with_trail(lost, trail):
+    d = json.loads(json.dumps(lost["details_plain"]))
+    d["location"] = ""
+    d.setdefault("extra", {})["physical_source"] = trail
+    return d
+
+
+@pytest.mark.parametrize("trail", ['"UNKNOWN"', "UNKNOWN", " unknown "])
+def test_a_trail_naming_unknown_is_no_trail_in_the_spool_window(tmp_path, lost, trail):
+    """Group 69's review, B2: an Unassigned spool whose trail an older FCC wrote as
+    Unknown read "Deployed: UNKNOWN". Unknown is never a home (69.4's one rule)."""
+    res = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=_unassigned_with_trail(lost, trail))
+    plain = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=_unassigned_with_trail(lost, ""))
+    assert res["text"] == plain["text"] and "UNKNOWN" not in res["text"].upper(), res["text"]
+
+
+def test_a_trail_naming_a_place_still_reads_deployed(tmp_path, lost):
+    res = _js(tmp_path, _OPEN, modules=DETAILS, DETAILS=_unassigned_with_trail(lost, '"LR-MDB-1"'))
+    assert res["text"] == "Deployed: LR-MDB-1", res["text"]
+
+
+_FILAMENT_LIST = r"""
+window.__extra = (url) => (url.startsWith('/api/filament_details') ? { body: FIL }
+    : url.startsWith('/api/spools_by_filament') ? { body: SPOOLS } : null);
+openFilamentDetails(FIL.id);
+await __settle(80);
+const list = document.getElementById('fil-spools-list');
+// The stub DOM's innerHTML holds what was set, not the rows appended after: read each row.
+return { html: Array.from(list.children || []).map(r => r.innerHTML).join('') };
+"""
+
+
+def test_a_trail_naming_unknown_is_no_trail_in_the_filament_windows_list(tmp_path):
+    fil = {"id": 12, "name": "Galaxy Black", "material": "PLA", "color_hex": "222222",
+           "vendor": {"id": 1, "name": "Some Brand"}, "extra": {}}
+    spools = [{"id": 57, "location": "", "remaining_weight": 600, "extra": {"physical_source": '"UNKNOWN"'}},
+              {"id": 58, "location": "", "remaining_weight": 300, "extra": {"physical_source": '"LR-MDB-1"'}},
+              {"id": 59, "location": "", "remaining_weight": 100,
+               "extra": {"physical_source": '"<b>Bin</b>"'}}]
+    res = _js(tmp_path, _FILAMENT_LIST, modules=DETAILS, FIL=fil, SPOOLS=spools)
+    badges = re.findall(r'<span class="badge bg-secondary me-2">(.*?)</span>', res["html"])
+    assert badges == ["Unassigned", "LR-MDB-1", "&lt;b&gt;Bin&lt;/b&gt;"], res["html"]
 
 
 def test_an_older_note_reads_right_in_the_spool_window(tmp_path, lost):

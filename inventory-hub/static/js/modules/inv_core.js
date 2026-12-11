@@ -3498,6 +3498,13 @@ window.fccLocalDay = () => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
+// True when a place id names ❓ Unknown, the lost list: UNKNOWN in any case, with or
+// without JSON quotes or spaces round it (locations_db.names_unknown's twin). Unknown is
+// never a home, so a trail naming it is no trail (Group 69.4; Group 69's review, B2: the
+// spool window read "Deployed: UNKNOWN" for an Unassigned spool an older FCC left so).
+window.fccNamesUnknown = (value) =>
+    String(value == null ? '' : value).replace(/"/g, '').trim().toUpperCase() === 'UNKNOWN';
+
 // Which audit lost a spool (Group 58, spoolman_api.audit_lost_from's answer: `lost_from`,
 // {place, slot, on}; `slot` and `on` are '' on an older note) in the words every
 // surface shows: `where` ("LR-MDB-1 slot 2") and `by` ("the audit of LR-MDB-1 slot 2

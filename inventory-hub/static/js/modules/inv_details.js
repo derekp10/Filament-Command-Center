@@ -95,7 +95,8 @@ const openSpoolDetails = (id, silent = false) => {
             }
 
             let locDisplay = d.location && d.location.trim() !== "" ? d.location : "Unassigned";
-            if (locDisplay === "Unassigned" && d.extra?.physical_source) {
+            // Group 69's review (B2): a trail naming Unknown is no trail (69.4's one rule).
+            if (locDisplay === "Unassigned" && d.extra?.physical_source && !window.fccNamesUnknown(d.extra.physical_source)) {
                 locDisplay = `Deployed: ${d.extra.physical_source.replace(/"/g, '')}`;
             }
             const locBadge = document.getElementById('detail-location-badge');
@@ -538,7 +539,8 @@ const openFilamentDetails = (fid, silent = false) => {
                             spools.forEach(s => {
                                 const remaining = s.remaining_weight ? Math.round(s.remaining_weight) : 0;
                                 let location = s.location || "Unassigned";
-                                if (location === "Unassigned" && s.extra?.physical_source) {
+                                if (location === "Unassigned" && s.extra?.physical_source
+                                    && !window.fccNamesUnknown(s.extra.physical_source)) {
                                     location = s.extra.physical_source.replace(/"/g, '');
                                 }
 
@@ -553,7 +555,7 @@ const openFilamentDetails = (fid, silent = false) => {
                                 <span>${remaining}g</span>
                             </div>
                             <div class="d-flex align-items-center">
-                                <span class="badge bg-secondary me-2">${location}</span>
+                                <span class="badge bg-secondary me-2">${window.escHtml(location)}</span>
                                 <button class="btn btn-sm btn-outline-warning py-0 px-2 me-1" 
                                     onclick="if(modals.filamentModal) modals.filamentModal.hide(); openSpoolDetails(${s.id});" 
                                     title="View Spool Details">
