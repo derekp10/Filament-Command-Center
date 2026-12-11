@@ -334,3 +334,19 @@ Derek OK'd a full review (session 2% used, weekly 81%). Workflow `wf_6aa07e51-80
 - **Doc notes:** the module map names `/api/unknown/archive`, and the write-off's 7 s toast covers a failed or unchecked write too.
 
 Found outside the group and filed in `Feature-Buglist.md` (2026-12-10): the vendor-merge window's double CMD:CANCEL; the spool label template places Hex, which no colour change flags; a spool Undo puts back off another head keeps that head's single-slot box attached; the label confirm sends back the whole `extra` it read and its refusal line can name Spoolman's address; the scan buffer's Undo re-read is outside 69.3's cutoff; the audit park's Undo has no number check.
+
+## The check of the review's fixes (2026-12-10)
+
+Derek chose a check of the fixes before the merge (session 81% used, weekly 90%; it ran after the 21:50 reset). Workflow `wf_b61f7604-5f1`: 3 agents (Undo; the label scans; the write-off and the rest), each re-reading only what the fixes changed and trying to break it, with progress files: 1.18M tokens, 16 minutes. Claude confirmed all 13 findings inline and fixed each, with tests that fail on the commit before (checked in a `git archive` copy).
+
+- **U1 (yellow):** a spool the move's own load un-archived (the head write's, or the chain's) kept `archived: true` in its ident, so one run empty on that head since was written back still archived, its note replaced. The ident now holds it in stock after the move. `4e8ae5fd`.
+- **U2 (yellow):** a spool archived now and due back onto a head was written there. Undo leaves it where it is and says so, in the question and in `left_alone`. `4e8ae5fd`.
+- **U3 (yellow):** "Clear it from Undo?" moved a spool weighed back in while the question was open. The question names what its Yes puts back (`restore`), and a Yes whose record would now put back more is asked again, nothing written. `4e8ae5fd`.
+- **L1 to L7 (yellow):** a queue add's unsure words said "press it again", which sends nothing there (L1); a label confirm whose read-back still showed the old status read as failed, then landed unseen (L2); processScan gave up at 15 s, before such a write's words came (L3: it waits 30 s, and a scan with no answer in that time says it may have been done); the FIL: branch's failed line read another request's error (L4); an archived spool's unsure words promised the Backlog (L5); CLAUDE.md named a renamed helper (L6); Flag again flagged a newer record of the same number (L7: the button carries the record's `registered`, and set_flag refuses a newer one). `1786ab38`.
+- **W1 (orange):** a spool put at Unknown by hand and written off said nothing when it turned up. It gets the turned-up words too. `b32e45f4`.
+- **W2 (yellow):** a place's label still filed a written-off spool there archived at 0 g, unsaid. The move says so (`still_archived`, a 7 s warning from every door, a WARNING line); an archived spool put away from anywhere else is said as before. `b32e45f4`.
+- **W3 (yellow):** the write-off's "Weigh it to bring it back." came after whichever spool was named last. It goes with the spools archived. `b32e45f4`.
+- **Two smaller ones:** an empty trail in Spoolman's wire form read "Deployed: " (older than the group, on a line B2 touched); with no location list, the wizard's clone check read a trail naming Unknown as a head. `b32e45f4`.
+- **Checked, left as it is:** a bare CMD:CANCEL with the 📦 window open during an audit closes the window and cancels the audit. The window takes no scan by design, as the audit report window, and that QR cancels an audit wherever it is read.
+
+Filed in `Feature-Buglist.md` (2026-12-10), older than these fixes: Undo's error words can name another request's error; a scan FCC answers after 30 s never joins the scan buffer; an ordinary Undo's dropped spool is said in a 4 s toast; a write-off whose lost answer landed isn't noted as FCC's own change of the used weight.
