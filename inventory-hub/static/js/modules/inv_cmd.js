@@ -3898,7 +3898,11 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     const scanSentAt = _auditClock();
     const auditSeen = auditOf !== undefined ? auditOf : (state.auditActive ? (state.auditId || true) : null);
     window.auditRequestOut(1);
-    window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, source: source, confirmed_fed_heads: [], audit_ask: true, audit_seen: auditSeen || undefined }) })
+    // 30 s (the check of Group 69's review fixes, L3): a write FCC makes for a scan (a
+    // label confirm, a move) waits up to 15 s for Spoolman and a read-back of a lost
+    // answer 3 s more, so fetchT's own 15 s gave up just as that answer was read, and a
+    // label confirm's words never reached the page.
+    window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, source: source, confirmed_fed_heads: [], audit_ask: true, audit_seen: auditSeen || undefined }) }, 30000)
         .then(r => r.json())
         .then(res => {
             locDone();
@@ -4358,6 +4362,14 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             locDone();
             setProcessing(false);
             console.error(e);
+            if (e && e.name === 'TimeoutError') {
+                // FCC took the scan and didn't answer in 30 s: it may have done it.
+                const late = "FCC didn't answer that scan in time, so it can't tell what the scan did: "
+                    + "check the Activity Log before you scan it again.";
+                showToast(late, "error", 7000);
+                if (state.auditActive && window.auditPanelNotice) window.auditPanelNotice(late);
+                return;
+            }
             showToast("Scan Error", "error", 7000);
             if (state.auditActive && window.auditPanelNotice) window.auditPanelNotice("That scan didn't go through: FCC didn't answer. Scan it again.");
         })

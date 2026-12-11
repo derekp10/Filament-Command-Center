@@ -416,16 +416,23 @@ document.addEventListener('inventory:sync-pulse', () => {
         if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice('');
         const noun = type === 'filament' ? 'Filament' : 'Spool';
         const button = type === 'filament' ? `Flag filament #${id} again` : `Flag #${id} again`;
+        // The record's own time (the check of Group 69's review fixes, L7): Spoolman gives
+        // a deleted highest id to the next record made, and the server flags nothing on a
+        // record of this number registered at another time.
+        const registered = btn.getAttribute('data-reflag-registered');
+        const body = { id, type, say: true };
+        if (registered) body.registered = registered;
         (window.fetchT || fetch)('/api/print_queue/set_flag', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id, type, say: true }),
+            body: JSON.stringify(body),
         })
             .then((r) => r.json())
             .then((res) => {
                 if (res && res.success) say(String(res.msg || `${noun} #${id} needs a new label again.`), true, fromPill);
-                // Group 69's review (C6): an answer that was lost may have landed: its words alone.
-                else if (res && res.unsure && res.msg) say(String(res.msg), false, fromPill);
+                // Group 69's review (C6): an answer that was lost may have landed: its words alone,
+                // as a newer record's of this number (L7) are.
+                else if (res && (res.unsure || res.newer) && res.msg) say(String(res.msg), false, fromPill);
                 else say(`Couldn't flag ${noun} #${id} for a new label again: `
                     + String((res && res.msg) || 'FCC gave no reason.'), false, fromPill);
             }, () => say(`FCC didn't answer, so ${noun} #${id} may not be flagged for a new label again. `

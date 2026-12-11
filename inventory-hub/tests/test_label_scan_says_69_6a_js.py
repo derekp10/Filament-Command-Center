@@ -69,11 +69,11 @@ def scanned(page, answer, text="ID:57"):
     page.wait_for_function("() => !state.processing")
 
 
-def with_the_line(page, answer=None, where="live-logs"):
+def with_the_line(page, answer=None, where="live-logs", line=LINE):
     """The backlog module, and the server's line drawn as the log draws it."""
     page.add_script_tag(content=(MODULES / "inv_backlog.js").read_text(encoding="utf-8"))
     page.evaluate("([line, where]) => { document.body.insertAdjacentHTML('beforeend',"
-                  " '<div id=\"' + where + '\"><div class=\"log-entry\">' + line + '</div></div>'); }", [LINE, where])
+                  " '<div id=\"' + where + '\"><div class=\"log-entry\">' + line + '</div></div>'); }", [line, where])
     page.evaluate(FLAG_ROUTE, {"success": True, "msg": AGAIN} if answer is None else answer)
 
 
@@ -232,3 +232,79 @@ def test_the_keyboard_goes_back_to_the_same_spools_button(board):
     board.focus('#live-logs .fcc-reflag-btn[data-reflag-id="57"]')
     board.evaluate("([n, a, b]) => window._renderLogsPayload({ logs: [n, a, b] }, true)", [NEWER, other, LOG_ROW])
     assert board.evaluate("() => document.activeElement.getAttribute('data-reflag-id')") == "57"
+
+
+# --- the check of the review's fixes (L1, L3, L7) ---------------------------------------------
+
+LATE = ("FCC didn't answer that scan in time, so it can't tell what the scan did: "
+        "check the Activity Log before you scan it again.")
+
+
+def test_a_scan_waits_for_a_write_and_its_read_back(board):
+    """L3: a label confirm's write waits up to 15 s for Spoolman and a read-back of a lost
+    answer 3 s more, so the scan's own 15 s gave up first, and its words never came."""
+    board.evaluate("""() => {
+        const plain = window.fetchT;
+        window.__scanMs = [];
+        window.fetchT = (url, opts, ms) => {
+            if (String(url).indexOf('/api/identify_scan') !== -1) window.__scanMs.push(ms === undefined ? null : ms);
+            return plain(url, opts, ms);
+        };
+    }""")
+    scanned(board, {"type": "spool", "id": 57, "display": "#57 Red", "color": "72071C", "remaining_weight": 500})
+    waits = board.evaluate("window.__scanMs")
+    assert waits and all(isinstance(ms, (int, float)) and ms >= 25000 for ms in waits), waits
+
+
+def test_a_scan_with_no_answer_in_time_says_it_may_have_done_it(board):
+    """L3: "Scan Error" read as a scan that did nothing, and a person scanned it again."""
+    board.evaluate("() => { window.fetchT = () => Promise.reject(new DOMException('signal timed out', 'TimeoutError')); }")
+    board.evaluate("() => window.processScan('ID:57', 'barcode')")
+    board.wait_for_function("() => !state.processing")
+    board.wait_for_selector(".toast-msg.toast-error")
+    assert [LATE, "toast-error"] in board.evaluate(SAID)
+    assert 7000 in board.evaluate("window.__toastMs")
+
+
+def test_a_scan_that_didnt_go_through_still_says_scan_error(board):
+    """A pin: any other failure keeps its words."""
+    board.evaluate("() => { window.fetchT = () => Promise.reject(new TypeError('Failed to fetch')); }")
+    board.evaluate("() => window.processScan('ID:57', 'barcode')")
+    board.wait_for_function("() => !state.processing")
+    board.wait_for_selector(".toast-msg.toast-error")
+    assert ["Scan Error", "toast-error"] in board.evaluate(SAID)
+
+
+REGISTERED = "2026-02-11T04:07:37Z"
+LINE_REG = LINE.replace('data-reflag-id="57">', f'data-reflag-id="57" data-reflag-registered="{REGISTERED}">')
+
+
+def test_flag_again_sends_its_records_time(board):
+    """L7: it sent only the number, which Spoolman gives to the next record made once the
+    highest is deleted."""
+    with_the_line(board, line=LINE_REG)
+    board.click(BUTTON)
+    board.wait_for_function("() => window.__flags.length === 1")
+    assert board.evaluate("window.__flags") == [{"id": 57, "type": "spool", "say": True, "registered": REGISTERED}]
+
+
+def test_a_newer_record_of_that_number_is_said_in_its_own_words(board):
+    newer = ("Spool #57 is a newer spool now: the one that line named is no longer in Spoolman, "
+             "so nothing was flagged.")
+    with_the_line(board, {"success": False, "newer": True, "msg": newer}, line=LINE_REG)
+    board.click(BUTTON)
+    board.wait_for_selector(".toast-msg.toast-warning")
+    assert [newer, "toast-warning"] in board.evaluate(SAID)
+
+
+def test_a_queue_add_fcc_couldnt_read_back_is_a_warning(board):
+    """L1: its words say what to check, and it may have landed: a warning, never an error."""
+    board.add_script_tag(content=(MODULES / "inv_queue.js").read_text(encoding="utf-8"))
+    board.evaluate("() => { window.updateQueueUI = () => {}; }")    # this test page has no localStorage
+    words = ("FCC couldn't tell whether Spool #57 was flagged for a new label (Spoolman didn't answer in time). "
+             "Its label is in the print queue: if #57 isn't in the 🏷️ Label Backlog in a moment, take its label "
+             "out of the queue and add it again.")
+    board.evaluate(FLAG_ROUTE, {"success": False, "unsure": True, "msg": words})
+    board.evaluate("() => window.addToQueue({ id: 57, type: 'spool', display: 'Spool #57' })")
+    board.wait_for_selector(".toast-msg.toast-warning")
+    assert [words, "toast-warning"] in board.evaluate(SAID)

@@ -23,6 +23,9 @@ test_label_scan_says_69_6a_js.py.
 """
 from __future__ import annotations
 
+import copy
+from urllib.parse import urlsplit
+
 import requests
 
 import app as app_module
@@ -423,3 +426,136 @@ def test_flag_again_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
                       "msg": "FCC couldn't tell whether Spool #57 was flagged for a new label again (Spoolman didn't "
                              "answer in time). Press it again: if it was flagged, that changes nothing."}
     assert not lines(env, "needs a new label again")
+
+
+# --- the check of the review's fixes (L1, L2, L4, L5, L7) -------------------------------------
+
+def _lose_before_it_lands(env, monkeypatch, path):
+    """The PATCH's answer is lost before Spoolman has written it (it holds a write on its
+    database past FCC's timeout while it answers reads), so the read-back still shows the
+    old status. Returns what lands it, later."""
+    fake = env["fake"]
+    real_patch = fake.patch
+    held = []
+
+    def patch_held(url, json=None, timeout=None, **kw):  # noqa: A002 (requests' kwarg)
+        if urlsplit(str(url)).path.rstrip("/") == path and not held:
+            held.append((url, copy.deepcopy(json)))
+            raise requests.exceptions.ReadTimeout(TIMED_OUT)
+        return real_patch(url, json=json, timeout=timeout, **kw)
+    monkeypatch.setattr(spoolman_api.requests, "patch", patch_held)
+    return lambda: real_patch(held[0][0], json=held[0][1])
+
+
+def test_a_label_confirm_that_lands_after_its_read_back_is_said_as_unsure(env, monkeypatch):
+    """L2: a read-back that still showed the flag read as a failure: "❌ Failed to verify",
+    no button and no toast, and then the write landed and the flag cleared unseen."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    land = _lose_before_it_lands(env, monkeypatch, "/api/v1/spool/57")
+    answer = read("ID:57")
+    assert answer["label_cleared"] == (
+        UNSURE + " " + UNSURE_TAIL.format(press="🏷️ Flag #57 again on its Activity Log line")), answer
+    assert lines(env, "FCC couldn't tell") == [
+        ("⚠️ " + UNSURE + " " + UNSURE_TAIL.format(press="Flag #57 again") + " " + SPOOL_BUTTON, "WARNING")]
+    assert not lines(env, "Failed to verify")
+    land()
+    assert wire(env, "spool", 57) == "false"
+
+
+def test_a_fil_confirm_that_may_land_yet_names_its_own_writes_error(env, monkeypatch):
+    """L2 for a filament, and L4: the failed line read Spoolman's last error again after the
+    read-back, so it named another request's refusal ("database is locked")."""
+    add_filament(env, 12, needs_label_print=True)
+    _lose_before_it_lands(env, monkeypatch, "/api/v1/filament/12")
+    real = spoolman_api.get_filament_answer
+
+    def read_back_meanwhile(fid):
+        answer = real(fid)
+        spoolman_api.LAST_SPOOLMAN_ERROR = 'HTTP 500: {"message": "database is locked"}'
+        return answer
+    monkeypatch.setattr(spoolman_api, "get_filament_answer", read_back_meanwhile)
+    answer = read("FIL:12")
+    assert answer["label_cleared"].startswith(
+        "FCC couldn't tell whether Filament #12's label was confirmed (Spoolman didn't answer in time)."), answer
+    assert not lines(env, "Failed to verify") and not lines(env, "database is locked")
+    assert lines(env, "Flag filament #12 again")
+
+
+def test_a_refused_fil_confirm_names_its_own_writes_refusal(env, monkeypatch):
+    """A pin of L4's line: a refusal Spoolman answered is said in its own words."""
+    add_filament(env, 12, needs_label_print=True)
+    refuse_writes(env, monkeypatch, body="database is locked")
+    read("FIL:12")
+    (msg, cat), = lines(env, "Failed to verify Filament #12 label")
+    assert "database is locked" in msg and cat == "ERROR"
+
+
+def test_an_archived_spools_unsure_words_promise_no_backlog(env, monkeypatch):
+    """L5: the words said "press Flag #57 again to keep it in the Label Backlog", and the
+    Backlog lists spools in stock only (C3's class)."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    env["fake"].records["spool"][57]["archived"] = True
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    answer = read("ID:57")
+    tail = ("If it was, its “needs a new label” flag is cleared: press 🏷️ Flag #57 again on its Activity Log line "
+            "if the label you scanned is the old one.")
+    assert answer["label_cleared"] == UNSURE + " " + tail, answer
+    (msg, _cat), = lines(env, "FCC couldn't tell")
+    assert "Label Backlog" not in msg
+
+
+REGISTERED = "2026-02-11T04:07:37Z"
+NEWER = "2026-12-10T21:00:00Z"
+
+
+def test_flag_again_names_its_record_by_its_time(env):
+    """L7: the button sent only the number, and Spoolman gives a deleted highest id to the
+    next record made."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    env["fake"].records["spool"][57]["registered"] = REGISTERED
+    read("ID:57")
+    (msg, _cat), = lines(env, "Flag #57 again")
+    assert f'data-reflag-id="57" data-reflag-registered="{REGISTERED}">' in msg
+
+
+def test_flag_again_on_a_newer_spool_of_that_number_flags_nothing(env):
+    """L7: an old line's button for #57 flagged the newer #57, a spool never in the Backlog."""
+    add_spool(env, 57, "LR-MDB-1")
+    env["fake"].records["spool"][57]["registered"] = NEWER
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True, "registered": REGISTERED})
+    assert answer == {"success": False, "newer": True,
+                      "msg": "Spool #57 is a newer spool now: the one that line named is no longer in Spoolman, "
+                             "so nothing was flagged."}
+    assert wire(env, "spool", 57) is None
+    assert not env["fake"].patches and not lines(env, "needs a new label again")
+
+
+def test_flag_again_on_a_newer_filament_of_that_number_flags_nothing(env):
+    add_filament(env, 12)
+    env["fake"].records["filament"][12]["registered"] = NEWER
+    answer = post("/api/print_queue/set_flag", {"id": 12, "type": "filament", "say": True, "registered": REGISTERED})
+    assert answer["success"] is False and answer["newer"] is True
+    assert answer["msg"].startswith("Filament #12 is a newer filament now")
+    assert not env["fake"].patches
+
+
+def test_flag_again_on_the_same_record_flags_it(env):
+    """A pin: the record its line named is flagged as before."""
+    add_spool(env, 57, "LR-MDB-1")
+    env["fake"].records["spool"][57]["registered"] = REGISTERED
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True, "registered": REGISTERED})
+    assert answer == {"success": True,
+                      "msg": "Spool #57 needs a new label again, so it is back in the 🏷️ Label Backlog."}
+    assert wire(env, "spool", 57) == "true"
+
+
+def test_a_queue_add_fcc_couldnt_read_back_says_what_to_check(env, monkeypatch):
+    """L1: a queue add's words said "Press it again", and a second press of 🖨️ finds the
+    label queued already and sends nothing."""
+    add_spool(env, 57, "LR-MDB-1")
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool"})
+    assert answer == {"success": False, "unsure": True,
+                      "msg": "FCC couldn't tell whether Spool #57 was flagged for a new label (Spoolman didn't "
+                             "answer in time). Its label is in the print queue: if #57 isn't in the 🏷️ Label "
+                             "Backlog in a moment, take its label out of the queue and add it again."}
