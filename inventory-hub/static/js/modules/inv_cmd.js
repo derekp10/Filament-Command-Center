@@ -1340,9 +1340,11 @@ window.commitBulkMove = () => {
     // What a tile says about a spool's label (Group 58.2). A missing status on a spool
     // nobody has reached yet says nothing: that is most spools, as on the search cards
     // (58.5). A found spool with a real label read and no status: the check failed.
+    // Group 69.6b: a spool found by a scanner's read of its old label (a link to the old
+    // sheet, `old_label`) says so: an old label was read, but no FCC label.
     const _labelWords = (row, found) => {
         const words = [];
-        if (found && !row.label_read) words.push('✅ found, no label read');
+        if (found && !row.label_read) words.push(row.old_label ? '✅ found by its old label' : '✅ found, no label read');
         if (row.label_status === true) words.push('🏷️ needs a label');
         else if (found && row.label_read && row.label_status === null) words.push('label status unknown');
         return words;
@@ -1511,6 +1513,12 @@ window.commitBulkMove = () => {
         const tag = `#${row.id}`;
         if (row.flagged_here) return `${tag} is marked: it needs a label`;
         if (row.label_status === true) return `${tag} is still flagged for a new label`;
+        // Group 69.6b (Derek's call 2, (c)): its old label was read, which is no FCC label.
+        if (row.old_label) {
+            return row.label_status === false
+                ? `${tag} was found by its old label, not its FCC label`
+                : `${tag} was found by its old label: it has no FCC label yet`;
+        }
         if (!row.label_read) return `No label was read for ${tag}`;
         if (row.label_status === null) return `${tag}'s label was read, but FCC couldn't confirm it`;
         return `${tag}'s label was read`;
@@ -2145,9 +2153,21 @@ window.commitBulkMove = () => {
             bodyEl.addEventListener('focus', _tileFocused, true);
         }
         // A window resized, or a notice, the note or the tally above the list that grows.
+        // Group 69.5a: what takes room from the scrolling part can take the keyboard's
+        // tile out of view at its bottom edge (a refusal's notice line, with the keyboard
+        // on the lowest tile in view), so the keyboard's tile is kept clear, as an arrow
+        // keeps it. Only the keyboard's: a tile a mouse focused stays where it is, as in
+        // _tileFocused.
         const scrollEl = _handle.element.querySelector('#fcc-audit-panel-scroll');
         if (scrollEl && typeof ResizeObserver === 'function') {
-            _dockFit = new ResizeObserver(() => _fitDock());
+            _dockFit = new ResizeObserver(() => {
+                _fitDock();
+                const el = document.activeElement;
+                if (_handle && el && el.matches && _handle.element.contains(el)
+                    && el.matches('.fcc-audit-tile:focus-visible, .fcc-audit-tile-tag:focus-visible')) {
+                    _tileClear(_cellOf(el));
+                }
+            });
             _dockFit.observe(scrollEl);
         }
         // Initial render + start the 2s poll.
@@ -3696,6 +3716,14 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (window.closeAuditReportForScan) window.closeAuditReportForScan(upper, capturedAt);
     // Group 66.9 review round 2 (R2P7): the Merge manufacturers window takes no scan either.
     if (window.closeVendorMergeForScan) window.closeVendorMergeForScan();
+    // Group 69.1: nor does the Unknown list's 📦 Archive lost spools (its question, when it is
+    // up, holds every scan above). A scanner's second read of the Cancel that closed that
+    // question is dropped here, the window and its ticks kept (the review of Group 69, D3).
+    if (window.closeLostArchiveForScan && window.closeLostArchiveForScan(upper, capturedAt) === 'kept') {
+        if (window.logClientEvent) window.logClientEvent(
+            `ℹ️ A second read of "${escLog(text)}" was ignored: the Archive lost spools window stays open`, 'INFO');
+        return;
+    }
 
     // Group 58: the commands below never reach the server's audit gate.
     const auditRefusal = state.auditActive ? _auditCommandRefusal(upper) : '';
@@ -3870,7 +3898,11 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     const scanSentAt = _auditClock();
     const auditSeen = auditOf !== undefined ? auditOf : (state.auditActive ? (state.auditId || true) : null);
     window.auditRequestOut(1);
-    window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, source: source, confirmed_fed_heads: [], audit_ask: true, audit_seen: auditSeen || undefined }) })
+    // 30 s (the check of Group 69's review fixes, L3): a write FCC makes for a scan (a
+    // label confirm, a move) waits up to 15 s for Spoolman and a read-back of a lost
+    // answer 3 s more, so fetchT's own 15 s gave up just as that answer was read, and a
+    // label confirm's words never reached the page.
+    window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, source: source, confirmed_fed_heads: [], audit_ask: true, audit_seen: auditSeen || undefined }) }, 30000)
         .then(r => r.json())
         .then(res => {
             locDone();
@@ -4158,6 +4190,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // modes: drop and eject act on the spool, and the person holding
                 // it should still hear. The server has logged it.
                 if (res.lost_msg) showToast(res.lost_msg, 'warning', 7000);
+                // Group 69.6a: a label read cleared its "needs a new label" flag. Above
+                // the modes too: the server has written it, whatever the scan does next.
+                if (res.label_cleared) showToast(res.label_cleared, 'warning', 7000);
                 if (state.dropMode) { removeBufferItem(res.id); return; }
                 if (state.ejectMode) { ejectSpool(res.id, "Scan", false); return; }
 
@@ -4188,7 +4223,16 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // label scanned while it is open keeps the scan's source.
                 if (typeof window.showLegacySpoolPicker === 'function') {
                     window.showLegacySpoolPicker(res, {
-                        onSelect: (sid, source) => { processScan(`ID:${sid}`, source || 'keyboard'); },
+                        // Group 69.6b (Claude's check, 2026-12-10): a pick that answers a
+                        // scanner's read of an old label (the server's `old_label`: a link to
+                        // a row of the old sheet that several spools share) goes as one,
+                        // source 'old_label', so an audit says "found by its old label"; it
+                        // reads no label. A listed spool's own ID: label scanned here is still
+                        // a label read ('barcode').
+                        onSelect: (sid, source) => {
+                            const how = source || 'keyboard';
+                            processScan(`ID:${sid}`, res.old_label === true && how !== 'barcode' ? 'old_label' : how);
+                        },
                         onAbort: () => { /* user cancelled or chose to re-print */ },
                     });
                 } else {
@@ -4198,7 +4242,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 }
             } else if (res.type === 'filament') {
                 // L128 follow-up (2026-05-15): see spool branch — reverted
-                // to Activity Log only; no per-scan toast.
+                // to Activity Log only; no per-scan toast. Group 69.6a: except a
+                // FIL: read that cleared a "needs a new label" flag, which says so.
+                if (res.label_cleared) showToast(res.label_cleared, 'warning', 7000);
                 openFilamentDetails(res.id);
             } else if (res.type === 'prusament_matched') {
                 // Matched an existing spool: the backend already backfilled blank
@@ -4316,6 +4362,14 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             locDone();
             setProcessing(false);
             console.error(e);
+            if (e && e.name === 'TimeoutError') {
+                // FCC took the scan and didn't answer in 30 s: it may have done it.
+                const late = "FCC didn't answer that scan in time, so it can't tell what the scan did: "
+                    + "check the Activity Log before you scan it again.";
+                showToast(late, "error", 7000);
+                if (state.auditActive && window.auditPanelNotice) window.auditPanelNotice(late);
+                return;
+            }
             showToast("Scan Error", "error", 7000);
             if (state.auditActive && window.auditPanelNotice) window.auditPanelNotice("That scan didn't go through: FCC didn't answer. Scan it again.");
         })
@@ -5001,7 +5055,12 @@ const _undoNotAsked = () => {
 
 const triggerUndo = (opts = {}) => {
     const body = {};
-    if (opts.confirm) { body.confirm = true; body.undo_id = opts.undoId; body.confirmed_toolheads = opts.heads || []; }
+    if (opts.confirm) {
+        body.confirm = true; body.undo_id = opts.undoId; body.confirmed_toolheads = opts.heads || [];
+        // Group 69's check of the review fixes (U3): the spools the question offered to put
+        // back; one more would go back now, the server asks again and writes nothing.
+        if (Array.isArray(opts.restore)) body.restore = opts.restore;
+    }
     window.fetchT('/api/undo', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }, UNDO_TIMEOUT_MS)
@@ -5009,7 +5068,7 @@ const triggerUndo = (opts = {}) => {
         .then((res) => {
             if (res && res.requires_confirm) {
                 const heads = window.unionConfirmHeads ? window.unionConfirmHeads(opts.heads || [], res) : [];
-                const yes = () => triggerUndo({ confirm: true, undoId: res.undo_id, heads });
+                const yes = () => triggerUndo({ confirm: true, undoId: res.undo_id, heads, restore: res.restore });
                 if ((res.active_prints || []).length && window.confirmActivePrint) {
                     window.confirmActivePrint({ activePrints: res.active_prints, msg: res.msg, onConfirm: yes });
                 } else {

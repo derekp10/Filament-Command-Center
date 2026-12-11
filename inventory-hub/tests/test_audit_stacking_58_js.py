@@ -796,3 +796,59 @@ def test_a_double_click_on_the_pickers_use_selected_presses_nothing_on_the_panel
     assert live.evaluate(HIT, xy) == CANCEL[1:]
     assert "CMD:CANCEL" not in sent(live) and session()["active"] is True
     assert session()["scanned_items"] == [57]
+
+
+# --- the legacy picker's 🖨️ over the panel (Group 69.5b) -------------------------------------
+
+PICKER_PRINT = "#fcc-legacy-picker-print"
+NOTICE = "#fcc-audit-panel-notice"
+# The real queue's rule (inv_queue.js): a label already queued isn't queued again.
+QUEUE = """() => { window.__queued = [];
+    window.addToQueue = (o) => { if (window.__queued.includes(o.id)) return false; window.__queued.push(o.id); return true; }; }"""
+NOTICES = """() => { window.__said = []; const said = window.auditPanelNotice;
+    window.auditPanelNotice = (m) => { window.__said.push(m); return said(m); }; }"""
+
+
+def print_from_the_picker(page, sid):
+    picker_up(page)
+    page.select_option(PICKER_LIST, str(sid))
+    page.click(PICKER_PRINT)
+    page.wait_for_selector(PICKER, state="detached")
+
+
+def test_the_pickers_print_is_said_on_the_panels_notice_line(live, env):
+    """Group 69.5b. During an audit the picker opens over the panel, and its 🖨️ said what it
+    did only in a toast, which the panel covers. Now the panel's notice line says it too, the
+    second time that the label is already queued. RED on e3b293a7."""
+    shared_label(env)
+    live.evaluate(QUEUE)
+    begin(live, env)
+    print_from_the_picker(live, 57)
+    assert live.evaluate("window.__queued") == [57]
+    assert live.is_visible(NOTICE) and live.text_content(NOTICE) == "Added Spool #57 to Print Queue"
+    assert _on_top(live, NOTICE)
+    print_from_the_picker(live, 57)
+    assert live.text_content(NOTICE) == "Label already in queue"
+
+
+def test_the_next_good_scan_clears_the_pickers_words(live, env):
+    """Group 69.5b: as it clears a refusal. RED on e3b293a7 (nothing was said there)."""
+    shared_label(env)
+    live.evaluate(QUEUE)
+    begin(live, env)
+    print_from_the_picker(live, 57)
+    assert live.text_content(NOTICE) == "Added Spool #57 to Print Queue"
+    scanned(live, "ID:99")
+    live.wait_for_function("(s) => !document.querySelector(s).textContent", arg=NOTICE)
+    assert not live.is_visible(NOTICE)
+
+
+def test_outside_an_audit_the_pickers_print_is_a_toast_alone(live, env):
+    """Group 69.5b, a pin: with no audit there is no panel to say it on."""
+    shared_label(env)
+    live.evaluate("() => { state.auditActive = false; state.auditId = null; }")
+    live.evaluate(QUEUE)
+    live.evaluate(NOTICES)
+    print_from_the_picker(live, 57)
+    assert live.evaluate("window.__queued") == [57]
+    assert live.evaluate("window.__said") == []

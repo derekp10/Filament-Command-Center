@@ -586,7 +586,14 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
                             f"from Spool #{sid} ({_esc(label)}) {tail}",
                             "SUCCESS", info['color'])
                         details.append({"sid": sid, "grams": actual_g, "remaining": new_remaining,
-                                        "toolhead": str(loc_id).upper(), "position": toolhead_idx})
+                                        "toolhead": str(loc_id).upper(), "position": toolhead_idx,
+                                        # Group 69's review (B1): the spool as read under its
+                                        # lock, before this charge. Since the 2026-11-11 hotfix a
+                                        # completion charges the print-end spool wherever it is
+                                        # now: archived by hand, or at ❓ Unknown, it was no
+                                        # stock, and one the charge empties leaves Unknown.
+                                        "was_archived": bool(spool_data.get('archived')),
+                                        "was_lost": stock_report.lost(spool_data)})
                     else:
                         state.add_log_entry(
                             f"❌ {printer_name} {str(loc_id).upper()}: failed to auto-deduct from "
@@ -7180,7 +7187,10 @@ def api_cancel_deduct_confirm():
                             "remaining": None if remaining is None else round(remaining, 1),
                             # Group 49.2b: a spool archived by hand (43.2) was no stock
                             # before this charge, so it can't be what ran a filament out.
-                            "was_archived": bool(spool.get('archived'))})
+                            "was_archived": bool(spool.get('archived')),
+                            # Group 69.6c: nor was a pick at ❓ Unknown (a charge that
+                            # empties it takes it off Unknown, so only this says so).
+                            "was_lost": stock_report.lost(spool)})
 
     if errors:
         # Re-queue ONLY the spools that DIDN'T apply, so a retry can't double-

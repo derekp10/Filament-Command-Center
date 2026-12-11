@@ -259,8 +259,10 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
     """Group 49.2a — the ⚠️ Low-stock list over the real dashboard: its tabs and
     filter, its rows on every list (one highlighted), tags and Buy links, the
     exclusion dialog, its error state, and the search panel's button
-    that opens it. /api/stock_report is stubbed, so no dev data is read, and
-    nothing is saved. (Hermetic twin: test_low_stock_panel.py.)"""
+    that opens it, and since Group 69.6c a row's amber "+ 1 lost at ❓ Unknown" chip
+    (on a Low row and an Out row, the Low one highlighted). /api/stock_report is
+    stubbed, so no dev data is read, and nothing is saved. (Hermetic twin:
+    test_low_stock_panel.py.)"""
     import json as _json
     answers = [
         (200, {
@@ -268,10 +270,14 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
             "low": [{"filament_id": 88, "display": "Overture - PETG - Red Blue", "color": "BA0C2F,0047BB",
                      "color_direction": "coaxial", "grams": 220.4, "spools": 2, "spools_total": 2,
                      "attributes": ["Silk"], "excluded": None,
-                     "buy_url": "https://shop.example/s?q=Overture"}],
+                     "buy_url": "https://shop.example/s?q=Overture",
+                     "lost": {"spools": 1, "grams": 600.0, "unknown": 0,
+                              "words": "+ 1 lost at \u2753 Unknown (600 g)"}}],
             "out": [{"filament_id": 20, "display": "Generic - PLA - Lipstick Red", "color": "ff0000",
                      "color_direction": "longitudinal", "grams": 0, "spools": 0, "spools_total": 1,
-                     "attributes": [], "excluded": None, "buy_url": None}],
+                     "attributes": [], "excluded": None, "buy_url": None,
+                     "lost": {"spools": 2, "grams": None, "unknown": 2,
+                              "words": "+ 2 lost at \u2753 Unknown (weight unknown)"}}],
             "excluded": [{"filament_id": 41, "display": "Sunlu - PLA - Glow Green", "color": "55ff55",
                               "color_direction": "longitudinal", "grams": 120.0, "spools": 2, "spools_total": 3,
                               "attributes": [], "buy_url": None,
@@ -292,6 +298,9 @@ def test_low_stock_panel_has_no_gray_on_gray_text(page: Page, base_url: str, ass
     page.locator("#global-search-low-stock").click()
     panel = page.locator("#fcc-low-stock-overlay .fcc-stock-panel")
     expect(panel.locator(".fcc-stock-row.kb-active")).to_have_count(1)
+    expect(panel.locator(".fcc-stock-row.kb-active [data-stock-lost]")).to_have_count(1)   # 69.6c's chip
+    import conftest   # local: keeps this file's header out of other branches' merges
+    assert any("lost at" in o.get("text", "") for o in conftest.contrast_offenders(panel, min_ratio=100))
     assert_contrast(panel)
     for key in ("out", "excluded"):                  # every list, the excluded one with its note
         panel.locator(f"[data-stock-tab='{key}']").click()
@@ -363,6 +372,69 @@ def test_loose_spools_list_has_no_gray_on_gray_text(page: Page, base_url: str, a
     assert_contrast(panel)
     panel.locator("[data-loose-retry]").click()                                                 # the good empty read
     expect(panel.locator("[data-loose-state='empty']")).to_be_visible()
+    assert_contrast(panel)
+
+
+@pytest.mark.usefixtures("require_server")
+def test_the_unknown_lists_archive_window_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 69.1: the Unknown view's 📦 Archive lost spools… over the real dashboard: its
+    button (hovered too), the window (a row highlighted, a row ticked, a spool with no total
+    that can't be ticked), its question, and the notice a refusal leaves on it. Made-up
+    spools: /api/get_contents is answered in the browser, and so is every write
+    (test_text_size_guard._read_only; the write-off's own refusal by a route of this test's),
+    and the heartbeat is stopped, so nothing redraws the list and nothing reaches dev.
+    (Hermetic twin: test_unknown_archive_69_js.py.)"""
+    import json as _json
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only
+
+    def _row(sid, display, grams, color, capacity=1000.0, place="SHELF-1", slot="2"):
+        return {"id": sid, "display": display, "color": color, "color_direction": "longitudinal", "slot": "",
+                "location": "UNKNOWN", "archived": False, "is_ghost": False, "deployed_to": None,
+                "remaining_weight": grams, "initial_weight": capacity, "capacity": capacity,
+                "details": {"lost_from": {"place": place, "slot": slot, "on": "2026-11-01"}} if place else {}}
+    rows = [_row(901, "#901 Some Brand PLA (Gold)", 600.0, "F9E352"),
+            _row(902, "#902 Some Brand PETG (Red Blue)", 120.5, "BA0C2F,0047BB", place=""),
+            _row(903, "#903 Some Brand PLA (White)", None, "FFFFFF", capacity=None)]
+    _read_only(page, extra_get={"/api/get_contents": rows})
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.route("**/api/unknown/archive", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=_json.dumps({"success": False, "msg": "Archiving lost spools is off while an audit is running."})))
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openLostArchive === 'function' && typeof state !== 'undefined'")
+    page.evaluate("""() => {
+        if (!state.allLocations.some((l) => l.LocationID === 'UNKNOWN')) {
+            state.allLocations.push({ LocationID: 'UNKNOWN', Name: 'Unknown', Type: 'Unknown' });
+        }
+        state.locationsLoaded = true;
+        state.heldSpools = [];
+        window.openManage('UNKNOWN');
+    }""")
+    button = page.locator("#manage-contents-list [data-lost-archive-open]")
+    expect(button).to_be_visible()
+    # The guard scores a root's descendants: the button's row is the root, and the button
+    # is shown to be among what it scores.
+    bar = button.locator("..")
+    assert_contrast(bar)
+    assert any("Archive lost spools" in o.get("text", "") for o in conftest.contrast_offenders(bar, min_ratio=100))
+    button.hover()
+    assert_contrast(bar)
+    button.click()
+    panel = page.locator("#fcc-lost-archive .fcc-la-panel")
+    expect(panel.locator(".fcc-la-row.kb-active")).to_have_count(1)
+    assert_contrast(panel)
+    panel.locator('.fcc-la-row[data-la-id="901"] .fcc-la-chk').click()          # a ticked row
+    assert_contrast(panel)
+    go = panel.locator("[data-la-go]")
+    go.hover()
+    assert_contrast(panel)
+    go.click()
+    question = page.locator("#fcc-lost-archive-confirm .fcc-apc-panel")
+    expect(question).to_be_visible()
+    assert_contrast(question)
+    question.locator(".fcc-apc-yes").click()                                    # answered by the route above
+    expect(panel.locator("[data-la-notice]")).to_be_visible()
     assert_contrast(panel)
 
 
@@ -668,6 +740,33 @@ def test_audit_report_window_is_readable(page: Page, base_url: str, assert_contr
     logs.locator(".fcc-audit-report-open").hover()
     page.wait_for_timeout(50)
     page.wait_for_function(settled, arg="#live-logs .fcc-audit-report-open")
+    assert_contrast(logs)
+
+
+@pytest.mark.usefixtures("require_server")
+def test_the_label_lines_flag_it_again_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 69.6a: the 🏷️ Flag #57 again button on the WARNING line a label read writes when
+    it cleared a "needs a new label" flag, on the Activity Log's dark rows, at rest and
+    hovered. The line is the server's own words (test_label_scan_says_69_6a.py), drawn as
+    the heartbeat draws it; nothing is sent."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_label_scan_says_69_6a_js import LINE
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window._renderLogsPayload === 'function' && typeof state !== 'undefined'")
+    row = {"time": "01:12:13", "type": "WARNING", "color": "ffaa00", "msg": LINE}
+    page.evaluate("(row) => window._renderLogsPayload({ logs: [row], status: { spoolman: true } }, true)", row)
+    logs = page.locator("#live-logs")
+    expect(logs.locator(".fcc-reflag-btn")).to_have_count(1)
+    assert_contrast(logs)
+    scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(logs, min_ratio=100))
+    assert "Flag #57 again" in scored and "Confirmed Spool #57" in scored, scored   # (each text cut short)
+    settled = "(sel) => document.querySelector(sel).getAnimations().length === 0"
+    logs.locator(".fcc-reflag-btn").hover()
+    page.wait_for_timeout(50)
+    page.wait_for_function(settled, arg="#live-logs .fcc-reflag-btn")
     assert_contrast(logs)
 
 

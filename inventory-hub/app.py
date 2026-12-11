@@ -277,6 +277,8 @@ from routes_locations import (  # noqa: E402,F401
     api_delete_spool, api_delete_filament, api_merge_filament,
     api_undo, api_get_contents_route, api_spool_details, api_filament_details,
     api_loose_spools,
+    # Group 69.1: write off lost spools from the Unknown list.
+    api_unknown_archive,
     # Group 66.9: Merge manufacturer (its possible-duplicates read and the merge).
     api_vendor_merge_options, api_merge_vendor,
 )

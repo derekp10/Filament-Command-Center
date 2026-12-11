@@ -802,6 +802,44 @@ def test_loose_spools_list_text_is_readable(page: Page, base_url: str, assert_te
     assert_text_size(panel)
 
 
+def test_the_unknown_lists_archive_window_text_is_readable(page: Page, base_url: str, assert_text_size):
+    """Group 69.1: the Unknown view's 📦 Archive lost spools window and its question, drawn
+    from made-up spools (/api/get_contents answered in the browser, every write too, and the
+    heartbeat stopped, so nothing redraws the list)."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    rows = [{"id": 901 + i, "display": f"#{901 + i} Some Brand PLA ({c})", "color": h, "color_direction": "longitudinal",
+             "slot": "", "location": "UNKNOWN", "archived": False, "is_ghost": False, "deployed_to": None,
+             "remaining_weight": g, "initial_weight": cap, "capacity": cap,
+             "details": {"lost_from": {"place": "SHELF-1", "slot": "2", "on": "2026-11-01"}}}
+            for i, (c, h, g, cap) in enumerate([("Gold", "F9E352", 600.0, 1000.0), ("Red", "BA0C2F", 120.5, 1000.0),
+                                                ("White", "FFFFFF", None, None)])]
+    _read_only(page, extra_get={"/api/get_contents": rows})
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openLostArchive === 'function' && typeof state !== 'undefined'")
+    assert page.evaluate("() => parseFloat(getComputedStyle(document.documentElement).fontSize)") == 16
+    page.evaluate("""() => {
+        if (!state.allLocations.some((l) => l.LocationID === 'UNKNOWN')) {
+            state.allLocations.push({ LocationID: 'UNKNOWN', Name: 'Unknown', Type: 'Unknown' });
+        }
+        state.locationsLoaded = true;
+        state.heldSpools = [];
+        window.openManage('UNKNOWN');
+    }""")
+    page.locator("#manage-contents-list [data-lost-archive-open]").click()
+    panel = page.locator("#fcc-lost-archive .fcc-la-panel")
+    page.wait_for_function("() => document.querySelectorAll('#fcc-lost-archive .fcc-la-row').length === 3")
+    assert_text_size(panel)
+    # A spool's name is what the rule calls a list row: --fcc-fs-row, 14.4 px at Standard.
+    assert page.evaluate("() => parseFloat(getComputedStyle(document.querySelector("
+                         "'#fcc-lost-archive .fcc-spool-tile-name')).fontSize)") == pytest.approx(14.4)
+    panel.locator('.fcc-la-row[data-la-id="901"] .fcc-la-chk').click()
+    panel.locator("[data-la-go]").click()
+    question = page.locator("#fcc-lost-archive-confirm .fcc-apc-panel")
+    question.wait_for()
+    assert_text_size(question)
+
+
 # ---------------------------------------------------------------------------
 # QR codes take their button's colour (Derek, 2026-10-21): "so it's clear at a
 # glance what QR code matches the button". The hermetic proof of the shared

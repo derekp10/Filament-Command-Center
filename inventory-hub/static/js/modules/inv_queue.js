@@ -61,8 +61,10 @@ window.addToQueue = (item) => {
         .then(data => {
             // Surface Spoolman rejection so users aren't blind to silent
             // failures — backend now populates data.msg with the error body.
+            // One FCC couldn't read back may have landed (the check of Group 69's review
+            // fixes, L1): its words say what to check, as a warning.
             if (!data.success) {
-                showToast(data.msg || data.error || "Failed to flag for label print", "error", 7000);
+                showToast(data.msg || data.error || "Failed to flag for label print", data.unsure ? "warning" : "error", 7000);
             }
         })
         .catch(e => {

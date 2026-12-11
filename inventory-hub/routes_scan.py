@@ -28,6 +28,7 @@ import datetime
 import decimal
 import html
 import re
+import threading
 import time
 
 import state  # type: ignore
@@ -37,6 +38,7 @@ import spoolman_api  # type: ignore
 import logic  # type: ignore
 import external_parsers  # type: ignore
 import weigh_stamps  # type: ignore
+import labels_csv  # type: ignore  # Group 69.6a: what a label says (label_words)
 
 from app_core import app
 
@@ -1710,6 +1712,23 @@ def _is_label_read(source, text):
 # is 'barcode', so neither is ever a label read (_is_label_read).
 AUDIT_FIND_SOURCE = 'audit_find'
 SEARCH_CARD_SOURCE = 'search'
+# The legacy picker's pick when the scan that opened it was a scanner's read of an old
+# label (the ambiguous answer's `old_label`, inv_cmd.js): no label read either, but the
+# audit says the spool was found by its old label (Group 69.6b; Claude's check, 2026-12-10).
+OLD_LABEL_PICK_SOURCE = 'old_label'
+
+
+def _is_old_label_read(source, text):
+    """A scanner's read of a spool's OLD label: a link to a row of Derek's old
+    spreadsheet (logic.sheet_link_row), the only old label there is (Group 69.6b: FCC
+    prints no LEG: QR, and a typed LEG: is FCC's own shortcut, read as typing). It is
+    no FCC label read, so it confirms nothing; the audit says how the spool was found.
+    When the link's row has several spools it opens the legacy picker, and the pick comes
+    back as `ID:<n>` with source OLD_LABEL_PICK_SOURCE: the same read, its spool picked from
+    the list (Claude's check of the group, 2026-12-10: it read "no label read")."""
+    if source == OLD_LABEL_PICK_SOURCE:
+        return str(text or '').strip().upper().startswith('ID:')
+    return source == 'barcode' and logic.sheet_link_row(text) is not None
 
 
 def _audit_find_how(source, text):
@@ -1718,12 +1737,15 @@ def _audit_find_how(source, text):
     (_is_label_read), "with Find a spool" for a pick in the panel's 🔎 Find a spool
     (source 'audit_find', inv_audit_find.js), "with a search" for a search card's click
     (source 'search', the search panel's), and '' for any other find, which read no
-    label either (a typed id, an SPL: label, a bare number, the legacy picker's pick).
+    label either (a typed id, an SPL: label, a bare number, the legacy picker's pick, which
+    reads "by its old label" when an old label's read opened the picker).
     Group 58, Derek, 2026-11-03: a find with no label read logged "Found #110 (5 left)",
     the words of a label read; and the two picks on screen shared one source, so a
     search card's click during an audit with the panel hidden read "with Find a spool"."""
     if _is_label_read(source, str(text or '')):
         return None
+    if _is_old_label_read(source, text):
+        return logic.AUDIT_OLD_LABEL_HOW        # Group 69.6b: "Found #57 by its old label"
     if source == AUDIT_FIND_SOURCE:
         return "with Find a spool"
     if source == SEARCH_CARD_SOURCE:
@@ -1731,14 +1753,129 @@ def _audit_find_how(source, text):
     return ""
 
 
+REFLAG_BUTTON = ('<button type="button" class="btn btn-sm btn-outline-warning ms-2 py-0 px-1 fcc-reflag-btn" '
+                 'data-reflag-type="{kind}" data-reflag-id="{iid}"{registered}>🏷️ {words}</button>')
+
+
+def _reflag_words(kind, iid):
+    """The button's words name what it flags ("Flag #57 again", "Flag filament #12
+    again"; Group 69's review, C4): a new Activity Log line moves every line down one,
+    and with one button's words for every line a click aimed at #57's flagged #58."""
+    return f"Flag #{int(iid)} again" if kind == 'spool' else f"Flag filament #{int(iid)} again"
+
+
+def _reflag_button(kind, iid, registered=None):
+    """The line's 🏷️ Flag … again button. It names its record by its `registered` time
+    too (the check of Group 69's review fixes, L7): Spoolman gives a deleted highest id
+    to the next record made, so an old line's button for #300 flagged the newer #300,
+    and set_flag refuses a record of that number registered at another time. A record
+    with no time on it (a test's stand-in) carries none, and is unchecked."""
+    reg = ''
+    if isinstance(registered, str) and registered.strip():
+        reg = f' data-reflag-registered="{html.escape(registered.strip(), quote=True)}"'
+    return REFLAG_BUTTON.format(kind=kind, iid=int(iid), words=_reflag_words(kind, iid), registered=reg)
+
+
+def _label_cleared_words(kind, iid, record):
+    """(Activity Log line, toast words) for a label read that cleared a "needs a new
+    label" flag. Group 69.6a (Derek, 2026-12-09): a scan still confirms the label,
+    as the Label Backlog's own workflow needs (a new label reads ID:57, as the old one
+    did), but it says so, names what a new label reads, so a person can tell whether
+    the one they scanned is it, and offers Flag it again: the line's button, which
+    posts /api/print_queue/set_flag with `say` (inv_backlog.js). The words name the
+    label from Spoolman's own fields, so the log line escapes them."""
+    fil = (record.get('filament') if kind == 'spool' else record) if isinstance(record, dict) else None
+    reads = labels_csv.label_words(fil, swatch=(kind == 'filament'))
+    noun = "Spool" if kind == 'spool' else "Filament"
+    what = "label" if kind == 'spool' else "label and sample"
+    said = (f"Confirmed {noun} #{iid}'s {what}, so its “needs a new label” flag is cleared. "
+            f"A new label reads “{reads}”.")
+    button = _reflag_words(kind, iid)
+    registered = record.get('registered') if isinstance(record, dict) else None
+    log = (f"🏷️ {state.esc(said)} If the one you scanned doesn't, press {button}."
+           + " " + _reflag_button(kind, iid, registered))
+    toast = f"{said} If the one you scanned doesn't, press 🏷️ {button} on its Activity Log line."
+    return log, toast
+
+
+def _label_unsure_parts(kind, iid, err, flagged, archived=False, registered=None):
+    """(sentence, the line's tail, the toast's tail or None) for a label read whose
+    write's answer was lost and that FCC couldn't read back (Group 69's review, C2): it
+    may have confirmed the label, and cleared a "needs a new label" flag with it,
+    unseen. A flagged one offers its Flag again button, and its toast says so; one with
+    no status had no reprint to lose, so its line is all. The sentence holds Spoolman's
+    words, never its address, and is escaped where it is logged; the tails are FCC's own
+    words (the line's holds its button's HTML). An archived spool's words promise no
+    list: the Label Backlog lists spools in stock only (the check of the review's fixes,
+    L5, C3's class)."""
+    noun = "Spool" if kind == 'spool' else "Filament"
+    # No error text at all (a stand-in's None): no reason is made up for it.
+    why = f" ({spoolman_api.refusal_words(err).rstrip('.')})" if err else ""
+    said = f"FCC couldn't tell whether {noun} #{iid}'s label was confirmed{why}."
+    if not flagged:
+        return said, "Scan it again to confirm it.", None
+    button = _reflag_words(kind, iid)
+    keep = "" if archived else " to keep it in the Label Backlog"
+    tail = (f"If it was, its “needs a new label” flag is cleared: press {button}{keep} "
+            f"if the label you scanned is the old one.")
+    return (said, f"{tail} {_reflag_button(kind, iid, registered)}",
+            tail.replace(f'press {button}', f'press 🏷️ {button} on its Activity Log line'))
+
+
+# The toast an unsure label confirm left on this thread (Group 69's review): its scan's
+# answer takes it from here, so the toast names the error that write saw, never
+# LAST_SPOOLMAN_ERROR read again later (another request's write can replace it).
+_LABEL_UNSURE = threading.local()
+
+
+def _take_label_unsure_toast():
+    """The toast words the last unsure label confirm on this thread left, once."""
+    toast = getattr(_LABEL_UNSURE, 'toast', None)
+    _LABEL_UNSURE.toast = None
+    return toast
+
+
+def _label_write_unsure(kind, iid, err, flagged, read_back, archived=False, registered=None):
+    """After a label confirm's write reported failure: 'landed' (a read-back shows the
+    label confirmed: its answer was lost), 'unsure' (its answer was lost and FCC can't
+    tell yet; said here, with Flag again for a flagged one) or None (it wrote nothing:
+    a refusal Spoolman answered, FCC's own, or one never sent). Group 69's review, C2: a
+    lost answer read as a refusal, though the flag was cleared unseen. The check of its
+    fixes, L2: a read-back that still shows the old status can't say the write failed
+    either, as Spoolman can hold a write on its database past FCC's timeout while it
+    answers reads; read as a failure, it landed later with no line and no button.
+    `read_back` reads the record ((record, answered))."""
+    _LABEL_UNSURE.toast = None
+    if not spoolman_api.write_may_have_landed(err):
+        return None
+    rec, _answered = read_back()
+    if isinstance(rec, dict) and rec.get('id') is not None:
+        if spoolman_api.label_flag(rec.get('extra')) is False:
+            state.logger.warning(f"{kind} #{iid}: its label confirm landed, though its answer was lost: {err or 'no error text'}")
+            return 'landed'
+        state.logger.warning(f"{kind} #{iid}: its label confirm's answer was lost, and a read-back still shows "
+                             f"its old status, so it may land yet: {err or 'no error text'}")
+    else:
+        state.logger.warning(f"{kind} #{iid}: FCC couldn't tell whether its label confirm landed: {err or 'no error text'}")
+    said, line_tail, toast_tail = _label_unsure_parts(kind, iid, err, flagged, archived, registered)
+    state.add_log_entry(f"⚠️ {state.esc(said)} {line_tail}", "WARNING", "ffaa00")
+    _LABEL_UNSURE.toast = f"{said} {toast_tail}" if toast_tail else None
+    return 'unsure'
+
+
 def _verify_spool_label(sid, data, source, text, quiet=False):
-    """A real label read confirms the label: 'verified', 'failed' (Spoolman said no,
-    with an ERROR line), 'already' (it was confirmed before this read), or None when
-    this wasn't a label read. `quiet` logs only a flip: an audit walks a shelf, and
-    the log keeps 50 lines. `data` is the spool's record."""
+    """A real label read confirms the label: 'verified', 'cleared' (Group 69.6a: it
+    was flagged for a new label, which this read cleared, said in a WARNING line
+    with Flag #57 again), 'failed' (Spoolman said no, with an ERROR line), 'unsure'
+    (Group 69's review, C2: its answer was lost and FCC couldn't read it back, said
+    in a WARNING line), 'already' (it was confirmed before this read), or None when
+    this wasn't a label read. A write whose answer was lost and that landed counts.
+    `quiet` logs only a flip: an audit walks a shelf, and the log keeps 50 lines.
+    `data` is the spool's record."""
     if not _is_label_read(source, text):
         return None
     extra = data.get('extra', {})
+    flagged = spoolman_api.label_flag(extra) is True
     raw_flag = extra.get('needs_label_print')
     # Tri-state: True = needs print, False = positively verified,
     # null/missing = unknown (legacy record predating the feature,
@@ -1761,17 +1898,40 @@ def _verify_spool_label(sid, data, source, text, quiet=False):
             state.add_log_entry(f"ℹ️ Spool #{sid} already verified", "INFO", "00ccff")
         return 'already'
     extra['needs_label_print'] = False
-    if spoolman_api.update_spool(sid, {'extra': extra}):
+    landed = bool(spoolman_api.update_spool(sid, {'extra': extra}))
+    raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+    err = raw_err or "unknown error"
+    if not landed:
+        lost = _label_write_unsure('spool', sid, raw_err, flagged, lambda: spoolman_api.get_spool_answer(sid),
+                                   archived=bool(data.get('archived')), registered=data.get('registered'))
+        if lost == 'unsure':
+            return 'unsure'
+        landed = lost == 'landed'
+    if landed:
+        if flagged:
+            state.add_log_entry(_label_cleared_words('spool', sid, data)[0], "WARNING", "ffaa00")
+            return 'cleared'
         state.add_log_entry(f"✔️ Spool #{sid} Label Verified", "SUCCESS", "00ff00")
         return 'verified'
     # Surface the actual Spoolman rejection body so the
     # user can see WHY (Phase B fix). Without this, the
     # 2026-04-27 outage stayed undiagnosed for hours.
-    err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
     state.add_log_entry(
         f"❌ Failed to verify Spool #{sid} label: {html.escape(str(err), quote=False)}", "ERROR", "ff4444"
     )
     return 'failed'
+
+
+def _audit_old_label_note(sid, source, text):
+    """Group 69.6b (Derek's call 2, (c): "Say it, write nothing"): a spool the audit took
+    by a scanner's read of its old label is noted so (`found_by`), so the panel says
+    "found by its old label" where it said "no label read". Nothing is written. A real
+    label read of the same spool, before or after, wins (_audit_label_check)."""
+    if not _is_old_label_read(source, text):
+        return
+    found_by = state.AUDIT_SESSION.setdefault('found_by', {})
+    if found_by.get(str(sid)) != logic.AUDIT_FOUND_BY_LABEL:
+        found_by[str(sid)] = logic.AUDIT_FOUND_BY_OLD_LABEL
 
 
 def _audit_label_check(sid, source, text):
@@ -1799,8 +1959,11 @@ def _audit_label_check(sid, source, text):
         logic.audit_label_status(sid, status)
         if status is True:
             return None
-        if _verify_spool_label(sid, data, source, text, quiet=True) == 'failed':
+        verdict = _verify_spool_label(sid, data, source, text, quiet=True)
+        if verdict == 'failed':
             return f"Found #{sid}, but its label couldn't be confirmed: the Activity Log says why."
+        if verdict == 'unsure':
+            return f"Found #{sid}, but FCC couldn't tell whether its label was confirmed: the Activity Log says why."
         logic.audit_label_status(sid, False)
         return None
     except Exception as e:
@@ -1913,6 +2076,7 @@ def api_identify_scan():
                 trouble = _audit_label_check(res.get('id'), source, text)
                 if trouble:
                     answer['warning'] = trouble
+                _audit_old_label_note(res.get('id'), source, text)
             return jsonify(answer)
 
     # Group 58.2: "Needs a label" means the last spool an audit found, so with no
@@ -1992,6 +2156,9 @@ def api_identify_scan():
             "type": "ambiguous",
             "legacy_id": res.get('legacy_id'),
             "candidates": res.get('candidates') or [],
+            # A scanner's read of an old label (Group 69.6b): the page sends the pick as
+            # one (OLD_LABEL_PICK_SOURCE), so an audit says how the spool was found.
+            "old_label": _is_old_label_read(source, text),
         })
 
     if res['type'] == 'location':
@@ -2016,7 +2183,10 @@ def api_identify_scan():
         data = spoolman_api.get_spool(sid)
         label_already_verified = False  # response flag — see L128 at _verify_spool_label
         if data:
-            label_already_verified = _verify_spool_label(sid, data, source, text) == 'already'
+            # Before the check, which writes the record's own extra over.
+            was_flagged = spoolman_api.label_flag(data.get('extra')) is True
+            verdict = _verify_spool_label(sid, data, source, text)
+            label_already_verified = verdict == 'already'
 
             info = spoolman_api.format_spool_display(data)
             
@@ -2025,6 +2195,8 @@ def api_identify_scan():
             extra = data.get('extra', {})
             is_ghost = False
             p_source = str(extra.get('physical_source', '')).strip().replace('"', '')
+            if locations_db.is_lost_trail(p_source):
+                p_source = ''   # Group 69.4: Unknown is no trail, so no "at UNKNOWN" card
             if p_source and sloc.upper() != p_source.upper():
                 is_ghost = True
             ghost_slot = str(extra.get('physical_source_slot', '')).strip('"')
@@ -2048,13 +2220,28 @@ def api_identify_scan():
                 "deployed_to": sloc if is_ghost else None,
                 "label_already_verified": label_already_verified
             }
+            # Group 69.6a: a label read cleared its "needs a new label" flag; the page
+            # toasts these words for 7 s (its Activity Log line has Flag it again).
+            if verdict == 'cleared':
+                answer['label_cleared'] = _label_cleared_words('spool', sid, data)[1]
+            elif verdict == 'unsure' and was_flagged:
+                # Group 69's review, C2: it may have cleared the flag; the same toast says
+                # so, naming the error its write saw (_take_label_unsure_toast).
+                answer['label_cleared'] = _take_label_unsure_toast()
             # Group 58, section 8: a lost spool has turned up. It joins the buffer
             # as any scanned spool does, so the next scan says where it goes; the
             # page toasts `lost_msg` for 7 s. (In an audit it is an Extra.)
             lost = spoolman_api.audit_lost_from(sloc, extra)
+            archived_now = str(data.get('archived')).strip().lower() == 'true'
             if lost:
                 answer['lost_from'] = lost
-                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), lost)
+                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), lost, archived=archived_now)
+                state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
+            elif archived_now and locations_db.names_unknown(sloc):
+                # The check of Group 69's review fixes (W1): one put at Unknown by hand
+                # has no audit's note, and written off from the Unknown list it was
+                # filed by the next place label still archived at 0 g, unsaid.
+                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), None, archived=True)
                 state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
             return jsonify(answer)
 
@@ -2081,10 +2268,12 @@ def api_identify_scan():
         spoolman_api.forget_read_outcomes()
         data = spoolman_api.get_filament(fid)
         label_already_verified = False  # response flag — see L128 (spool branch)
+        label_cleared = None            # Group 69.6a: the toast's words, when a read cleared a flag
         if data:
             if source == 'barcode' and text.strip().upper().startswith('FIL:'):
                 extra = data.get('extra', {})
                 raw_flag = extra.get('needs_label_print')
+                flagged = spoolman_api.label_flag(extra) is True   # Group 69.6a
                 # Tri-state semantics — see spool branch above for rationale.
                 already_verified = (
                     raw_flag is False or raw_flag == 'false' or raw_flag == 'False'
@@ -2098,12 +2287,32 @@ def api_identify_scan():
                     # already advertised "Label & Sample Verified"; the
                     # code now matches the message.
                     extra['sample_printed'] = True
-                    if spoolman_api.update_filament(fid, {'extra': extra}):
-                        state.add_log_entry(f"✔️ Filament #{fid} Label & Sample Verified", "SUCCESS", "00ff00")
+                    landed = bool(spoolman_api.update_filament(fid, {'extra': extra}))
+                    raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+                    err = raw_err or "unknown error"
+                    lost = None
+                    if not landed:
+                        # Group 69's review, C2: update_filament reads a lost answer back
+                        # (67.3); one it couldn't settle may have cleared the flag.
+                        lost = _label_write_unsure('filament', fid, raw_err, flagged,
+                                                   lambda: spoolman_api.get_filament_answer(fid),
+                                                   registered=data.get('registered'))
+                        landed = lost == 'landed'
+                    if lost == 'unsure':
+                        if flagged:
+                            label_cleared = _take_label_unsure_toast()
+                    elif landed:
+                        if flagged:
+                            # Group 69.6a: FIL: follows ID: (Derek, 2026-12-09).
+                            _log, label_cleared = _label_cleared_words('filament', fid, data)
+                            state.add_log_entry(_log, "WARNING", "ffaa00")
+                        else:
+                            state.add_log_entry(f"✔️ Filament #{fid} Label & Sample Verified", "SUCCESS", "00ff00")
                     else:
                         # Surface Spoolman rejection body — Item 6 regression
-                        # for FIL:126 silent-fail.
-                        err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
+                        # for FIL:126 silent-fail. The error its own write saw (the check
+                        # of Group 69's review fixes, L4): read again after the read-back,
+                        # LAST_SPOOLMAN_ERROR could name another request's.
                         state.add_log_entry(
                             f"❌ Failed to verify Filament #{fid} label: {state.esc(err)}", "ERROR", "ff4444"
                         )
@@ -2116,7 +2325,10 @@ def api_identify_scan():
                     label_already_verified = True
 
             name = data.get('name', 'Unknown Filament')
-            return jsonify({"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified})
+            answer = {"type": "filament", "id": int(fid), "display": name, "label_already_verified": label_already_verified}
+            if label_cleared:
+                answer['label_cleared'] = label_cleared
+            return jsonify(answer)
 
         # Group 67.1: as the spool branch, a read that reached no filament is said so.
         if spoolman_api.couldnt_read('filament', fid):

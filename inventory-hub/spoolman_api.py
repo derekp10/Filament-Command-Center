@@ -4262,8 +4262,19 @@ def audit_lost_words(lost):
     return f"the audit of {where}" + (f" on {lost['on']}" if lost.get('on') else "")
 
 
-def audit_turned_up_msg(sid, lost):
-    """What a scan of a lost spool says, outside an audit."""
+def audit_turned_up_msg(sid, lost, archived=False):
+    """What a scan of a lost spool says, outside an audit. One archived since (written
+    off from the Unknown list, Group 69.1) is told to be weighed first: a move never
+    un-archives a spool, so a place's label would file it there still archived at 0 g,
+    out of that place's list and out of stock (the review of Group 69, D1)."""
+    if archived and not lost:
+        # The check of the review's fixes (W1): a spool put at Unknown by hand carries
+        # no audit's note, and the Unknown list writes it off all the same.
+        return (f"#{sid} turned up. It was archived at ❓ Unknown. "
+                "Weigh it first to bring it back, then scan where it goes.")
+    if archived:
+        return (f"#{sid} turned up. It was marked lost by {audit_lost_words(lost)}, then archived. "
+                "Weigh it first to bring it back, then scan where it goes.")
     return f"#{sid} turned up. It was marked lost by {audit_lost_words(lost)}. Scan where it goes."
 
 
@@ -4391,6 +4402,10 @@ def _build_location_match(s, target_loc_upper, check_unassigned=False):
     # 2. [ALEX FIX] Physical Source Match (The Ghost Logic)
     # Strip the literal quotes that Spoolman adds to JSON String Fields!
     p_source_raw = str(extra.get('physical_source', '')).strip().replace('"', '')
+    if locations_db.is_lost_trail(p_source_raw):
+        # Group 69.4: Unknown is no trail. A spool that runs on a head with an
+        # old trail of UNKNOWN is no ghost in the Unknown list.
+        p_source_raw = ''
     if not match and not check_unassigned:
         p_source = p_source_raw.upper()
         if p_source == target_loc_upper or locations_db.location_prefix(p_source) == target_loc_upper:
@@ -4547,6 +4562,8 @@ def get_spools_at_location_strict(loc_name):
         sloc = (s.get('location') or '').strip().upper()
         extra = s.get('extra', {}) or {}
         p_source = str(extra.get('physical_source', '')).strip().replace('"', '').upper()
+        if locations_db.is_lost_trail(p_source):
+            p_source = ''   # Group 69.4, as _build_location_match
         # L271 Phase 3.5 (review fix): FLAT first-segment child match, matching
         # _build_location_match — a location-string query, not a transitive
         # parent_id walk. Keeps this fail-closed safety guard's scope exactly as
@@ -4954,6 +4971,8 @@ def search_inventory(query="", material="", vendor="", color_hex="", only_in_sto
                 
                 extra = spool.get('extra', {})
                 p_source = str(extra.get('physical_source', '')).strip().replace('"', '')
+                if locations_db.is_lost_trail(p_source):
+                    p_source = ''   # Group 69.4: Unknown is no trail, so no "at UNKNOWN" card
                 if p_source and p_source.upper() != sloc.upper():
                     is_ghost = True
                     ghost_slot = str(extra.get('physical_source_slot', '')).strip('"')

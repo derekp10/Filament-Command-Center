@@ -146,6 +146,8 @@ def build_locations_response(spools=None):
                 # [ALEX FIX] Ghost Occupancy Count
                 # Ensure deployed items still count towards their home box's total
                 p_source = str(extra.get('physical_source', '')).upper().strip().replace('"', '')
+                if locations_db.is_lost_trail(p_source):
+                    p_source = ''   # Group 69.4: Unknown is no trail
                 if p_source and p_source != loc:
                     occupancy_map[p_source] = occupancy_map.get(p_source, 0) + 1
 
@@ -2223,6 +2225,17 @@ def api_undo():
     ask = logic.undo_confirm_answer(rec, confirmed_heads=logic.confirmed_heads(data))
     if ask.get("active_prints") or not ask.get("requires_confirm"):
         return jsonify(ask)
+    # Group 69's check of the review fixes (U3): the Yes writes only what its question
+    # offered. A spool the question left alone (archived after the move) that would go
+    # back now (weighed back meanwhile) is asked about again, nothing written. A page
+    # from before sends no `restore`: no check.
+    offered = data.get('restore')
+    if isinstance(offered, list):
+        more = [sid for sid in ask.get("restore") or [] if sid not in {str(x) for x in offered}]
+        if more:
+            state.add_log_entry(f"ℹ️ Undo asked again: {', '.join('#' + str(s) for s in more)} would go back "
+                                f"too, which its question didn't offer.", "INFO", "00ccff")
+            return jsonify(ask)
     return jsonify(logic.perform_undo(expected_id=rec.get('id')))
 
 @app.route('/api/get_contents', methods=['GET'])
@@ -2273,6 +2286,29 @@ def contents_batch(ids, spools=None):
     buckets = spoolman_api.bucket_spools_by_location(wanted, spools=listed)
     return {"read_ok": True, "read_error": None,
             "contents": {lid: buckets.get(lid.upper(), []) for lid in wanted}}
+
+
+@app.route('/api/unknown/archive', methods=['POST'])
+def api_unknown_archive():
+    """Group 69.1: write off lost spools from the Unknown list as used up (the window's
+    📦 Archive; Derek, 2026-12-09: "Set them to 0g"). Body {ids: [spool ids]}, the
+    spools the window showed ticked. Refused before anything is read with no ids (400),
+    and while a bulk move is armed or an audit runs (/api/undo's words): either one is
+    working on places this would change under it. The work, and every check of each
+    spool right before its write, is logic.archive_lost_spools."""
+    data = request.get_json(silent=True)
+    ids = data.get('ids') if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"success": False, "msg": logic.UNKNOWN_ARCHIVE_NONE_MSG}), 400
+    if (state.BULK_MOVE_SESSION or {}).get('active'):
+        msg = "Archiving lost spools is off while a bulk move is armed. Commit or cancel the bulk move first."
+        state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg})
+    if (state.AUDIT_SESSION or {}).get('active'):
+        msg = "Archiving lost spools is off while an audit is running. Finish or cancel the audit first."
+        state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
+        return jsonify({"success": False, "msg": msg})
+    return jsonify(logic.archive_lost_spools(ids))
 
 
 @app.route('/api/loose_spools', methods=['GET'])

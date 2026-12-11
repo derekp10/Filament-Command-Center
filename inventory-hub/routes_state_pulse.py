@@ -54,7 +54,8 @@ def api_audit_session():
     doesn't check.
 
     Group 58.2: each row says `label_status` (True, False or None), `label_read`
-    (it was found by a real read of its label) and `flagged_here` (it was marked
+    (it was found by a real read of its label), `old_label` (Group 69.6b: by a
+    scanner's read of its old label, a link to the old sheet) and `flagged_here` (it was marked
     as needing a label in this audit, so it can be undone). `last_found` is the
     row of the spool "Needs a label" acts on, or None.
 
@@ -104,6 +105,8 @@ def api_audit_session():
     def _row(sid):
         row = dict(stored.get(str(sid)) or _enrich(sid))
         row['label_read'] = found_by.get(str(sid)) == logic.AUDIT_FOUND_BY_LABEL
+        # Group 69.6b: found by a scanner's read of its old label (a link to the old sheet).
+        row['old_label'] = found_by.get(str(sid)) == logic.AUDIT_FOUND_BY_OLD_LABEL
         row['flagged_here'] = str(sid) in flagged
         return row
 

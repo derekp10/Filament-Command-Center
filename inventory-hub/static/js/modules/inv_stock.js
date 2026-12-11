@@ -123,6 +123,8 @@ ${P} .fcc-stock-tag { display:inline-block; background:#3a3a3a; border:1px solid
 ${P} .fcc-stock-meta { flex:0 0 auto; color:#ddd; font-size:.9em; white-space:nowrap; }
 ${P} .fcc-stock-why { flex:0 0 auto; background:#3a2323; border:1px solid #ff8a8a; color:#fff; border-radius:10px;
     padding:0 8px; font-size:.85em; white-space:nowrap; }
+${P} .fcc-stock-lost { flex:0 0 auto; background:#3d3000; border:1px solid #ffaa00; color:#fff; border-radius:10px;
+    padding:0 8px; font-size:var(--fcc-fs-label); white-space:nowrap; }
 ${P} .fcc-stock-note { flex:1 0 100%; color:#ddd; font-size:.88em; padding-left:26px; white-space:normal;
     overflow-wrap:anywhere; }
 ${P} .fcc-stock-buy { flex:0 0 auto; color:#ffc107; border:1px solid #ffc107; border-radius:6px; padding:0 8px;
@@ -250,14 +252,20 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
     const _tokens = (text) => String(text || '').toLowerCase().split(/\s+/).filter(Boolean);
 
     // A row matches when every word typed is somewhere in its name, tags,
-    // reason or note.
+    // reason or note, or its lost spools' words ("lost" finds them).
     function _matches(row, tokens) {
         if (!tokens.length) return true;
         const nr = row.excluded || {};
-        const hay = [row.display, ...(Array.isArray(row.attributes) ? row.attributes : []), nr.reason, nr.note]
+        const hay = [row.display, ...(Array.isArray(row.attributes) ? row.attributes : []), nr.reason, nr.note,
+            _lostText(row)]
             .filter((v) => v != null).join(' ').toLowerCase();
         return tokens.every((t) => hay.includes(t));
     }
+
+    // Group 69.6c: a row's spools at ❓ Unknown, which its stock leaves out, in
+    // the server's words ("+ 1 lost at ❓ Unknown (600 g)", stock_report.lost_words).
+    const _lostText = (row) => (row && row.lost && typeof row.lost.words === 'string' ? row.lost.words : '');
+    const _lostCount = (row) => (row && row.lost ? Number(row.lost.spools) || 0 : 0);
 
     // `threshold`: the Low line, for a row on the Low list.
     function _stockText(row, threshold) {
@@ -273,7 +281,12 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         // A filament with no spool on record at all (Derek, 2026-10-20: "they are
         // technically out") says so; the server lists it after the used-up ones.
         if (row.no_spools) return '0 g · no spool on record';
-        if (!inStock) return `0 g · ${_plural(total, 'spool', 'spools')} archived or empty`;
+        if (!inStock) {
+            // Its spools at ❓ Unknown are neither archived nor empty: its lost
+            // words say them (Group 69.6c).
+            const gone = Math.max(0, total - _lostCount(row));
+            return gone ? `0 g · ${_plural(gone, 'spool', 'spools')} archived or empty` : '0 g in stock';
+        }
         const floor = row.stock_unknown ? '≥ ' : '';
         return `${floor}${grams} g · ${_plural(inStock, 'spool', 'spools')}`;
     }
@@ -310,12 +323,17 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
                         aria-label="${esc(`Exclude ${name} from Low and Out…`)}"
                         title="Exclude it from Low and Out… (Del)">🔕</button>`;
         }
+        const lost = _lostText(row);
+        if (lost) title = `${title} — ${lost}`;
+        const lostChip = !lost ? '' : `<span class="fcc-stock-lost" data-stock-lost
+            title="${esc("Not counted in stock: FCC has these spools at ❓ Unknown (an audit puts the ones it didn't find there). When one turns up, scan it, then the label of the place it goes.")}">${esc(lost)}</span>`;
         return `<div class="fcc-stock-row" role="button" tabindex="-1" data-fid="${esc(row.filament_id)}"
                     data-kind="${kind}" title="${esc(title)}">
                 ${_swatch(row)}
                 <span class="fcc-stock-name">${esc(name)}${tags}</span>
                 ${middle}
                 <span class="fcc-stock-meta">${esc(_stockText(row, kind === 'low' ? threshold : null))}</span>
+                ${lostChip}
                 ${tail}
                 ${note}
             </div>`;

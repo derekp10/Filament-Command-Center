@@ -2124,6 +2124,28 @@ def norm_slot(slot):
     return str(int(s)) if s.isdigit() else s
 
 
+def is_lost_trail(value):
+    """True when a spool's recorded source (`physical_source`) names Unknown, the
+    lost list an audit parks spools on (Group 58). Unknown is never a home: a
+    spool that leaves it gets no trail (logic._ghost_trail_from), and since Group
+    69.4 a trail FCC wrote before that rule reads as no trail wherever a trail
+    decides something or is shown: the eject (logic._eject_destination), Return
+    (routes_bindings._return_plan / _return_choice), a re-scan onto the spool's
+    own head, a place's list of spools (spoolman_api._build_location_match: no
+    ghost row in the Unknown list) and the cards' "where it came from" (search,
+    the scan buffer, a scan's answer). Any case, with or without JSON quotes or
+    spaces round it. Nothing is written for it: the spool's next move replaces it."""
+    return names_unknown(value)
+
+
+def names_unknown(value):
+    """True when a place id names Unknown, the lost list: UNKNOWN in any case, with
+    or without JSON quotes or spaces round it. The one test behind is_lost_trail (a
+    spool's recorded source) and, since Group 69.6c, Low stock's lost rule (a spool's
+    own location, stock_report.lost)."""
+    return str(value if value is not None else '').replace('"', '').strip().upper() == 'UNKNOWN'
+
+
 def box_slot_claims(box_row, box_id, in_box, moving_ids):
     """Group 40.0e / 40.1 — who holds which slot of a multi-slot box, from one
     read of it (get_spools_at_location_detailed(_strict) items, or a bucket of

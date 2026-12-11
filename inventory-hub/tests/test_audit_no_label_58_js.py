@@ -998,6 +998,61 @@ def test_a_strip_that_appears_doesnt_cover_the_keyboards_tile(live, env):
     assert _on_top(live, tile(lowest))
 
 
+TWO_FRAMES = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+KEYBOARD_TILE = "() => { const a = document.activeElement; return a.dataset.auditTile || null; }"
+
+
+def keyboard_at_the_bottom_edge(page, env):
+    """A long list, and the keyboard walked down with the arrows until the list scrolled to
+    keep it in view: its tile is the lowest one in view, at the scrolling part's bottom edge."""
+    ids = a_long_list(page, env)
+    for _ in range(len(ids)):
+        page.keyboard.press("ArrowRight")
+        if page.evaluate("(s) => document.querySelector(s).scrollTop > 0", BODY):
+            break
+    sid = page.evaluate(KEYBOARD_TILE)
+    assert sid and page.evaluate("(s) => document.querySelector(s).matches(':focus-visible')", tile(sid))
+    assert page.evaluate(RING_CLEAR, [tile(sid), BODY, STRIP])
+    return sid
+
+
+def test_a_notice_keeps_the_keyboards_tile_in_view(live, env):
+    """Group 69.5a. A refusal's notice line sits above the scrolling part and takes room from
+    it, so the keyboard's tile at its bottom edge slipped out of view, and Enter or Space then
+    pressed a tile nobody could see. RED on e3b293a7."""
+    sid = keyboard_at_the_bottom_edge(live, env)
+    live.evaluate("(m) => window.auditPanelNotice(m)", "That scan didn't go through: FCC didn't answer. Scan it again.")
+    live.evaluate(TWO_FRAMES)
+    assert live.is_visible(NOTICE)
+    assert live.evaluate(KEYBOARD_TILE) == sid
+    assert _on_top(live, tile(sid)) and live.evaluate(RING_CLEAR, [tile(sid), BODY, STRIP])
+
+
+def test_a_tile_a_mouse_focused_isnt_moved_by_a_notice(live, env):
+    """Group 69.5a's other half, a pin: as in _tileFocused, a tile the mouse focused stays
+    where it is, so a press near an edge isn't scrolled out from under the pointer."""
+    sid = keyboard_at_the_bottom_edge(live, env)
+    # The mouse goes down on that tile, its focus taken away first: the tile has the
+    # focus now, a mouse's. Its press waits for the button to come up.
+    live.evaluate("() => document.activeElement.blur()")
+    xy = live.evaluate("(s) => { const b = document.querySelector(s).getBoundingClientRect();"
+                       " return [b.left + b.width / 2, b.top + b.height / 2]; }", tile(sid))
+    live.mouse.move(xy[0], xy[1])
+    live.mouse.down()
+    assert live.evaluate(KEYBOARD_TILE) == sid
+    assert not live.evaluate("(s) => document.querySelector(s).matches(':focus-visible')", tile(sid))
+    before = live.evaluate("(s) => document.querySelector(s).scrollTop", BODY)
+    live.evaluate("(m) => window.auditPanelNotice(m)", "That scan didn't go through: FCC didn't answer. Scan it again.")
+    live.evaluate(TWO_FRAMES)
+    assert live.is_visible(NOTICE)
+    assert live.evaluate("(s) => document.querySelector(s).scrollTop", BODY) == before
+    # The button comes up off the tile (on the tally, outside the list), so nothing is pressed.
+    off = live.evaluate("() => { const b = document.querySelector('#fcc-audit-panel-tally').getBoundingClientRect();"
+                        " return [b.left + 4, b.top + b.height / 2]; }")
+    live.mouse.move(off[0], off[1])
+    live.mouse.up()
+
+
 @pytest.mark.parametrize("edge", ["bottom", "top"])
 def test_a_click_on_a_tile_half_out_of_view_still_presses_it(live, env, edge):
     """A click's mousedown focuses the tile. Pressed this close to the edge, a tile scrolled

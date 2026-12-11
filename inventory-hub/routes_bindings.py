@@ -773,7 +773,11 @@ def _return_plan(rows, loc_list, printer_map, head, sid, spool_data, read):
     `read(box)` raises _ReturnReadError when Spoolman can't say."""
     extra = (spool_data or {}).get('extra') or {}
     src = _u(extra.get('physical_source'))
-    src_slot = logic._norm_slot(extra.get('physical_source_slot'))
+    # Group 69.4: a trail of Unknown is no trail ("#57 has no recorded slot"), never
+    # "came from UNKNOWN, which isn't in the location list any more".
+    if locations_db.is_lost_trail(src):
+        src = ''
+    src_slot = logic._norm_slot(extra.get('physical_source_slot')) if src else ''
     src_row = rows.get(src) if src else None
     plan = {"box": None, "slot": None, "source": None, "mode": None, "needs_choice": False,
             "send_slot": None, "taken_by": [], "note": "", "occupancy": None,
@@ -896,7 +900,9 @@ def _return_choice(rows, loc_list, head, sid, spool_data, box, choice, read):
     box = _u(box)
     extra = (spool_data or {}).get('extra') or {}
     src = _u(extra.get('physical_source'))
-    src_slot = logic._norm_slot(extra.get('physical_source_slot'))
+    if locations_db.is_lost_trail(src):
+        src = ''   # Group 69.4, as _return_plan
+    src_slot = logic._norm_slot(extra.get('physical_source_slot')) if src else ''
     items = read(box)
     mx = placement._max_slots(row)
     dest = {"box": box, "slot": None, "source": 'physical_source' if box == src else 'chosen',

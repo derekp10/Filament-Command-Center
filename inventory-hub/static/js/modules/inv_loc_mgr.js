@@ -1303,6 +1303,33 @@ const _doubledHeadBanner = (data, locId) => {
 };
 window._doubledHeadBanner = _doubledHeadBanner;   // for the node tests
 
+// Group 69.1 (Derek, 2026-12-09): the Unknown view's 📦 Archive lost spools…, above its
+// cards. It opens a tick list of the spools filed there (window.openLostArchive); nothing
+// is written until its question is answered.
+const _lostArchiveBar = (rows, locId) => {
+    const bar = document.createElement('div');
+    bar.className = 'fcc-lost-archive-bar d-flex align-items-center flex-wrap gap-2 mb-2';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-outline-warning btn-sm fw-bold';
+    btn.setAttribute('data-lost-archive-open', '');
+    btn.textContent = '📦 Archive lost spools…';
+    btn.title = 'Write off the spools you have looked for everywhere: each is set to 0 g and archived, still at Unknown. It asks first.';
+    btn.addEventListener('click', (e) => {
+        if (typeof window.openLostArchive !== 'function') return;
+        // byKey: a click with no pointer press behind it (Enter or Space): the window
+        // shields a pointer's double click, and holds a key's second press a moment.
+        window.openLostArchive({ rows, place: locId, host: document.getElementById('manageModal'), opener: btn, byKey: !(e && e.detail) });
+    });
+    const note = document.createElement('span');
+    note.className = 'text-light';
+    note.style.fontSize = 'var(--fcc-fs-small)';
+    note.textContent = 'For spools you have looked for everywhere.';
+    bar.appendChild(btn);
+    bar.appendChild(note);
+    return bar;
+};
+
 const renderList = (data, locId) => {
     const list = document.getElementById('manage-contents-list');
     const emptyMsg = document.getElementById('manage-empty-msg');
@@ -1322,6 +1349,13 @@ const renderList = (data, locId) => {
         } else {
             if (emptyMsg) emptyMsg.style.display = 'none';
         }
+    }
+
+    // Group 69.1: the Unknown list writes off the spools FCC has lost (inv_lost_archive.js),
+    // from the spools filed at Unknown itself in this very read.
+    if (String(locId).toUpperCase() === 'UNKNOWN' && typeof window.lostArchiveRows === 'function') {
+        const lost = window.lostArchiveRows(data);
+        if (lost.length) list.appendChild(_lostArchiveBar(lost, locId));
     }
 
     // 2. Existing Items

@@ -1050,9 +1050,30 @@ window.noteUnarchived = (answer) => {
     });
     return list;
 };
+// --- A SPOOL FILED STILL ARCHIVED (the check of Group 69's review fixes, W2) ---
+// A spool written off at Unknown (or archived there) that turned up is filed where
+// it goes still archived: a move is no refill. The engine names each in
+// `still_archived` ([{id, place}]); one 7 s warning per spool, once per answer, from
+// takeIntoBuffer as noteUnarchived's. Returns the list.
+window.noteStillArchived = (answer) => {
+    const a = answer || {};
+    if (a.__fccStillArchivedNoted) return [];
+    const list = [a.still_archived, (a.smart_move || {}).still_archived, (a.location_result || {}).still_archived]
+        .find(Array.isArray) || [];
+    if (!list.length) return [];
+    try { a.__fccStillArchivedNoted = true; } catch (e) { /* a frozen answer */ }
+    list.forEach(u => {
+        if (!u || u.id == null || typeof showToast !== 'function') return;
+        const place = u.place || 'its new place';
+        showToast(`⚠️ #${u.id} is archived: it is filed in ${place} but stays archived, out of ${place}'s list `
+            + `and out of stock. Weigh it to bring it back.`, 'warning', 7000);
+    });
+    return list;
+};
 window.takeIntoBuffer = (answer, { render = true, toast = true } = {}) => {
     const a = answer || {};
     window.noteUnarchived(a);
+    window.noteStillArchived(a);
     const list = Array.isArray(a.to_buffer) ? a.to_buffer
         : ((a.smart_move && Array.isArray(a.smart_move.to_buffer)) ? a.smart_move.to_buffer : []);
     const items = list.filter(i => i && i.id != null);
@@ -3455,7 +3476,12 @@ const _renderLogsPayload = (d, force = false, opts = null) => {
         // fell to the page, and the report window's Close, which gives the keyboard back to
         // the 📝 it was asked from, found it gone.
         const had = document.activeElement;
-        const keep = (had && had !== logsEl && logsEl.contains(had) && had.dataset) ? had.dataset.auditReport : null;
+        const inLog = !!(had && had !== logsEl && logsEl.contains(had) && had.dataset);
+        const keep = inLog ? had.dataset.auditReport : null;
+        // So does the keyboard on a line's 🏷️ Flag #57 again (Group 69's review, C5), found
+        // again by what it flags.
+        const keepFlag = (inLog && had.classList && had.classList.contains('fcc-reflag-btn'))
+            ? [had.getAttribute('data-reflag-type'), had.getAttribute('data-reflag-id')] : null;
         logsEl.innerHTML = d.logs.map(l => {
             let extraHtml = '';
             let extraClass = '';
@@ -3471,6 +3497,12 @@ const _renderLogsPayload = (d, force = false, opts = null) => {
         if (keep) {
             const again = Array.from(logsEl.querySelectorAll('.fcc-audit-report-open'))
                 .find((b) => b.dataset.auditReport === keep);
+            if (again) { try { again.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        }
+        if (keepFlag) {
+            const again = Array.from(logsEl.querySelectorAll('.fcc-reflag-btn'))
+                .find((b) => b.getAttribute('data-reflag-type') === keepFlag[0]
+                    && b.getAttribute('data-reflag-id') === keepFlag[1]);
             if (again) { try { again.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
         }
     }
@@ -3497,6 +3529,13 @@ window.fccLocalDay = () => {
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+
+// True when a place id names ❓ Unknown, the lost list: UNKNOWN in any case, with or
+// without JSON quotes or spaces round it (locations_db.names_unknown's twin). Unknown is
+// never a home, so a trail naming it is no trail (Group 69.4; Group 69's review, B2: the
+// spool window read "Deployed: UNKNOWN" for an Unassigned spool an older FCC left so).
+window.fccNamesUnknown = (value) =>
+    String(value == null ? '' : value).replace(/"/g, '').trim().toUpperCase() === 'UNKNOWN';
 
 // Which audit lost a spool (Group 58, spoolman_api.audit_lost_from's answer: `lost_from`,
 // {place, slot, on}; `slot` and `on` are '' on an older note) in the words every
