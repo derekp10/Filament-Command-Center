@@ -316,3 +316,21 @@ Prove each new pin RED on `3388c7d` first (the project's rule: a pin that passes
 - Every move's Undo shares `perform_undo`, so 69.2's change reaches every door. Keep the park's code path as it is, and run both Undo test families.
 - A retry copy that can never succeed would bury older records. Only reasons that say nothing about the spool go into the copy, and a deleted spool is dropped.
 - 69.1 archives in bulk. Only spools still filed at Unknown qualify, every spool is read right before its write, and the question opens on Cancel.
+
+## Review fixes (2026-12-10)
+
+Derek OK'd a full review (session 2% used, weekly 81%). Workflow `wf_6aa07e51-805`: 5 finders by area, then 2 checkers, about 2.87M tokens. All 19 findings were confirmed. Claude fixed every one inline, with no more agents, each with tests that fail on the old code (the base checked by `git archive`, never a stash). The review's files: the scratchpad's `g69/review/` (`review.json`).
+
+- **A1 (red):** Undo moved a different spool that had taken a deleted spool's number (dev's and prod's Spoolman give a deleted highest id to the next spool made). A record now keeps each spool's `registered` time and whether it was archived (`idents`, `logic._undo_ident`); a number a newer spool has is dropped and named. `274d6637`.
+- **A2 (orange):** Undo wrote a spool archived since the move back onto a head, wiping its archive note. It is now left where it is and named (`left_alone`, the 7 s toast). `274d6637`.
+- **A3, A4, E2 (yellow):** 69.2's Smart Load resident and Swap branches and 69.3's "an answer starts the count again" had no test on an ordinary Undo or the write-off; now pinned, each mutant caught. `274d6637`.
+- **A5 (yellow):** Undo's toast held requests' error text, Spoolman's address with it. Its reasons are now said in words (`_undo_why_words`), two that read alike once; the ERROR line keeps the full text. `2469e62d`.
+- **B1 (orange, judged yellow):** an automatic charge that emptied a lost spool logged a false "is out" or a repeated "running low"; the deduct now says `was_lost`. `b97c5863`.
+- **B2 (yellow):** the spool window and the filament window's list read an old Unknown trail as "Deployed: UNKNOWN" (`window.fccNamesUnknown`); the list's place badge is escaped. `bd990daa`.
+- **C1 to C6 (labels) and E3:** a FIL: read's words name the swatch's Hex and R/G/B (C1); a label confirm whose answer was lost is read back, and one FCC can't read back is said as such (C2); Flag again on an archived spool says the Backlog won't list it (C3); the button names what it flags, "Flag #57 again" (C4); the keyboard on it stays through a log redraw (C5); a Flag again whose answer was lost is read back (C6); CLAUDE.md's filament set_flag row quoted the spool's words (E3). `da55a681`.
+- **D1 (orange):** a written-off spool that turned up was told "Scan where it goes", and a place's label then filed it there still archived at 0 g. It is now told to weigh it first. The 69.1 question's words changed slightly after Derek's picture OK. `5b32407c`.
+- **D2, E1 (orange):** a write-off whose answer was lost was logged as "Couldn't archive" and "Nothing was archived". It is now a WARNING saying FCC couldn't tell. `2c8187ca`.
+- **D3 (yellow):** a scanner's second read of the question's Cancel closed the tick list and lost every tick. The window and its ticks are kept. `5810d0c5`.
+- **Doc notes:** the module map names `/api/unknown/archive`, and the write-off's 7 s toast covers a failed or unchecked write too.
+
+Found outside the group and filed in `Feature-Buglist.md` (2026-12-10): the vendor-merge window's double CMD:CANCEL; the spool label template places Hex, which no colour change flags; a spool Undo puts back off another head keeps that head's single-slot box attached; the label confirm sends back the whole `extra` it read and its refusal line can name Spoolman's address; the scan buffer's Undo re-read is outside 69.3's cutoff; the audit park's Undo has no number check.
