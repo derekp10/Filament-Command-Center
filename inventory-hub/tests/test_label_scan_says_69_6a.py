@@ -305,6 +305,24 @@ def test_a_label_read_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
     assert not lines(env, "Failed to verify")
 
 
+def test_its_toast_names_the_error_its_own_write_saw(env, monkeypatch):
+    """Spoolman's last error is read beside the write that failed, never later: another
+    request's refusal landing between the write and the answer (here, during the read-back)
+    put its words in the toast, "(Spoolman refused it: database is locked)"."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    _lose_and_go_quiet(env, monkeypatch, "/api/v1/spool/57")
+    real = spoolman_api.get_spool_answer
+
+    def read_back_meanwhile(sid):
+        answer = real(sid)
+        spoolman_api.LAST_SPOOLMAN_ERROR = 'HTTP 500: {"message": "database is locked"}'
+        return answer
+    monkeypatch.setattr(spoolman_api, "get_spool_answer", read_back_meanwhile)
+    answer = read("ID:57")
+    assert answer["label_cleared"] == (
+        UNSURE + " " + UNSURE_TAIL.format(press="🏷️ Flag #57 again on its Activity Log line")), answer
+
+
 def test_a_label_read_with_no_status_fcc_couldnt_read_back_offers_no_button(env, monkeypatch):
     """No flag was up, so no reprint is at risk: its line, and no toast or button."""
     add_spool(env, 57, "LR-MDB-1")

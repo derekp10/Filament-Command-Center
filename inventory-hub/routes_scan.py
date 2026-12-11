@@ -28,6 +28,7 @@ import datetime
 import decimal
 import html
 import re
+import threading
 import time
 
 import state  # type: ignore
@@ -1788,22 +1789,36 @@ def _label_cleared_words(kind, iid, record):
     return log, toast
 
 
-def _label_unsure_words(kind, iid, err, flagged):
-    """(Activity Log line, toast words or None) for a label read whose write's answer
-    was lost and that FCC couldn't read back (Group 69's review, C2): it may have
-    confirmed the label, and cleared a "needs a new label" flag with it, unseen. A
-    flagged one offers its Flag again button, and its toast says so; one with no status
-    had no reprint to lose, so its line is all. Spoolman's words, never its address."""
+def _label_unsure_parts(kind, iid, err, flagged):
+    """(sentence, the line's tail, the toast's tail or None) for a label read whose
+    write's answer was lost and that FCC couldn't read back (Group 69's review, C2): it
+    may have confirmed the label, and cleared a "needs a new label" flag with it,
+    unseen. A flagged one offers its Flag again button, and its toast says so; one with
+    no status had no reprint to lose, so its line is all. The sentence holds Spoolman's
+    words, never its address, and is escaped where it is logged; the tails are FCC's own
+    words (the line's holds its button's HTML)."""
     noun = "Spool" if kind == 'spool' else "Filament"
     said = f"FCC couldn't tell whether {noun} #{iid}'s label was confirmed ({spoolman_api.refusal_words(err).rstrip('.')})."
     if not flagged:
-        return f"⚠️ {state.esc(said)} Scan it again to confirm it.", None
+        return said, "Scan it again to confirm it.", None
     button = _reflag_words(kind, iid)
     tail = (f"If it was, its “needs a new label” flag is cleared: press {button} to keep it in the Label "
             f"Backlog if the label you scanned is the old one.")
-    log = f"⚠️ {state.esc(said)} {tail}" + " " + _reflag_button(kind, iid)
-    toast = f"{said} {tail.replace(f'press {button}', f'press 🏷️ {button} on its Activity Log line')}"
-    return log, toast
+    return (said, f"{tail} {_reflag_button(kind, iid)}",
+            tail.replace(f'press {button}', f'press 🏷️ {button} on its Activity Log line'))
+
+
+# The toast an unsure label confirm left on this thread (Group 69's review): its scan's
+# answer takes it from here, so the toast names the error that write saw, never
+# LAST_SPOOLMAN_ERROR read again later (another request's write can replace it).
+_LABEL_UNSURE = threading.local()
+
+
+def _take_label_unsure_toast():
+    """The toast words the last unsure label confirm on this thread left, once."""
+    toast = getattr(_LABEL_UNSURE, 'toast', None)
+    _LABEL_UNSURE.toast = None
+    return toast
 
 
 def _label_write_unsure(kind, iid, err, flagged, read_back):
@@ -1813,6 +1828,7 @@ def _label_write_unsure(kind, iid, err, flagged, read_back):
     a refusal Spoolman answered, FCC's own, or one never sent; or the read-back shows
     the flag as it was). Group 69's review, C2: a lost answer read as a refusal, though
     the flag was cleared unseen. `read_back` reads the record ((record, answered))."""
+    _LABEL_UNSURE.toast = None
     if not spoolman_api.write_may_have_landed(err):
         return None
     rec, _answered = read_back()
@@ -1822,7 +1838,9 @@ def _label_write_unsure(kind, iid, err, flagged, read_back):
             return 'landed'
         return None
     state.logger.warning(f"{kind} #{iid}: FCC couldn't tell whether its label confirm landed: {err}")
-    state.add_log_entry(_label_unsure_words(kind, iid, err, flagged)[0], "WARNING", "ffaa00")
+    said, line_tail, toast_tail = _label_unsure_parts(kind, iid, err, flagged)
+    state.add_log_entry(f"⚠️ {state.esc(said)} {line_tail}", "WARNING", "ffaa00")
+    _LABEL_UNSURE.toast = f"{said} {toast_tail}" if toast_tail else None
     return 'unsure'
 
 
@@ -2186,9 +2204,9 @@ def api_identify_scan():
             if verdict == 'cleared':
                 answer['label_cleared'] = _label_cleared_words('spool', sid, data)[1]
             elif verdict == 'unsure' and was_flagged:
-                # Group 69's review, C2: it may have cleared the flag; the same toast says so.
-                answer['label_cleared'] = _label_unsure_words(
-                    'spool', sid, spoolman_api.LAST_SPOOLMAN_ERROR, True)[1]
+                # Group 69's review, C2: it may have cleared the flag; the same toast says
+                # so, naming the error its write saw (_take_label_unsure_toast).
+                answer['label_cleared'] = _take_label_unsure_toast()
             # Group 58, section 8: a lost spool has turned up. It joins the buffer
             # as any scanned spool does, so the next scan says where it goes; the
             # page toasts `lost_msg` for 7 s. (In an audit it is an Extra.)
@@ -2253,7 +2271,7 @@ def api_identify_scan():
                         landed = lost == 'landed'
                     if lost == 'unsure':
                         if flagged:
-                            label_cleared = _label_unsure_words('filament', fid, err, True)[1]
+                            label_cleared = _take_label_unsure_toast()
                     elif landed:
                         if flagged:
                             # Group 69.6a: FIL: follows ID: (Derek, 2026-12-09).
