@@ -762,15 +762,17 @@ def _changes_from_details(details):
     move a filament across a line. Two charges of one spool count as one.
 
     A charge may say `was_archived` (the spool's archived flag before it): a
-    review Apply can charge a spool archived by hand (Group 43.2), and that
-    spool was no stock before the charge. Without it, the spool's record after
-    the charge tells (`_crossing`); on the automatic deduct a charged spool was
-    always in stock, since a head's spools are read from the non-archived list.
+    review Apply can charge a spool archived by hand (Group 43.2), and so can the
+    automatic deduct, which since the 2026-11-11 hotfix charges the spool the
+    print-end read named wherever it is now; that spool was no stock before the
+    charge. Without it (a retry of a landed write), the spool's record after the
+    charge tells (`_crossing`).
 
     A charge may say `was_lost` too (the spool was at ❓ Unknown before it, Group
-    69.6c): a review Apply's pick can be such a spool, no stock before the charge,
-    and one the charge emptied has left Unknown (the archive edge blanks its
-    place), so its record can't tell. Each change is marked `charged`: a charge
+    69.6c): a review Apply's pick, or the automatic deduct's print-end spool (Group
+    69's review, B1), can be such a spool, no stock before the charge, and one the
+    charge emptied has left Unknown (the archive edge blanks its place), so its
+    record can't tell. Each change is marked `charged`: a charge
     never moves a spool to Unknown, so one there after it was there before it."""
     merged = {}
     for d in details or []:

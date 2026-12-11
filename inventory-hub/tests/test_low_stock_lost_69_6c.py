@@ -223,6 +223,55 @@ def test_a_charge_that_says_it_was_lost_moves_no_stock(env):
     assert found[0] == "⚠️ Prusament PLA Galaxy Black is out: #1 was its last spool in stock"
 
 
+def _deduct_at_end(env, usage, end_sid, used_at_end, printer="XL", job="J-9"):
+    """A FINISHED print charged to the spool the print-end read named (the 2026-11-11
+    hotfix: wherever that spool is now), through the real engine below the fetch."""
+    import time
+    import print_deduct
+    mp = env["monkeypatch"]
+    fake = env["fake"]
+    pm = {"XL-1": {"printer_name": printer, "position": 0}}
+    mp.setattr(print_deduct.locations_db, "get_active_printer_map", lambda: pm)
+    mp.setattr(print_deduct, "_resolve_active_locs_for_printer", lambda m, p, fb: list(pm.items()))
+    mp.setattr(print_deduct, "_compute_cancel_usage",
+               lambda *a, **k: ({int(p): float(g) for p, g in usage.items()}, None))
+    mp.setattr(print_deduct.spoolman_api, "get_spools_at_location", fake.at)
+    end_heads = {"heads": [{"toolhead": "XL-1", "position": 0, "sid": end_sid, "sids": [end_sid],
+                            "used": {str(end_sid): used_at_end}}],
+                 "source": "print_end", "at": time.strftime("%Y-%m-%d %H:%M:%S"), "at_s": time.time() - 120}
+    return print_deduct.deduct_completed_print(printer, "part.gcode", job, fb_url="http://fb",
+                                               ip_address="1.2.3.4", api_key="k", end_heads=end_heads)
+
+
+def test_an_automatic_charge_that_empties_a_lost_spool_says_nothing_is_out(env):
+    """Group 69's review, B1: #1 printed on XL-1 and was lost at Unknown before its
+    charge (60 g; no other stock), so the list already said Out. The charge empties
+    it, the archive edge blanks its place, and the automatic deduct said nothing of
+    where it was: "is out: #1 was its last spool in stock"."""
+    fake = _galaxy(env, (1, 60, "UNKNOWN"), (2, 0, "", True))
+    res = _deduct_at_end(env, {0: 60}, 1, 940.0)
+    assert res["status"] == "deducted" and fake.spools[1]["archived"] is True, res
+    assert res["details"][0]["was_lost"] is True and res["details"][0]["was_archived"] is False, res
+    assert _stock_warnings(env["logs"]) == []
+
+
+def test_an_automatic_charge_of_a_lost_spool_never_says_running_low_again(env):
+    """#2 has 248 g on a shelf, so the list already said Low; #1 (5 g) is at Unknown."""
+    _galaxy(env, (1, 5, "UNKNOWN"), (2, 248, "SHELF-A"))
+    res = _deduct_at_end(env, {0: 5}, 1, 995.0)
+    assert res["status"] == "deducted", res
+    assert _stock_warnings(env["logs"]) == []
+
+
+def test_an_automatic_charge_that_empties_a_spool_in_stock_still_says_out(env):
+    """The control: the same charge of a spool on its head is the news it always was."""
+    _galaxy(env, (1, 60, "XL-1"), (2, 0, "", True))
+    res = _deduct_at_end(env, {0: 60}, 1, 940.0)
+    assert res["details"][0]["was_lost"] is False, res
+    assert [m for m, _a in _stock_warnings(env["logs"])] == [
+        "⚠️ Prusament PLA Galaxy Black is out: #1 was its last spool in stock"]
+
+
 def _review(job, rows):
     cancel_review_store.add_pending({
         "printer_name": "XL", "job_id": job, "filename": "part.gcode", "progress": 0.5,
