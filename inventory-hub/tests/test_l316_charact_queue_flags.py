@@ -121,9 +121,15 @@ def test_set_flag_spool_rejection_surfaces_last_spoolman_error(client):
 def test_set_flag_spool_rejection_fallback_msg_when_error_unset(client):
     """When update_spool returns None but LAST_SPOOLMAN_ERROR is None (e.g. a
     transport-level failure that never got a body), the msg falls back to the
-    literal 'Spoolman rejected the update'."""
+    literal 'Spoolman rejected the update'.
+
+    PIN UPDATED DELIBERATELY (Group 69's review, C6): with no error text FCC can't
+    tell whether the write landed, so it reads the spool back first; here the
+    read-back shows the flag as it was (nothing written), and the words stand."""
     with patch.object(app_module.spoolman_api, "get_spool",
                       return_value={"id": 10, "extra": {}}), \
+         patch.object(app_module.spoolman_api, "get_spool_answer",
+                      return_value=({"id": 10, "extra": {}}, True)), \
          patch.object(app_module.spoolman_api, "update_spool", return_value=None), \
          patch.object(app_module.spoolman_api, "LAST_SPOOLMAN_ERROR", None), \
          patch.object(app_module.state.logger, "error"):

@@ -323,6 +323,46 @@ def test_its_toast_names_the_error_its_own_write_saw(env, monkeypatch):
         UNSURE + " " + UNSURE_TAIL.format(press="🏷️ Flag #57 again on its Activity Log line")), answer
 
 
+def _write_says_nothing(monkeypatch, entity="spool"):
+    """The next write reports failure with no error text at all (a stand-in's None), and
+    the read-back after it gets no answer."""
+    written = []
+
+    def update(iid, data, *args, **kwargs):
+        written.append(iid)
+        spoolman_api.LAST_SPOOLMAN_ERROR = None
+        return None
+    real = getattr(spoolman_api, f"get_{entity}_answer")
+
+    def read_back(iid):
+        return (None, False) if written else real(iid)
+    monkeypatch.setattr(spoolman_api, f"update_{entity}", update)
+    monkeypatch.setattr(spoolman_api, f"get_{entity}_answer", read_back)
+
+
+def test_a_label_read_with_no_error_text_makes_up_no_reason(env, monkeypatch):
+    """With no error text, the words said "(unknown error)", FCC's own stand-in."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    _write_says_nothing(monkeypatch)
+    answer = read("ID:57")
+    said = "FCC couldn't tell whether Spool #57's label was confirmed."
+    assert answer["label_cleared"] == (
+        said + " " + UNSURE_TAIL.format(press="🏷️ Flag #57 again on its Activity Log line")), answer
+    assert lines(env, "FCC couldn't tell") == [
+        ("⚠️ " + said + " " + UNSURE_TAIL.format(press="Flag #57 again") + " " + SPOOL_BUTTON, "WARNING")]
+
+
+def test_flag_again_with_no_error_text_makes_up_no_reason(env, monkeypatch):
+    """With no error text, the words said FCC couldn't tell "(Spoolman rejected the
+    update)", its own fallback, which says the opposite."""
+    add_spool(env, 57, "LR-MDB-1")
+    _write_says_nothing(monkeypatch)
+    answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
+    assert answer == {"success": False, "unsure": True,
+                      "msg": "FCC couldn't tell whether Spool #57 was flagged for a new label again. Press it "
+                             "again: if it was flagged, that changes nothing."}
+
+
 def test_a_label_read_with_no_status_fcc_couldnt_read_back_offers_no_button(env, monkeypatch):
     """No flag was up, so no reprint is at risk: its line, and no toast or button."""
     add_spool(env, 57, "LR-MDB-1")

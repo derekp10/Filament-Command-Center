@@ -1798,7 +1798,9 @@ def _label_unsure_parts(kind, iid, err, flagged):
     words, never its address, and is escaped where it is logged; the tails are FCC's own
     words (the line's holds its button's HTML)."""
     noun = "Spool" if kind == 'spool' else "Filament"
-    said = f"FCC couldn't tell whether {noun} #{iid}'s label was confirmed ({spoolman_api.refusal_words(err).rstrip('.')})."
+    # No error text at all (a stand-in's None): no reason is made up for it.
+    why = f" ({spoolman_api.refusal_words(err).rstrip('.')})" if err else ""
+    said = f"FCC couldn't tell whether {noun} #{iid}'s label was confirmed{why}."
     if not flagged:
         return said, "Scan it again to confirm it.", None
     button = _reflag_words(kind, iid)
@@ -1834,10 +1836,10 @@ def _label_write_unsure(kind, iid, err, flagged, read_back):
     rec, _answered = read_back()
     if isinstance(rec, dict) and rec.get('id') is not None:
         if spoolman_api.label_flag(rec.get('extra')) is False:
-            state.logger.warning(f"{kind} #{iid}: its label confirm landed, though its answer was lost: {err}")
+            state.logger.warning(f"{kind} #{iid}: its label confirm landed, though its answer was lost: {err or 'no error text'}")
             return 'landed'
         return None
-    state.logger.warning(f"{kind} #{iid}: FCC couldn't tell whether its label confirm landed: {err}")
+    state.logger.warning(f"{kind} #{iid}: FCC couldn't tell whether its label confirm landed: {err or 'no error text'}")
     said, line_tail, toast_tail = _label_unsure_parts(kind, iid, err, flagged)
     state.add_log_entry(f"⚠️ {state.esc(said)} {line_tail}", "WARNING", "ffaa00")
     _LABEL_UNSURE.toast = f"{said} {toast_tail}" if toast_tail else None
@@ -1880,9 +1882,10 @@ def _verify_spool_label(sid, data, source, text, quiet=False):
         return 'already'
     extra['needs_label_print'] = False
     landed = bool(spoolman_api.update_spool(sid, {'extra': extra}))
-    err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
+    raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+    err = raw_err or "unknown error"
     if not landed:
-        lost = _label_write_unsure('spool', sid, err, flagged, lambda: spoolman_api.get_spool_answer(sid))
+        lost = _label_write_unsure('spool', sid, raw_err, flagged, lambda: spoolman_api.get_spool_answer(sid))
         if lost == 'unsure':
             return 'unsure'
         landed = lost == 'landed'
@@ -2261,12 +2264,13 @@ def api_identify_scan():
                     # code now matches the message.
                     extra['sample_printed'] = True
                     landed = bool(spoolman_api.update_filament(fid, {'extra': extra}))
-                    err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
+                    raw_err = spoolman_api.LAST_SPOOLMAN_ERROR
+                    err = raw_err or "unknown error"
                     lost = None
                     if not landed:
                         # Group 69's review, C2: update_filament reads a lost answer back
                         # (67.3); one it couldn't settle may have cleared the flag.
-                        lost = _label_write_unsure('filament', fid, err, flagged,
+                        lost = _label_write_unsure('filament', fid, raw_err, flagged,
                                                    lambda: spoolman_api.get_filament_answer(fid))
                         landed = lost == 'landed'
                     if lost == 'unsure':
