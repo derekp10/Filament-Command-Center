@@ -53,6 +53,9 @@ console.log("🚀 Loaded Module: ARCHIVE LOST SPOOLS");
     // A double press does what one press did (review checklist 2, Group 58's figure): the
     // second press of a double click or a double Enter starts under this after the first.
     const DOUBLE_PRESS_MS = 700;
+    // A scanner's second read of the Cancel that closed the question (processScan's own
+    // double-read window, LOC_REPEAT_MS): the review of Group 69, D3.
+    const SECOND_READ_MS = 1500;
     let _current = null;       // the open window's handle
     let _closedAt = 0;         // when the last window closed: its opener takes no second press
 
@@ -395,6 +398,9 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
             },
             onCancel: (info) => {
                 if (handle._laQuestion === asked) handle._laQuestion = null;
+                // A scanner reads its QR twice: the second read of this Cancel, the
+                // question gone, would close the window and every tick with it.
+                handle._laCancelledAt = Date.now();
                 // The keyboard goes back to 📦 Archive: the second Enter of a double Enter
                 // on the question's Cancel lands there, and would ask again.
                 handle._keyQuietUntil = Date.now() + DOUBLE_PRESS_MS;
@@ -457,8 +463,19 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
 
     // processScan, below its stale-QR guards: the window takes no scan. It goes, and the scan
     // goes on, its answer on top. Never while its question is up: the question holds scans.
-    window.closeLostArchiveForScan = () => {
-        if (_current && !_current._laQuestion) _close(_current, { keepFocus: true });
+    // A scanner's second read of the Cancel that closed the question (its own QR, or a bare
+    // CMD:CANCEL, read within 1.5 s; `at` is when it was read) keeps the window and its ticks,
+    // said on its line: 'kept' tells processScan to drop the read (the review of Group 69, D3;
+    // the audit report's rule for a second read of CMD:DONE).
+    window.closeLostArchiveForScan = (upper, at) => {
+        if (!_current || _current._laQuestion) return false;
+        if (/CMD:CANCEL(:\S+)?$/.test(String(upper || ''))
+            && (at || Date.now()) - (_current._laCancelledAt || 0) < SECOND_READ_MS) {
+            _say(_current, 'Ignored a second read of Cancel: the window stays open, its ticks kept.');
+            return 'kept';
+        }
+        _close(_current, { keepFocus: true });
+        return false;
     };
 
     window.openLostArchive = function (opts) {

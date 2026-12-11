@@ -621,6 +621,48 @@ def test_while_the_question_is_up_a_scan_is_held(board):
     assert page.evaluate("window.__posts") == []
 
 
+@pytest.mark.parametrize("which", ["its own QR", "a bare CMD:CANCEL"])
+def test_a_second_read_of_the_cancel_that_closed_the_question_keeps_the_window(board, which):
+    """The review of Group 69, D3: a scanner reads its QR twice. The first read of the
+    question's Cancel QR (or of a printed CMD:CANCEL) cancels the question, ticks kept; the
+    second, the question gone, closed the window and every tick with it. Within 1.5 s it
+    is that second read and is ignored, said on the window's line; the ticks stay."""
+    page = board
+    open_window(page)
+    ask(page, [57, 58])
+    sid = page.evaluate("(q) => document.querySelector(q + ' [id$=\"-no-qr\"]').id.replace(/-no-qr$/, '')",
+                        QUESTION)
+    text = f"CMD:CANCEL:{sid}" if which == "its own QR" else "CMD:CANCEL"
+    page.keyboard.type(text, delay=0)
+    page.keyboard.press("Enter")
+    page.wait_for_selector(QUESTION, state="detached")
+    assert ticked(page) == [57, 58]
+    page.keyboard.type(text, delay=0)
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => { const l = document.querySelector('#fcc-lost-archive [data-la-notice]');"
+                           " return l && !l.hidden; }")
+    assert page.locator(WINDOW).count() == 1, "the second read closed the window"
+    assert ticked(page) == [57, 58]
+    assert "second read" in text_of(page.locator("#fcc-lost-archive [data-la-notice]")).lower()
+    assert page.evaluate("window.__posts") == []
+    no_errors(page)
+
+
+def test_a_cancel_read_well_after_closes_the_window_as_any_scan(board):
+    """Past 1.5 s a CMD:CANCEL is meant: it closes the window, as any scan does."""
+    page = board
+    open_window(page)
+    ask(page, [57])
+    page.keyboard.type("CMD:CANCEL", delay=0)
+    page.keyboard.press("Enter")
+    page.wait_for_selector(QUESTION, state="detached")
+    page.wait_for_timeout(1700)
+    page.keyboard.type("CMD:CANCEL", delay=0)
+    page.keyboard.press("Enter")
+    page.wait_for_selector(WINDOW, state="detached")
+    no_errors(page)
+
+
 def test_the_window_and_its_question_close_with_the_location_window(board):
     page = board
     open_window(page)

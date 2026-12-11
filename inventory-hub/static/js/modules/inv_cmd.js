@@ -3717,8 +3717,13 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     // Group 66.9 review round 2 (R2P7): the Merge manufacturers window takes no scan either.
     if (window.closeVendorMergeForScan) window.closeVendorMergeForScan();
     // Group 69.1: nor does the Unknown list's 📦 Archive lost spools (its question, when it is
-    // up, holds every scan above).
-    if (window.closeLostArchiveForScan) window.closeLostArchiveForScan();
+    // up, holds every scan above). A scanner's second read of the Cancel that closed that
+    // question is dropped here, the window and its ticks kept (the review of Group 69, D3).
+    if (window.closeLostArchiveForScan && window.closeLostArchiveForScan(upper, capturedAt) === 'kept') {
+        if (window.logClientEvent) window.logClientEvent(
+            `ℹ️ A second read of "${escLog(text)}" was ignored: the Archive lost spools window stays open`, 'INFO');
+        return;
+    }
 
     // Group 58: the commands below never reach the server's audit gate.
     const auditRefusal = state.auditActive ? _auditCommandRefusal(upper) : '';
