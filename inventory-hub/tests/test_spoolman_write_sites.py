@@ -391,8 +391,9 @@ HOW_IT_FAILS = {
         "it still is (\"WARNING\"), as api_spool_update does"),
     "logic._write_off_one": (
         f"{WRAPPER_WRITERS['logic._write_off_one']}, with no log line: log each distinct raw "
-        "error (\"ERROR\") and list its spool as failed, or as unsure when FCC couldn't tell, "
-        "as archive_lost_spools does"),
+        "error of a refusal (\"ERROR\") and list its spool as failed; one FCC couldn't tell "
+        "landed is unsure, its raw error a \"WARNING\" that says FCC couldn't tell, never a "
+        "failure (Group 69 review, D2), as archive_lost_spools does"),
 }
 
 # Check 2's deliberate exceptions: each site, keyed like WRITE_SITES, whose calls

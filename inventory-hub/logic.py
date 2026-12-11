@@ -7800,8 +7800,10 @@ def archive_lost_spools(ids):
     `success` when nothing failed (`failed` holds a write FCC couldn't tell landed too,
     `unsure: true`). One Activity Log line names every spool archived and the grams it
     had, so a mistake can be put right by hand (update_spool writes its own 📦 line per
-    spool), and one ERROR line per refusal, each said once. The route refuses an empty
-    list, and refuses while an audit runs or a bulk move is armed, before this runs."""
+    spool), one ERROR line per refusal and one WARNING line per write FCC couldn't tell
+    landed (never "Couldn't archive": it may have; the review of Group 69, D2), each
+    reason said once. The route refuses an empty list, and refuses while an audit runs
+    or a bulk move is armed, before this runs."""
     _undo_reads_begin()
     seen, order = set(), []
     for raw in ids or []:
@@ -7816,7 +7818,8 @@ def archive_lost_spools(ids):
         seen.add(sid)
         order.append(sid)
     buffered = _scan_buffer_ids()
-    archived, stayed, failed, unsure, raw_errors = [], [], [], [], {}
+    archived, stayed, failed, unsure = [], [], [], []
+    raw_errors, raw_unsure = {}, {}
     for sid in order:
         out = _write_off_one(sid, buffered)
         if out[0] == 'archived':
@@ -7826,16 +7829,22 @@ def archive_lost_spools(ids):
         else:
             (unsure if out[0] == 'unsure' else failed).append({"id": sid, "why": out[1]})
             if out[2]:
-                raw_errors.setdefault(out[2], []).append(sid)
+                (raw_unsure if out[0] == 'unsure' else raw_errors).setdefault(out[2], []).append(sid)
     for err, sids in raw_errors.items():
         state.add_log_entry(f"❌ Couldn't archive lost {_undo_names(sids)} at Unknown: {_audit_esc(err)}",
                             "ERROR", "ff4444")
+    for err, sids in raw_unsure.items():
+        verb = "was" if len(sids) == 1 else "were"
+        state.add_log_entry(f"⚠️ FCC couldn't tell whether lost {_undo_names(sids)} {verb} archived at Unknown: "
+                            f"{_audit_esc(err)}", "WARNING", "ffaa00")
     msg = " ".join(_write_off_sentences(archived, stayed, failed, unsure, lambda t: t)) or "Nothing was archived."
     said = _write_off_sentences(archived, stayed, failed, unsure, _audit_esc)
     if archived:
         listed = _and_list(f"#{a['id']} ({a['grams']:.0f} g)" for a in archived)
         noun = "spool" if len(archived) == 1 else "spools"
         said[0] = f"📦 Archived {len(archived)} lost {noun} at ❓ Unknown as used up (0 g left): {listed}."
+    elif unsure:
+        said[0] = "📦 " + said[0]       # a write FCC couldn't tell landed: never "Nothing was archived"
     else:
         said.insert(0, "📦 Nothing was archived at ❓ Unknown.")
     quiet = not (stayed or failed or unsure)

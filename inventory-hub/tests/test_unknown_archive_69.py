@@ -215,6 +215,17 @@ def test_a_write_whose_answer_was_lost_and_couldnt_be_read_back_is_said_as_such(
     assert body["failed"] == [{"id": 57, "why": "Spoolman didn't answer in time", "unsure": True}], body
     assert body["msg"] == ("FCC couldn't tell whether #57 was archived (Spoolman didn't answer in time): "
                            "look in the Unknown list.")
+    # The Activity Log says the same (the review of Group 69, D2): a write that may have
+    # landed is never an ERROR "Couldn't archive", and its summary never opens "Nothing
+    # was archived". Its raw text goes on a WARNING line saying FCC couldn't tell.
+    lines = [(m, c) for m, c, _ in env["logs"]]
+    assert not [m for m, c in lines if c == "ERROR" or m.startswith("\u274c")], lines
+    warned = [m for m, c in lines if c == "WARNING" and m.startswith(
+        "\u26a0\ufe0f FCC couldn't tell whether lost #57 was archived at Unknown: ")]
+    assert len(warned) == 1 and "Read timed out" in warned[0], lines
+    assert log_text(env)[-1] == ("\U0001f4e6 FCC couldn't tell whether #57 was archived (Spoolman didn't "
+                                 "answer in time): look in the Unknown list."), log_text(env)
+    assert "Nothing was archived" not in " ".join(log_text(env))
 
 
 def test_a_refused_write_gets_one_escaped_error_line_for_its_reason(env):
