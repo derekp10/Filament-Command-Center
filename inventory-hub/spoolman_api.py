@@ -4262,8 +4262,14 @@ def audit_lost_words(lost):
     return f"the audit of {where}" + (f" on {lost['on']}" if lost.get('on') else "")
 
 
-def audit_turned_up_msg(sid, lost):
-    """What a scan of a lost spool says, outside an audit."""
+def audit_turned_up_msg(sid, lost, archived=False):
+    """What a scan of a lost spool says, outside an audit. One archived since (written
+    off from the Unknown list, Group 69.1) is told to be weighed first: a move never
+    un-archives a spool, so a place's label would file it there still archived at 0 g,
+    out of that place's list and out of stock (the review of Group 69, D1)."""
+    if archived:
+        return (f"#{sid} turned up. It was marked lost by {audit_lost_words(lost)}, then archived. "
+                "Weigh it first to bring it back, then scan where it goes.")
     return f"#{sid} turned up. It was marked lost by {audit_lost_words(lost)}. Scan where it goes."
 
 

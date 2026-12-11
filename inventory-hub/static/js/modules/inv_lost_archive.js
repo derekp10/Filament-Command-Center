@@ -371,9 +371,9 @@ ${P} .fcc-la-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; b
             title: one ? `Archive #${rows[0].id} as used up?` : `Archive ${rows.length} lost spools as used up?`,
             msg: one
                 ? 'It is written off as used up: set to 0 g left and archived, still at ❓ Unknown with its note, so it leaves this list. '
-                  + 'The Activity Log names the grams it had. If it turns up, weigh it: it comes back in stock at Unknown.'
+                  + 'The Activity Log names the grams it had. If it turns up, weigh it first, then scan where it goes.'
                 : 'Each is written off as used up: set to 0 g left and archived, still at ❓ Unknown with its note, so they leave this list. '
-                  + 'The Activity Log names the grams each had. If one turns up, weigh it: it comes back in stock at Unknown.',
+                  + 'The Activity Log names the grams each had. If one turns up, weigh it first, then scan where it goes.',
             sections: [{
                 heading: `To archive at 0 g (${rows.length})`,
                 tiles: true,

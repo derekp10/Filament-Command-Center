@@ -181,7 +181,7 @@
             'Tick the spools you have looked for everywhere (Select all ticks them all), then press 📦 Archive. FCC asks first, listing every spool you ticked, and the question opens on Cancel.',
             'Each spool is written off as used up: set to 0 g left and archived, still at Unknown with its note. The Activity Log names the grams each one had.',
             "A spool that turned up meanwhile (FCC has it somewhere else now, or it is in your scan buffer) is left as it is, and FCC says so. A spool with no total on record can't be set to 0 g, so it can't be ticked: archive it in its own window.",
-            "There is no Undo. If a spool turns up later, weigh it: it comes back in stock at Unknown, its note kept, and scanning it then a place's label puts it there.",
+            "There is no Undo. If a spool turns up later, weigh it first: it comes back at Unknown, its note kept, and scanning it then a place's label puts it there.",
             'A scan closes this list and goes on as a scan. While the question is up, any other scan is ignored, and the question says so: scan it again once you have answered.',
         ],
         scopes: ['Archive Lost Spools'],

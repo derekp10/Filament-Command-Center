@@ -10,7 +10,7 @@ Currently Archive is meant for spools that are used up, and it's there for
 reference/historical data. putting spools in there with a filament amount on
 them will look like a bug if I see it later." So each one's used weight goes to
 its total, which archives it, and it stays at Unknown with its audit's note.
-Weighing it brings it back, in stock at Unknown.
+Weighing it brings it back, at Unknown.
 
 Only a spool still lost is written: read right before its write, its own
 location Unknown, not archived, not in the scan buffer, with a known total.
@@ -29,7 +29,7 @@ import logic
 import spoolman_api
 import state
 import weigh_stamps
-from test_audit_session_58 import env, log_text  # noqa: F401 (env: the fixture)
+from test_audit_session_58 import env, log_text, scan  # noqa: F401 (env: the fixture)
 
 NOTE = "LR-MDB-1:2@2026-12-01"
 # requests' own words for a read that timed out (refusal_words reads them as such).
@@ -111,7 +111,7 @@ def test_an_inherited_total_is_written_off_too(env):
 
 def test_an_older_pre_archive_note_goes_so_a_weigh_brings_it_back_at_unknown(env):
     """A note from an earlier archive would send a refilled spool back there (63.1):
-    the write-off clears it, and a weigh brings the spool back in stock at Unknown,
+    the write-off clears it, and a weigh brings the spool back at Unknown,
     its audit's note kept."""
     lost(env, 57, left=600.0, fcc_pre_archive_location="SHELF-1")
     assert write_off(env, [57])["success"]
@@ -241,6 +241,20 @@ def test_a_refused_write_gets_one_escaped_error_line_for_its_reason(env):
         '❌ Couldn\'t archive lost #57 and #58 at Unknown: HTTP 500: {"message": "database &lt;b&gt;locked&lt;/b&gt;"}'], errors
     assert "<b>" not in log_text(env)[-1] and "&lt;b&gt;locked" in log_text(env)[-1]
     assert body["msg"] == "Couldn't archive #57 and #58 (Spoolman refused it: database <b>locked</b>)."
+
+
+def test_a_written_off_spool_that_turns_up_is_told_to_weigh_it_first(env):
+    """The review of Group 69, D1: a written-off spool's label scanned when it turns up
+    said "Scan where it goes", and a place's label then filed it there still archived at
+    0 g, out of that place's list and out of stock. It says to weigh it first."""
+    lost(env, 57)
+    write_off(env, [57])
+    env["logs"].clear()
+    ans = scan(env, "ID:57", source="keyboard")
+    words = ("#57 turned up. It was marked lost by the audit of LR-MDB-1 slot 2 on 2026-12-01, then archived. "
+             "Weigh it first to bring it back, then scan where it goes.")
+    assert ans["lost_msg"] == words, ans.get("lost_msg")
+    assert (f"\u2753 {words}", "WARNING", "ffaa00") in env["logs"], env["logs"]
 
 
 def test_the_summary_line_escapes_a_place(env):

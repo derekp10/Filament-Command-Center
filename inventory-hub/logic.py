@@ -7793,7 +7793,7 @@ def archive_lost_spools(ids):
     to its total, which archives it, and it stays at Unknown with its audit's note. Only a
     spool still lost is written (`_write_off_one`); one that turned up, is in the scan
     buffer, is archived already, has no known total or is gone from Spoolman stays as it
-    is, named with why. A weigh brings one back, in stock at Unknown.
+    is, named with why. A weigh brings one back, at Unknown.
 
       {success, archived: [{id, grams}], stayed: [{id, why}], failed: [{id, why}], msg}
 

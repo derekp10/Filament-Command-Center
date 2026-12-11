@@ -2128,7 +2128,8 @@ def api_identify_scan():
             lost = spoolman_api.audit_lost_from(sloc, extra)
             if lost:
                 answer['lost_from'] = lost
-                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(int(sid), lost)
+                answer['lost_msg'] = spoolman_api.audit_turned_up_msg(
+                    int(sid), lost, archived=str(data.get('archived')).strip().lower() == 'true')
                 state.add_log_entry(f"❓ {html.escape(answer['lost_msg'], quote=False)}", "WARNING", "ffaa00")
             return jsonify(answer)
 
