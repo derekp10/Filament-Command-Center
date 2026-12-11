@@ -3153,6 +3153,11 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         def _note_unarchived():
             _left = unarchive_on_load[str(sid)]
             unarchived.append({"id": sid, "left_g": round(_left, 1), "head": target})
+            # Group 69's check of the review fixes (U1): the move itself took the spool out
+            # of the archive, so its Undo record holds it in stock after the move; archived
+            # again later, it is one archived since, which Undo leaves where it is.
+            if str(sid) in undo_record['idents']:
+                undo_record['idents'][str(sid)]['archived'] = False
             state.add_log_entry(
                 f"📤 #{sid} was archived with {_left:.0f} g left on its record: FCC un-archived it to "
                 f"load it onto {state.esc(target)}. Weigh it if that's off.", "WARNING", "ffaa00")
@@ -3498,6 +3503,11 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             to_buffer = to_buffer + [i for i in (chained.get('to_buffer') or []) if isinstance(i, dict)]
             # An archived spool the chained load un-archived (step 4's rule).
             unarchived = unarchived + [u for u in (chained.get('unarchived') or []) if isinstance(u, dict)]
+            # (U1) The fold above keeps this record's own idents, read before the chain's
+            # load took the spool out of the archive: the record holds it in stock now.
+            for _u in (chained.get('unarchived') or []):
+                if isinstance(_u, dict) and str(_u.get('id')) in undo_record['idents']:
+                    undo_record['idents'][str(_u.get('id'))]['archived'] = False
             chained_failures = chained.get('failures') or {}
             for sid in to_deploy:
                 if chained.get('status') == 'success' and str(sid) not in chained_failures:
@@ -5381,34 +5391,66 @@ def _describe_guarded_undo(record, printer_map, guard):
     return " ".join([text] + tail)
 
 
-def describe_undo(record, printer_map, guard=None, deleted=(), archived=()):
+def describe_undo(record, printer_map, guard=None, deleted=(), archived=(), held=()):
     """The question Undo Last Move asks: "Undo: put #57 back in LR-MDB-1 slot 2
     and #196 back on XL-2?" (Derek, 2026-10-13: it always asks first, naming
     the move it will reverse). Group 69.2: `deleted`, the ordinary record's spools
     Spoolman has no record of now, aren't offered and are named after the question
     ("#57 is no longer in Spoolman."); with nothing else left, the question offers
     to clear the record. Group 69's review (A2): so are `archived`, the spools
-    archived since the move, which Undo leaves where they are."""
+    archived since the move, which Undo leaves where they are, and (its check, U2)
+    `held`, archived spools due back onto a head, as (sid, head)."""
     if record.get('only_if_at'):
         return _describe_guarded_undo(record, printer_map, guard)
     gone = {str(sid) for sid in deleted or ()}
     kept = {str(sid) for sid in archived or ()}
-    items = [(sid, place) for sid, place in _undo_items(record, printer_map) if str(sid) not in gone | kept]
-    if gone or kept:
+    onhead = {str(sid) for sid, _head in held or ()}
+    items = [(sid, place) for sid, place in _undo_items(record, printer_map)
+             if str(sid) not in gone | kept | onhead]
+    if gone or kept or onhead:
         if not items:
+            held_ids = [sid for sid, _head in held]
             why = ([_undo_gone_words(list(deleted))[:-1]] if gone else []) + (
                 [f"{_undo_names(list(archived))} {'was' if len(kept) == 1 else 'were'} archived after the move"]
-                if kept else [])
+                if kept else []) + (
+                [f"{_undo_names(held_ids)} {'is' if len(onhead) == 1 else 'are'} archived and can't go back on "
+                 f"{_and_list(sorted({head for _sid, head in held}))}"] if onhead else [])
             return f"Undo: {', and '.join(why)}, so nothing from this move can go back. Clear it from Undo?"
         tail = ([_undo_gone_words(list(deleted))] if gone else []) + (
-            [_undo_archived_words(list(archived))] if kept else [])
+            [_undo_archived_words(list(archived))] if kept else []) + (
+            [_undo_archived_head_words(list(held))] if onhead else [])
         return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "? " + " ".join(tail)
     if not items:
         return f"Undo: {record.get('summary') or 'the last move'}?"
     return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "?"
 
 
-def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=None):
+def _undo_onto_head(record, sid, printer_map):
+    """The head an ordinary record would put `sid` back on, or '' (Group 69's check of
+    the review fixes, U2): a moved spool going back to a head, or a Smart Load
+    resident going back onto its head."""
+    for group in ('moves', 'ejections'):
+        loc = _undo_get(record.get(group), sid)
+        if loc is not None:
+            lid = str(loc or '').strip().strip('"').upper()
+            return lid if lid in (printer_map or {}) else ''
+    return ''
+
+
+def _undo_archived_head_words(pairs):
+    """Group 69's check of the review fixes (U2): "#5 is archived, so Undo leaves it
+    where it is instead of putting it back on XL-1." An archived spool never goes back
+    on a head: every reader of a head lists spools in stock only (Derek's rule, the
+    Group 51 review), so it would sit there unseen."""
+    ids = [sid for sid, _head in pairs]
+    heads = _and_list(sorted({head for _sid, head in pairs}))
+    one = len(ids) == 1
+    return (f"{_undo_names(ids)} {'is' if one else 'are'} archived, so Undo leaves "
+            f"{'it' if one else 'them'} where {'it is' if one else 'they are'} instead of putting "
+            f"{'it' if one else 'them'} back on {heads}.")
+
+
+def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=None, held=None):
     """([(head, 'source', [sid])], unreadable ids): the printer heads the spools
     this undo would move sit on NOW, read from Spoolman. The record's target is
     not that: a box-slot move whose auto-deploy loaded the bound head keeps the
@@ -5422,7 +5464,8 @@ def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=
     caller passes), read through _undo_read with the request's outage count.
     Group 69's review: a spool on a newer spool's number counts as deleted (A1), and
     one archived since the move goes into `archived` (A2): Undo leaves it where it
-    is, so its head isn't one this undo changes."""
+    is, so its head isn't one this undo changes. Its check (U2): so does an archived
+    spool due back onto a head, into `held` as (sid, head)."""
     if record.get('only_if_at'):
         return [], list((guard or _undo_guard(record))['unreadable'])
     heads: typing.Dict[str, typing.List[typing.Any]] = {}
@@ -5440,6 +5483,11 @@ def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=
             continue
         if kind != 'record':
             unreadable.append(sid)
+            continue
+        onto = _undo_onto_head(record, sid, printer_map) if rec.get('archived') else ''
+        if onto:
+            if held is not None:
+                held.append((sid, onto))
             continue
         here = str(rec.get('location') or '').strip().strip('"').upper()
         if here in (printer_map or {}):
@@ -5463,6 +5511,19 @@ def _undo_heads(record, printer_map, current_heads=(), skip=()):
     return touched
 
 
+def _undo_restore_ids(record, printer_map, guard=None, skip=()):
+    """The spools a Yes to this question may put back, as text ids (Group 69's check of
+    the review fixes, U3): the page sends them with its Yes, and a spool that would go
+    back then without being in them (one archived after the move and weighed back while
+    the question was open) is asked about again, nothing written. A guarded record's:
+    the parked and filed spools still where Undo takes them from."""
+    if record.get('only_if_at'):
+        g = guard or {}
+        return [str(sid) for sid in list(g.get('here') or []) + list((g.get('filed') or {}).get('here') or [])]
+    gone = {str(sid) for sid in skip or ()}
+    return [str(sid) for sid, _place in _undo_items(record, printer_map) if str(sid) not in gone]
+
+
 def undo_confirm_answer(record, confirmed_heads=None):
     """What /api/undo answers before it writes anything: the question naming the
     move, the record's number (the Yes must quote it), and, when a head it would
@@ -5475,7 +5536,9 @@ def undo_confirm_answer(record, confirmed_heads=None):
     guard = _undo_guard(record) if record.get('only_if_at') else None
     deleted: typing.List[typing.Any] = []
     archived: typing.List[typing.Any] = []
-    current, unreadable = _undo_current_heads(record, printer_map, guard, deleted=deleted, archived=archived)
+    held: typing.List[typing.Any] = []
+    current, unreadable = _undo_current_heads(record, printer_map, guard, deleted=deleted, archived=archived,
+                                              held=held)
     if unreadable:
         names = _and_list(f"#{sid}" for sid in unreadable)
         doubt = "whether this undo changes a printing head"
@@ -5485,7 +5548,7 @@ def undo_confirm_answer(record, confirmed_heads=None):
         msg = f"Couldn't read {names} from Spoolman, so FCC can't tell {doubt}. Nothing was undone; try again in a moment."
         state.add_log_entry(f"❌ Undo not asked: {msg}", "ERROR", "ff4444")
         return {"success": False, "msg": msg}
-    question = describe_undo(record, printer_map, guard, deleted=deleted, archived=archived)
+    question = describe_undo(record, printer_map, guard, deleted=deleted, archived=archived, held=held)
     active = []
     _pa = None
     try:
@@ -5494,7 +5557,8 @@ def undo_confirm_answer(record, confirmed_heads=None):
     except Exception:
         _pa = None
     try:
-        active = _uncovered_active_heads(_undo_heads(record, printer_map, current, skip=deleted + archived),
+        active = _uncovered_active_heads(_undo_heads(record, printer_map, current,
+                                                     skip=deleted + archived + [sid for sid, _h in held]),
                                          confirmed_heads or [], printer_map)
     finally:
         if _pa is not None:
@@ -5510,7 +5574,9 @@ def undo_confirm_answer(record, confirmed_heads=None):
                f"to whatever spool ends up loaded. {question}")
     return {"success": False, "requires_confirm": True, "undo_id": record.get('id'),
             "confirm_type": "active_print" if active else "undo",
-            "active_prints": active, "msg": msg}
+            "active_prints": active, "msg": msg,
+            "restore": _undo_restore_ids(record, printer_map, guard,
+                                         skip=deleted + archived + [sid for sid, _h in held])}
 
 
 def _undo_extras(cur, snap):
@@ -5605,6 +5671,10 @@ def perform_undo(expected_id=None):
     # archived since, which Undo leaves where they are, said and never failed.
     idents = last.get('idents') or {}
     archived_since: typing.List[typing.Dict[str, typing.Any]] = []
+    # Group 69's check of the review fixes (U2): archived spools due back onto a head,
+    # left where they are: (sid, head) for the words, and their left_alone entries.
+    held_back: typing.List[typing.Any] = []
+    held_where: typing.List[typing.Dict[str, typing.Any]] = []
     retry_displaced: typing.Dict[typing.Any, typing.Any] = {}   # sid -> its `displaced` entry
     box_reads: typing.Dict[str, typing.Any] = {}
     unread_places: typing.Dict[str, str] = {}                   # place -> why it couldn't be read
@@ -5767,6 +5837,11 @@ def perform_undo(expected_id=None):
                 if read_kind != 'record':
                     _retry_later(sid, loc, UNDO_SPOOL_UNREAD)
                     continue
+                _onto = str(loc or '').strip().strip('"').upper()
+                if read_rec.get('archived') and _onto in (printer_map or {}):
+                    held_back.append((sid, _onto))
+                    held_where.append({"id": sid, "where": _undo_left_where(read_rec)})
+                    continue
                 cur = read_rec
             was_at[str(sid)] = str(cur.get('location') or '').strip().strip('"').upper()
             payload["extra"] = _undo_extras(cur, snap)
@@ -5827,6 +5902,11 @@ def perform_undo(expected_id=None):
                 continue
             if read_kind != 'record':
                 _retry_later(ejected_sid, original_loc, UNDO_SPOOL_UNREAD, retry_ejections)
+                continue
+            _onto = str(original_loc or '').strip().strip('"').upper()
+            if read_rec.get('archived') and _onto in (printer_map or {}):
+                held_back.append((ejected_sid, _onto))
+                held_where.append({"id": ejected_sid, "where": _undo_left_where(read_rec)})
                 continue
             cur = read_rec
         why, block = _blocked(ejected_sid, original_loc)
@@ -6020,6 +6100,8 @@ def perform_undo(expected_id=None):
     gone = [_undo_gone_words(dropped)] if dropped else []
     if archived_since:
         gone.append(_undo_archived_words([a["id"] for a in archived_since]))
+    if held_back:
+        gone.append(_undo_archived_head_words(held_back))
     if failed or retry_why:
         words, retry_ids = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + gone)
@@ -6041,8 +6123,8 @@ def perform_undo(expected_id=None):
         answer = {"success": True, "msg": msg, "restored": restored_all, "unbuffered": unbuffered}
     if dropped:
         answer["dropped"] = dropped
-    if archived_since:
-        answer["left_alone"] = archived_since       # the page's longer toast
+    if archived_since or held_where:
+        answer["left_alone"] = archived_since + held_where       # the page's longer toast
     return answer
 
 

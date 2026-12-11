@@ -5043,7 +5043,12 @@ const _undoNotAsked = () => {
 
 const triggerUndo = (opts = {}) => {
     const body = {};
-    if (opts.confirm) { body.confirm = true; body.undo_id = opts.undoId; body.confirmed_toolheads = opts.heads || []; }
+    if (opts.confirm) {
+        body.confirm = true; body.undo_id = opts.undoId; body.confirmed_toolheads = opts.heads || [];
+        // Group 69's check of the review fixes (U3): the spools the question offered to put
+        // back; one more would go back now, the server asks again and writes nothing.
+        if (Array.isArray(opts.restore)) body.restore = opts.restore;
+    }
     window.fetchT('/api/undo', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }, UNDO_TIMEOUT_MS)
@@ -5051,7 +5056,7 @@ const triggerUndo = (opts = {}) => {
         .then((res) => {
             if (res && res.requires_confirm) {
                 const heads = window.unionConfirmHeads ? window.unionConfirmHeads(opts.heads || [], res) : [];
-                const yes = () => triggerUndo({ confirm: true, undoId: res.undo_id, heads });
+                const yes = () => triggerUndo({ confirm: true, undoId: res.undo_id, heads, restore: res.restore });
                 if ((res.active_prints || []).length && window.confirmActivePrint) {
                     window.confirmActivePrint({ activePrints: res.active_prints, msg: res.msg, onConfirm: yes });
                 } else {

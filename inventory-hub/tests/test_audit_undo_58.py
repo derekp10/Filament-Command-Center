@@ -49,10 +49,13 @@ def ask_undo(env):
 
 
 def yes_undo(env, asked=None):
+    """The page's Yes: since Group 69's check of the review fixes (U3) it sends the
+    spools its question offered to put back (`restore`)."""
     asked = asked or ask_undo(env)
     assert asked.get("requires_confirm") is True, asked
     return env["client"].post("/api/undo", json={"confirm": True, "undo_id": asked["undo_id"],
-                                                 "confirmed_toolheads": []}).get_json()
+                                                 "confirmed_toolheads": [],
+                                                 "restore": asked.get("restore") or []}).get_json()
 
 
 def _park_box(env, count=2, place="LR-MDB-1", first=1):
@@ -1714,3 +1717,167 @@ def test_a_5xx_answer_never_stops_an_ordinary_undo(env, monkeypatch):
     _during_the_undo(monkeypatch, broken)
     done = yes_undo(env, asked)
     assert done["restored"] == [1, 4, 5, 6] and done["retry"] == [2, 3], done
+
+
+# --- Group 69's check of the review fixes (U1 to U3) -------------------------------------
+
+def _archived_with_left(env, sid, left=300.0):
+    spools(env)[sid].update(archived=True, remaining_weight=left, used_weight=1000.0 - left)
+
+
+def _ran_empty_off_its_head(env, sid, head):
+    """Weighed empty on its head: archived, taken off it, its note the head (63.1)."""
+    rec = spools(env)[sid]
+    rec.update(archived=True, location="", remaining_weight=0.0, used_weight=1000.0)
+    rec["extra"]["fcc_pre_archive_location"] = json.dumps(head)
+
+
+def test_a_spool_its_own_load_unarchived_then_archived_again_is_left_alone(env, monkeypatch):
+    """U1: #7, archived by hand with 300 g left, is loaded onto XL-1, and the head write
+    takes it out of the archive. It runs empty there. The record had kept it archived
+    (read before the write), so Undo wrote it, archived, back into its slot, wiped its
+    note (XL-1) with the older one, and said it was back."""
+    _no_prints(monkeypatch)
+    add_spool(env, 7, "LR-MDB-2", container_slot="2", fcc_pre_archive_location="SHELF-1")
+    _registered(env, 7, "2026-11-01T10:00:07Z")
+    _archived_with_left(env, 7)
+    assert logic.perform_smart_move("XL-1", [7], origin="manual", confirm_active_print=True)["status"] == "success"
+    assert spools(env)[7]["archived"] is False
+    assert state.UNDO_STACK[-1]["idents"]["7"]["archived"] is False
+    _ran_empty_off_its_head(env, 7, "XL-1")
+    env["fake"].patches.clear()
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: #7 was archived after the move, so nothing from this move can go back. "
+                            "Clear it from Undo?"), asked
+    done = yes_undo(env, asked)
+    assert done["restored"] == [] and [a["id"] for a in done["left_alone"]] == [7], done
+    assert env["fake"].patches == [] and extra_of(env, 7)["fcc_pre_archive_location"] == "XL-1"
+
+
+def test_a_spool_the_chains_load_unarchived_then_archived_again_is_left_alone(env, monkeypatch):
+    """U1 through the auto-deploy chain: stored into a slot that feeds XL-1, loaded by the
+    chain (which takes it out of the archive), then run empty there."""
+    _no_prints(monkeypatch)
+    for r in env["rows"]:
+        if r["LocationID"] == "LR-MDB-1":
+            r["extra"] = {"slot_targets": {"1": "XL-1"}}
+    add_spool(env, 8, "CR-CT-1-R1", fcc_pre_archive_location="SHELF-1")
+    _registered(env, 8, "2026-11-01T10:00:08Z")
+    _archived_with_left(env, 8)
+    res = logic.perform_smart_move("LR-MDB-1", [8], target_slot="1", origin="manual", confirm_active_print=True)
+    assert res["status"] == "success" and spools(env)[8]["location"] == "XL-1", res
+    assert state.UNDO_STACK[-1]["idents"]["8"]["archived"] is False
+    _ran_empty_off_its_head(env, 8, "XL-1")
+    env["fake"].patches.clear()
+    done = yes_undo(env)
+    assert done["restored"] == [] and [a["id"] for a in done["left_alone"]] == [8], done
+    assert env["fake"].patches == [] and extra_of(env, 8)["fcc_pre_archive_location"] == "XL-1"
+
+
+def test_an_archived_spool_is_never_put_back_on_a_head(env, monkeypatch):
+    """U2: #5 sat archived on XL-1 (Spoolman's own Archive button, or a take-off that
+    failed) and was moved to SHELF-1. Undo wrote it, archived, back onto XL-1, where every
+    reader of a head lists spools in stock only, and said it was back."""
+    _no_prints(monkeypatch)
+    add_spool(env, 5, "XL-1")
+    _registered(env, 5, "2026-11-01T10:00:05Z")
+    spools(env)[5].update(archived=True, remaining_weight=0.0, used_weight=1000.0)
+    assert logic.perform_smart_move("SHELF-1", [5], origin="manual", confirm_active_print=True)["status"] == "success"
+    env["fake"].patches.clear()
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: #5 is archived and can't go back on XL-1, so nothing from this move can go "
+                            "back. Clear it from Undo?"), asked
+    done = yes_undo(env, asked)
+    assert done["restored"] == [] and done["left_alone"] == [{"id": 5, "where": "SHELF-1 (archived)"}], done
+    assert done["msg"] == ("↩️ Undo: nothing went back. #5 is archived, so Undo leaves it where it is instead of "
+                           "putting it back on XL-1."), done
+    assert env["fake"].patches == [] and spools(env)[5]["location"] == "SHELF-1"
+
+
+def test_an_archived_spool_beside_others_stays_and_the_rest_go_back(env, monkeypatch):
+    """U2 in a batch: #6 goes back on XL-2 as before; #5, archived, stays where it is."""
+    _no_prints(monkeypatch)
+    add_spool(env, 5, "XL-1")
+    add_spool(env, 6, "XL-2")
+    spools(env)[5].update(archived=True, remaining_weight=0.0, used_weight=1000.0)
+    assert logic.perform_smart_move("SHELF-1", [5, 6], origin="manual", confirm_active_print=True)["status"] == "success"
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: put #6 back on XL-2? #5 is archived, so Undo leaves it where it is instead of "
+                            "putting it back on XL-1."), asked
+    assert asked["restore"] == ["6"], asked
+    done = yes_undo(env, asked)
+    assert done["restored"] == [6] and [a["id"] for a in done["left_alone"]] == [5], done
+    assert spools(env)[5]["location"] == "SHELF-1" and spools(env)[6]["location"] == "XL-2"
+
+
+def test_an_archived_spool_still_goes_back_to_a_place_that_isnt_a_head(env, monkeypatch):
+    """U2's limit (a pin of A2's): an archived spool goes back to a shelf as before."""
+    add_spool(env, 5, "CR-CT-1-R1")
+    spools(env)[5].update(archived=True, remaining_weight=0.0, used_weight=1000.0)
+    assert logic.perform_smart_move("SHELF-1", [5], origin="manual")["status"] == "success"
+    done = yes_undo(env)
+    assert done["restored"] == [5] and "left_alone" not in done, done
+    assert spools(env)[5]["location"] == "CR-CT-1-R1"
+
+
+def _archived_then_back_meanwhile(env):
+    """#5 moved CR-CT-1-R1 -> SHELF-1 and weighed empty (archived): Undo's question
+    offers to clear the record. Then, the question still open, it is weighed back."""
+    add_spool(env, 5, "CR-CT-1-R1")
+    _registered(env, 5, "2026-11-01T10:00:05Z")
+    assert logic.perform_smart_move("SHELF-1", [5], origin="manual")["status"] == "success"
+    rec = spools(env)[5]
+    rec.update(archived=True, location="", remaining_weight=0.0, used_weight=1000.0)
+    rec["extra"]["fcc_pre_archive_location"] = json.dumps("SHELF-1")
+    env["fake"].patches.clear()
+    asked = ask_undo(env)
+    assert asked["msg"].endswith("so nothing from this move can go back. Clear it from Undo?"), asked
+    assert asked["restore"] == [], asked
+    rec.update(archived=False, location="SHELF-1", remaining_weight=400.0, used_weight=600.0)
+    rec["extra"]["fcc_pre_archive_location"] = json.dumps("")
+    return asked
+
+
+def test_a_yes_to_clear_it_moves_nothing_when_the_spool_came_back_meanwhile(env):
+    """U3: the Yes to "Clear it from Undo?" put #5 back in CR-CT-1-R1: the route asked
+    again at the Yes, found a question that moves #5, and went ahead with it."""
+    asked = _archived_then_back_meanwhile(env)
+    again = yes_undo(env, asked)
+    assert again.get("requires_confirm") is True, again
+    assert again["msg"] == "Undo: put #5 back in CR-CT-1-R1?" and again["restore"] == ["5"], again
+    assert env["fake"].patches == [] and spools(env)[5]["location"] == "SHELF-1"
+    assert len(state.UNDO_STACK) == 1
+    done = yes_undo(env, again)          # the new question, answered: now it goes back
+    assert done["restored"] == [5] and spools(env)[5]["location"] == "CR-CT-1-R1", done
+
+
+def test_a_yes_from_a_page_that_sends_no_restore_is_unchecked(env):
+    """A page from before the check sends no `restore`, and its Yes goes ahead as before."""
+    asked = _archived_then_back_meanwhile(env)
+    done = env["client"].post("/api/undo", json={"confirm": True, "undo_id": asked["undo_id"],
+                                                 "confirmed_toolheads": []}).get_json()
+    assert done["restored"] == [5], done
+
+
+def test_the_retry_copy_keeps_its_idents_and_drops_a_number_taken_since(env, monkeypatch):
+    """A pin the check ran (its own probe forgot the first Yes's write): the retry copy
+    keeps #2's ident, and once a newer spool has #2's number, the next Yes drops it."""
+    for sid in (1, 2):
+        add_spool(env, sid, "CR-CT-1-R1")
+        _registered(env, sid, f"2026-11-01T10:00:0{sid}Z")
+    assert logic.perform_smart_move("SHELF-1", [1, 2], origin="manual")["status"] == "success"
+    asked = ask_undo(env)
+    end = _blip_reads_of(env, monkeypatch, 2)
+    done = yes_undo(env, asked)
+    assert done["restored"] == [1] and done["retry"] == [2], done
+    (copy,) = state.UNDO_STACK
+    assert copy["idents"] == {"2": {"registered": "2026-11-01T10:00:02Z", "archived": False}}
+    end()
+    del spools(env)[2]
+    add_spool(env, 2, "LR-MDB-2", name="Blue", container_slot="3")
+    _registered(env, 2, "2026-12-10T09:00:00Z")
+    env["fake"].patches.clear()
+    again = yes_undo(env)
+    assert again["dropped"] == [2] and env["fake"].patches == [], again
+    assert "(its number is a newer spool's now)" in again["msg"]
+

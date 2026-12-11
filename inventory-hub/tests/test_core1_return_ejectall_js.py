@@ -734,6 +734,31 @@ def test_undo_asks_first_and_the_yes_quotes_the_record(tmp_path):
     assert res["unhandled"] == []
 
 
+def test_the_yes_sends_the_spools_its_question_offered(tmp_path):
+    """Group 69's check of the review fixes (U3): the Yes names the spools its question
+    offered to put back, so the server asks again, writing nothing, when one more would
+    go back (one archived after the move and weighed back while the question was open)."""
+    ask = dict(ASK, restore=["57", "196"])
+    res = _undo_js(tmp_path, [ask, DONE], yes=True)
+
+    assert res["posts"] == [{}, {"confirm": True, "undo_id": 7, "confirmed_toolheads": [],
+                                 "restore": ["57", "196"]}], res["posts"]
+    assert res["unhandled"] == []
+
+
+def test_a_question_asked_again_at_the_yes_is_shown_again(tmp_path):
+    """U3: the server's new question, answered to the Yes, is shown as a question, and
+    nothing is toasted as done."""
+    ask = dict(ASK, restore=[], msg="Undo: #5 was archived after the move, so nothing from this move can go "
+                                    "back. Clear it from Undo?")
+    again = dict(ASK, restore=["5"], msg="Undo: put #5 back in CR-CT-1-R1?")
+    res = _undo_js(tmp_path, [ask, again, DONE], yes=True)
+
+    assert res["confirms"] == [ask["msg"], again["msg"]], res
+    assert res["posts"] == [{}, {"confirm": True, "undo_id": 7, "confirmed_toolheads": [], "restore": []}], res
+    assert res["toasts"] == [] and res["unhandled"] == []
+
+
 def test_a_no_to_the_question_changes_nothing(tmp_path):
     res = _undo_js(tmp_path, [ASK, DONE], yes=False)
 

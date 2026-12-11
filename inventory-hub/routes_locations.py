@@ -2225,6 +2225,17 @@ def api_undo():
     ask = logic.undo_confirm_answer(rec, confirmed_heads=logic.confirmed_heads(data))
     if ask.get("active_prints") or not ask.get("requires_confirm"):
         return jsonify(ask)
+    # Group 69's check of the review fixes (U3): the Yes writes only what its question
+    # offered. A spool the question left alone (archived after the move) that would go
+    # back now (weighed back meanwhile) is asked about again, nothing written. A page
+    # from before sends no `restore`: no check.
+    offered = data.get('restore')
+    if isinstance(offered, list):
+        more = [sid for sid in ask.get("restore") or [] if sid not in {str(x) for x in offered}]
+        if more:
+            state.add_log_entry(f"ℹ️ Undo asked again: {', '.join('#' + str(s) for s in more)} would go back "
+                                f"too, which its question didn't offer.", "INFO", "00ccff")
+            return jsonify(ask)
     return jsonify(logic.perform_undo(expected_id=rec.get('id')))
 
 @app.route('/api/get_contents', methods=['GET'])
