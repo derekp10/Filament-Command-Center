@@ -1290,6 +1290,214 @@ def test_a_buffer_moves_spool_rejoins_the_buffer_only_once_it_is_back(env, monke
 
 
 # ---------------------------------------------------------------------------
+# Undo puts back only the spool its move moved (Group 69's review, A1 to A3)
+# ---------------------------------------------------------------------------
+# A record keeps each spool's `registered` time and whether it was archived, from
+# the move's own read. Dev's and prod's Spoolman (SQLite) give a deleted highest id
+# to the next spool made, so a number can name a newer spool: Undo moved it, its
+# slot claim overwritten from the old spool's snapshot (A1). A spool archived after
+# the move (weighed empty, say) was written back onto its head still archived, where
+# every reader lists spools in stock only, and its archive note was wiped (A2). Both
+# are left where they are now and said. A3: the Smart Load resident's and the Swap's
+# taken-out spool's own rules, which no test held.
+
+def _no_prints(monkeypatch):
+    monkeypatch.setattr(logic, "_active_print_info_for_location", lambda head, printer_map=None: None)
+
+
+def _registered(env, sid, when):
+    spools(env)[sid]["registered"] = when
+
+
+def _move_registered(env, *sids):
+    """An ordinary move of spools Spoolman registered, each at its own time."""
+    for sid in sids:
+        add_spool(env, sid, "CR-CT-1-R1")
+        _registered(env, sid, f"2026-11-01T10:00:{sid % 60:02d}Z")
+    assert logic.perform_smart_move("SHELF-1", list(sids), origin="manual")["status"] == "success"
+    env["fake"].patches.clear()
+
+
+def _newer_spool_on(env, sid):
+    """#sid was deleted, and the next spool made got its number (SQLite's rule)."""
+    del spools(env)[sid]
+    add_spool(env, sid, "LR-MDB-2", name="Blue", container_slot="3")
+    _registered(env, sid, "2026-12-10T09:00:00Z")
+
+
+def test_a_number_a_newer_spool_took_is_never_written(env):
+    _move_registered(env, 300)
+    _newer_spool_on(env, 300)
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: #300 is no longer in Spoolman (its number is a newer spool's now), so "
+                            "nothing from this move can go back. Clear it from Undo?"), asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [] and done["dropped"] == [300], done
+    assert done["msg"] == ("↩️ Undo: nothing went back. "
+                           "#300 is no longer in Spoolman (its number is a newer spool's now).")
+    assert env["fake"].patches == [] and state.UNDO_STACK == []
+    assert spools(env)[300]["location"] == "LR-MDB-2" and extra_of(env, 300)["container_slot"] == "3"
+
+
+def test_a_newer_spool_on_one_number_is_named_and_the_rest_go_back(env):
+    """#2 kept its own `registered`, so it is the spool the move moved: it goes back."""
+    _move_registered(env, 1, 2)
+    _newer_spool_on(env, 1)
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: put #2 back in CR-CT-1-R1? "
+                            "#1 is no longer in Spoolman (its number is a newer spool's now)."), asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [2] and done["dropped"] == [1], done
+    assert [p[1] for p in env["fake"].patches] == [2]
+    assert spools(env)[1]["location"] == "LR-MDB-2" and spools(env)[2]["location"] == "CR-CT-1-R1"
+
+
+def test_a_number_taken_while_the_question_was_open_is_never_written(env):
+    """The review's P1b: every spool of the move was deleted, so Undo offered to clear
+    the record; a spool made while that question was open took the number, and the Yes
+    to "Clear it from Undo?" moved it (the route asks again, then goes on)."""
+    _move_registered(env, 300)
+    del spools(env)[300]
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: #300 is no longer in Spoolman, so nothing from this move can go back. "
+                            "Clear it from Undo?"), asked
+    add_spool(env, 300, "LR-MDB-2", name="Blue", container_slot="3")
+    _registered(env, 300, "2026-12-10T09:00:00Z")
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["dropped"] == [300], done
+    assert env["fake"].patches == [] and spools(env)[300]["location"] == "LR-MDB-2"
+
+
+def test_a_spool_archived_after_the_move_stays_where_it_is(env, monkeypatch):
+    """The review's C6: #5 is unloaded XL-1 -> SHELF-1, then weighed empty (archived,
+    taken off its place, its note keeping SHELF-1: Group 63.1). Undo wrote it back onto
+    XL-1 still archived, where FCC reads the head as empty, and wiped its note."""
+    _no_prints(monkeypatch)
+    add_spool(env, 5, "XL-1")
+    assert logic.perform_smart_move("SHELF-1", [5], origin="manual",
+                                    confirm_active_print=True)["status"] == "success"
+    rec = spools(env)[5]
+    rec.update(archived=True, location="", remaining_weight=0.0, used_weight=1000.0)
+    rec["extra"]["fcc_pre_archive_location"] = json.dumps("SHELF-1")
+    env["fake"].patches.clear()
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: #5 was archived after the move, so nothing from this move can go back. "
+                            "Clear it from Undo?"), asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [], done
+    assert done["left_alone"] == [{"id": 5, "where": "Unassigned (archived)"}], done
+    assert done["msg"] == ("↩️ Undo: nothing went back. "
+                           "#5 was archived after the move, so Undo leaves it where it is.")
+    assert env["fake"].patches == [] and state.UNDO_STACK == []
+    assert extra_of(env, 5)["fcc_pre_archive_location"] == "SHELF-1"
+
+
+def test_a_smart_load_resident_archived_after_the_move_stays_where_it_is(env, monkeypatch):
+    """The review's C6b: a swap on XL-1 loads #41 and unloads #42, which is then weighed
+    empty. Undo put #42 back on XL-1, archived: Printer Status read the head as empty."""
+    _no_prints(monkeypatch)
+    add_spool(env, 42, "XL-1")
+    add_spool(env, 41, "CR-CT-1-R1")
+    assert logic.perform_smart_move("XL-1", [41], origin="manual",
+                                    confirm_active_print=True)["status"] == "success"
+    rec = spools(env)[42]
+    where = rec["location"]
+    rec.update(archived=True, location="", remaining_weight=0.0, used_weight=1000.0)
+    rec["extra"]["fcc_pre_archive_location"] = json.dumps(where)
+    env["fake"].patches.clear()
+    asked = ask_undo(env)
+    assert asked["msg"] == ("Undo: put #41 back in CR-CT-1-R1? "
+                            "#42 was archived after the move, so Undo leaves it where it is."), asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [41], done
+    assert done["left_alone"] == [{"id": 42, "where": "Unassigned (archived)"}], done
+    assert done["msg"].endswith(". #42 was archived after the move, so Undo leaves it where it is."), done
+    assert [p[1] for p in env["fake"].patches] == [41]
+    assert spools(env)[42]["location"] == "" and extra_of(env, 42)["fcc_pre_archive_location"] == where
+
+
+def test_a_spool_archived_before_the_move_still_goes_back(env):
+    """Only a change since the move leaves a spool alone: one archived when it moved
+    (a store of an archived spool) goes back as before."""
+    add_spool(env, 7, "CR-CT-1-R1")
+    spools(env)[7].update(archived=True, remaining_weight=0.0, used_weight=1000.0)
+    assert logic.perform_smart_move("SHELF-1", [7], origin="manual")["status"] == "success"
+    assert spools(env)[7]["location"] == "SHELF-1" and spools(env)[7]["archived"] is True
+    done = yes_undo(env)
+    assert done["success"] is True and done["restored"] == [7] and "left_alone" not in done, done
+    assert spools(env)[7]["location"] == "CR-CT-1-R1"
+
+
+def _smart_load_21_over_22(env, monkeypatch):
+    _no_prints(monkeypatch)
+    add_spool(env, 22, "XL-1")
+    add_spool(env, 21, "CR-CT-1-R1")
+    assert logic.perform_smart_move("XL-1", [21], origin="manual",
+                                    confirm_active_print=True)["status"] == "success"
+    assert list(state.UNDO_STACK[-1]["ejections"]) == [22]
+    env["fake"].patches.clear()
+
+
+def test_a_deleted_smart_load_resident_is_dropped_and_named(env, monkeypatch):
+    _smart_load_21_over_22(env, monkeypatch)
+    del spools(env)[22]
+    asked = ask_undo(env)
+    assert asked["msg"] == "Undo: put #21 back in CR-CT-1-R1? #22 is no longer in Spoolman.", asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [21] and done["dropped"] == [22], done
+    assert spools(env)[21]["location"] == "CR-CT-1-R1" and state.UNDO_STACK == []
+
+
+def test_an_unreadable_smart_load_resident_waits_and_comes_back(env, monkeypatch):
+    _smart_load_21_over_22(env, monkeypatch)
+    asked = ask_undo(env)
+    end = _blip_reads_of(env, monkeypatch, 22)
+    done = yes_undo(env, asked)
+    assert done["success"] is False and done["restored"] == [21] and done["retry"] == [22], done
+    (copy,) = state.UNDO_STACK
+    assert copy["moves"] == {} and list(copy["ejections"]) == [22]
+    end()
+    again = yes_undo(env)
+    assert again["success"] is True and again["restored"] == [22], again
+    assert spools(env)[22]["location"] == "XL-1" and state.UNDO_STACK == []
+
+
+def _swap_31_into_32s_slot(env):
+    add_spool(env, 32, "LR-MDB-1", container_slot="1")
+    add_spool(env, 31, "CR-CT-1-R1")
+    res = logic.perform_smart_move("LR-MDB-1", [31], target_slot="1", origin="manual",
+                                   confirm_active_print=True, swap_out=True, auto_deploy=False)
+    assert res["status"] == "success", res
+    assert list(state.UNDO_STACK[-1]["displaced"]) == ["32"]
+    env["fake"].patches.clear()
+
+
+def test_a_deleted_swapped_out_spool_is_dropped_and_named(env):
+    _swap_31_into_32s_slot(env)
+    del spools(env)[32]
+    asked = ask_undo(env)
+    assert asked["msg"] == "Undo: put #31 back in CR-CT-1-R1? #32 is no longer in Spoolman.", asked
+    done = yes_undo(env, asked)
+    assert done["success"] is True and done["restored"] == [31] and done["dropped"] == [32], done
+    assert spools(env)[31]["location"] == "CR-CT-1-R1" and state.UNDO_STACK == []
+
+
+def test_an_unreadable_swapped_out_spool_waits_and_comes_back(env, monkeypatch):
+    _swap_31_into_32s_slot(env)
+    asked = ask_undo(env)
+    end = _blip_reads_of(env, monkeypatch, 32)
+    done = yes_undo(env, asked)
+    assert done["success"] is False and done["restored"] == [31] and done["retry"] == [32], done
+    (copy,) = state.UNDO_STACK
+    assert copy["moves"] == {} and list(copy["displaced"]) == ["32"]
+    end()
+    again = yes_undo(env)
+    assert again["success"] is True and again["restored"] == [32], again
+    assert spools(env)[32]["location"] == "LR-MDB-1" and extra_of(env, 32)["container_slot"] == "1"
+    assert state.UNDO_STACK == []
+
+
+# ---------------------------------------------------------------------------
 # An outage costs two reads, not one per spool (Group 69.3)
 # ---------------------------------------------------------------------------
 # With Spoolman not answering, each spool's read waited out its own timeout (~3 s),
@@ -1404,3 +1612,30 @@ def test_an_ordinary_undo_with_an_outage_mid_batch_reads_two_and_keeps_all(env, 
                            "Press Undo Last Move again to try them again.")
     assert len(spool_reads(env)) == 2 and env["fake"].patches == []
     assert list(state.UNDO_STACK[-1]["moves"]) == [1, 2, 3, 4, 5, 6]
+
+
+def test_one_unanswered_read_between_answers_never_stops_an_ordinary_undo(env, monkeypatch):
+    """Group 69's review, A4 / E2: the reset rules held on a park alone."""
+    _ordinary_move(env, 1, 2, 3, 4, 5, 6)
+    asked = ask_undo(env)
+    seen = _reads_counted(env, monkeypatch, silent={2, 4})
+    _during_the_undo(monkeypatch, lambda: seen.update(on=True))
+    done = yes_undo(env, asked)
+    assert done["restored"] == [1, 3, 5, 6] and done["retry"] == [2, 4], done
+
+
+def test_a_5xx_answer_never_stops_an_ordinary_undo(env, monkeypatch):
+    _ordinary_move(env, 1, 2, 3, 4, 5, 6)
+    asked = ask_undo(env)
+    real_get = env["fake"].get
+
+    def broken():
+        def get(url, timeout=None, **kw):
+            if re.search(r"/api/v1/spool/(2|3)$", str(url).rstrip("/")):
+                return _Resp(500, {"message": "database is locked (test)"})
+            return real_get(url, timeout=timeout, **kw)
+        monkeypatch.setattr(spoolman_api.requests, "get", get)
+
+    _during_the_undo(monkeypatch, broken)
+    done = yes_undo(env, asked)
+    assert done["restored"] == [1, 4, 5, 6] and done["retry"] == [2, 3], done

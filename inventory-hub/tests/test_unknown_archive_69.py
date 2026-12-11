@@ -188,6 +188,44 @@ def test_an_unreadable_spool_writes_nothing_and_an_outage_costs_two_reads(env):
     assert body["msg"] == "Couldn't archive 4 spools (couldn't be read from Spoolman)."
 
 
+def _reads_answer(env, monkeypatch, status=None, silent=()):
+    """Spoolman answers these spools' own reads with `status` (a broken record), or
+    not at all (`silent`); every other read as it is."""
+    import re
+    from spoolman_extra_fake import _Resp
+    real_get = env["fake"].get
+
+    def get(url, timeout=None, **kw):
+        m = re.search(r"/api/v1/spool/(\d+)$", str(url).rstrip("/"))
+        if m and int(m.group(1)) in silent:
+            raise requests.exceptions.ReadTimeout(TIMED_OUT)
+        if m and status and int(m.group(1)) in (58, 59):
+            return _Resp(status, {"message": "database is locked (test)"})
+        return real_get(url, timeout=timeout, **kw)
+
+    monkeypatch.setattr(spoolman_api.requests, "get", get)
+
+
+def test_a_5xx_answer_never_stops_the_reads(env, monkeypatch):
+    """Group 69's review, E2: an answer, a broken record's too, starts 69.3's count
+    again, so the spools after two such reads are still read and written off."""
+    for sid in range(57, 63):
+        lost(env, sid)
+    _reads_answer(env, monkeypatch, status=500)
+    body = write_off(env, list(range(57, 63)))
+    assert [a["id"] for a in body["archived"]] == [57, 60, 61, 62], body
+    assert [f["id"] for f in body["failed"]] == [58, 59], body
+
+
+def test_one_unanswered_read_between_answers_never_stops_the_reads(env, monkeypatch):
+    for sid in range(57, 63):
+        lost(env, sid)
+    _reads_answer(env, monkeypatch, silent=(58, 60))
+    body = write_off(env, list(range(57, 63)))
+    assert [a["id"] for a in body["archived"]] == [57, 59, 61, 62], body
+    assert [f["id"] for f in body["failed"]] == [58, 60], body
+
+
 def test_a_write_whose_answer_was_lost_but_landed_counts(env):
     lost(env, 57)
     env["fake"].lose_answer[("PATCH", "/api/v1/spool/57")] = requests.exceptions.ReadTimeout(TIMED_OUT)

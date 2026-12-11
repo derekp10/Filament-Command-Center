@@ -2765,7 +2765,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     # and never a box the move did not release.
     # `displaced` (Swap option C): {sid: {"location", "extras"}} for each stored
     # spool a Swap took out of its slot, so Undo puts it back in that slot.
-    undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
+    # `idents` (Group 69's review, A1 / A2): {str(sid): _undo_ident(record)} for every
+    # spool of every group, from the read the move already made, so Undo can tell the
+    # spool it moved from a newer one on its number, and one archived since.
+    undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "idents": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
 
     # Step 6 opens with a fresh strict list of the head (review engine-2): the
     # step-4 list was read BEFORE the source reads and the printer probe, which
@@ -2883,6 +2886,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 k: before_extra.get(k, '') for k in spoolman_api.SYSTEM_MANAGED_EXTRAS
             }
             undo_record['ejection_released'][str(rid)] = list(_eject_report.get('released_boxes') or [])
+            undo_record['idents'][str(rid)] = _undo_ident(before)
             # perform_smart_eject has already logged where it went.
             if own_slot_swap:
                 # Undo takes it back out of the buffer when it puts it on the head.
@@ -2954,6 +2958,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         # move log) so the Undo line can name the spool + source, not just a
         # count — see perform_undo's readable from→to rendering.
         undo_record['labels'][sid] = info['text']
+        undo_record['idents'][str(sid)] = _undo_ident(spool_data)
         
         new_extra: typing.Dict[str, typing.Any] = dict(current_extra)
         
@@ -3088,6 +3093,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                         unseat_failed = f"couldn't swap #{existing['id']} out of slot {target_slot}: {err}"
                         break
                     undo_record['displaced'][str(existing['id'])] = {"location": target, "extras": _snap}
+                    undo_record['idents'][str(existing['id'])] = _undo_ident(_out)
                     _ftxt = _filed_text(_floc, _fslot, loc_info_map)
                     displaced_out.append((existing['id'], _ftxt))
                     state.add_log_entry(
@@ -3369,6 +3375,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     for _sid in [s for s in list(undo_record['moves']) if str(s) in failures]:
         for _key in ('moves', 'extras', 'labels'):
             undo_record[_key].pop(_sid, None)
+        undo_record['idents'].pop(str(_sid), None)
     if displaced_out:
         # Swap option C: the stored spools a Swap took out are in the user's
         # hand, so they join the scan buffer (behind the spools waiting there)
@@ -3483,6 +3490,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 undo_record['ejections'].update(chained_undo.get('ejections') or {})
                 undo_record['ejection_extras'].update(chained_undo.get('ejection_extras') or {})
                 undo_record['ejection_released'].update(chained_undo.get('ejection_released') or {})
+                for _k, _v in (chained_undo.get('idents') or {}).items():
+                    undo_record['idents'].setdefault(_k, _v)
                 if chained_undo.get('buffered'):
                     undo_record['buffered'] = list(undo_record.get('buffered') or []) + list(chained_undo['buffered'])
             # The slot's own spool the chain swapped out into the scan buffer.
@@ -4834,8 +4843,9 @@ _UNDO_READS = threading.local()
 
 
 def _undo_reads_begin():
-    """A new Undo step's reads: nothing has gone unanswered yet."""
+    """A new Undo step's reads: nothing has gone unanswered yet, nor been renumbered."""
     _UNDO_READS.unanswered = 0
+    _UNDO_READS.renumbered = set()
 
 
 def _undo_outage():
@@ -4847,22 +4857,52 @@ def _undo_note_read(answered):
     _UNDO_READS.unanswered = 0 if answered else getattr(_UNDO_READS, 'unanswered', 0) + 1
 
 
-def _undo_read(sid):
+def _undo_ident(rec):
+    """What a record keeps of a spool to know it again (Group 69's review, A1 / A2):
+    Spoolman's `registered` time, which a newer spool given the same number (SQLite
+    hands a deleted highest id to the next record made) doesn't share, and whether it
+    was archived when the move read it."""
+    rec = rec if isinstance(rec, dict) else {}
+    return {"registered": str(rec.get('registered') or '').strip(), "archived": bool(rec.get('archived'))}
+
+
+def _undo_renumbered():
+    """The spools this request found on a newer spool's number (their words differ)."""
+    if not hasattr(_UNDO_READS, 'renumbered'):
+        _UNDO_READS.renumbered = set()
+    return _UNDO_READS.renumbered
+
+
+def _undo_read(sid, ident=None):
     """A spool of an ordinary Undo record (no `only_if_at`), read for its question and
     right before its restore (Group 69.2):
       ('record', rec)       its own record;
       ('deleted', None)     Spoolman's 404: there is nothing to put back, so the spool
-                            is dropped and named, never blocking Undo for good;
+                            is dropped and named, never blocking Undo for good; and
+                            since Group 69's review (A1) a record whose `registered`
+                            isn't the one `ident` keeps: a newer spool has the number,
+                            and the spool the move moved is gone just the same;
+      ('archived', rec)     (A2) archived now, though the move read it in stock: Undo
+                            leaves it where it is (written back onto a head it would sit
+                            there archived, where every reader lists spools in stock);
       ('unreadable', None)  anything else (a 5xx, no answer, the outage cutoff): it
                             waits on the stack for a retry, nothing written.
-    It reads plain get_spool, which the tests that stand in for it intercept: a
-    stand-in's None reads as unreadable, Undo's old words."""
+    A record with no `ident` (from before the review) is read as before. It reads
+    plain get_spool, which the tests that stand in for it intercept: a stand-in's
+    None reads as unreadable, Undo's old words."""
     if _undo_outage():
         return 'unreadable', None
     spoolman_api.forget_read_outcomes()
     rec = spoolman_api.get_spool(sid)
     if isinstance(rec, dict) and rec.get('id') is not None:
         _undo_note_read(True)
+        ident = ident if isinstance(ident, dict) else {}
+        was, now = str(ident.get('registered') or ''), str(rec.get('registered') or '').strip()
+        if was and now and was != now:
+            _undo_renumbered().add(str(sid))
+            return 'deleted', None
+        if ident.get('archived') is False and rec.get('archived'):
+            return 'archived', rec
         return 'record', rec
     outcome = spoolman_api.read_outcome('spool', sid)
     _undo_note_read(outcome != 'none')
@@ -5245,9 +5285,28 @@ def _undo_failed_words(failed, retry_why):
 
 
 def _undo_gone_words(dropped):
-    """"#57 is no longer in Spoolman.": a deleted spool Undo drops, said once."""
+    """"#57 is no longer in Spoolman.": a deleted spool Undo drops, said once. One whose
+    number a newer spool has now says so (Group 69's review, A1), since a person who
+    looks finds a #57 in Spoolman: "#57 is no longer in Spoolman (its number is a
+    newer spool's now)." """
     names = _and_list(f"#{sid}" for sid in dropped)
-    return f"{names} {'is' if len(dropped) == 1 else 'are'} no longer in Spoolman."
+    words = f"{names} {'is' if len(dropped) == 1 else 'are'} no longer in Spoolman"
+    reused = [sid for sid in dropped if str(sid) in _undo_renumbered()]
+    if len(dropped) == 1 and reused:
+        words += " (its number is a newer spool's now)"
+    elif len(reused) == 1:
+        words += f" (#{reused[0]}'s number is a newer spool's now)"
+    elif reused:
+        words += f" (the numbers of {_and_list(f'#{sid}' for sid in reused)} are newer spools' now)"
+    return words + "."
+
+
+def _undo_archived_words(sids):
+    """"#42 was archived after the move, so Undo leaves it where it is." (Group 69's
+    review, A2): said once, however many."""
+    one = len(sids) == 1
+    return (f"{_undo_names(sids)} {'was' if one else 'were'} archived after the move, so Undo leaves "
+            f"{'it where it is' if one else 'them where they are'}.")
 
 
 def _undo_place_gone_words(record, sids):
@@ -5299,28 +5358,34 @@ def _describe_guarded_undo(record, printer_map, guard):
     return " ".join([text] + tail)
 
 
-def describe_undo(record, printer_map, guard=None, deleted=()):
+def describe_undo(record, printer_map, guard=None, deleted=(), archived=()):
     """The question Undo Last Move asks: "Undo: put #57 back in LR-MDB-1 slot 2
     and #196 back on XL-2?" (Derek, 2026-10-13: it always asks first, naming
     the move it will reverse). Group 69.2: `deleted`, the ordinary record's spools
     Spoolman has no record of now, aren't offered and are named after the question
     ("#57 is no longer in Spoolman."); with nothing else left, the question offers
-    to clear the record."""
+    to clear the record. Group 69's review (A2): so are `archived`, the spools
+    archived since the move, which Undo leaves where they are."""
     if record.get('only_if_at'):
         return _describe_guarded_undo(record, printer_map, guard)
     gone = {str(sid) for sid in deleted or ()}
-    items = [(sid, place) for sid, place in _undo_items(record, printer_map) if str(sid) not in gone]
-    if gone:
-        said = _undo_gone_words(list(deleted))[:-1]
+    kept = {str(sid) for sid in archived or ()}
+    items = [(sid, place) for sid, place in _undo_items(record, printer_map) if str(sid) not in gone | kept]
+    if gone or kept:
         if not items:
-            return f"Undo: {said}, so nothing from this move can go back. Clear it from Undo?"
-        return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + f"? {said}."
+            why = ([_undo_gone_words(list(deleted))[:-1]] if gone else []) + (
+                [f"{_undo_names(list(archived))} {'was' if len(kept) == 1 else 'were'} archived after the move"]
+                if kept else [])
+            return f"Undo: {', and '.join(why)}, so nothing from this move can go back. Clear it from Undo?"
+        tail = ([_undo_gone_words(list(deleted))] if gone else []) + (
+            [_undo_archived_words(list(archived))] if kept else [])
+        return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "? " + " ".join(tail)
     if not items:
         return f"Undo: {record.get('summary') or 'the last move'}?"
     return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "?"
 
 
-def _undo_current_heads(record, printer_map, guard=None, deleted=None):
+def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=None):
     """([(head, 'source', [sid])], unreadable ids): the printer heads the spools
     this undo would move sit on NOW, read from Spoolman. The record's target is
     not that: a box-slot move whose auto-deploy loaded the bound head keeps the
@@ -5331,17 +5396,24 @@ def _undo_current_heads(record, printer_map, guard=None, deleted=None):
     is left alone, and the question doesn't ask about it. A deleted spool isn't
     unreadable, or it would block this record, and every older one, for good: since
     Group 69.2 an ordinary record's deleted spools go into `deleted` (a list the
-    caller passes), read through _undo_read with the request's outage count."""
+    caller passes), read through _undo_read with the request's outage count.
+    Group 69's review: a spool on a newer spool's number counts as deleted (A1), and
+    one archived since the move goes into `archived` (A2): Undo leaves it where it
+    is, so its head isn't one this undo changes."""
     if record.get('only_if_at'):
         return [], list((guard or _undo_guard(record))['unreadable'])
     heads: typing.Dict[str, typing.List[typing.Any]] = {}
     unreadable = []
     for sid in (list((record.get('moves') or {}).keys()) + list((record.get('ejections') or {}).keys())
                 + list((record.get('displaced') or {}).keys())):
-        kind, rec = _undo_read(sid)
+        kind, rec = _undo_read(sid, _undo_get(record.get('idents'), sid))
         if kind == 'deleted':
             if deleted is not None:
                 deleted.append(sid)
+            continue
+        if kind == 'archived':
+            if archived is not None:
+                archived.append(sid)
             continue
         if kind != 'record':
             unreadable.append(sid)
@@ -5379,7 +5451,8 @@ def undo_confirm_answer(record, confirmed_heads=None):
     printer_map = locations_db.get_active_printer_map()
     guard = _undo_guard(record) if record.get('only_if_at') else None
     deleted: typing.List[typing.Any] = []
-    current, unreadable = _undo_current_heads(record, printer_map, guard, deleted=deleted)
+    archived: typing.List[typing.Any] = []
+    current, unreadable = _undo_current_heads(record, printer_map, guard, deleted=deleted, archived=archived)
     if unreadable:
         names = _and_list(f"#{sid}" for sid in unreadable)
         doubt = "whether this undo changes a printing head"
@@ -5389,7 +5462,7 @@ def undo_confirm_answer(record, confirmed_heads=None):
         msg = f"Couldn't read {names} from Spoolman, so FCC can't tell {doubt}. Nothing was undone; try again in a moment."
         state.add_log_entry(f"❌ Undo not asked: {msg}", "ERROR", "ff4444")
         return {"success": False, "msg": msg}
-    question = describe_undo(record, printer_map, guard, deleted=deleted)
+    question = describe_undo(record, printer_map, guard, deleted=deleted, archived=archived)
     active = []
     _pa = None
     try:
@@ -5398,7 +5471,7 @@ def undo_confirm_answer(record, confirmed_heads=None):
     except Exception:
         _pa = None
     try:
-        active = _uncovered_active_heads(_undo_heads(record, printer_map, current, skip=deleted),
+        active = _uncovered_active_heads(_undo_heads(record, printer_map, current, skip=deleted + archived),
                                          confirmed_heads or [], printer_map)
     finally:
         if _pa is not None:
@@ -5505,6 +5578,10 @@ def perform_undo(expected_id=None):
     retry_why: typing.Dict[str, typing.List[typing.Any]] = {}   # each reason -> its spools
     # Group 69.2: an ordinary record's other groups that wait for a retry.
     retry_ejections: typing.Dict[typing.Any, typing.Any] = {}   # sid -> the head it goes back on
+    # Group 69's review: each spool as the move read it (A1 / A2), and the spools
+    # archived since, which Undo leaves where they are, said and never failed.
+    idents = last.get('idents') or {}
+    archived_since: typing.List[typing.Dict[str, typing.Any]] = []
     retry_displaced: typing.Dict[typing.Any, typing.Any] = {}   # sid -> its `displaced` entry
     box_reads: typing.Dict[str, typing.Any] = {}
     unread_places: typing.Dict[str, str] = {}                   # place -> why it couldn't be read
@@ -5516,7 +5593,8 @@ def perform_undo(expected_id=None):
         batch it stopped: a box that can't be read is the same sentence for all 30 of
         its spools, and the log keeps only 50 lines."""
         (retry if group is None else group)[sid] = loc
-        retry_why.setdefault(why, []).append(sid)
+        # A Swap's taken-out spool is keyed by its text id: said as the number it is.
+        retry_why.setdefault(why, []).append(int(sid) if str(sid).isdigit() else sid)
 
     def _all_waiting(ids):
         """True when every spool of `ids` is one of this record's, waiting to go back
@@ -5656,9 +5734,12 @@ def perform_undo(expected_id=None):
             if not only_if_at:
                 # Group 69.2: read right before the write. A deleted spool is dropped
                 # and named; one that can't be read waits for a retry, nothing written.
-                read_kind, read_rec = _undo_read(sid)
+                read_kind, read_rec = _undo_read(sid, _undo_get(idents, sid))
                 if read_kind == 'deleted':
                     dropped.append(sid)
+                    continue
+                if read_kind == 'archived':
+                    archived_since.append({"id": sid, "where": _undo_left_where(read_rec)})
                     continue
                 if read_kind != 'record':
                     _retry_later(sid, loc, UNDO_SPOOL_UNREAD)
@@ -5714,9 +5795,12 @@ def perform_undo(expected_id=None):
             snap = ejection_extras.get(str(ejected_sid))
         cur = {}
         if snap is not None:
-            read_kind, read_rec = _undo_read(ejected_sid)
+            read_kind, read_rec = _undo_read(ejected_sid, _undo_get(idents, ejected_sid))
             if read_kind == 'deleted':
                 dropped.append(ejected_sid)
+                continue
+            if read_kind == 'archived':
+                archived_since.append({"id": ejected_sid, "where": _undo_left_where(read_rec)})
                 continue
             if read_kind != 'record':
                 _retry_later(ejected_sid, original_loc, UNDO_SPOOL_UNREAD, retry_ejections)
@@ -5757,9 +5841,13 @@ def perform_undo(expected_id=None):
         d_box = str((d or {}).get('location') or '').strip().strip('"').upper()
         d_snap = (d or {}).get('extras') or {}
         d_slot = _norm_slot(d_snap.get('container_slot'))
-        read_kind, d_cur = _undo_read(d_sid)
+        read_kind, d_cur = _undo_read(d_sid, _undo_get(idents, d_sid))
         if read_kind == 'deleted':
             dropped.append(int(d_sid) if str(d_sid).isdigit() else d_sid)
+            continue
+        if read_kind == 'archived':
+            archived_since.append({"id": int(d_sid) if str(d_sid).isdigit() else d_sid,
+                                   "where": _undo_left_where(d_cur)})
             continue
         if read_kind != 'record':
             _retry_later(d_sid, d, UNDO_SPOOL_UNREAD, retry_displaced)
@@ -5902,11 +5990,13 @@ def perform_undo(expected_id=None):
         copy = dict(last, moves=dict(retry), extras=_only(last.get('extras')), labels=_only(last.get('labels')),
                     ejections=dict(retry_ejections), ejection_extras=_only(last.get('ejection_extras')),
                     ejection_released=_only(last.get('ejection_released')), released=_only(last.get('released')),
-                    displaced=dict(retry_displaced))
+                    displaced=dict(retry_displaced), idents=_only(last.get('idents')))
         if 'buffered' in last:
             copy['buffered'] = [sid for sid in (last.get('buffered') or []) if str(sid) in waiting]
         state.UNDO_STACK.insert(stack_place, copy)
     gone = [_undo_gone_words(dropped)] if dropped else []
+    if archived_since:
+        gone.append(_undo_archived_words([a["id"] for a in archived_since]))
     if failed or retry_why:
         words, retry_ids = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + gone)
@@ -5917,9 +6007,9 @@ def perform_undo(expected_id=None):
                   "retry": retry_ids}
     else:
         if parts:
-            msg = f"↩️ Undo: {'; '.join(parts)}" + (f". {gone[0]}" if gone else "")
+            msg = f"↩️ Undo: {'; '.join(parts)}" + (f". {' '.join(gone)}" if gone else "")
         elif gone:
-            msg = f"↩️ Undo: nothing went back. {gone[0]}"
+            msg = f"↩️ Undo: nothing went back. {' '.join(gone)}"
         else:
             msg = "↩️ Undone"
         if parts or gone:
@@ -5927,6 +6017,8 @@ def perform_undo(expected_id=None):
         answer = {"success": True, "msg": msg, "restored": restored_all, "unbuffered": unbuffered}
     if dropped:
         answer["dropped"] = dropped
+    if archived_since:
+        answer["left_alone"] = archived_since       # the page's longer toast
     return answer
 
 
