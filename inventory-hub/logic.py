@@ -5268,15 +5268,38 @@ def _undo_names(sids):
     return f"{len(sids)} spools" if len(sids) > 3 else _and_list(f"#{sid}" for sid in sids)
 
 
-def _undo_failed_words(failed, retry_why):
+# A place Undo couldn't read, as perform_undo notes it: FCC's words, then requests' in
+# parentheses (which can name Spoolman's address).
+_UNDO_PLACE_UNREAD_RE = re.compile(r"\A(.+? could not be read from Spoolman) \(.*\)\Z", re.S)
+
+
+def _undo_why_words(why):
+    """A reason Undo couldn't put a spool back, as its answer says it (Group 69's review,
+    A5: the answer is the page's 7 s toast, and requests' words named Spoolman's
+    address there). A place that couldn't be read drops the error after it ("XL-1 could
+    not be read from Spoolman"); a write's error reads as refusal_words says it
+    ("Spoolman didn't answer in time"); FCC's own words stay as they are. The ERROR
+    line keeps the full text."""
+    why = str(why or '').strip()
+    m = _UNDO_PLACE_UNREAD_RE.match(why)
+    if m:
+        return m.group(1)
+    return spoolman_api.refusal_words(why).rstrip('.') or why
+
+
+def _undo_failed_words(failed, retry_why, raw=False):
     """([sentences], retry ids) for an Undo that couldn't put every spool back, one
     helper for an audit's park and an ordinary move (Group 69.2), so the two can't
-    drift: "Undo could not put back #57 (it holds #42) and #58 (could not be read from
+    drift: "Undo could not put back #57 (it holds #42), #58 (could not be read from
     Spoolman). Press Undo Last Move again to try #58 again." `failed` is final ("#57
     (it holds #42)"); `retry_why` ({why: [ids]}) stays on the stack, each reason said
-    once, however many spools it stopped."""
+    once, however many spools it stopped. Each reason is said in words (_undo_why_words),
+    two that read alike as one; `raw` keeps them as they came, for the ERROR line."""
     retry = [sid for sids in retry_why.values() for sid in sids]
-    said = list(failed) + [f"{_undo_names(sids)} ({why})" for why, sids in retry_why.items()]
+    grouped: typing.Dict[str, typing.List[typing.Any]] = {}
+    for why, sids in retry_why.items():
+        grouped.setdefault(str(why) if raw else _undo_why_words(why), []).extend(sids)
+    said = list(failed) + [f"{_undo_names(sids)} ({why})" for why, sids in grouped.items()]
     words = [f"Undo could not put back {', '.join(said)}."]
     if retry:
         names = _undo_names(retry) if failed else ('it' if len(retry) == 1 else 'them')
@@ -6000,9 +6023,10 @@ def perform_undo(expected_id=None):
     if failed or retry_why:
         words, retry_ids = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + gone)
+        logged = " ".join(_undo_failed_words(failed, retry_why, raw=True)[0] + gone)
         if parts:
             state.add_log_entry(_audit_esc(f"↩️ Undo: {'; '.join(parts)}"), "WARNING")
-        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {msg}"), "ERROR", "ff4444")
+        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {logged}"), "ERROR", "ff4444")
         answer = {"success": False, "msg": msg, "restored": restored_all, "unbuffered": unbuffered,
                   "retry": retry_ids}
     else:
@@ -6054,9 +6078,10 @@ def _guarded_undo_answer(record, parts, failed, retry_why, left_alone, dropped, 
     if failed or retry:
         words, _retry = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + tail)
+        logged = " ".join(_undo_failed_words(failed, retry_why, raw=True)[0] + tail)
         if parts:
             state.add_log_entry(_audit_esc(f"↩️ Undo: {'; '.join(parts)}"), "WARNING")
-        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {msg}"), "ERROR", "ff4444")
+        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {logged}"), "ERROR", "ff4444")
         return {"success": False, "msg": msg, **extras}
     done = "; ".join(parts) or "nothing went back"
     msg = " ".join([f"↩️ Undo: {done}."] + tail)

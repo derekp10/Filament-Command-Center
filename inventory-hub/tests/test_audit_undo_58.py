@@ -555,16 +555,18 @@ def test_a_box_read_that_fails_keeps_the_whole_batch_on_undo(env):
 
 
 def test_a_box_that_cant_be_read_is_said_once_however_big_the_batch(env):
+    """PIN UPDATED DELIBERATELY (Group 69's review, A5): the answer, the page's toast,
+    held requests' words for the failed read, which can name Spoolman's address. It
+    says the place in words now; the ERROR line keeps the full text."""
     env["rows"].append({"LocationID": "BIG-BOX", "Type": "Dryer Box", "Max Spools": "30"})
     _park_box(env, 30, place="BIG-BOX")
     asked = ask_undo(env)
     env["fake"].list_reads_fail = True
     done = yes_undo(env, asked)
-    assert done["msg"].count("could not be read from Spoolman") == 1
-    assert done["msg"].count("BIG-BOX") == 1
-    assert done["msg"].startswith("Undo could not put back 30 spools (BIG-BOX could not be read from Spoolman (")
-    assert done["msg"].endswith("Press Undo Last Move again to try them again.")
+    assert done["msg"] == ("Undo could not put back 30 spools (BIG-BOX could not be read from Spoolman). "
+                           "Press Undo Last Move again to try them again."), done
     assert len(errors(env)) == 1 and errors(env)[0].count("could not be read from Spoolman") == 1
+    assert errors(env)[0].count("BIG-BOX could not be read from Spoolman (") == 1, errors(env)
     assert len(env["logs"]) == 1                      # the 50-line log keeps its other lines
     assert len(state.UNDO_STACK[-1]["moves"]) == 30
 
@@ -1495,6 +1497,79 @@ def test_an_unreadable_swapped_out_spool_waits_and_comes_back(env, monkeypatch):
     assert again["success"] is True and again["restored"] == [32], again
     assert spools(env)[32]["location"] == "LR-MDB-1" and extra_of(env, 32)["container_slot"] == "1"
     assert state.UNDO_STACK == []
+
+
+def _times_out_writing(env, monkeypatch, sid):
+    """Spoolman takes #sid's write, then never answers it (nothing lands)."""
+    real = env["fake"].patch
+
+    def patch(url, json=None, timeout=None, **kw):           # noqa: A002
+        if str(url).rstrip("/").endswith(f"/spool/{sid}"):
+            raise spoolman_api.requests.exceptions.ReadTimeout(
+                "HTTPConnectionPool(host='spoolman.test', port=7000): Read timed out. (read timeout=15)")
+        return real(url, json=json, timeout=timeout, **kw)
+
+    monkeypatch.setattr(spoolman_api.requests, "patch", patch)
+
+
+def test_a_write_that_timed_out_is_said_in_words_and_logged_in_full(env, monkeypatch):
+    """Group 69's review, A5: the answer is the page's 7 s toast, and requests' words
+    put Spoolman's address there (Group 67.5: no address ever reaches a person)."""
+    _ordinary_move(env, 1)
+    asked = ask_undo(env)
+    _times_out_writing(env, monkeypatch, 1)
+    done = yes_undo(env, asked)
+    assert done["msg"] == ("Undo could not put back #1 (Spoolman didn't answer in time). "
+                           "Press Undo Last Move again to try it again."), done
+    assert any("Undo partly failed" in m and "Read timed out" in m for m in errors(env)), errors(env)
+
+
+def test_a_park_write_that_timed_out_is_said_in_words_too(env, monkeypatch):
+    _park_box(env, 2)
+    asked = ask_undo(env)
+    _times_out_writing(env, monkeypatch, 2)
+    done = yes_undo(env, asked)
+    assert "spoolman.test" not in done["msg"] and "HTTPConnectionPool" not in done["msg"], done
+    assert "#2 (Spoolman didn't answer in time)" in done["msg"], done
+    assert any("Undo partly failed" in m and "Read timed out" in m for m in errors(env)), errors(env)
+
+
+def test_a_head_that_cant_be_read_is_said_without_its_address(env, monkeypatch):
+    _smart_load_21_over_22(env, monkeypatch)
+    asked = ask_undo(env)
+    real = spoolman_api.get_spools_at_location_detailed_strict
+
+    def strict(loc):
+        if str(loc).strip().upper() == "XL-1":
+            raise spoolman_api.requests.exceptions.ConnectionError(
+                "HTTPConnectionPool(host='spoolman.test', port=7000): Max retries exceeded with url: /api/v1/spool")
+        return real(loc)
+
+    monkeypatch.setattr(spoolman_api, "get_spools_at_location_detailed_strict", strict)
+    done = yes_undo(env, asked)
+    assert done["msg"] == ("Undo could not put back #22 (XL-1 could not be read from Spoolman). "
+                           "Press Undo Last Move again to try it again."), done
+    assert any("Undo partly failed" in m and "Max retries exceeded" in m for m in errors(env)), errors(env)
+
+
+def test_two_timeouts_worded_alike_are_said_once(env, monkeypatch):
+    """Each reason is said once (Group 58): two raw texts that read the same in words
+    are one reason in the answer."""
+    _ordinary_move(env, 1, 2)
+    asked = ask_undo(env)
+    real = env["fake"].patch
+    texts = {1: "Read timed out. (read timeout=15)", 2: "Read timed out. (read timeout=30)"}
+
+    def patch(url, json=None, timeout=None, **kw):           # noqa: A002
+        sid = int(str(url).rstrip("/").rsplit("/", 1)[1])
+        if sid in texts:
+            raise spoolman_api.requests.exceptions.ReadTimeout(texts[sid])
+        return real(url, json=json, timeout=timeout, **kw)
+
+    monkeypatch.setattr(spoolman_api.requests, "patch", patch)
+    done = yes_undo(env, asked)
+    assert done["msg"] == ("Undo could not put back #1 and #2 (Spoolman didn't answer in time). "
+                           "Press Undo Last Move again to try them again."), done
 
 
 # ---------------------------------------------------------------------------
