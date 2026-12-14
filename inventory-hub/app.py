@@ -216,19 +216,20 @@ def dashboard():
     )
 
 # --- HELPER FUNCTIONS ---
-# L316 step 3: label/text helpers + the three label endpoints live in
+# L316 step 3: label/text helpers + the label endpoint live in
 # labels_csv.py (imported here both to register its routes on the shared app
 # object and to re-export every moved symbol for app.<name> compatibility).
 from labels_csv import (  # noqa: E402,F401
     clean_string, hex_to_rgb, get_smart_type, get_color_name, get_best_hex,
     sanitize_label_text, flatten_json, _write_label_csv,
-    api_print_label, api_print_batch_csv, api_print_location_label,
+    api_print_batch_csv,
 )
 
 # (_resolve_active_locs_for_printer moved to print_deduct.py — L316 step 10)
 
 
-# (flatten_json + /api/print_label moved to labels_csv.py — L316 step 3)
+# (flatten_json moved to labels_csv.py — L316 step 3; /api/print_label and
+# /api/print_location_label removed by Group 70.3)
 
 # L316 step 5: the wizard/vendor/CRUD/search inventory routes live in
 # routes_inventory.py (imported to register on the shared app + re-export for
@@ -302,7 +303,6 @@ from routes_print_queue import (  # noqa: E402,F401
     api_print_queue_pending, api_print_queue_mark_printed,
     api_print_queue_set_flag, api_print_queue_set_flags, api_flag_spool_labels,
 )
-# (/api/print_location_label moved to labels_csv.py — L316 step 3)
 
 # L316 step 10: the FCC-native deduct engine (cancel/completion deducts,
 # review pipeline, smart_move + the adjacent spool read endpoints, and

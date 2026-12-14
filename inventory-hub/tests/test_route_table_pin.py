@@ -80,8 +80,6 @@ EXPECTED_ROUTES = [
     ("/api/materials", "GET", "api_materials"),
     ("/api/placement_options", "GET", "api_placement_options"),  # Group 40.1 slot picker model
     ("/api/print_batch_csv", "POST", "api_print_batch_csv"),
-    ("/api/print_label", "POST", "api_print_label"),
-    ("/api/print_location_label", "POST", "api_print_location_label"),
     ("/api/print_queue/mark_printed", "POST", "api_print_queue_mark_printed"),
     ("/api/print_queue/pending", "GET", "api_print_queue_pending"),
     ("/api/print_queue/set_flag", "POST", "api_print_queue_set_flag"),

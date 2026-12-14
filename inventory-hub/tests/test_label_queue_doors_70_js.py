@@ -154,3 +154,23 @@ def test_no_door_toasts_added_on_its_own_any_more():
     loc_mgr = (ROOT / "static" / "js" / "modules" / "inv_loc_mgr.js").read_text(encoding="utf-8")
     # READY TO SLOT's 🖨️ passes its display as a JS string (CLAUDE.md's inline rule).
     assert "display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} }, { say: true });" in loc_mgr
+
+
+def test_februarys_browser_print_is_gone():
+    """Group 70.3: February 2026's browser print is gone, and so is the location-label
+    route no page called. printLabel wrote into an element no page had (every CMD:PRINT
+    scan ended in "Connection Error"), /api/print_label was a stub, label_spool.html made
+    Ctrl+P on the dashboard print a blank page, and /api/print_location_label ran only in
+    its own tests. Git keeps them all (d339e692 holds the tuned one-label print). RED on
+    the base, where every one of them was there."""
+    files = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "static" / "js" / "modules").glob("*.js")}
+    files.update({str(p.relative_to(ROOT)): p.read_text(encoding="utf-8")
+                  for p in (ROOT / "templates").rglob("*.html")})
+    for name, text in files.items():
+        for gone in ("printLabel(", "window.printLabel", "/api/print_label", "/api/print_location_label",
+                     "window.print(", "label_spool.html", "printable-queue-container"):
+            assert gone not in text, f"{name} still holds {gone}"
+    assert not (ROOT / "templates" / "components" / "label_spool.html").exists()
+    py = (ROOT / "labels_csv.py").read_text(encoding="utf-8")
+    for gone in ("def api_print_label(", "def api_print_location_label("):
+        assert gone not in py, gone

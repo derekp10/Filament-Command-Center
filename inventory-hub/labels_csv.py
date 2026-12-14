@@ -1,9 +1,12 @@
-"""Label/text helpers + the three label-CSV endpoints (L316 step 3).
+"""Label/text helpers + the label-CSV endpoint (L316 step 3).
 
-Moved verbatim from app.py: the pure label helpers (clean_string, hex_to_rgb,
+Moved from app.py: the pure label helpers (clean_string, hex_to_rgb,
 get_smart_type, get_color_name, get_best_hex, sanitize_label_text,
-flatten_json), the atomic CSV writer _write_label_csv, and the routes
-/api/print_label, /api/print_batch_csv, /api/print_location_label. The CSVs
+flatten_json), the atomic CSV writer _write_label_csv, and the print
+queue's route /api/print_batch_csv. Group 70.3 removed February 2026's
+browser-print route /api/print_label (a stub since 2026-02-09) and the
+unused /api/print_location_label (no caller since the location window
+queues its label): git keeps both (see 70-labels-print-queue.md). The CSVs
 these write are P-touch database sources — row dicts and column headers are
 a silent contract with the .lbx templates (pinned by
 tests/test_l316_charact_label_*.py + tests/test_label_csv_export.py).
@@ -170,17 +173,6 @@ def flatten_json(y):
     return out
 
 # --- PRINT ROUTES ---
-@app.route('/api/print_label', methods=['POST'])
-def api_print_label():
-    sid = request.json.get('id')
-    if not sid: return jsonify({"success": False, "msg": "No ID provided"})
-
-    spool = spoolman_api.get_spool(sid)
-
-    # Browser Mode: Just return data
-    return jsonify({"success": True, "method": "browser", "data": spool})
-
-
 def _write_label_csv(path, fieldnames, rows, *, overwrite, write_header):
     """Write label rows to `path` as a CSV.
 
@@ -362,7 +354,7 @@ def api_print_batch_csv():
             # 28.A8 — case-insensitive LocationID key access. One row stored with
             # a differently-cased key (e.g. 'locationid') must NOT KeyError and
             # fail the whole batch — matches the tolerant 'Max Spools' matching
-            # below and api_print_location_label's lookup.
+            # below.
             for row in loc_list:
                 if not isinstance(row, dict):
                     continue
@@ -752,149 +744,3 @@ def _gone_words(mode, gone):
         else:
             words.append(f"{names} aren't {entity} numbers, so their labels were taken off the queue.")
     return " ".join(words)
-
-
-@app.route('/api/print_location_label', methods=['POST'])
-def api_print_location_label():
-    # 1. Robust Input Handling
-    raw_id = request.json.get('id')
-    if not raw_id: return jsonify({"success": False, "msg": "No ID provided"})
-    target_id = str(raw_id).strip().upper()
-    
-    state.logger.info(f"🖨️ [LABEL] Request for: {target_id}")
-
-    # 2. Determine Output Path
-    cfg = config_loader.load_config()
-    base_path = cfg.get("print_settings", {}).get("csv_path", "labels.csv")
-    
-    output_dir = os.path.dirname(base_path)
-    if not output_dir or (os.name == 'nt' and output_dir.startswith(('/', '\\'))):
-        output_dir = "."
-    
-    if output_dir != ".":
-        try: os.makedirs(output_dir, exist_ok=True)
-        except: output_dir = "." 
-
-    loc_file = os.path.join(output_dir, "labels_locations.csv")
-    slot_file = os.path.join(output_dir, "slots_to_print.csv")
-
-    try:
-        locs = locations_db.load_locations_list()
-        
-        # 3. Robust Lookup 
-        loc_data = None
-        if target_id == "UNASSIGNED":
-             loc_data = {"LocationID": "Unassigned", "Name": "Unassigned", "Max Spools": 0}
-        else:
-            for row in locs:
-                if not isinstance(row, dict): continue
-                row_id = ""
-                for k, v in row.items():
-                    if str(k).strip().lower() == 'locationid': 
-                        row_id = str(v).strip().upper()
-                        break
-                
-                if row_id == target_id:
-                    loc_data = row
-                    break
-        
-        if not loc_data:
-             state.logger.warning(f"❌ [LABEL] ID {target_id} not found in DB")
-             return jsonify({"success": False, "msg": "ID Not Found in DB"})
-
-        # Get Name safely
-        loc_name = target_id
-        if isinstance(loc_data, dict):
-            for k, v in loc_data.items():
-                if str(k).strip().lower() == 'name':
-                    loc_name = str(v)
-                    break
-
-        # 28.A11 — write the row's STORED LocationID casing (+ its LOC: QR)
-        # rather than the uppercased scanned id, so labels printed from a
-        # lowercase-stored LocationID round-trip. Falls back to target_id when
-        # the row carries no LocationID key.
-        stored_id = target_id
-        if isinstance(loc_data, dict):
-            for k, v in loc_data.items():
-                if str(k).strip().lower() == 'locationid':
-                    sv = str(v).strip()
-                    if sv:
-                        stored_id = sv
-                    break
-
-        # Sanitize
-        clean_name = sanitize_label_text(loc_name)
-
-        # 4. Write Main Label — route through _write_label_csv (same helper the
-        # batch export uses) so a held handle raises a PermissionError tagged
-        # with fcc_locked_name, and this endpoint inherits the house write
-        # semantics instead of a bare open('a').
-        file_exists = os.path.exists(loc_file)
-        _write_label_csv(
-            loc_file,
-            ["LocationID", "Name", "Cleaned_Name", "QR_Code"],
-            [{
-                "LocationID": stored_id,
-                "Name": loc_name,
-                "Cleaned_Name": clean_name,
-                "QR_Code": f"LOC:{stored_id}"  # [ALEX FIX] Added Prefix
-            }],
-            overwrite=False, write_header=not file_exists)
-            
-        # 5. Robust Slot Logic
-        max_spools = 1
-        if isinstance(loc_data, dict):
-            for k, v in loc_data.items():
-                if str(k).strip().lower() == 'max spools':
-                    try: max_spools = int(v)
-                    except: max_spools = 1
-                    break
-            
-        state.logger.info(f"ℹ️ [LABEL] Found {target_id}. Max Spools: {max_spools}")
-
-        slots_generated = False
-        if max_spools > 1:
-            slot_exists = os.path.exists(slot_file)
-            _write_label_csv(
-                slot_file,
-                # [ALEX FIX] Added "Slot" field
-                ["LocationID", "Slot", "Name", "Cleaned_Name", "QR_Code"],
-                [{
-                    "LocationID": stored_id,
-                    "Slot": f"Slot {i}",
-                    "Name": f"{loc_name} Slot {i}",
-                    "Cleaned_Name": f"{clean_name} Slot {i}",
-                    "QR_Code": f"LOC:{stored_id}:SLOT:{i}"
-                } for i in range(1, max_spools + 1)],
-                overwrite=False, write_header=not slot_exists)
-            slots_generated = True
-
-        # 6. Build User Message
-        abs_path = str(os.path.abspath(output_dir))
-        short_path = "..." + abs_path[-30:] if len(abs_path) > 30 else abs_path # type: ignore
-        
-        msg = f"Queue: {stored_id}"
-        if slots_generated: msg += f" (+{max_spools} Slots)"
-        msg += f" in {short_path}"
-        
-        return jsonify({"success": True, "msg": msg})
-
-    except PermissionError as e:
-        # Same loud-lock contract as /api/print_batch_csv: the CSV is held open
-        # by another process — almost always Brother P-touch, whose label
-        # template links the CSV as a database source. This used to fall through
-        # to the generic branch below and return a bare str(e) with no `locked`
-        # flag and no Activity Log line, so a blind-scanning user never knew the
-        # queue failed. Name the file actually locked (labels_locations.csv and
-        # slots_to_print.csv can be held independently) via fcc_locked_name.
-        locked_name = getattr(e, "fcc_locked_name", None) or os.path.basename(loc_file)
-        lock_msg = f"{locked_name} is locked — P-touch or another program has it open. Close it and re-queue."
-        try:
-            state.add_log_entry(f"❌ Location label blocked: {lock_msg}", "ERROR", "ff4444")
-        except Exception:
-            pass
-        return jsonify({"success": False, "locked": True, "msg": lock_msg})
-    except Exception as e:
-        state.logger.error(f"Print Label Error: {e}")
-        return jsonify({"success": False, "msg": str(e)})
