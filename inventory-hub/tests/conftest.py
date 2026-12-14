@@ -99,7 +99,7 @@ DEV_LOCATIONS_FILE = os.path.join(_HUB_DIR, "data", "locations.json")
 # reading it goes here too.
 _READS_FCC_DATA_DIR = ("locations_db", "cancel_fetch_store", "cancel_review_store",
                        "print_deduct_ledger", "print_tracker_store", "attr_migration",
-                       "archive_takeoff")
+                       "archive_takeoff", "weigh_stamps", "print_queue_store")
 _DATA_DIR_ROOT = os.path.join(tempfile.gettempdir(), "fcc-pytest-data")
 _DATA_DIR_MAX_AGE_S = 24 * 3600
 # What a dev locations.json that won't parse is copied as: JSON that won't parse
@@ -1022,6 +1022,9 @@ def context(context, request):
     so it is the one that answers, and the one kept."""
     if request.node.get_closest_marker("shared_buffer") is None:
         request.node._fcc_buffer = own_the_buffer(context, [])
+    # And a print queue of its own (Group 70's review: FCC keeps the queue), kept as
+    # request.node._fcc_queue for a test that reads what its page queued.
+    request.node._fcc_queue = own_the_queue(context)
     yield context
 
 
@@ -1258,6 +1261,133 @@ def own_the_buffer(page, initial):
     return held
 
 
+def own_the_queue(page, initial=()):
+    """Give `page` (a page, or a browser context) a label print queue of its own (Group
+    70's review). FCC keeps the print queue since the review (print_queue_store.py, its
+    file data/print_queue.json), where each browser used to keep its own in localStorage,
+    so a browser test's queue would be dev's: a label one test queued would show in the
+    next test's count and list, and stay in dev's queue for Derek to find. The page's
+    /api/state/queue (its 2 s read, and an older page's whole-list POST) and its add,
+    remove and clear are answered in the browser instead, from a queue that starts as
+    `initial`, by FCC's own rule for a label (print_queue_store._clean: {id, type,
+    display}, one per "<type>:<id>") and with FCC's answers: the same keys, a revision
+    "<owner>:<n>" that grows at each change, and X-FCC-Queue-Kept "yes" (FCC keeps the
+    queue, so a page hands over no copy of its own). Every context owns one from its birth
+    (_own_at_birth), as it owns its scan buffer, so no test reaches dev's queue unless a
+    route handler of its own passes the request on with continue_() or fetch(). A test
+    calls this itself for a queue that starts with labels in it, before page.goto.
+    Returns the held dict ({"queue": [...], "rev": n}). Not covered: 📄 Send
+    (/api/print_batch_csv) still goes to dev, whose queue doesn't hold this page's labels,
+    so a send writes them as not queued; a test that sends answers the send in the page."""
+    import json as _json
+    import uuid as _uuid
+    import print_queue_store as _pqs
+
+    held = {"queue": [], "rev": 0}
+    owner = "test-" + _uuid.uuid4().hex[:8]
+
+    def key(item):
+        return f"{item.get('type') or 'spool'}:{item.get('id')}"
+
+    def add(items):
+        added, already, refused = [], [], 0
+        have = {key(i) for i in held["queue"]}
+        for raw in items:
+            clean = _pqs._clean(raw)
+            if clean is None:
+                refused += 1
+                continue
+            k = f"{clean['type']}:{clean['id']}"
+            if k in have:
+                already.append(k)
+                continue
+            if len(held["queue"]) >= _pqs.MAX_ITEMS:
+                refused += 1
+                continue
+            have.add(k)
+            held["queue"].append(clean)
+            added.append(k)
+        if added:
+            held["rev"] += 1
+        return added, already, refused
+
+    add(list(initial))
+    held["rev"] = 0
+
+    def rev():
+        return f"{owner}:{held['rev']}"
+
+    def reply(route, body, status=200, headers=None):
+        route.fulfill(status=status, content_type="application/json", body=_json.dumps(body),
+                      headers=headers)
+
+    def answer(route, **more):
+        body = {"success": True, "queue": list(held["queue"]), "rev": rev()}
+        body.update(more)
+        reply(route, body)
+
+    def body_of(route):
+        try:
+            data = route.request.post_data_json
+        except Exception:  # noqa: BLE001 - a body that isn't JSON reads as none, as Flask's silent read
+            return None
+        return data if isinstance(data, dict) else None
+
+    def handle(route):
+        request = route.request
+        path = urlsplit(request.url).path.rstrip("/")
+        method = str(request.method).upper()
+        if path.endswith("/api/state/queue"):
+            if method == "GET":
+                reply(route, list(held["queue"]),
+                      headers={"X-FCC-Queue-Rev": rev(), "X-FCC-Queue-Kept": "yes"})
+            elif method == "POST":
+                items = (body_of(route) or {}).get("queue", [])
+                if not isinstance(items, list):
+                    reply(route, {"error": "queue must be a list"}, status=400)
+                    return
+                held["queue"] = list(items)
+                held["rev"] += 1
+                reply(route, {"success": True})
+            else:
+                route.fallback()
+            return
+        if method != "POST":
+            route.fallback()
+            return
+        data = body_of(route)
+        if path.endswith("/api/state/queue/add"):
+            items = data.get("items") if data is not None else None
+            if not isinstance(items, list):
+                reply(route, {"success": False, "error": "items must be a list"}, status=400)
+                return
+            added, already, refused = add(items)
+            answer(route, added=added, already=already, refused=refused)
+        elif path.endswith("/api/state/queue/remove"):
+            keys = data.get("keys") if data is not None else None
+            if not isinstance(keys, list):
+                reply(route, {"success": False, "error": "keys must be a list"}, status=400)
+                return
+            wanted = {str(k) for k in keys if isinstance(k, (str, int)) and not isinstance(k, bool)}
+            kept = [i for i in held["queue"] if key(i) not in wanted]
+            gone = [key(i) for i in held["queue"] if key(i) in wanted]
+            if gone:
+                held["queue"] = kept
+                held["rev"] += 1
+            answer(route, removed=gone)
+        elif path.endswith("/api/state/queue/clear"):
+            cleared = len(held["queue"])
+            held["queue"] = []
+            held["rev"] += 1
+            answer(route, cleared=cleared)
+        else:
+            route.fallback()
+
+    page.route("**/api/state/queue", handle)
+    page.route("**/api/state/queue/*", handle)
+    return held
+
+
 # The check of the end check's fixes (N6, N7, N12, N13): tests/test_shared_buffer_68_7.py
 # reads where a test owns a context it makes itself, and a page it couldn't name (a second
 # tab, `page.context.new_page()`, a sibling a helper makes, a persistent context's page held
@@ -1291,6 +1421,9 @@ def _own_at_birth(make, page):
         out = make(self, *args, **kwargs)
         if owns_its_buffer(_BUFFER_TEST[0]):
             own_the_buffer(out.context if page else out, [])
+        # FCC keeps the label print queue since Group 70's review: every context gets one
+        # of its own too, a shared_buffer test's included (no test means dev's queue).
+        own_the_queue(out.context if page else out)
         return out
     made.fcc_owns_its_buffer = True
     return made
@@ -1630,14 +1763,18 @@ def fixed_title_counts(page, backlog=53, queue=0, low=1, out=11) -> None:
         route.fulfill(response=resp, body=_json.dumps(body))
 
     def queue_items(route):
+        # FCC keeps the queue since Group 70's review: a change goes to its add, remove
+        # or clear, whose answer is the queue as FCC holds it (here, always these items).
+        items = [{"id": 990000 + i, "type": "spool", "display": f"#{990000 + i}"} for i in range(queue)]
         if route.request.method == "GET":
-            items = [{"id": 990000 + i, "type": "spool", "display": f"#{990000 + i}"} for i in range(queue)]
             route.fulfill(status=200, content_type="application/json", body=_json.dumps(items))
         else:
-            route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+            route.fulfill(status=200, content_type="application/json",
+                          body=_json.dumps({"success": True, "queue": items, "rev": None}))
 
     page.route("**/api/dashboard_pulse*", pulse)
     page.route("**/api/state/queue", queue_items)
+    page.route("**/api/state/queue/*", queue_items)
 
 
 def stub_printer_fleet(page, fleet=None) -> None:

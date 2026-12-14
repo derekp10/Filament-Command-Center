@@ -146,11 +146,13 @@ def test_a_double_click_on_done_presses_nothing_behind(wiz):  # noqa: F811
 def test_a_double_click_on_queue_label_queues_once_and_presses_nothing_behind(wiz):  # noqa: F811
     """RED on the base, as above (it queued once there too)."""
     wiz.evaluate(BEHIND)
-    wiz.evaluate("() => { window.__queued = 0; window.addToQueueWithToast = () => { window.__queued += 1; }; }")
+    wiz.evaluate("() => { window.__queued = []; window.addToQueue = (item, opts) => { window.__queued.push([item, opts]); }; }")
     _open(wiz, _res())
     wiz.locator("#pm-queue-label").dblclick()
     wiz.wait_for_timeout(200)
-    assert wiz.evaluate("window.__queued") == 1
+    queued = wiz.evaluate("window.__queued")
+    assert len(queued) == 1, queued
+    assert queued[0][1] == {"say": True}, queued   # Group 70.4 (a): it says what happened
     assert wiz.evaluate("window.__behind") == 0
 
 

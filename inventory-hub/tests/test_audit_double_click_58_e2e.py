@@ -166,7 +166,8 @@ COVER_CLICK = {
     # where the button was, Find still up and the keyboard in its box.
     "try-again": ([], [PANEL[1:], FIND[1:]], "find-box"),
 }
-LABEL_QUEUE = {"/api/print_queue/set_flag", "/api/state/queue"}
+# FCC keeps the queue since Group 70's review: a label goes in through its add.
+LABEL_QUEUE = {"/api/print_queue/set_flag", "/api/state/queue", "/api/state/queue/add"}
 LOOSE_SPOOLS = {"read_ok": True, "read_error": None, "count": 1, "places": [
     {"id": "A-ROOM", "name": "A Room", "type": "Room", "spools": [
         {"id": 8001, "display": "#8001 Some Brand PLA (Gold)", "color": "F9E352",
@@ -215,6 +216,14 @@ class Sweep:
         page.route("**/api/loose_spools*", lambda route: self._json(route, LOOSE_SPOOLS))
         page.route("**/api/search*", self._search)
         page.route("**/api/audit/report*", self._report)
+        page.route("**/api/state/queue/*", self._queue_change)
+
+    def _queue_change(self, route):
+        """A change to the print queue (FCC keeps it since Group 70's review): recorded,
+        and answered as FCC answers, with the queue as it holds it (here, what was added)."""
+        self._record(route)
+        items = (route.request.post_data_json or {}).get("items") or []
+        self._json(route, {"success": True, "queue": items, "rev": None})
 
     @staticmethod
     def _json(route, body):

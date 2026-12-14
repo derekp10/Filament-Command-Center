@@ -601,10 +601,10 @@ def test_a_label_batch_never_prints_a_row_from_an_answer_that_isnt_the_spool(cli
                                                                                tmp_path):
     """Review of 67.1 (tests-T3): the label CSV made a row of whatever get_spool handed
     back, so Spoolman's 404 or 5xx body became a label, "Unknown ... 0g" with a good QR,
-    and its message one of the row's columns. Only a spool's own record is a row now
-    (the batch saying which it skipped is Group 70.1's). RED on c35c9f17."""
-    import csv
-    import io
+    and its message one of the row's columns. Only a spool's own record is a row now.
+    Group 70.1 says which: Spoolman's 404 (#60) leaves the queue, and a spool FCC
+    couldn't read writes no spool label at all, the kind staying queued
+    (tests/test_label_batch_70.py has the rest). RED on c35c9f17."""
     import labels_csv
     for sid in (61, 62, 63):
         door_fake.add("spool", sid, filament={"id": 12, "name": "Galaxy Black"}, location="SHELF-1", extra={})
@@ -613,13 +613,15 @@ def test_a_label_batch_never_prints_a_row_from_an_answer_that_isnt_the_spool(cli
     door_fake.script("GET", "/api/v1/spool/63", TIMEOUT)
     monkeypatch.setattr(labels_csv.config_loader, "load_config",
                         lambda: {"print_settings": {"csv_path": str(tmp_path / "labels.csv")}})
-    d = client.post("/api/print_batch_csv",
-                    json={"ids": [57, 60, 61, 62, 63], "mode": "spool", "clear_old": True}).get_json()
-    assert d["success"] is True and d["count"] == 1, d
-    text = (tmp_path / "labels_spool.csv").read_text(encoding="utf-8")
-    assert [r["ID"] for r in csv.DictReader(io.StringIO(text))] == ["57"], text
-    for words in ("database is locked", "Not authenticated", "No spool with ID", "message", "detail"):
-        assert words not in text, (words, text)
+    for sid in (61, 62, 63):
+        d = client.post("/api/print_batch_csv",
+                        json={"ids": [57, 60, sid], "mode": "spool", "clear_old": True}).get_json()
+        assert d["success"] is False and d["count"] == 0 and d["written"] == [], d
+        assert d["gone"] == [{"id": 60, "why": "it is no longer in Spoolman"}], d
+        assert [u["id"] for u in d["unread"]] == [sid], d
+        assert not (tmp_path / "labels_spool.csv").exists()
+        for words in ("database is locked", "Not authenticated", "No spool with ID", "message", "detail"):
+            assert words not in d["msg"], (words, d["msg"])
 
 
 @pytest.mark.parametrize("route", ["mark_printed", "set_flag"])

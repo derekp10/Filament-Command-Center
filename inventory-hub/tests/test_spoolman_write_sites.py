@@ -279,6 +279,9 @@ WRAPPER_WRITERS = {
     "logic._write_off_one":
         "returns (kind, grams or why[, raw error]); a write that didn't land is only in its "
         "kind ('failed' or 'unsure') and its why (Group 69.1)",
+    "routes_print_queue._flag_write":
+        "returns (landed, said); a write that didn't land is only in said, its words and "
+        "`unsure` when FCC can't tell (Group 70.4 f; the review of Group 70, r1-4)",
 }
 # Their bare names, for a call inside their own module: {"_move_write": "logic._move_write"}.
 _WRAPPER_BY_NAME = {q.split(".", 1)[1]: q for q in WRAPPER_WRITERS}
@@ -296,6 +299,7 @@ FAILURE_PARTS = {
     "routes_config_attrs._strip_choice_from_carriers": (1, 2),  # (stripped, errors, raws)
     "archive_takeoff.take_off": (0, 1),                         # (landed, why)
     "logic._write_off_one": (0, 1),                             # (kind, grams or why, raw error)
+    "routes_print_queue._flag_write": (0, 1),                   # (landed, said)
 }
 
 # Check 2: these report a failed write only by what they return: None from
@@ -394,6 +398,10 @@ HOW_IT_FAILS = {
         "error of a refusal (\"ERROR\") and list its spool as failed; one FCC couldn't tell "
         "landed is unsure, its raw error a \"WARNING\" that says FCC couldn't tell, never a "
         "failure (Group 69 review, D2), as archive_lost_spools does"),
+    "routes_print_queue._flag_write": (
+        f"{WRAPPER_WRITERS['routes_print_queue._flag_write']}, with no log line: list the "
+        "label as failed with said's words, and name every label that wasn't flagged in one "
+        "\"WARNING\" line, as api_print_queue_set_flags does"),
 }
 
 # Check 2's deliberate exceptions: each site, keyed like WRITE_SITES, whose calls
@@ -562,6 +570,11 @@ WRITE_SITES = {
         (1, "/api/print_queue/set_flag"),
     ("routes_print_queue.py", "api_print_queue_set_flag", "update_spool"):
         (1, "/api/print_queue/set_flag"),
+    # Group 70.4 (f): the bulk flag, one label at a time inside one request.
+    ("routes_print_queue.py", "_flag_write", "update_filament"): (1, "/api/print_queue/set_flags"),
+    ("routes_print_queue.py", "_flag_write", "update_spool"): (1, "/api/print_queue/set_flags"),
+    ("routes_print_queue.py", "api_print_queue_set_flags", "routes_print_queue._flag_write"):
+        (1, "/api/print_queue/set_flags"),
 
     # --- routes_scan.py: scans and quick edits ---
     ("routes_scan.py", "_handle_prusament_url_scan", "update_filament_or_raise"):

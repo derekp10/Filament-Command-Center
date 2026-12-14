@@ -736,7 +736,7 @@
     window.registerShortcut({
         id: 'scan-cmd-print', scope: 'Scan Commands',
         keys: ['CMD:PRINT:<n>'],
-        description: 'Print a label for the given spool / filament ID.'
+        description: 'Add that spool\'s label to the print queue (the QR under a card\'s 🖨️ LABEL).'
     });
     window.registerShortcut({
         id: 'scan-cmd-trash', scope: 'Scan Commands',

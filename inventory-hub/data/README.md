@@ -19,10 +19,25 @@ guarantee than trying to remember to ignore individual files.
 
 ## Files you'll see here at runtime
 
-| File | Purpose | Created by |
+| File | What it holds | Written by |
 |---|---|---|
-| `locations.json` | Canonical list of locations + per-slot `slot_targets` bindings | Written by `locations_db.py` whenever a location is added/edited or a Dryer Box binding changes |
-| `locations.json.pre-feedermap-migration-*.bak` | Backup taken once, before the legacy `config.json:feeder_map` → `slot_targets` migration runs on first boot | Written by `app.py` startup the first time a non-empty `feeder_map` is seen |
+| `locations.json` | Every location: each Dryer Box's `extra.slot_targets` (which head each slot feeds) and slot order, and each Printer's `toolheads` | `locations_db.py`, whenever a location is added, edited or deleted, or a box's feeds or slot order change |
+| `locations.json.pre-*-migration-<date>-<time>.bak` | A copy of `locations.json` from just before a start-up migration changed it; the newest 5 `locations.json.pre-*.bak` are kept | `startup_migrations.py` |
+| `pending_cancel_deducts.json` | The 🛑 print reviews waiting for an answer | `cancel_review_store.py` |
+| `pending_cancel_fetches.json` | Prints whose file FCC still has to download before it can charge them | `cancel_fetch_store.py` |
+| `print_deduct_ledger.json` | The print jobs already charged, so none is charged twice | `print_deduct_ledger.py` |
+| `print_tracker_latch.json` | What FCC knows about each printer's current print, kept through a restart | `print_tracker_store.py` |
+| `pending_archive_takeoffs.json` | Spools archived at their place that FCC couldn't take off yet | `archive_takeoff.py` |
+| `weigh_stamps.json` | FCC's last weighing of each spool, and its recent charges | `weigh_stamps.py` |
+| `print_queue.json` | The labels in the 🛒 print queue, the same in every browser and kept through a restart | `print_queue_store.py`, at each change to the queue and each 📄 Send |
+| `<store>.unreadable-<time>` (or `-<time>-<n>`) | A store file FCC couldn't read (`weigh_stamps.json`, `pending_archive_takeoffs.json` or `print_queue.json`), set aside before FCC started a new one. What it holds is lost to FCC until a person puts it back by hand: read it, fix it, and copy what is still needed into the new file while FCC is stopped | the store that couldn't read it |
+| `attr_hidden_choices.json` | The filament tags hidden in Settings | `attr_migration.py` |
+| `attr_recovery_<stamp>.json` | Every filament's tags, saved before a tag rebuild; deleted once it finishes | `attr_migration.py` |
+| `config.json.bak` | The last settings that loaded, in the container (where `config.json` is mounted at `/`) | `config_loader.py` |
+
+On dev you may also see backups that a dev tool or a fix made by hand left
+(`*.pre-<what>-<date>-<time>.bak`), and the print captures one test reads
+(`val_*.gcode`, `tests/test_deduct_accuracy_56.py`).
 
 None of these should ever appear in `git status` as "modified" or "new."
 The root `.gitignore` has the pattern:
@@ -52,7 +67,20 @@ for the same reason, if you've opted into `core.hooksPath .githooks`.
 
 ## Seed file
 
-`locations.json.example` holds one representative record per location
-`Type` (Dryer Box, Tool Head, MMU Slot, Room, Cart, Shelf, Sliding Drawer,
-No MMU Direct Load). Copy/rename it as `locations.json` and edit to bootstrap
-a fresh install manually without going through the CSV path.
+`locations.json.example` is made-up data: a workshop and an office, with one
+row for each location Type the location editor offers (Room, Virtual Room,
+Wall Shelf, Row, Section, Shelf, Cart, Sliding Drawer, Storage, Dryer Box,
+Printer, Tool Head, MMU Slot and No MMU Direct Load). Every row has its
+`parent_id`. Three printers show the three kinds of head: Tool Heads, MMU
+Slots and a No MMU Direct Load, each listed in its Printer's `toolheads`
+with its position. A four-slot Dryer Box feeds two heads and an MMU slot
+through `extra.slot_targets` (its slot 4 is unbound: staging only), and a
+one-spool Dryer Box is bound to nothing until its spool is loaded. Each
+place's id starts with its parent's (`WORKSHOP-SH1` in `WORKSHOP`, the
+heads `PRINTER1-1` and `PRINTER1-2` on `PRINTER1`), as the location editor's
+Add-child names them: a place's window lists the spools whose place's id
+starts with its own, so a Room shows the spools on its shelves and boxes,
+and a Printer those on its heads. It holds no printer logins
+(`printer_creds`): add each printer's address and API key in Settings,
+under 🔌 Printer Connections. Copy it as `locations.json` to start a fresh
+install with a tree to edit, instead of building one up from nothing.

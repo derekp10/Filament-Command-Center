@@ -1,0 +1,308 @@
+"""The label print queue, kept by FCC (Group 70's review: r2-1, r2-4, r2-5).
+
+Until then the queue was each browser's own copy (localStorage) plus a list in FCC's
+memory that every page replaced whole at each change, and a page's first poll after a
+load put its saved copy back whenever FCC's list was empty. So:
+  - a label another browser had sent came back from a stale saved copy, and was
+    written and printed again;
+  - an FCC restart emptied every open page's queue, and the page's next change made
+    that for good;
+  - two windows wrote over each other's changes.
+
+FCC now keeps the queue in data/print_queue.json, across restarts. A page sends each
+change (add, remove, clear) and FCC merges it into the queue; a page from before the
+review still sends its whole list (`replace`), which FCC takes as it always did. A
+send takes the labels it wrote, and the ones Spoolman says are gone, off the queue
+itself (labels_csv.api_print_batch_csv with `from_queue`), so a page that gave up
+waiting sees them go at its next poll, and a send pressed again writes only what is
+still queued.
+
+Each change counts one revision, said as "<boot>:<n>" (this process's own token, so a
+restart never reuses a number), which a page compares to drop an answer older than one
+it has (`rev`). An item is {id, type, display}; one label is one key, "<type>:<id>"
+(the page's _queueKey: 57 and "57" are one label; a type left out is a spool).
+
+A file FCC can't read is never read as an empty queue and written over (weigh_stamps'
+rule): the queue reads as empty while it stays unreadable, said once in the Activity
+Log, and the first change sets the file aside (renamed .unreadable-<time>) and starts
+a new one. A write that fails is one WARNING in hub.log: the queue still works until
+FCC restarts.
+
+FCC_DATA_DIR (Group 45.9, set only by a host test run) puts the file in that run's own
+folder; dev's container and prod never set it, and keep this module's data/. The file
+is read once, at import.
+
+Python 3.9 runtime (the container image): keep syntax 3.9-safe.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import time
+
+import atomic_store
+import state  # type: ignore
+
+# Overridable by tests (monkeypatch this attribute, then call load()).
+_STORE_PATH = (os.path.join(os.environ["FCC_DATA_DIR"], "print_queue.json")
+               if os.environ.get("FCC_DATA_DIR")
+               else os.path.join(os.path.dirname(__file__), "data", "print_queue.json"))
+_LOCK = threading.RLock()
+_BOOT = secrets.token_hex(4)     # this process's own token, for the revision
+_REV = 0
+_KEPT = False                    # a store file was there at the load, or written since
+_UNREADABLE = None               # why the file couldn't be read, while it can't
+_SAID = set()                    # (path, why) said in the Activity Log, once per process
+
+TYPES = ("spool", "filament", "location")
+MAX_ITEMS = 2000                 # a malformed or runaway page can't grow it past this
+MAX_DISPLAY = 300
+MAX_ID = 120
+
+
+class StoreUnreadable(Exception):
+    """The queue's file is there and can't be read (not JSON, not the queue's shape,
+    or the disk refusing it)."""
+
+
+def _clean(item):
+    """A queue item as FCC keeps it: {id, type, display}, or None for one that isn't
+    a label (no id, an id that is neither a number nor a short text, a type FCC
+    doesn't print). A bool is no id (True == 1 in Python)."""
+    if not isinstance(item, dict):
+        return None
+    kind = item.get("type") or "spool"
+    if kind not in TYPES:
+        return None
+    rid = item.get("id")
+    if isinstance(rid, bool) or rid is None:
+        return None
+    if isinstance(rid, float) and rid.is_integer():
+        rid = int(rid)
+    if isinstance(rid, int):
+        if rid < 0:
+            return None
+    elif isinstance(rid, str):
+        if not rid.strip() or len(rid) > MAX_ID:
+            return None
+    else:
+        return None
+    display = item.get("display")
+    display = "" if display is None else str(display)
+    return {"id": rid, "type": kind, "display": display[:MAX_DISPLAY]}
+
+
+def key_of(item):
+    """The label's one key, "<type>:<id>", as the page's _queueKey makes it; None for
+    an item that isn't a label."""
+    clean = _clean(item)
+    return None if clean is None else f"{clean['type']}:{clean['id']}"
+
+
+def _say(why, level, color, words):
+    if (_STORE_PATH, why) in _SAID:
+        return
+    _SAID.add((_STORE_PATH, why))
+    try:
+        state.add_log_entry(words, level, color)
+    except Exception:
+        pass
+
+
+def _read():
+    """The queue on disk: (items, existed). Raises StoreUnreadable for a file that is
+    there and can't be read."""
+    if not os.path.exists(_STORE_PATH):
+        return [], False
+    try:
+        with open(_STORE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise StoreUnreadable(str(e)) from e
+    items = data.get("queue") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise StoreUnreadable("it doesn't hold a queue")
+    kept, seen = [], set()
+    for raw in items:
+        clean = _clean(raw)
+        if clean is None:
+            continue
+        key = f"{clean['type']}:{clean['id']}"
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(clean)
+    return kept[:MAX_ITEMS], True
+
+
+def load():
+    """Read the queue from its file into state.GLOBAL_QUEUE (at import, and for tests
+    after they move _STORE_PATH)."""
+    global _KEPT, _UNREADABLE
+    with _LOCK:
+        try:
+            items, existed = _read()
+            _UNREADABLE = None
+        except StoreUnreadable as e:
+            items, existed = [], True
+            _UNREADABLE = str(e)
+            _say(_UNREADABLE, "WARNING", "ffaa00",
+                 f"⚠️ FCC couldn't read its print queue ({state.esc(os.path.basename(_STORE_PATH))}: "
+                 f"{state.esc(_UNREADABLE)}), so the queue reads as empty. The labels in it are still "
+                 f"in the 🏷️ Label Backlog; the next label queued sets that file aside and starts a "
+                 f"new queue.")
+        state.GLOBAL_QUEUE = items
+        _KEPT = existed
+
+
+def _aside_name():
+    base = f"{_STORE_PATH}.unreadable-{int(time.time())}"
+    aside, n = base, 1
+    while os.path.exists(aside):
+        n += 1
+        aside = f"{base}-{n}"
+    return aside
+
+
+def _save():
+    """Write the queue; never raises (one WARNING in hub.log when the disk refuses)."""
+    global _KEPT, _UNREADABLE
+    try:
+        if _UNREADABLE is not None and os.path.exists(_STORE_PATH):
+            aside = _aside_name()
+            os.replace(_STORE_PATH, aside)
+            try:
+                state.add_log_entry(
+                    f"❌ FCC couldn't read its print queue ({state.esc(_UNREADABLE)}): it is kept as "
+                    f"{state.esc(os.path.basename(aside))}, and a new queue was started.", "ERROR", "ff4444")
+            except Exception:
+                pass
+            _UNREADABLE = None
+        os.makedirs(os.path.dirname(_STORE_PATH) or ".", exist_ok=True)
+        tmp = _STORE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"queue": list(state.GLOBAL_QUEUE)}, f, indent=1)
+        atomic_store.replace_with_retry(tmp, _STORE_PATH)
+        _KEPT = True
+    except Exception as e:
+        try:
+            state.logger.warning(f"Print queue: couldn't save {_STORE_PATH}: {e}")
+        except Exception:
+            pass
+
+
+def _changed():
+    global _REV
+    _REV += 1
+    _save()
+
+
+def rev():
+    """This queue's revision, "<boot>:<n>"."""
+    return f"{_BOOT}:{_REV}"
+
+
+def kept():
+    """True once FCC keeps a queue file (it was there at the load, or was written
+    since): a page then drops the copy it saved before FCC kept the queue."""
+    return bool(_KEPT)
+
+
+def snapshot():
+    """(items, rev) as one read."""
+    with _LOCK:
+        return [dict(i) if isinstance(i, dict) else i for i in state.GLOBAL_QUEUE], rev()
+
+
+def keys():
+    with _LOCK:
+        return {f"{i.get('type') or 'spool'}:{i.get('id')}" for i in state.GLOBAL_QUEUE if isinstance(i, dict)}
+
+
+def add(items):
+    """Add each label not queued yet, at the end, in order. Answers (added, already,
+    refused): the keys added, the keys queued already, and how many items weren't
+    labels (or didn't fit under MAX_ITEMS)."""
+    added, already, refused = [], [], 0
+    with _LOCK:
+        have = keys()
+        queue = list(state.GLOBAL_QUEUE)
+        for raw in items if isinstance(items, list) else []:
+            clean = _clean(raw)
+            if clean is None:
+                refused += 1
+                continue
+            key = f"{clean['type']}:{clean['id']}"
+            if key in have:
+                already.append(key)
+                continue
+            if len(queue) >= MAX_ITEMS:
+                refused += 1
+                continue
+            have.add(key)
+            queue.append(clean)
+            added.append(key)
+        if added:
+            state.GLOBAL_QUEUE = queue
+            _changed()
+    return added, already, refused
+
+
+def remove(remove_keys):
+    """Take the labels with these keys off the queue. Answers the keys taken off."""
+    wanted = {str(k) for k in remove_keys if isinstance(k, (str, int)) and not isinstance(k, bool)}
+    with _LOCK:
+        queue, gone = [], []
+        for item in state.GLOBAL_QUEUE:
+            key = f"{item.get('type') or 'spool'}:{item.get('id')}" if isinstance(item, dict) else None
+            if key in wanted:
+                gone.append(key)
+            else:
+                queue.append(item)
+        if gone:
+            state.GLOBAL_QUEUE = queue
+            _changed()
+    return gone
+
+
+def remove_if(test):
+    """Take off the queue every label `test(item)` holds true for (a send taking off
+    what it wrote, whatever form its ids are kept in). Answers their keys."""
+    with _LOCK:
+        queue, gone = [], []
+        for item in state.GLOBAL_QUEUE:
+            hit = False
+            if isinstance(item, dict):
+                try:
+                    hit = bool(test(item))
+                except Exception:
+                    hit = False
+            if hit:
+                gone.append(f"{item.get('type') or 'spool'}:{item.get('id')}")
+            else:
+                queue.append(item)
+        if gone:
+            state.GLOBAL_QUEUE = queue
+            _changed()
+    return gone
+
+
+def clear():
+    """Empty the queue. Answers how many labels it held."""
+    with _LOCK:
+        n = len(state.GLOBAL_QUEUE)
+        state.GLOBAL_QUEUE = []
+        _changed()
+    return n
+
+
+def replace(items):
+    """A page from before the review sends its whole list: FCC takes it, as it did."""
+    with _LOCK:
+        state.GLOBAL_QUEUE = list(items)
+        _changed()
+
+
+load()

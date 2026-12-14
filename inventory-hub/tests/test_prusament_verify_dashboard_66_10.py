@@ -94,7 +94,7 @@ def test_done_or_queue_label_pressed_by_a_key_shields_nothing(wiz, button):  # n
     words' spot, now the dashboard: it reaches it. RED on d6fee8ba: the Enter shielded the
     words' click as if it were the first press of a double click."""
     wiz.evaluate(BEHIND)
-    wiz.evaluate("() => { window.addToQueueWithToast = () => {}; }")
+    wiz.evaluate("() => { window.addToQueue = () => {}; }")
     _open(wiz, _res())
     x, y = _center(wiz, "#fcc-prusament-matched-overlay h6")
     wiz.mouse.click(x, y)

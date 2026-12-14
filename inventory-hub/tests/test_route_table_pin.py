@@ -80,11 +80,10 @@ EXPECTED_ROUTES = [
     ("/api/materials", "GET", "api_materials"),
     ("/api/placement_options", "GET", "api_placement_options"),  # Group 40.1 slot picker model
     ("/api/print_batch_csv", "POST", "api_print_batch_csv"),
-    ("/api/print_label", "POST", "api_print_label"),
-    ("/api/print_location_label", "POST", "api_print_location_label"),
     ("/api/print_queue/mark_printed", "POST", "api_print_queue_mark_printed"),
     ("/api/print_queue/pending", "GET", "api_print_queue_pending"),
     ("/api/print_queue/set_flag", "POST", "api_print_queue_set_flag"),
+    ("/api/print_queue/set_flags", "POST", "api_print_queue_set_flags"),  # Group 70.4 (f) bulk flag
     ("/api/printer_creds", "PUT", "api_put_printer_creds"),
     ("/api/printer_map", "GET", "api_printer_map"),
     ("/api/printer_map", "PUT", "api_put_printer_map"),
@@ -108,6 +107,9 @@ EXPECTED_ROUTES = [
     ("/api/filament/<int:fid>/stock_exclusion", "DELETE,POST", "api_filament_stock_exclusion"),  # Low stock: Excluded (2026-10-20)
     ("/api/state/buffer", "GET,POST", "api_state_buffer"),
     ("/api/state/queue", "GET,POST", "api_state_queue"),
+    ("/api/state/queue/add", "POST", "api_state_queue_add"),  # Group 70's review: FCC keeps the queue
+    ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
+    ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),

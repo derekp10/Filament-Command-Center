@@ -3126,8 +3126,8 @@ window.promptPrusamentMatched = (res) => {
 
     const queueBtn = ov.querySelector('#pm-queue-label');
     if (queueBtn) queueBtn.onclick = (e) => {
-        if (typeof window.addToQueueWithToast === 'function') {
-            window.addToQueueWithToast({ id: sid, type: 'spool', display: name });
+        if (typeof window.addToQueue === 'function') {
+            window.addToQueue({ id: sid, type: 'spool', display: name }, { say: true });
         }
         closeByPress(e);
     };
@@ -3776,7 +3776,28 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     }
     if (upper === 'CMD:PREV') { prevBuffer(); return; }
     if (upper === 'CMD:NEXT') { nextBuffer(); return; }
-    if (upper.startsWith('CMD:PRINT:')) { const parts = upper.split(':'); if (parts[2]) window.printLabel(parts[2]); return; }
+    // Group 70.3: the QR under a spool card's 🖨️ LABEL does what the button does: it
+    // adds that spool's label to the print queue. It called printLabel, February
+    // 2026's browser print, which wrote into an element no page had, and every scan
+    // ended in "Connection Error"; 70.3 removed it (git keeps it: d339e692).
+    if (upper.startsWith('CMD:PRINT:')) {
+        const m = upper.match(/^CMD:PRINT:0*([1-9]\d*)$/);
+        if (!m) {
+            showToast("That label QR couldn't be read: scan it again.", 'warning', 7000);
+            if (window.logClientEvent) {
+                const esc = window.escHtml || ((v) => String(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])));
+                window.logClientEvent(`⚠️ A card's label QR couldn't be read (${esc(text)}), so nothing was queued.`, 'WARNING');
+            }
+            return;
+        }
+        const sid = Number(m[1]);
+        if (typeof window.addToQueue === 'function'
+                && window.addToQueue({ id: sid, type: 'spool', display: `Spool #${sid}` }, { say: true })
+                && window.logClientEvent) {
+            window.logClientEvent(`🏷️ #${sid}'s label was queued from its card's QR.`, 'INFO');
+        }
+        return;
+    }
     // Group 39.9 — the CMD:CLEAR guard above, for the eject: its confirm
     // (requestConfirmation, z 1100) would open BEHIND the bulk panel (z 20000)
     // and swallow the scans meant for the session.
@@ -5099,49 +5120,7 @@ const triggerUndo = (opts = {}) => {
         .catch(e => console.error(e));
 };
 
-const printLabel = (sid) => {
-    showToast("🖨️ Requesting Label...");
-    setProcessing(true);
-    fetch('/api/print_label', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: sid })
-    })
-        .then(r => r.json())
-        .then(res => {
-            setProcessing(false);
-            if (!res.success) { showToast(res.msg || "Print Failed", "error"); return; }
-            if (res.method === 'csv') { showToast(res.msg, "success"); return; }
-            if (res.method === 'browser') {
-                const data = res.data;
-                if (!data || !data.filament) { showToast("Invalid Data", "error"); return; }
-                const fil = data.filament;
-                const extra = fil.extra || {};
-                const colorHex = fil.color_hex || '000000';
-                const rgb = hexToRgb(colorHex);
-                let typeStr = fil.material || "Unknown";
-                // Group 66.6: the server's one reading of the tags (window.fccFilamentAttrs).
-                const attrs = window.fccFilamentAttrs(extra.filament_attributes);
-                if (attrs.length > 0) typeStr = attrs.join(' ') + ' ' + typeStr;
-                const qrEl = document.getElementById('print-qr');
-                if (qrEl) {
-                    qrEl.innerHTML = "";
-                    new QRCode(qrEl, { text: `ID:${sid}`, width: 120, height: 120, correctLevel: QRCode.CorrectLevel.L });
-                }
-                document.getElementById('lbl-brand').innerText = fil.vendor ? fil.vendor.name : "Generic";
-                document.getElementById('lbl-color').innerText = extra.original_color ? extra.original_color.replace(/"/g, '') : fil.name;
-                document.getElementById('lbl-type').innerText = typeStr;
-                document.getElementById('lbl-hex').innerText = colorHex.toUpperCase();
-                document.getElementById('lbl-id').innerText = sid;
-                document.getElementById('lbl-rgb').innerText = `${rgb.r},${rgb.g},${rgb.b}`;
-                setTimeout(() => window.print(), 500);
-            }
-        })
-        .catch(e => { setProcessing(false); console.error(e); showToast("Connection Error", "error"); });
-};
-
 // EXPOSE GLOBALLY FOR LOC MANAGER
-window.printLabel = printLabel;
 window.renderBuffer = renderBuffer;
 window.prevBuffer = prevBuffer;
 window.nextBuffer = nextBuffer;

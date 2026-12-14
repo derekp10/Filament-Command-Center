@@ -52,7 +52,7 @@
             '⬇️ DEPOSIT HERE puts only the spool shown, clicked or its QR scanned. This place\'s own printed label puts your whole buffer here: a toolhead or other one-spool place takes only the top spool, and a box with slots or a printer asks where each spool goes.',
             'On a spool: ✋ PICK puts it in your buffer, ⏏️ EJECT or 🗑️ TRASH takes it out of this place after asking, ✏️ edits it, and 🖨️ adds its label to the print queue. A loaded spool\'s ↩️ RETURN SPOOL puts it back in its slot.',
             'A dryer box has 🔗 Slot → Toolhead Feeds (press Show): choose which toolhead each slot feeds, then 💾 Save Feeds. 🖨️ Print Location Label adds this place\'s label to the print queue, and its small QR opens bigger, to scan from the screen.',
-            'Scans while it is open: the QR on a slot\'s tile does what clicking that slot does, DEPOSIT HERE\'s QR what clicking it does, and this place\'s own label puts your buffer here, as above.',
+            'Scans while it is open: the QR on a slot\'s tile does what clicking that slot does, DEPOSIT HERE\'s QR what clicking it does, the QR under a spool\'s 🖨️ LABEL adds its label to the print queue, and this place\'s own label puts your buffer here, as above.',
             'In a box with slots, spools with no slot are under Unslotted Items. EJECT ALL in the ☢️ DANGER ZONE below them (or its QR) asks, then sends each back where it came from, or to Unassigned after one more question. A spool loaded on a toolhead stays.',
             '✅ Done / Sync closes the window, or goes back to the place you came from, and so does the QR beside it, whatever else is running.',
         ],
@@ -282,12 +282,14 @@
         title: 'Print Queue',
         match: { modal: 'queueModal' },
         lines: [
-            'The labels waiting to be printed: spools, filaments and places you queued.',
-            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from. When every file is written, the queue empties.',
-            'Overwrite CSV File (Clear Old) on: each file holds only this batch. Off: the batch is added after what each file already holds.',
+            'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
+            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
+            'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
             'Queueing a label also lists it in the 🏷️ Label Backlog, and sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
-            'When P-touch Editor (or another program) has a file open, that file can\'t be written and the queue stays: close it there, then send again. With Overwrite off, a file written the first time gets the batch twice.',
+            'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
+            'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the send had written, and the labels stay in the queue. Close it there, then send again.',
+            'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and sending again writes only the labels still in the queue, so no label is added to a file twice.',
         ],
     });
 

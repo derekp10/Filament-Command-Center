@@ -7,6 +7,11 @@ window.openBacklogModal = () => {
 };
 
 let lastBacklogHash = "";
+// Group 70's review (r3-1): each list read is numbered, and only the newest one sent is
+// drawn. Two reads could land the other way round (a dropdown put back after a scan
+// read twice), and the older one, drawn last, showed the list the scan's way under the
+// dropdown that had been put back.
+let _backlogSeq = 0;
 // Group 52.1a: set once a heartbeat has delivered the count (label_backlog).
 let _backlogCountFed = false;
 // The count the button shows, once one is known.
@@ -161,17 +166,19 @@ window.fetchBacklog = () => {
     // nothing else).
     const sentAt = _backlogNow();
     const whole = filter === 'all';
+    const seq = ++_backlogSeq;
     fetch(`/api/print_queue/pending?filter=${filter}&sort=${sort}`)
         .then(r => r.json())
         .then(data => {
             if (!data.success) {
                 _backlogAnswer(sentAt, null, 'spoolman');
-                _backlogReadFailed(`Error loading backlog: ${data.msg}`);
+                if (seq === _backlogSeq) _backlogReadFailed(`Error loading backlog: ${data.msg}`);
                 return;
             }
-            _backlogNotice('');
             const items = data.items;
             if (whole) _backlogAnswer(sentAt, items.length, null);
+            if (seq !== _backlogSeq) return;     // a newer read is out: it draws the list
+            _backlogNotice('');
 
             // --- HASH COMPARISON TO PREVENT UI WIGGLE ---
             const newHash = JSON.stringify(items);
@@ -205,6 +212,12 @@ window.fetchBacklog = () => {
                 const brand = f?.vendor?.name || 'Unknown';
                 const colorOrName = f?.name || f?.color_name || f?.extra?.original_color || 'Unknown';
                 const name = `${material} - ${colorOrName}`.trim();
+                // Group 70.4 (c): Spoolman's names are free text, and these went into
+                // the row's HTML raw: a name holding markup ("Robin's <Egg> & Blue")
+                // made real elements and lost its words. Escaped where they are put
+                // in; the browser decodes data-display when Queue Selected reads it,
+                // so the queue gets the whole name (and escapes it as it draws it).
+                const labelHtml = window.escHtml(`${brand} - ${name}`);
                 const date = item.registered ? new Date(item.registered).toLocaleDateString() : 'Unknown Date';
 
                 // Color Logic Matching inv_details.js Priority
@@ -223,7 +236,7 @@ window.fetchBacklog = () => {
                     <div class="cham-body d-flex justify-content-between align-items-center w-100 p-2" style="background: ${styles.inner}; border-radius: 8px; min-height: 75px;">
                         
                         <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
-                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${brand} - ${name}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
+                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${labelHtml}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
                             
                             <div class="d-flex align-items-center cursor-pointer flex-grow-1 text-truncate" onclick="window.openBacklogDetail(${item.id}, ${isSpool})" style="padding-left: 5px;">
                                 <div class="rounded-circle flex-shrink-0 me-3 shadow" style="min-width: 32px; height: 32px; background: ${styles.frame}; box-shadow: ${styles.border ? 'inset 0 0 0 2px #555' : 'none'}; border: 2px solid rgba(255,255,255,0.2);"></div>
@@ -242,8 +255,8 @@ window.fetchBacklog = () => {
                                             <span style="color:#aaa;">Added:</span> <strong style="color:#ccc;">${date}</strong>
                                         </div>
                                     </div>
-                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${brand} - ${name}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
-                                        ${brand} - ${name}
+                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${labelHtml}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
+                                        ${labelHtml}
                                     </div>
                                 </div>
                             </div>
@@ -268,7 +281,7 @@ window.fetchBacklog = () => {
         })
         .catch(e => {
             console.error(e);
-            _backlogReadFailed('Connection error fetching backlog.');
+            if (seq === _backlogSeq) _backlogReadFailed('Connection error fetching backlog.');
         });
 };
 
@@ -300,30 +313,21 @@ window.queueSelectedBacklog = () => {
     const checked = document.querySelectorAll('.backlog-chk:checked');
     if (checked.length === 0) return;
 
-    let added = 0;
-    checked.forEach(chk => {
-        const id = parseInt(chk.value);
-        const type = chk.getAttribute('data-type');
-        const display = chk.getAttribute('data-display');
-
-        // This relies on the updated addToQueue which safely skips duplicates
-        const wasAdded = window.addToQueue({ id: id, type: type, display: display });
-        if (wasAdded) added++;
-    });
+    // Every checked label in one go (Group 70.4 f): one flag request for them all,
+    // and these rows are flagged already, so the server writes nothing for them.
+    const items = Array.from(checked).map(chk => ({
+        id: parseInt(chk.value),
+        type: chk.getAttribute('data-type'),
+        display: chk.getAttribute('data-display'),
+    }));
+    const { added, already } = window.addManyToQueue(items);
 
     // Uncheck everything
     document.querySelectorAll('.backlog-chk').forEach(c => c.checked = false);
     document.getElementById('backlog-select-all').checked = false;
     window.updateBacklogQueueBtn();
 
-    if (added > 0) {
-        showToast(`Added ${added} items to Print Queue`, "success");
-        // Optionally open the print queue immediately?
-        // modals.backlogModal.hide();
-        // setTimeout(window.openQueueModal, 300);
-    } else {
-        showToast("Selected items are already in the Print Queue", "info");
-    }
+    window.queueSummaryToast(added, already, 'label');
 };
 
 window.markPrinted = (id, type) => {
@@ -352,6 +356,137 @@ window.markPrinted = (id, type) => {
             console.error(e);
         });
 };
+
+// Group 70.4 (d): a scan's letters on the Backlog's Type or Sort dropdown. The window
+// is kept open while each new label is scanned on (its help asks for that), and the
+// scan accumulator skips only text fields, so with the keyboard on a dropdown a scan's
+// letters moved it by the browser's typeahead ("ID:57" set Sort to "ID Descending",
+// "FIL:12" Type to "Filaments Only"), and the list was read again that way. Group 61's
+// rule for the location editor's dropdowns, through the same helpers
+// (window.fccSelectScan, inv_core.js): the keys typed on the focused dropdown are
+// noted, each with its value before it. At the Enter they are a scan when they hold a
+// ':' or '/' (no typeahead produces one), end in a burst, or jump to none of its
+// options; the dropdown then goes back to what it held before the scan's own first key,
+// with one toast, and the scan goes out without a person's jump just before it glued in
+// front. That is decided at the Enter, with every key in: before it, a slow scanner's
+// first letters look like a person's jump. From a ':' or a '/' on (no typeahead
+// produces one), the keys move the dropdown no more (the scan accumulator still reads
+// them: a prevented key is still its key). A person's jump and Enter stay a person's:
+// that Enter is kept from the accumulator, which would read the letters as a scan
+// ("Unknown code").
+//
+// Group 70's review: a burst is judged at the Enter, with the Enter's time, as the
+// location editor judges it (r3-2: three keys inside 150 ms were marked a scan as they
+// came, so a fast person's "spo" and Enter was put back, toasted and sent as a scan).
+// An Enter on a dropdown with no keys typed on it is the accumulator's only when it is
+// a scan (a scanner's burst, or a buffer that reads as one); a person's Enter after an
+// arrow or a held key is kept from it (r3-3: it sent the person's letters as a scan).
+// And the list isn't read for a change those keys make until they are judged (r3-1): a
+// scan's letters read the list their way and back, and the filtered read dropped the
+// ticks of the rows it left out. A person's pick is read once it is judged: at their
+// Enter, at a key that ends the run (an arrow, Tab), when the dropdown loses the
+// keyboard, or 2 s after their last key.
+const BACKLOG_SELECT_NAMES = { 'backlog-filter': 'Type', 'backlog-sort': 'Sort' };
+const _installBacklogSelectGuard = () => {
+    const modal = document.getElementById('backlogModal');
+    if (!modal || modal._fccSelectGuard) return;
+    modal._fccSelectGuard = true;
+    const RESET_MS = 2000;
+    const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+        'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
+    let run = null;   // { el, keys: [{ k, t, before }], scan }
+    // A change the run's keys made, waiting for them to be judged (r3-1), and the timer
+    // that reads it once the run has gone 2 s without a key.
+    let waiting = null;
+    let waitTimer = null;
+    const readNow = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        if (!waiting) return;
+        waiting = null;
+        window.fetchBacklog();
+    };
+    const dropWait = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        waiting = null;
+    };
+    const endRun = () => { run = null; readNow(); };
+    const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
+    // Before the dropdown's own onchange (fetchBacklog): a change made by keys not judged
+    // yet reads nothing now.
+    modal.addEventListener('change', (e) => {
+        const sel = e.target;
+        if (!run || run.el !== sel || !sel || !BACKLOG_SELECT_NAMES[sel.id]) return;
+        e.stopImmediatePropagation();
+        waiting = sel;
+        if (waitTimer) clearTimeout(waitTimer);
+        waitTimer = setTimeout(endRun, RESET_MS);
+    }, true);
+    modal.addEventListener('focusout', (e) => {
+        if (run && e.target === run.el) endRun();
+    });
+    modal.addEventListener('keydown', (e) => {
+        const sel = e.target;
+        const S = window.fccSelectScan;
+        if (!S || !sel || sel.tagName !== 'SELECT' || !BACKLOG_SELECT_NAMES[sel.id] || e.isComposing) return;
+        const now = Date.now();
+        if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
+            endRun();
+            return;
+        }
+        const ongoing = !!(run && run.el === sel && run.keys.length
+            && now - run.keys[run.keys.length - 1].t <= RESET_MS);
+        if (e.key === 'Enter') {
+            if (e.repeat) return;
+            const keys = ongoing ? run.keys : [];
+            const marked = ongoing && run.scan;
+            run = null;
+            if (!keys.length) {
+                readNow();
+                // A scanner set to end with CR LF sends a second Enter right after the
+                // scan's, which the accumulator marked (window.enterIsAScan's 100 ms): the
+                // scan's, with nothing left in the buffer to send.
+                const st = scanState();
+                if (st && st.lastScanEnterAt && now - st.lastScanEnterAt < 100) return;
+                const buf = st && typeof st.scanBuffer === 'string' ? st.scanBuffer.trim() : '';
+                if ((window.isScannerBurst && window.isScannerBurst()) || S.payload(buf)) return;   // a scan
+                e.preventDefault();                // a person's Enter: it presses nothing here
+                e.stopImmediatePropagation();
+                if (window.clearScanBuffer) window.clearScanBuffer();
+                return;
+            }
+            if (marked || S.burstAt(keys, now) || S.payload(S.textOf(keys))
+                || !S.matches(sel, S.searchOf(keys, keys.length))) {
+                const from = S.scanFrom(sel, keys);
+                // Put back, its change reads the list as it now shows; with nothing to put
+                // back, a change a person's jump before the scan made is read now.
+                if (S.putBack(sel, keys[from].before, BACKLOG_SELECT_NAMES[sel.id])) dropWait();
+                else readNow();
+                S.scanIsOnly(keys, from);
+                return;                        // the scan accumulator has it
+            }
+            readNow();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (window.clearScanBuffer) window.clearScanBuffer();
+            return;
+        }
+        if (e.key.length !== 1) return;
+        if (!ongoing) {
+            readNow();                         // an earlier run's change, past its 2 s
+            run = { el: sel, keys: [], scan: false };
+        }
+        run.keys.push({ k: e.key, t: now, before: sel.value });
+        if (run.scan || e.key === ':' || e.key === '/') {
+            run.scan = true;
+            e.preventDefault();
+        }
+    });
+};
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _installBacklogSelectGuard);
+} else {
+    _installBacklogSelectGuard();
+}
 
 // Initial count: the first heartbeat (100 ms after load) brings it. Fetch it here
 // only if no heartbeat has by then (Group 52.1a; it used to fetch the whole

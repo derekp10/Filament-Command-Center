@@ -2000,11 +2000,17 @@ def test_a_context_is_owned_at_its_birth_unless_its_test_means_devs_buffer(monke
     monkeypatch.setattr(conftest, "_BUFFER_TEST", [Plain()])
     persistent(None, "profile")
     in_its_own(None)
-    assert routed == ["**/api/state/buffer"] * 2
+    queue = ["**/api/state/queue", "**/api/state/queue/*"]
+    assert [p for p in routed if "buffer" in p] == ["**/api/state/buffer"] * 2
+    # And a print queue of its own (Group 70's review: FCC keeps the queue), every context.
+    assert [p for p in routed if "queue" in p] == queue * 2
+    assert len(routed) == 2 + 4
     monkeypatch.setattr(conftest, "_BUFFER_TEST", [Marked()])
     persistent(None, "profile")
     in_its_own(None)
-    assert routed == ["**/api/state/buffer"] * 2, "a test marked shared_buffer means dev's buffer"
+    assert [p for p in routed if "buffer" in p] == ["**/api/state/buffer"] * 2, \
+        "a test marked shared_buffer means dev's buffer"
+    assert [p for p in routed if "queue" in p] == queue * 4, "and never dev's print queue"
 
 
 # --- with the container ---------------------------------------------------------------------

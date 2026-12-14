@@ -1,13 +1,13 @@
 /* MODULE: PRINT QUEUE */
 console.log("🚀 Loaded Module: QUEUE");
 
-// Expose globally
-try {
-    window.labelQueue = JSON.parse(localStorage.getItem('fcc_label_queue')) || [];
-} catch (e) {
-    window.labelQueue = [];
-}
+// Expose globally. FCC keeps the queue (Group 70's review; the persistence layer at
+// the end of this file): the page starts empty and takes FCC's queue at its first poll.
+window.labelQueue = [];
 let labelQueue = window.labelQueue;
+// FCC's queue has been read once: until then the 🛒 Queue count keeps its "(–)"
+// placeholder, never a "(0)" that wasn't read (Group 57.3's rule).
+let _queueRead = false;
 
 // Modal Instances & Data
 let clearConfirmModal = null;
@@ -18,14 +18,14 @@ let multiSpoolData = []; // Store search results here
 // itself again whenever a button's text changes (titlebar_fit.js). Its word
 // and brackets are spans of their own, which the bar drops to show "🛒 0"
 // (Group 57.3; Settings -> Title bar buttons); its tooltip and accessible
-// name always say the words. From the
-// page's load it shows this browser's queue (Group 57 review, round 3): the
-// button kept the page's "(0)" until the server's queue differed from this
-// browser's, so a browser whose queue matched the server's read "(0)" with
-// labels queued.
+// name always say the words. It shows FCC's queue from its first read, which
+// the page asks for as it loads (Group 70's review: it showed this browser's own
+// saved copy, which could hold labels another browser had sent; Group 57 review,
+// round 3, had it paint from the load because it kept "(0)" until the server's
+// queue differed from this browser's).
 const _paintQueueCount = () => {
     const btn = document.getElementById('btn-queue-count');
-    if (!btn) return;
+    if (!btn || !_queueRead) return;
     const n = String(labelQueue.length);
     if (btn.dataset.countShown === n) return;
     btn.dataset.countShown = n;
@@ -37,18 +37,48 @@ const _paintQueueCount = () => {
 _paintQueueCount();
 document.addEventListener('DOMContentLoaded', _paintQueueCount);
 
+// Every change to the queue, this page's or one read from FCC: the count, the open
+// window's list (Group 70's review, r2-6: a label queued while the window was open,
+// by a card's QR say, wasn't listed there, and Send wrote it all the same), and the
+// event the audit panel redraws on.
+const _queueWindowOpen = () => {
+    const el = document.getElementById('queueModal');
+    return !!(el && el.classList.contains('show'));
+};
 window.updateQueueUI = () => {
-    localStorage.setItem('fcc_label_queue', JSON.stringify(labelQueue));
     _paintQueueCount();
+    if (_queueWindowOpen()) {
+        _renderQueueList();
+        _fetchQueueLive();
+    }
     document.dispatchEvent(new CustomEvent('inventory:queue-updated', { detail: { queue: labelQueue } }));
 };
 
-window.addToQueue = (item) => {
-    if (labelQueue.find(s => s.id === item.id && s.type === item.type)) {
-        // Silent return for bulk adds, generic toast handled by caller
+// How a toast names a queued label (Group 70.4 a): a spool "#57", a filament
+// "filament #12", a place its id.
+const _queueLabelName = (item) => {
+    const type = (item && item.type) || 'spool';
+    if (type === 'filament') return `filament #${item.id}`;
+    if (type === 'location') return String(item.id);
+    return `#${item.id}`;
+};
+
+// addToQueue(item, {say}) answers true when it queued the label, false when it was
+// queued already. Without `say` it toasts nothing, so a door that queues many labels
+// keeps its one summary; with `say: true` it says which (Group 70.4 a): every door
+// that queues one label passes it, where each toasted "added" whatever happened.
+// One label is one queue entry whatever form its id came in (57 or "57"): the same
+// key the queue window and the send use (_queueKey).
+window.addToQueue = (item, opts) => {
+    const say = !!(opts && opts.say);
+    if (!item.type) item.type = 'spool';
+    if (labelQueue.some(s => _queueKey(s) === _queueKey(item))) {
+        if (say) {
+            const name = _queueLabelName(item);
+            showToast(`${name.charAt(0).toUpperCase()}${name.slice(1)}'s label is already in the print queue.`, 'info', 4000);
+        }
         return false;
     }
-    if (!item.type) item.type = 'spool';
 
     // Auto-patch Spoolman flag for Backlog
     if (item.type === 'spool' || item.type === 'filament') {
@@ -75,14 +105,78 @@ window.addToQueue = (item) => {
 
     labelQueue.push(item);
     window.updateQueueUI();
+    _queueOp('/api/state/queue/add', { items: [_queueItem(item)] },
+        `FCC didn't answer, so ${_queueLabelName(item)}'s label may not be in the print queue. Check the 🛒 Queue.`);
+    if (say) showToast(`Added ${_queueLabelName(item)}'s label to the print queue.`, 'success', 4000);
     return true;
 };
 
-// Generic toast wrapper for single adds if needed
-window.addToQueueWithToast = (item) => {
-    if (addToQueue(item)) showToast(`Added ${item.type} to Print Queue`);
-    else showToast("Label already in queue", "info", 4000);
-}
+// Group 70.4 (f): several labels at once, for the doors that queue many (the
+// Backlog's Queue Selected, the filament window's Queue All, Find Multi-Spool's add,
+// the wizard's Queue all). Each label new to the queue joins it at once, and the
+// spools and filaments among them are flagged for the 🏷️ Label Backlog in ONE
+// request (/api/print_queue/set_flags), where each was a set_flag of its own (a read
+// and a write each, and the Backlog's rows are flagged already: the server writes
+// nothing for those). Answers {added, already}, toasting nothing on success, so each
+// door says its one summary (window.queueSummaryToast); what couldn't be flagged is
+// one 7 s warning in the server's words (the labels stay queued: only the Backlog
+// misses them), and no answer says FCC can't tell.
+window.addManyToQueue = (items) => {
+    let added = 0, already = 0;
+    const flag = [];
+    const fresh = [];
+    (Array.isArray(items) ? items : []).forEach((given) => {
+        if (!given || given.id == null) return;
+        const item = Object.assign({}, given, { type: given.type || 'spool' });
+        if (labelQueue.some(s => _queueKey(s) === _queueKey(item))) { already++; return; }
+        labelQueue.push(item);
+        fresh.push(_queueItem(item));
+        added++;
+        if (item.type === 'spool' || item.type === 'filament') flag.push({ id: item.id, type: item.type });
+    });
+    if (added) {
+        window.updateQueueUI();
+        _queueOp('/api/state/queue/add', { items: fresh },
+            `FCC didn't answer, so the ${added} label${added === 1 ? '' : 's'} just queued may not be in the print queue. Check the 🛒 Queue.`);
+    }
+    if (flag.length) {
+        const unsure = "FCC didn't answer, so it can't tell whether those labels were flagged for the "
+            + "🏷️ Label Backlog. Their labels are in the print queue all the same.";
+        const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                       body: JSON.stringify({ items: flag }) };
+        let sent;
+        try {
+            sent = window.fetchT ? window.fetchT('/api/print_queue/set_flags', opts, 60000)
+                : fetch('/api/print_queue/set_flags', opts);
+        } catch (e) {
+            sent = Promise.reject(e);     // never thrown into the door: its labels are queued
+        }
+        sent.then(r => r.json())
+            .then((data) => {
+                if (data && data.success) return;
+                showToast(`⚠️ ${(data && data.msg) || unsure}`, 'warning', 7000);
+            })
+            .catch((e) => {
+                console.error('Could not flag the labels:', e);
+                showToast(`⚠️ ${unsure}`, 'warning', 7000);
+            });
+    }
+    return { added, already };
+};
+
+// One summary for a door that queued several labels (Group 70.4 a / f): `noun` names
+// one ("spool label", "label"). Nothing at all to queue says nothing.
+window.queueSummaryToast = (added, already, noun) => {
+    const many = (n) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    if (added) {
+        showToast(`Added ${many(added)} to the print queue.`
+            + (already ? ` ${already} ${already === 1 ? 'was' : 'were'} in it already.` : ''), 'success', 4000);
+    } else if (already === 1) {
+        showToast(`That ${noun} is already in the print queue.`, 'info', 4000);
+    } else if (already) {
+        showToast(`All ${many(already)} are already in the print queue.`, 'info', 4000);
+    }
+};
 
 /* --- ONE ROW RENDERER (Group 48.1) ---
  *
@@ -134,7 +228,7 @@ const _queueRowHtml = (item, index) => {
         <li class="list-group-item bg-dark text-white border-secondary d-flex justify-content-between align-items-center fcc-queue-row"
             data-queue-key="${_queueEsc(_queueKey(item))}">
             <span class="d-flex align-items-center text-truncate">${swatch}<span class="me-2">${icon}</span>${idTag}<span class="fcc-queue-text text-truncate">${_queueEsc(text)}</span></span>
-            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" onclick="removeFromQueue(${index})" title="Remove from the queue">❌</button>
+            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" onclick="removeFromQueue(${index}, this)" title="Remove from the queue">❌</button>
         </li>`;
 };
 
@@ -197,10 +291,20 @@ window.openQueueModal = () => {
     if (modals.queueModal) modals.queueModal.show();
 };
 
-window.removeFromQueue = (index) => {
-    labelQueue.splice(index, 1);
-    _renderQueueList();
+// ❌ takes its row's label off (by the row's key: the list may have changed since it
+// was drawn). The list is drawn again at once, so the next row's ❌ comes under the
+// pointer, and the second press of a double click reaches nothing (Group 70's review,
+// critic-1: it took that next label off too, unasked).
+window.removeFromQueue = (index, btn) => {
+    const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
+    const key = row ? row.getAttribute('data-queue-key') : (labelQueue[index] ? _queueKey(labelQueue[index]) : null);
+    const at = key == null ? -1 : labelQueue.findIndex(i => _queueKey(i) === key);
+    if (at < 0) return;
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
+    labelQueue.splice(at, 1);
     window.updateQueueUI();
+    _queueOp('/api/state/queue/remove', { keys: [key] },
+        "FCC didn't answer, so that label may still be in the print queue. Check the 🛒 Queue.");
 };
 
 /* --- CLEAR CONFIRMATION --- */
@@ -218,68 +322,168 @@ window.closeClearConfirm = () => {
 
 window.executeClearQueue = () => {
     labelQueue.length = 0;
-    _renderQueueList();
     window.updateQueueUI();
+    _queueOp('/api/state/queue/clear', {},
+        "FCC didn't answer, so the print queue may not have been cleared. Check the 🛒 Queue.");
     showToast("Queue Cleared");
     if (clearConfirmModal) clearConfirmModal.hide();
 };
 
 // One send at a time (Group 62.3): the second press of a double click on 📄 Send, while
 // the first was still writing, sent the batch again.
+//
+// What leaves the queue (Group 70.1 / 70.2): each kind's answer names the labels whose
+// rows are in its file (`written`) and the ones Spoolman says are gone (`gone`), and
+// exactly those leave; every other label stays, so the next send sends only what is
+// left. It emptied the whole queue only when every kind was written, so a send that
+// wrote spools and was refused the locations file kept the spools too, and the next
+// send, with Overwrite off, added them to their file a second time. And a send that
+// "succeeded" past a spool FCC couldn't read emptied the queue of that unwritten label.
+// An answer from an older FCC (no `written`) keeps the old rule: its success meant
+// every label of the kind. No answer at all keeps the kind, saying FCC can't tell.
 let _queueSending = false;
+// When the last send's answers were all in (the page's own clock). A press under 700 ms
+// after it is the second press of a double click (Group 62.3's rule): a send that
+// left labels in the queue keeps the window open under the pointer.
+let _queueSentAt = -Infinity;
+const QUEUE_RESEND_MS = 700;
+const _queueClock = () => ((typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+    ? performance.now() : Date.now());
+const QUEUE_FILES = { spool: 'labels_spool.csv', filament: 'labels_swatch.csv', location: 'labels_locations.csv' };
+const QUEUE_NOUNS = { spool: 'spool', filament: 'swatch', location: 'location' };
+
+const _paintSendButton = (sending) => {
+    const btn = document.getElementById('btn-queue-send');
+    if (!btn) return;
+    if (sending) {
+        if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent;
+        btn.textContent = '📄 Sending…';
+        btn.setAttribute('aria-disabled', 'true');
+        btn.setAttribute('aria-busy', 'true');
+    } else {
+        if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
+        btn.removeAttribute('aria-disabled');
+        btn.removeAttribute('aria-busy');
+    }
+};
+
+// The words for a kind FCC sent no answer for (the request failed, or what came back
+// wasn't FCC's answer, or the page stopped waiting). FCC may still be writing it: each
+// label it writes leaves FCC's queue by itself, and a send waits for one of its kind
+// still running, then writes only the labels still queued, so a resend never adds a
+// label twice (Group 70's review, r2-3: the page said to look in the file, which a
+// slow send hadn't written yet, and the resend added every label a second time).
+// With Overwrite on the next send replaces the file, so its words say to print it.
+const _noAnswerWords = (mode, overwrite) => {
+    const noun = QUEUE_NOUNS[mode] || mode;
+    const file = QUEUE_FILES[mode] || 'its file';
+    const head = `FCC hasn't answered about the ${noun} labels yet: it may still be writing ${file}. Each label it writes leaves the queue by itself`;
+    return overwrite
+        ? `${head}. With Overwrite on, the next send replaces ${file}, so print what it holds first.`
+        : `${head}, and sending again adds only the labels still in the queue.`;
+};
+
 window.printQueueCSV = () => {
     if (labelQueue.length === 0 || _queueSending) return;
+    if (_queueClock() - _queueSentAt < QUEUE_RESEND_MS) return;
     _queueSending = true;
+    _paintSendButton(true);
     const overwrite = document.getElementById('chk-overwrite-csv').checked;
 
-    const spools = labelQueue.filter(i => i.type === 'spool').map(i => i.id);
-    const filaments = labelQueue.filter(i => i.type === 'filament').map(i => i.id);
-    const locations = labelQueue.filter(i => i.type === 'location').map(i => i.id);
+    const byKind = { spool: [], filament: [], location: [] };
+    labelQueue.forEach(i => {
+        const kind = i.type || 'spool';
+        if (byKind[kind]) byKind[kind].push(i.id);
+    });
 
-    const sendBatch = (ids, mode) => {
-        return fetch('/api/print_batch_csv', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: ids, mode: mode, clear_old: overwrite })
-        })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) { showToast(`✅ ${mode} Batch Saved!`); return true; }
-                // Error toasts ride ≥7s so a failed export — most often the CSV
-                // locked by P-touch (or another program) — doesn't slip past
-                // while the user is blind-scanning. res.msg already names the
-                // file, so no mode prefix. The backend also logs it.
-                else { showToast(`❌ ${res.msg}`, "error", 7000); return false; }
-            })
-            .catch(e => { showToast(`❌ Label export failed — connection error`, "error", 7000); return false; });
-    };
+    // FCC reads each label from Spoolman before it writes (up to 3 s each), so a send
+    // of many labels to a slow Spoolman takes a while; after 3 minutes the page stops
+    // waiting and says it can't tell, rather than leaving Send on "Sending…" for good.
+    const sendOpts = (ids, mode) => ({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: ids, mode: mode, clear_old: overwrite, from_queue: true })
+    });
+    const sendBatch = (ids, mode) => (window.fetchT
+        ? window.fetchT('/api/print_batch_csv', sendOpts(ids, mode), 180000)
+        : fetch('/api/print_batch_csv', sendOpts(ids, mode)))
+        .then(r => r.json())
+        .then(res => ({ mode, ids, res: (res && typeof res === 'object') ? res : null }))
+        .catch(() => ({ mode, ids, res: null }));
 
-    const promises = [];
-    if (spools.length > 0) promises.push(sendBatch(spools, 'spool'));
-    if (filaments.length > 0) promises.push(sendBatch(filaments, 'filament'));
-    if (locations.length > 0) promises.push(sendBatch(locations, 'location'));
+    const promises = Object.keys(byKind).filter(k => byKind[k].length > 0)
+        .map(k => sendBatch(byKind[k], k));
 
     Promise.all(promises).then(results => {
-        if (results.every(r => r === true)) {
-            labelQueue.length = 0;
-            _renderQueueList();
+        const leaving = new Set();
+        results.forEach(({ mode, ids, res }) => {
+            if (!res) {
+                const words = _noAnswerWords(mode, overwrite);
+                // Error toasts ride ≥7s so a failed export doesn't slip past while the
+                // user is blind-scanning; FCC never saw this one, so the page logs it.
+                showToast(`⚠️ ${words}`, 'warning', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${words}`, 'WARNING');
+                return;
+            }
+            const gone = Array.isArray(res.gone) ? res.gone : [];
+            // Labels that had left FCC's queue before this send (another send wrote
+            // them): FCC wrote them no second time, and they leave this list too.
+            const notQueued = Array.isArray(res.not_queued) ? res.not_queued : [];
+            let left;
+            if (Array.isArray(res.written)) left = res.written.concat(gone.map(g => g.id), notQueued);
+            else left = res.success ? ids : [];
+            left.forEach(id => leaving.add(_queueKey({ type: mode, id })));
+            // res.msg names the file and every label that left unwritten; the server
+            // logs each outcome itself.
+            if (res.success && !gone.length && !notQueued.length
+                    && !(res.files || []).some(f => f && f.emptied === false)) {
+                showToast(`✅ ${res.msg || `${QUEUE_NOUNS[mode] || mode} labels saved`}`, 'success', 4000);
+            } else if (res.success) {
+                showToast(`⚠️ ${res.msg}`, 'warning', 7000);
+            } else {
+                showToast(`❌ ${res.msg || 'The labels were not written.'}`, 'error', 7000);
+            }
+        });
+        // FCC took these off its own queue as it wrote them (from_queue): this page
+        // takes them off its list, and sends nothing.
+        if (leaving.size) {
+            for (let i = labelQueue.length - 1; i >= 0; i--) {
+                if (leaving.has(_queueKey(labelQueue[i]))) labelQueue.splice(i, 1);
+            }
             window.updateQueueUI();
+        }
+        if (labelQueue.length === 0) {
             modals.queueModal.hide();
             // The window closes under the pointer: the second press of a double click
             // on Send reaches nothing behind it (Group 62.3).
             if (window.fccShieldNextPress) window.fccShieldNextPress();
         }
-    }).finally(() => { _queueSending = false; });
+    }).finally(() => {
+        _queueSending = false;
+        _queueSentAt = _queueClock();
+        _paintSendButton(false);
+    });
 };
 
 /* --- MULTI-SPOOL FEATURE (Modal Version) --- */
+// Group 70.4 (b): the server reads the spool list strictly, and a list it couldn't
+// read is never "none found" (it answered [] for both, and the page said "No
+// Multi-Spool Filaments Found" when Spoolman hadn't answered).
+const _multiSpoolSays = (words) => {
+    showToast(`⚠️ ${words}`, 'warning', 7000);
+    if (window.logClientEvent) window.logClientEvent(`⚠️ Find Multi-Spool Filaments: ${words}`, 'WARNING');
+};
 window.findMultiSpoolFilaments = () => {
     setProcessing(true);
     fetch('/api/get_multi_spool_filaments')
-        .then(r => r.json())
-        .then(data => {
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
             setProcessing(false);
-            if (data.length === 0) { showToast("No Multi-Spool Filaments Found", "info"); return; }
+            if (!ok || !Array.isArray(data)) {
+                _multiSpoolSays("Couldn't read the spools from Spoolman, so FCC couldn't look for filaments with several spools. Try again in a moment.");
+                return;
+            }
+            if (data.length === 0) { showToast("No filament has two or more spools in stock.", "info", 4000); return; }
 
             // Store data for the modal action
             multiSpoolData = data;
@@ -300,27 +504,24 @@ window.findMultiSpoolFilaments = () => {
                 multiSpoolModal.show();
             }
         })
-        .catch(() => { setProcessing(false); showToast("Search Error", "error"); });
+        .catch(() => {
+            setProcessing(false);
+            _multiSpoolSays("FCC didn't answer, so the search didn't run. Try again in a moment.");
+        });
 };
 
 window.executeMultiSpoolAdd = () => {
     if (!multiSpoolData || multiSpoolData.length === 0) return;
 
-    let added = 0;
+    // Every spool's label in one go (Group 70.4 f): one flag request for them all.
+    const items = [];
     multiSpoolData.forEach(fil => {
-        fil.spool_ids.forEach(sid => {
-            // Re-using addToQueue logic
-            if (window.addToQueue({
-                id: sid,
-                type: 'spool',
-                display: `${fil.display} (ID:${sid})`
-            })) {
-                added++;
-            }
-        });
+        fil.spool_ids.forEach(sid => items.push({ id: sid, type: 'spool', display: `${fil.display} (ID:${sid})` }));
     });
-
-    showToast(`Added ${added} spools!`);
+    const { added, already } = window.addManyToQueue(items);
+    // One summary (Group 70.4 a): it said "Added 0 spools!" when every label was
+    // queued already.
+    window.queueSummaryToast(added, already, 'spool label');
 
     // Close Multi Modal
     if (multiSpoolModal) multiSpoolModal.hide();
@@ -333,27 +534,101 @@ window.closeMultiSpoolModal = () => {
     if (multiSpoolModal) multiSpoolModal.hide();
 };
 
-/* --- PERSISTENCE LAYER ---
+/* --- PERSISTENCE LAYER (Group 70's review) ---
  *
- * L23 — without a suppression window the user-clear path lost a race:
- *   T-1.95s  loadQueue GET issued (server still has CR-CART-2)
- *   T+0      user clicks Clear → labelQueue=[], persistQueue POSTs []
- *   T+0.05s  the stale GET response arrives → labelQueue replaced with
- *            server's pre-clear payload → CR-CART-2 reappears.
- * Tracking the last-write timestamp lets loadQueue ignore any response
- * whose request was issued before the most recent local mutation.
+ * FCC keeps the queue (print_queue_store.py, data/print_queue.json), across restarts.
+ * This page sends each change, never its whole list: add, remove and clear, and the
+ * send itself (from_queue), which takes the labels it wrote off FCC's queue. Every
+ * 2 s it reads FCC's queue. Every answer carries FCC's revision ("<boot>:<n>"): one
+ * older than an answer this page has taken is dropped (a poll sent before a change
+ * and answered after it), and a poll answered while a change of this page's is on
+ * its way is dropped too (that change's own answer brings FCC's queue).
+ *
+ * It used to keep its own copy in localStorage and post its whole list at each
+ * change, and its first poll put that copy back whenever FCC's list was empty. So a
+ * label another browser had sent came back from a stale copy and was printed again
+ * (r2-1), an FCC restart emptied the queue of every open page for good (r2-4), and two
+ * windows wrote over each other's changes (r2-5). The copy a browser saved before FCC
+ * kept the queue goes to FCC once, at the first load after the update, while FCC has
+ * no queue file yet (its X-FCC-Queue-Kept header says no), and is then forgotten.
  */
-let lastPersistAt = 0;
-const persistQueue = () => {
-    lastPersistAt = Date.now();
-    fetch('/api/state/queue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ queue: labelQueue })
-    }).catch(e => console.warn("Queue Save Failed", e));
+const QUEUE_SAVED_KEY = 'fcc_label_queue';
+let _queueRev = null;          // {boot, n} of the newest answer taken
+let _queueOpsOut = 0;          // this page's changes on their way to FCC
+let _queueSavedHandled = false;
+
+// What FCC keeps of a label.
+const _queueItem = (item) => ({ id: item.id, type: item.type || 'spool', display: item.display == null ? '' : String(item.display) });
+
+const _parseQueueRev = (rev) => {
+    const m = /^(.*):(\d+)$/.exec(String(rev == null ? '' : rev));
+    return m ? { boot: m[1], n: Number(m[2]) } : null;
 };
 
-let queueInitialLoad = true;
+// Take FCC's queue as this page's, unless the answer is older than one taken already.
+const _adoptQueue = (items, revText) => {
+    const rev = _parseQueueRev(revText);
+    if (rev && _queueRev && rev.boot === _queueRev.boot && rev.n < _queueRev.n) return false;
+    if (rev) _queueRev = rev;
+    const firstRead = !_queueRead;
+    _queueRead = true;
+    if (JSON.stringify(labelQueue) !== JSON.stringify(items)) {
+        labelQueue.length = 0;
+        items.forEach(item => labelQueue.push(item));
+        window.updateQueueUI();
+    } else if (firstRead) {
+        _paintQueueCount();
+    }
+    return true;
+};
+
+// One change, sent to FCC. Its answer is FCC's queue as it is now. No answer leaves
+// the page's own change on screen until the next poll reads FCC's, and says so.
+const _queueOp = (path, body, failWords) => {
+    _queueOpsOut += 1;
+    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
+    let sent;
+    try {
+        sent = window.fetchT ? window.fetchT(path, opts, 15000) : fetch(path, opts);
+    } catch (e) {
+        sent = Promise.reject(e);
+    }
+    return Promise.resolve(sent)
+        .then(r => r.json())
+        .then((data) => {
+            if (data && Array.isArray(data.queue)) _adoptQueue(data.queue, data.rev);
+            else throw new Error('no queue in the answer');
+            return data;
+        })
+        .catch((e) => {
+            console.warn('Queue change failed', e);
+            if (failWords) {
+                showToast(`⚠️ ${failWords}`, 'warning', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${failWords}`, 'WARNING');
+            }
+            return null;
+        })
+        .finally(() => { _queueOpsOut = Math.max(0, _queueOpsOut - 1); });
+};
+
+// The copy this browser saved before FCC kept the queue: given to FCC once, while FCC
+// has no queue file yet, and forgotten either way.
+const _handleSavedQueue = (kept) => {
+    _queueSavedHandled = true;
+    let saved = null;
+    try {
+        saved = JSON.parse(window.localStorage.getItem(QUEUE_SAVED_KEY));
+    } catch (e) {
+        saved = null;
+    }
+    try {
+        window.localStorage.removeItem(QUEUE_SAVED_KEY);
+    } catch (e) { /* storage this browser refuses: nothing to forget */ }
+    if (kept === 'no' && Array.isArray(saved) && saved.length) {
+        _queueOp('/api/state/queue/add', { items: saved.filter(i => i && i.id != null).map(_queueItem) }, null);
+    }
+};
+
 let _loadQueueInflight = false;
 const loadQueue = () => {
     // In-flight guard (L28): loadQueue polls /api/state/queue every 2s — the
@@ -362,43 +637,21 @@ const loadQueue = () => {
     // tick while one is already outstanding; reset in .finally().
     if (_loadQueueInflight) return;
     _loadQueueInflight = true;
-    const issuedAt = Date.now();
     fetch('/api/state/queue')
-        .then(r => r.json())
-        .then(data => {
-            // Drop responses to requests that pre-date the most recent
-            // local mutation — they reflect the server's old state and
-            // would clobber the user's just-applied change.
-            if (issuedAt < lastPersistAt) return;
-            if (Array.isArray(data)) {
-                const currentStr = JSON.stringify(labelQueue);
-                const serverStr = JSON.stringify(data);
-
-                if (currentStr !== serverStr) {
-                    // [ALEX BUGFIX]: If the server restarted, it sets GLOBAL_QUEUE to `[]`.
-                    // If this client holds a localStorage queue on initial load, re-seed the server!
-                    if (queueInitialLoad && serverStr === '[]' && labelQueue.length > 0) {
-                        persistQueue();
-                    } else {
-                        labelQueue.length = 0;
-                        data.forEach(item => labelQueue.push(item));
-
-                        _paintQueueCount();
-
-                        if (modals.queueModal && document.getElementById('queueModal').classList.contains('show')) {
-                            // Group 48.1: redraw, reading only labels new to the open window.
-                            _renderQueueList();
-                            _fetchQueueLive();
-                        }
-                    }
-                }
-                queueInitialLoad = false;
-            }
+        .then(r => r.json().then((data) => {
+            const h = (r && r.headers && typeof r.headers.get === 'function') ? r.headers : null;
+            return { data, rev: h ? h.get('X-FCC-Queue-Rev') : null, kept: h ? h.get('X-FCC-Queue-Kept') : null };
+        }))
+        .then(({ data, rev, kept }) => {
+            if (!Array.isArray(data)) return;
+            if (!_queueSavedHandled) _handleSavedQueue(kept);
+            if (_queueOpsOut > 0) return;      // a change of this page's brings FCC's queue
+            _adoptQueue(data, rev);
         })
         .catch(e => console.warn("Queue Load Failed", e))
         .finally(() => { _loadQueueInflight = false; });
 };
 
-document.addEventListener('inventory:queue-updated', persistQueue);
 setInterval(loadQueue, 2000);
-document.addEventListener('DOMContentLoaded', loadQueue);
+// The first read as the page loads, so the count shows FCC's queue at once.
+setTimeout(loadQueue, 0);

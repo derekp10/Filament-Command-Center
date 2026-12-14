@@ -14,6 +14,7 @@ Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
 import html
+import re
 import requests  # type: ignore
 
 import state  # type: ignore
@@ -226,6 +227,19 @@ def api_print_queue_set_flag():
         state.add_log_entry(f"🏷️ {msg}", "INFO", "00ccff")
         return jsonify({"success": True, "msg": msg})
 
+    def _flagged_already(noun, archived=False):
+        """Group 70.4 (f): a label whose flag is up already writes nothing (the audit's
+        rule, logic._audit_mark_label): a queue add re-wrote every Backlog row's flag,
+        a read and a write each. A Flag again says so in words, with no log line."""
+        if not say:
+            return jsonify({"success": True, "already": True})
+        if archived:
+            msg = (f"{noun} #{item_id} is flagged for a new label already, but it is archived, so the "
+                   f"🏷️ Label Backlog doesn't list it: it shows there once the spool is back in stock.")
+        else:
+            msg = f"{noun} #{item_id} is flagged for a new label already, so it is in the 🏷️ Label Backlog."
+        return jsonify({"success": True, "already": True, "msg": msg})
+
     def _newer_record(noun, kind, rec):
         """A Flag again whose line named an older record of this number: nothing is
         written (L7). None when the times agree, or either side has none."""
@@ -278,6 +292,8 @@ def api_print_queue_set_flag():
             newer = _newer_record("Spool", "spool", sd)
             if newer is not None:
                 return newer
+            if spoolman_api.label_flag(sd.get('extra')) is True:
+                return _flagged_already("Spool", archived=bool(sd.get('archived')))
             ex = sd.get('extra', {})
             ex['needs_label_print'] = True
             if spoolman_api.update_spool(item_id, {'extra': ex}):
@@ -296,6 +312,8 @@ def api_print_queue_set_flag():
             newer = _newer_record("Filament", "filament", fd)
             if newer is not None:
                 return newer
+            if spoolman_api.label_flag(fd.get('extra')) is True:
+                return _flagged_already("Filament")
             ex = fd.get('extra', {})
             ex['needs_label_print'] = True
             if spoolman_api.update_filament(item_id, {'extra': ex}):
@@ -311,6 +329,133 @@ def api_print_queue_set_flag():
     except Exception as e:
         state.logger.error(f"Error setting needs_label_print: {e}")
         return jsonify({"success": False, "msg": str(e)})
+
+# Group 70.4 (f): the most labels one bulk add may flag in one request.
+_SET_FLAGS_MAX = 500
+
+
+def _flag_id(raw):
+    """A label's id as the bulk flag takes it: a whole number, or ASCII digits; None for
+    anything else (a bool, a legacy id, a fraction). Only 0-9 (the review of Group 70,
+    r1-5): str.isdigit() took '²', which int() then refused, an HTML 500, and read
+    '٥٧' as spool 57."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() and raw >= 0 else None
+    if isinstance(raw, str) and re.fullmatch(r'[0-9]+', raw.strip()):
+        return int(raw.strip())
+    return None
+
+
+def _flag_write(kind, num):
+    """One label's flag raised for the bulk route (Group 70.4 f): (True, None) once it
+    landed, else (False, {msg, unsure?}). The flag alone, as
+    /api/filament/<fid>/flag_spool_labels writes it: update_spool and update_filament
+    merge it into the record's extras. A write whose answer was lost is read back
+    (set_flag's rule, Group 69's review, C6): landed counts; one FCC can't settle is
+    said as such, never as a refusal."""
+    noun = "Spool" if kind == 'spool' else "Filament"
+    if kind == 'spool':
+        ok = spoolman_api.update_spool(num, {'extra': {'needs_label_print': True}})
+    else:
+        ok = spoolman_api.update_filament(num, {'extra': {'needs_label_print': True}})
+    if ok:
+        return True, None
+    err = spoolman_api.LAST_SPOOLMAN_ERROR
+    state.logger.error(f"set_flags: {kind} {num} update failed: {err or 'no error text'}")
+    if spoolman_api.write_may_have_landed(err):
+        if kind == 'spool':
+            rec, _answered = spoolman_api.get_spool_answer(num)
+        else:
+            rec, _answered = spoolman_api.get_filament_answer(num)
+        if spoolman_api.is_record_of(rec, num) and spoolman_api.label_flag(rec.get('extra')) is True:
+            state.logger.warning(f"set_flags: {kind} {num}'s write landed, though its answer was lost")
+            return True, None
+        why = f" ({spoolman_api.refusal_words(err).rstrip('.')})" if err else ""
+        return False, {"msg": f"FCC couldn't tell whether {noun.lower()} #{num} was flagged for a new label{why}.",
+                       "unsure": True}
+    words = spoolman_api.refusal_words(err or "Spoolman rejected the update").rstrip('.')
+    return False, {"msg": f"{noun} #{num} wasn't flagged for a new label: {words}."}
+
+
+@app.route('/api/print_queue/set_flags', methods=['POST'])
+def api_print_queue_set_flags():
+    """Group 70.4 (f): flag several labels as needing a new label in ONE request, for
+    the doors that queue many at once (the Backlog's Queue Selected, the filament
+    window's Queue All, Find Multi-Spool's add, the wizard's Queue all:
+    window.addManyToQueue). Each label was a /api/print_queue/set_flag of its own, a
+    read and a write each (about three Spoolman requests a label), and the Backlog's
+    rows are flagged already. Here the spools are read in one list read (archived ones
+    included; a spool it doesn't list is read on its own, as each filament is), a label
+    flagged already writes nothing (set_flag's rule), and each other is written by
+    _flag_write.
+
+    Body {items: [{id, type}]}: spool or filament ids, at most 500. Answers {success,
+    flagged, already, failed: [{id, type, msg, unsure?}]}: success when nothing
+    failed; else `msg`, what wasn't flagged in words (three at most, then a count),
+    and one WARNING Activity Log line naming each (a single add writes none: its toast
+    is its only trace). A malformed body is a 400, nothing read."""
+    data = request.get_json(silent=True)
+    items = data.get('items') if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return jsonify({"success": False, "msg": "Nothing to flag: send {items: [{id, type}]}."}), 400
+    if len(items) > _SET_FLAGS_MAX:
+        return jsonify({"success": False,
+                        "msg": f"Too many labels at once: flag at most {_SET_FLAGS_MAX} in one request."}), 400
+    wanted = []
+    for it in items:
+        kind = it.get('type') if isinstance(it, dict) else None
+        num = _flag_id(it.get('id')) if isinstance(it, dict) else None
+        if kind not in ('spool', 'filament') or num is None:
+            return jsonify({"success": False,
+                            "msg": "Each label needs a spool or filament id and its type, so nothing was flagged."}), 400
+        if (kind, num) not in wanted:
+            wanted.append((kind, num))
+
+    listed = {}
+    if any(kind == 'spool' for kind, _num in wanted):
+        spools, why = spoolman_api.read_spool_list(allow_archived=True)
+        if spools is None:
+            state.logger.warning(f"set_flags: couldn't read the spool list, so each spool is read on its own: {why}")
+        else:
+            for rec in spools:
+                rid = rec.get('id') if isinstance(rec, dict) else None
+                if isinstance(rid, int) and not isinstance(rid, bool):
+                    listed[rid] = rec
+
+    flagged, already, failed = [], [], []
+    for kind, num in wanted:
+        rec = listed.get(num) if kind == 'spool' else None
+        if rec is None:
+            rec, why = _queue_item(kind, num)
+            if rec is None:
+                failed.append({"id": num, "type": kind, "msg": why})
+                continue
+        if spoolman_api.label_flag(rec.get('extra')) is True:
+            already.append({"id": num, "type": kind})
+            continue
+        landed, said = _flag_write(kind, num)
+        if landed:
+            flagged.append({"id": num, "type": kind})
+        else:
+            failed.append(dict({"id": num, "type": kind}, **said))
+
+    answer = {"success": not failed, "flagged": flagged, "already": already, "failed": failed}
+    if failed:
+        tail = " Their labels are in the print queue all the same."
+        shown = " ".join(f["msg"] for f in failed[:3])
+        more = len(failed) - 3
+        if more > 0:
+            shown += (f" And {more} more label{'s' if more != 1 else ''} weren't flagged: "
+                      f"the Activity Log names each.")
+        answer["msg"] = shown + tail
+        state.add_log_entry(
+            "🏷️ " + state.esc(" ".join(f["msg"] for f in failed) + tail), "WARNING", "ffaa00")
+    return jsonify(answer)
+
 
 @app.route('/api/filament/<fid>/flag_spool_labels', methods=['POST'])
 def api_flag_spool_labels(fid):

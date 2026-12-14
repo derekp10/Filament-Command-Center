@@ -5054,16 +5054,13 @@ window.wizardRenderPostSaveQueueActions = (mode, createdSpoolsArg, editSpoolId) 
             btn.classList.add('btn-success');
             btn.disabled = true;
         };
+        // The queue's own words say whether it was added or was queued already (Group 70's
+        // review, r4-6: its own check compared ids strictly, so a label queued as 57 read
+        // "Queued label for Spool #57" again from a spool whose id came as "57").
         btn.addEventListener('click', (ev) => {
             ev.preventDefault();
             if (typeof window.addToQueue !== 'function') return;
-            if (Array.isArray(window.labelQueue) && window.labelQueue.find(q => q.id === sid && q.type === 'spool')) {
-                if (typeof showToast === 'function') showToast(`Spool #${sid} already in queue`, 'info', 2000);
-                markQueued();
-                return;
-            }
-            window.addToQueue({ id: sid, type: 'spool', display: queueText(sid) });
-            if (typeof showToast === 'function') showToast(`Queued label for Spool #${sid}`, 'success', 2500);
+            window.addToQueue({ id: sid, type: 'spool', display: queueText(sid) }, { say: true });
             markQueued();
         });
         return { btn, markQueued };
@@ -5102,25 +5099,15 @@ window.wizardRenderPostSaveQueueActions = (mode, createdSpoolsArg, editSpoolId) 
         allBtn.innerText = `🖨️ Queue All (${createdSpools.length})`;
         allBtn.addEventListener('click', (ev) => {
             ev.preventDefault();
-            if (typeof window.addToQueue !== 'function') return;
-            let added = 0, already = 0;
-            createdSpools.forEach(sid => {
-                if (!sid) return;
-                if (Array.isArray(window.labelQueue) && window.labelQueue.find(q => q.id === sid && q.type === 'spool')) {
-                    already++;
-                    return;
-                }
-                window.addToQueue({ id: sid, type: 'spool', display: queueText(sid) });
-                added++;
-            });
+            if (typeof window.addManyToQueue !== 'function') return;
+            // Every new spool's label in one go (Group 70.4 f): one flag request for them all.
+            const { added, already } = window.addManyToQueue(createdSpools.filter(Boolean).map(sid => (
+                { id: sid, type: 'spool', display: queueText(sid) })));
             chips.forEach(c => c.markQueued());
             allBtn.classList.remove('btn-info');
             allBtn.classList.add('btn-success');
             allBtn.disabled = true;
-            if (typeof showToast === 'function') {
-                const extra = already ? ` (${already} already queued)` : '';
-                showToast(`Queued ${added} label${added === 1 ? '' : 's'}${extra}`, 'success', 3000);
-            }
+            if (window.queueSummaryToast) window.queueSummaryToast(added, already, 'spool label');
         });
         actionRow.appendChild(allBtn);
     }

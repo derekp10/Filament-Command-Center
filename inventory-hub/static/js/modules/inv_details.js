@@ -468,8 +468,7 @@ const openFilamentDetails = (fid, silent = false) => {
                 const btnQueueSwatch = document.getElementById('btn-fil-print-action');
                 if (btnQueueSwatch) {
                     btnQueueSwatch.onclick = () => {
-                        addToQueue({ id: d.id, type: 'filament', display: d.name });
-                        showToast('Label added to print queue!', 'success');
+                        addToQueue({ id: d.id, type: 'filament', display: d.name }, { say: true });
                     };
                 }
 
@@ -575,7 +574,7 @@ const openFilamentDetails = (fid, silent = false) => {
                                     📥
                                 </button>
                                 <button class="btn btn-sm btn-outline-info py-0 px-2" 
-                                    onclick="window.addToQueue({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} }); showToast('Added to Queue');" 
+                                    onclick="window.addToQueue({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} }, { say: true });" 
                                     title="Send to Print Queue">
                                     🖨️
                                 </button>
@@ -589,25 +588,17 @@ const openFilamentDetails = (fid, silent = false) => {
                             if (btnQueueAll) {
                                 btnQueueAll.style.display = 'block';
                                 btnQueueAll.onclick = () => {
-                                    let added = 0;
-                                    spools.forEach(s => {
-                                        // Prevent duplicates
-                                        if (!window.labelQueue.find(q => q.id === s.id && q.type === 'spool')) {
-                                            window.addToQueue({ id: s.id, type: 'spool', display: `${d.name} (ID:${s.id})` });
-                                            added++;
-                                        }
-                                    });
-                                    if (added > 0) {
-                                        // Group 17.2: don't auto-open the queue modal here.
-                                        // Auto-opening interrupted users who wanted to keep
-                                        // adding labels from other filaments/spools without
-                                        // closing the queue panel each time. The toast carries
-                                        // enough confirmation; the queue is reachable via the
-                                        // existing top-bar button when the user actually wants it.
-                                        showToast(`Queued ${added} label${added === 1 ? '' : 's'} — open Print Queue to review`, 'success', 4000);
-                                    } else {
-                                        showToast("All spools already in queue", "info");
-                                    }
+                                    // Every spool's label in one go (Group 70.4 f): one flag
+                                    // request for them all.
+                                    const { added, already } = window.addManyToQueue(spools.map(s => (
+                                        { id: s.id, type: 'spool', display: `${d.name} (ID:${s.id})` })));
+                                    // Group 17.2: don't auto-open the queue modal here.
+                                    // Auto-opening interrupted users who wanted to keep
+                                    // adding labels from other filaments/spools without
+                                    // closing the queue panel each time. The toast carries
+                                    // enough confirmation; the queue is reachable via the
+                                    // existing top-bar button when the user actually wants it.
+                                    window.queueSummaryToast(added, already, 'spool label');
                                 };
                             }
 

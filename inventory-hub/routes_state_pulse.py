@@ -36,6 +36,7 @@ import prusalink_api  # type: ignore
 import routes_locations  # type: ignore
 import routes_print_queue  # type: ignore
 import stock_report  # type: ignore
+import print_queue_store  # type: ignore
 
 from app_core import app
 
@@ -161,14 +162,64 @@ def api_state_buffer():
 
 @app.route('/api/state/queue', methods=['GET', 'POST'])
 def api_state_queue():
+    # Group 70's review: FCC keeps the queue (print_queue_store, data/print_queue.json),
+    # across restarts. GET still answers the bare list, and says its revision and
+    # whether FCC keeps a queue file in two headers, which the page reads. The whole-
+    # list POST is a page from before the review's, taken as it always was; today's
+    # page sends each change to the three routes below.
     if request.method == 'POST':
         # 29.C1 — same list-validation guard as the buffer above.
         q = (request.json or {}).get('queue', [])
         if not isinstance(q, list):
             return jsonify({"error": "queue must be a list"}), 400
-        state.GLOBAL_QUEUE = q
+        print_queue_store.replace(q)
         return jsonify({"success": True})
-    return jsonify(state.GLOBAL_QUEUE)
+    items, rev = print_queue_store.snapshot()
+    resp = jsonify(items)
+    resp.headers['X-FCC-Queue-Rev'] = rev
+    resp.headers['X-FCC-Queue-Kept'] = 'yes' if print_queue_store.kept() else 'no'
+    return resp
+
+
+def _queue_answer(**more):
+    items, rev = print_queue_store.snapshot()
+    body = {"success": True, "queue": items, "rev": rev}
+    body.update(more)
+    return jsonify(body)
+
+
+def _queue_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else None
+
+
+@app.route('/api/state/queue/add', methods=['POST'])
+def api_state_queue_add():
+    """Add labels to the print queue: {items: [{id, type, display}]}. Each label not
+    queued yet joins the end; one queued already stays where it is. Answers the queue
+    as it is now, its revision, and the keys added and already there."""
+    body = _queue_body()
+    items = body.get('items') if body is not None else None
+    if not isinstance(items, list):
+        return jsonify({"success": False, "error": "items must be a list"}), 400
+    added, already, refused = print_queue_store.add(items)
+    return _queue_answer(added=added, already=already, refused=refused)
+
+
+@app.route('/api/state/queue/remove', methods=['POST'])
+def api_state_queue_remove():
+    """Take labels off the print queue: {keys: ["spool:57", "location:SHELF-1"]}."""
+    body = _queue_body()
+    keys = body.get('keys') if body is not None else None
+    if not isinstance(keys, list):
+        return jsonify({"success": False, "error": "keys must be a list"}), 400
+    return _queue_answer(removed=print_queue_store.remove(keys))
+
+
+@app.route('/api/state/queue/clear', methods=['POST'])
+def api_state_queue_clear():
+    """Empty the print queue (its 🗑️ Clear Queue)."""
+    return _queue_answer(cleared=print_queue_store.clear())
 
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():

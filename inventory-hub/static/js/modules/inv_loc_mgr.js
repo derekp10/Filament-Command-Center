@@ -1069,7 +1069,7 @@ const renderManagerNav = () => {
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.removeBufferItem(${curItem.id});" title="Drop from Buffer">❌</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${curItem.id});" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${curItem.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: '${curItem.display ? curItem.display.replace(/[\'"]/g, '') : ''}' }); showToast('Added to Print Queue');" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} }, { say: true });" title="Add to Print Queue">🖨️</div>
                 </div>
                 <div class="nav-label">READY TO SLOT</div>
                 ${(curItem.archived === true || String(curItem.archived).toLowerCase() === 'true') ? `<div class="badge text-bg-danger mb-2" style="font-size: 0.9rem;">📦 ARCHIVED</div>` : ''}
@@ -1092,11 +1092,6 @@ const renderManagerNav = () => {
         n.style.display = 'none';
         n.innerHTML = "";
     }
-};
-
-window.handleLabelClick = (e, id, display) => {
-    e.stopPropagation();
-    window.addToQueue({ id: id, type: 'spool', display: display });
 };
 
 // --- YELLOW ZONE: SLOT GRID RENDERER ---
@@ -2313,7 +2308,7 @@ const _runEjectAll = (target, opts) => {
 window.printCurrentLocationLabel = () => {
     const locId = document.getElementById('manage-loc-id').value;
     if (!locId) return;
-    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` });
+    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` }, { say: true });
 };
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be
@@ -2696,14 +2691,10 @@ window.saveLocation = () => {
 // through #locModal; it neutralises its own Enter.
 // Do these keys, typed on a dropdown, jump to one of its options? The start of
 // an option's text, or one letter again and again (which steps through the
-// options starting with it), as the browser's typeahead reads them.
-const _locTypeaheadMatches = (sel, typed) => {
-    const t = String(typed || '').trim().toLowerCase();
-    if (!t) return false;
-    const texts = Array.from(sel.options || []).map(o => String(o.textContent || '').trim().toLowerCase());
-    if (texts.some(x => x.startsWith(t))) return true;
-    return /^(.)\1+$/.test(t) && texts.some(x => x.startsWith(t[0]));
-};
+// options starting with it), as the browser's typeahead reads them. The dropdown
+// helpers live in inv_core.js since Group 70.4 (d), shared with the Label Backlog
+// (window.fccSelectScan); read when the code runs, never while this file loads.
+const _locTypeaheadMatches = (sel, typed) => window.fccSelectScan.matches(sel, typed);
 const _installLocEditorEnterToSave = () => {
     const modalEl = document.getElementById('locModal');
     if (!modalEl || modalEl._fccEnterToSave) return;
@@ -2717,8 +2708,12 @@ const _installLocEditorEnterToSave = () => {
     }
     const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
     const scanBuf = () => { const st = scanState(); return st && typeof st.scanBuffer === 'string' ? st.scanBuffer : ''; };
-    const payload = (txt) => !!(txt && window.looksLikeScanPayload && window.looksLikeScanPayload(txt));
-    const BURST_MS = 150, IN_FLIGHT_MS = 500, TYPEAHEAD_MS = 1000, RESET_MS = 2000;
+    // The dropdown helpers (inv_core.js's window.fccSelectScan) are read at each
+    // key, never here: this runs while the file loads, and a harness that loads
+    // this file without inv_core.js has none.
+    const S = () => window.fccSelectScan;
+    const payload = (text) => S().payload(text);
+    const IN_FLIGHT_MS = 500, RESET_MS = 2000;
     const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
     // The keys typed on the dropdown or button that has the focus, each with
@@ -2726,57 +2721,29 @@ const _installLocEditorEnterToSave = () => {
     let run = null;   // { el, keys: [{ k, t, before }] }
     const keysOn = (el, now) => (run && run.el === el && run.keys.length
         && now - run.keys[run.keys.length - 1].t <= RESET_MS) ? run.keys : [];
-    const textOf = (keys) => keys.map((x) => x.k).join('');
+    const textOf = (keys) => S().textOf(keys);
     // A burst at the end of the keys: 3 or more inside 150 ms of the first of
     // them, the Enter (now) included (the accumulator's 'barcode' test).
-    const burstAt = (keys, now) => {
-        let i = keys.length - 1;
-        while (i > 0 && keys[i].t - keys[i - 1].t < BURST_MS) i--;
-        return keys.length - i >= 3 && now - keys[i].t < BURST_MS;
-    };
+    const burstAt = (keys, now) => S().burstAt(keys, now);
     // The search the browser's typeahead holds after keys[end - 1]: the keys
     // since its own 1 s reset.
-    const searchOf = (keys, end) => {
-        let i = end - 1;
-        while (i > 0 && keys[i].t - keys[i - 1].t <= TYPEAHEAD_MS) i--;
-        return textOf(keys.slice(Math.max(0, i), end));
-    };
+    const searchOf = (keys, end) => S().searchOf(keys, end);
     // Where a scan starts among a dropdown's keys: after a pause (longer than
     // the scan's own keys, twice over, and than a burst's 150 ms) that ends a
     // person's jump to an option, else at the first of them.
-    const scanFrom = (sel, keys) => {
-        for (let k = keys.length - 1; k > 0; k--) {
-            let pace = 0;
-            for (let j = k + 1; j < keys.length; j++) pace = Math.max(pace, keys[j].t - keys[j - 1].t);
-            if (keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
-            const theirs = searchOf(keys, k);
-            if (!payload(theirs) && _locTypeaheadMatches(sel, theirs)) return k;
-        }
-        return 0;
-    };
-    const putSelectBack = (sel, value) => {
-        if (sel.value === value) return;
-        sel.value = value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));   // the breadcrumb, a suggested id
-        const opt = sel.options[sel.selectedIndex];
-        const what = sel.id === 'edit-parent' ? 'Parent' : (sel.id === 'edit-type' ? 'Type' : 'The dropdown');
-        if (window.showToast) window.showToast(
-            `${what} is back to "${opt ? opt.textContent.trim() : value}": the scan's letters had changed it`, 'info', 4000);
-    };
+    const scanFrom = (sel, keys) => S().scanFrom(sel, keys);
+    // Its `change` updates the breadcrumb and a suggested id.
+    const putSelectBack = (sel, value) => S().putBack(sel, value,
+        sel.id === 'edit-parent' ? 'Parent' : (sel.id === 'edit-type' ? 'Type' : 'The dropdown'));
     // The scan the accumulator sends at this Enter is the control's own keys
     // from `from`: keys typed on another control first, or a person's jump
     // just before the scan, are no part of it.
-    const scanIsOnly = (keys, from) => {
-        const st = scanState();
-        const own = textOf(keys.slice(from));
-        if (!st || typeof st.scanBuffer !== 'string' || st.scanBuffer === own || !st.scanBuffer.endsWith(own)) return;
-        st.scanBuffer = own;
-        st.scanStartTime = keys[from].t;
-    };
+    const scanIsOnly = (keys, from) => S().scanIsOnly(keys, from);
     modalEl.addEventListener('keydown', (e) => {
         if (e.isComposing) return;
         const tag = ((e.target && e.target.tagName) || '').toUpperCase();
         const ctl = tag === 'SELECT' || tag === 'BUTTON';
+        if (ctl && !S()) return;   // no inv_core.js: nothing to judge a dropdown's keys with
         const now = Date.now();
         if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
             if (ctl) run = null;

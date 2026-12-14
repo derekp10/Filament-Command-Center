@@ -1,0 +1,238 @@
+"""Group 70's review: every test browser keeps a print queue of its own (conftest.own_the_queue).
+
+FCC keeps the label print queue since the review (print_queue_store.py, routes_state_pulse.py).
+Each browser used to keep its own queue in localStorage, so a label a browser test queued stayed
+in that test's browser. With FCC keeping it, the label would go to dev's queue: it would show in
+the next test's count and list, and stay in dev's queue for Derek to find. So every context a
+test makes answers the page's queue requests from a queue of its own (conftest._own_at_birth,
+and the `context` fixture), by FCC's own rule for a label and in FCC's answers.
+
+Offline: a stand-in page records the routes, and each request is handed to them as Playwright
+hands it over (newest route first). The stand-in's answers are held to the real routes'
+(app.test_client over a fresh store in tmp_path), step by step: status, body and revision.
+Red on a8bec395 (the group before its review's fixes), with print_queue_store.py dropped in
+so the file imports: all 8 (no own_the_queue there).
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import app as app_module  # noqa: E402
+import conftest  # noqa: E402
+import print_queue_store  # noqa: E402
+import state  # noqa: E402
+
+BASE = "http://localhost:8000"
+
+
+class _Request:
+    def __init__(self, method, path, body=None, raw=None):
+        self.method = method
+        self.url = BASE + path
+        self._raw = raw if raw is not None else (None if body is None else json.dumps(body))
+
+    @property
+    def post_data_json(self):
+        # Playwright's: the body parsed as JSON, which raises for a body that isn't JSON.
+        if self._raw is None:
+            return None
+        return json.loads(self._raw)
+
+
+class _Route:
+    def __init__(self, request):
+        self.request = request
+        self.answer = None
+        self.fell_back = False
+
+    def fulfill(self, status=200, content_type=None, body=None, headers=None):
+        self.answer = (status, json.loads(body), dict(headers or {}))
+
+    def fallback(self, **_kw):
+        self.fell_back = True
+
+
+class _Page:
+    """A page or a context: what own_the_queue and own_the_buffer register on it."""
+
+    def __init__(self):
+        self.routes = []
+        self.context = self
+
+    def route(self, pattern, handler):
+        self.routes.append((pattern, handler))
+
+    def patterns(self):
+        return [p for p, _h in self.routes]
+
+    def send(self, method, path, body=None, raw=None):
+        for pattern, handler in reversed(self.routes):
+            if fnmatch.fnmatchcase(path, pattern.replace("**", "", 1)):
+                route = _Route(_Request(method, path, body, raw))
+                handler(route)
+                if not route.fell_back:
+                    return route.answer
+        return None
+
+
+@pytest.fixture
+def client():
+    return app_module.app.test_client()
+
+
+@pytest.fixture
+def store(monkeypatch, tmp_path):
+    """A fresh queue file in tmp_path, read as FCC reads it at its start."""
+    monkeypatch.setattr(print_queue_store, "_STORE_PATH", str(tmp_path / "data" / "print_queue.json"))
+    monkeypatch.setattr(print_queue_store, "_KEPT", False)
+    monkeypatch.setattr(print_queue_store, "_UNREADABLE", None)
+    monkeypatch.setattr(print_queue_store, "_REV", 0)
+    monkeypatch.setattr(print_queue_store, "_SAID", set())
+    monkeypatch.setattr(state, "GLOBAL_QUEUE", [])
+    print_queue_store.load()
+
+
+def _real(client, method, path, body=None, raw=None):
+    if method == "GET":
+        r = client.get(path)
+    elif raw is not None:
+        r = client.post(path, data=raw, content_type="application/json")
+    else:
+        r = client.post(path, json=body)
+    headers = {k: v for k, v in r.headers.items() if k.startswith("X-FCC-Queue")}
+    return r.status_code, r.get_json(), headers
+
+
+def _n(rev):
+    return int(str(rev).rsplit(":", 1)[1])
+
+
+def _same(real, mine, step):
+    """The stand-in answered as FCC did: its status, its body (a revision by its count,
+    since each names its own owner), and its revision header."""
+    r_status, r_body, r_head = real
+    m_status, m_body, m_head = mine
+    assert m_status == r_status, (step, real, mine)
+    if isinstance(r_body, dict) and "rev" in r_body:
+        assert _n(m_body["rev"]) == _n(r_body["rev"]), (step, real, mine)
+        r_body = {k: v for k, v in r_body.items() if k != "rev"}
+        m_body = {k: v for k, v in m_body.items() if k != "rev"}
+    assert m_body == r_body, (step, real, mine)
+    if "X-FCC-Queue-Rev" in r_head:
+        assert _n(m_head["X-FCC-Queue-Rev"]) == _n(r_head["X-FCC-Queue-Rev"]), (step, real, mine)
+        # FCC keeps the queue, so a test's page hands over no copy of its own.
+        assert m_head["X-FCC-Queue-Kept"] == "yes", (step, mine)
+
+
+STEPS = [
+    ("GET", "/api/state/queue", None, None),
+    ("POST", "/api/state/queue/add", {"items": [
+        {"id": 57, "type": "spool", "display": "#57 Galaxy Black"},
+        {"id": 57, "type": "spool", "display": "again"},
+        {"id": True, "type": "spool"},
+        {"id": 1, "type": "sticker"},
+        {"id": "SHELF-1", "type": "location", "display": "Shelf"},
+        {"id": 12.0, "type": "filament"},
+        {"id": 58}]}, None),
+    ("GET", "/api/state/queue", None, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": 57, "type": "spool"}]}, None),
+    ("POST", "/api/state/queue/remove", {"keys": ["spool:57", "spool:999", True, 12]}, None),
+    ("POST", "/api/state/queue/remove", {"keys": ["filament:12"]}, None),
+    ("GET", "/api/state/queue", None, None),
+    ("POST", "/api/state/queue/add", {"items": "not a list"}, None),
+    ("POST", "/api/state/queue/remove", {"keys": {"spool:58": True}}, None),
+    ("POST", "/api/state/queue/add", None, "[1, 2]"),
+    ("POST", "/api/state/queue/remove", None, "not json"),
+    ("POST", "/api/state/queue", {"queue": [{"id": 70, "type": "spool", "display": "old page"}]}, None),
+    ("GET", "/api/state/queue", None, None),
+    ("POST", "/api/state/queue", {"queue": "not a list"}, None),
+    ("POST", "/api/state/queue/clear", {}, None),
+    ("POST", "/api/state/queue/clear", {}, None),
+    ("GET", "/api/state/queue", None, None),
+]
+
+
+def test_a_new_queue_is_empty_its_own_and_kept_by_fcc():
+    page = _Page()
+    conftest.own_the_queue(page)
+    status, body, headers = page.send("GET", "/api/state/queue")
+    assert (status, body) == (200, [])
+    assert headers["X-FCC-Queue-Kept"] == "yes"
+    assert _n(headers["X-FCC-Queue-Rev"]) == 0
+    assert headers["X-FCC-Queue-Rev"].startswith("test-")
+
+
+def test_each_change_is_answered_as_fccs_own_routes_answer_it(client, store):
+    """Step by step against the real routes: add (a label twice, things that aren't labels,
+    a filament's float id), remove (keys it doesn't hold, keys that aren't text), the 400s,
+    an older page's whole list, and clear (twice: each is a change)."""
+    page = _Page()
+    conftest.own_the_queue(page)
+    for i, (method, path, body, raw) in enumerate(STEPS):
+        real = _real(client, method, path, body, raw)
+        mine = page.send(method, path, body, raw)
+        assert mine is not None, (i, path)
+        _same(real, mine, (i, method, path))
+
+
+def test_a_queue_can_start_with_labels_in_it(client, store):
+    page = _Page()
+    held = conftest.own_the_queue(page, [{"id": 57, "type": "spool", "display": "#57"},
+                                         {"id": 57, "type": "spool"}, {"id": None}])
+    assert held["queue"] == [{"id": 57, "type": "spool", "display": "#57"}]
+    status, body, headers = page.send("GET", "/api/state/queue")
+    assert body == [{"id": 57, "type": "spool", "display": "#57"}]
+    assert _n(headers["X-FCC-Queue-Rev"]) == 0
+    status, body, _h = page.send("POST", "/api/state/queue/add", {"items": [{"id": 57}]})
+    assert body["already"] == ["spool:57"] and body["added"] == []
+
+
+def test_two_contexts_never_share_a_queue_and_dev_is_never_asked():
+    one, two = _Page(), _Page()
+    conftest.own_the_queue(one)
+    conftest.own_the_queue(two)
+    one.send("POST", "/api/state/queue/add", {"items": [{"id": 57, "type": "spool", "display": "#57"}]})
+    assert one.send("GET", "/api/state/queue")[1] == [{"id": 57, "type": "spool", "display": "#57"}]
+    assert two.send("GET", "/api/state/queue")[1] == []
+    # A request no queue route takes goes on (here, to nothing): the send, the buffer.
+    assert one.send("POST", "/api/print_batch_csv", {"mode": "spool"}) is None
+    assert one.send("GET", "/api/state/queue/add") is None
+
+
+class _Item:
+    def __init__(self, shared):
+        self.shared = shared
+
+    def get_closest_marker(self, name):
+        return object() if (name == "shared_buffer" and self.shared) else None
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("as_page", [False, True])
+def test_every_context_owns_a_queue_at_its_birth(monkeypatch, shared, as_page):
+    """Browser.new_context, Browser.new_page and launch_persistent_context give what they make
+    a queue of its own, in a shared_buffer test too (it means dev's scan buffer, never dev's
+    queue), and outside a test."""
+    made = _Page()
+
+    def make(_self, *_a, **_k):
+        return made
+
+    monkeypatch.setattr(conftest, "_BUFFER_TEST", [_Item(shared)])
+    out = conftest._own_at_birth(make, as_page)(object())
+    assert out is made
+    patterns = made.patterns()
+    assert "**/api/state/queue" in patterns and "**/api/state/queue/*" in patterns
+    assert ("**/api/state/buffer" in patterns) is (not shared)
+    assert made.send("GET", "/api/state/queue")[1] == []
+    monkeypatch.setattr(conftest, "_BUFFER_TEST", [None])
+    other = _Page()
+    conftest._own_at_birth(lambda _s: other, False)(object())
+    assert "**/api/state/queue" in other.patterns()

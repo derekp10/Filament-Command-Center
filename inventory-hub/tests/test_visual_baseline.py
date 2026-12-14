@@ -51,9 +51,12 @@ def _steady_page(page: Page, buffer=()) -> None:
     own_the_buffer(page, list(buffer))
 
     def queue(route):
-        body = "[]" if route.request.method == "GET" else '{"success": true}'
+        # A change (add, remove, clear: FCC keeps the queue since Group 70's review) is
+        # answered with the queue as FCC would hold it here: empty.
+        body = "[]" if route.request.method == "GET" else '{"success": true, "queue": [], "rev": null}'
         route.fulfill(status=200, content_type="application/json", body=body)
     page.route("**/api/state/queue", queue)
+    page.route("**/api/state/queue/*", queue)
     page.route("**/api/print_queue/pending*", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps({"success": True, "items": []})))
     page.route("**/api/logs*", lambda route: route.abort())

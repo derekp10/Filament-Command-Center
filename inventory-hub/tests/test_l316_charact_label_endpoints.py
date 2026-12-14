@@ -1,7 +1,8 @@
 """L316 characterization tests — pins pre-carve behavior of the label-CSV
-endpoints (/api/print_location_label and /api/print_batch_csv location +
-filament/swatch modes). Generated from the 2026-07-01 coverage audit. Do not
-weaken these to make a refactor pass.
+endpoint (/api/print_batch_csv location + filament/swatch modes). Generated
+from the 2026-07-01 coverage audit. Do not weaken these to make a refactor
+pass. (Group 70.3 removed /api/print_location_label, which no page called,
+and with it its section of these tests; git keeps them.)
 
 Host-runnable unit tests: no live server, no live Spoolman. Every outbound
 call (Spoolman via spoolman_api / requests, locations.json via locations_db,
@@ -16,7 +17,6 @@ labels.
 """
 from __future__ import annotations
 
-import builtins
 import csv
 import os
 import sys
@@ -100,187 +100,8 @@ def _stub_label_helpers(monkeypatch):
     monkeypatch.setattr(labels_csv, "get_best_hex", lambda f: "AABBCC")
 
 
-LOC_ROWS = [
-    {"LocationID": "PM-DB-XL-L", "Name": "XL Left Box", "Max Spools": "4"},
-    # weird-cased/whitespaced keys — the handler matches keys case-insensitively
-    {"locationid": "ODD-1", "NAME": "Odd Row", "MAX SPOOLS": "2"},
-    {"LocationID": "SHELF-1", "Name": "Wall Shelf 1"},              # no Max Spools
-    {"LocationID": "BAD-MAX", "Name": "Bad Max", "Max Spools": "lots"},  # unparsable
-]
-
-
 # ===========================================================================
-# 1. /api/print_location_label  (app.py api_print_location_label)
-# ===========================================================================
-
-def test_location_label_normal_append_writes_main_and_slot_rows(client, tmp_path, monkeypatch):
-    """Pins the whole happy path: lowercase scanned id is uppercased, the main
-    label row lands in labels_locations.csv with the exact 4-column header and
-    LOC: QR prefix, and Max Spools=4 fans out 4 slot rows into
-    slots_to_print.csv with LOC:<id>:SLOT:<n> QR strings (the physical-label
-    contract)."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-
-    resp = client.post("/api/print_location_label", json={"id": "pm-db-xl-l"})
-    body = resp.get_json()
-    assert body["success"] is True
-    assert body["msg"].startswith("Queue: PM-DB-XL-L (+4 Slots) in ")
-
-    loc_file = tmp_path / "labels_locations.csv"
-    assert _csv_lines(loc_file)[0] == "LocationID,Name,Cleaned_Name,QR_Code"
-    assert _csv_rows(loc_file) == [{
-        "LocationID": "PM-DB-XL-L",
-        "Name": "XL Left Box",
-        "Cleaned_Name": "XL Left Box",
-        "QR_Code": "LOC:PM-DB-XL-L",
-    }]
-
-    slot_file = tmp_path / "slots_to_print.csv"
-    assert _csv_lines(slot_file)[0] == "LocationID,Slot,Name,Cleaned_Name,QR_Code"
-    assert _csv_rows(slot_file) == [
-        {
-            "LocationID": "PM-DB-XL-L",
-            "Slot": f"Slot {i}",
-            "Name": f"XL Left Box Slot {i}",
-            "Cleaned_Name": f"XL Left Box Slot {i}",
-            "QR_Code": f"LOC:PM-DB-XL-L:SLOT:{i}",
-        }
-        for i in range(1, 5)
-    ]
-
-
-def test_location_label_second_post_appends_without_duplicate_header(client, tmp_path, monkeypatch):
-    """Pins the append semantics: the endpoint always opens in append mode and
-    only writes a header when the file did not exist, so re-queueing a label
-    must add data rows without a second header line (P-touch reads the CSV as
-    a database — a mid-file header row becomes a garbage label)."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-
-    for _ in range(2):
-        assert client.post("/api/print_location_label",
-                           json={"id": "PM-DB-XL-L"}).get_json()["success"] is True
-
-    loc_lines = _csv_lines(tmp_path / "labels_locations.csv")
-    assert loc_lines.count("LocationID,Name,Cleaned_Name,QR_Code") == 1
-    assert len(_csv_rows(tmp_path / "labels_locations.csv")) == 2
-
-    slot_lines = _csv_lines(tmp_path / "slots_to_print.csv")
-    assert slot_lines.count("LocationID,Slot,Name,Cleaned_Name,QR_Code") == 1
-    assert len(_csv_rows(tmp_path / "slots_to_print.csv")) == 8  # 4 slots x 2 posts
-
-
-def test_location_label_unassigned_special_case_no_slots(client, tmp_path, monkeypatch):
-    """Pins the UNASSIGNED synthetic row: no DB lookup, Name 'Unassigned',
-    Max Spools 0 so no slots file is created.
-    28.A11 — the WRITTEN LocationID + LOC: QR now carry the synthetic row's
-    STORED casing ('Unassigned'), not the uppercased scanned id, so a
-    lowercase-stored id round-trips."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, [])  # lookup list is irrelevant for UNASSIGNED
-
-    resp = client.post("/api/print_location_label", json={"id": "Unassigned"})
-    body = resp.get_json()
-    assert body["success"] is True
-    assert body["msg"].startswith("Queue: Unassigned in ")
-    assert "Slots" not in body["msg"]
-
-    assert _csv_rows(tmp_path / "labels_locations.csv") == [{
-        "LocationID": "Unassigned",
-        "Name": "Unassigned",
-        "Cleaned_Name": "Unassigned",
-        "QR_Code": "LOC:Unassigned",
-    }]
-    assert not (tmp_path / "slots_to_print.csv").exists()
-
-
-def test_location_label_matches_row_keys_case_insensitively(client, tmp_path, monkeypatch):
-    """Pins the tolerant lookup: a row stored with keys 'locationid' / 'NAME' /
-    'MAX SPOOLS' still matches (str(k).strip().lower() comparison), the name is
-    read from the odd-cased key, and Max Spools '2' fans out 2 slots."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-
-    resp = client.post("/api/print_location_label", json={"id": "odd-1"})
-    body = resp.get_json()
-    assert body["success"] is True
-    assert body["msg"].startswith("Queue: ODD-1 (+2 Slots) in ")
-
-    assert _csv_rows(tmp_path / "labels_locations.csv") == [{
-        "LocationID": "ODD-1",
-        "Name": "Odd Row",
-        "Cleaned_Name": "Odd Row",
-        "QR_Code": "LOC:ODD-1",
-    }]
-    assert [r["QR_Code"] for r in _csv_rows(tmp_path / "slots_to_print.csv")] == [
-        "LOC:ODD-1:SLOT:1", "LOC:ODD-1:SLOT:2"]
-
-
-def test_location_label_max_spools_missing_or_unparsable_means_no_slots(client, tmp_path, monkeypatch):
-    """Pins the slot-count default: a row with NO 'Max Spools' key and a row
-    with an unparsable value ('lots') both resolve to max_spools=1, which is
-    not > 1, so neither creates slots_to_print.csv."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-
-    for loc_id in ("SHELF-1", "BAD-MAX"):
-        body = client.post("/api/print_location_label", json={"id": loc_id}).get_json()
-        assert body["success"] is True
-        assert "Slots" not in body["msg"]
-
-    assert not (tmp_path / "slots_to_print.csv").exists()
-    assert len(_csv_rows(tmp_path / "labels_locations.csv")) == 2
-
-
-def test_location_label_no_id_and_unknown_id_guards(client, tmp_path, monkeypatch):
-    """Pins the two guard responses (exact msg strings the frontend toasts)
-    and that neither guard writes any file."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-
-    assert client.post("/api/print_location_label", json={}).get_json() == {
-        "success": False, "msg": "No ID provided"}
-    assert client.post("/api/print_location_label", json={"id": "NOPE"}).get_json() == {
-        "success": False, "msg": "ID Not Found in DB"}
-
-    assert not (tmp_path / "labels_locations.csv").exists()
-    assert not (tmp_path / "slots_to_print.csv").exists()
-
-
-def test_location_label_lock_surfaces_friendly_message_and_activity_log(client, tmp_path, monkeypatch):
-    """FIXED (finding 8, single-label-endpoint buglist item): a locked
-    labels_locations.csv (P-touch holding the handle) now surfaces the same
-    loud-lock contract as /api/print_batch_csv — a friendly 'is locked' message,
-    a `locked: True` flag for the UI, and an ERROR Activity Log entry naming the
-    file. Also pins that the endpoint now routes through _write_label_csv, so the
-    PermissionError arrives tagged with fcc_locked_name (the file basename)."""
-    _mount_output(monkeypatch, tmp_path)
-    _set_locations(monkeypatch, LOC_ROWS)
-    logs = _capture_logs(monkeypatch)
-
-    real_open = builtins.open
-
-    def _fake_open(file, *args, **kwargs):
-        if str(file).endswith("labels_locations.csv"):
-            raise PermissionError(13, "locked by test")
-        return real_open(file, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "open", _fake_open)
-
-    body = client.post("/api/print_location_label", json={"id": "PM-DB-XL-L"}).get_json()
-    assert body["success"] is False
-    assert body["locked"] is True                        # lock flag for the UI
-    assert "is locked" in body["msg"]                    # friendly wording
-    assert "labels_locations.csv" in body["msg"]         # fcc_locked_name → the right file
-    assert len(logs) == 1                                # loud, not silent
-    assert logs[0][1] == "ERROR"
-    assert "Location label blocked" in logs[0][0]
-    assert not (tmp_path / "labels_locations.csv").exists()
-
-
-# ===========================================================================
-# 2. /api/print_batch_csv — mode='location'
+# 1. /api/print_batch_csv — mode='location'
 # ===========================================================================
 
 def test_batch_location_dedup_fallback_and_slot_fanout_exact_rows(client, tmp_path, monkeypatch):
@@ -313,7 +134,14 @@ def test_batch_location_dedup_fallback_and_slot_fanout_exact_rows(client, tmp_pa
     assert body["success"] is True
     assert body["count"] == 2                       # SH-A1 deduped
     assert body["file"] == "labels_locations.csv"
-    assert body["msg"] == "Overwritten 2 items. (+3 Slots)"
+    # Group 70.1: the words say what was written where, and the answer names the
+    # labels that left the queue (each id once, as it was sent).
+    assert body["msg"] == ("Wrote 2 location labels to labels_locations.csv, and 3 slot "
+                           "labels to slots_to_print.csv.")
+    assert body["written"] == ["SH-A1", "999"]
+    assert body["gone"] == [] and body["unread"] == []
+    assert body["files"] == [{"name": "labels_locations.csv", "written": True},
+                             {"name": "slots_to_print.csv", "written": True}]
 
     # Spoolman fallback hit exactly once, for the unknown id, with timeout=2
     assert get_calls == [("http://sm.test/api/v1/location/999", {"timeout": 2})]
@@ -389,7 +217,9 @@ def test_batch_location_max_spools_key_case_insensitive(client, tmp_path, monkey
                        json={"ids": ["SH-B2"], "mode": "location",
                              "clear_old": True}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Overwritten 1 item. (+2 Slots)"  # 28.A12 — singular
+    # 28.A12 — singular ('1 location label'); Group 70.1's words.
+    assert body["msg"] == ("Wrote 1 location label to labels_locations.csv, and 2 slot "
+                           "labels to slots_to_print.csv.")
     assert len(spy.calls) == 2
     assert [r["QR_Code"] for r in spy.calls[1]["rows"]] == [
         "LOC:SH-B2:SLOT:1", "LOC:SH-B2:SLOT:2"]
@@ -408,7 +238,7 @@ def test_batch_location_max_spools_one_writes_no_slots_file(client, tmp_path, mo
                        json={"ids": ["SH-C1"], "mode": "location",
                              "clear_old": True}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Overwritten 1 item."  # 28.A12 — singular grammar
+    assert body["msg"] == "Wrote 1 location label to labels_locations.csv."  # 28.A12 — singular
     assert len(spy.calls) == 1
     assert spy.calls[0]["path"] == str(tmp_path / "labels_locations.csv")
 
@@ -436,7 +266,7 @@ def test_batch_location_row_with_lowercase_locationid_key_matches(client, tmp_pa
 
 
 # ===========================================================================
-# 3. /api/print_batch_csv — filament/swatch mode
+# 2. /api/print_batch_csv — filament/swatch mode
 # ===========================================================================
 
 FILAMENT_7 = {
@@ -461,8 +291,9 @@ def test_batch_filament_mode_exact_row_headers_and_temp_formatting(client, tmp_p
     maps by column name."""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
-    monkeypatch.setattr(app_module.spoolman_api, "get_filament",
-                        lambda fid: FILAMENT_7 if fid == 7 else None)
+    # Group 70.1: the batch reads each filament strictly (get_filament_answer).
+    monkeypatch.setattr(app_module.spoolman_api, "get_filament_answer",
+                        lambda fid: (FILAMENT_7, True) if fid == 7 else (None, False))
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
 
@@ -515,9 +346,9 @@ def test_batch_filament_mode_absent_temp_blank_zero_temp_renders_and_brand_sanit
     monkeypatch.setattr(labels_csv, "get_smart_type", lambda m, e: "TestType")
     monkeypatch.setattr(labels_csv, "get_best_hex", lambda f: "")
     monkeypatch.setattr(
-        app_module.spoolman_api, "get_filament",
-        lambda fid: {"id": 8, "material": "PLA", "vendor": {"name": "\U0001f99d Labs"},
-                     "extra": {}, "settings_bed_temp": 0})
+        app_module.spoolman_api, "get_filament_answer",
+        lambda fid: ({"id": 8, "material": "PLA", "vendor": {"name": "\U0001f99d Labs"},
+                      "extra": {}, "settings_bed_temp": 0}, True))
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
 
@@ -543,8 +374,8 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
     dropping columns not in the existing header."""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
-    monkeypatch.setattr(app_module.spoolman_api, "get_filament",
-                        lambda fid: FILAMENT_7 if fid == 7 else None)
+    monkeypatch.setattr(app_module.spoolman_api, "get_filament_answer",
+                        lambda fid: (FILAMENT_7, True) if fid == 7 else (None, False))
 
     seeded = tmp_path / "labels_swatch.csv"
     seeded.write_text("QR_Code,ID,Brand\nFIL:1,1,Old\n", encoding="utf-8")
@@ -553,7 +384,7 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
                        json={"ids": [7], "mode": "filament",
                              "clear_old": False}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Appended 1 item."  # 28.A12 — singular grammar
+    assert body["msg"] == "Added 1 swatch label to labels_swatch.csv."  # 28.A12 — singular
 
     assert _csv_lines(seeded) == [
         "QR_Code,ID,Brand",   # single header, ORIGINAL custom order preserved
@@ -563,13 +394,15 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
 
 
 # ===========================================================================
-# 4. /api/print_batch_csv — guards + generic error branch
+# 3. /api/print_batch_csv — guards + generic error branch
 # ===========================================================================
 
 def test_batch_empty_queue_and_no_valid_data_guards(client, tmp_path, monkeypatch):
-    """Pins the two guard messages verbatim: empty ids short-circuits before
-    any config/IO, and a batch where every lookup returns None yields
-    'No valid data found' without any writer call."""
+    """Pins the guards: empty ids short-circuits before any config/IO, verbatim.
+    Group 70.1 replaced 'No valid data found' (a batch whose lookups all came
+    back empty): a spool FCC couldn't read stops the kind, nothing written, the
+    rest unread and kept; one Spoolman says is gone leaves the queue, in words.
+    tests/test_label_batch_70.py drives them on a whole fake Spoolman."""
     _mount_output(monkeypatch, tmp_path)
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
@@ -578,26 +411,44 @@ def test_batch_empty_queue_and_no_valid_data_guards(client, tmp_path, monkeypatc
                        json={"ids": [], "mode": "spool"}).get_json() == {
         "success": False, "msg": "Empty Queue"}
 
-    monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: None)
-    assert client.post("/api/print_batch_csv",
+    asked = []
+    monkeypatch.setattr(app_module.spoolman_api, "get_spool_answer",
+                        lambda sid: (asked.append(sid), (None, False))[1])
+    body = client.post("/api/print_batch_csv",
                        json={"ids": [1, 2], "mode": "spool",
-                             "clear_old": True}).get_json() == {
-        "success": False, "msg": "No valid data found"}
+                             "clear_old": True}).get_json()
+    assert body["success"] is False
+    assert body["written"] == [] and body["gone"] == []
+    assert body["unread"] == [{"id": 1, "why": "it didn't answer"}]
+    assert asked == [1]                     # reading stops at the first unread
+    assert body["msg"].startswith("Couldn't read spool #1 from Spoolman (it didn't answer), "
+                                  "so no spool labels were written.")
+    assert spy.calls == []
+
+    monkeypatch.setattr(app_module.spoolman_api, "get_spool_answer",
+                        lambda sid: ({"message": f"No spool with ID {sid} found."}, True))
+    body = client.post("/api/print_batch_csv",
+                       json={"ids": [1, 2], "mode": "spool",
+                             "clear_old": True}).get_json()
+    assert body["success"] is True and body["written"] == []
+    assert [g["id"] for g in body["gone"]] == [1, 2]
+    assert body["msg"] == ("Spools #1 and #2 are no longer in Spoolman, so their labels were "
+                           "taken off the queue. No spool labels were written.")
     assert spy.calls == []
 
 
 def test_batch_generic_writer_exception_surfaces_str_and_error_log(client, tmp_path, monkeypatch):
     """Pins the generic (non-PermissionError) failure branch: response is
-    {'success': False, 'msg': str(e)} with NO 'locked' flag, and an ERROR
+    {'success': False, 'msg': <words holding str(e)>} with NO 'locked' flag, and an ERROR
     Activity Log entry naming the target filename fires. (The PermissionError
     branch is pinned by tests/test_label_csv_export.py.)"""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
     monkeypatch.setattr(
-        app_module.spoolman_api, "get_spool",
-        lambda sid: {"id": sid, "remaining_weight": 500,
-                     "filament": {"material": "PLA", "vendor": {"name": "Acme"},
-                                  "extra": {}, "color_hex": "AABBCC"}})
+        app_module.spoolman_api, "get_spool_answer",
+        lambda sid: ({"id": sid, "remaining_weight": 500,
+                      "filament": {"material": "PLA", "vendor": {"name": "Acme"},
+                                   "extra": {}, "color_hex": "AABBCC"}}, True))
     logs = _capture_logs(monkeypatch)
 
     def _boom(*a, **k):
@@ -609,7 +460,11 @@ def test_batch_generic_writer_exception_surfaces_str_and_error_log(client, tmp_p
                        json={"ids": [1], "mode": "spool",
                              "clear_old": True}).get_json()
     assert body["success"] is False
-    assert body["msg"] == "boom simulated"
+    # Group 70.1: in words, the exception's text kept, and the labels stay queued.
+    # Group 70's review: a kind is written all or none, and the words say so.
+    assert body["msg"] == ("Couldn't write labels_spool.csv: boom simulated. "
+                           "No spool labels were written, and they stay in the queue.")
+    assert body["written"] == []
     assert "locked" not in body
     assert any(len(t) > 1 and t[1] == "ERROR"
                and "Label CSV export failed (labels_spool.csv)" in t[0]
