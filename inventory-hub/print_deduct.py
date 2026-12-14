@@ -125,12 +125,15 @@ def _resolve_active_locs_for_printer(printer_map, printer_name, filabridge_url):
 # --- REPLACED: Multi-Spool Logic instead of Multi-Color ---
 @app.route('/api/get_multi_spool_filaments', methods=['GET'])
 def api_get_multi_spool_filaments():
-    sm_url, _ = config_loader.get_api_urls()
+    # Group 70.4 (b): the spool list is read strictly. One FCC couldn't read answered
+    # [] and the page said "No Multi-Spool Filaments Found", the words of a good read
+    # that found none; it now answers 502 {read_ok: false, error} and the page says
+    # it couldn't look. A good read still answers the bare list.
+    all_spools, why = spoolman_api.read_spool_list()
+    if all_spools is None:
+        state.logger.warning(f"Multi-Spool: couldn't read the spool list from Spoolman: {why}")
+        return jsonify({"read_ok": False, "error": why}), 502
     try:
-        # 1. Get ALL active spools
-        resp = requests.get(f"{sm_url}/api/v1/spool", timeout=10)
-        if not resp.ok: return jsonify([])
-        all_spools = resp.json()
         
         # 2. Group by Filament ID
         fil_counts = {}
@@ -186,7 +189,7 @@ def api_get_multi_spool_filaments():
         return jsonify(candidates)
     except Exception as e:
         state.logger.error(f"Multi-Spool Error: {e}")
-        return jsonify([])
+        return jsonify({"read_ok": False, "error": f"FCC couldn't sort the spool list ({e})"}), 500
 
 # --- NEW ROUTE: Fetch Active Spools for a specific Filament ---
 @app.route('/api/spools_by_filament', methods=['GET'])

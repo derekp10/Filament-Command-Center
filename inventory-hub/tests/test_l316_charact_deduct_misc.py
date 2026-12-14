@@ -116,11 +116,12 @@ def test_multi_spool_grouping_count_filter_and_shape(monkeypatch):
         'spool_ids': [101, 102],
     }]
 
-    # Outbound fetch: full unfiltered spool list, 10s timeout.
+    # Outbound fetch: full unfiltered spool list, through spoolman_api.read_spool_list
+    # since Group 70.4 (b) (its 5 s timeout; it was a 10 s GET of its own).
     assert len(calls) == 1
     args, kwargs = calls[0]
     assert args == ('http://mock/api/v1/spool',)
-    assert kwargs.get('timeout') == 10
+    assert kwargs.get('timeout') == 5
 
 
 def test_multi_spool_display_fallbacks(monkeypatch):
@@ -171,32 +172,32 @@ def test_multi_spool_display_preserves_content_hyphens(monkeypatch):
     assert by_id[11]['display'] == '-X-'
 
 
-def test_multi_spool_spoolman_not_ok_returns_empty_list(monkeypatch):
-    """A non-ok Spoolman response degrades to HTTP 200 + [] (no error status,
-    no error body) — the frontend picker just shows nothing."""
+def test_multi_spool_spoolman_not_ok_answers_couldnt_read(monkeypatch):
+    """Group 70.4 (b): a non-ok Spoolman response is a list FCC couldn't read, 502
+    {read_ok: false, error}, never 200 + [] (which the page read as "none found")."""
     _mock_urls(monkeypatch)
     _fake_requests_get(monkeypatch, None, ok=False)
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
+    assert res.status_code == 502
+    body = res.get_json()
+    assert body['read_ok'] is False and body['error'].startswith('Spoolman answered HTTP')
 
 
-def test_multi_spool_non_list_payload_returns_empty_list(monkeypatch):
-    """A non-list JSON payload (e.g. a Spoolman error object) is guarded by
-    the isinstance check → 200 + [] with no exception."""
+def test_multi_spool_non_list_payload_answers_couldnt_read(monkeypatch):
+    """A non-list JSON payload (e.g. a Spoolman error object) is a list FCC couldn't
+    read (Group 70.4 b): 502 with no exception."""
     _mock_urls(monkeypatch)
     _fake_requests_get(monkeypatch, {'detail': 'boom'})
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
+    assert res.status_code == 502
+    assert res.get_json() == {'read_ok': False, 'error': "Spoolman's answer wasn't a list"}
 
 
-def test_multi_spool_exception_swallowed_to_empty_list(monkeypatch):
-    """A raising requests.get is swallowed by the blanket except: the endpoint
-    still returns 200 + [] and logs 'Multi-Spool Error' via state.logger.error
-    (NOT the Activity Log)."""
+def test_multi_spool_no_answer_says_it_couldnt_read(monkeypatch):
+    """A raising requests.get is a list FCC couldn't read (Group 70.4 b): 502 with
+    Spoolman's words, and a hub.log WARNING naming the feature (NOT the Activity Log)."""
     _mock_urls(monkeypatch)
     mock_logger = _capture_logger(monkeypatch)
 
@@ -206,10 +207,10 @@ def test_multi_spool_exception_swallowed_to_empty_list(monkeypatch):
     monkeypatch.setattr(app_module.requests, 'get', raising_get)
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
-    mock_logger.error.assert_called_once()
-    assert 'Multi-Spool Error' in mock_logger.error.call_args[0][0]
+    assert res.status_code == 502
+    assert res.get_json() == {'read_ok': False, 'error': "Spoolman didn't answer (connection exploded)"}
+    said = [c.args[0] for c in mock_logger.warning.call_args_list]
+    assert any(w.startswith("Multi-Spool: couldn't read the spool list from Spoolman") for w in said), said
 
 
 def test_multi_spool_malformed_spool_is_skipped_valid_candidates_survive(monkeypatch):

@@ -366,13 +366,24 @@ window.printQueueCSV = () => {
 };
 
 /* --- MULTI-SPOOL FEATURE (Modal Version) --- */
+// Group 70.4 (b): the server reads the spool list strictly, and a list it couldn't
+// read is never "none found" (it answered [] for both, and the page said "No
+// Multi-Spool Filaments Found" when Spoolman hadn't answered).
+const _multiSpoolSays = (words) => {
+    showToast(`⚠️ ${words}`, 'warning', 7000);
+    if (window.logClientEvent) window.logClientEvent(`⚠️ Find Multi-Spool Filaments: ${words}`, 'WARNING');
+};
 window.findMultiSpoolFilaments = () => {
     setProcessing(true);
     fetch('/api/get_multi_spool_filaments')
-        .then(r => r.json())
-        .then(data => {
+        .then(r => r.json().then(data => ({ ok: r.ok, data })))
+        .then(({ ok, data }) => {
             setProcessing(false);
-            if (data.length === 0) { showToast("No Multi-Spool Filaments Found", "info"); return; }
+            if (!ok || !Array.isArray(data)) {
+                _multiSpoolSays("Couldn't read the spools from Spoolman, so FCC couldn't look for filaments with several spools. Try again in a moment.");
+                return;
+            }
+            if (data.length === 0) { showToast("No filament has two or more spools in stock.", "info", 4000); return; }
 
             // Store data for the modal action
             multiSpoolData = data;
@@ -393,13 +404,17 @@ window.findMultiSpoolFilaments = () => {
                 multiSpoolModal.show();
             }
         })
-        .catch(() => { setProcessing(false); showToast("Search Error", "error"); });
+        .catch(() => {
+            setProcessing(false);
+            _multiSpoolSays("FCC didn't answer, so the search didn't run. Try again in a moment.");
+        });
 };
 
 window.executeMultiSpoolAdd = () => {
     if (!multiSpoolData || multiSpoolData.length === 0) return;
 
     let added = 0;
+    let already = 0;
     multiSpoolData.forEach(fil => {
         fil.spool_ids.forEach(sid => {
             // Re-using addToQueue logic
@@ -409,11 +424,21 @@ window.executeMultiSpoolAdd = () => {
                 display: `${fil.display} (ID:${sid})`
             })) {
                 added++;
+            } else {
+                already++;
             }
         });
     });
 
-    showToast(`Added ${added} spools!`);
+    // One summary (Group 70.4 a): it said "Added 0 spools!" when every label was
+    // queued already.
+    const labels = (n) => `${n} spool label${n === 1 ? '' : 's'}`;
+    if (added) {
+        showToast(`Added ${labels(added)} to the print queue.`
+            + (already ? ` ${already} ${already === 1 ? 'was' : 'were'} in it already.` : ''), 'success', 4000);
+    } else {
+        showToast(`All ${labels(already)} ${already === 1 ? 'is' : 'are'} already in the print queue.`, 'info', 4000);
+    }
 
     // Close Multi Modal
     if (multiSpoolModal) multiSpoolModal.hide();
