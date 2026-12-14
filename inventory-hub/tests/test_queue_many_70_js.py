@@ -115,7 +115,11 @@ await __settle(30);
 return { got, threw, said: said() };
 """)
     assert res["threw"] is None and res["got"] == {"added": 1, "already": 0}
-    assert res["said"] == [["⚠️ " + UNSURE, "warning", 7000]], res["said"]
+    # Nothing reaches FCC: the label's add to FCC's queue (Group 70's review) and its flag
+    # each say so.
+    assert res["said"] == [["⚠️ FCC didn't answer, so the 1 label just queued may not be in the print "
+                            "queue. Check the 🛒 Queue.", "warning", 7000],
+                           ["⚠️ " + UNSURE, "warning", 7000]], res["said"]
 
 
 def test_the_summary_words(tmp_path):

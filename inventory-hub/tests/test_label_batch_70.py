@@ -365,24 +365,125 @@ def test_append_to_a_file_that_isnt_there_yet_writes_its_header(client, out, sm)
     assert rows[0][:len(SPOOL_HEADER)] == SPOOL_HEADER and rows[1][0] == "57"
 
 
-def test_overwrite_names_the_file_written_and_the_one_held(client, out, sm, monkeypatch):
-    """Overwrite on: the locations file was replaced, then the slots file was held.
-    The labels stay queued, and the next send replaces both."""
-    _places(monkeypatch, [{"LocationID": "BOX-2", "Name": "Box 2", "Max Spools": "2"}])
+def _hold_at_replace(monkeypatch, name):
+    """Make the overwrite's os.replace refuse `name`, as a file P-touch holds."""
     real_replace = os.replace
 
     def _replace(src, dst, *a, **k):
-        if os.path.basename(str(dst)) == "slots_to_print.csv":
+        if os.path.basename(str(dst)) == name:
             raise PermissionError(13, "held", str(dst))
         return real_replace(src, dst, *a, **k)
     monkeypatch.setattr(labels_csv.os, "replace", _replace)
+
+
+HELD_SLOTS = ("slots_to_print.csv is locked: P-touch or another program has it open, so no "
+              "location labels were written. Close it there, then send again.")
+
+
+def test_overwrite_puts_back_the_file_written_before_a_held_one(client, out, sm, monkeypatch):
+    """Overwrite on: the locations file was replaced, then the slots file was held. A
+    kind is written all or none (Group 70's review, r1-2), so the locations file is put
+    back byte for byte (Excel's BOM and line ends included), the labels stay queued with
+    nothing of them in any file, and the words name only the file that was held. Its
+    first version left the new locations file in place."""
+    _places(monkeypatch, [{"LocationID": "BOX-2", "Name": "Box 2", "Max Spools": "2"}])
+    main = out / "labels_locations.csv"
+    old = b"\xef\xbb\xbfLocationID,Name,Cleaned_Name,QR_Code\r\nOLD,Old,Old,LOC:OLD\r\n"
+    main.write_bytes(old)
+    _hold_at_replace(monkeypatch, "slots_to_print.csv")
     body = _send(client, ["BOX-2"], mode="location")
     assert body["success"] is False and body["locked"] is True and body["written"] == []
-    assert body["msg"] == ("labels_locations.csv was written, but slots_to_print.csv is locked: "
-                           "P-touch or another program has it open. The location labels stay in the "
-                           "queue: close it there, then send again.")
-    assert body["files"] == [{"name": "labels_locations.csv", "written": True},
-                             {"name": "slots_to_print.csv", "written": False}]
+    assert body["msg"] == HELD_SLOTS
+    assert body["files"] == [{"name": "slots_to_print.csv", "written": False}]
+    assert main.read_bytes() == old
+
+
+def test_overwrite_takes_away_a_file_it_made_before_a_held_one(client, out, sm, monkeypatch):
+    """The same, with no locations file before the send: the one it made goes."""
+    _places(monkeypatch, [{"LocationID": "BOX-2", "Name": "Box 2", "Max Spools": "2"}])
+    _hold_at_replace(monkeypatch, "slots_to_print.csv")
+    body = _send(client, ["BOX-2"], mode="location")
+    assert body["success"] is False and body["msg"] == HELD_SLOTS
+    assert not (out / "labels_locations.csv").exists()
+
+
+def test_append_puts_back_the_rows_it_added_when_the_next_file_fails(client, out, sm, monkeypatch, logs):
+    """Overwrite off, a slots file that passed the check and then failed at its write
+    (the disk, say): the locations file loses the row this send added, so the resend
+    adds it once. The words name the file that failed (r1-3: they named the locations
+    file for both)."""
+    _places(monkeypatch, [{"LocationID": "BOX-2", "Name": "Box 2", "Max Spools": "2"}])
+    main = out / "labels_locations.csv"
+    old = "LocationID,Name,Cleaned_Name,QR_Code\nOLD,Old,Old,LOC:OLD\n"
+    main.write_text(old, encoding="utf-8")
+    (out / "slots_to_print.csv").write_text("LocationID,Slot,Name,Cleaned_Name,QR_Code\n", encoding="utf-8")
+    real_write = labels_csv._write_label_csv
+
+    def _write(path, *a, **k):
+        if os.path.basename(str(path)) == "slots_to_print.csv":
+            raise OSError(28, "No space left on device")
+        return real_write(path, *a, **k)
+    monkeypatch.setattr(labels_csv, "_write_label_csv", _write)
+    body = _send(client, ["BOX-2"], mode="location", overwrite=False)
+    assert body["success"] is False and "locked" not in body and body["written"] == []
+    assert body["msg"] == ("Couldn't write slots_to_print.csv: [Errno 28] No space left on device. "
+                           "No location labels were written, and they stay in the queue.")
+    assert body["files"] == [{"name": "slots_to_print.csv", "written": False}]
+    assert main.read_text(encoding="utf-8") == old
+    assert any(t[1] == "ERROR" and "(slots_to_print.csv)" in t[0] for t in logs)
+
+
+def test_a_file_fcc_couldnt_put_back_is_named_with_what_it_holds(client, out, sm, monkeypatch):
+    """When the file written first can't be put back either, the words say it holds
+    this send's labels now, and how to send again without doubling them."""
+    _places(monkeypatch, [{"LocationID": "BOX-2", "Name": "Box 2", "Max Spools": "2"}])
+    (out / "labels_locations.csv").write_text("LocationID,Name,Cleaned_Name,QR_Code\nOLD,Old,Old,LOC:OLD\n",
+                                              encoding="utf-8")
+    (out / "slots_to_print.csv").write_text("LocationID,Slot,Name,Cleaned_Name,QR_Code\n", encoding="utf-8")
+    real_write = labels_csv._write_label_csv
+
+    def _write(path, *a, **k):
+        if os.path.basename(str(path)) == "slots_to_print.csv":
+            raise OSError(28, "No space left on device")
+        return real_write(path, *a, **k)
+    monkeypatch.setattr(labels_csv, "_write_label_csv", _write)
+    monkeypatch.setattr(labels_csv, "_put_back", lambda path, before: False)
+    body = _send(client, ["BOX-2"], mode="location", overwrite=False)
+    assert body["success"] is False and body["written"] == []
+    assert body["msg"] == ("Couldn't write slots_to_print.csv: [Errno 28] No space left on device. "
+                           "labels_locations.csv was written before slots_to_print.csv, and FCC couldn't "
+                           "put it back as it was, so it holds these location labels now. They stay in the "
+                           "queue: take their rows out of labels_locations.csv before sending again, or it "
+                           "will hold them twice.")
+    assert body["files"] == [{"name": "slots_to_print.csv", "written": False},
+                             {"name": "labels_locations.csv", "written": True}]
+
+
+# --- a file that holds nothing, or Excel's BOM (Group 70's review, r1-1) ----------
+
+def test_append_under_a_bom_header_fills_each_column(client, out, sm):
+    """A labels file Excel saved has a BOM before its first name: the header was read
+    as "\\ufeffID", and every row added under it went out with its ID blank (no QR)."""
+    _spool(sm, 57)
+    main = out / "labels_spool.csv"
+    main.write_bytes(("﻿" + ",".join(SPOOL_HEADER) + "\r\n").encode("utf-8"))
+    body = _send(client, [57], overwrite=False)
+    assert body["success"] is True
+    rows = _rows(main)
+    assert rows[1][SPOOL_HEADER.index("ID")] == "57"
+    assert rows[1][SPOOL_HEADER.index("QR_Code")] == "ID:57"
+
+
+def test_append_to_a_file_that_holds_nothing_writes_its_header(client, out, sm):
+    """A labels file emptied by hand (blank lines, or only a BOM) gets its header, so
+    P-touch never reads the first label as the field names."""
+    _spool(sm, 57)
+    main = out / "labels_spool.csv"
+    main.write_bytes(b"\xef\xbb\xbf\r\n\r\n")
+    body = _send(client, [57], overwrite=False)
+    assert body["success"] is True
+    rows = [r for r in _rows(main) if r]
+    assert rows[0][:len(SPOOL_HEADER)] == SPOOL_HEADER and rows[1][0] == "57"
 
 
 def test_a_held_slots_file_doesnt_stop_an_overwrite_with_no_slots(client, out, sm, monkeypatch):

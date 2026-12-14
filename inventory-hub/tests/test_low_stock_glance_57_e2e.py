@@ -300,10 +300,13 @@ def test_a_blip_moves_nothing_on_the_bar(page: Page, base_url: str):
         route.fulfill(response=resp, body=json.dumps(body))
 
     def queue(route):
-        body = "[]" if route.request.method == "GET" else '{"success": true}'
+        # A change (add, remove, clear: FCC keeps the queue since Group 70's review) is
+        # answered with the queue as FCC would hold it here: empty.
+        body = "[]" if route.request.method == "GET" else '{"success": true, "queue": [], "rev": null}'
         route.fulfill(status=200, content_type="application/json", body=body)
     page.route("**/api/dashboard_pulse*", pulse)
     page.route("**/api/state/queue", queue)
+    page.route("**/api/state/queue/*", queue)
     page.goto(base_url)
     _wait_count(page, r"^12$")
     page.wait_for_function("() => /\\(53\\)/.test(document.getElementById('btn-backlog-count').textContent)",

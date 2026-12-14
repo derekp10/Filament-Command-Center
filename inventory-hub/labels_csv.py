@@ -19,11 +19,13 @@ import csv
 import os
 import re
 import tempfile
+import threading
 
 import state  # type: ignore
 import config_loader  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
+import print_queue_store  # type: ignore
 
 from app_core import app
 
@@ -260,13 +262,33 @@ def api_print_batch_csv():
     lock used to add the same rows twice to the file written the first time). The
     CSVs' columns, their order, every row's values and its QR text are the P-touch
     templates' contract and are unchanged (tests/test_l316_charact_label_*.py,
-    tests/test_label_csv_export.py, tests/test_label_batch_70.py)."""
+    tests/test_label_csv_export.py, tests/test_label_batch_70.py).
+
+    Group 70's review: a kind's files are written all or none (a file that fails puts
+    back each written before it, so a resend never adds a label twice); a file that
+    holds nothing, or one Excel saved with a BOM, keeps its header; two sends of one
+    kind take turns; and a send from today's page (`from_queue`) writes only labels
+    still in FCC's print queue (print_queue_store), takes off it the ones it wrote or
+    found gone, and names the rest under `not_queued`."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         data = {}
+    with _send_lock(data.get('mode', 'spool')):
+        return _print_batch(data)
+
+
+def _print_batch(data):
+    """The send itself, under its kind's lock (api_print_batch_csv)."""
     ids = data.get('ids', [])
     mode = data.get('mode', 'spool')
     clear_old = data.get('clear_old', False)
+    overwrite = bool(clear_old)
+    # Group 70's review (r2-3): today's page sends `from_queue`, and the send writes
+    # only the labels still in FCC's print queue, and takes off it the ones it wrote or
+    # found gone. A send whose page gave up waiting still takes its labels off, so a
+    # resend (which waits for it on the kind's lock) finds them gone and never writes
+    # them twice. An older page's send, and a test's, is written as it always was.
+    from_queue = data.get('from_queue') is True
 
     if not ids: return jsonify({"success": False, "msg": "Empty Queue"})
 
@@ -306,15 +328,31 @@ def api_print_batch_csv():
 
     gone, unread = [], []
     files = []
+    not_queued = []     # folded keys of labels that had left FCC's queue (from_queue)
 
     def _answer(success, msg, **more):
+        written = list(more.pop('written', []))
+        if from_queue:
+            _take_off_queue(mode, {_fold(mode, rid) for rid in written}
+                            | {_fold(mode, rid) for rids, _why in gone for rid in rids})
+            if not_queued:
+                msg = (str(msg or '') + " " + _left_words(mode, not_queued)).strip()
         body = {"success": success, "msg": msg, "file": filename,
-                "count": more.pop('count', 0), "written": more.pop('written', []),
+                "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
                 "unread": [{"id": rid, "why": why} for rids, why in unread for rid in rids],
                 "files": files}
+        if from_queue:
+            body["not_queued"] = [rid for key in not_queued for rid in sent_as[key]]
         body.update(more)
         return jsonify(body)
+
+    if from_queue:
+        queued = _queued_now(mode)
+        not_queued.extend(key for key in order if key not in queued)
+        order = [key for key in order if key in queued]
+        if not order:
+            return _answer(True, "")
 
     try:
         items_to_print = []
@@ -551,16 +589,15 @@ def api_print_batch_csv():
         folder = os.path.dirname(csv_path)
         file_exists = os.path.exists(csv_path)
         overwrite = bool(clear_old)
+        # Group 70's review (r1-1): with Overwrite off, a file that holds nothing (one
+        # emptied by hand) is written as a new one, its header first: rows added under
+        # no header made P-touch read the first label as the field names.
+        main_blank = (not overwrite) and file_exists and not _holds_text(csv_path)
 
         target_headers = []
 
-        if not overwrite and file_exists:
-            try:
-                with open(csv_path, 'r', encoding='utf-8') as f:
-                    reader = csv.reader(f)
-                    target_headers = next(reader, None) or []
-            except Exception:
-                target_headers = []
+        if not overwrite and file_exists and not main_blank:
+            target_headers = _read_header(csv_path)
 
         if not target_headers:
             target_headers = list(core_headers)
@@ -570,10 +607,14 @@ def api_print_batch_csv():
             target_headers.extend(extra_headers)
 
         slots_path = os.path.join(folder, "slots_to_print.csv")
-        writes = [(csv_path, filename, target_headers, items_to_print, overwrite or not file_exists)]
+        # Each file: (path, name, headers, rows, write its header, replace it).
+        writes = [(csv_path, filename, target_headers, items_to_print,
+                   overwrite or not file_exists or main_blank, overwrite or main_blank)]
         if slots_to_print:
+            slots_exists = os.path.exists(slots_path)
+            slots_blank = (not overwrite) and slots_exists and not _holds_text(slots_path)
             writes.append((slots_path, "slots_to_print.csv", _SLOT_HEADERS, slots_to_print,
-                           overwrite or not os.path.exists(slots_path)))
+                           overwrite or not slots_exists or slots_blank, overwrite or slots_blank))
 
         # Group 70.2: an append (Overwrite off) adds to files that are already there. A
         # file another program holds refuses it, and a send that had written the first
@@ -581,22 +622,25 @@ def api_print_batch_csv():
         # the kind adds to is opened for appending, writing nothing, before any of them
         # is written. A file that isn't there yet isn't touched: opening it would make
         # it empty, and its header would then never be written. (Overwrite can't be
-        # checked first: its temp file and os.replace fail only at the replace.)
+        # checked first: its temp file and os.replace fail only at the replace.) A file
+        # that fails at its write all the same is undone below (_write_kind).
         if not overwrite:
-            for path, name, _headers, _rows, _header in writes:
-                if os.path.exists(path):
+            for path, name, _headers, _rows, _header, replace in writes:
+                if os.path.exists(path) and not replace:
                     try:
                         with open(path, 'a', newline='', encoding='utf-8'):
                             pass
                     except PermissionError as e:
                         e.fcc_locked_name = name
+                        e.fcc_failed_name = name
                         raise
 
         # Overwrite goes through an atomic temp+replace (never a torn file);
         # append adds in place. A held handle (P-touch / Excel) raises
-        # PermissionError from either, surfaced in the handlers below.
-        for path, name, headers, rows, header in writes:
-            _write_label_csv(path, headers, rows, overwrite=overwrite, write_header=header)
+        # PermissionError from either, surfaced in the handlers below. A kind's files
+        # are written all or none (Group 70's review, r1-2): one that fails puts back
+        # each written before it.
+        for name in _write_kind(writes):
             files.append({"name": name, "written": True})
 
         # Group 70.2: with Overwrite on, "each file holds only this batch" (the Print
@@ -646,17 +690,14 @@ def api_print_batch_csv():
         # user never knew the export hadn't landed. Name the file actually held
         # open (the main labels CSV and slots_to_print.csv can lock independently).
         locked_name = getattr(e, "fcc_locked_name", None) or filename
+        kept = list(getattr(e, "fcc_not_restored", None) or [])
         files.append({"name": locked_name, "written": False})
-        done = [f["name"] for f in files if f.get("written")]
-        if done:
-            # Overwrite on: the files before the held one were replaced. The kind stays
-            # queued; the next send replaces them again with the same rows.
-            lock_msg = (f"{_join(done)} {'was' if len(done) == 1 else 'were'} written, but {locked_name} is "
-                        f"locked: P-touch or another program has it open. The {noun} labels stay in the "
-                        f"queue: close it there, then send again.")
-        else:
-            lock_msg = (f"{locked_name} is locked: P-touch or another program has it open, so no {noun} "
-                        f"labels were written. Close it there, then send again.")
+        files.extend({"name": n, "written": True} for n in kept)
+        lock_msg = (f"{locked_name} is locked: P-touch or another program has it open, so no {noun} "
+                    f"labels were written. Close it there, then send again.")
+        if kept:
+            lock_msg = (f"{locked_name} is locked: P-touch or another program has it open. "
+                        + _kept_words(kept, noun, overwrite, locked_name))
         try:
             state.add_log_entry(f"❌ Label CSV export blocked: {state.esc(lock_msg)}", "ERROR", "ff4444")
         except Exception:
@@ -666,16 +707,23 @@ def api_print_batch_csv():
             lock_msg += " " + gone_words
         return _answer(False, lock_msg, locked=True)
     except Exception as e:
-        state.logger.error(f"Batch CSV Error: {e}")
+        # Group 70's review (r1-3): the file that failed is named (a place's slots file
+        # can fail after its labels file was written), never the labels file for both.
+        failed_name = getattr(e, "fcc_failed_name", None) or filename
+        kept = list(getattr(e, "fcc_not_restored", None) or [])
+        files.append({"name": failed_name, "written": False})
+        files.extend({"name": n, "written": True} for n in kept)
+        state.logger.error(f"Batch CSV Error ({failed_name}): {e}")
         try:
-            state.add_log_entry(f"❌ Label CSV export failed ({state.esc(filename)}): {state.esc(e)}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ Label CSV export failed ({state.esc(failed_name)}): {state.esc(e)}", "ERROR", "ff4444")
         except Exception:
             pass
-        written = [f["name"] for f in files if f.get("written")]
-        return _answer(False, (f"Couldn't write {filename}: {e}. The {noun} labels stay in the queue."
-                               + (f" {_join(written)} {'was' if len(written) == 1 else 'were'} written first."
-                                  if written else "")))
-
+        msg = f"Couldn't write {failed_name}: {e}."
+        if kept:
+            msg += " " + _kept_words(kept, noun, overwrite, failed_name)
+        else:
+            msg += f" No {noun} labels were written, and they stay in the queue."
+        return _answer(False, msg)
 
 def _holds_label_rows(path):
     """True when the label CSV at `path` holds a row past its header, or can't be
@@ -689,6 +737,175 @@ def _holds_label_rows(path):
             return any(any(cell.strip() for cell in row) for row in reader)
     except Exception:
         return True
+
+
+def _holds_text(path):
+    """True when the file holds anything but blanks (a BOM, spaces and line ends are
+    blanks), or can't be read to tell (Group 70's review, r1-1)."""
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+    except OSError:
+        return True
+    if raw.startswith(b'\xef\xbb\xbf'):
+        raw = raw[3:]
+    return bool(raw.strip())
+
+
+def _read_header(path):
+    """The label file's own header: its first row that isn't blank, read as Excel
+    saves it too (Group 70's review, r1-1: a BOM before the first name made it
+    "\\ufeffID", and every row added under it went out with its ID blank). [] when it
+    can't be read."""
+    try:
+        with open(path, 'r', newline='', encoding='utf-8-sig') as f:
+            for row in csv.reader(f):
+                if any(cell.strip() for cell in row):
+                    return row
+    except Exception:
+        pass
+    return []
+
+
+def _file_bytes(path):
+    """The file's bytes before a write, to put back if a later file of the kind fails;
+    None when it isn't there. A file another program holds raises PermissionError."""
+    if not os.path.exists(path):
+        return None
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def _put_back(path, before):
+    """Put a label file back as it was before this send (None: it wasn't there).
+    False when it couldn't be."""
+    try:
+        if before is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return True
+        folder = os.path.dirname(path) or "."
+        fd, tmp = tempfile.mkstemp(prefix=".labels_", suffix=".csv.tmp", dir=folder)
+        try:
+            f = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        try:
+            with f:
+                f.write(before)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        return True
+    except Exception as e:
+        state.logger.warning(f"Label CSV: couldn't put {path} back as it was: {e}")
+        return False
+
+
+def _write_kind(writes):
+    """Write one kind's files (its labels CSV, and for places with slots the slots
+    file): all of them, or none (Group 70's review, r1-2). When one fails, each file
+    written before it is put back as it was, so the kind stays queued with nothing of
+    it in any file, and a resend adds nothing twice (a place's row went into
+    labels_locations.csv, the slots file refused, and the resend added the row
+    again). Answers the names written. Raises the failure, tagged with the file it was
+    writing (`fcc_failed_name`; a PermissionError's `fcc_locked_name` too) and the
+    files it couldn't put back (`fcc_not_restored`), which hold this send's rows."""
+    done = []
+    for path, name, headers, rows, header, replace in writes:
+        try:
+            before = _file_bytes(path)
+            _write_label_csv(path, headers, rows, overwrite=replace, write_header=header)
+        except Exception as e:
+            try:
+                e.fcc_failed_name = name
+                if isinstance(e, PermissionError) and not getattr(e, "fcc_locked_name", None):
+                    e.fcc_locked_name = name
+                e.fcc_not_restored = [n for p, n, b in reversed(done) if not _put_back(p, b)]
+            except AttributeError:
+                pass
+            raise
+        done.append((path, name, before))
+    return [n for _p, n, _b in done]
+
+
+def _kept_words(kept, noun, overwrite, failed):
+    """The words for a kind stopped part-way whose earlier files FCC couldn't put back:
+    they hold this send's labels now."""
+    one = len(kept) == 1
+    names = _join(kept)
+    words = (f"{names} {'was' if one else 'were'} written before {failed}, and FCC couldn't put "
+             f"{'it' if one else 'them'} back as {'it was' if one else 'they were'}, so "
+             f"{'it holds' if one else 'they hold'} these {noun} labels now. They stay in the queue: ")
+    if overwrite:
+        return words + "sending again writes the files again."
+    return words + (f"take their rows out of {names} before sending again, or "
+                    f"{'it' if one else 'they'} will hold them twice.")
+
+
+# --- One send of a kind at a time, and FCC's queue (Group 70's review, r2-3) ---
+_SEND_LOCKS = {kind: threading.Lock() for kind in ('spool', 'filament', 'location')}
+
+
+def _queue_type(mode):
+    """The queue's label type a send's mode writes (any other mode writes swatches)."""
+    return mode if mode in ('spool', 'location') else 'filament'
+
+
+def _send_lock(mode):
+    """The lock of the kind a send writes: two sends of one kind take turns (a page
+    that gave up waiting and its resend, or two windows), so the second finds what the
+    first wrote off the queue already. Kinds write files of their own, and run side
+    by side."""
+    return _SEND_LOCKS[_queue_type(mode if isinstance(mode, str) else '')]
+
+
+def _fold(mode, raw):
+    """A label's id folded as the send folds it (57 and "57" are one label)."""
+    if mode == 'location':
+        return ('loc', str(raw))
+    n = _label_number(raw)
+    return ('id', n) if n is not None else ('bad', str(raw))
+
+
+def _queued_now(mode):
+    """The labels of this kind in FCC's print queue now, folded."""
+    kind = _queue_type(mode)
+    items, _rev = print_queue_store.snapshot()
+    return {_fold(mode, i.get('id')) for i in items
+            if isinstance(i, dict) and (i.get('type') or 'spool') == kind}
+
+
+def _take_off_queue(mode, done_keys):
+    """Take the labels a send wrote, or found gone, off FCC's print queue, whatever
+    form their ids are kept in. Never raises: the files are written."""
+    if not done_keys:
+        return
+    kind = _queue_type(mode)
+    try:
+        print_queue_store.remove_if(lambda i: (i.get('type') or 'spool') == kind
+                                    and _fold(mode, i.get('id')) in done_keys)
+    except Exception as e:
+        state.logger.warning(f"Label CSV: couldn't take the labels it wrote off the print queue: {e}")
+
+
+def _left_words(mode, keys):
+    """The sentence for labels that had left FCC's queue before this send."""
+    entity = _KIND_ENTITY.get(mode, 'filament')
+    names = [str(k[1]) if mode == 'location' else (f"#{k[1]}" if k[0] == 'id' else f"“{k[1]}”")
+             for k in keys]
+    if len(names) == 1:
+        return (f"{entity.capitalize()} {names[0]}'s label had left the print queue already (another send "
+                f"wrote it, or it was taken off), so it wasn't written again.")
+    return (f"The labels of {entity}s {_join(names)} had left the print queue already (another send "
+            f"wrote them, or they were taken off), so they weren't written again.")
 
 
 # Group 70.1: the words a person reads for each kind of label.

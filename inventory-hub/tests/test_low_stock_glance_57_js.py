@@ -1139,12 +1139,15 @@ QUEUE_PAGE_JS = r"""(saved) => {
 }"""
 
 
-def test_the_queue_count_shows_this_browsers_queue_from_the_load(isolated_page):
+def test_the_queue_count_shows_fccs_queue_from_its_first_read(isolated_page):
     """The 🛒 Queue count was painted only when the server's queue differed
     from this browser's (inv_queue.js's loadQueue), so a browser whose queue
     matched the server's read the page's "(0)" with labels queued (round 3).
-    It shows this browser's queue from the load and keeps it when the server
-    agrees, writing nothing. RED on 2749590: "(0)" for good."""
+    Round 3 painted this browser's own saved copy from the load; since Group 70's
+    review FCC keeps the queue, and the count shows FCC's from the first read,
+    which the page asks for as it loads (a saved copy could hold labels another
+    browser had sent). A read that agrees writes nothing. RED on 2749590: "(0)"
+    for good."""
     page = isolated_page
     html = DASHBOARD.read_text(encoding="utf-8")
     m = re.search(r'<button[^>]*id="btn-queue-count".*?</button>', html, re.S)
@@ -1155,7 +1158,8 @@ def test_the_queue_count_shows_this_browsers_queue_from_the_load(isolated_page):
     page.evaluate(QUEUE_PAGE_JS, json.dumps(QUEUE))
     page.add_script_tag(content=(MODULES / "inv_queue.js").read_text(encoding="utf-8"))
     text = lambda: page.evaluate("() => document.getElementById('btn-queue-count').textContent.trim()")
-    assert text() == "🛒 Queue (2)"
+    page.wait_for_function("() => document.getElementById('btn-queue-count').textContent.trim() === '🛒 Queue (2)'",
+                           timeout=10000)
     # Its word and brackets are spans of their own, which the title bar drops to
     # show "🛒 2" (Group 57.3), and its words are its tooltip and accessible
     # name (review of 57.3: the text alone read the same without the spans).

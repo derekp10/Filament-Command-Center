@@ -11,12 +11,16 @@ couldn't read emptied the queue of that unwritten label.
 Now each kind's answer names its `written` labels and its `gone` ones, and exactly
 those leave; the rest stay, and the next send sends only them. An answer from an
 older FCC (no `written`) keeps the old rule for its kind. No answer keeps the kind
-and says FCC can't tell whether it was written (Overwrite off: look in the file
-first). The window closes only once the queue is empty. While a send is out 📄
+and says FCC may still be writing it, and that each label it writes leaves the queue
+by itself (Group 70's review, r2-3: FCC takes them off its own queue, so a resend adds
+none twice; with Overwrite on, print the file before the next send replaces it). A
+label another send wrote meanwhile (`not_queued`) leaves the list too. The window
+closes only once the queue is empty. While a send is out 📄
 Send reads "Sending…" (aria-disabled), and a press then, or under 700 ms after its
 answers, sends nothing (Group 62.3's double-click rule).
 
-Base proof (b9d62439): every test but the last fails there.
+Base proof (b9d62439): every test but the last fails there. On a8bec395 (before the
+review's fixes) five fail: the no-answer words, `from_queue` and `not_queued`.
 """
 from __future__ import annotations
 
@@ -117,7 +121,8 @@ return { queue: queue(), sends: sends(), toasts: toasts(), hidden: __rec.hidden 
     assert res["queue"] == ["filament:12", "location:SHELF-1"], res["queue"]
     assert res["hidden"] == 0                          # labels are left: the window stays
     assert [s["mode"] for s in res["sends"]] == ["spool", "filament", "location"]
-    assert res["sends"][0] == {"ids": [57, 58, 59], "mode": "spool", "clear_old": True}
+    # Group 70's review: a send from this page writes only what FCC's queue still holds.
+    assert res["sends"][0] == {"ids": [57, 58, 59], "mode": "spool", "clear_old": True, "from_queue": True}
     toasts = {t["msg"]: (t["type"], t["duration"]) for t in res["toasts"]}
     assert toasts["⚠️ " + SPOOLS_PART["msg"]] == ("warning", 7000)
     assert toasts["❌ " + FILAMENT_UNREAD["msg"]] == ("error", 7000)
@@ -180,23 +185,45 @@ return { queue: queue(), toasts: toasts(), hidden: __rec.hidden,
         overwrite=False)
     assert res["queue"] == ["spool:57", "spool:58", "spool:59", "filament:12"], res["queue"]
     assert res["hidden"] == 0
-    spool_words = ("FCC didn't answer, so it can't tell whether the spool labels were added to "
-                   "labels_spool.csv. They stay in the queue: look in labels_spool.csv before sending "
-                   "again, or they may be added twice.")
+    # Group 70's review (r2-3): FCC may still be writing the file, and takes each label it
+    # writes off its queue itself, so the resend adds only what is still queued. (It said to
+    # look in the file, which a slow send hadn't written yet, and the resend added it all twice.)
+    spool_words = ("FCC hasn't answered about the spool labels yet: it may still be writing "
+                   "labels_spool.csv. Each label it writes leaves the queue by itself, and sending "
+                   "again adds only the labels still in the queue.")
     assert {"msg": "⚠️ " + spool_words, "type": "warning", "duration": 7000} in res["toasts"]
     assert {"msg": "⚠️ Print Queue: " + spool_words, "level": "WARNING"} in res["logs"]
-    assert any("swatch labels were added to labels_swatch.csv" in t["msg"] for t in res["toasts"])
+    assert any("it may still be writing labels_swatch.csv" in t["msg"] for t in res["toasts"])
 
 
-def test_no_answer_with_overwrite_on_says_sending_again_writes_it_again(tmp_path):
+def test_no_answer_with_overwrite_on_says_to_print_the_file_before_the_next_send(tmp_path):
     res = _run(tmp_path, """
 window.printQueueCSV();
 await __settle(80);
 return { toasts: toasts() };
 """, {"spool": "reject"}, queue=[{"id": 57, "type": "spool"}])
-    assert res["toasts"] == [{"msg": "⚠️ FCC didn't answer, so it can't tell whether the spool labels were "
-                                     "written to labels_spool.csv. They stay in the queue: sending again "
-                                     "writes the file again.", "type": "warning", "duration": 7000}]
+    assert res["toasts"] == [{"msg": "⚠️ FCC hasn't answered about the spool labels yet: it may still be "
+                                     "writing labels_spool.csv. Each label it writes leaves the queue by "
+                                     "itself. With Overwrite on, the next send replaces labels_spool.csv, so "
+                                     "print what it holds first.", "type": "warning", "duration": 7000}]
+
+
+def test_a_label_another_send_wrote_leaves_the_list_and_is_said(tmp_path):
+    """Group 70's review (r2-3): FCC writes only the labels still in its queue, and names
+    the ones another send wrote meanwhile (`not_queued`): they leave this list too, and
+    the answer's words are a warning, never a plain success."""
+    words = ("Wrote 1 spool label to labels_spool.csv. Spool #57's label had left the print queue "
+             "already (another send wrote it, or it was taken off), so it wasn't written again.")
+    res = _run(tmp_path, """
+window.printQueueCSV();
+await __settle(80);
+return { queue: queue(), toasts: toasts(), hidden: __rec.hidden };
+""", {"spool": {"success": True, "written": [58], "gone": [], "unread": [], "not_queued": [57], "count": 1,
+                "files": [{"name": "labels_spool.csv", "written": True}], "msg": words}},
+        queue=[{"id": 57, "type": "spool"}, {"id": 58, "type": "spool"}])
+    assert res["queue"] == []
+    assert res["toasts"] == [{"msg": "⚠️ " + words, "type": "warning", "duration": 7000}]
+    assert res["hidden"] == 1
 
 
 def test_a_label_queued_while_the_send_was_out_stays_and_the_window_with_it(tmp_path):
@@ -239,12 +266,12 @@ return { sending, whileOut, after, at600, sends: sends(), queue: queue() };
 
 
 def test_the_send_still_reads_the_overwrite_box_and_sends_by_kind(tmp_path):
-    """Guard (green on the base too): one request per kind present, with the box's
-    Overwrite."""
+    """Guard (green on the base too, but for Group 70's review's `from_queue`): one
+    request per kind present, with the box's Overwrite."""
     res = _run(tmp_path, """
 window.printQueueCSV();
 await __settle(80);
 return { sends: sends(), waits: __rec.waits };
 """, {"spool": _all_written("spool", [57])}, queue=[{"id": 57, "type": "spool"}], overwrite=False)
-    assert res["sends"] == [{"ids": [57], "mode": "spool", "clear_old": False}]
+    assert res["sends"] == [{"ids": [57], "mode": "spool", "clear_old": False, "from_queue": True}]
     assert res["waits"] in ([180000], [])      # the base sent with plain fetch

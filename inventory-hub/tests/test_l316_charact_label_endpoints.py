@@ -461,8 +461,9 @@ def test_batch_generic_writer_exception_surfaces_str_and_error_log(client, tmp_p
                              "clear_old": True}).get_json()
     assert body["success"] is False
     # Group 70.1: in words, the exception's text kept, and the labels stay queued.
+    # Group 70's review: a kind is written all or none, and the words say so.
     assert body["msg"] == ("Couldn't write labels_spool.csv: boom simulated. "
-                           "The spool labels stay in the queue.")
+                           "No spool labels were written, and they stay in the queue.")
     assert body["written"] == []
     assert "locked" not in body
     assert any(len(t) > 1 and t[1] == "ERROR"

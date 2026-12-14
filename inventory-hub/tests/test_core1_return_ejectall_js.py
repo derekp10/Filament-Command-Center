@@ -227,7 +227,15 @@ function prelude() {
     let body = null;
     if (o.body) { try { body = JSON.parse(o.body); } catch (e) { body = o.body; } }
     rec.fetches.push({ url: u, method, body });
-    const r = globalThis.__respond(u, method, body) || {};
+    let r = globalThis.__respond(u, method, body) || {};
+    // FCC keeps the print queue (Group 70's review): a change to it is answered with the
+    // queue as FCC holds it. With no answer of the scenario's own, FCC's queue is this
+    // page's (one page, one FCC), so the answer changes nothing on the page.
+    if (r.body === undefined && method === 'POST' && /^\/api\/state\/queue\/(add|remove|clear)$/.test(u)) {
+      const q = Array.isArray(globalThis.labelQueue) ? globalThis.labelQueue : [];
+      r = { body: { success: true, rev: null, queue: q.map(i => ({
+        id: i.id, type: i.type || 'spool', display: i.display == null ? '' : String(i.display) })) } };
+    }
     const status = r.status || 200;
     const payload = r.body === undefined ? {} : r.body;
     return Promise.resolve({

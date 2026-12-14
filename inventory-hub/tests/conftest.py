@@ -1630,14 +1630,18 @@ def fixed_title_counts(page, backlog=53, queue=0, low=1, out=11) -> None:
         route.fulfill(response=resp, body=_json.dumps(body))
 
     def queue_items(route):
+        # FCC keeps the queue since Group 70's review: a change goes to its add, remove
+        # or clear, whose answer is the queue as FCC holds it (here, always these items).
+        items = [{"id": 990000 + i, "type": "spool", "display": f"#{990000 + i}"} for i in range(queue)]
         if route.request.method == "GET":
-            items = [{"id": 990000 + i, "type": "spool", "display": f"#{990000 + i}"} for i in range(queue)]
             route.fulfill(status=200, content_type="application/json", body=_json.dumps(items))
         else:
-            route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+            route.fulfill(status=200, content_type="application/json",
+                          body=_json.dumps({"success": True, "queue": items, "rev": None}))
 
     page.route("**/api/dashboard_pulse*", pulse)
     page.route("**/api/state/queue", queue_items)
+    page.route("**/api/state/queue/*", queue_items)
 
 
 def stub_printer_fleet(page, fleet=None) -> None:
