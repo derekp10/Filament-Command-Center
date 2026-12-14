@@ -14,6 +14,7 @@ Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 from flask import request, jsonify  # type: ignore
 import html
+import re
 import requests  # type: ignore
 
 import state  # type: ignore
@@ -334,15 +335,17 @@ _SET_FLAGS_MAX = 500
 
 
 def _flag_id(raw):
-    """A label's id as the bulk flag takes it: a whole number, or digits; None for
-    anything else (a bool, a legacy id, a fraction)."""
+    """A label's id as the bulk flag takes it: a whole number, or ASCII digits; None for
+    anything else (a bool, a legacy id, a fraction). Only 0-9 (the review of Group 70,
+    r1-5): str.isdigit() took '²', which int() then refused, an HTML 500, and read
+    '٥٧' as spool 57."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, int):
         return raw if raw >= 0 else None
     if isinstance(raw, float):
         return int(raw) if raw.is_integer() and raw >= 0 else None
-    if isinstance(raw, str) and raw.strip().isdigit():
+    if isinstance(raw, str) and re.fullmatch(r'[0-9]+', raw.strip()):
         return int(raw.strip())
     return None
 

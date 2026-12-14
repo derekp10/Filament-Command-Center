@@ -5054,16 +5054,13 @@ window.wizardRenderPostSaveQueueActions = (mode, createdSpoolsArg, editSpoolId) 
             btn.classList.add('btn-success');
             btn.disabled = true;
         };
+        // The queue's own words say whether it was added or was queued already (Group 70's
+        // review, r4-6: its own check compared ids strictly, so a label queued as 57 read
+        // "Queued label for Spool #57" again from a spool whose id came as "57").
         btn.addEventListener('click', (ev) => {
             ev.preventDefault();
             if (typeof window.addToQueue !== 'function') return;
-            if (Array.isArray(window.labelQueue) && window.labelQueue.find(q => q.id === sid && q.type === 'spool')) {
-                if (typeof showToast === 'function') showToast(`Spool #${sid} already in queue`, 'info', 2000);
-                markQueued();
-                return;
-            }
-            window.addToQueue({ id: sid, type: 'spool', display: queueText(sid) });
-            if (typeof showToast === 'function') showToast(`Queued label for Spool #${sid}`, 'success', 2500);
+            window.addToQueue({ id: sid, type: 'spool', display: queueText(sid) }, { say: true });
             markQueued();
         });
         return { btn, markQueued };

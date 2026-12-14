@@ -24,11 +24,24 @@ Now, for each kind of label:
   * the files' columns, their order, each row's values and its QR text are as
     before: they are P-touch templates' databases.
 
+Since the group's review (r1-1 to r1-3): a send writes a kind's files all or none.
+With Overwrite on, a file it had written before one it was refused is put back as it
+was, or taken away when the send made it; with Overwrite off, rows it had added are
+taken back out; a file FCC couldn't put back is named, with what it holds. An append
+under a header saved with a byte-order mark fills each column, and a file holding
+nothing (or only blanks) gets its header.
+
 Driven on the real route and the real read helpers over the repo's Spoolman fake
 (tests/spoolman_extra_fake.SpoolmanHTTPFake). Every CSV goes into tmp_path.
-Red on dev b9d62439 (git archive), 20 of 22: all but the two guards of the
+Red on dev b9d62439 (git archive), 25 of 27. Two pass there, the guards of the
 P-touch contract (a spool label row as it was; an append leaves the slots file
-alone).
+alone). Two more are red there only for the answer's new keys and words, not for
+what they guard (r5-3): one read per label (test_each_label_is_one_read: the base
+read each label once too) and a slots file holding only its header
+(test_a_slots_file_holding_only_its_header_isnt_written_again: the base didn't
+write it again either). The review's six (the file put back, the file taken away,
+the rows taken back out, the file named, the BOM header, the empty file) are red
+on a8bec395 too, where the other 21 pass.
 """
 from __future__ import annotations
 

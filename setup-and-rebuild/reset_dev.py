@@ -52,8 +52,9 @@ never wipes the logins it watches the printers with, and a seed (even an old one
 that held some) never brings a login back. A login alone is not drift.
 
 NOTE on the .example stub: data/locations.json.example is the *fresh-install*
-bootstrap (6 locations) — NOT a test baseline. Spools reference ~40 distinct
-locations, so restoring from the stub would orphan most of them. The test
+bootstrap (a made-up workshop and office, one row for each location Type; Group
+70.4 (e)) — NOT a test baseline. Spools reference ~40 distinct locations, none
+of them the sample's, so restoring from the stub would orphan them all. The test
 baseline is the richer locations-seed.json captured here. See the Group 19
 triage doc for the full rationale.
 

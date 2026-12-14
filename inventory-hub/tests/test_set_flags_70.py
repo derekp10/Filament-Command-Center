@@ -59,6 +59,19 @@ def test_flag_again_on_a_flag_up_already_says_so_with_no_log_line(env):
     assert env["fake"].patches == [] and lines(env, "Spool #57") == []
 
 
+def test_flag_again_on_an_archived_spools_flag_up_already_says_the_backlog_wont_list_it(env):
+    """Guard (green on a8bec395 too): the review of Group 70, r5-2 found this state
+    untested. The Backlog doesn't list an archived spool, so its words never promise it
+    does; nothing is written and no line is logged."""
+    add_spool(env, 57, "", needs_label_print=True)
+    env["fake"].records["spool"][57]["archived"] = True
+    answer = _post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
+    assert answer == {"success": True, "already": True,
+                      "msg": "Spool #57 is flagged for a new label already, but it is archived, so the 🏷️ Label "
+                             "Backlog doesn't list it: it shows there once the spool is back in stock."}
+    assert env["fake"].patches == [] and lines(env, "Spool #57") == []
+
+
 def test_set_flag_still_writes_a_flag_that_is_down(env):
     add_spool(env, 58, "LR-MDB-1", needs_label_print=False)
     assert _post("/api/print_queue/set_flag", {"id": 58, "type": "spool"}) == {"success": True}
@@ -161,6 +174,9 @@ def test_a_malformed_body_is_refused_with_nothing_read(env):
     for body in ({}, {"items": []}, {"items": "2"}, {"items": [{"id": True, "type": "spool"}]},
                  {"items": [{"id": "L-12", "type": "spool"}]}, {"items": [{"id": 2, "type": "location"}]},
                  {"items": [{"id": 2.5, "type": "spool"}]}, {"items": [2]},
+                 # The review of Group 70, r1-5: only ASCII digits ('²' was an HTML 500, '٥٧'
+                 # spool 57).
+                 {"items": [{"id": "²", "type": "spool"}]}, {"items": [{"id": "٥٧", "type": "spool"}]},
                  {"items": [{"id": n, "type": "spool"} for n in range(501)]}):
         answer = _post("/api/print_queue/set_flags", body, status=400)
         assert answer["success"] is False and answer["msg"], (body, answer)

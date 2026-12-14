@@ -28,14 +28,21 @@ ALLOWED='^inventory-hub/data/(README\.md|locations\.json\.example)$'
 # ever reach a shell that keeps one).
 PATTERN=$(printf '%s' "$FORBIDDEN_PATTERNS" | tr -d ' \r\n')
 
-STAGED=$(git diff --cached --name-only --diff-filter=ACM)
+# Every path the commit adds, changes or renames into place (R: a `git mv` of the
+# sample to data/locations.json was let through), each on a line of its own and
+# never quoted (core.quotePath=false: a name outside ASCII was listed in quotes, and
+# missed the pattern). The review of Group 70, r4-3.
+STAGED=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)
 OFFENDERS=$(printf '%s\n' "$STAGED" | grep -E -- "$PATTERN" | grep -vE -- "$ALLOWED" || true)
 
 if [ -n "$OFFENDERS" ]; then
     echo ""
     echo "❌ Refusing to commit runtime-state files:"
     echo ""
-    printf '   %s\n' $OFFENDERS
+    # One quoted path a line, so a name holding a space stays whole.
+    printf '%s\n' "$OFFENDERS" | while IFS= read -r path; do
+        printf '   "%s"\n' "$path"
+    done
     echo ""
     echo "These files are written by the running app and must not be"
     echo "committed — on pull they overwrite prod's real state. See"

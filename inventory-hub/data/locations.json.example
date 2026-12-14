@@ -78,7 +78,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "SHELF-1",
+        "LocationID": "WORKSHOP-SH1",
         "Name": "Workshop Shelf 1",
         "Type": "Shelf",
         "Max Spools": "",
@@ -91,7 +91,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "CART-1",
+        "LocationID": "WORKSHOP-CT1",
         "Name": "Workshop Cart 1",
         "Type": "Cart",
         "Max Spools": "",
@@ -104,7 +104,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "DRAWER-1",
+        "LocationID": "OFFICE-SD1",
         "Name": "Office Sliding Drawer 1",
         "Type": "Sliding Drawer",
         "Max Spools": "",
@@ -117,7 +117,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "BOX-1",
+        "LocationID": "OFFICE-ST1",
         "Name": "Office Storage Box 1",
         "Type": "Storage",
         "Max Spools": "",
@@ -130,7 +130,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "DRYBOX-1",
+        "LocationID": "WORKSHOP-DB1",
         "Name": "Workshop Dryer Box",
         "Type": "Dryer Box",
         "Max Spools": "4",
@@ -143,15 +143,15 @@
         "Label Printed": "Yes",
         "extra": {
             "slot_targets": {
-                "1": "HEAD-1",
-                "2": "HEAD-2",
-                "3": "MMU-1"
+                "1": "PRINTER1-1",
+                "2": "PRINTER1-2",
+                "3": "PRINTER2-1"
             },
             "slot_order": "ltr"
         }
     },
     {
-        "LocationID": "DRYBOX-2",
+        "LocationID": "WORKSHOP-DB2",
         "Name": "Single Dryer 1",
         "Type": "Dryer Box",
         "Max Spools": "1",
@@ -168,7 +168,7 @@
         }
     },
     {
-        "LocationID": "PRINTER-1",
+        "LocationID": "PRINTER1",
         "Name": "Printer 1",
         "Type": "Printer",
         "Max Spools": "0",
@@ -181,21 +181,21 @@
         "Label Printed": "Yes",
         "toolheads": [
             {
-                "location_id": "HEAD-1",
+                "location_id": "PRINTER1-1",
                 "position": 0
             },
             {
-                "location_id": "HEAD-2",
+                "location_id": "PRINTER1-2",
                 "position": 1
             }
         ]
     },
     {
-        "LocationID": "HEAD-1",
+        "LocationID": "PRINTER1-1",
         "Name": "Printer 1 Head 1",
         "Type": "Tool Head",
         "Max Spools": "1",
-        "parent_id": "PRINTER-1",
+        "parent_id": "PRINTER1",
         "Location": "Workshop",
         "Device Identifier": "",
         "Device Type": "",
@@ -204,11 +204,11 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "HEAD-2",
+        "LocationID": "PRINTER1-2",
         "Name": "Printer 1 Head 2",
         "Type": "Tool Head",
         "Max Spools": "1",
-        "parent_id": "PRINTER-1",
+        "parent_id": "PRINTER1",
         "Location": "Workshop",
         "Device Identifier": "",
         "Device Type": "",
@@ -217,7 +217,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "PRINTER-2",
+        "LocationID": "PRINTER2",
         "Name": "Printer 2",
         "Type": "Printer",
         "Max Spools": "0",
@@ -230,21 +230,21 @@
         "Label Printed": "Yes",
         "toolheads": [
             {
-                "location_id": "MMU-1",
+                "location_id": "PRINTER2-1",
                 "position": 0
             },
             {
-                "location_id": "MMU-2",
+                "location_id": "PRINTER2-2",
                 "position": 1
             }
         ]
     },
     {
-        "LocationID": "MMU-1",
+        "LocationID": "PRINTER2-1",
         "Name": "Printer 2 MMU Slot 1",
         "Type": "MMU Slot",
         "Max Spools": "1",
-        "parent_id": "PRINTER-2",
+        "parent_id": "PRINTER2",
         "Location": "Office",
         "Device Identifier": "",
         "Device Type": "",
@@ -253,11 +253,11 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "MMU-2",
+        "LocationID": "PRINTER2-2",
         "Name": "Printer 2 MMU Slot 2",
         "Type": "MMU Slot",
         "Max Spools": "1",
-        "parent_id": "PRINTER-2",
+        "parent_id": "PRINTER2",
         "Location": "Office",
         "Device Identifier": "",
         "Device Type": "",
@@ -266,7 +266,7 @@
         "Label Printed": "Yes"
     },
     {
-        "LocationID": "PRINTER-3",
+        "LocationID": "PRINTER3",
         "Name": "Printer 3",
         "Type": "Printer",
         "Max Spools": "0",
@@ -279,17 +279,17 @@
         "Label Printed": "Yes",
         "toolheads": [
             {
-                "location_id": "DIRECT-1",
+                "location_id": "PRINTER3-1",
                 "position": 0
             }
         ]
     },
     {
-        "LocationID": "DIRECT-1",
+        "LocationID": "PRINTER3-1",
         "Name": "Printer 3 Direct Load",
         "Type": "No MMU Direct Load",
         "Max Spools": "1",
-        "parent_id": "PRINTER-3",
+        "parent_id": "PRINTER3",
         "Location": "Office",
         "Device Identifier": "",
         "Device Type": "",
