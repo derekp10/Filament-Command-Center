@@ -1806,6 +1806,80 @@ window.lastScanLabel = (text) => {
 window.looksLikeScanPayload = (txt) =>
     /[:/]/.test(txt) || /^https?/i.test(txt);
 
+// A scan's letters on a focused dropdown (Group 61's rule, the location editor's;
+// shared since Group 70.4 d, when the Label Backlog's Type and Sort took it too). The
+// scan accumulator skips only text fields, so a scan's letters reach a focused
+// <select> and move it by the browser's typeahead ("ID:57" moved Sort to "ID
+// Descending"). A caller records the keys typed on the dropdown, each `{k, t, before}`
+// (its key, Date.now() and the dropdown's value before it), and asks these:
+//   matches(sel, typed)  do these keys jump to one of its options, as the browser's
+//                        typeahead reads them (the start of an option's text, or one
+//                        letter again and again)?
+//   burstAt(keys, now)   3 keys or more inside 150 ms at their end, `now` included;
+//   searchOf(keys, end)  the search the typeahead holds after keys[end - 1]: the keys
+//                        since its own 1 s reset;
+//   scanFrom(sel, keys)  where a scan starts among them: after a pause that ends a
+//                        person's jump to an option, else at the first;
+//   putBack(sel, value, name)  the dropdown back to `value`, its `change` fired (the
+//                        page reacts as to a person's pick), with one 4 s toast naming
+//                        the control and the option ("Sort is back to …");
+//   scanIsOnly(keys, from)  the accumulator's buffer trimmed to the dropdown's own keys
+//                        from `from`, so a person's jump just before the scan isn't
+//                        glued in front of it.
+window.fccSelectScan = (() => {
+    const BURST_MS = 150, TYPEAHEAD_MS = 1000;
+    const payload = (txt) => !!(txt && window.looksLikeScanPayload && window.looksLikeScanPayload(txt));
+    const textOf = (keys) => keys.map((x) => x.k).join('');
+    const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
+    const matches = (sel, typed) => {
+        const t = String(typed || '').trim().toLowerCase();
+        if (!t) return false;
+        const texts = Array.from(sel.options || []).map(o => String(o.textContent || '').trim().toLowerCase());
+        if (texts.some(x => x.startsWith(t))) return true;
+        return /^(.)\1+$/.test(t) && texts.some(x => x.startsWith(t[0]));
+    };
+    const burstAt = (keys, now) => {
+        let i = keys.length - 1;
+        while (i > 0 && keys[i].t - keys[i - 1].t < BURST_MS) i--;
+        return keys.length - i >= 3 && now - keys[i].t < BURST_MS;
+    };
+    const searchOf = (keys, end) => {
+        let i = end - 1;
+        while (i > 0 && keys[i].t - keys[i - 1].t <= TYPEAHEAD_MS) i--;
+        return textOf(keys.slice(Math.max(0, i), end));
+    };
+    // After a pause (longer than the scan's own keys, twice over, and than a burst's
+    // 150 ms) that ends a person's jump to an option, else at the first of them.
+    const scanFrom = (sel, keys) => {
+        for (let k = keys.length - 1; k > 0; k--) {
+            let pace = 0;
+            for (let j = k + 1; j < keys.length; j++) pace = Math.max(pace, keys[j].t - keys[j - 1].t);
+            if (keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
+            const theirs = searchOf(keys, k);
+            if (!payload(theirs) && matches(sel, theirs)) return k;
+        }
+        return 0;
+    };
+    const putBack = (sel, value, name) => {
+        if (sel.value === value) return false;
+        sel.value = value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        const opt = sel.options[sel.selectedIndex];
+        if (window.showToast) window.showToast(
+            `${name || 'The dropdown'} is back to "${opt ? opt.textContent.trim() : value}": the scan's letters had changed it`,
+            'info', 4000);
+        return true;
+    };
+    const scanIsOnly = (keys, from) => {
+        const st = scanState();
+        const own = textOf(keys.slice(from));
+        if (!st || typeof st.scanBuffer !== 'string' || st.scanBuffer === own || !st.scanBuffer.endsWith(own)) return;
+        st.scanBuffer = own;
+        st.scanStartTime = keys[from].t;
+    };
+    return { BURST_MS, TYPEAHEAD_MS, payload, textOf, matches, burstAt, searchOf, scanFrom, putBack, scanIsOnly };
+})();
+
 // Is this text one whole FCC label (Group 61)? A prefix the scan path reads
 // (logic.resolve_scan; the weight capture keeps the same list) with something
 // other than a blank after its ':' ("Shelf: top" and "LOC: here" are names),

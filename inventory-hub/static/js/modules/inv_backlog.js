@@ -205,6 +205,12 @@ window.fetchBacklog = () => {
                 const brand = f?.vendor?.name || 'Unknown';
                 const colorOrName = f?.name || f?.color_name || f?.extra?.original_color || 'Unknown';
                 const name = `${material} - ${colorOrName}`.trim();
+                // Group 70.4 (c): Spoolman's names are free text, and these went into
+                // the row's HTML raw: a name holding markup ("Robin's <Egg> & Blue")
+                // made real elements and lost its words. Escaped where they are put
+                // in; the browser decodes data-display when Queue Selected reads it,
+                // so the queue gets the whole name (and escapes it as it draws it).
+                const labelHtml = window.escHtml(`${brand} - ${name}`);
                 const date = item.registered ? new Date(item.registered).toLocaleDateString() : 'Unknown Date';
 
                 // Color Logic Matching inv_details.js Priority
@@ -223,7 +229,7 @@ window.fetchBacklog = () => {
                     <div class="cham-body d-flex justify-content-between align-items-center w-100 p-2" style="background: ${styles.inner}; border-radius: 8px; min-height: 75px;">
                         
                         <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
-                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${brand} - ${name}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
+                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${labelHtml}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
                             
                             <div class="d-flex align-items-center cursor-pointer flex-grow-1 text-truncate" onclick="window.openBacklogDetail(${item.id}, ${isSpool})" style="padding-left: 5px;">
                                 <div class="rounded-circle flex-shrink-0 me-3 shadow" style="min-width: 32px; height: 32px; background: ${styles.frame}; box-shadow: ${styles.border ? 'inset 0 0 0 2px #555' : 'none'}; border: 2px solid rgba(255,255,255,0.2);"></div>
@@ -242,8 +248,8 @@ window.fetchBacklog = () => {
                                             <span style="color:#aaa;">Added:</span> <strong style="color:#ccc;">${date}</strong>
                                         </div>
                                     </div>
-                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${brand} - ${name}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
-                                        ${brand} - ${name}
+                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${labelHtml}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
+                                        ${labelHtml}
                                     </div>
                                 </div>
                             </div>
@@ -352,6 +358,76 @@ window.markPrinted = (id, type) => {
             console.error(e);
         });
 };
+
+// Group 70.4 (d): a scan's letters on the Backlog's Type or Sort dropdown. The window
+// is kept open while each new label is scanned on (its help asks for that), and the
+// scan accumulator skips only text fields, so with the keyboard on a dropdown a scan's
+// letters moved it by the browser's typeahead ("ID:57" set Sort to "ID Descending",
+// "FIL:12" Type to "Filaments Only"), and the list was read again that way. Group 61's
+// rule for the location editor's dropdowns, through the same helpers
+// (window.fccSelectScan, inv_core.js): the keys typed on the focused dropdown are
+// noted, each with its value before it. At the Enter they are a scan when they hold a
+// ':' or '/' (no typeahead produces one), end in a burst, or jump to none of its
+// options; the dropdown then goes back to what it held before the scan's own first key,
+// with one toast, and the scan goes out without a person's jump just before it glued in
+// front. That is decided at the Enter, with every key in: before it, a slow scanner's
+// first letters look like a person's jump. From a ':', a '/' or a burst on, the keys
+// move the dropdown no more (the scan accumulator still reads them: a prevented key is
+// still its key), so the list isn't read again for each of them. A person's jump and
+// Enter stay a person's: that Enter is kept from the accumulator, which would read the
+// letters as a scan ("Unknown code").
+const BACKLOG_SELECT_NAMES = { 'backlog-filter': 'Type', 'backlog-sort': 'Sort' };
+const _installBacklogSelectGuard = () => {
+    const modal = document.getElementById('backlogModal');
+    if (!modal || modal._fccSelectGuard) return;
+    modal._fccSelectGuard = true;
+    const RESET_MS = 2000;
+    const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+        'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
+    let run = null;   // { el, keys: [{ k, t, before }], scan }
+    modal.addEventListener('keydown', (e) => {
+        const sel = e.target;
+        const S = window.fccSelectScan;
+        if (!S || !sel || sel.tagName !== 'SELECT' || !BACKLOG_SELECT_NAMES[sel.id] || e.isComposing) return;
+        const now = Date.now();
+        if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
+            run = null;
+            return;
+        }
+        const ongoing = !!(run && run.el === sel && run.keys.length
+            && now - run.keys[run.keys.length - 1].t <= RESET_MS);
+        if (e.key === 'Enter') {
+            if (e.repeat) return;
+            const keys = ongoing ? run.keys : [];
+            const marked = ongoing && run.scan;
+            run = null;
+            if (!keys.length) return;          // nothing typed here: the accumulator's rules
+            if (marked || S.burstAt(keys, now) || S.payload(S.textOf(keys))
+                || !S.matches(sel, S.searchOf(keys, keys.length))) {
+                const from = S.scanFrom(sel, keys);
+                S.putBack(sel, keys[from].before, BACKLOG_SELECT_NAMES[sel.id]);
+                S.scanIsOnly(keys, from);
+                return;                        // the scan accumulator has it
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (window.clearScanBuffer) window.clearScanBuffer();
+            return;
+        }
+        if (e.key.length !== 1) return;
+        if (!ongoing) run = { el: sel, keys: [], scan: false };
+        run.keys.push({ k: e.key, t: now, before: sel.value });
+        if (run.scan || e.key === ':' || e.key === '/' || S.burstAt(run.keys, now)) {
+            run.scan = true;
+            e.preventDefault();
+        }
+    });
+};
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _installBacklogSelectGuard);
+} else {
+    _installBacklogSelectGuard();
+}
 
 // Initial count: the first heartbeat (100 ms after load) brings it. Fetch it here
 // only if no heartbeat has by then (Group 52.1a; it used to fetch the whole
