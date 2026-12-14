@@ -9,7 +9,7 @@
 - 70.4 (d) shares Group 61's dropdown rule with the location editor;
 - 70.5 touches Derek's PC, and only with his OK.
 
-> **Status: IN PROGRESS since 2026-12-13** on `feature/group-70-labels-print-queue` (70.1–70.4 built; 70.5 answered, its build filed as Group 70b). **Filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Status: DONE, merged to `dev` `083ed8ad` 2026-12-14** (built 2026-12-13/14 on `feature/group-70-labels-print-queue`, deleted at the merge; 70.5 answered, its build filed as Group 70b). **Filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Place in the recommended order:** step 5, beside 69 and 71 (62 → 63 → 64 and 65 → 66, 67, 68 → 69, 70, 71). **70.1 is built after 67.1** (the same root: Spoolman's error body read as a record). If 67 hasn't merged when this group starts, build 70.2–70.5 first and leave 70.1 for last.
 > **Starts:** ready. 70.1–70.4 need nothing from Derek. 70.5 starts with two questions for him, asked cold and one at a time (see Decisions). Its experiment needs him at the printer, and it never holds the merge.
 > **Grounded on `dev` @ `95531a6` (2026-11-17)**, read-only. Every member is live. 70.4's "added" toast is at ten doors, not the three the item names. Grounding also found three siblings, now folded in:
