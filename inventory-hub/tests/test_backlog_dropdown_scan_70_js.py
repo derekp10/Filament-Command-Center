@@ -88,14 +88,17 @@ def _scan(page, text, delay):
 SPEEDS = [5, 60, 160]      # ms a key: a scanner, a slow one, one slower than a burst
 
 
+@pytest.mark.parametrize("label", ["ID:57", "OLD:12"])
 @pytest.mark.parametrize("delay", SPEEDS, ids=lambda d: f"{d}ms")
-def test_a_scan_on_sort_puts_it_back_and_goes_out_whole(backlog, delay):
+def test_a_scan_on_sort_puts_it_back_and_goes_out_whole(backlog, delay, label):
+    """ "ID:57" jumps Sort to "ID Descending" and "OLD:12" to "Oldest First" by
+    typeahead before its ':' comes."""
     page = backlog
     page.focus(SORT)
-    _scan(page, "ID:57", delay)
+    _scan(page, label, delay)
     got = _state(page)
     assert got["sort"] == "created_newest", got
-    assert got["scans"] == ["ID:57"], got
+    assert got["scans"] == [label], got
     assert got["toasts"] == [BACK.format(name="Sort", option="Newest First (Created Date)")], got
     assert got["urls"] and "sort=created_newest" in got["urls"][-1], got   # read last the way it shows
 
@@ -140,3 +143,16 @@ def test_a_persons_jump_and_enter_keep_their_pick_and_send_no_scan(backlog):
     assert got["scans"] == [], got
     assert got["toasts"] == [], got
     assert got["urls"] and "filter=spool" in got["urls"][-1], got
+
+
+def test_a_persons_letter_and_enter_on_sort_keep_brand_and_send_no_scan(backlog):
+    page = backlog
+    page.focus(SORT)
+    page.keyboard.press("b")
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    got = _state(page)
+    assert got["sort"] == "brand_asc", got
+    assert got["scans"] == [], got
+    assert got["toasts"] == [], got
