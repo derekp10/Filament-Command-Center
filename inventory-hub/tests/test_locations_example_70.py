@@ -228,7 +228,7 @@ def _hook(tmp_path, sh, git, staged):
         "an old root backup"])
 def test_the_pre_commit_hook_refuses_a_staged_runtime_file(tmp_path, git_sh, staged):
     done = _hook(tmp_path, *git_sh, staged)
-    assert done.returncode == 1, (done.returncode, done.stdout[-600:], done.stderr[-600:])
+    assert done.returncode == 1, f"exit {done.returncode}: {done.stdout[-600:]} {done.stderr[-600:]}"
     refused = staged[-1]
     assert refused in done.stdout, done.stdout[-600:]
 
@@ -237,4 +237,4 @@ def test_the_pre_commit_hook_lets_the_two_tracked_files_and_code_through(tmp_pat
     staged = ["inventory-hub/data/README.md", "inventory-hub/data/locations.json.example",
               "inventory-hub/app.py", "docs/data/locations.json"]
     done = _hook(tmp_path, *git_sh, staged)
-    assert done.returncode == 0, (done.returncode, done.stdout[-600:], done.stderr[-600:])
+    assert done.returncode == 0, f"exit {done.returncode}: {done.stdout[-600:]} {done.stderr[-600:]}"

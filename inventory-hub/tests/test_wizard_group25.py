@@ -163,26 +163,39 @@ def test_queue_actions_edit_mode_shows_chip(page: Page):
 
 
 def test_queue_all_queues_each_and_dedups(page: Page):
-    """Clicking Queue All calls addToQueue once per not-yet-queued spool
-    (dedups against a pre-populated labelQueue) and turns green."""
+    """Clicking Queue All queues every new spool's label in ONE addManyToQueue call
+    (Group 70.4 (f): one flag request for them all, where each spool was a set_flag of
+    its own; addManyToQueue itself skips a label queued already, pinned under node by
+    tests/test_queue_many_70_js.py) and turns green. The stub stands in for it, so no
+    flag reaches dev's Spoolman."""
     _load(page)
     _ensure_action_row(page)
     res = page.evaluate(
         """() => {
-            window.__queued = [];
+            window.__calls = [];
             window.labelQueue = [{ id: 102, type: 'spool' }];  // 102 already queued
-            window.addToQueue = (item) => { window.__queued.push(item.id); window.labelQueue.push(item); return true; };
+            window.addManyToQueue = (items) => {
+                window.__calls.push(items.map(i => [i.type, i.id]));
+                let added = 0, already = 0;
+                items.forEach(i => {
+                    if (window.labelQueue.find(q => q.id === i.id && q.type === i.type)) { already++; return; }
+                    window.labelQueue.push(i); added++;
+                });
+                return { added, already };
+            };
             window.wizardRenderPostSaveQueueActions('manual', [101, 102, 103], null);
             const all = document.getElementById('wiz-postcreate-actions').querySelector('.fcc-wiz-queue-all');
             all.click();
             return {
-                queued: window.__queued,
+                calls: window.__calls,
+                queue: window.labelQueue.map(i => i.id),
                 allDisabled: all.disabled,
                 allGreen: all.classList.contains('btn-success')
             };
         }"""
     )
-    assert res["queued"] == [101, 103], "102 was already queued → not re-added"
+    assert res["calls"] == [[["spool", 101], ["spool", 102], ["spool", 103]]], res["calls"]
+    assert res["queue"] == [102, 101, 103], "102 was already queued → not re-added"
     assert res["allDisabled"] is True
     assert res["allGreen"] is True
 

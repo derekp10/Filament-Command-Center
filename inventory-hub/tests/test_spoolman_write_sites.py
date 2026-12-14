@@ -562,6 +562,9 @@ WRITE_SITES = {
         (1, "/api/print_queue/set_flag"),
     ("routes_print_queue.py", "api_print_queue_set_flag", "update_spool"):
         (1, "/api/print_queue/set_flag"),
+    # Group 70.4 (f): the bulk flag, one label at a time inside one request.
+    ("routes_print_queue.py", "_flag_write", "update_filament"): (1, "/api/print_queue/set_flags"),
+    ("routes_print_queue.py", "_flag_write", "update_spool"): (1, "/api/print_queue/set_flags"),
 
     # --- routes_scan.py: scans and quick edits ---
     ("routes_scan.py", "_handle_prusament_url_scan", "update_filament_or_raise"):

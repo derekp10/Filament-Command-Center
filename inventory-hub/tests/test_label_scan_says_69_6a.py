@@ -397,8 +397,9 @@ def test_a_fil_read_fcc_couldnt_read_back_says_it_cant_tell(env, monkeypatch):
 
 def test_flag_again_on_an_archived_spool_says_the_backlog_wont_list_it(env):
     """Group 69's review, C3: the Backlog lists spools in stock only, and the words said
-    it was back there."""
-    add_spool(env, 57, "LR-MDB-1", needs_label_print=True)
+    it was back there. Its flag starts cleared, as a label read leaves it before Flag
+    again is offered (a flag up already writes nothing: Group 70.4 (f))."""
+    add_spool(env, 57, "LR-MDB-1", needs_label_print=False)
     env["fake"].records["spool"][57]["archived"] = True
     answer = post("/api/print_queue/set_flag", {"id": 57, "type": "spool", "say": True})
     said = ("Spool #57 needs a new label again, but it is archived, so the 🏷️ Label Backlog doesn't list it: "

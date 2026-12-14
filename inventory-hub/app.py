@@ -300,7 +300,7 @@ from routes_bindings import (  # noqa: E402,F401
 # L316 step 8: print-queue + label-flag routes live in routes_print_queue.py.
 from routes_print_queue import (  # noqa: E402,F401
     api_print_queue_pending, api_print_queue_mark_printed,
-    api_print_queue_set_flag, api_flag_spool_labels,
+    api_print_queue_set_flag, api_print_queue_set_flags, api_flag_spool_labels,
 )
 # (/api/print_location_label moved to labels_csv.py — L316 step 3)
 

@@ -76,19 +76,25 @@ def test_a_good_read_with_none_says_so(tmp_path):
 
 def test_add_all_says_what_it_added_and_what_was_queued_already(tmp_path):
     res = run_js(tmp_path, MODULES, COMMON + """
+window.fetchT = (url, opts) => fetch(url, opts);      // node has no AbortSignal.timeout
 window.__respond = (url) => url === '/api/get_multi_spool_filaments'
   ? { body: [{ id: 7, display: 'Acme - Galaxy Black', count: 2, spool_ids: [1, 2] }] }
-  : (url === '/api/print_queue/set_flag' ? { body: { success: true } } : null);
+  : (String(url).startsWith('/api/print_queue/set_flag') ? { body: { success: true } } : null);
 window.addToQueue({ id: 1, type: 'spool', display: 'Spool #1' });
 window.findMultiSpoolFilaments();
 await __settle(60);
 window.executeMultiSpoolAdd();
 const first = said().slice(-1)[0];
+await __settle(20);
 window.executeMultiSpoolAdd();
 const second = said().slice(-1)[0];
-return { first, second, queue: window.labelQueue.map(i => i.id) };
+await __settle(20);
+const flags = __rec.fetches.filter(f => f.url === '/api/print_queue/set_flags').map(f => f.body);
+return { first, second, queue: window.labelQueue.map(i => i.id), flags, toasts: said().length };
 """)
     assert res["unhandled"] == [], res["unhandled"]
     assert res["first"] == ["Added 1 spool label to the print queue. 1 was in it already.", "success", 4000]
     assert res["second"] == ["All 2 spool labels are already in the print queue.", "info", 4000]
     assert res["queue"] == [1, 2]
+    # Group 70.4 (f): one flag request for the spool it added, none when it added nothing.
+    assert res["flags"] == [{"items": [{"id": 2, "type": "spool"}]}], res["flags"]

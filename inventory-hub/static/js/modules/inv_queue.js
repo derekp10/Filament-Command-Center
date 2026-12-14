@@ -98,6 +98,67 @@ window.addToQueue = (item, opts) => {
     return true;
 };
 
+// Group 70.4 (f): several labels at once, for the doors that queue many (the
+// Backlog's Queue Selected, the filament window's Queue All, Find Multi-Spool's add,
+// the wizard's Queue all). Each label new to the queue joins it at once, and the
+// spools and filaments among them are flagged for the 🏷️ Label Backlog in ONE
+// request (/api/print_queue/set_flags), where each was a set_flag of its own (a read
+// and a write each, and the Backlog's rows are flagged already: the server writes
+// nothing for those). Answers {added, already}, toasting nothing on success, so each
+// door says its one summary (window.queueSummaryToast); what couldn't be flagged is
+// one 7 s warning in the server's words (the labels stay queued: only the Backlog
+// misses them), and no answer says FCC can't tell.
+window.addManyToQueue = (items) => {
+    let added = 0, already = 0;
+    const flag = [];
+    (Array.isArray(items) ? items : []).forEach((given) => {
+        if (!given || given.id == null) return;
+        const item = Object.assign({}, given, { type: given.type || 'spool' });
+        if (labelQueue.some(s => _queueKey(s) === _queueKey(item))) { already++; return; }
+        labelQueue.push(item);
+        added++;
+        if (item.type === 'spool' || item.type === 'filament') flag.push({ id: item.id, type: item.type });
+    });
+    if (added) window.updateQueueUI();
+    if (flag.length) {
+        const unsure = "FCC didn't answer, so it can't tell whether those labels were flagged for the "
+            + "🏷️ Label Backlog. Their labels are in the print queue all the same.";
+        const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                       body: JSON.stringify({ items: flag }) };
+        let sent;
+        try {
+            sent = window.fetchT ? window.fetchT('/api/print_queue/set_flags', opts, 60000)
+                : fetch('/api/print_queue/set_flags', opts);
+        } catch (e) {
+            sent = Promise.reject(e);     // never thrown into the door: its labels are queued
+        }
+        sent.then(r => r.json())
+            .then((data) => {
+                if (data && data.success) return;
+                showToast(`⚠️ ${(data && data.msg) || unsure}`, 'warning', 7000);
+            })
+            .catch((e) => {
+                console.error('Could not flag the labels:', e);
+                showToast(`⚠️ ${unsure}`, 'warning', 7000);
+            });
+    }
+    return { added, already };
+};
+
+// One summary for a door that queued several labels (Group 70.4 a / f): `noun` names
+// one ("spool label", "label"). Nothing at all to queue says nothing.
+window.queueSummaryToast = (added, already, noun) => {
+    const many = (n) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    if (added) {
+        showToast(`Added ${many(added)} to the print queue.`
+            + (already ? ` ${already} ${already === 1 ? 'was' : 'were'} in it already.` : ''), 'success', 4000);
+    } else if (already === 1) {
+        showToast(`That ${noun} is already in the print queue.`, 'info', 4000);
+    } else if (already) {
+        showToast(`All ${many(already)} are already in the print queue.`, 'info', 4000);
+    }
+};
+
 /* --- ONE ROW RENDERER (Group 48.1) ---
  *
  * Derek, 2026-10-08: every queued label should read like the backlog's ("Just
@@ -413,32 +474,15 @@ window.findMultiSpoolFilaments = () => {
 window.executeMultiSpoolAdd = () => {
     if (!multiSpoolData || multiSpoolData.length === 0) return;
 
-    let added = 0;
-    let already = 0;
+    // Every spool's label in one go (Group 70.4 f): one flag request for them all.
+    const items = [];
     multiSpoolData.forEach(fil => {
-        fil.spool_ids.forEach(sid => {
-            // Re-using addToQueue logic
-            if (window.addToQueue({
-                id: sid,
-                type: 'spool',
-                display: `${fil.display} (ID:${sid})`
-            })) {
-                added++;
-            } else {
-                already++;
-            }
-        });
+        fil.spool_ids.forEach(sid => items.push({ id: sid, type: 'spool', display: `${fil.display} (ID:${sid})` }));
     });
-
+    const { added, already } = window.addManyToQueue(items);
     // One summary (Group 70.4 a): it said "Added 0 spools!" when every label was
     // queued already.
-    const labels = (n) => `${n} spool label${n === 1 ? '' : 's'}`;
-    if (added) {
-        showToast(`Added ${labels(added)} to the print queue.`
-            + (already ? ` ${already} ${already === 1 ? 'was' : 'were'} in it already.` : ''), 'success', 4000);
-    } else {
-        showToast(`All ${labels(already)} ${already === 1 ? 'is' : 'are'} already in the print queue.`, 'info', 4000);
-    }
+    window.queueSummaryToast(added, already, 'spool label');
 
     // Close Multi Modal
     if (multiSpoolModal) multiSpoolModal.hide();

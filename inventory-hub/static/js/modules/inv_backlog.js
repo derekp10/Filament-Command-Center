@@ -306,30 +306,21 @@ window.queueSelectedBacklog = () => {
     const checked = document.querySelectorAll('.backlog-chk:checked');
     if (checked.length === 0) return;
 
-    let added = 0;
-    checked.forEach(chk => {
-        const id = parseInt(chk.value);
-        const type = chk.getAttribute('data-type');
-        const display = chk.getAttribute('data-display');
-
-        // This relies on the updated addToQueue which safely skips duplicates
-        const wasAdded = window.addToQueue({ id: id, type: type, display: display });
-        if (wasAdded) added++;
-    });
+    // Every checked label in one go (Group 70.4 f): one flag request for them all,
+    // and these rows are flagged already, so the server writes nothing for them.
+    const items = Array.from(checked).map(chk => ({
+        id: parseInt(chk.value),
+        type: chk.getAttribute('data-type'),
+        display: chk.getAttribute('data-display'),
+    }));
+    const { added, already } = window.addManyToQueue(items);
 
     // Uncheck everything
     document.querySelectorAll('.backlog-chk').forEach(c => c.checked = false);
     document.getElementById('backlog-select-all').checked = false;
     window.updateBacklogQueueBtn();
 
-    if (added > 0) {
-        showToast(`Added ${added} items to Print Queue`, "success");
-        // Optionally open the print queue immediately?
-        // modals.backlogModal.hide();
-        // setTimeout(window.openQueueModal, 300);
-    } else {
-        showToast("Selected items are already in the Print Queue", "info");
-    }
+    window.queueSummaryToast(added, already, 'label');
 };
 
 window.markPrinted = (id, type) => {

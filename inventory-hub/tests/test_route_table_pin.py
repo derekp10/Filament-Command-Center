@@ -85,6 +85,7 @@ EXPECTED_ROUTES = [
     ("/api/print_queue/mark_printed", "POST", "api_print_queue_mark_printed"),
     ("/api/print_queue/pending", "GET", "api_print_queue_pending"),
     ("/api/print_queue/set_flag", "POST", "api_print_queue_set_flag"),
+    ("/api/print_queue/set_flags", "POST", "api_print_queue_set_flags"),  # Group 70.4 (f) bulk flag
     ("/api/printer_creds", "PUT", "api_put_printer_creds"),
     ("/api/printer_map", "GET", "api_printer_map"),
     ("/api/printer_map", "PUT", "api_put_printer_map"),
