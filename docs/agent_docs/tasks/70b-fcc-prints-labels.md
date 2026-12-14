@@ -1,7 +1,7 @@
 # Group 70b: 🖨️ FCC Prints Labels
 
 **Branch name (when started):** `feature/group-70b-fcc-prints-labels`
-**Estimated effort:** LARGE (~18–30 h, 3–5 sessions), after the test strip (70b.1, ~15 min with Derek at the printer). Per member: 70b.2 ~5–8 h · 70b.3 ~4–6 h · 70b.4 ~5–8 h · 70b.5 ~3–5 h (optional) · 70b.6 ~1–2 h. One review round and the full run come on top.
+**Estimated effort:** LARGE (~18–30 h, 3–5 sessions), after the test strip (70b.1, ~15 min with Derek at the printer). Per member: 70b.2 ~5–8 h · 70b.3 ~4–6 h · 70b.4 ~5–8 h · 70b.5 ~3–5 h · 70b.6 ~1–2 h. One review round and the full run come on top.
 **Risk:** **MEDIUM.** New code on three sides: a label drawer in FCC, a print-job queue in FCC, and a helper on the PC the printer is plugged into. No Spoolman write changes unless D3 says a print marks a label printed (then the write-surface table and `tests/test_spoolman_write_sites.py` change too). The hazards:
 - a label printed wrong costs tape, and a label stuck on a spool with the wrong QR sends scans to the wrong spool: pin every label's dots in tests;
 - a helper on Derek's PC: nothing is installed, and it starts nothing at log-in, without his OK;
@@ -48,17 +48,18 @@ The research's files are git-ignored (they hold copies of Brother's manuals and 
 
 ## Members
 
-- **70b.1 — the test strip (⏸️ PENDING DEREK).** Ready in `.captures/g70-label-print-research-2026-12-14/test-strip/` (README.md says what to bring, how to print and what to measure). It settles: the band's place and size, whether the driver keeps the length (note the printer's Length Adjustment first), the smallest QR square his phone reads every time (spool code at 5/4/3 dots, location code at 5/4), the readable text sizes, and dot gain. Its script checks without printing unless run with `-Print`. The location QRs come from the research's small encoder, checked only against version-1 test data: if they never read while the spool QRs do, suspect the code first.
+- **70b.1 — the test strip (⏸️ PENDING DEREK).** Ready in `.captures/g70-label-print-research-2026-12-14/test-strip/` (README.md says what to bring, how to print and what to measure). It settles: the band's place and size, whether the driver keeps the length (note the printer's Length Adjustment first), the smallest QR square his phone reads every time (spool code at 5/4/3 dots, location code at 5/4), the readable text sizes, and dot gain. Its script checks without printing unless run with `-Print`. Checked 2026-12-14, nothing printed: the check reads "Ready" (the driver's page 1745 × 128 dots at 180 dpi for the 250 mm strip, the queue empty, the saved settings unchanged), and all five QR codes read to the spec with `qr_check.py`, a reader written from the spec and proven first on the seven command-deck codes the page's own QR library drew (`qr_check_screens.py`). So a code that never reads off the tape is its size or the print, not the code. That reader can be 70b.2's test-side QR check.
 - **70b.2 — FCC draws labels.** A new flat module (e.g. `label_render.py`): spool, filament (swatch), location and slot labels as 1-bit pictures exactly 128 dots tall, at the lengths the templates use (spool and filament 48.5 mm, location and slot 60.4 mm, unless 70b.1 says otherwise), from the same fields the label CSVs carry (`labels_csv.py`'s helpers: one source for what a label says). A preview route returns the picture (PNG). Tests pin each kind's dots against golden images, and decode its QR.
 - **70b.3 — print jobs in FCC.** The print queue's 🖨️ Print makes a job from the queued labels of one kind (a preview first); a store in the data folder (`FCC_DATA_DIR`); routes for the helper (the next job, printed, failed with words); an Activity Log line per job; a job a helper took and never finished comes back after a while, never printed twice by itself. What leaves the queue: only what the helper reports printed (70.1's rule).
 - **70b.4 — the helper on the PC.** Windows first, through Brother's driver by plain GDI (the test strip's way). It asks FCC for jobs every few seconds, prints, reports. Started at log-in from the Startup folder, only with Derek's OK. No admin, nothing installed.
-- **70b.5 — the printer's own commands (optional, later).** The same pictures as raster commands over USB: status ("out of tape", "cover open"), and the road to a Pi, the NAS or a phone.
+- **70b.5 — the printer's own commands (part of this group: Derek, 2026-12-14, "I want 5 to be part of this group").** The same pictures as raster commands over USB: status ("out of tape", "cover open"), and the road to a Pi, the NAS or a phone. Something still sits between FCC and the printer (FCC runs on the NAS, the printer is on the PC's USB), but with its own commands that go-between needs neither Windows nor Brother's driver.
 - **70b.6 — a card's 🖨️ LABEL prints at once** (instead of only queueing), once 70b.3 has proven itself.
 
 ## Done when
 
 - The test strip's answers are written down here.
 - A queued spool label prints from FCC with one press, its QR read by Derek's phone, and looks right next to today's P-touch label.
+- The same label prints through the printer's own commands too (70b.5), and the printer's status ("out of tape", "cover open") reaches FCC.
 - 📄 Send to P-Touch and the CSVs still work exactly as before.
 - CLAUDE.md's module map, routes, conventions and the help say what the code does.
 
