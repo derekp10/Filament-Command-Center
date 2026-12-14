@@ -122,6 +122,21 @@ def toolhead_types_block() -> str:
             "and tests/test_toolhead_types_one_list.py read the page's toolhead-Type list from there.")
     return "".join(lines[begins[0] + 1:ends[0]])
 
+
+def esc_html_js() -> str:
+    """inv_core.js's own `const escHtml = ...;` statement, FCC's one HTML escaper
+    (window.escHtml). The driver's prelude defines window.escHtml from it, as the
+    page has it before any module loads, so a scenario that loads a module without
+    inv_core.js escapes as the page does (Group 70.4 (c): the Label Backlog's rows
+    escape through it). Fails loudly when the statement can't be found."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = re.findall(r"^const escHtml = .*?\)\);$", src, re.S | re.M)
+    if len(found) != 1:
+        raise AssertionError(
+            f"inv_core.js must hold one `const escHtml = ...));` statement (found {len(found)}): "
+            "the node driver defines window.escHtml from it.")
+    return found[0]
+
 # The driver. `prelude` and `scenario` are stringified and evaluated INSIDE the
 # vm context, so every object they build belongs to the modules' realm.
 DRIVER_JS = r"""
@@ -262,6 +277,14 @@ __SCENARIO__
   process.exit(3);
 });
 """
+
+# window.escHtml, as inv_core.js defines it (esc_html_js()), in the prelude: every
+# driver built on DRIVER_JS has it, the harnesses that import it included.
+_FETCHT_LINE = "  globalThis.fetchT = (url, opts) => globalThis.fetch(url, opts);\n"
+assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anchor the escHtml line"
+DRIVER_JS = DRIVER_JS.replace(
+    _FETCHT_LINE,
+    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n", 1)
 
 
 def run_js(tmp_path: Path, modules: list[str], scenario: str) -> dict:

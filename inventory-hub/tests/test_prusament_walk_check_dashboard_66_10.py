@@ -191,7 +191,7 @@ def test_after_a_refusal_queue_label_lets_the_scan_go(wiz):  # noqa: F811
     """Guard: Queue label closes the window and lets the held scan go, as Done does, and no
     dim is drawn (nothing waits any more)."""
     _scanning(wiz)
-    wiz.evaluate("() => { window.addToQueueWithToast = () => {}; }")
+    wiz.evaluate("() => { window.addToQueue = () => {}; }")
     _hold_update(wiz, 57)
     _scan_typed(wiz, "ID:58")
     _answer(wiz, {"status": "error", "msg": UNREAD_57})

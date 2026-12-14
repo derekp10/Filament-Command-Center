@@ -2708,8 +2708,11 @@ const _installLocEditorEnterToSave = () => {
     }
     const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
     const scanBuf = () => { const st = scanState(); return st && typeof st.scanBuffer === 'string' ? st.scanBuffer : ''; };
-    const S = window.fccSelectScan;
-    const payload = S.payload;
+    // The dropdown helpers (inv_core.js's window.fccSelectScan) are read at each
+    // key, never here: this runs while the file loads, and a harness that loads
+    // this file without inv_core.js has none.
+    const S = () => window.fccSelectScan;
+    const payload = (text) => S().payload(text);
     const IN_FLIGHT_MS = 500, RESET_MS = 2000;
     const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
@@ -2718,28 +2721,29 @@ const _installLocEditorEnterToSave = () => {
     let run = null;   // { el, keys: [{ k, t, before }] }
     const keysOn = (el, now) => (run && run.el === el && run.keys.length
         && now - run.keys[run.keys.length - 1].t <= RESET_MS) ? run.keys : [];
-    const textOf = S.textOf;
+    const textOf = (keys) => S().textOf(keys);
     // A burst at the end of the keys: 3 or more inside 150 ms of the first of
     // them, the Enter (now) included (the accumulator's 'barcode' test).
-    const burstAt = S.burstAt;
+    const burstAt = (keys, now) => S().burstAt(keys, now);
     // The search the browser's typeahead holds after keys[end - 1]: the keys
     // since its own 1 s reset.
-    const searchOf = S.searchOf;
+    const searchOf = (keys, end) => S().searchOf(keys, end);
     // Where a scan starts among a dropdown's keys: after a pause (longer than
     // the scan's own keys, twice over, and than a burst's 150 ms) that ends a
     // person's jump to an option, else at the first of them.
-    const scanFrom = S.scanFrom;
+    const scanFrom = (sel, keys) => S().scanFrom(sel, keys);
     // Its `change` updates the breadcrumb and a suggested id.
-    const putSelectBack = (sel, value) => S.putBack(sel, value,
+    const putSelectBack = (sel, value) => S().putBack(sel, value,
         sel.id === 'edit-parent' ? 'Parent' : (sel.id === 'edit-type' ? 'Type' : 'The dropdown'));
     // The scan the accumulator sends at this Enter is the control's own keys
     // from `from`: keys typed on another control first, or a person's jump
     // just before the scan, are no part of it.
-    const scanIsOnly = S.scanIsOnly;
+    const scanIsOnly = (keys, from) => S().scanIsOnly(keys, from);
     modalEl.addEventListener('keydown', (e) => {
         if (e.isComposing) return;
         const tag = ((e.target && e.target.tagName) || '').toUpperCase();
         const ctl = tag === 'SELECT' || tag === 'BUTTON';
+        if (ctl && !S()) return;   // no inv_core.js: nothing to judge a dropdown's keys with
         const now = Date.now();
         if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
             if (ctl) run = null;
