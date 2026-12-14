@@ -292,12 +292,6 @@
   ATTENTION-park and resume swap-diff logging shipped 2026-10-08, so the next time a joined slot runs
   out, the Activity Log will say either "parked at ATTENTION … recorded N swaps" or "no spool mapping
   change at any toolhead". Nothing to set up — just check the log afterwards and paste it here. Also check 🛑 Review (Group 43.2's hand check, filed 2026-11-16): an uncharged-grams card should show the grams the first spool couldn't take; pick the joined spool there and Apply, and it should charge the rest.
-* **⏸️ PENDING DEREK — set Runout path filament to about 4.2 g? (Claude's suggestion, 2026-12-13; nothing waits
-  for it.)** ⚙️ Settings → Behavior → "Runout path filament (g)" is 0, so a spool that runs out is charged only what
-  it printed, and the filament left between the side sensor and the head, which is pulled out by hand, stays on its
-  record. XL job 738 measured it (2026-12-13): 4.3 g on XL-1, 4.1 g on XL-4. At 4.2, the next XL run-out ends its
-  spool's record at 0 with no fix by hand. It is one value for every printer until Group 35 (the runout-path item
-  under Notes), so the INDX's run-outs get it too, and its path isn't measured. Tell Claude your pick, or set it.
 * **⏸️ PENDING DEREK — weigh a bare Jayo White spool and a bare Elegoo spool when one runs out (2026-12-13).** FCC
   takes 122 g off a Jayo White reading (its filament and spools #123, #124, #125 and #258; the Jayo brand says 123 g)
   and 154 g off an Elegoo White one (its filament and spools #287 to #294; the Elegoo brand has none), all unchecked.
@@ -690,8 +684,8 @@ We should check to see if this worked as intended and deducted properly across b
   so it needn't wait for Group 44; if that sit-down changes how printers are identified, its migration re-keys these
   values. A per-toolhead override (keyed by the head's Location ID) can come later on the same setting.
   **First numbers (2026-12-13, XL job 738's two run-outs, Derek's scale):** XL-1 4.3 g, XL-4 4.1 g. The XL's two
-  heads agree within 0.2 g, so a value per printer covers the XL so far; the INDX's path isn't measured yet. Whether
-  to set the one value to 4.2 meanwhile is a PENDING DEREK item.
+  heads agree within 0.2 g, so a value per printer covers the XL so far; the INDX's path isn't measured yet. Derek set
+  the one value to 4.2 g on prod the same evening, so the INDX's run-outs use it too until Group 35.
 
 * **ColorMix support for Project Color Loadout (L391) — design addendum (2026-07-02).** ColorMix (new in PrusaSlicer 2.9.6) breaks L391's one-color-per-slot assumption: it renders a NEW apparent color by alternating 2–3 loaded filaments per-layer (ratios 1:1 / 1:3 / 3:1 / 1:1:1) on a toolchanger (XL / Core One+ INDX) or MMU. Full scoping in [docs/Project-Color-Loadout/colormix-addendum.md](docs/Project-Color-Loadout/colormix-addendum.md): (1) the loadout model needs a **"mixed slot"** (constituents + ratio → one apparent hex); (2) the `.3mf` parser must read the ColorMix **recipe**, not collapse it to one hex; (3) **killer synergy** — extend the Phase-4 Delta-E suggestion to propose a ColorMix **blend** when no single owned filament matches ("no Teal, but Blue+Green 1:1 = ΔE 3.2"); (4) Smart-Cart shortage math splits a color's grams across its constituent spools. FCC's completion deduct already handles the print-time reality (per-tool footer — no new deduct code). **Blocked on Derek slicing a real ColorMix `.3mf`** to confirm the recipe representation (capture checklist in the addendum). Do when L391 is picked up; standalone — don't nest under a completed epic.
 
