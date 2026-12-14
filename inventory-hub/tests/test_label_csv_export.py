@@ -105,7 +105,8 @@ def _fake_spool(sid):
 
 def _stub_label_helpers(monkeypatch):
     """Decouple the endpoint test from label data-extraction internals."""
-    monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: _fake_spool(sid))
+    # Group 70.1: the batch reads each spool strictly (get_spool_answer).
+    monkeypatch.setattr(app_module.spoolman_api, "get_spool_answer", lambda sid: (_fake_spool(sid), True))
     monkeypatch.setattr(app_module.config_loader, "load_config", lambda: {})
     monkeypatch.setattr(labels_csv, "get_color_name", lambda f: "TestColor")
     monkeypatch.setattr(labels_csv, "get_smart_type", lambda m, e: "PLA")

@@ -14,6 +14,7 @@ from flask import request, jsonify  # type: ignore
 import requests  # type: ignore
 import csv
 import os
+import re
 import tempfile
 
 import state  # type: ignore
@@ -249,34 +250,84 @@ def _write_label_csv(path, fieldnames, rows, *, overwrite, write_header):
 
 @app.route('/api/print_batch_csv', methods=['POST'])
 def api_print_batch_csv():
-    data = request.json
+    """Writes one kind of queued label (spools, filaments' swatches or locations) into
+    its label CSV, a P-touch template's database.
+
+    Group 70.1 / 70.2: a kind is written only when every label of it was read, and
+    the answer says exactly which labels leave the print queue:
+      written  the ids (as sent) whose rows are now in the file;
+      gone     [{id, why}]: labels whose spool or filament isn't in Spoolman any more
+               (Spoolman's 404), or whose id isn't one: they leave the queue too;
+      unread   [{id, why}]: the label FCC couldn't read (no answer, or an answer that
+               isn't its record), after which reading stops and nothing of the kind is
+               written, so the kind stays queued. Writing the rest would let the next
+               send, with Overwrite on, replace them before they were printed;
+      files    [{name, written}]: each file the send wrote, or was held from.
+    With Overwrite off every existing file the kind adds to is checked before any is
+    written, so a file P-touch holds writes nothing of the kind (a resend after a
+    lock used to add the same rows twice to the file written the first time). The
+    CSVs' columns, their order, every row's values and its QR text are the P-touch
+    templates' contract and are unchanged (tests/test_l316_charact_label_*.py,
+    tests/test_label_csv_export.py, tests/test_label_batch_70.py)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     ids = data.get('ids', [])
     mode = data.get('mode', 'spool')
     clear_old = data.get('clear_old', False)
-    
+
     if not ids: return jsonify({"success": False, "msg": "Empty Queue"})
 
     cfg = config_loader.load_config()
-    
+
     # --- 1. DETERMINE FILENAME ---
     if mode == 'spool': filename = "labels_spool.csv"
     elif mode == 'location': filename = "labels_locations.csv"
     else: filename = "labels_swatch.csv"
-    
+    noun = _KIND_NOUN.get(mode, 'swatch')
+
     csv_path = cfg.get("print_settings", {}).get("csv_path", filename)
-    
+
     # 🛠️ AUTO-CREATE FOLDER FIX
     if "/" in csv_path or "\\" in csv_path:
         folder = os.path.dirname(csv_path)
-        try: 
+        try:
             os.makedirs(folder, exist_ok=True)
         except Exception as e:
             state.logger.warning(f"Could not create folder {folder}: {e}")
         csv_path = os.path.join(folder, filename)
 
+    # Every label the send asked for, folded by what it names (57 and "57" are one),
+    # in the queue's order; each keeps the ids as they were sent, for the page.
+    order, sent_as = [], {}
+    for raw in (ids if isinstance(ids, list) else [ids]):
+        if mode == 'location':
+            key = ('loc', str(raw))
+        else:
+            n = _label_number(raw)
+            key = ('id', n) if n is not None else ('bad', str(raw))
+        if key not in sent_as:
+            order.append(key)
+            sent_as[key] = []
+        if not any(raw == r and type(raw) is type(r) for r in sent_as[key]):
+            sent_as[key].append(raw)
+
+    gone, unread = [], []
+    files = []
+
+    def _answer(success, msg, **more):
+        body = {"success": success, "msg": msg, "file": filename,
+                "count": more.pop('count', 0), "written": more.pop('written', []),
+                "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
+                "unread": [{"id": rid, "why": why} for rids, why in unread for rid in rids],
+                "files": files}
+        body.update(more)
+        return jsonify(body)
+
     try:
         items_to_print = []
         slots_to_print = []
+        written_ids = []
 
         # --- 2. DEFINE HEADERS ---
         if mode == 'spool':
@@ -290,13 +341,31 @@ def api_print_batch_csv():
         # --- 3. PRE-LOAD DATA (Optimization) ---
         loc_lookup = {}
         if mode == 'location':
-            # Load local CSV first
-            loc_list = locations_db.load_locations_list()
+            # Group 70.1: a locations file FCC couldn't read writes no location labels
+            # (they stay queued), never labels named by their ids as if it held no rows
+            # (67.6's rule). Read with load_locations_list itself, not
+            # load_locations_checked, whose usable_rows would drop a row keyed
+            # 'locationid' (28.A8 below matches the key in any case).
+            locations_db.forget_read_failure()
+            try:
+                loc_list = locations_db.load_locations_list()
+                why_unread = "the locations file couldn't be read" if locations_db.last_read_failed() else None
+            except Exception as e:
+                loc_list, why_unread = [], "the locations file couldn't be read"
+                state.logger.error(f"Label CSV: couldn't read locations.json: {e}")
+            if why_unread:
+                unread.append(([rid for key in order for rid in sent_as[key]], why_unread))
+                msg = ("Couldn't read the locations file, so no location labels were written. "
+                       "They stay in the queue: send again in a moment.")
+                state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
+                return _answer(False, msg)
             # 28.A8 — case-insensitive LocationID key access. One row stored with
             # a differently-cased key (e.g. 'locationid') must NOT KeyError and
             # fail the whole batch — matches the tolerant 'Max Spools' matching
             # below and api_print_location_label's lookup.
             for row in loc_list:
+                if not isinstance(row, dict):
+                    continue
                 rid = None
                 for k, v in row.items():
                     if str(k).strip().lower() == 'locationid':
@@ -306,44 +375,60 @@ def api_print_batch_csv():
                     loc_lookup[rid] = row
 
         # --- 4. BUILD ROWS ---
-        seen_ids = set() # [ALEX FIX] Deduplication tracker
+        for key in order:
+            kind, item_id = key
+            raw_ids = sent_as[key]
 
-        for item_id in ids:
-            # [ALEX FIX] Prevent processing duplicates in the same batch
-            if item_id in seen_ids: continue
-            seen_ids.add(item_id)
+            if kind == 'bad':
+                gone.append((raw_ids, f"it isn't a {_KIND_ENTITY.get(mode, 'filament')} number"))
+                continue
 
             row_data = {}
-            
+
             # === SPOOL MODE ===
             if mode == 'spool':
-                raw_data = spoolman_api.get_spool(item_id)
-                if not raw_data: continue
-                fil_data = raw_data.get('filament', {})
-                vendor_data = fil_data.get('vendor', {})
-                fil_extra = fil_data.get('extra', {})
-                
-                row_data['ID'] = item_id
-                row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                raw_material = fil_data.get('material', 'Unknown')
-                row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                hex_val = get_best_hex(fil_data)
-                row_data['Hex'] = hex_val
-                r, g, b = hex_to_rgb(hex_val)
-                row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
-                row_data['Weight'] = f"{raw_data.get('remaining_weight', 0):.0f}g"
-                row_data['QR_Code'] = f"ID:{item_id}"
-                
-                flat_data = flatten_json(raw_data)
-                for k, v in flat_data.items():
-                    if k not in row_data: row_data[k] = v
+                raw_data, answered = spoolman_api.get_spool_answer(item_id)
+                if not spoolman_api.is_record_of(raw_data, item_id):
+                    if answered and isinstance(raw_data, dict):
+                        gone.append((raw_ids, "it is no longer in Spoolman"))
+                        continue
+                    unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
+                    break
+                try:
+                    fil_data = raw_data.get('filament', {})
+                    vendor_data = fil_data.get('vendor', {})
+                    fil_extra = fil_data.get('extra', {})
+
+                    row_data['ID'] = item_id
+                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+                    raw_material = fil_data.get('material', 'Unknown')
+                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+                    hex_val = get_best_hex(fil_data)
+                    row_data['Hex'] = hex_val
+                    r, g, b = hex_to_rgb(hex_val)
+                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+                    # Group 70.1: Spoolman answers a spool whose weight it can't work out
+                    # with "remaining_weight": null, which made every spool label of the
+                    # send fail (None has no :.0f). Its label leaves the column blank.
+                    left = raw_data.get('remaining_weight', 0)
+                    row_data['Weight'] = (f"{left:.0f}g" if isinstance(left, (int, float))
+                                          and not isinstance(left, bool) else "")
+                    row_data['QR_Code'] = f"ID:{item_id}"
+
+                    flat_data = flatten_json(raw_data)
+                    for k, v in flat_data.items():
+                        if k not in row_data: row_data[k] = v
+                except Exception as e:
+                    state.logger.error(f"Label CSV: couldn't make spool {item_id}'s label row: {e}")
+                    unread.append((raw_ids, "its record couldn't be made into a label"))
+                    break
 
             # === LOCATION MODE (HYBRID LOOKUP) ===
             elif mode == 'location':
                 # 1. Try Local CSV
-                loc_data = loc_lookup.get(str(item_id)) 
-                
+                loc_data = loc_lookup.get(str(item_id))
+
                 if loc_data:
                     name = loc_data.get('Name', 'Unknown')
                 else:
@@ -358,11 +443,12 @@ def api_print_batch_csv():
                             name = str(item_id)
                     except:
                         name = str(item_id)
-                
-                row_data['LocationID'] = item_id
+
+                location_id = raw_ids[0]
+                row_data['LocationID'] = location_id
                 row_data['Name'] = name
                 # [ALEX FIX] Enforce LOC: prefix for Location QR Codes
-                row_data['QR_Code'] = f"LOC:{item_id}" 
+                row_data['QR_Code'] = f"LOC:{location_id}"
 
                 # --- CLEAN NAME & SLOT GENERATION ---
                 clean_name = sanitize_label_text(name)
@@ -375,62 +461,96 @@ def api_print_batch_csv():
                             try: max_spools = int(v)
                             except: max_spools = 0
                             break
-                
+
                 # [ALEX FIX] Removed the DUPLICATE "Slot Generation" block that was here.
                 # [ALEX FIX] Added "Slot" column logic.
                 if max_spools > 1:
                     for i in range(1, max_spools + 1):
                         slots_to_print.append({
-                            "LocationID": item_id,
+                            "LocationID": location_id,
                             "Slot": f"Slot {i}", # <--- NEW FIELD
                             "Name": f"{name} Slot {i}",
                             "Cleaned_Name": f"{clean_name} Slot {i}",
-                            "QR_Code": f"LOC:{item_id}:SLOT:{i}"
+                            "QR_Code": f"LOC:{location_id}:SLOT:{i}"
                         })
 
                 items_to_print.append(row_data)
-                continue 
+                written_ids.extend(raw_ids)
+                continue
 
             # === FILAMENT MODE ===
             else:
-                raw_data = spoolman_api.get_filament(item_id)
-                if not raw_data: continue
-                fil_data = raw_data
-                vendor_data = raw_data.get('vendor', {})
-                fil_extra = raw_data.get('extra', {})
-                
-                row_data['ID'] = item_id
-                # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
-                # location modes already do); without this, emoji reach the
-                # P-touch swatch CSV unsanitized.
-                row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                raw_material = fil_data.get('material', 'Unknown')
-                row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                hex_val = get_best_hex(fil_data)
-                row_data['Hex'] = hex_val
-                r, g, b = hex_to_rgb(hex_val)
-                row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+                raw_data, answered = spoolman_api.get_filament_answer(item_id)
+                if not spoolman_api.is_record_of(raw_data, item_id):
+                    if answered and isinstance(raw_data, dict):
+                        gone.append((raw_ids, "it is no longer in Spoolman"))
+                        continue
+                    unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
+                    break
+                try:
+                    fil_data = raw_data
+                    vendor_data = raw_data.get('vendor', {})
+                    fil_extra = raw_data.get('extra', {})
 
-                # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
-                # test `is not None`, not falsiness, so it prints '0°C' not blank.
-                t_noz = fil_data.get('settings_extruder_temp')
-                row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
-                t_bed = fil_data.get('settings_bed_temp')
-                row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
-                dens = fil_data.get('density')
-                row_data['Density'] = f"{dens} g/cm³" if dens else ""
-                row_data['QR_Code'] = f"FIL:{item_id}"
+                    row_data['ID'] = item_id
+                    # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
+                    # location modes already do); without this, emoji reach the
+                    # P-touch swatch CSV unsanitized.
+                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+                    raw_material = fil_data.get('material', 'Unknown')
+                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+                    hex_val = get_best_hex(fil_data)
+                    row_data['Hex'] = hex_val
+                    r, g, b = hex_to_rgb(hex_val)
+                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
 
-                flat_data = flatten_json(raw_data)
-                for k, v in flat_data.items():
-                    if k not in row_data: row_data[k] = v
-            
+                    # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
+                    # test `is not None`, not falsiness, so it prints '0°C' not blank.
+                    t_noz = fil_data.get('settings_extruder_temp')
+                    row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
+                    t_bed = fil_data.get('settings_bed_temp')
+                    row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
+                    dens = fil_data.get('density')
+                    row_data['Density'] = f"{dens} g/cm³" if dens else ""
+                    row_data['QR_Code'] = f"FIL:{item_id}"
+
+                    flat_data = flatten_json(raw_data)
+                    for k, v in flat_data.items():
+                        if k not in row_data: row_data[k] = v
+                except Exception as e:
+                    state.logger.error(f"Label CSV: couldn't make filament {item_id}'s label row: {e}")
+                    unread.append((raw_ids, "its record couldn't be made into a label"))
+                    break
+
             # Append Spool/Filament rows
-            if mode != 'location':
-                items_to_print.append(row_data)
+            items_to_print.append(row_data)
+            written_ids.extend(raw_ids)
 
-        if not items_to_print: return jsonify({"success": False, "msg": "No valid data found"})
+        gone_words = _gone_words(mode, gone)
+        if gone_words:
+            state.add_log_entry(f"🏷️ Label CSV ({state.esc(filename)}): {state.esc(gone_words)}", "WARNING", "ffaa00")
+
+        if unread:
+            (raw_ids, how), = unread
+            what = raw_ids[0] if mode == 'location' else _label_number(raw_ids[0])
+            if how == "its record couldn't be made into a label":
+                msg = (f"Couldn't make {_KIND_ENTITY.get(mode, 'filament')} #{what}'s label from its record, so no "
+                       f"{noun} labels were written. They stay in the queue: take #{what} off the queue "
+                       f"to send the rest.")
+            else:
+                msg = (f"Couldn't read {_KIND_ENTITY.get(mode, 'filament')} #{what} from Spoolman ({how}), so no "
+                       f"{noun} labels were written. They stay in the queue: send again in a moment, or take "
+                       f"#{what} off the queue to send the rest.")
+            state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
+            if gone_words:
+                msg += " " + gone_words
+            return _answer(False, msg)
+
+        if not items_to_print:
+            # Every label of the send is gone: nothing is left to write, and they leave
+            # the queue.
+            return _answer(True, f"{gone_words} No {noun} labels were written.")
 
         # --- SMART HEADER LOGIC ---
         # `folder` is computed unconditionally (it used to only be set when
@@ -457,30 +577,65 @@ def api_print_batch_csv():
             extra_headers = sorted([k for k in all_keys if k not in core_headers])
             target_headers.extend(extra_headers)
 
+        slots_path = os.path.join(folder, "slots_to_print.csv")
+        writes = [(csv_path, filename, target_headers, items_to_print, overwrite or not file_exists)]
+        if slots_to_print:
+            writes.append((slots_path, "slots_to_print.csv", _SLOT_HEADERS, slots_to_print,
+                           overwrite or not os.path.exists(slots_path)))
+
+        # Group 70.2: an append (Overwrite off) adds to files that are already there. A
+        # file another program holds refuses it, and a send that had written the first
+        # file left it holding the rows the resend adds again. So every existing file
+        # the kind adds to is opened for appending, writing nothing, before any of them
+        # is written. A file that isn't there yet isn't touched: opening it would make
+        # it empty, and its header would then never be written. (Overwrite can't be
+        # checked first: its temp file and os.replace fail only at the replace.)
+        if not overwrite:
+            for path, name, _headers, _rows, _header in writes:
+                if os.path.exists(path):
+                    try:
+                        with open(path, 'a', newline='', encoding='utf-8'):
+                            pass
+                    except PermissionError as e:
+                        e.fcc_locked_name = name
+                        raise
+
         # Overwrite goes through an atomic temp+replace (never a torn file);
         # append adds in place. A held handle (P-touch / Excel) raises
         # PermissionError from either, surfaced in the handlers below.
-        _write_label_csv(csv_path, target_headers, items_to_print,
-                         overwrite=overwrite, write_header=(overwrite or not file_exists))
+        for path, name, headers, rows, header in writes:
+            _write_label_csv(path, headers, rows, overwrite=overwrite, write_header=header)
+            files.append({"name": name, "written": True})
 
-        # --- WRITE SLOTS IF GENERATED ---
-        if slots_to_print:
-            slots_path = os.path.join(folder, "slots_to_print.csv")
-            slots_exists = os.path.exists(slots_path)
-            _write_label_csv(slots_path,
-                             ["LocationID", "Slot", "Name", "Cleaned_Name", "QR_Code"],
-                             slots_to_print,
-                             overwrite=overwrite, write_header=(overwrite or not slots_exists))
+        # Group 70.2: with Overwrite on, "each file holds only this batch" (the Print
+        # Queue's help): a location send none of whose places has slots used to leave
+        # the last send's slot labels in slots_to_print.csv, ready to be printed again.
+        # It is emptied to its header row. Only a file that is there, and best-effort:
+        # a slots file another program holds is said, and the location labels were
+        # written all the same.
+        slots_note = ""
+        if (mode == 'location' and overwrite and not slots_to_print
+                and _holds_label_rows(slots_path)):
+            try:
+                _write_label_csv(slots_path, _SLOT_HEADERS, [], overwrite=True, write_header=True)
+                files.append({"name": "slots_to_print.csv", "written": True, "emptied": True})
+                slots_note = " slots_to_print.csv was emptied, as none of these places has slots."
+            except (PermissionError, OSError) as e:
+                state.logger.warning(f"Label CSV: couldn't empty slots_to_print.csv: {e}")
+                files.append({"name": "slots_to_print.csv", "written": False, "emptied": False})
+                slots_note = (" slots_to_print.csv is open in another program, so it still holds an "
+                              "earlier send's slot labels.")
 
-        action_word = "Overwritten" if clear_old else "Appended"
-        # 28.A12 — pluralize the item count ('1 item.' not '1 items.'). Slot
-        # fan-out only fires for Max Spools > 1 so the slot count is always ≥2.
+        # 28.A12 — pluralize ('1 spool label', not '1 spool labels'). Slot fan-out
+        # only fires for Max Spools > 1, so the slot count is always ≥2.
         n_items = len(items_to_print)
-        msg = f"{action_word} {n_items} {'item' if n_items == 1 else 'items'}."
-        if slots_to_print: msg += f" (+{len(slots_to_print)} Slots)"
+        msg = (f"{'Wrote' if overwrite else 'Added'} {_count(n_items, noun + ' label')} to {filename}"
+               + (f", and {_count(len(slots_to_print), 'slot label')} to slots_to_print.csv" if slots_to_print else "")
+               + "." + slots_note + (" " + gone_words if gone_words else ""))
 
         # Activity Log on success too (CLAUDE.md: every outcome logs) so the
         # user can confirm an export landed even if the toast was missed.
+        action_word = "Overwritten" if clear_old else "Appended"
         try:
             _slots_note = f" + {len(slots_to_print)} slot label(s)" if slots_to_print else ""
             state.add_log_entry(
@@ -489,7 +644,7 @@ def api_print_batch_csv():
         except Exception:
             pass
 
-        return jsonify({"success": True, "count": len(items_to_print), "file": filename, "msg": msg})
+        return _answer(True, msg, count=n_items, written=written_ids)
 
     except PermissionError as e:
         # The CSV is held open by another process — almost always Brother
@@ -499,19 +654,104 @@ def api_print_batch_csv():
         # user never knew the export hadn't landed. Name the file actually held
         # open (the main labels CSV and slots_to_print.csv can lock independently).
         locked_name = getattr(e, "fcc_locked_name", None) or filename
-        lock_msg = f"{locked_name} is locked — P-touch or another program has it open. Close it and re-export."
+        files.append({"name": locked_name, "written": False})
+        done = [f["name"] for f in files if f.get("written")]
+        if done:
+            # Overwrite on: the files before the held one were replaced. The kind stays
+            # queued; the next send replaces them again with the same rows.
+            lock_msg = (f"{_join(done)} {'was' if len(done) == 1 else 'were'} written, but {locked_name} is "
+                        f"locked: P-touch or another program has it open. The {noun} labels stay in the "
+                        f"queue: close it there, then send again.")
+        else:
+            lock_msg = (f"{locked_name} is locked: P-touch or another program has it open, so no {noun} "
+                        f"labels were written. Close it there, then send again.")
         try:
-            state.add_log_entry(f"❌ Label CSV export blocked: {lock_msg}", "ERROR", "ff4444")
+            state.add_log_entry(f"❌ Label CSV export blocked: {state.esc(lock_msg)}", "ERROR", "ff4444")
         except Exception:
             pass
-        return jsonify({"success": False, "locked": True, "msg": lock_msg})
+        gone_words = _gone_words(mode, gone)
+        if gone_words:
+            lock_msg += " " + gone_words
+        return _answer(False, lock_msg, locked=True)
     except Exception as e:
         state.logger.error(f"Batch CSV Error: {e}")
         try:
             state.add_log_entry(f"❌ Label CSV export failed ({state.esc(filename)}): {state.esc(e)}", "ERROR", "ff4444")
         except Exception:
             pass
-        return jsonify({"success": False, "msg": str(e)})
+        written = [f["name"] for f in files if f.get("written")]
+        return _answer(False, (f"Couldn't write {filename}: {e}. The {noun} labels stay in the queue."
+                               + (f" {_join(written)} {'was' if len(written) == 1 else 'were'} written first."
+                                  if written else "")))
+
+
+def _holds_label_rows(path):
+    """True when the label CSV at `path` holds a row past its header, or can't be
+    read to tell (Group 70.2: only a slots file with labels in it is emptied)."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, 'r', newline='', encoding='utf-8') as f:
+            reader = csv.reader(f)
+            next(reader, None)
+            return any(any(cell.strip() for cell in row) for row in reader)
+    except Exception:
+        return True
+
+
+# Group 70.1: the words a person reads for each kind of label.
+_KIND_NOUN = {'spool': 'spool', 'filament': 'swatch', 'location': 'location'}
+_KIND_ENTITY = {'spool': 'spool', 'filament': 'filament', 'location': 'location'}
+_SLOT_HEADERS = ["LocationID", "Slot", "Name", "Cleaned_Name", "QR_Code"]
+
+
+def _label_number(raw):
+    """A spool's or filament's label id as Spoolman's number, or None for one that
+    isn't a positive whole number (Group 70.1): 57, "57" and " 0057 " are 57; "abc",
+    True, 0, -3 and 57.5 are none, and are never read."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() and raw > 0 else None
+    text = str(raw).strip() if raw is not None else ''
+    if re.fullmatch(r'[0-9]+', text):
+        n = int(text)
+        return n if n > 0 else None
+    return None
+
+
+def _count(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _join(names):
+    names = [str(x) for x in names]
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _gone_words(mode, gone):
+    """The sentence(s) saying which labels left the queue unwritten, or ''."""
+    entity = _KIND_ENTITY.get(mode, 'filament')
+    missing = [_label_number(rids[0]) for rids, why in gone if why == "it is no longer in Spoolman"]
+    bad = [rids[0] for rids, why in gone if why != "it is no longer in Spoolman"]
+    words = []
+    if missing:
+        names = _join(f"#{n}" for n in missing)
+        if len(missing) == 1:
+            words.append(f"{entity.capitalize()} {names} is no longer in Spoolman, so its label was taken off the queue.")
+        else:
+            words.append(f"{entity.capitalize()}s {names} are no longer in Spoolman, so their labels were taken off the queue.")
+    if bad:
+        names = _join(f"“{b}”" for b in bad)
+        if len(bad) == 1:
+            words.append(f"{names} isn't a {entity} number, so its label was taken off the queue.")
+        else:
+            words.append(f"{names} aren't {entity} numbers, so their labels were taken off the queue.")
+    return " ".join(words)
 
 
 @app.route('/api/print_location_label', methods=['POST'])

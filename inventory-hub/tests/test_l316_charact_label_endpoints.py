@@ -313,7 +313,14 @@ def test_batch_location_dedup_fallback_and_slot_fanout_exact_rows(client, tmp_pa
     assert body["success"] is True
     assert body["count"] == 2                       # SH-A1 deduped
     assert body["file"] == "labels_locations.csv"
-    assert body["msg"] == "Overwritten 2 items. (+3 Slots)"
+    # Group 70.1: the words say what was written where, and the answer names the
+    # labels that left the queue (each id once, as it was sent).
+    assert body["msg"] == ("Wrote 2 location labels to labels_locations.csv, and 3 slot "
+                           "labels to slots_to_print.csv.")
+    assert body["written"] == ["SH-A1", "999"]
+    assert body["gone"] == [] and body["unread"] == []
+    assert body["files"] == [{"name": "labels_locations.csv", "written": True},
+                             {"name": "slots_to_print.csv", "written": True}]
 
     # Spoolman fallback hit exactly once, for the unknown id, with timeout=2
     assert get_calls == [("http://sm.test/api/v1/location/999", {"timeout": 2})]
@@ -389,7 +396,9 @@ def test_batch_location_max_spools_key_case_insensitive(client, tmp_path, monkey
                        json={"ids": ["SH-B2"], "mode": "location",
                              "clear_old": True}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Overwritten 1 item. (+2 Slots)"  # 28.A12 — singular
+    # 28.A12 — singular ('1 location label'); Group 70.1's words.
+    assert body["msg"] == ("Wrote 1 location label to labels_locations.csv, and 2 slot "
+                           "labels to slots_to_print.csv.")
     assert len(spy.calls) == 2
     assert [r["QR_Code"] for r in spy.calls[1]["rows"]] == [
         "LOC:SH-B2:SLOT:1", "LOC:SH-B2:SLOT:2"]
@@ -408,7 +417,7 @@ def test_batch_location_max_spools_one_writes_no_slots_file(client, tmp_path, mo
                        json={"ids": ["SH-C1"], "mode": "location",
                              "clear_old": True}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Overwritten 1 item."  # 28.A12 — singular grammar
+    assert body["msg"] == "Wrote 1 location label to labels_locations.csv."  # 28.A12 — singular
     assert len(spy.calls) == 1
     assert spy.calls[0]["path"] == str(tmp_path / "labels_locations.csv")
 
@@ -461,8 +470,9 @@ def test_batch_filament_mode_exact_row_headers_and_temp_formatting(client, tmp_p
     maps by column name."""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
-    monkeypatch.setattr(app_module.spoolman_api, "get_filament",
-                        lambda fid: FILAMENT_7 if fid == 7 else None)
+    # Group 70.1: the batch reads each filament strictly (get_filament_answer).
+    monkeypatch.setattr(app_module.spoolman_api, "get_filament_answer",
+                        lambda fid: (FILAMENT_7, True) if fid == 7 else (None, False))
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
 
@@ -515,9 +525,9 @@ def test_batch_filament_mode_absent_temp_blank_zero_temp_renders_and_brand_sanit
     monkeypatch.setattr(labels_csv, "get_smart_type", lambda m, e: "TestType")
     monkeypatch.setattr(labels_csv, "get_best_hex", lambda f: "")
     monkeypatch.setattr(
-        app_module.spoolman_api, "get_filament",
-        lambda fid: {"id": 8, "material": "PLA", "vendor": {"name": "\U0001f99d Labs"},
-                     "extra": {}, "settings_bed_temp": 0})
+        app_module.spoolman_api, "get_filament_answer",
+        lambda fid: ({"id": 8, "material": "PLA", "vendor": {"name": "\U0001f99d Labs"},
+                      "extra": {}, "settings_bed_temp": 0}, True))
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
 
@@ -543,8 +553,8 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
     dropping columns not in the existing header."""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
-    monkeypatch.setattr(app_module.spoolman_api, "get_filament",
-                        lambda fid: FILAMENT_7 if fid == 7 else None)
+    monkeypatch.setattr(app_module.spoolman_api, "get_filament_answer",
+                        lambda fid: (FILAMENT_7, True) if fid == 7 else (None, False))
 
     seeded = tmp_path / "labels_swatch.csv"
     seeded.write_text("QR_Code,ID,Brand\nFIL:1,1,Old\n", encoding="utf-8")
@@ -553,7 +563,7 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
                        json={"ids": [7], "mode": "filament",
                              "clear_old": False}).get_json()
     assert body["success"] is True
-    assert body["msg"] == "Appended 1 item."  # 28.A12 — singular grammar
+    assert body["msg"] == "Added 1 swatch label to labels_swatch.csv."  # 28.A12 — singular
 
     assert _csv_lines(seeded) == [
         "QR_Code,ID,Brand",   # single header, ORIGINAL custom order preserved
@@ -567,9 +577,11 @@ def test_batch_append_reuses_existing_header_order(client, tmp_path, monkeypatch
 # ===========================================================================
 
 def test_batch_empty_queue_and_no_valid_data_guards(client, tmp_path, monkeypatch):
-    """Pins the two guard messages verbatim: empty ids short-circuits before
-    any config/IO, and a batch where every lookup returns None yields
-    'No valid data found' without any writer call."""
+    """Pins the guards: empty ids short-circuits before any config/IO, verbatim.
+    Group 70.1 replaced 'No valid data found' (a batch whose lookups all came
+    back empty): a spool FCC couldn't read stops the kind, nothing written, the
+    rest unread and kept; one Spoolman says is gone leaves the queue, in words.
+    tests/test_label_batch_70.py drives them on a whole fake Spoolman."""
     _mount_output(monkeypatch, tmp_path)
     spy = _WriterSpy()
     monkeypatch.setattr(labels_csv, "_write_label_csv", spy)
@@ -578,26 +590,44 @@ def test_batch_empty_queue_and_no_valid_data_guards(client, tmp_path, monkeypatc
                        json={"ids": [], "mode": "spool"}).get_json() == {
         "success": False, "msg": "Empty Queue"}
 
-    monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: None)
-    assert client.post("/api/print_batch_csv",
+    asked = []
+    monkeypatch.setattr(app_module.spoolman_api, "get_spool_answer",
+                        lambda sid: (asked.append(sid), (None, False))[1])
+    body = client.post("/api/print_batch_csv",
                        json={"ids": [1, 2], "mode": "spool",
-                             "clear_old": True}).get_json() == {
-        "success": False, "msg": "No valid data found"}
+                             "clear_old": True}).get_json()
+    assert body["success"] is False
+    assert body["written"] == [] and body["gone"] == []
+    assert body["unread"] == [{"id": 1, "why": "it didn't answer"}]
+    assert asked == [1]                     # reading stops at the first unread
+    assert body["msg"].startswith("Couldn't read spool #1 from Spoolman (it didn't answer), "
+                                  "so no spool labels were written.")
+    assert spy.calls == []
+
+    monkeypatch.setattr(app_module.spoolman_api, "get_spool_answer",
+                        lambda sid: ({"message": f"No spool with ID {sid} found."}, True))
+    body = client.post("/api/print_batch_csv",
+                       json={"ids": [1, 2], "mode": "spool",
+                             "clear_old": True}).get_json()
+    assert body["success"] is True and body["written"] == []
+    assert [g["id"] for g in body["gone"]] == [1, 2]
+    assert body["msg"] == ("Spools #1 and #2 are no longer in Spoolman, so their labels were "
+                           "taken off the queue. No spool labels were written.")
     assert spy.calls == []
 
 
 def test_batch_generic_writer_exception_surfaces_str_and_error_log(client, tmp_path, monkeypatch):
     """Pins the generic (non-PermissionError) failure branch: response is
-    {'success': False, 'msg': str(e)} with NO 'locked' flag, and an ERROR
+    {'success': False, 'msg': <words holding str(e)>} with NO 'locked' flag, and an ERROR
     Activity Log entry naming the target filename fires. (The PermissionError
     branch is pinned by tests/test_label_csv_export.py.)"""
     _mount_output(monkeypatch, tmp_path)
     _stub_label_helpers(monkeypatch)
     monkeypatch.setattr(
-        app_module.spoolman_api, "get_spool",
-        lambda sid: {"id": sid, "remaining_weight": 500,
-                     "filament": {"material": "PLA", "vendor": {"name": "Acme"},
-                                  "extra": {}, "color_hex": "AABBCC"}})
+        app_module.spoolman_api, "get_spool_answer",
+        lambda sid: ({"id": sid, "remaining_weight": 500,
+                      "filament": {"material": "PLA", "vendor": {"name": "Acme"},
+                                   "extra": {}, "color_hex": "AABBCC"}}, True))
     logs = _capture_logs(monkeypatch)
 
     def _boom(*a, **k):
@@ -609,7 +639,10 @@ def test_batch_generic_writer_exception_surfaces_str_and_error_log(client, tmp_p
                        json={"ids": [1], "mode": "spool",
                              "clear_old": True}).get_json()
     assert body["success"] is False
-    assert body["msg"] == "boom simulated"
+    # Group 70.1: in words, the exception's text kept, and the labels stay queued.
+    assert body["msg"] == ("Couldn't write labels_spool.csv: boom simulated. "
+                           "The spool labels stay in the queue.")
+    assert body["written"] == []
     assert "locked" not in body
     assert any(len(t) > 1 and t[1] == "ERROR"
                and "Label CSV export failed (labels_spool.csv)" in t[0]

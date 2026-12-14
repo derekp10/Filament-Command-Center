@@ -226,50 +226,129 @@ window.executeClearQueue = () => {
 
 // One send at a time (Group 62.3): the second press of a double click on 📄 Send, while
 // the first was still writing, sent the batch again.
+//
+// What leaves the queue (Group 70.1 / 70.2): each kind's answer names the labels whose
+// rows are in its file (`written`) and the ones Spoolman says are gone (`gone`), and
+// exactly those leave; every other label stays, so the next send sends only what is
+// left. It emptied the whole queue only when every kind was written, so a send that
+// wrote spools and was refused the locations file kept the spools too, and the next
+// send, with Overwrite off, added them to their file a second time. And a send that
+// "succeeded" past a spool FCC couldn't read emptied the queue of that unwritten label.
+// An answer from an older FCC (no `written`) keeps the old rule: its success meant
+// every label of the kind. No answer at all keeps the kind, saying FCC can't tell.
 let _queueSending = false;
+// When the last send's answers were all in (the page's own clock). A press under 700 ms
+// after it is the second press of a double click (Group 62.3's rule): a send that
+// left labels in the queue keeps the window open under the pointer.
+let _queueSentAt = -Infinity;
+const QUEUE_RESEND_MS = 700;
+const _queueClock = () => ((typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+    ? performance.now() : Date.now());
+const QUEUE_FILES = { spool: 'labels_spool.csv', filament: 'labels_swatch.csv', location: 'labels_locations.csv' };
+const QUEUE_NOUNS = { spool: 'spool', filament: 'swatch', location: 'location' };
+
+const _paintSendButton = (sending) => {
+    const btn = document.getElementById('btn-queue-send');
+    if (!btn) return;
+    if (sending) {
+        if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent;
+        btn.textContent = '📄 Sending…';
+        btn.setAttribute('aria-disabled', 'true');
+        btn.setAttribute('aria-busy', 'true');
+    } else {
+        if (btn.dataset.idleLabel) btn.textContent = btn.dataset.idleLabel;
+        btn.removeAttribute('aria-disabled');
+        btn.removeAttribute('aria-busy');
+    }
+};
+
+// The words for a kind FCC sent no answer for (the request failed, or what came back
+// wasn't FCC's answer). Its labels stay queued; with Overwrite off a send that did
+// land and then is sent again would add them to the file twice, so the words say to
+// look first.
+const _noAnswerWords = (mode, overwrite) => {
+    const noun = QUEUE_NOUNS[mode] || mode;
+    const file = QUEUE_FILES[mode] || 'its file';
+    return overwrite
+        ? `FCC didn't answer, so it can't tell whether the ${noun} labels were written to ${file}. They stay in the queue: sending again writes the file again.`
+        : `FCC didn't answer, so it can't tell whether the ${noun} labels were added to ${file}. They stay in the queue: look in ${file} before sending again, or they may be added twice.`;
+};
+
 window.printQueueCSV = () => {
     if (labelQueue.length === 0 || _queueSending) return;
+    if (_queueClock() - _queueSentAt < QUEUE_RESEND_MS) return;
     _queueSending = true;
+    _paintSendButton(true);
     const overwrite = document.getElementById('chk-overwrite-csv').checked;
 
-    const spools = labelQueue.filter(i => i.type === 'spool').map(i => i.id);
-    const filaments = labelQueue.filter(i => i.type === 'filament').map(i => i.id);
-    const locations = labelQueue.filter(i => i.type === 'location').map(i => i.id);
+    const byKind = { spool: [], filament: [], location: [] };
+    labelQueue.forEach(i => {
+        const kind = i.type || 'spool';
+        if (byKind[kind]) byKind[kind].push(i.id);
+    });
 
-    const sendBatch = (ids, mode) => {
-        return fetch('/api/print_batch_csv', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: ids, mode: mode, clear_old: overwrite })
-        })
-            .then(r => r.json())
-            .then(res => {
-                if (res.success) { showToast(`✅ ${mode} Batch Saved!`); return true; }
-                // Error toasts ride ≥7s so a failed export — most often the CSV
-                // locked by P-touch (or another program) — doesn't slip past
-                // while the user is blind-scanning. res.msg already names the
-                // file, so no mode prefix. The backend also logs it.
-                else { showToast(`❌ ${res.msg}`, "error", 7000); return false; }
-            })
-            .catch(e => { showToast(`❌ Label export failed — connection error`, "error", 7000); return false; });
-    };
+    // FCC reads each label from Spoolman before it writes (up to 3 s each), so a send
+    // of many labels to a slow Spoolman takes a while; after 3 minutes the page stops
+    // waiting and says it can't tell, rather than leaving Send on "Sending…" for good.
+    const sendOpts = (ids, mode) => ({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: ids, mode: mode, clear_old: overwrite })
+    });
+    const sendBatch = (ids, mode) => (window.fetchT
+        ? window.fetchT('/api/print_batch_csv', sendOpts(ids, mode), 180000)
+        : fetch('/api/print_batch_csv', sendOpts(ids, mode)))
+        .then(r => r.json())
+        .then(res => ({ mode, ids, res: (res && typeof res === 'object') ? res : null }))
+        .catch(() => ({ mode, ids, res: null }));
 
-    const promises = [];
-    if (spools.length > 0) promises.push(sendBatch(spools, 'spool'));
-    if (filaments.length > 0) promises.push(sendBatch(filaments, 'filament'));
-    if (locations.length > 0) promises.push(sendBatch(locations, 'location'));
+    const promises = Object.keys(byKind).filter(k => byKind[k].length > 0)
+        .map(k => sendBatch(byKind[k], k));
 
     Promise.all(promises).then(results => {
-        if (results.every(r => r === true)) {
-            labelQueue.length = 0;
+        const leaving = new Set();
+        results.forEach(({ mode, ids, res }) => {
+            if (!res) {
+                const words = _noAnswerWords(mode, overwrite);
+                // Error toasts ride ≥7s so a failed export doesn't slip past while the
+                // user is blind-scanning; FCC never saw this one, so the page logs it.
+                showToast(`⚠️ ${words}`, 'warning', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${words}`, 'WARNING');
+                return;
+            }
+            const gone = Array.isArray(res.gone) ? res.gone : [];
+            let left;
+            if (Array.isArray(res.written)) left = res.written.concat(gone.map(g => g.id));
+            else left = res.success ? ids : [];
+            left.forEach(id => leaving.add(_queueKey({ type: mode, id })));
+            // res.msg names the file and every label that left unwritten; the server
+            // logs each outcome itself.
+            if (res.success && !gone.length && !(res.files || []).some(f => f && f.emptied === false)) {
+                showToast(`✅ ${res.msg || `${QUEUE_NOUNS[mode] || mode} labels saved`}`, 'success', 4000);
+            } else if (res.success) {
+                showToast(`⚠️ ${res.msg}`, 'warning', 7000);
+            } else {
+                showToast(`❌ ${res.msg || 'The labels were not written.'}`, 'error', 7000);
+            }
+        });
+        if (leaving.size) {
+            for (let i = labelQueue.length - 1; i >= 0; i--) {
+                if (leaving.has(_queueKey(labelQueue[i]))) labelQueue.splice(i, 1);
+            }
             _renderQueueList();
             window.updateQueueUI();
+        }
+        if (labelQueue.length === 0) {
             modals.queueModal.hide();
             // The window closes under the pointer: the second press of a double click
             // on Send reaches nothing behind it (Group 62.3).
             if (window.fccShieldNextPress) window.fccShieldNextPress();
         }
-    }).finally(() => { _queueSending = false; });
+    }).finally(() => {
+        _queueSending = false;
+        _queueSentAt = _queueClock();
+        _paintSendButton(false);
+    });
 };
 
 /* --- MULTI-SPOOL FEATURE (Modal Version) --- */

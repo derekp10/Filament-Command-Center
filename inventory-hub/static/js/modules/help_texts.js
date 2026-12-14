@@ -283,11 +283,12 @@
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued.',
-            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from. When every file is written, the queue empties.',
-            'Overwrite CSV File (Clear Old) on: each file holds only this batch. Off: the batch is added after what each file already holds.',
+            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, and the window closes once the queue is empty.',
+            'Overwrite CSV File (Clear Old) on: each file holds only this batch, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
             'Queueing a label also lists it in the 🏷️ Label Backlog, and sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
-            'When P-touch Editor (or another program) has a file open, that file can\'t be written and the queue stays: close it there, then send again. With Overwrite off, a file written the first time gets the batch twice.',
+            'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
+            'When P-touch Editor (or another program) has a file open, that kind\'s labels aren\'t written and stay in the queue: close it there, then send again. With Overwrite off, FCC checks every file before it adds to any, so a send never adds a label to a file twice.',
         ],
     });
 
