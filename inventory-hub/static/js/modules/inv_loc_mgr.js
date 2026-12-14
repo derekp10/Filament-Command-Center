@@ -1069,7 +1069,7 @@ const renderManagerNav = () => {
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.removeBufferItem(${curItem.id});" title="Drop from Buffer">❌</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${curItem.id});" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${curItem.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: '${curItem.display ? curItem.display.replace(/[\'"]/g, '') : ''}' }); showToast('Added to Print Queue');" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} }, { say: true });" title="Add to Print Queue">🖨️</div>
                 </div>
                 <div class="nav-label">READY TO SLOT</div>
                 ${(curItem.archived === true || String(curItem.archived).toLowerCase() === 'true') ? `<div class="badge text-bg-danger mb-2" style="font-size: 0.9rem;">📦 ARCHIVED</div>` : ''}
@@ -1092,11 +1092,6 @@ const renderManagerNav = () => {
         n.style.display = 'none';
         n.innerHTML = "";
     }
-};
-
-window.handleLabelClick = (e, id, display) => {
-    e.stopPropagation();
-    window.addToQueue({ id: id, type: 'spool', display: display });
 };
 
 // --- YELLOW ZONE: SLOT GRID RENDERER ---
@@ -2313,7 +2308,7 @@ const _runEjectAll = (target, opts) => {
 window.printCurrentLocationLabel = () => {
     const locId = document.getElementById('manage-loc-id').value;
     if (!locId) return;
-    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` });
+    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` }, { say: true });
 };
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be

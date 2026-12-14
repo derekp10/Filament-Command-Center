@@ -166,7 +166,7 @@ const SpoolCardBuilder = {
                         ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan('ID:${item.id}', 'search')" title="Add to Buffer/Manage">📥</div>` : ''}
                         <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ${isFil ? `openFilamentDetails(${item.id})` : `openSpoolDetails(${item.id})`}" title="View Details">🔍</div>
                         ${!isFil ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${item.id});" title="Edit Spool">✏️</div>` : ''}
-                        ${window.addToQueue ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: '${isFil ? 'filament' : 'spool'}', display: ${queueDisplay} }); showToast('Added to Print Queue');" title="Add to Print Queue">🖨️</div>` : ''}
+                        ${window.addToQueue ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: '${isFil ? 'filament' : 'spool'}', display: ${queueDisplay} }, { say: true });" title="Add to Print Queue">🖨️</div>` : ''}
                         ${labelStateIcon}
                     </div>
                 `;
@@ -201,7 +201,7 @@ const SpoolCardBuilder = {
             // Unslotted items: primary card-body click = Pick Up (adds to buffer). Details stays on the 🔍 button.
             actionTarget = `ejectSpool(${item.id}, '${locId}', true)`;
 
-            const printHoverClick = window.addToQueue ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = window.addToQueue ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }, { say: true });` : '';
             
             // Add top-right fast-actions (Always attached for both ghosts and slotted array)
             navActionsHTML = `
@@ -265,7 +265,7 @@ const SpoolCardBuilder = {
             outerClasses += 'slot-btn full ';
             actionTarget = `handleSlotInteraction(${options.slotNum})`;
             
-            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }, { say: true });` : '';
             
             if (item.is_ghost) {
                 // Small variant of deployed block (Return block)
@@ -433,7 +433,7 @@ const SpoolCardBuilder = {
                 ? `<div class="text-warning small text-end" style="font-size:var(--fcc-fs-small);">→ ${toolhead}</div>`
                 : '';
             const printHover = window.addToQueue
-                ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');`
+                ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }, { say: true });`
                 : '';
             // Compact name: prefer color name, falling back to display minus #ID.
             const compactName = info.line3
@@ -481,7 +481,7 @@ const SpoolCardBuilder = {
             outerClasses += `buffer-item ${options.isFirst ? 'active-item' : ''} `;
             actionTarget = `openSpoolDetails(${item.id})`;
             
-            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }, { say: true });` : '';
             
             navActionsHTML = `
                 <div class="d-flex gap-3 align-items-center" style="z-index: 10; margin-right: 5px;">

@@ -211,28 +211,19 @@
             btnPrintAction.onclick = () => {
                 const idText = document.getElementById('detail-id').innerText;
                 if (idText) {
-                    addToQueue({ id: parseInt(idText), type: 'spool', display: document.getElementById('detail-color-name').innerText });
                     // 21.4 — keep the spool-details modal OPEN after queueing a
                     // label (was calling modals.spoolModal.hide()). Sibling of
                     // Group 17.2's "don't auto-open the queue modal" fix and the
                     // filament side, which already stays open. The toast is the
                     // only confirmation the user needs; the queue is reachable
-                    // via the 🛒 Queue button.
-                    showToast('Label added to print queue!', 'success');
+                    // via the 🛒 Queue button. Group 70.4 (a): addToQueue's own
+                    // toast says whether it was added or queued already.
+                    addToQueue({ id: parseInt(idText), type: 'spool', display: document.getElementById('detail-color-name').innerText }, { say: true });
                 }
             };
         }
-        const btnFilPrint = document.getElementById('btn-fil-print-action');
-        if (btnFilPrint) {
-            btnFilPrint.onclick = () => {
-                const idText = document.getElementById('fil-detail-id').innerText;
-                if (idText) {
-                    addToQueue({ id: parseInt(idText), type: 'filament', display: document.getElementById('fil-detail-color-name').innerText });
-                    modals.filamentModal.hide();
-                    showToast('Label added to print queue!', 'success');
-                }
-            };
-        }
+        // The filament window's ➕ Queue Label is wired by inv_details.js at each open
+        // (a copy here, replaced before it could run, went in Group 70.4 a).
 
         // Input Handling
         const manualInput = document.getElementById("manual-spool-id");

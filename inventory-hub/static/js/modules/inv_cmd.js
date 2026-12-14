@@ -3126,8 +3126,8 @@ window.promptPrusamentMatched = (res) => {
 
     const queueBtn = ov.querySelector('#pm-queue-label');
     if (queueBtn) queueBtn.onclick = (e) => {
-        if (typeof window.addToQueueWithToast === 'function') {
-            window.addToQueueWithToast({ id: sid, type: 'spool', display: name });
+        if (typeof window.addToQueue === 'function') {
+            window.addToQueue({ id: sid, type: 'spool', display: name }, { say: true });
         }
         closeByPress(e);
     };
@@ -3776,7 +3776,28 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     }
     if (upper === 'CMD:PREV') { prevBuffer(); return; }
     if (upper === 'CMD:NEXT') { nextBuffer(); return; }
-    if (upper.startsWith('CMD:PRINT:')) { const parts = upper.split(':'); if (parts[2]) window.printLabel(parts[2]); return; }
+    // Group 70.3: the QR under a spool card's 🖨️ LABEL does what the button does: it
+    // adds that spool's label to the print queue. It called printLabel, whose browser
+    // print (February's) wrote into an element no page has, and every scan ended in
+    // "Connection Error".
+    if (upper.startsWith('CMD:PRINT:')) {
+        const m = upper.match(/^CMD:PRINT:0*([1-9]\d*)$/);
+        if (!m) {
+            showToast("That label QR couldn't be read: scan it again.", 'warning', 7000);
+            if (window.logClientEvent) {
+                const esc = window.escHtml || ((v) => String(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])));
+                window.logClientEvent(`⚠️ A card's label QR couldn't be read (${esc(text)}), so nothing was queued.`, 'WARNING');
+            }
+            return;
+        }
+        const sid = Number(m[1]);
+        if (typeof window.addToQueue === 'function'
+                && window.addToQueue({ id: sid, type: 'spool', display: `Spool #${sid}` }, { say: true })
+                && window.logClientEvent) {
+            window.logClientEvent(`🏷️ #${sid}'s label was queued from its card's QR.`, 'INFO');
+        }
+        return;
+    }
     // Group 39.9 — the CMD:CLEAR guard above, for the eject: its confirm
     // (requestConfirmation, z 1100) would open BEHIND the bulk panel (z 20000)
     // and swallow the scans meant for the session.

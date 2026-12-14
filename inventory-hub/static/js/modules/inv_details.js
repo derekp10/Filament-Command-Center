@@ -468,8 +468,7 @@ const openFilamentDetails = (fid, silent = false) => {
                 const btnQueueSwatch = document.getElementById('btn-fil-print-action');
                 if (btnQueueSwatch) {
                     btnQueueSwatch.onclick = () => {
-                        addToQueue({ id: d.id, type: 'filament', display: d.name });
-                        showToast('Label added to print queue!', 'success');
+                        addToQueue({ id: d.id, type: 'filament', display: d.name }, { say: true });
                     };
                 }
 
@@ -575,7 +574,7 @@ const openFilamentDetails = (fid, silent = false) => {
                                     📥
                                 </button>
                                 <button class="btn btn-sm btn-outline-info py-0 px-2" 
-                                    onclick="window.addToQueue({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} }); showToast('Added to Queue');" 
+                                    onclick="window.addToQueue({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} }, { say: true });" 
                                     title="Send to Print Queue">
                                     🖨️
                                 </button>

@@ -68,7 +68,8 @@ window.__extra = (url) => {
 };
 window.openLocationsModal = () => { __rec.opened = (__rec.opened || []).concat('locations'); };
 window.openWeighOutModal = () => { __rec.opened = (__rec.opened || []).concat('weigh'); };
-window.printLabel = (id) => { __rec.opened = (__rec.opened || []).concat('print:' + id); };
+// Group 70.3: a card's label QR (CMD:PRINT:<id>) queues the label through addToQueue.
+window.addToQueue = (item) => { __rec.opened = (__rec.opened || []).concat('print:' + item.id); return true; };
 const __realTriggerEjectAll = window.triggerEjectAll;   // inv_loc_mgr.js's, where the test loads it
 window.triggerEjectAll = (loc) => { __rec.opened = (__rec.opened || []).concat('ejectall:' + loc); };
 const __realEjectSpool = window.ejectSpool;       // inv_loc_mgr.js's, where the test loads it
@@ -1575,7 +1576,10 @@ def test_a_command_that_opens_a_window_waits_while_the_panel_covers_it(tmp_path,
 def test_with_the_panel_hidden_the_page_can_be_used(tmp_path, text):
     """Hide exists for that. The opens of these pin what was already right."""
     res = _command(tmp_path, text, hidden=True)
-    assert res["toasts"] == [] and res["log"] == []
+    # Group 70.3: the card's label QR queues the label, and its Activity Log line says
+    # so (the queue's own toast is addToQueue's, stubbed here).
+    said = ["🏷️ #57's label was queued from its card's QR."] if text == "CMD:PRINT:57" else []
+    assert res["toasts"] == [] and res["log"] == said
     assert res["effects"] != QUIET, res
 
 

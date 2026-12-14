@@ -43,12 +43,31 @@ window.updateQueueUI = () => {
     document.dispatchEvent(new CustomEvent('inventory:queue-updated', { detail: { queue: labelQueue } }));
 };
 
-window.addToQueue = (item) => {
-    if (labelQueue.find(s => s.id === item.id && s.type === item.type)) {
-        // Silent return for bulk adds, generic toast handled by caller
+// How a toast names a queued label (Group 70.4 a): a spool "#57", a filament
+// "filament #12", a place its id.
+const _queueLabelName = (item) => {
+    const type = (item && item.type) || 'spool';
+    if (type === 'filament') return `filament #${item.id}`;
+    if (type === 'location') return String(item.id);
+    return `#${item.id}`;
+};
+
+// addToQueue(item, {say}) answers true when it queued the label, false when it was
+// queued already. Without `say` it toasts nothing, so a door that queues many labels
+// keeps its one summary; with `say: true` it says which (Group 70.4 a): every door
+// that queues one label passes it, where each toasted "added" whatever happened.
+// One label is one queue entry whatever form its id came in (57 or "57"): the same
+// key the queue window and the send use (_queueKey).
+window.addToQueue = (item, opts) => {
+    const say = !!(opts && opts.say);
+    if (!item.type) item.type = 'spool';
+    if (labelQueue.some(s => _queueKey(s) === _queueKey(item))) {
+        if (say) {
+            const name = _queueLabelName(item);
+            showToast(`${name.charAt(0).toUpperCase()}${name.slice(1)}'s label is already in the print queue.`, 'info', 4000);
+        }
         return false;
     }
-    if (!item.type) item.type = 'spool';
 
     // Auto-patch Spoolman flag for Backlog
     if (item.type === 'spool' || item.type === 'filament') {
@@ -75,14 +94,9 @@ window.addToQueue = (item) => {
 
     labelQueue.push(item);
     window.updateQueueUI();
+    if (say) showToast(`Added ${_queueLabelName(item)}'s label to the print queue.`, 'success', 4000);
     return true;
 };
-
-// Generic toast wrapper for single adds if needed
-window.addToQueueWithToast = (item) => {
-    if (addToQueue(item)) showToast(`Added ${item.type} to Print Queue`);
-    else showToast("Label already in queue", "info", 4000);
-}
 
 /* --- ONE ROW RENDERER (Group 48.1) ---
  *
