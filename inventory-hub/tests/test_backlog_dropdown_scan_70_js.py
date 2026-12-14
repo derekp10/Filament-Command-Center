@@ -20,6 +20,12 @@ puts the dropdown back with one toast naming it, reaches processScan whole and o
 and the list is read last the way the dropdown shows; a person's jump just before a
 scan stays, and isn't glued to the scan; a person's jump and Enter keep their pick and
 send no scan (on the page, "Unknown code"). RED on b9d62439.
+
+Group 70's review: a fast person's pick and Enter stay a person's (a burst is judged at
+the Enter, r3-2); a person's Enter after an arrow sends no scan (r3-3); a scan's letters
+read the list no extra time, a person's typeahead pick is read once it is judged (their
+Enter, a key that ends it, leaving the dropdown, or 2 s on), and only the newest read
+is drawn (r3-1). Those nine are red on a8bec395, where the eleven above pass.
 """
 from __future__ import annotations
 
@@ -156,3 +162,95 @@ def test_a_persons_letter_and_enter_on_sort_keep_brand_and_send_no_scan(backlog)
     assert got["sort"] == "brand_asc", got
     assert got["scans"] == [], got
     assert got["toasts"] == [], got
+
+
+# --- Group 70's review: r3-1, r3-2, r3-3 ----------------------------------------------
+
+def _reads(page):
+    return page.evaluate("() => window.__backlogUrls.length")
+
+
+@pytest.mark.parametrize("where, typed, value", [(TYPE, "spo", "spool"), (SORT, "bra", "brand_asc")],
+                         ids=["type", "sort"])
+def test_a_fast_persons_pick_and_enter_stay_a_persons(backlog, where, typed, value):
+    """r3-2: three keys inside 150 ms were marked a scan as they came, so a fast
+    person's "spo" and Enter was put back, toasted and sent as a scan ("Unknown code").
+    A burst is judged at the Enter, with the Enter's time, as the location editor
+    judges it."""
+    page = backlog
+    page.focus(where)
+    page.keyboard.type(typed, delay=50)
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    got = _state(page)
+    assert got["type" if where == TYPE else "sort"] == value, got
+    assert got["scans"] == [] and got["toasts"] == [], got
+    assert got["urls"] and value in got["urls"][-1], got
+
+
+def test_a_persons_enter_after_an_arrow_sends_no_scan(backlog):
+    """r3-3: the arrow ended the guard's run, so at the Enter it had no keys and left the
+    Enter to the scan accumulator, which sent the person's "s" as a scan."""
+    page = backlog
+    page.focus(TYPE)
+    page.keyboard.press("s")
+    page.wait_for_timeout(150)
+    page.keyboard.press("ArrowDown")
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    got = _state(page)
+    assert got["type"] == "filament", got
+    assert got["scans"] == [] and got["toasts"] == [], got
+    assert got["urls"] and "filter=filament" in got["urls"][-1], got
+
+
+@pytest.mark.parametrize("where, label, shown", [(TYPE, "FIL:12", "filter=all"), (SORT, "ID:57", "sort=created_newest")],
+                         ids=["type", "sort"])
+@pytest.mark.parametrize("delay", [5, 160], ids=lambda d: f"{d}ms")
+def test_a_scans_letters_read_the_list_no_extra_time(backlog, where, label, shown, delay):
+    """r3-1: the scan's first letters moved the dropdown, and each change read the list
+    that way (filtered to filaments, which dropped the ticks of the spool rows); the
+    put-back read it again. A change the guard hasn't judged reads nothing: the list is
+    read once, the way the dropdown shows once the scan is judged."""
+    page = backlog
+    page.focus(where)
+    before = _reads(page)
+    _scan(page, label, delay)
+    got = _state(page)
+    assert got["scans"] == [label], got
+    assert len(got["urls"]) - before == 1, got["urls"][before:]
+    assert shown in got["urls"][-1], got
+
+
+def test_a_persons_pick_with_no_enter_is_read_once_the_dropdown_is_left(backlog):
+    """A person's typeahead pick and no Enter: read once the keyboard leaves it."""
+    page = backlog
+    page.focus(TYPE)
+    before = _reads(page)
+    page.keyboard.press("f")
+    page.wait_for_timeout(300)
+    assert _reads(page) == before                      # their keys aren't judged yet
+    page.focus(SORT)
+    page.wait_for_timeout(200)
+    got = _state(page)
+    assert got["type"] == "filament" and got["scans"] == [], got
+    assert len(got["urls"]) - before == 1 and "filter=filament" in got["urls"][-1], got
+
+
+def test_only_the_newest_read_is_drawn(backlog):
+    """r3-1: two reads that land the other way round: the older one, drawn last, showed
+    the list it was asked for under a dropdown that had moved on."""
+    page = backlog
+    old = {"success": True, "items": [{"type": "filament", "id": 901, "material": "PLA", "name": "Old",
+                                       "vendor": {"name": "V"}, "color_hex": "336699"}]}
+    new = {"success": True, "items": [{"type": "filament", "id": 902, "material": "PLA", "name": "New",
+                                       "vendor": {"name": "V"}, "color_hex": "336699"}]}
+    page.evaluate("""([a, b]) => { window.__backlogAnswers = [a, b]; window.fetchBacklog(); window.fetchBacklog(); }""",
+                  [{"status": 200, "body": old, "hold": "older"}, {"status": 200, "body": new}])
+    page.wait_for_function("() => !!document.getElementById('backlog-item-902-filament')")
+    page.evaluate("() => window.__release('older')")
+    page.wait_for_timeout(200)
+    rows = page.evaluate("() => Array.from(document.querySelectorAll('.backlog-row')).map(r => r.id)")
+    assert rows == ["backlog-item-902-filament"], rows

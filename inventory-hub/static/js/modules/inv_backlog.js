@@ -7,6 +7,11 @@ window.openBacklogModal = () => {
 };
 
 let lastBacklogHash = "";
+// Group 70's review (r3-1): each list read is numbered, and only the newest one sent is
+// drawn. Two reads could land the other way round (a dropdown put back after a scan
+// read twice), and the older one, drawn last, showed the list the scan's way under the
+// dropdown that had been put back.
+let _backlogSeq = 0;
 // Group 52.1a: set once a heartbeat has delivered the count (label_backlog).
 let _backlogCountFed = false;
 // The count the button shows, once one is known.
@@ -161,17 +166,19 @@ window.fetchBacklog = () => {
     // nothing else).
     const sentAt = _backlogNow();
     const whole = filter === 'all';
+    const seq = ++_backlogSeq;
     fetch(`/api/print_queue/pending?filter=${filter}&sort=${sort}`)
         .then(r => r.json())
         .then(data => {
             if (!data.success) {
                 _backlogAnswer(sentAt, null, 'spoolman');
-                _backlogReadFailed(`Error loading backlog: ${data.msg}`);
+                if (seq === _backlogSeq) _backlogReadFailed(`Error loading backlog: ${data.msg}`);
                 return;
             }
-            _backlogNotice('');
             const items = data.items;
             if (whole) _backlogAnswer(sentAt, items.length, null);
+            if (seq !== _backlogSeq) return;     // a newer read is out: it draws the list
+            _backlogNotice('');
 
             // --- HASH COMPARISON TO PREVENT UI WIGGLE ---
             const newHash = JSON.stringify(items);
@@ -274,7 +281,7 @@ window.fetchBacklog = () => {
         })
         .catch(e => {
             console.error(e);
-            _backlogReadFailed('Connection error fetching backlog.');
+            if (seq === _backlogSeq) _backlogReadFailed('Connection error fetching backlog.');
         });
 };
 
@@ -362,11 +369,23 @@ window.markPrinted = (id, type) => {
 // options; the dropdown then goes back to what it held before the scan's own first key,
 // with one toast, and the scan goes out without a person's jump just before it glued in
 // front. That is decided at the Enter, with every key in: before it, a slow scanner's
-// first letters look like a person's jump. From a ':', a '/' or a burst on, the keys
-// move the dropdown no more (the scan accumulator still reads them: a prevented key is
-// still its key), so the list isn't read again for each of them. A person's jump and
-// Enter stay a person's: that Enter is kept from the accumulator, which would read the
-// letters as a scan ("Unknown code").
+// first letters look like a person's jump. From a ':' or a '/' on (no typeahead
+// produces one), the keys move the dropdown no more (the scan accumulator still reads
+// them: a prevented key is still its key). A person's jump and Enter stay a person's:
+// that Enter is kept from the accumulator, which would read the letters as a scan
+// ("Unknown code").
+//
+// Group 70's review: a burst is judged at the Enter, with the Enter's time, as the
+// location editor judges it (r3-2: three keys inside 150 ms were marked a scan as they
+// came, so a fast person's "spo" and Enter was put back, toasted and sent as a scan).
+// An Enter on a dropdown with no keys typed on it is the accumulator's only when it is
+// a scan (a scanner's burst, or a buffer that reads as one); a person's Enter after an
+// arrow or a held key is kept from it (r3-3: it sent the person's letters as a scan).
+// And the list isn't read for a change those keys make until they are judged (r3-1): a
+// scan's letters read the list their way and back, and the filtered read dropped the
+// ticks of the rows it left out. A person's pick is read once it is judged: at their
+// Enter, at a key that ends the run (an arrow, Tab), when the dropdown loses the
+// keyboard, or 2 s after their last key.
 const BACKLOG_SELECT_NAMES = { 'backlog-filter': 'Type', 'backlog-sort': 'Sort' };
 const _installBacklogSelectGuard = () => {
     const modal = document.getElementById('backlogModal');
@@ -376,13 +395,42 @@ const _installBacklogSelectGuard = () => {
     const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
     let run = null;   // { el, keys: [{ k, t, before }], scan }
+    // A change the run's keys made, waiting for them to be judged (r3-1), and the timer
+    // that reads it once the run has gone 2 s without a key.
+    let waiting = null;
+    let waitTimer = null;
+    const readNow = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        if (!waiting) return;
+        waiting = null;
+        window.fetchBacklog();
+    };
+    const dropWait = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        waiting = null;
+    };
+    const endRun = () => { run = null; readNow(); };
+    const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
+    // Before the dropdown's own onchange (fetchBacklog): a change made by keys not judged
+    // yet reads nothing now.
+    modal.addEventListener('change', (e) => {
+        const sel = e.target;
+        if (!run || run.el !== sel || !sel || !BACKLOG_SELECT_NAMES[sel.id]) return;
+        e.stopImmediatePropagation();
+        waiting = sel;
+        if (waitTimer) clearTimeout(waitTimer);
+        waitTimer = setTimeout(endRun, RESET_MS);
+    }, true);
+    modal.addEventListener('focusout', (e) => {
+        if (run && e.target === run.el) endRun();
+    });
     modal.addEventListener('keydown', (e) => {
         const sel = e.target;
         const S = window.fccSelectScan;
         if (!S || !sel || sel.tagName !== 'SELECT' || !BACKLOG_SELECT_NAMES[sel.id] || e.isComposing) return;
         const now = Date.now();
         if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
-            run = null;
+            endRun();
             return;
         }
         const ongoing = !!(run && run.el === sel && run.keys.length
@@ -392,23 +440,43 @@ const _installBacklogSelectGuard = () => {
             const keys = ongoing ? run.keys : [];
             const marked = ongoing && run.scan;
             run = null;
-            if (!keys.length) return;          // nothing typed here: the accumulator's rules
+            if (!keys.length) {
+                readNow();
+                // A scanner set to end with CR LF sends a second Enter right after the
+                // scan's, which the accumulator marked (window.enterIsAScan's 100 ms): the
+                // scan's, with nothing left in the buffer to send.
+                const st = scanState();
+                if (st && st.lastScanEnterAt && now - st.lastScanEnterAt < 100) return;
+                const buf = st && typeof st.scanBuffer === 'string' ? st.scanBuffer.trim() : '';
+                if ((window.isScannerBurst && window.isScannerBurst()) || S.payload(buf)) return;   // a scan
+                e.preventDefault();                // a person's Enter: it presses nothing here
+                e.stopImmediatePropagation();
+                if (window.clearScanBuffer) window.clearScanBuffer();
+                return;
+            }
             if (marked || S.burstAt(keys, now) || S.payload(S.textOf(keys))
                 || !S.matches(sel, S.searchOf(keys, keys.length))) {
                 const from = S.scanFrom(sel, keys);
-                S.putBack(sel, keys[from].before, BACKLOG_SELECT_NAMES[sel.id]);
+                // Put back, its change reads the list as it now shows; with nothing to put
+                // back, a change a person's jump before the scan made is read now.
+                if (S.putBack(sel, keys[from].before, BACKLOG_SELECT_NAMES[sel.id])) dropWait();
+                else readNow();
                 S.scanIsOnly(keys, from);
                 return;                        // the scan accumulator has it
             }
+            readNow();
             e.preventDefault();
             e.stopImmediatePropagation();
             if (window.clearScanBuffer) window.clearScanBuffer();
             return;
         }
         if (e.key.length !== 1) return;
-        if (!ongoing) run = { el: sel, keys: [], scan: false };
+        if (!ongoing) {
+            readNow();                         // an earlier run's change, past its 2 s
+            run = { el: sel, keys: [], scan: false };
+        }
         run.keys.push({ k: e.key, t: now, before: sel.value });
-        if (run.scan || e.key === ':' || e.key === '/' || S.burstAt(run.keys, now)) {
+        if (run.scan || e.key === ':' || e.key === '/') {
             run.scan = true;
             e.preventDefault();
         }
