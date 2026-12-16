@@ -1,0 +1,171 @@
+"""The words of the labels FCC draws, read as the label CSVs read them (Group 70b).
+
+A queued label ({type, id}: print_queue_store's item) becomes its label CSV rows, made by
+labels_csv's own row functions, then its pictures (label_render): a spool, one spool label;
+a filament, one swatch label; a location, its location label and, for a box of more than one
+slot, one label per slot (the slots CSV's rows). So a label FCC draws says what P-touch's would
+say for the same record.
+
+One read of Spoolman's spools, one of its filaments and one of the locations file per call,
+however many labels it draws. A record that isn't there any more is `gone` (the label CSV's
+word for it); a read that fails raises `Unread`, in words, and draws nothing.
+
+The look spool and filament labels print in is the ⚙️ Behavior setting "Label look"
+(`label_look`): the new look (layout R) or today's templates (Group 70b, D2 (c)).
+"""
+import base64
+
+import config_loader  # type: ignore
+import label_render  # type: ignore
+import labels_csv  # type: ignore
+import locations_db  # type: ignore
+import spoolman_api  # type: ignore
+import state  # type: ignore
+
+LOOK_SETTING = "label_look"
+LOOK_CHOICES = ["New look", "Today's templates"]
+DEFAULT_LOOK = "New look"
+_LOOK_OF = {"New look": "r", "Today's templates": "copy"}
+MAX_PREVIEW = 200        # labels one preview draws
+
+
+class Unread(Exception):
+    """A read FCC needs to draw these labels failed. `words` says which, for a person."""
+
+    def __init__(self, words):
+        Exception.__init__(self, words)
+        self.words = words
+
+
+def look():
+    """The look spool and filament labels print in: 'r' (the new look) or 'copy' (today's
+    templates), from the Label look setting; the new look for one that isn't set or isn't
+    one of its choices."""
+    try:
+        value = (config_loader.load_config() or {}).get(LOOK_SETTING, DEFAULT_LOOK)
+    except Exception:
+        value = DEFAULT_LOOK
+    return _LOOK_OF.get(value, "r")
+
+
+def key_of(item):
+    return f"{item.get('type') or 'spool'}:{item.get('id')}"
+
+
+def parse_key(key):
+    """A queue key ("spool:57", "filament:12", "location:SHELF-1") as a queue item, or None
+    for one that isn't."""
+    if not isinstance(key, str) or ":" not in key:
+        return None
+    kind, _, rid = key.partition(":")
+    if kind in ("spool", "filament"):
+        if not rid.isdigit() or not rid.isascii():
+            return None
+        rid = int(rid)
+    elif kind != "location" or not rid.strip():
+        return None
+    return {"type": kind, "id": rid, "display": ""}
+
+
+class _Reads:
+    """One call's reads, each made once, when first needed."""
+
+    def __init__(self):
+        self._spools = None
+        self._filaments = None
+        self._locations = None
+
+    def _by_id(self, reader, what):
+        rows, why = reader()
+        if rows is None:
+            raise Unread(f"FCC couldn't read the {what} from Spoolman ({why}), so it drew no labels. "
+                         f"Try again in a moment.")
+        return {r["id"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), int)
+                and not isinstance(r.get("id"), bool)}
+
+    def spool(self, sid):
+        if self._spools is None:
+            self._spools = self._by_id(lambda: spoolman_api.read_spool_list(allow_archived=True), "spools")
+        return self._spools.get(sid)
+
+    def filament(self, fid):
+        if self._filaments is None:
+            self._filaments = self._by_id(spoolman_api.read_filament_list, "filaments")
+        return self._filaments.get(fid)
+
+    def location(self, lid):
+        """(its locations.json row or None, whether the file holds rows at all)."""
+        if self._locations is None:
+            locations_db.forget_read_failure()
+            try:
+                rows = locations_db.load_locations_list()
+                failed = locations_db.last_read_failed()
+            except Exception as e:
+                state.logger.error(f"Labels: couldn't read locations.json: {e}")
+                rows, failed = [], True
+            if failed:
+                raise Unread("FCC couldn't read the locations file, so it drew no labels. "
+                             "Try again in a moment.")
+            lookup = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                for k, v in row.items():          # the CSV's rule: the key in any case
+                    if str(k).strip().lower() == "locationid":
+                        lookup[str(v)] = row
+                        break
+            self._locations = lookup
+        return self._locations.get(str(lid))
+
+
+def rows_for(item, reads):
+    """[(kind, CSV row)] for one queued label, or None when its record is gone."""
+    kind = item.get("type") or "spool"
+    rid = item.get("id")
+    if kind == "spool":
+        rec = reads.spool(rid)
+        return None if rec is None else [("spool", labels_csv.spool_label_row(rec, rid))]
+    if kind == "filament":
+        rec = reads.filament(rid)
+        return None if rec is None else [("filament", labels_csv.filament_label_row(rec, rid))]
+    loc = reads.location(rid)
+    name = labels_csv.location_label_name(rid, loc)
+    row, slots = labels_csv.location_label_rows(str(rid), name, loc)
+    return [("location", row)] + [("slot", s) for s in slots]
+
+
+def _draw_one(kind, row, look_):
+    try:
+        return label_render.draw(kind, row, look_)
+    except label_render.DoesNotFit:
+        label = label_render.draw(kind, row, "copy")
+        label.cramped = "its words don't fit the new look, so it is drawn in today's look"
+        return label
+
+
+def draw(items, look_=None):
+    """Draw queued labels: (drawn, gone). `drawn` is [(item, [Label])] in the items' order,
+    `gone` [(key, why)] for a record that isn't there any more. Raises Unread when a read
+    failed, label_render.Unavailable when labels can't be drawn here."""
+    look_ = look_ or look()
+    reads = _Reads()
+    drawn, gone = [], []
+    for item in items:
+        rows = rows_for(item, reads)
+        if rows is None:
+            gone.append((key_of(item), "no longer in Spoolman"))
+            continue
+        drawn.append((item, [_draw_one(kind, row, look_) for kind, row in rows]))
+    return drawn, gone
+
+
+def png_data_url(data):
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def describe(label, picture):
+    """A label as the page or a helper reads it: its words about itself, and `picture` (the
+    PNG bytes the caller chose: the print area, or the preview) as base64."""
+    out = label.describe()
+    out["png"] = base64.b64encode(picture).decode("ascii")
+    return out

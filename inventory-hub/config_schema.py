@@ -105,6 +105,17 @@ CONFIG_SCHEMA = [
                "and so does the one Activity Log warning when a print or a weigh-out takes "
                "a filament under it. 0 = nothing is ever low (a filament with no stock left "
                "still shows as out)."),
+    # Group 70b, D2 (c): both looks in the first version, this setting choosing.
+    # Read by label_sources.look().
+    Field("label_look", "Label look", "select", "New look",
+          section="behavior", scope="server",
+          choices=["New look", "Today's templates"],
+          help="How FCC draws spool and swatch labels when it prints them itself. New look: "
+               "the biggest code the tape takes, the spool's number big, and its brand, type "
+               "and colour told apart by size and weight. Today's templates: a copy of the "
+               "P-touch labels, with their boxes and captions. Location and slot labels always "
+               "print as today's templates. Labels already printed scan the same either way, "
+               "and 📄 Send to P-Touch is unchanged."),
     Field("fcc.weighEntry.defaultMode", "Default weigh-in mode", "select", "additive",
           section="client", scope="client",
           choices=["gross", "net", "additive", "set_used"],

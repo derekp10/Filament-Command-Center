@@ -1,10 +1,11 @@
 """Routes for label printers and their print jobs (Group 70b.3).
 
 The page's: the label printers (Settings lists them with their tokens, adds one,
-renames one, makes its token again, takes it off the list) and the print jobs (the
-list, a job made from the print queue, cancel, print again, and a person saying a job
-FCC is unsure of did print). The helper's: take the next job for its printer, and say
-how it went. A helper sends its printer's token as `Authorization: Bearer <token>`;
+renames one, makes its token again, takes it off the list), the print jobs (the list, a
+job made from the print queue, cancel, print again, and a person saying a job FCC is
+unsure of did print) and the labels' preview (Group 70b.2: each queued label drawn as
+it prints). The helper's: take the next job for its printer, with its labels' pictures,
+and say how it went. A helper sends its printer's token as `Authorization: Bearer <token>`;
 a request with no token FCC knows gets nothing (401 / 403, in words the helper shows).
 The work, and the rules, are label_jobs.py's.
 
@@ -12,9 +13,11 @@ Python 3.9 runtime (the container image): keep syntax 3.9-safe.
 """
 import time
 
-from flask import request, jsonify  # type: ignore
+from flask import request, jsonify, Response  # type: ignore
 
 import label_jobs  # type: ignore
+import label_render  # type: ignore
+import label_sources  # type: ignore
 from app_core import app
 
 
@@ -136,8 +139,11 @@ def api_label_jobs_make():
     the page showed. Makes one job per label size; a key the queue no longer holds, or
     that an open job holds, is left out and named."""
     body = _body()
+    look = body.get('look')
+    if look is None:
+        look = label_sources.look()
     try:
-        made, not_queued, in_job = label_jobs.make_jobs(body.get('printer'), body.get('keys'))
+        made, not_queued, in_job = label_jobs.make_jobs(body.get('printer'), body.get('keys'), look)
     except label_jobs.Refused as e:
         return _refused(e)
     msg = _made_words(made, not_queued, in_job)
@@ -187,8 +193,32 @@ def api_label_jobs_next():
         printer = _helper()
     except label_jobs.Refused as e:
         return _refused(e)
-    job = label_jobs.take_next(printer)
-    return _answer(printer={"id": printer["id"], "name": printer["name"]}, job=job)
+    who = {"id": printer["id"], "name": printer["name"]}
+    for _try in range(20):              # a job whose every record is gone is cancelled: the next
+        job = label_jobs.take_next(printer)
+        if job is None:
+            return _answer(printer=who, job=None, labels=[])
+        try:
+            drawn, gone = label_sources.draw(job["labels"], job["look"])
+            labels = [dict(label_sources.describe(lab, label_render.print_png(lab)),
+                           key=label_sources.key_of(item))
+                      for item, labs in drawn for lab in labs]
+        except Exception as e:
+            words = getattr(e, 'words', None) or "FCC couldn't draw its labels: the server log says why."
+            label_jobs.give_back(printer, job["id"], job["attempt"], words)
+            if isinstance(e, label_render.Unavailable):
+                return jsonify({"success": False, "error": "labels_unavailable", "msg": words,
+                                "server_now": time.time()}), 503
+            if isinstance(e, label_sources.Unread):
+                return jsonify({"success": False, "error": "unread", "msg": words,
+                                "server_now": time.time()}), 502
+            raise
+        if gone:
+            job = label_jobs.drop_gone(printer, job["id"], gone)
+            if job is None or job["state"] != "taken":
+                continue
+        return _answer(printer=who, job=job, labels=labels)
+    return _answer(printer=who, job=None, labels=[])
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])
@@ -205,3 +235,85 @@ def api_label_job_report(jid):
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(job=job, removed=removed)
+
+
+# --- the labels' preview (Group 70b.2) ----------------------------------------
+
+def _preview_request():
+    """(items, look, scale) from the query: `key` (repeated: "spool:57", "filament:12",
+    "location:SHELF-1"), `look` (r or copy; the Label look setting when left out) and
+    `scale` (1 to 4). Raises Refused for a request FCC can't draw."""
+    keys = request.args.getlist('key')
+    if not keys:
+        raise label_jobs.Refused('no_labels', "Name a label to draw: key=spool:57.")
+    if len(keys) > label_sources.MAX_PREVIEW:
+        raise label_jobs.Refused('too_many_labels',
+                                 f"FCC draws {label_sources.MAX_PREVIEW} labels at most in one preview.")
+    items = []
+    for k in keys:
+        item = label_sources.parse_key(k)
+        if item is None:
+            raise label_jobs.Refused('bad_key', f"{k!r} isn't a label FCC prints: spool:57, filament:12 "
+                                                f"or location:SHELF-1.")
+        items.append(item)
+    look = request.args.get('look') or label_sources.look()
+    if look not in label_jobs.LOOKS:
+        raise label_jobs.Refused('bad_look', "FCC has no such label look: r or copy.")
+    try:
+        scale = int(request.args.get('scale') or 2)
+    except ValueError:
+        scale = 0
+    if not 1 <= scale <= 4:
+        raise label_jobs.Refused('bad_scale', "A preview's scale is 1 to 4.")
+    return items, look, scale
+
+
+def _draw_refused(e):
+    if isinstance(e, label_render.Unavailable):
+        return jsonify({"success": False, "error": "labels_unavailable", "msg": e.words}), 503
+    return jsonify({"success": False, "error": "unread", "msg": e.words}), 502
+
+
+@app.route('/api/labels/preview', methods=['GET'])
+def api_labels_preview():
+    """The queued labels these keys name, drawn as they print: each one's picture on its
+    tape (a PNG, rows doubled so its dots are square, `scale` times bigger), its length and
+    its words about itself (`cramped`, `missing`); a location gives its slot labels too.
+    A record no longer there is listed in `gone`."""
+    try:
+        items, look, scale = _preview_request()
+        drawn, gone = label_sources.draw(items, look)
+    except label_jobs.Refused as e:
+        return _refused(e)
+    except (label_render.Unavailable, label_sources.Unread) as e:
+        return _draw_refused(e)
+    labels = [dict(label_sources.describe(lab, label_render.preview_png(lab, scale)),
+                   key=label_sources.key_of(item))
+              for item, labs in drawn for lab in labs]
+    return _answer(look=look, labels=labels, gone=[{"key": k, "why": w} for k, w in gone])
+
+
+@app.route('/api/labels/preview.png', methods=['GET'])
+def api_labels_preview_png():
+    """One label's picture as a PNG: the first key's label `n` (0 for its own; a location's
+    slot labels follow it)."""
+    try:
+        items, look, scale = _preview_request()
+        try:
+            n = int(request.args.get('n') or 0)
+        except ValueError:
+            n = -1
+        drawn, gone = label_sources.draw(items[:1], look)
+    except label_jobs.Refused as e:
+        return _refused(e)
+    except (label_render.Unavailable, label_sources.Unread) as e:
+        return _draw_refused(e)
+    if gone:
+        return jsonify({"success": False, "error": "gone",
+                        "msg": f"{gone[0][0]} is no longer in Spoolman, so FCC can't draw its label."}), 404
+    labs = drawn[0][1]
+    if not 0 <= n < len(labs):
+        return jsonify({"success": False, "error": "no_label",
+                        "msg": f"That key has {len(labs)} label{'s' if len(labs) != 1 else ''}: n is 0 "
+                               f"to {len(labs) - 1}."}), 404
+    return Response(label_render.preview_png(labs[n], scale), mimetype='image/png')

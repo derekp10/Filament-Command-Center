@@ -62,10 +62,11 @@ _PRINTERS_PATH = _data_path("label_printers.json")
 _JOBS_PATH = _data_path("label_jobs.json")
 _LOCK = threading.RLock()
 _PRINTERS = []          # [{id, name, token, made_at, token_at}]
-_JOBS = []              # [{id, printer, printer_name, kind, labels, state, attempt, made_at, taken_at, done_at, words}]
+_JOBS = []              # [{id, printer, printer_name, kind, look, labels, state, attempt, made_at, taken_at, done_at, words}]
 _UNREADABLE = {}        # path -> why, while that file can't be read
 _SAID = set()           # (path, why) said in the Activity Log, once per process
 _SEEN = {}              # printer id -> when its helper last asked (time.time())
+_GAVE_BACK = {}         # job id -> the words its last give_back said, so an ask that fails alike says nothing
 
 TAKEN_TIMEOUT_S = 600   # a job taken and not reported in this long becomes unsure
 KEEP_FINISHED = 50      # finished jobs kept for the page's list
@@ -80,6 +81,7 @@ OPEN_STATES = ("waiting", "taken", "unsure")
 # (a slot's too) are 60.4 mm. One job holds one size.
 _KIND_OF_TYPE = {"spool": "spool", "filament": "spool", "location": "location"}
 KINDS = ("spool", "location")
+LOOKS = ("r", "copy")    # label_render's looks: the job prints in the one its preview showed
 
 
 def _now():
@@ -146,10 +148,12 @@ def _clean_job(raw):
     if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 0:
         attempt = 0
     kind = raw.get("kind")
+    look = raw.get("look")
     return {
         "id": jid, "printer": pid,
         "printer_name": str(raw.get("printer_name") or "")[:MAX_NAME],
         "kind": kind if kind in KINDS else _kind_of(labels[0]),
+        "look": look if look in LOOKS else "r",
         "labels": labels, "state": st, "attempt": attempt,
         "made_at": _num(raw.get("made_at")), "taken_at": _num(raw.get("taken_at")),
         "done_at": _num(raw.get("done_at")),
@@ -480,7 +484,7 @@ def _job_or_refuse(jid):
 
 def public(job):
     """A job as the page and the helper read it."""
-    out = {k: job[k] for k in ("id", "printer", "printer_name", "kind", "state", "attempt",
+    out = {k: job[k] for k in ("id", "printer", "printer_name", "kind", "look", "state", "attempt",
                                "made_at", "taken_at", "done_at", "words")}
     out["labels"] = [dict(i) for i in job["labels"]]
     return out
@@ -527,11 +531,14 @@ def jobs(most_finished=20):
         return [public(j) for j in open_ + done[:most_finished]]
 
 
-def make_jobs(printer_id, keys):
+def make_jobs(printer_id, keys, look="r"):
     """Make print jobs of the queued labels these keys name, for one printer: one job
-    per label size, in the order the keys came. A key FCC's queue doesn't hold, or that
-    an open job holds already, is left out and named. Answers (jobs, not_queued,
+    per label size, in the order the keys came, each to print in `look` (the look its
+    preview showed: label_render's 'r' or 'copy'). A key FCC's queue doesn't hold, or
+    that an open job holds already, is left out and named. Answers (jobs, not_queued,
     in_job)."""
+    if look not in LOOKS:
+        raise Refused("bad_look", "FCC has no such label look.")
     if not isinstance(keys, list) or not keys:
         raise Refused("no_labels", "Nothing to print: the request named no labels.")
     if len(keys) > MAX_KEYS:
@@ -574,7 +581,7 @@ def make_jobs(printer_id, keys):
                     jid = "lj-" + secrets.token_hex(5)
                 ids.add(jid)
                 job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": kind,
-                       "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
+                       "look": look, "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
                        "made_at": now, "taken_at": None, "done_at": None, "words": ""}
                 _JOBS.append(job)
                 made.append(job)
@@ -612,6 +619,53 @@ def take_next(printer):
             job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, words="")
             _save_jobs()
             return public(job)
+
+
+def give_back(printer, jid, attempt, why):
+    """FCC couldn't hand this printer its job's pictures (Spoolman or the locations file
+    didn't answer, or labels can't be drawn here): the job it just took waits again, with
+    `why`, for the helper's next ask. Said in the Activity Log when `why` changes, never
+    at every ask. A job no longer taken by this try is left as it is. Answers the job."""
+    with _LOCK:
+        job = _job(jid) if isinstance(jid, str) else None
+        if job is None or job["printer"] != printer["id"] or job["state"] != "taken" \
+                or job["attempt"] != attempt:
+            return public(job) if job is not None else None
+        why = _clean_words(why) or "FCC couldn't draw its labels."
+        said = _GAVE_BACK.get(job["id"]) == why
+        _GAVE_BACK[job["id"]] = why
+        job.update(state="waiting", taken_at=None, words=why)
+        _save_jobs()
+        if not said:
+            _log(f"⚠️ FCC couldn't hand the label printer “{state.esc(job['printer_name'])}” "
+                 f"{_count(len(job['labels']))} ({state.esc(_names(job['labels']))}): {state.esc(why)} "
+                 f"It tries again when the printer next asks.", "WARNING", "ffaa00")
+        return public(job)
+
+
+def drop_gone(printer, jid, gone):
+    """Labels whose spool, filament or place is no longer there, found while drawing this
+    printer's taken job: each leaves the job and the print queue (as 📄 Send takes them
+    off), said in one Activity Log line. `gone` is [(key, why)]. A job left with no label
+    is cancelled. Answers the job."""
+    with _LOCK:
+        job = _job(jid) if isinstance(jid, str) else None
+        if job is None or job["printer"] != printer["id"] or not gone:
+            return public(job) if job is not None else None
+        keys = {k for k, _why in gone}
+        out = [i for i in job["labels"] if _key(i) in keys]
+        if not out:
+            return public(job)
+        job["labels"] = [i for i in job["labels"] if _key(i) not in keys]
+        print_queue_store.remove([_key(i) for i in out])
+        whys = sorted({why for _k, why in gone})
+        if not job["labels"]:
+            job.update(state="cancelled", done_at=_now(),
+                       words="None of its labels' records are there any more: " + "; ".join(whys) + ".")
+        _save_jobs()
+        _log(f"🗑️ {_count(len(out))} taken off the print queue, as {'its record is' if len(out) == 1 else 'their records are'} "
+             f"no longer there: {state.esc(_names(out))} ({state.esc('; '.join(whys))}).", "WARNING", "ffaa00")
+        return public(job)
 
 
 def report(printer, jid, attempt, printed, words=""):

@@ -10,8 +10,14 @@ unsure, and FCC never sends it again by itself: a person says it printed, prints
 again, or cancels it. A report names its try, so a late report of an earlier try
 changes nothing. A print writes nothing to Spoolman (D3).
 
+Group 70b.2: a helper's job comes with its labels' pictures, drawn when it takes the job
+from Spoolman's records (label_sources): a read that fails gives the job back to wait,
+and a record that is gone leaves the job and the queue. The page's preview draws the
+queued labels the same way.
+
 On the real routes, over a fresh print queue in tmp_path (conftest gives each test its
-own label printers and jobs). No Spoolman, no browser: offline.
+own label printers and jobs) and made-up records (`records`). No Spoolman, no browser:
+offline.
 """
 from __future__ import annotations
 
@@ -24,9 +30,16 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+import base64  # noqa: E402
+import io  # noqa: E402
+
 import app as app_module  # noqa: E402
 import label_jobs  # noqa: E402
+import label_render  # noqa: E402
+import label_sources  # noqa: E402
+import locations_db  # noqa: E402
 import print_queue_store  # noqa: E402
+import spoolman_api  # noqa: E402
 import state  # noqa: E402
 
 
@@ -47,6 +60,46 @@ def queue(monkeypatch, tmp_path):
     monkeypatch.setattr(state, "GLOBAL_QUEUE", [])
     print_queue_store.load()
     return path
+
+
+def _spool_record(sid, fid=12):
+    return {"id": sid, "remaining_weight": 500, "filament": _filament_record(fid)}
+
+
+def _filament_record(fid):
+    return {"id": fid, "name": "Galaxy Black", "material": "PLA", "color_hex": "3d3e3d",
+            "vendor": {"id": 4, "name": "Northwind"}, "extra": {}}
+
+
+@pytest.fixture(autouse=True)
+def records(monkeypatch):
+    """Made-up records for the labels' words: spools and filaments 1 to 300, and two
+    places (a shelf, and a box of two slots). `records["fail"]` names a read that fails;
+    `records["gone"]` the spool ids Spoolman no longer has."""
+    rec = {"fail": None, "gone": set(), "reads": []}
+
+    def spools(allow_archived=False):
+        rec["reads"].append("spools")
+        if rec["fail"] == "spools":
+            return None, "Spoolman didn't answer"
+        return [_spool_record(i) for i in range(1, 301) if i not in rec["gone"]], None
+
+    def filaments():
+        rec["reads"].append("filaments")
+        if rec["fail"] == "filaments":
+            return None, "Spoolman didn't answer"
+        return [_filament_record(i) for i in range(1, 301)], None
+
+    def locations():
+        rec["reads"].append("locations")
+        return [{"LocationID": "SHELF-1", "Name": "Shelf 1", "Type": "Shelf", "Max Spools": ""},
+                {"LocationID": "DRYBOX-1", "Name": "Dry Box 1", "Type": "Dryer Box", "Max Spools": "2"}]
+
+    monkeypatch.setattr(spoolman_api, "read_spool_list", spools)
+    monkeypatch.setattr(spoolman_api, "read_filament_list", filaments)
+    monkeypatch.setattr(locations_db, "load_locations_list", locations)
+    monkeypatch.setattr(locations_db, "last_read_failed", lambda: rec["fail"] == "locations")
+    return rec
 
 
 @pytest.fixture
@@ -512,7 +565,7 @@ def test_every_log_line_escapes_a_printers_name_its_labels_and_a_helpers_words(c
 
 def test_a_print_writes_nothing_to_spoolman(client, monkeypatch):
     """D3: a scan of the new label is still what confirms it, so no step of a job
-    reaches Spoolman."""
+    writes to Spoolman. (Its labels' words are read: `records` answers those reads.)"""
     import requests
     import spoolman_api
 
@@ -529,3 +582,141 @@ def test_a_print_writes_nothing_to_spoolman(client, monkeypatch):
     job = _next(client, printer)
     assert _report(client, printer, job).status_code == 200
     assert _queued() == []
+
+
+# --- the labels' pictures (Group 70b.2) ----------------------------------------
+
+def _png(b64):
+    from PIL import Image
+    return Image.open(io.BytesIO(base64.b64decode(b64)))
+
+
+def _next_answer(client, printer):
+    return client.post("/api/label_jobs/next", json={}, headers=_auth(printer))
+
+
+def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_showed(client, monkeypatch):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12), ("location", "DRYBOX-1"))
+    made = client.post("/api/label_jobs", json={"printer": printer["id"], "look": "copy",
+                                                "keys": ["spool:57", "filament:12", "location:DRYBOX-1"]})
+    assert made.status_code == 200, made.get_json()
+    assert {j["look"] for j in made.get_json()["jobs"]} == {"copy"}
+    first = _next_answer(client, printer).get_json()
+    assert [(lab["key"], lab["kind"], lab["look"]) for lab in first["labels"]] == [
+        ("spool:57", "spool", "copy"), ("filament:12", "filament", "copy")]
+    for lab in first["labels"]:
+        img = _png(lab["png"])
+        assert (img.mode, img.size) == ("1", (lab["width_dots"], 128))
+        assert (lab["length_dots"], lab["margin_dots"], lab["dpi_along"], lab["dpi_across"]) == (688, 28, 360, 180)
+    second = _next_answer(client, printer).get_json()
+    assert [(lab["key"], lab["kind"]) for lab in second["labels"]] == [
+        ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")], \
+        "a box of two slots prints its slot labels too, as its slots CSV does"
+    assert second["labels"][0]["length_dots"] == 856
+
+
+def test_a_job_made_with_no_look_prints_in_the_label_look_setting(client, monkeypatch):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    monkeypatch.setattr(label_sources, "look", lambda: "copy")
+    assert _make(client, printer, "spool:57").get_json()["jobs"][0]["look"] == "copy"
+    assert client.post("/api/label_jobs", json={"printer": printer["id"], "keys": ["spool:57"],
+                                                "look": "bold"}).status_code in (400, 409)
+
+
+def test_a_job_fcc_couldnt_read_the_words_of_waits_again_said_once(client, records, logs):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    records["fail"] = "spools"
+    for _ in range(2):
+        r = _next_answer(client, printer)
+        assert r.status_code == 502 and r.get_json()["error"] == "unread"
+        assert "couldn't read the spools" in r.get_json()["msg"]
+    job = list(_jobs(client).values())[0]
+    assert job["state"] == "waiting" and "couldn't read the spools" in job["words"]
+    assert sum("couldn't hand the label printer" in line[0] for line in logs) == 1, "said once, not at every ask"
+    records["fail"] = None
+    r = _next_answer(client, printer).get_json()
+    assert r["job"]["state"] == "taken" and len(r["labels"]) == 1
+    assert r["job"]["attempt"] == 3, "every take is a try, so a report of a try given back is refused"
+
+
+def test_a_record_no_longer_there_leaves_the_job_and_the_queue_and_the_rest_print(client, records, logs):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57", "spool:58")
+    records["gone"].add(57)
+    r = _next_answer(client, printer).get_json()
+    assert [lab["key"] for lab in r["labels"]] == ["spool:58"]
+    assert [f"{i['type']}:{i['id']}" for i in r["job"]["labels"]] == ["spool:58"]
+    assert _queued() == ["spool:58"]
+    assert any("taken off the print queue" in line[0] and "#57" in line[0] for line in logs)
+
+
+def test_a_job_whose_every_record_is_gone_is_cancelled_and_the_next_is_taken(client, records):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("location", "SHELF-1"))
+    _make(client, printer, "spool:57", "location:SHELF-1")
+    records["gone"].add(57)
+    r = _next_answer(client, printer).get_json()
+    assert [lab["key"] for lab in r["labels"]] == ["location:SHELF-1"]
+    states = sorted(j["state"] for j in _jobs(client).values())
+    assert states == ["cancelled", "taken"]
+
+
+def test_a_helper_hears_in_words_when_this_fcc_cant_draw_labels(client, monkeypatch):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+
+    def unavailable(*a, **k):
+        raise label_render.Unavailable("FCC can't draw labels yet: test.")
+
+    monkeypatch.setattr(label_render, "draw", unavailable)
+    r = _next_answer(client, printer)
+    assert r.status_code == 503 and r.get_json()["msg"] == "FCC can't draw labels yet: test."
+    assert list(_jobs(client).values())[0]["state"] == "waiting"
+
+
+def test_the_preview_draws_each_queued_label_as_it_prints(client):
+    r = client.get("/api/labels/preview?key=spool:57&key=location:DRYBOX-1&look=r&scale=1")
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert body["look"] == "r"
+    assert [(lab["key"], lab["kind"], lab["look"]) for lab in body["labels"]] == [
+        ("spool:57", "spool", "r"), ("location:DRYBOX-1", "location", "copy"),
+        ("location:DRYBOX-1", "slot", "copy"), ("location:DRYBOX-1", "slot", "copy")]
+    img = _png(body["labels"][0]["png"])
+    assert img.size == (688, 340), "the whole label on 24 mm of tape, its dots square"
+    png = client.get("/api/labels/preview.png?key=spool:57&scale=2")
+    assert png.status_code == 200 and png.mimetype == "image/png"
+    assert _png(base64.b64encode(png.data)).size == (1376, 680)
+
+
+def test_the_preview_refuses_what_it_cant_draw_in_words(client, records):
+    for url, code, error in (("/api/labels/preview", 400, "no_labels"),
+                             ("/api/labels/preview?key=bin:1", 400, "bad_key"),
+                             ("/api/labels/preview?key=spool:5x", 400, "bad_key"),
+                             ("/api/labels/preview?key=spool:57&look=bold", 400, "bad_look"),
+                             ("/api/labels/preview?key=spool:57&scale=9", 400, "bad_scale"),
+                             ("/api/labels/preview.png?key=spool:57&n=3", 404, "no_label")):
+        r = client.get(url)
+        assert (r.status_code, r.get_json()["error"]) == (code, error), url
+        assert r.get_json()["msg"]
+    records["gone"].add(57)
+    r = client.get("/api/labels/preview?key=spool:57&key=spool:58")
+    assert [g["key"] for g in r.get_json()["gone"]] == ["spool:57"]
+    assert [lab["key"] for lab in r.get_json()["labels"]] == ["spool:58"]
+    records["fail"] = "filaments"
+    r = client.get("/api/labels/preview?key=filament:12")
+    assert r.status_code == 502 and r.get_json()["error"] == "unread"
+
+
+def test_the_label_look_settings_choices_are_the_looks_fcc_draws():
+    import config_schema
+    field = config_schema.get_field(label_sources.LOOK_SETTING)
+    assert field.choices == label_sources.LOOK_CHOICES == list(label_sources._LOOK_OF)
+    assert field.default == label_sources.DEFAULT_LOOK
+    assert sorted(label_sources._LOOK_OF.values()) == sorted(label_jobs.LOOKS)
