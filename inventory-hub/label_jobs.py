@@ -67,6 +67,7 @@ _UNREADABLE = {}        # path -> why, while that file can't be read
 _SAID = set()           # (path, why) said in the Activity Log, once per process
 _SEEN = {}              # printer id -> when its helper last asked (time.time())
 _GAVE_BACK = {}         # job id -> the words its last give_back said, so an ask that fails alike says nothing
+_HELPER_SAYS = {}       # printer id -> what its helper last said of its printer ('' when ready)
 
 TAKEN_TIMEOUT_S = 600   # a job taken and not reported in this long becomes unsure
 KEEP_FINISHED = 50      # finished jobs kept for the page's list
@@ -351,13 +352,15 @@ def _printer_or_refuse(pid):
 
 
 def printers(with_tokens=False):
-    """The label printers, in the order they were added: {id, name, made_at, seen_at}
-    (seen_at: when its helper last asked, since FCC started; None if it hasn't), and
-    each token when asked for (Settings shows it with a copy button)."""
+    """The label printers, in the order they were added: {id, name, made_at, seen_at,
+    helper_says} (seen_at: when its helper last asked, since FCC started, None if it
+    hasn't; helper_says: why its helper last said the printer isn't ready, '' when it
+    is), and each token when asked for (Settings shows it with a copy button)."""
     with _LOCK:
         out = []
         for p in _PRINTERS:
-            d = {"id": p["id"], "name": p["name"], "made_at": p["made_at"], "seen_at": _SEEN.get(p["id"])}
+            d = {"id": p["id"], "name": p["name"], "made_at": p["made_at"], "seen_at": _SEEN.get(p["id"]),
+                 "helper_says": _HELPER_SAYS.get(p["id"], "")}
             if with_tokens:
                 d["token"] = p["token"]
             out.append(d)
@@ -601,6 +604,7 @@ def take_next(printer):
     with _LOCK:
         now = _now()
         _SEEN[printer["id"]] = now
+        _HELPER_SAYS[printer["id"]] = ""
         _sweep()
         while True:
             waiting = [j for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting"]
@@ -619,6 +623,17 @@ def take_next(printer):
             job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, words="")
             _save_jobs()
             return public(job)
+
+
+def hello(printer, says=""):
+    """The helper of this printer says it is there, without taking a job: `says` is why
+    its printer isn't ready ("it is off or unplugged"), '' when it is. Answers how many
+    jobs wait for it."""
+    with _LOCK:
+        _SEEN[printer["id"]] = _now()
+        _HELPER_SAYS[printer["id"]] = _clean_words(says)
+        _sweep()
+        return sum(1 for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting")
 
 
 def give_back(printer, jid, attempt, why):
@@ -693,6 +708,8 @@ def report(printer, jid, attempt, printed, words=""):
                  f"{state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
             return public(job), removed
         why = _clean_words(words) or "Its helper didn't say why."
+        if why[-1] not in ".!?":
+            why += "."              # the helper's words end a sentence in the log line
         job.update(state="failed", done_at=now, words=why)
         _save_jobs()
         _log(f"⚠️ Label printer “{pname}” couldn't print {_count(len(job['labels']))} "

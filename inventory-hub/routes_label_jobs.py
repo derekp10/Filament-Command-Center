@@ -221,6 +221,19 @@ def api_label_jobs_next():
     return _answer(printer=who, job=None, labels=[])
 
 
+@app.route('/api/label_jobs/hello', methods=['POST'])
+def api_label_jobs_hello():
+    """A helper says it is there without taking a job: {printer_says: why its printer
+    isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait."""
+    try:
+        printer = _helper()
+    except label_jobs.Refused as e:
+        return _refused(e)
+    says = _body().get('printer_says')
+    waiting = label_jobs.hello(printer, says if isinstance(says, str) else "")
+    return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting)
+
+
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])
 def api_label_job_report(jid):
     """A helper says how a job went: {attempt, printed: true} or {attempt, printed:

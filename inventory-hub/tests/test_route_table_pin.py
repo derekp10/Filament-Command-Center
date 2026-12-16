@@ -76,6 +76,7 @@ EXPECTED_ROUTES = [
     ("/api/label_jobs/<jid>/cancel", "POST", "api_label_job_cancel"),
     ("/api/label_jobs/<jid>/printed", "POST", "api_label_job_printed"),
     ("/api/label_jobs/<jid>/report", "POST", "api_label_job_report"),  # the helper's
+    ("/api/label_jobs/hello", "POST", "api_label_jobs_hello"),  # the helper's
     ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's
     # Group 70b.2: the labels drawn as they print (routes_label_jobs.py).
     ("/api/labels/preview", "GET", "api_labels_preview"),

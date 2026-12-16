@@ -328,9 +328,9 @@ def test_printed_takes_its_labels_off_the_queue_and_failed_keeps_them(client, lo
     job = _next(client, printer)
     r = _report(client, printer, job, printed=False, words="  Out of\n tape ")
     assert r.status_code == 200
-    assert r.get_json()["job"]["state"] == "failed" and r.get_json()["job"]["words"] == "Out of tape"
+    assert r.get_json()["job"]["state"] == "failed" and r.get_json()["job"]["words"] == "Out of tape."
     assert _queued() == ["spool:59"], "a failed job's labels stay in the print queue"
-    assert any("couldn't print 1 label (#59): Out of tape They are still in the print queue." in line[0]
+    assert any("couldn't print 1 label (#59): Out of tape. They are still in the print queue." in line[0]
                and line[1] == "WARNING" for line in logs)
     _make(client, printer, "spool:59")
     job = _next(client, printer)
@@ -720,3 +720,30 @@ def test_the_label_look_settings_choices_are_the_looks_fcc_draws():
     assert field.choices == label_sources.LOOK_CHOICES == list(label_sources._LOOK_OF)
     assert field.default == label_sources.DEFAULT_LOOK
     assert sorted(label_sources._LOOK_OF.values()) == sorted(label_jobs.LOOKS)
+
+
+def test_a_helper_says_it_is_there_and_why_its_printer_isnt_ready_without_taking_a_job(client, clock):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    assert client.post("/api/label_jobs/hello", json={}).status_code == 401
+    r = client.post("/api/label_jobs/hello", json={"printer_says": "  it is off or   unplugged "},
+                    headers=_auth(printer))
+    assert r.status_code == 200 and r.get_json()["waiting"] == 1
+    listed = client.get("/api/label_printers").get_json()["printers"][0]
+    assert (listed["helper_says"], listed["seen_at"]) == ("it is off or unplugged", clock["t"])
+    assert list(_jobs(client).values())[0]["state"] == "waiting", "a hello takes no job"
+    _next(client, printer)
+    assert client.get("/api/label_printers").get_json()["printers"][0]["helper_says"] == "", \
+        "a helper that takes a job had its printer ready"
+
+
+def test_a_helpers_words_end_their_sentence_in_the_log_line(client, logs):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    job = _next(client, printer)
+    assert _report(client, printer, job, printed=False, words="it is out of tape").status_code == 200
+    line = [m for m, *_ in logs if "couldn't print" in m][0]
+    assert "it is out of tape. They are still in the print queue." in line
+    assert list(_jobs(client).values())[0]["words"] == "it is out of tape."

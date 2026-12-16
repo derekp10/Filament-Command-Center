@@ -349,7 +349,7 @@ from routes_label_jobs import (  # noqa: E402,F401
     api_label_printer_new_token, api_label_printer_remove, api_label_jobs,
     api_label_jobs_make, api_label_job_cancel, api_label_job_again,
     api_label_job_printed, api_label_jobs_next, api_label_job_report,
-    api_labels_preview, api_labels_preview_png,
+    api_labels_preview, api_labels_preview_png, api_label_jobs_hello,
 )
 # L316 step 11: the print-edge tracker + cancel-monitor daemon live in
 # print_monitor.py. Monitor tests patch/assign these symbols on

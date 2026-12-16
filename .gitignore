@@ -66,3 +66,6 @@ config.json.*.bak
 /docs/readme-demo/labels/
 # ...but its config.json is the recipe (the demo Spoolman only), unlike the real one above.
 !/docs/readme-demo/config.json
+
+# The label helper's own settings hold its printer's token (Group 70b.4)
+label-helper/fcc-label-helper.json
