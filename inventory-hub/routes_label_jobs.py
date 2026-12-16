@@ -15,7 +15,10 @@ import time
 
 from flask import request, jsonify, Response  # type: ignore
 
+import base64
+
 import label_jobs  # type: ignore
+import label_raster  # type: ignore
 import label_render  # type: ignore
 import label_sources  # type: ignore
 from app_core import app
@@ -188,11 +191,15 @@ def api_label_job_printed(jid):
 @app.route('/api/label_jobs/next', methods=['POST'])
 def api_label_jobs_next():
     """A helper asks for work: the oldest waiting job for its printer, now taken, or
-    `job: null`. Its asking is also how FCC knows the helper is there."""
+    `job: null`. Its asking is also how FCC knows the helper is there. With
+    {"commands": true} (Group 70b.5) the answer also carries the whole job as the
+    printer's own raster commands (`raster`, base64: label_raster.job_bytes), for a
+    go-between that writes them to the printer's USB device."""
     try:
         printer = _helper()
     except label_jobs.Refused as e:
         return _refused(e)
+    commands = _body().get('commands') is True
     who = {"id": printer["id"], "name": printer["name"]}
     for _try in range(20):              # a job whose every record is gone is cancelled: the next
         job = label_jobs.take_next(printer)
@@ -203,7 +210,16 @@ def api_label_jobs_next():
             labels = [dict(label_sources.describe(lab, label_render.print_png(lab)),
                            key=label_sources.key_of(item))
                       for item, labs in drawn for lab in labs]
+            raster = None
+            if commands and drawn:
+                raster = base64.b64encode(label_raster.job_bytes(
+                    [lab for _item, labs in drawn for lab in labs])).decode("ascii")
         except Exception as e:
+            if isinstance(e, label_raster.Unprintable):
+                words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
+                label_jobs.give_back(printer, job["id"], job["attempt"], words)
+                return jsonify({"success": False, "error": "unprintable", "msg": words,
+                                "server_now": time.time()}), 500
             words = getattr(e, 'words', None) or "FCC couldn't draw its labels: the server log says why."
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             if isinstance(e, label_render.Unavailable):
@@ -217,6 +233,8 @@ def api_label_jobs_next():
             job = label_jobs.drop_gone(printer, job["id"], gone)
             if job is None or job["state"] != "taken":
                 continue
+        if commands:
+            return _answer(printer=who, job=job, labels=labels, raster=raster)
         return _answer(printer=who, job=job, labels=labels)
     return _answer(printer=who, job=None, labels=[])
 

@@ -1,0 +1,299 @@
+"""The labels FCC draws, as the label printer's own raster commands (Group 70b.5).
+
+label_render.py draws each label as the PT-P710BT prints it; this turns those pictures
+into the printer's own command stream, so a go-between needs neither Windows nor
+Brother's driver: a Pi or the NAS with the printer on its USB, writing to
+/dev/usb/lp0, or the helper on a PC writing to the printer's USB device. The printer
+also answers a status request ("no tape", "cover open"), which `status_words` puts
+in words. Nothing here talks to a printer: it builds bytes and reads bytes.
+
+The commands are Brother's own, from its "Software Developer's Manual, Raster Command
+Reference PT-E550W/P750W/P710BT", version 1.02 (2014; a private copy in the research
+folder, which Brother's terms keep out of the public repo):
+
+  - a job: 100 NULs (invalidate), ESC @ (initialize), ESC i a 01 (raster mode);
+  - each label (a page): ESC i z (print information: 24 mm tape, its raster line
+    count, first page or not), ESC i M 40 (auto cut), ESC i K (08: no chain printing,
+    so the last label is fed and cut; 40: high resolution, 360 dpi along the tape),
+    ESC i d (the margin before and after the print area: 2 mm, 28 dots at 360 dpi),
+    M 02 (TIFF compression), then one raster line per dot along the print area:
+    G n1 n2 and the line's 16 bytes PackBits-compressed, or Z for a blank line;
+  - FF between labels, Control-Z after the last (print, feed and cut).
+
+Which pin is which, and which end of a label comes first: Brother's own figures
+disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
+first). Two projects tested on a PT-P710BT on 24 mm tape agree once each is read
+whole: pin 0 is the least significant bit of a line's last byte and prints the top
+edge of upright text, and the first raster line is the label's right end as read
+(fjanicki/ptouch's protocol notes, from Brother's SDK and an orientation test label
+on the printer, 2026-10-08). So row 0 of a label's picture (its top) goes to pin 0,
+and its columns go last first. A mix-up on one axis only would print the label
+mirrored, which the first real print shows at once; both axes the other way round
+would print it turned half round, which reads the same once the label is turned.
+`decode` reads a stream back into pictures, as the printer lays its dots, and the
+tests hold every label to it.
+
+No routes; nothing starts at import. Python 3.11 (FCC's containers).
+"""
+import struct
+
+import label_render  # type: ignore
+
+# --- commands (Brother's manual, chapter 4) -----------------------------------------
+
+INVALIDATE = b"\x00" * 100
+INITIALIZE = b"\x1b\x40"
+RASTER_MODE = b"\x1b\x69\x61\x01"
+STATUS_REQUEST = b"\x1b\x69\x53"
+COMPRESSION_TIFF = b"\x4d\x02"
+ZERO_LINE = b"\x5a"
+NEXT_PAGE = b"\x0c"
+LAST_PAGE = b"\x1a"
+
+PINS = 128                   # the print head's pins: one raster line is 16 bytes
+LINE_BYTES = PINS // 8
+TAPE_MM = 24                 # FCC's labels are drawn for 24 mm tape
+MARGIN_DOTS = label_render.FEED   # 2 mm at 360 dpi, the manual's least margin in high resolution
+MAX_LINES = 14172            # 1000 mm at 360 dpi, the manual's longest page in high resolution
+
+# ESC i z's valid flags: the tape's width is checked (another width is an error the
+# printer reports), the printer recovers by itself after an error it can.
+_INFO_WIDTH = 0x04
+_INFO_RECOVER = 0x80
+# ESC i M: auto cut (each label cut off). ESC i K: no chain printing (the last label is
+# fed out and cut, not held for the next job); high resolution (360 dpi along the tape).
+_MODE_AUTO_CUT = 0x40
+_ADV_NO_CHAIN = 0x08
+_ADV_HIGH_RES = 0x40
+
+
+class Unprintable(ValueError):
+    """A picture the printer can't take: words a person reads."""
+
+
+# --- PackBits (TIFF compression, the manual's "M 02") --------------------------------
+
+def packbits(data):
+    """`data` (bytes) compressed by PackBits: a run of 2 to 128 equal bytes is (257 - n)
+    and the byte; up to 128 other bytes are (n - 1) and the bytes."""
+    data = bytes(data)
+    out = bytearray()
+    i, n = 0, len(data)
+    while i < n:
+        run = 1
+        while i + run < n and run < 128 and data[i + run] == data[i]:
+            run += 1
+        if run >= 2:
+            out.append(257 - run)
+            out.append(data[i])
+            i += run
+            continue
+        start = i
+        i += 1
+        while i < n and i - start < 128:
+            if i + 1 < n and data[i] == data[i + 1]:
+                break
+            i += 1
+        out.append(i - start - 1)
+        out += data[start:i]
+    return bytes(out)
+
+
+def unpackbits(data):
+    """PackBits undone (for `decode` and the tests)."""
+    data = bytes(data)
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        h = data[i]
+        i += 1
+        if h < 128:
+            out += data[i:i + h + 1]
+            i += h + 1
+        elif h > 128:
+            out += bytes([data[i]]) * (257 - h)
+            i += 1
+        # 128 is a no-op in PackBits
+    return bytes(out)
+
+
+def _packed_line(line):
+    """A raster line's 16 bytes as the G command carries them in TIFF mode. The manual: when
+    PackBits makes more than 16 bytes of them, the line is sent as all different, one
+    literal run of 17 bytes."""
+    packed = packbits(line)
+    if len(packed) > LINE_BYTES:
+        packed = bytes([LINE_BYTES - 1]) + bytes(line)
+    return packed
+
+
+# --- a label's lines ---------------------------------------------------------------
+
+def _line_bytes(canvas, x):
+    """Column `x` of a label's print area as the 16 bytes of its raster line: row y (0 at
+    the top of upright text) is pin y, pin 0 the least significant bit of the last byte."""
+    bits = canvas.bits
+    w = canvas.w
+    v = 0
+    for y in range(min(canvas.h, PINS)):
+        if bits[y * w + x]:
+            v |= 1 << y
+    return v.to_bytes(LINE_BYTES, "big")
+
+
+def page_lines(label):
+    """A label's raster lines, in the order they go to the printer (its right end first),
+    each a G command with its PackBits data, or Z for a blank line."""
+    canvas = label.canvas
+    if canvas.h != PINS:
+        raise Unprintable(f"A label for this printer is {PINS} dots across, not {canvas.h}.")
+    out = []
+    for x in range(canvas.w - 1, -1, -1):
+        line = _line_bytes(canvas, x)
+        if not any(line):
+            out.append(ZERO_LINE)
+            continue
+        packed = _packed_line(line)
+        out.append(b"\x47" + struct.pack("<H", len(packed)) + packed)
+    return out
+
+
+def _page_head(label, first):
+    """The commands before a label's lines."""
+    lines = label.canvas.w
+    if not 1 <= lines <= MAX_LINES:
+        raise Unprintable(f"A label is 1 to {MAX_LINES} dots long here, not {lines}.")
+    if label.margin != MARGIN_DOTS or label.length != lines + 2 * MARGIN_DOTS:
+        # The printer adds the same margin before and after the print area: a label drawn
+        # with another layout would come out a different length from its preview.
+        raise Unprintable(f"This label's print area doesn't sit {MARGIN_DOTS} dots in from each end, "
+                          f"so the printer can't print it as its preview shows it.")
+    info = struct.pack("<BBBBIBB", _INFO_RECOVER | _INFO_WIDTH, 0, TAPE_MM, 0, lines, 0 if first else 1, 0)
+    return (b"\x1b\x69\x7a" + info
+            + b"\x1b\x69\x4d" + bytes([_MODE_AUTO_CUT])
+            + b"\x1b\x69\x4b" + bytes([_ADV_NO_CHAIN | _ADV_HIGH_RES])
+            + b"\x1b\x69\x64" + struct.pack("<H", MARGIN_DOTS)
+            + COMPRESSION_TIFF)
+
+
+def job_bytes(labels):
+    """A print job of these labels (label_render.Label, in order) as the printer's own
+    commands: one page each, each cut off, the last fed out and cut."""
+    labels = list(labels)
+    if not labels:
+        raise Unprintable("A print job needs a label.")
+    out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE)
+    for i, label in enumerate(labels):
+        out += _page_head(label, i == 0)
+        for line in page_lines(label):
+            out += line
+        out += LAST_PAGE if i == len(labels) - 1 else NEXT_PAGE
+    return bytes(out)
+
+
+def status_request():
+    """What asks the printer for its status (32 bytes back): invalidate, initialize, ESC i S."""
+    return INVALIDATE + INITIALIZE + STATUS_REQUEST
+
+
+# --- reading a stream back (the tests, and a check before anything is sent) ------------
+
+def decode(stream):
+    """The pages a command stream prints: [{lines, info, margin, high_res, auto_cut,
+    no_chain, rows}], `rows` being the label's print area as the printer lays it out
+    (rows[y][x], 1 black; x 0 at the label's left as read, y 0 at its top). Raises
+    ValueError for bytes the printer wouldn't read as this encoder writes them."""
+    b = bytes(stream)
+    i = 0
+    while i < len(b) and b[i] == 0:
+        i += 1
+    if b[i:i + 2] != INITIALIZE:
+        raise ValueError("no initialize after the invalidate")
+    i += 2
+    if b[i:i + 4] != RASTER_MODE:
+        raise ValueError("not switched to raster mode")
+    i += 4
+    pages, page = [], None
+    tiff = False
+    while i < len(b):
+        if b[i:i + 3] == b"\x1b\x69\x7a":
+            n = struct.unpack("<BBBBIBB", b[i + 3:i + 13])
+            page = {"info": n, "lines_said": n[4], "lines": [], "margin": None,
+                    "auto_cut": False, "no_chain": False, "high_res": False}
+            i += 13
+        elif b[i:i + 3] == b"\x1b\x69\x4d":
+            page["auto_cut"] = bool(b[i + 3] & _MODE_AUTO_CUT)
+            i += 4
+        elif b[i:i + 3] == b"\x1b\x69\x4b":
+            page["no_chain"] = bool(b[i + 3] & _ADV_NO_CHAIN)
+            page["high_res"] = bool(b[i + 3] & _ADV_HIGH_RES)
+            i += 4
+        elif b[i:i + 3] == b"\x1b\x69\x64":
+            page["margin"] = struct.unpack("<H", b[i + 3:i + 5])[0]
+            i += 5
+        elif b[i:i + 2] == COMPRESSION_TIFF:
+            tiff = True
+            i += 2
+        elif b[i] == 0x47:
+            k = struct.unpack("<H", b[i + 1:i + 3])[0]
+            data = b[i + 3:i + 3 + k]
+            line = unpackbits(data) if tiff else data
+            if len(line) != LINE_BYTES:
+                raise ValueError(f"a raster line of {len(line)} bytes")
+            page["lines"].append(line)
+            i += 3 + k
+        elif b[i] == 0x5A:
+            if not tiff:
+                raise ValueError("a Z line outside TIFF mode")
+            page["lines"].append(bytes(LINE_BYTES))
+            i += 1
+        elif b[i] in (0x0C, 0x1A):
+            page["last"] = b[i] == 0x1A
+            pages.append(page)
+            page = None
+            i += 1
+            if b[i - 1] == 0x1A:
+                break
+        else:
+            raise ValueError(f"an unknown byte {b[i]:#04x} at {i}")
+    if i != len(b):
+        raise ValueError("bytes after the job's end")
+    for p in pages:
+        if len(p["lines"]) != p["lines_said"]:
+            raise ValueError("a page's line count isn't the one its print information said")
+        # The first line is the label's right end: the picture reads them back to front.
+        cols = list(reversed(p["lines"]))
+        p["rows"] = [[(int.from_bytes(c, "big") >> y) & 1 for c in cols] for y in range(PINS)]
+    return pages
+
+
+# --- the printer's status (the manual's section 4, "Status information") ------------------
+
+_ERRORS_1 = ((0x01, "There is no tape in the printer."),
+             (0x04, "The printer's cutter is jammed."),
+             (0x08, "The printer's battery is low."),
+             (0x40, "The printer's power adapter is the wrong one."))
+_ERRORS_2 = ((0x01, "The tape needs changing: it is used up, or isn't a kind this printer takes."),
+             (0x10, "The printer's cover is open."),
+             (0x20, "The printer is too hot: let it cool down."))
+_MEDIA = {0x00: "no tape", 0x01: "laminated tape", 0x03: "non-laminated tape", 0x11: "heat-shrink tube",
+          0x17: "heat-shrink tube", 0xFF: "a tape this printer can't use"}
+
+
+def read_status(reply):
+    """The printer's 32-byte status as a dict: {ok, words, width_mm, media, kind}. `ok` is
+    False when it can't print FCC's labels now; `words` say why, for a person."""
+    r = bytes(reply)
+    if len(r) != 32 or r[0] != 0x80 or r[1] != 0x20 or r[2] != 0x42:
+        raise ValueError("not a Brother printer's 32-byte status")
+    words = [w for bit, w in _ERRORS_1 if r[8] & bit] + [w for bit, w in _ERRORS_2 if r[9] & bit]
+    width = r[10]
+    media = _MEDIA.get(r[11], "an unknown tape")
+    kind = {0x00: "reply", 0x01: "printed", 0x02: "error", 0x04: "off", 0x05: "notice", 0x06: "phase"}.get(r[18], "other")
+    if not words and r[11] == 0x00:
+        words.append("There is no tape in the printer.")
+    if not words and width and width != TAPE_MM:
+        words.append(f"The printer holds {width} mm tape: FCC's labels need {TAPE_MM} mm tape.")
+    if r[11] in (0x11, 0x17) and not words:
+        words.append(f"The printer holds {media}: FCC's labels need {TAPE_MM} mm tape.")
+    return {"ok": not words, "words": " ".join(words), "width_mm": width, "media": media, "kind": kind}

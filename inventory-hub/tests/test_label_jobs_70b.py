@@ -616,6 +616,25 @@ def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_sh
     assert second["labels"][0]["length_dots"] == 856
 
 
+def test_a_go_between_that_asks_for_commands_gets_the_job_as_the_printers_own(client):
+    """Group 70b.5: {"commands": true} adds the whole job as raster commands, which read back
+    (label_raster.decode) to exactly the pictures the answer carries; without it, no `raster`."""
+    import label_raster
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12), ("spool", 58))
+    _make(client, printer, "spool:57", "filament:12")
+    _make(client, printer, "spool:58")
+    first = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
+    pages = label_raster.decode(base64.b64decode(first["raster"]))
+    assert len(pages) == len(first["labels"]) == 2
+    for page, lab in zip(pages, first["labels"]):
+        img = _png(lab["png"])
+        assert img.size == (lab["width_dots"], 128)
+        assert page["rows"] == [[0 if img.getpixel((x, y)) else 1 for x in range(img.width)] for y in range(128)]
+    second = _next_answer(client, printer).get_json()
+    assert "raster" not in second and second["labels"]
+
+
 def test_a_job_made_with_no_look_prints_in_the_label_look_setting(client, monkeypatch):
     printer = _add(client, "Computer room")
     _queue(("spool", 57))
