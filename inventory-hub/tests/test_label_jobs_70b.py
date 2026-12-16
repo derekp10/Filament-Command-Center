@@ -1,0 +1,531 @@
+"""Group 70b.3: label printers and their print jobs (label_jobs.py, routes_label_jobs.py).
+
+FCC keeps a list of label printers, each the helper on one PC or device, with a token
+FCC made for it (D4; Derek, 2026-12-15: several PCs, each with its own printer and
+token). The print queue's 🖨️ Print makes jobs of the labels the page showed, one per
+label size, for one printer; that printer's helper takes them, prints them and says
+how it went. Its labels leave the print queue only once the helper says they printed
+(Group 70.1's rule); a failed job's stay. A job taken and never reported becomes
+unsure, and FCC never sends it again by itself: a person says it printed, prints it
+again, or cancels it. A report names its try, so a late report of an earlier try
+changes nothing. A print writes nothing to Spoolman (D3).
+
+On the real routes, over a fresh print queue in tmp_path (conftest gives each test its
+own label printers and jobs). No Spoolman, no browser: offline.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import app as app_module  # noqa: E402
+import label_jobs  # noqa: E402
+import print_queue_store  # noqa: E402
+import state  # noqa: E402
+
+
+@pytest.fixture
+def client():
+    return app_module.app.test_client()
+
+
+@pytest.fixture(autouse=True)
+def queue(monkeypatch, tmp_path):
+    """A fresh print queue file in tmp_path, read as FCC reads it at its start."""
+    path = tmp_path / "data" / "print_queue.json"
+    monkeypatch.setattr(print_queue_store, "_STORE_PATH", str(path))
+    monkeypatch.setattr(print_queue_store, "_KEPT", False)
+    monkeypatch.setattr(print_queue_store, "_UNREADABLE", None)
+    monkeypatch.setattr(print_queue_store, "_REV", 0)
+    monkeypatch.setattr(print_queue_store, "_SAID", set())
+    monkeypatch.setattr(state, "GLOBAL_QUEUE", [])
+    print_queue_store.load()
+    return path
+
+
+@pytest.fixture
+def logs(monkeypatch):
+    lines = []
+    monkeypatch.setattr(state, "add_log_entry", lambda msg, *a, **k: lines.append((msg,) + tuple(a)))
+    return lines
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = {"t": 1800000000.0}
+    monkeypatch.setattr(label_jobs, "_now", lambda: now["t"])
+    return now
+
+
+def _add(client, name):
+    r = client.post("/api/label_printers", json={"name": name})
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()["printer"]
+
+
+def _queue(*labels):
+    """Queue labels given as (type, id)."""
+    print_queue_store.add([{"id": i, "type": t, "display": f"{t} {i}"} for t, i in labels])
+
+
+def _queued():
+    return [f"{i['type']}:{i['id']}" for i in state.GLOBAL_QUEUE]
+
+
+def _make(client, printer, *keys):
+    return client.post("/api/label_jobs", json={"printer": printer["id"], "keys": list(keys)})
+
+
+def _auth(printer):
+    return {"Authorization": "Bearer " + printer["token"]}
+
+
+def _next(client, printer):
+    r = client.post("/api/label_jobs/next", json={}, headers=_auth(printer))
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()["job"]
+
+
+def _report(client, printer, job, printed=True, words=None, attempt=None):
+    body = {"attempt": job["attempt"] if attempt is None else attempt, "printed": printed}
+    if words is not None:
+        body["words"] = words
+    return client.post(f"/api/label_jobs/{job['id']}/report", json=body, headers=_auth(printer))
+
+
+def _jobs(client):
+    r = client.get("/api/label_jobs")
+    assert r.status_code == 200
+    return {j["id"]: j for j in r.get_json()["jobs"]}
+
+
+def _restart():
+    """FCC starts again: its memory is gone, and it reads its files."""
+    label_jobs._PRINTERS = []
+    label_jobs._JOBS = []
+    label_jobs._SEEN.clear()
+    label_jobs.load()
+
+
+# --- printers -----------------------------------------------------------------
+
+def test_a_printer_is_added_with_a_token_of_its_own_and_kept_across_a_restart(client):
+    a = _add(client, "Computer room")
+    b = _add(client, "  Living   room ")
+    assert b["name"] == "Living room", "a name is kept trimmed, its inner spaces made one"
+    assert a["id"] != b["id"] and a["token"] != b["token"]
+    assert len(a["token"]) >= 16 and len(b["token"]) >= 16
+    listed = client.get("/api/label_printers").get_json()["printers"]
+    assert [(p["id"], p["name"], p["token"]) for p in listed] == [
+        (a["id"], "Computer room", a["token"]), (b["id"], "Living room", b["token"])]
+    _restart()
+    again = client.get("/api/label_printers").get_json()["printers"]
+    assert [(p["id"], p["token"]) for p in again] == [(a["id"], a["token"]), (b["id"], b["token"])], \
+        "the printers and their tokens are kept across a restart"
+
+
+def test_a_printer_needs_a_name_and_two_printers_never_share_one(client):
+    for name in ("", "   ", None, 5, "x" * 41):
+        r = client.post("/api/label_printers", json={"name": name})
+        assert r.status_code == 400 and r.get_json()["error"] == "bad_name", name
+    _add(client, "Computer room")
+    r = client.post("/api/label_printers", json={"name": "computer ROOM"})
+    assert r.status_code == 409 and r.get_json()["error"] == "name_taken"
+    assert "Computer room" in r.get_json()["msg"]
+    living = _add(client, "Living room")
+    r = client.patch(f"/api/label_printers/{living['id']}", json={"name": "COMPUTER room"})
+    assert r.status_code == 409, "a rename onto another printer's name is refused too"
+    r = client.patch(f"/api/label_printers/{living['id']}", json={"name": "living ROOM"})
+    assert r.status_code == 200 and r.get_json()["printer"]["name"] == "living ROOM", \
+        "a printer may change its own name's case"
+
+
+def test_a_helper_with_no_token_or_one_fcc_doesnt_know_gets_nothing(client):
+    printer = _add(client, "Computer room")
+    r = client.post("/api/label_jobs/next", json={})
+    assert r.status_code == 401 and r.get_json()["error"] == "no_token"
+    r = client.post("/api/label_jobs/next", json={}, headers={"Authorization": "Basic " + printer["token"]})
+    assert r.status_code == 401, "only a Bearer token counts"
+    r = client.post("/api/label_jobs/next", json={}, headers={"Authorization": "Bearer not-a-token-fcc-made"})
+    assert r.status_code == 403 and r.get_json()["error"] == "bad_token"
+    assert "Copy the token again from FCC's Settings" in r.get_json()["msg"]
+    assert client.post("/api/label_jobs/next", json={}, headers=_auth(printer)).status_code == 200
+
+    made = client.post(f"/api/label_printers/{printer['id']}/new_token").get_json()["printer"]
+    assert made["token"] != printer["token"]
+    assert client.post("/api/label_jobs/next", json={}, headers=_auth(printer)).status_code == 403, \
+        "a token made again shuts out the old one"
+    assert client.post("/api/label_jobs/next", json={}, headers=_auth(made)).status_code == 200
+
+    assert client.delete(f"/api/label_printers/{printer['id']}").status_code == 200
+    assert client.post("/api/label_jobs/next", json={}, headers=_auth(made)).status_code == 403, \
+        "a printer taken off the list has no token any more"
+
+
+def test_seen_at_says_when_a_printers_helper_last_asked(client, clock):
+    printer = _add(client, "Computer room")
+    assert client.get("/api/label_printers").get_json()["printers"][0]["seen_at"] is None
+    _next(client, printer)
+    assert client.get("/api/label_printers").get_json()["printers"][0]["seen_at"] == clock["t"]
+    assert client.get("/api/label_jobs").get_json()["printers"][0]["seen_at"] == clock["t"]
+    assert "token" not in client.get("/api/label_jobs").get_json()["printers"][0], \
+        "only Settings' read carries the tokens"
+
+
+# --- making jobs ----------------------------------------------------------------
+
+def test_a_job_holds_the_queued_labels_the_page_showed_one_job_per_label_size(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12), ("location", "SHELF-1:SLOT:3"), ("spool", 58))
+    r = _make(client, printer, "spool:57", "location:SHELF-1:SLOT:3", "filament:12", "spool:99")
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    kinds = [(j["kind"], [f"{i['type']}:{i['id']}" for i in j["labels"]]) for j in body["jobs"]]
+    assert kinds == [("spool", ["spool:57", "filament:12"]), ("location", ["location:SHELF-1:SLOT:3"])], \
+        "spool and filament labels share a job, a location label has its own, in the order the page sent"
+    assert body["not_queued"] == ["spool:99"]
+    assert "3 labels sent to “Computer room”." in body["msg"]
+    assert "1 label wasn't in the print queue any more." in body["msg"]
+    assert all(j["state"] == "waiting" and j["attempt"] == 0 for j in body["jobs"])
+    assert _queued() == ["spool:57", "filament:12", "location:SHELF-1:SLOT:3", "spool:58"], \
+        "making a job takes nothing off the print queue"
+
+    r = _make(client, printer, "spool:57", "spool:58")
+    assert r.status_code == 200
+    assert [i["id"] for i in r.get_json()["jobs"][0]["labels"]] == [58]
+    assert r.get_json()["in_job"] == ["spool:57"], "a label an open job holds is never put in a second"
+
+    r = _make(client, printer, "spool:57")
+    assert r.status_code == 409 and r.get_json()["error"] == "nothing_to_print"
+    assert r.get_json()["msg"] == "Nothing was sent to print: 1 label is in a print job already."
+
+
+def test_a_job_for_a_printer_fcc_doesnt_know_or_with_no_labels_is_refused(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    r = client.post("/api/label_jobs", json={"printer": "lp-gone", "keys": ["spool:57"]})
+    assert r.status_code == 404 and r.get_json()["error"] == "no_printer"
+    for keys in ([], None, "spool:57"):
+        r = client.post("/api/label_jobs", json={"printer": printer["id"], "keys": keys})
+        assert r.status_code == 400 and r.get_json()["error"] == "no_labels", keys
+    assert label_jobs._JOBS == []
+
+
+def test_each_helper_gets_only_its_own_printers_jobs_oldest_first(client, clock):
+    computer = _add(client, "Computer room")
+    living = _add(client, "Living room")
+    _queue(("spool", 57), ("spool", 58), ("location", "SHELF-1"))
+    _make(client, computer, "spool:57")
+    clock["t"] += 1
+    _make(client, living, "spool:58")
+    clock["t"] += 1
+    _make(client, computer, "location:SHELF-1")
+    job = _next(client, living)
+    assert [i["id"] for i in job["labels"]] == [58] and job["attempt"] == 1 and job["state"] == "taken"
+    assert _next(client, living) is None, "the living room's helper never gets the computer room's jobs"
+    first = _next(client, computer)
+    second = _next(client, computer)
+    assert [i["id"] for i in first["labels"]] == [57], "oldest first"
+    assert [i["id"] for i in second["labels"]] == ["SHELF-1"]
+    assert _next(client, computer) is None
+
+
+def test_a_label_taken_off_the_queue_meanwhile_is_left_out_when_the_helper_takes_the_job(client, clock):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58), ("location", "SHELF-1"))
+    _make(client, printer, "spool:57", "spool:58")
+    clock["t"] += 1
+    _make(client, printer, "location:SHELF-1")
+    print_queue_store.remove(["spool:57"])            # sent to P-touch meanwhile
+    job = _next(client, printer)
+    assert [i["id"] for i in job["labels"]] == [58], "only what the queue still holds prints"
+    print_queue_store.remove(["spool:58", "location:SHELF-1"])
+    _report(client, printer, job, printed=False, words="Out of tape")
+    clock["t"] += 1
+    _queue(("spool", 60))
+    _make(client, printer, "spool:60")
+    taken = _next(client, printer)
+    assert [i["id"] for i in taken["labels"]] == [60], \
+        "a job left with no label is cancelled, and the next one is taken"
+    states = {j["id"]: j["state"] for j in _jobs(client).values()}
+    assert sorted(states.values()) == ["cancelled", "failed", "taken"]
+
+
+# --- reports ------------------------------------------------------------------
+
+def test_printed_takes_its_labels_off_the_queue_and_failed_keeps_them(client, logs):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12), ("spool", 59))
+    _make(client, printer, "spool:57", "filament:12")
+    job = _next(client, printer)
+    r = _report(client, printer, job, printed=True)
+    assert r.status_code == 200, r.get_json()
+    assert sorted(r.get_json()["removed"]) == ["filament:12", "spool:57"]
+    assert r.get_json()["job"]["state"] == "printed"
+    assert _queued() == ["spool:59"]
+    assert any("printed 2 labels: #57 and filament #12." in line[0] and line[1] == "SUCCESS" for line in logs)
+
+    _make(client, printer, "spool:59")
+    job = _next(client, printer)
+    r = _report(client, printer, job, printed=False, words="  Out of\n tape ")
+    assert r.status_code == 200
+    assert r.get_json()["job"]["state"] == "failed" and r.get_json()["job"]["words"] == "Out of tape"
+    assert _queued() == ["spool:59"], "a failed job's labels stay in the print queue"
+    assert any("couldn't print 1 label (#59): Out of tape They are still in the print queue." in line[0]
+               and line[1] == "WARNING" for line in logs)
+    _make(client, printer, "spool:59")
+    job = _next(client, printer)
+    r = _report(client, printer, job, printed=False)
+    assert r.get_json()["job"]["words"] == "Its helper didn't say why."
+
+
+def test_a_report_of_an_earlier_try_or_another_printers_job_changes_nothing(client):
+    computer = _add(client, "Computer room")
+    living = _add(client, "Living room")
+    _queue(("spool", 57))
+    _make(client, computer, "spool:57")
+    job = _next(client, computer)
+    r = _report(client, computer, job, attempt=0)
+    assert r.status_code == 409 and r.get_json()["error"] == "old_attempt"
+    r = _report(client, computer, job, attempt=True)
+    assert r.status_code == 409, "a bool is no try number"
+    r = _report(client, living, job)
+    assert r.status_code == 404 and r.get_json()["error"] == "no_job"
+    r = client.post(f"/api/label_jobs/{job['id']}/report", json={"attempt": 1, "printed": "yes"},
+                    headers=_auth(computer))
+    assert r.status_code == 400 and r.get_json()["error"] == "bad_report"
+    assert _queued() == ["spool:57"] and _jobs(client)[job["id"]]["state"] == "taken"
+    assert _report(client, computer, job).status_code == 200
+    r = _report(client, computer, job)
+    assert r.status_code == 409 and r.get_json()["error"] == "not_taken"
+
+
+def test_a_job_taken_and_not_reported_becomes_unsure_and_is_never_sent_again_by_itself(client, clock, logs):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    job = _next(client, printer)
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S - 1
+    assert _jobs(client)[job["id"]]["state"] == "taken"
+    clock["t"] += 2
+    seen = _jobs(client)[job["id"]]
+    assert seen["state"] == "unsure"
+    assert "hasn't said within 10 minutes whether it printed" in seen["words"]
+    unsure_lines = [line for line in logs if "hasn't said within 10 minutes" in line[0]]
+    assert len(unsure_lines) == 1 and unsure_lines[0][1] == "WARNING"
+    _jobs(client)
+    assert len([line for line in logs if "hasn't said within 10 minutes" in line[0]]) == 1, "said once"
+    assert _next(client, printer) is None, "an unsure job is never sent again by itself"
+    assert _make(client, printer, "spool:57").status_code == 409, "its labels are still held by it"
+    r = _report(client, printer, job, printed=True)
+    assert r.status_code == 200 and r.get_json()["job"]["state"] == "printed", \
+        "the late report of the same try still counts"
+    assert _queued() == []
+
+
+def test_a_person_settles_a_job_fcc_is_unsure_of(client, clock):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58), ("spool", 59))
+
+    def unsure(key):
+        _make(client, printer, key)
+        job = _next(client, printer)
+        clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+        assert _jobs(client)[job["id"]]["state"] == "unsure"
+        return job
+
+    one = unsure("spool:57")
+    r = client.post(f"/api/label_jobs/{one['id']}/printed")
+    assert r.status_code == 200 and r.get_json()["removed"] == ["spool:57"]
+    assert r.get_json()["job"]["state"] == "printed" and r.get_json()["job"]["words"] == "You said it printed."
+    assert client.post(f"/api/label_jobs/{one['id']}/printed").status_code == 409
+
+    two = unsure("spool:58")
+    r = client.post(f"/api/label_jobs/{two['id']}/again")
+    assert r.status_code == 200 and r.get_json()["job"]["state"] == "waiting"
+    retry = _next(client, printer)
+    assert retry["id"] == two["id"] and retry["attempt"] == 2
+    r = _report(client, printer, two, attempt=1)
+    assert r.status_code == 409 and r.get_json()["error"] == "old_attempt", \
+        "the first try's late report changes nothing once it prints again"
+    assert _report(client, printer, retry).status_code == 200
+
+    three = unsure("spool:59")
+    r = client.post(f"/api/label_jobs/{three['id']}/cancel")
+    assert r.status_code == 200 and r.get_json()["job"]["state"] == "cancelled"
+    assert _queued() == ["spool:59"], "a cancelled job's labels stay in the print queue"
+    assert _make(client, printer, "spool:59").status_code == 200, "and can go in a new job"
+
+
+def test_print_again_keeps_only_the_labels_still_queued_and_in_no_other_job(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57", "spool:58")
+    job = _next(client, printer)
+    _report(client, printer, job, printed=False, words="Cover open")
+    print_queue_store.remove(["spool:58"])
+    other = _make(client, printer, "spool:57").get_json()["jobs"][0]
+    r = client.post(f"/api/label_jobs/{job['id']}/again")
+    assert r.status_code == 409 and r.get_json()["error"] == "nothing_left"
+    client.post(f"/api/label_jobs/{other['id']}/cancel")
+    r = client.post(f"/api/label_jobs/{job['id']}/again")
+    assert r.status_code == 200
+    assert [i["id"] for i in r.get_json()["job"]["labels"]] == [57]
+    assert client.post(f"/api/label_jobs/{job['id']}/again").status_code == 409, "a waiting job is waiting already"
+    assert client.post(f"/api/label_jobs/{job['id']}/cancel").status_code == 200
+    taken_job = _make(client, printer, "spool:57").get_json()["jobs"][0]
+    _next(client, printer)
+    r = client.post(f"/api/label_jobs/{taken_job['id']}/cancel")
+    assert r.status_code == 409 and "is with its printer now" in r.get_json()["msg"], \
+        "a job its printer has taken can't be cancelled from the page"
+    assert client.post("/api/label_jobs/lj-none/cancel").status_code == 404
+
+
+def test_taking_a_printer_off_the_list_cancels_its_waiting_jobs_and_a_taken_one_becomes_unsure(client, clock):
+    computer = _add(client, "Computer room")
+    living = _add(client, "Living room")
+    _queue(("spool", 57), ("spool", 58), ("spool", 59))
+    _make(client, computer, "spool:57")
+    clock["t"] += 1
+    _make(client, computer, "spool:58")
+    _make(client, living, "spool:59")
+    taken = _next(client, computer)
+    r = client.delete(f"/api/label_printers/{computer['id']}")
+    assert r.status_code == 200 and r.get_json()["cancelled"] == 1 and r.get_json()["unsure"] == 1
+    states = sorted((j["printer_name"], j["state"]) for j in _jobs(client).values())
+    assert states == [("Computer room", "cancelled"), ("Computer room", "unsure"), ("Living room", "waiting")]
+    assert _jobs(client)[taken["id"]]["words"].startswith("Its label printer was taken off FCC's list")
+    assert _queued() == ["spool:57", "spool:58", "spool:59"]
+    assert client.delete(f"/api/label_printers/{computer['id']}").status_code == 404
+    r = client.post(f"/api/label_jobs/{taken['id']}/again")
+    assert r.status_code == 404 and r.get_json()["error"] == "no_printer", \
+        "a job whose printer is gone can't print again"
+
+
+def test_renaming_a_printer_carries_its_open_jobs(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    job = _make(client, printer, "spool:57").get_json()["jobs"][0]
+    r = client.patch(f"/api/label_printers/{printer['id']}", json={"name": "Office"})
+    assert r.status_code == 200
+    assert _jobs(client)[job["id"]]["printer_name"] == "Office"
+    assert client.patch("/api/label_printers/lp-none", json={"name": "Shop"}).status_code == 404
+
+
+# --- the stores ---------------------------------------------------------------
+
+def test_a_printers_file_fcc_cant_read_is_never_read_as_empty_and_written_over(client, logs):
+    path = label_jobs._PRINTERS_PATH
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write('{"printers": [ {"id": "lp-1", "name": "Shop", "token": "')
+    _restart()
+    assert client.get("/api/label_printers").get_json()["printers"] == []
+    warn = [line for line in logs if "couldn't read its list of label printers" in line[0]]
+    assert len(warn) == 1 and warn[0][1] == "WARNING"
+    _restart()
+    assert len([line for line in logs if "couldn't read its list of label printers" in line[0]]) == 1, \
+        "said once"
+    with open(path, encoding="utf-8") as f:
+        assert f.read().startswith('{"printers": [ {"id": "lp-1"'), "reading it wrote nothing"
+    printer = _add(client, "Computer room")
+    aside = glob.glob(path + ".unreadable-*")
+    assert len(aside) == 1, "the unreadable file is set aside, never written over"
+    with open(aside[0], encoding="utf-8") as f:
+        assert '"lp-1"' in f.read()
+    with open(path, encoding="utf-8") as f:
+        assert [p["id"] for p in json.load(f)["printers"]] == [printer["id"]]
+    assert any(line[1] == "ERROR" and os.path.basename(aside[0]) in line[0] for line in logs)
+
+
+def test_a_jobs_file_fcc_cant_read_reads_as_no_jobs_and_is_set_aside_at_the_next_job(client, logs):
+    printer = _add(client, "Computer room")
+    path = label_jobs._JOBS_PATH
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("[not json")
+    _restart()
+    assert _jobs(client) == {}
+    assert any("couldn't read its label print jobs" in line[0] for line in logs)
+    _queue(("spool", 57))
+    assert _make(client, printer, "spool:57").status_code == 200
+    assert len(glob.glob(path + ".unreadable-*")) == 1
+    with open(path, encoding="utf-8") as f:
+        assert len(json.load(f)["jobs"]) == 1
+
+
+def test_jobs_are_kept_across_a_restart_and_a_bad_entry_is_skipped(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57")
+    job = _next(client, printer)
+    path = label_jobs._JOBS_PATH
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    data["jobs"].append({"id": "lj-bad", "printer": printer["id"], "state": "lost", "labels": []})
+    data["jobs"].append("not a job")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    _restart()
+    seen = _jobs(client)
+    assert list(seen) == [job["id"]] and seen[job["id"]]["state"] == "taken" and seen[job["id"]]["attempt"] == 1
+    assert _report(client, printer, job).status_code == 200, "a report after a restart still counts"
+
+
+def test_finished_jobs_are_pruned_to_the_newest_and_open_ones_are_kept(client, clock, monkeypatch):
+    monkeypatch.setattr(label_jobs, "KEEP_FINISHED", 2)
+    printer = _add(client, "Computer room")
+    _queue(*[("spool", n) for n in range(1, 6)])
+    for n in range(1, 5):
+        clock["t"] += 1
+        _make(client, printer, f"spool:{n}")
+        _report(client, printer, _next(client, printer))
+    _make(client, printer, "spool:5")
+    with open(label_jobs._JOBS_PATH, encoding="utf-8") as f:
+        kept = [(j["state"], j["labels"][0]["id"]) for j in json.load(f)["jobs"]]
+    assert sorted(kept) == [("printed", 3), ("printed", 4), ("waiting", 5)]
+
+
+def test_every_log_line_escapes_a_printers_name_its_labels_and_a_helpers_words(client, logs):
+    printer = _add(client, "<b>Shop</b> & co")
+    _queue(("location", "A<1>"))
+    _make(client, printer, "location:A<1>")
+    job = _next(client, printer)
+    _report(client, printer, job, printed=False, words="<script>x</script>")
+    client.patch(f"/api/label_printers/{printer['id']}", json={"name": "<i>Den</i>"})
+    client.post(f"/api/label_printers/{printer['id']}/new_token")
+    client.delete(f"/api/label_printers/{printer['id']}")
+    assert len(logs) >= 6
+    for line in logs:
+        text = line[0]
+        for raw in ("<b>", "<i>", "<script>", "A<1>"):
+            assert raw not in text, text
+    joined = " ".join(line[0] for line in logs)
+    assert "&lt;b&gt;Shop&lt;/b&gt; &amp; co" in joined and "A&lt;1&gt;" in joined
+    assert "&lt;script&gt;x&lt;/script&gt;" in joined and "&lt;i&gt;Den&lt;/i&gt;" in joined
+
+
+def test_a_print_writes_nothing_to_spoolman(client, monkeypatch):
+    """D3: a scan of the new label is still what confirms it, so no step of a job
+    reaches Spoolman."""
+    import requests
+    import spoolman_api
+
+    def refuse(*a, **k):
+        raise AssertionError("a print job reached Spoolman")
+
+    for name in ("get", "post", "put", "patch", "delete", "request"):
+        monkeypatch.setattr(requests, name, refuse)
+    monkeypatch.setattr(spoolman_api, "update_spool", refuse)
+    monkeypatch.setattr(spoolman_api, "update_filament", refuse)
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12))
+    _make(client, printer, "spool:57", "filament:12")
+    job = _next(client, printer)
+    assert _report(client, printer, job).status_code == 200
+    assert _queued() == []

@@ -342,6 +342,14 @@ from routes_state_pulse import (  # noqa: E402,F401
     _VALID_PULSE_SECTIONS, _pulse_section_logs, _pulse_section_locations,
     _pulse_section_manage, _pulse_section_printer_status, api_dashboard_pulse,
 )
+# Group 70b.3: the label printers and their print jobs (the page's and the helper's
+# routes) live in routes_label_jobs.py; the work and its stores in label_jobs.py.
+from routes_label_jobs import (  # noqa: E402,F401
+    api_label_printers, api_label_printer_add, api_label_printer_rename,
+    api_label_printer_new_token, api_label_printer_remove, api_label_jobs,
+    api_label_jobs_make, api_label_job_cancel, api_label_job_again,
+    api_label_job_printed, api_label_jobs_next, api_label_job_report,
+)
 # L316 step 11: the print-edge tracker + cancel-monitor daemon live in
 # print_monitor.py. Monitor tests patch/assign these symbols on
 # print_monitor directly; the re-exports keep reads + direct calls working.

@@ -1,0 +1,713 @@
+"""Label printers and their print jobs (Group 70b.3).
+
+FCC draws each label itself (label_render, Group 70b.2), and a helper prints it: a
+small program on the PC or device a label printer is plugged into, which asks FCC for
+its printer's jobs every few seconds, prints them and says how it went (70b.4). FCC
+runs on the NAS and a label printer hangs off a PC's USB, so FCC never reaches a
+printer itself.
+
+Printers (D4; Derek, 2026-12-15: "allow multiple different pc's to use different
+tokens so they can have one printer attached to one, and another to another"): FCC
+keeps a list of label printers, one per helper, each with a name a person gave it
+("Computer room") and a token FCC made for it. A helper sends its token with every
+request and gets only its own printer's jobs; a token FCC doesn't know (another FCC's,
+or one made again since) gets nothing, and the helper says so. FCC has no login, so a
+token keeps nothing else safe: it sends each job to the helper it was meant for. The
+list is kept in data/label_printers.json, never in config.json, so a settings export
+never carries a token. When a helper last asked is kept in memory only (it asks every
+few seconds).
+
+Jobs: the print queue's 🖨️ Print makes a job of the labels the page showed that FCC's
+queue still holds and that no open job holds yet, one job per label size (spool and
+filament labels; location labels), for the printer the page's browser picked. A job
+is waiting, then taken by its printer's helper, then printed or failed, as the helper
+says. Its labels stay in the print queue until the helper says they printed (Group
+70.1's rule: only what printed leaves it); a failed job's stay there for the next try.
+A job taken and not reported within TAKEN_TIMEOUT_S becomes unsure: FCC can't tell
+whether it printed, and never sends it again by itself; a person says it printed,
+prints it again, or cancels it. Each take counts an attempt, and a report names its
+attempt, so a late report of an earlier try changes nothing.
+
+A print marks no label printed in Spoolman (D3): a scan of the new label still does.
+
+A store FCC can't read is never read as empty and written over (print_queue_store's
+rule): it reads as empty while it stays unreadable, said once in the Activity Log, and
+the next change sets the file aside (renamed .unreadable-<time>). A write that fails is
+one WARNING in hub.log. FCC_DATA_DIR (Group 45.9, set only by a host test run) puts
+both files in that run's own folder. They are read once, at import.
+
+Python 3.9 runtime (the container image): keep syntax 3.9-safe.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import time
+
+import atomic_store
+import print_queue_store
+import state  # type: ignore
+
+
+def _data_path(name):
+    if os.environ.get("FCC_DATA_DIR"):
+        return os.path.join(os.environ["FCC_DATA_DIR"], name)
+    return os.path.join(os.path.dirname(__file__), "data", name)
+
+
+# Overridable by tests (monkeypatch these attributes, then call load()).
+_PRINTERS_PATH = _data_path("label_printers.json")
+_JOBS_PATH = _data_path("label_jobs.json")
+_LOCK = threading.RLock()
+_PRINTERS = []          # [{id, name, token, made_at, token_at}]
+_JOBS = []              # [{id, printer, printer_name, kind, labels, state, attempt, made_at, taken_at, done_at, words}]
+_UNREADABLE = {}        # path -> why, while that file can't be read
+_SAID = set()           # (path, why) said in the Activity Log, once per process
+_SEEN = {}              # printer id -> when its helper last asked (time.time())
+
+TAKEN_TIMEOUT_S = 600   # a job taken and not reported in this long becomes unsure
+KEEP_FINISHED = 50      # finished jobs kept for the page's list
+MAX_PRINTERS = 20
+MAX_NAME = 40
+MAX_WORDS = 500
+MAX_LABELS_PER_JOB = 200
+MAX_KEYS = 2000
+STATES = ("waiting", "taken", "printed", "failed", "cancelled", "unsure")
+OPEN_STATES = ("waiting", "taken", "unsure")
+# The label sizes: spool and filament (swatch) labels are 48.5 mm; location labels
+# (a slot's too) are 60.4 mm. One job holds one size.
+_KIND_OF_TYPE = {"spool": "spool", "filament": "spool", "location": "location"}
+KINDS = ("spool", "location")
+
+
+def _now():
+    return time.time()
+
+
+class StoreUnreadable(Exception):
+    """A store's file is there and can't be read (not JSON, not the store's shape, or
+    the disk refusing it)."""
+
+
+class Refused(Exception):
+    """A request FCC turns down, with words a person can act on and a short code."""
+
+    def __init__(self, code, words, status=400):
+        super().__init__(words)
+        self.code = code
+        self.words = words
+        self.status = status
+
+
+# --- reading and writing the two files ----------------------------------------
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _clean_printer(raw):
+    if not isinstance(raw, dict):
+        return None
+    pid, name, token = raw.get("id"), raw.get("name"), raw.get("token")
+    if not (isinstance(pid, str) and pid and isinstance(name, str) and name.strip()
+            and isinstance(token, str) and len(token) >= 16):
+        return None
+    return {"id": pid, "name": " ".join(name.split())[:MAX_NAME], "token": token,
+            "made_at": _num(raw.get("made_at")), "token_at": _num(raw.get("token_at"))}
+
+
+def _kind_of(item):
+    return _KIND_OF_TYPE.get(item.get("type") or "spool", "spool")
+
+
+def _key(item):
+    """The label's one key, "<type>:<id>", as print_queue_store and the page make it."""
+    return f"{item.get('type') or 'spool'}:{item.get('id')}"
+
+
+def _clean_job(raw):
+    if not isinstance(raw, dict):
+        return None
+    jid, pid, st = raw.get("id"), raw.get("printer"), raw.get("state")
+    if not (isinstance(jid, str) and jid and isinstance(pid, str) and pid and st in STATES):
+        return None
+    labels, seen = [], set()
+    for item in raw.get("labels") or []:
+        clean = print_queue_store._clean(item)
+        if clean is None or _key(clean) in seen:
+            continue
+        seen.add(_key(clean))
+        labels.append(clean)
+    if not labels:
+        return None
+    attempt = raw.get("attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 0:
+        attempt = 0
+    kind = raw.get("kind")
+    return {
+        "id": jid, "printer": pid,
+        "printer_name": str(raw.get("printer_name") or "")[:MAX_NAME],
+        "kind": kind if kind in KINDS else _kind_of(labels[0]),
+        "labels": labels, "state": st, "attempt": attempt,
+        "made_at": _num(raw.get("made_at")), "taken_at": _num(raw.get("taken_at")),
+        "done_at": _num(raw.get("done_at")),
+        "words": str(raw.get("words") or "")[:MAX_WORDS],
+    }
+
+
+def _read_list(path, key):
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise StoreUnreadable(str(e)) from e
+    items = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise StoreUnreadable(f"it doesn't hold a list of {key}")
+    return items
+
+
+def _say_once(path, why, words):
+    if (path, why) in _SAID:
+        return
+    _SAID.add((path, why))
+    try:
+        state.add_log_entry(words, "WARNING", "ffaa00")
+    except Exception:
+        pass
+
+
+def _load_one(path, key, clean):
+    try:
+        raw = _read_list(path, key)
+    except StoreUnreadable as e:
+        why = str(e)
+        _UNREADABLE[path] = why
+        fname = os.path.basename(path)
+        if key == "printers":
+            words = (f"⚠️ FCC couldn't read its list of label printers ({state.esc(fname)}: "
+                     f"{state.esc(why)}), so no helper can take print jobs. Add a label printer again "
+                     f"in Settings: that sets the file aside and starts a new list.")
+        else:
+            words = (f"⚠️ FCC couldn't read its label print jobs ({state.esc(fname)}: {state.esc(why)}), "
+                     f"so it shows none. Their labels are still in the print queue; the next job sets "
+                     f"that file aside and starts a new list.")
+        _say_once(path, why, words)
+        return []
+    _UNREADABLE.pop(path, None)
+    out, ids = [], set()
+    for r in raw:
+        c = clean(r)
+        if c is None or c["id"] in ids:
+            continue
+        ids.add(c["id"])
+        out.append(c)
+    return out
+
+
+def load():
+    """Read both stores (at import, and for tests after they move the paths)."""
+    global _PRINTERS, _JOBS
+    with _LOCK:
+        _PRINTERS = _load_one(_PRINTERS_PATH, "printers", _clean_printer)
+        _JOBS = _load_one(_JOBS_PATH, "jobs", _clean_job)
+
+
+def _aside_name(path):
+    base = f"{path}.unreadable-{int(time.time())}"
+    aside, n = base, 1
+    while os.path.exists(aside):
+        n += 1
+        aside = f"{base}-{n}"
+    return aside
+
+
+def _save(path, key, items):
+    """Write one store; never raises. Answers False when the disk refused (one
+    WARNING in hub.log), True when it is written."""
+    try:
+        why = _UNREADABLE.get(path)
+        if why is not None and os.path.exists(path):
+            aside = _aside_name(path)
+            os.replace(path, aside)
+            what = "list of label printers" if key == "printers" else "label print jobs"
+            try:
+                state.add_log_entry(
+                    f"❌ FCC couldn't read its {what} ({state.esc(why)}): it is kept as "
+                    f"{state.esc(os.path.basename(aside))}, and a new list was started.", "ERROR", "ff4444")
+            except Exception:
+                pass
+        _UNREADABLE.pop(path, None)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({key: items}, f, indent=1)
+        atomic_store.replace_with_retry(tmp, path)
+        return True
+    except Exception as e:
+        try:
+            state.logger.warning(f"Label printing: couldn't save {path}: {e}")
+        except Exception:
+            pass
+        return False
+
+
+def _save_printers():
+    return _save(_PRINTERS_PATH, "printers", _PRINTERS)
+
+
+def _save_jobs():
+    """Write the jobs, keeping every open job and the newest KEEP_FINISHED others."""
+    global _JOBS
+    done = [j for j in _JOBS if j["state"] not in OPEN_STATES]
+    if len(done) > KEEP_FINISHED:
+        done.sort(key=lambda j: j["done_at"] or j["made_at"] or 0)
+        drop = {j["id"] for j in done[:len(done) - KEEP_FINISHED]}
+        _JOBS = [j for j in _JOBS if j["id"] not in drop]
+    return _save(_JOBS_PATH, "jobs", _JOBS)
+
+
+# --- words -------------------------------------------------------------------
+
+def _label_word(item):
+    kind = item.get("type") or "spool"
+    if kind == "spool":
+        return f"#{item.get('id')}"
+    if kind == "filament":
+        return f"filament #{item.get('id')}"
+    return str(item.get("id"))
+
+
+def _names(labels, most=3):
+    """The labels by name, three at most, then a count: "#57, #58 and SHELF-1",
+    "#57, #58, #59 and 4 more". Raw text: escape it where a log line uses it."""
+    words = [_label_word(i) for i in labels]
+    if len(words) > most:
+        return ", ".join(words[:most]) + f" and {len(words) - most} more"
+    if len(words) > 1:
+        return ", ".join(words[:-1]) + " and " + words[-1]
+    return words[0] if words else ""
+
+
+def _count(n):
+    return "1 label" if n == 1 else f"{n} labels"
+
+
+def _clean_words(words):
+    if not isinstance(words, str):
+        return ""
+    return " ".join(words.split())[:MAX_WORDS]
+
+
+def _log(msg, level="INFO", color="00ccff"):
+    try:
+        state.add_log_entry(msg, level, color)
+    except Exception:
+        pass
+
+
+# --- printers ----------------------------------------------------------------
+
+def _new_token():
+    return secrets.token_urlsafe(24)
+
+
+def _clean_name(name):
+    if not isinstance(name, str) or not " ".join(name.split()):
+        raise Refused("bad_name", "Give the printer a name, such as the room it is in.")
+    name = " ".join(name.split())
+    if len(name) > MAX_NAME:
+        raise Refused("bad_name", f"A printer's name can be {MAX_NAME} characters at most.")
+    return name
+
+
+def _name_free(name, but=None):
+    for p in _PRINTERS:
+        if p["id"] != but and p["name"].casefold() == name.casefold():
+            raise Refused("name_taken", f"A label printer named “{p['name']}” is in the list already.", 409)
+
+
+def _printer(pid):
+    for p in _PRINTERS:
+        if p["id"] == pid:
+            return p
+    return None
+
+
+def _printer_or_refuse(pid):
+    p = _printer(pid) if isinstance(pid, str) else None
+    if p is None:
+        raise Refused("no_printer", "That label printer isn't in FCC's list any more: pick another "
+                      "in Settings, under This Browser.", 404)
+    return p
+
+
+def printers(with_tokens=False):
+    """The label printers, in the order they were added: {id, name, made_at, seen_at}
+    (seen_at: when its helper last asked, since FCC started; None if it hasn't), and
+    each token when asked for (Settings shows it with a copy button)."""
+    with _LOCK:
+        out = []
+        for p in _PRINTERS:
+            d = {"id": p["id"], "name": p["name"], "made_at": p["made_at"], "seen_at": _SEEN.get(p["id"])}
+            if with_tokens:
+                d["token"] = p["token"]
+            out.append(d)
+        return out
+
+
+def printer_for_token(token):
+    """The printer whose token this is, or None. Every token is compared, in constant
+    time, so a wrong one tells nothing by how long it took."""
+    if not isinstance(token, str) or not token:
+        return None
+    given = token.encode("utf-8")
+    with _LOCK:
+        hit = None
+        for p in _PRINTERS:
+            if secrets.compare_digest(p["token"].encode("utf-8"), given):
+                hit = p
+        return dict(hit) if hit else None
+
+
+def add_printer(name):
+    """Add a label printer with a new token. Answers (printer with its token, saved)."""
+    name = _clean_name(name)
+    with _LOCK:
+        _name_free(name)
+        if len(_PRINTERS) >= MAX_PRINTERS:
+            raise Refused("too_many", f"FCC keeps {MAX_PRINTERS} label printers at most.")
+        ids = {p["id"] for p in _PRINTERS}
+        pid = "lp-" + secrets.token_hex(4)
+        while pid in ids:
+            pid = "lp-" + secrets.token_hex(4)
+        now = _now()
+        printer = {"id": pid, "name": name, "token": _new_token(), "made_at": now, "token_at": now}
+        _PRINTERS.append(printer)
+        saved = _save_printers()
+        _log(f"🖨️ Label printer “{state.esc(name)}” added. Its helper needs its token, from Settings.")
+        return dict(printer), saved
+
+
+def rename_printer(pid, name):
+    """Rename a printer; its open jobs go on to it under the new name. Answers
+    (printer, saved)."""
+    name = _clean_name(name)
+    with _LOCK:
+        p = _printer_or_refuse(pid)
+        _name_free(name, but=p["id"])
+        old = p["name"]
+        if old == name:
+            return dict(p), True
+        p["name"] = name
+        for j in _JOBS:
+            if j["printer"] == p["id"] and j["state"] in OPEN_STATES:
+                j["printer_name"] = name
+        saved = _save_printers()
+        _save_jobs()
+        _log(f"🖨️ Label printer “{state.esc(old)}” is now “{state.esc(name)}”.")
+        return dict(p), saved
+
+
+def new_token(pid):
+    """Make a printer's token again: its helper's old copy is refused from now on.
+    Answers (printer with its token, saved)."""
+    with _LOCK:
+        p = _printer_or_refuse(pid)
+        p["token"] = _new_token()
+        p["token_at"] = _now()
+        _SEEN.pop(p["id"], None)
+        saved = _save_printers()
+        _log(f"🖨️ Label printer “{state.esc(p['name'])}” has a new token: its helper needs it, from "
+             f"Settings, before it can print again.", "WARNING", "ffaa00")
+        return dict(p), saved
+
+
+def remove_printer(pid):
+    """Take a printer off the list. Its waiting jobs are cancelled (their labels stay
+    in the print queue); a job it had taken becomes unsure, since FCC can no longer
+    hear whether it printed. Answers {name, cancelled, unsure, saved}."""
+    global _PRINTERS
+    with _LOCK:
+        p = _printer_or_refuse(pid)
+        _PRINTERS = [x for x in _PRINTERS if x["id"] != p["id"]]
+        _SEEN.pop(p["id"], None)
+        now = _now()
+        cancelled = unsure = 0
+        for j in _JOBS:
+            if j["printer"] != p["id"]:
+                continue
+            if j["state"] == "waiting":
+                j.update(state="cancelled", done_at=now,
+                         words="Its label printer was taken off FCC's list before it printed.")
+                cancelled += 1
+            elif j["state"] == "taken":
+                j.update(state="unsure", words="Its label printer was taken off FCC's list while it had "
+                                               "the job, so FCC can't hear whether it printed.")
+                unsure += 1
+        saved = _save_printers()
+        if cancelled or unsure:
+            _save_jobs()
+        more = []
+        if cancelled:
+            more.append(f"{cancelled} waiting job{'s' if cancelled != 1 else ''} cancelled")
+        if unsure:
+            more.append(f"{unsure} job{'s' if unsure != 1 else ''} it had taken now unsure")
+        tail = (": " + " and ".join(more) + " (their labels are still in the print queue)") if more else ""
+        _log(f"🖨️ Label printer “{state.esc(p['name'])}” taken off the list{tail}.")
+        return {"name": p["name"], "cancelled": cancelled, "unsure": unsure, "saved": saved}
+
+
+# --- jobs --------------------------------------------------------------------
+
+def _job(jid):
+    for j in _JOBS:
+        if j["id"] == jid:
+            return j
+    return None
+
+
+def _job_or_refuse(jid):
+    j = _job(jid) if isinstance(jid, str) else None
+    if j is None:
+        raise Refused("no_job", "FCC has no such print job (it may have been cleared from the list).", 404)
+    return j
+
+
+def public(job):
+    """A job as the page and the helper read it."""
+    out = {k: job[k] for k in ("id", "printer", "printer_name", "kind", "state", "attempt",
+                               "made_at", "taken_at", "done_at", "words")}
+    out["labels"] = [dict(i) for i in job["labels"]]
+    return out
+
+
+def _busy_keys(but=None):
+    """The labels some open job holds: key -> job."""
+    busy = {}
+    for j in _JOBS:
+        if j["id"] != but and j["state"] in OPEN_STATES:
+            for item in j["labels"]:
+                busy[_key(item)] = j
+    return busy
+
+
+def _sweep():
+    """A job taken longer than TAKEN_TIMEOUT_S ago with no report becomes unsure, said
+    once in the Activity Log. Called under _LOCK by every read and change."""
+    now = _now()
+    changed = []
+    for j in _JOBS:
+        if j["state"] == "taken" and j["taken_at"] is not None and now - j["taken_at"] > TAKEN_TIMEOUT_S:
+            j.update(state="unsure",
+                     words=f"Its helper took it and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
+                           f"whether it printed.")
+            changed.append(j)
+    if changed:
+        _save_jobs()
+        for j in changed:
+            _log(f"⚠️ Label printer “{state.esc(j['printer_name'])}” took {_count(len(j['labels']))} "
+                 f"({state.esc(_names(j['labels']))}) and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
+                 f"whether they printed. FCC won't send them again by itself: in the print queue, say "
+                 f"whether they printed.", "WARNING", "ffaa00")
+
+
+def jobs(most_finished=20):
+    """Every open job and the newest finished ones, newest first."""
+    with _LOCK:
+        _sweep()
+        open_ = [j for j in _JOBS if j["state"] in OPEN_STATES]
+        done = [j for j in _JOBS if j["state"] not in OPEN_STATES]
+        done.sort(key=lambda j: j["done_at"] or j["made_at"] or 0, reverse=True)
+        open_.sort(key=lambda j: j["made_at"] or 0, reverse=True)
+        return [public(j) for j in open_ + done[:most_finished]]
+
+
+def make_jobs(printer_id, keys):
+    """Make print jobs of the queued labels these keys name, for one printer: one job
+    per label size, in the order the keys came. A key FCC's queue doesn't hold, or that
+    an open job holds already, is left out and named. Answers (jobs, not_queued,
+    in_job)."""
+    if not isinstance(keys, list) or not keys:
+        raise Refused("no_labels", "Nothing to print: the request named no labels.")
+    if len(keys) > MAX_KEYS:
+        raise Refused("too_many_labels", f"FCC prints {MAX_KEYS} labels at most in one go.")
+    with _LOCK:
+        _sweep()
+        p = _printer_or_refuse(printer_id)
+        queued = {}
+        for item in print_queue_store.snapshot()[0]:
+            clean = print_queue_store._clean(item)
+            if clean is not None:
+                queued[_key(clean)] = clean
+        busy = _busy_keys()
+        wanted, not_queued, in_job, seen = [], [], [], set()
+        for k in keys:
+            if isinstance(k, bool) or not isinstance(k, (str, int)):
+                continue
+            k = str(k)
+            if k in seen:
+                continue
+            seen.add(k)
+            if k not in queued:
+                not_queued.append(k)
+            elif k in busy:
+                in_job.append(k)
+            else:
+                wanted.append(queued[k])
+        groups = {}
+        for item in wanted:
+            groups.setdefault(_kind_of(item), []).append(item)
+        made = []
+        now = _now()
+        ids = {j["id"] for j in _JOBS}
+        for kind in KINDS:
+            labels = groups.get(kind) or []
+            while labels:
+                chunk, labels = labels[:MAX_LABELS_PER_JOB], labels[MAX_LABELS_PER_JOB:]
+                jid = "lj-" + secrets.token_hex(5)
+                while jid in ids:
+                    jid = "lj-" + secrets.token_hex(5)
+                ids.add(jid)
+                job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": kind,
+                       "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
+                       "made_at": now, "taken_at": None, "done_at": None, "words": ""}
+                _JOBS.append(job)
+                made.append(job)
+        if made:
+            _save_jobs()
+            for job in made:
+                _log(f"🖨️ {_count(len(job['labels']))} sent to the label printer “{state.esc(p['name'])}”: "
+                     f"{state.esc(_names(job['labels']))}.")
+        return [public(j) for j in made], not_queued, in_job
+
+
+def take_next(printer):
+    """The helper of this printer asks for work: the oldest waiting job for it, now
+    taken (its attempt counted), or None. A label taken off the print queue since the
+    job was made (sent to P-touch, or removed) is left out of it; a job left with no
+    label is cancelled, and the next one is taken."""
+    with _LOCK:
+        now = _now()
+        _SEEN[printer["id"]] = now
+        _sweep()
+        while True:
+            waiting = [j for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting"]
+            if not waiting:
+                return None
+            job = min(waiting, key=lambda j: j["made_at"] or 0)
+            queued = print_queue_store.keys()
+            kept = [i for i in job["labels"] if _key(i) in queued]
+            if not kept:
+                job.update(state="cancelled", done_at=now,
+                           words="None of its labels were in the print queue any more when its printer "
+                                 "asked for it.")
+                _save_jobs()
+                continue
+            job["labels"] = kept
+            job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, words="")
+            _save_jobs()
+            return public(job)
+
+
+def report(printer, jid, attempt, printed, words=""):
+    """The helper says how its job went. Printed: its labels leave the print queue
+    (those still in it). Failed: they stay, with the helper's words. A report of
+    another printer's job, of an earlier try, or of a job no longer taken changes
+    nothing. Answers (job, keys taken off the queue)."""
+    with _LOCK:
+        _SEEN[printer["id"]] = _now()
+        job = _job(jid) if isinstance(jid, str) else None
+        if job is None or job["printer"] != printer["id"]:
+            raise Refused("no_job", "FCC has no such job for this printer.", 404)
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt != job["attempt"]:
+            raise Refused("old_attempt", "That report is for an earlier try of this job, so FCC "
+                          "changed nothing.", 409)
+        if job["state"] not in ("taken", "unsure"):
+            raise Refused("not_taken", f"That job is {job['state']} already, so FCC changed nothing.", 409)
+        now = _now()
+        pname = state.esc(job["printer_name"])
+        if printed is True:
+            removed = print_queue_store.remove([_key(i) for i in job["labels"]])
+            job.update(state="printed", done_at=now, words="")
+            _save_jobs()
+            _log(f"🖨️ Label printer “{pname}” printed {_count(len(job['labels']))}: "
+                 f"{state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
+            return public(job), removed
+        why = _clean_words(words) or "Its helper didn't say why."
+        job.update(state="failed", done_at=now, words=why)
+        _save_jobs()
+        _log(f"⚠️ Label printer “{pname}” couldn't print {_count(len(job['labels']))} "
+             f"({state.esc(_names(job['labels']))}): {state.esc(why)} They are still in the print queue.",
+             "WARNING", "ffaa00")
+        return public(job), []
+
+
+def cancel(jid):
+    """A person cancels a job that is waiting, or one FCC is unsure of (they say it
+    didn't print). Its labels stay in the print queue."""
+    with _LOCK:
+        _sweep()
+        job = _job_or_refuse(jid)
+        if job["state"] not in ("waiting", "unsure"):
+            raise Refused("not_cancellable", _cant_words(job, "cancelled"), 409)
+        was = job["state"]
+        job.update(state="cancelled", done_at=_now(),
+                   words="Cancelled before it printed." if was == "waiting" else "Cancelled: you said it didn't print.")
+        _save_jobs()
+        _log(f"🖨️ Print job for “{state.esc(job['printer_name'])}” cancelled ({_count(len(job['labels']))}: "
+             f"{state.esc(_names(job['labels']))}); they are still in the print queue.")
+        return public(job)
+
+
+def mark_printed(jid):
+    """A person says a job FCC is unsure of did print: its labels leave the print queue.
+    Answers (job, keys taken off the queue)."""
+    with _LOCK:
+        _sweep()
+        job = _job_or_refuse(jid)
+        if job["state"] != "unsure":
+            raise Refused("not_unsure", _cant_words(job, "marked printed"), 409)
+        removed = print_queue_store.remove([_key(i) for i in job["labels"]])
+        job.update(state="printed", done_at=_now(), words="You said it printed.")
+        _save_jobs()
+        _log(f"🖨️ You said label printer “{state.esc(job['printer_name'])}” printed "
+             f"{_count(len(job['labels']))}: {state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
+        return public(job), removed
+
+
+def again(jid):
+    """A person prints a job again (one that failed, was cancelled, or FCC is unsure
+    of): it waits for its printer once more, with only the labels the print queue still
+    holds and no other open job holds."""
+    with _LOCK:
+        _sweep()
+        job = _job_or_refuse(jid)
+        if job["state"] not in ("failed", "cancelled", "unsure"):
+            raise Refused("not_again", _cant_words(job, "printed again"), 409)
+        _printer_or_refuse(job["printer"])
+        queued = print_queue_store.keys()
+        busy = _busy_keys(but=job["id"])
+        kept = [i for i in job["labels"] if _key(i) in queued and _key(i) not in busy]
+        if not kept:
+            raise Refused("nothing_left", "None of its labels are in the print queue now, or another print "
+                          "job has them, so there is nothing to print again.", 409)
+        job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, done_at=None, words="")
+        _save_jobs()
+        _log(f"🖨️ Printing {_count(len(kept))} again on “{state.esc(job['printer_name'])}”: "
+             f"{state.esc(_names(kept))}.")
+        return public(job)
+
+
+def _cant_words(job, verb):
+    said = {"waiting": "is waiting for its printer", "taken": "is with its printer now",
+            "printed": "has printed", "failed": "failed", "cancelled": "was cancelled",
+            "unsure": "may have printed"}.get(job["state"], job["state"])
+    return f"That job {said}, so it can't be {verb}."
+
+
+load()

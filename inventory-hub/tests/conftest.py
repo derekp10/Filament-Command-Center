@@ -99,7 +99,7 @@ DEV_LOCATIONS_FILE = os.path.join(_HUB_DIR, "data", "locations.json")
 # reading it goes here too.
 _READS_FCC_DATA_DIR = ("locations_db", "cancel_fetch_store", "cancel_review_store",
                        "print_deduct_ledger", "print_tracker_store", "attr_migration",
-                       "archive_takeoff", "weigh_stamps", "print_queue_store")
+                       "archive_takeoff", "weigh_stamps", "print_queue_store", "label_jobs")
 _DATA_DIR_ROOT = os.path.join(tempfile.gettempdir(), "fcc-pytest-data")
 _DATA_DIR_MAX_AGE_S = 24 * 3600
 # What a dev locations.json that won't parse is copied as: JSON that won't parse
@@ -3998,6 +3998,24 @@ def _isolate_weigh_stamps_store(tmp_path, monkeypatch):
     if hasattr(weigh_stamps, "_UNREADABLE_SAID"):
         # Group 66.10 review (A4): a store it couldn't read is said once per process.
         monkeypatch.setattr(weigh_stamps, "_UNREADABLE_SAID", set())
+
+
+@pytest.fixture(autouse=True)
+def _isolate_label_jobs_store(tmp_path, monkeypatch):
+    """Group 70b.3: each test gets its own label printers and print jobs (label_jobs),
+    both files in its own tmp_path and nothing in memory, so a printer or job one test
+    makes never reaches the next. Host-side only, as above."""
+    try:
+        import label_jobs  # type: ignore
+    except ImportError:  # pragma: no cover - backend not importable in this env
+        return
+    monkeypatch.setattr(label_jobs, "_PRINTERS_PATH", str(tmp_path / "label_printers.json"))
+    monkeypatch.setattr(label_jobs, "_JOBS_PATH", str(tmp_path / "label_jobs.json"))
+    monkeypatch.setattr(label_jobs, "_UNREADABLE", {})
+    monkeypatch.setattr(label_jobs, "_SAID", set())
+    monkeypatch.setattr(label_jobs, "_SEEN", {})
+    monkeypatch.setattr(label_jobs, "_PRINTERS", [])
+    monkeypatch.setattr(label_jobs, "_JOBS", [])
 
 
 @pytest.fixture(autouse=True)
