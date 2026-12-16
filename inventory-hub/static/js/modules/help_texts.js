@@ -283,14 +283,44 @@
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
+            '🖨️ Print labels… shows each label as it will print and sends them to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each leaves the queue once its printer says it printed; one that didn\'t print stays.',
             '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
             'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
-            'Queueing a label also lists it in the 🏷️ Label Backlog, and sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
+            'Queueing a label also lists it in the 🏷️ Label Backlog, and printing or sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
             'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
-            'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the send had written, and the labels stay in the queue. Close it there, then send again.',
-            'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and sending again writes only the labels still in the queue, so no label is added to a file twice.',
         ],
+        sections: [{
+            title: '🖨️ Print jobs',
+            when: '#queue-label-jobs',
+            lines: [
+                'Each print job says where it is: waiting for its printer, printing, printed, or didn\'t print and why (out of tape, say). Cancel stops one its printer hasn\'t taken yet, and Print again sends a failed one again.',
+                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print.',
+            ],
+        }, {
+            title: '📄 When a CSV send goes wrong',
+            when: '#btn-queue-send',
+            lines: [
+                'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the send had written, and the labels stay in the queue. Close it there, then send again.',
+                'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and sending again writes only the labels still in the queue, so no label is added to a file twice.',
+            ],
+        }],
+    });
+
+    // Group 70b.3: the print queue's 🖨️ Print labels window (inv_label_print.js).
+    help({
+        key: 'label-print',
+        title: 'Print labels',
+        match: { overlay: 'fcc-label-print' },
+        lines: [
+            'Each label in the print queue, drawn as it will print, with its length. A place prints its own label and one for each of its slots.',
+            'Printer: the label printer to print on. This browser remembers the one it last printed on. Under it, whether that printer\'s helper (the small program on the PC the printer is plugged into) is running: the labels wait for it either way.',
+            "Look: New look, or Today's templates (the labels P-touch Editor prints). It starts on the Label look setting, and a pick here is for this print only. Places and their slots print in today's look either way.",
+            'A note under a label says when its words only just fit, or when a character isn\'t in the label\'s font and prints as ?. A label whose spool or filament is no longer in Spoolman won\'t print, and leaves the queue.',
+            'Print sends them all. Each label leaves the queue once its printer says it printed; the print queue window lists the job while it prints, and says why when it didn\'t.',
+            'A scan closes this window and goes on as a scan.',
+        ],
+        scopes: ['Print Labels'],
     });
 
     help({

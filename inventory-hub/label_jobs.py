@@ -36,7 +36,7 @@ the next change sets the file aside (renamed .unreadable-<time>). A write that f
 one WARNING in hub.log. FCC_DATA_DIR (Group 45.9, set only by a host test run) puts
 both files in that run's own folder. They are read once, at import.
 
-Python 3.9 runtime (the container image): keep syntax 3.9-safe.
+Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
 from __future__ import annotations
 

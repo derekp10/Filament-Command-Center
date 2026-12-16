@@ -9,7 +9,7 @@ and say how it went. A helper sends its printer's token as `Authorization: Beare
 a request with no token FCC knows gets nothing (401 / 403, in words the helper shows).
 The work, and the rules, are label_jobs.py's.
 
-Python 3.9 runtime (the container image): keep syntax 3.9-safe.
+Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
 import time
 

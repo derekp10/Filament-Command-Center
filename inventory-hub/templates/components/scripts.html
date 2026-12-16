@@ -52,6 +52,9 @@
 <script src="{{ url_for('static', filename='js/modules/inv_vendor_merge.js') }}?v=1.8"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=1.1"></script>
+<!-- Group 70b.3: 🖨️ Print labels (the print queue's preview, its print jobs, and Settings'
+     label printers). After inv_queue.js, whose window.labelQueue it reads at a press. -->
+<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=1.0"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_backlog.js') }}?v=1.2"></script>
 
@@ -73,7 +76,7 @@
 <!-- Group 58 (Derek's answers of 2026-11-03, A2): 🔎 Find a spool, opened over the
      audit panel (its button and its / key). -->
 <script src="{{ url_for('static', filename='js/modules/inv_audit_find.js') }}?v=1.2"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=3.8"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=3.9"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_weigh_out.js') }}?v=2.12"></script>
 
 <!-- Phase 3: Quick-Swap. It reads state.printerMap (cached by inv_loc_mgr.js's
@@ -91,7 +94,7 @@
 <script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.9"></script>
 <!-- Group 55.3: the in-app help's words, one entry per daily dialog. After
      shortcuts_registry.js, whose window.registerHelp each entry calls. -->
-<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.4"></script>
+<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=2.5"></script>
 <!-- Shared drag-to-park engine for the search FAB + Activity-Log pill. Must load
      before fab_drag.js, which wires both affordances to window.makeDraggablePill. -->
 <script src="{{ url_for('static', filename='js/modules/draggable_pill.js') }}?v=1.2"></script>
@@ -99,7 +102,7 @@
      21.1 + movable log pill 2026-06-15). Loads after inv_search.js (SearchEngine),
      shortcuts_registry.js (registerShortcut), and draggable_pill.js. -->
 <script src="{{ url_for('static', filename='js/modules/fab_drag.js') }}?v=1.5"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_config.js') }}?v=1.5"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_config.js') }}?v=1.6"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_settings.js') }}?v=1.9"></script>
 <!-- Readability (2026-10-21): the per-browser Text size, changed live from
      Settings -> 🖥️ This Browser. dashboard.html's <head> applies the stored size

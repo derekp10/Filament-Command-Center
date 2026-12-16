@@ -18,6 +18,16 @@
                 </div>
 
                 <ul id="queue-list-items" class="list-group list-group-flush mb-3 rounded border border-secondary"></ul>
+
+                <!-- Group 70b.3: FCC prints the labels itself, on a label printer whose helper
+                     runs on the PC it is plugged into (inv_label_print.js). The print jobs are
+                     listed under the button while this window is up. -->
+                <div class="d-grid mb-2">
+                    <button type="button" class="btn btn-primary fw-bold" id="btn-queue-print"
+                        title="Shows each label as it prints, then sends them to a label printer."
+                        onclick="openLabelPrint({ opener: this, byKey: event.detail === 0 })">🖨️ Print labels…</button>
+                </div>
+                <div id="queue-label-jobs" class="mb-3" aria-live="polite" hidden></div>
                 
                 <div class="form-check form-switch mb-3 p-2 border border-secondary rounded bg-dark text-white">
                     <input class="form-check-input ms-0 me-2" type="checkbox" id="chk-overwrite-csv" checked>

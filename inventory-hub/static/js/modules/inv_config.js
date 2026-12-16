@@ -54,6 +54,8 @@ console.log("🚀 Loaded Module: CONFIG");
         handle.panel.querySelector('[data-dc="no"]').addEventListener('click', () => answer(false));
         handle.panel.querySelector('[data-dc="yes"]').addEventListener('click', () => answer(true));
     });
+    // Group 70b.3: Settings' label printers ask the same way (New token…, Remove…).
+    window.settingsDangerConfirm = _dangerConfirm;
 
     window.openConfigModal = () => {
         const el = document.getElementById('configModal');
@@ -88,6 +90,8 @@ console.log("🚀 Loaded Module: CONFIG");
         if (window.renderConfigSettings) window.renderConfigSettings();
         // L18 Phase 3 — the printer_map (toolhead) editor.
         if (window.renderPrinterMap) window.renderPrinterMap();
+        // Group 70b.3 — the label printers (inv_label_print.js).
+        if (window.renderLabelPrinters) window.renderLabelPrinters();
         // L18 Phase 4 — wire the import/export controls (once).
         if (window.wireImportExport) window.wireImportExport();
         window.modals.configModal.show();

@@ -3719,6 +3719,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     // Group 69.1: nor does the Unknown list's 📦 Archive lost spools (its question, when it is
     // up, holds every scan above). A scanner's second read of the Cancel that closed that
     // question is dropped here, the window and its ticks kept (the review of Group 69, D3).
+    // Group 70b.3: nor does the print queue's 🖨️ Print labels window.
+    if (window.closeLabelPrintForScan) window.closeLabelPrintForScan();
     if (window.closeLostArchiveForScan && window.closeLostArchiveForScan(upper, capturedAt) === 'kept') {
         if (window.logClientEvent) window.logClientEvent(
             `ℹ️ A second read of "${escLog(text)}" was ignored: the Archive lost spools window stays open`, 'INFO');
