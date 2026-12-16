@@ -104,6 +104,130 @@ def label_words(filament, swatch=False):
     return words
 
 
+def spool_label_row(raw_data, item_id):
+    """The spool label CSV's row for one spool record (`raw_data`, Spoolman's spool with
+    its filament nested). Group 70b.2: FCC's own drawn labels read the same row
+    (label_render), so a label FCC draws says what P-touch's would. Raises on a record
+    it can't make a row of, as the send's own code did."""
+    row_data = {}
+    fil_data = raw_data.get('filament', {})
+    vendor_data = fil_data.get('vendor', {})
+    fil_extra = fil_data.get('extra', {})
+
+    row_data['ID'] = item_id
+    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+    raw_material = fil_data.get('material', 'Unknown')
+    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+    hex_val = get_best_hex(fil_data)
+    row_data['Hex'] = hex_val
+    r, g, b = hex_to_rgb(hex_val)
+    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+    # Group 70.1: Spoolman answers a spool whose weight it can't work out
+    # with "remaining_weight": null, which made every spool label of the
+    # send fail (None has no :.0f). Its label leaves the column blank.
+    left = raw_data.get('remaining_weight', 0)
+    row_data['Weight'] = (f"{left:.0f}g" if isinstance(left, (int, float))
+                          and not isinstance(left, bool) else "")
+    row_data['QR_Code'] = f"ID:{item_id}"
+
+    flat_data = flatten_json(raw_data)
+    for k, v in flat_data.items():
+        if k not in row_data: row_data[k] = v
+    return row_data
+
+
+def filament_label_row(raw_data, item_id):
+    """The swatch label CSV's row for one filament record (Group 70b.2: label_render
+    reads it too). Raises on a record it can't make a row of."""
+    row_data = {}
+    fil_data = raw_data
+    vendor_data = raw_data.get('vendor', {})
+    fil_extra = raw_data.get('extra', {})
+
+    row_data['ID'] = item_id
+    # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
+    # location modes already do); without this, emoji reach the
+    # P-touch swatch CSV unsanitized.
+    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+    raw_material = fil_data.get('material', 'Unknown')
+    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+    hex_val = get_best_hex(fil_data)
+    row_data['Hex'] = hex_val
+    r, g, b = hex_to_rgb(hex_val)
+    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+
+    # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
+    # test `is not None`, not falsiness, so it prints '0°C' not blank.
+    t_noz = fil_data.get('settings_extruder_temp')
+    row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
+    t_bed = fil_data.get('settings_bed_temp')
+    row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
+    dens = fil_data.get('density')
+    row_data['Density'] = f"{dens} g/cm³" if dens else ""
+    row_data['QR_Code'] = f"FIL:{item_id}"
+
+    flat_data = flatten_json(raw_data)
+    for k, v in flat_data.items():
+        if k not in row_data: row_data[k] = v
+    return row_data
+
+
+def location_label_name(item_id, loc_data):
+    """The name a location label prints: its locations.json row's Name, else the name of
+    Spoolman's location of that id, else the id itself (the location CSV's rule; Group
+    70b.2: label_render's callers read it too)."""
+    if loc_data:
+        return loc_data.get('Name', 'Unknown')
+    sm_url, _ = config_loader.get_api_urls()
+    try:
+        resp = requests.get(f"{sm_url}/api/v1/location/{item_id}", timeout=2)
+        if resp.ok:
+            s_data = resp.json()
+            return s_data.get('name', str(item_id))
+        return str(item_id)
+    except:
+        return str(item_id)
+
+
+def location_label_rows(location_id, name, loc_data):
+    """A location label's CSV row, and its slot labels' rows when its locations.json row
+    (`loc_data`) holds more than one spool: (row, [slot rows]). Group 70b.2: label_render's
+    callers read them too."""
+    row_data = {}
+    row_data['LocationID'] = location_id
+    row_data['Name'] = name
+    # [ALEX FIX] Enforce LOC: prefix for Location QR Codes
+    row_data['QR_Code'] = f"LOC:{location_id}"
+
+    # --- CLEAN NAME & SLOT GENERATION ---
+    clean_name = sanitize_label_text(name)
+    row_data['Cleaned_Name'] = clean_name
+
+    max_spools = 0
+    if loc_data:
+        for k, v in loc_data.items():
+            if k.strip().lower() == 'max spools':
+                try: max_spools = int(v)
+                except: max_spools = 0
+                break
+
+    # [ALEX FIX] Removed the DUPLICATE "Slot Generation" block that was here.
+    # [ALEX FIX] Added "Slot" column logic.
+    slots = []
+    if max_spools > 1:
+        for i in range(1, max_spools + 1):
+            slots.append({
+                "LocationID": location_id,
+                "Slot": f"Slot {i}", # <--- NEW FIELD
+                "Name": f"{name} Slot {i}",
+                "Cleaned_Name": f"{clean_name} Slot {i}",
+                "QR_Code": f"LOC:{location_id}:SLOT:{i}"
+            })
+    return row_data, slots
+
+
 def sanitize_label_text(text):
     if not isinstance(text, str): return str(text)
     # 🛠️ EMOJI TRANSLATION MAP — keys are the BARE base code points. Each is
@@ -425,30 +549,7 @@ def _print_batch(data):
                     unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
                     break
                 try:
-                    fil_data = raw_data.get('filament', {})
-                    vendor_data = fil_data.get('vendor', {})
-                    fil_extra = fil_data.get('extra', {})
-
-                    row_data['ID'] = item_id
-                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                    raw_material = fil_data.get('material', 'Unknown')
-                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                    hex_val = get_best_hex(fil_data)
-                    row_data['Hex'] = hex_val
-                    r, g, b = hex_to_rgb(hex_val)
-                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
-                    # Group 70.1: Spoolman answers a spool whose weight it can't work out
-                    # with "remaining_weight": null, which made every spool label of the
-                    # send fail (None has no :.0f). Its label leaves the column blank.
-                    left = raw_data.get('remaining_weight', 0)
-                    row_data['Weight'] = (f"{left:.0f}g" if isinstance(left, (int, float))
-                                          and not isinstance(left, bool) else "")
-                    row_data['QR_Code'] = f"ID:{item_id}"
-
-                    flat_data = flatten_json(raw_data)
-                    for k, v in flat_data.items():
-                        if k not in row_data: row_data[k] = v
+                    row_data = spool_label_row(raw_data, item_id)
                 except Exception as e:
                     state.logger.error(f"Label CSV: couldn't make spool {item_id}'s label row: {e}")
                     unread.append((raw_ids, "its record couldn't be made into a label"))
@@ -456,53 +557,12 @@ def _print_batch(data):
 
             # === LOCATION MODE (HYBRID LOOKUP) ===
             elif mode == 'location':
-                # 1. Try Local CSV
+                # 1. Try Local CSV, 2. Spoolman's location of that id, 3. the id itself
                 loc_data = loc_lookup.get(str(item_id))
-
-                if loc_data:
-                    name = loc_data.get('Name', 'Unknown')
-                else:
-                    # 2. Try Spoolman API (Fallback)
-                    sm_url, _ = config_loader.get_api_urls()
-                    try:
-                        resp = requests.get(f"{sm_url}/api/v1/location/{item_id}", timeout=2)
-                        if resp.ok:
-                            s_data = resp.json()
-                            name = s_data.get('name', str(item_id))
-                        else:
-                            name = str(item_id)
-                    except:
-                        name = str(item_id)
-
+                name = location_label_name(item_id, loc_data)
                 location_id = raw_ids[0]
-                row_data['LocationID'] = location_id
-                row_data['Name'] = name
-                # [ALEX FIX] Enforce LOC: prefix for Location QR Codes
-                row_data['QR_Code'] = f"LOC:{location_id}"
-
-                # --- CLEAN NAME & SLOT GENERATION ---
-                clean_name = sanitize_label_text(name)
-                row_data['Cleaned_Name'] = clean_name
-
-                max_spools = 0
-                if loc_data:
-                    for k, v in loc_data.items():
-                        if k.strip().lower() == 'max spools':
-                            try: max_spools = int(v)
-                            except: max_spools = 0
-                            break
-
-                # [ALEX FIX] Removed the DUPLICATE "Slot Generation" block that was here.
-                # [ALEX FIX] Added "Slot" column logic.
-                if max_spools > 1:
-                    for i in range(1, max_spools + 1):
-                        slots_to_print.append({
-                            "LocationID": location_id,
-                            "Slot": f"Slot {i}", # <--- NEW FIELD
-                            "Name": f"{name} Slot {i}",
-                            "Cleaned_Name": f"{clean_name} Slot {i}",
-                            "QR_Code": f"LOC:{location_id}:SLOT:{i}"
-                        })
+                row_data, slot_rows = location_label_rows(location_id, name, loc_data)
+                slots_to_print.extend(slot_rows)
 
                 items_to_print.append(row_data)
                 written_ids.extend(raw_ids)
@@ -518,36 +578,7 @@ def _print_batch(data):
                     unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
                     break
                 try:
-                    fil_data = raw_data
-                    vendor_data = raw_data.get('vendor', {})
-                    fil_extra = raw_data.get('extra', {})
-
-                    row_data['ID'] = item_id
-                    # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
-                    # location modes already do); without this, emoji reach the
-                    # P-touch swatch CSV unsanitized.
-                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                    raw_material = fil_data.get('material', 'Unknown')
-                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                    hex_val = get_best_hex(fil_data)
-                    row_data['Hex'] = hex_val
-                    r, g, b = hex_to_rgb(hex_val)
-                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
-
-                    # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
-                    # test `is not None`, not falsiness, so it prints '0°C' not blank.
-                    t_noz = fil_data.get('settings_extruder_temp')
-                    row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
-                    t_bed = fil_data.get('settings_bed_temp')
-                    row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
-                    dens = fil_data.get('density')
-                    row_data['Density'] = f"{dens} g/cm³" if dens else ""
-                    row_data['QR_Code'] = f"FIL:{item_id}"
-
-                    flat_data = flatten_json(raw_data)
-                    for k, v in flat_data.items():
-                        if k not in row_data: row_data[k] = v
+                    row_data = filament_label_row(raw_data, item_id)
                 except Exception as e:
                     state.logger.error(f"Label CSV: couldn't make filament {item_id}'s label row: {e}")
                     unread.append((raw_ids, "its record couldn't be made into a label"))
