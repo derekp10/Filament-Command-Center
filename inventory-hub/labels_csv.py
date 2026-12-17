@@ -56,7 +56,61 @@ def get_smart_type(material, extra_data):
     parts = clean_attrs + ([material] if material else [])
     return ' '.join(parts)
 
+# A filament name "Family (Maker's name)": one pair of brackets, at its end.
+_NAME_BRACKETS = re.compile(r'^\s*(?P<family>[^()]*?[^()\s])\s*\(\s*(?P<maker>[^()]*?)\s*\)\s*$')
+_NAME_WORDS = re.compile(r'[^\W\d_]+')
+
+
+def _tag_key(text):
+    return ' '.join(str(text).lower().split())
+
+
+def _colour_from_name(name, extra):
+    """What a label prints for the colour of a filament with no Original Color.
+
+    Derek names filaments "Family (Maker's name)", the colour family first so
+    Spoolman's lists sort and filter by it, and puts some of a filament's tags in the
+    brackets too, since Spoolman can't filter or sort on a tag (2026-12-16: "Including
+    the tags was a way to get the color and some of the tags into the list of
+    colors"). On a label that made the colour long, so small ("the color can be a bit
+    on the small side"). Two rules, each true of any name (his pick (a), over taking
+    the brackets always: "I don't want to get too crazy here with the names and trying
+    to figure it out, when it only works for this instance, and could break others"):
+
+    - a piece of the brackets, between commas, that is one of the filament's own tags
+      is left out, since the type line prints the tags ("Blue (Gradient Blue-Purple,
+      Transparent, High Speed)" with those two tags is "Blue (Gradient Blue-Purple)"),
+      and brackets with nothing left print the colour before them ("Blue (Matte)" with
+      the tag Matte is "Blue");
+    - brackets that repeat a word of the colour before them and add words of their own
+      are the colour alone ("Black (Galaxy Black)" is "Galaxy Black", while "Galaxy
+      Black (Black)" adds nothing and stays whole).
+
+    Any other name prints as it is ("White (Marble Cement Gray)"): its Original Color
+    is what says a shorter colour for its label."""
+    m = _NAME_BRACKETS.match(name)
+    if not m:
+        return name
+    family, maker = m.group('family'), m.group('maker')
+    raw = extra.get('filament_attributes', '[]') if isinstance(extra, dict) else '[]'
+    tags = set(_tag_key(clean_string(t)) for t in spoolman_api._parse_filament_attrs_value(raw) if t)
+    pieces = [p.strip() for p in maker.split(',') if p.strip()]
+    kept = [p for p in pieces if _tag_key(p) not in tags]
+    if not kept:
+        return family
+    left = ', '.join(kept)
+    family_words = set(w.lower() for w in _NAME_WORDS.findall(family))
+    left_words = set(w.lower() for w in _NAME_WORDS.findall(left))
+    if family_words & left_words and left_words - family_words:
+        return left
+    if len(kept) == len(pieces):
+        return name
+    return '%s (%s)' % (family, left)
+
+
 def get_color_name(item_data):
+    """The colour a label prints: the filament's Original Color, else its name, read by
+    _colour_from_name (Group 70b, 2026-12-16)."""
     extra = item_data.get('extra', {})
     if 'original_color' in extra:
         val = clean_string(extra['original_color'])
@@ -64,7 +118,8 @@ def get_color_name(item_data):
     # 28.A3 — quote-strip the name fallback too (symmetry with the
     # original_color path); a JSON-quoted filament name would otherwise print
     # with literal quotes on the label.
-    return clean_string(item_data.get('name', 'Unknown'))
+    name = clean_string(item_data.get('name', 'Unknown'))
+    return _colour_from_name(name, extra) if isinstance(name, str) else name
 
 def get_best_hex(item_data):
     extra = item_data.get('extra', {})
