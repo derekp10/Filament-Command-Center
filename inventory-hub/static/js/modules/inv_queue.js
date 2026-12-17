@@ -238,6 +238,18 @@ const _queueEsc = (s) => (window.escHtml ? window.escHtml(s) : String(s == null 
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 const _unquote = (v) => String(v == null ? '' : v).trim().replace(/^"(.*)"$/, '$1');
 const _storedQueueText = (item) => String(item.display || '').replace(/^\s*#\d+\s*(?:[-–:]\s*)?/, '').trim();
+// Group 70b.6 (Derek, 2026-12-16: "I printed 1, 2, or 3 of the same label at any one
+// time to use in different locations"): how many of a queued label print, as FCC keeps
+// it (print_queue_store.copies_of): 1 unless its `copies` says more, at most QUEUE_MAX_COPIES.
+const QUEUE_MAX_COPIES = 10;
+const _queueCopies = (item) => {
+    const n = Number(item && item.copies);
+    return Number.isInteger(n) && n > 1 ? Math.min(n, QUEUE_MAX_COPIES) : 1;
+};
+window.queueCopiesOf = (key) => {
+    const item = labelQueue.find(i => _queueKey(i) === String(key));
+    return item ? _queueCopies(item) : 1;
+};
 
 const _queueRowHtml = (item, index) => {
     const type = item.type || 'spool';
@@ -264,11 +276,25 @@ const _queueRowHtml = (item, index) => {
     }
     const icon = type === 'filament' ? '🧬' : (type === 'location' ? '📍' : '🧵');
     const idTag = type === 'location' ? '' : `<span class="text-info fw-bold me-2">#${_queueEsc(item.id)}</span>`;
+    const n = _queueCopies(item);
+    const name = _queueLabelName(item);
+    // Group 70b.6: − and + set how many of this label print (FCC's printing and 📄 Send alike).
+    const copies = `<span class="fcc-queue-copies d-inline-flex align-items-center flex-shrink-0 ms-2" role="group"
+                aria-label="${_queueEsc(`Copies of ${name}'s label`)}">
+                <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-queue-copies="-1"
+                    onclick="queueCopiesStep(this, -1)" title="One copy fewer"
+                    aria-label="${_queueEsc(`One copy fewer of ${name}'s label`)}"${n <= 1 ? ' disabled' : ''}>−</button>
+                <span class="fcc-queue-copy-n" title="${_queueEsc(`${n === 1 ? '1 copy' : `${n} copies`} of this label`)}">×${n}</span>
+                <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-queue-copies="1"
+                    onclick="queueCopiesStep(this, 1)" title="One more copy"
+                    aria-label="${_queueEsc(`One more copy of ${name}'s label`)}"${n >= QUEUE_MAX_COPIES ? ' disabled' : ''}>+</button>
+            </span>`;
     return `
         <li class="list-group-item bg-dark text-white border-secondary d-flex justify-content-between align-items-center fcc-queue-row"
             data-queue-key="${_queueEsc(_queueKey(item))}">
             <span class="d-flex align-items-center text-truncate">${swatch}<span class="me-2">${icon}</span>${idTag}<span class="fcc-queue-text text-truncate">${_queueEsc(text)}</span></span>
-            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" onclick="removeFromQueue(${index}, this)" title="Remove from the queue">❌</button>
+            <span class="d-flex align-items-center flex-shrink-0">${copies}
+            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" onclick="removeFromQueue(${index}, this)" title="Remove from the queue">❌</button></span>
         </li>`;
 };
 
@@ -283,7 +309,38 @@ const _renderQueueList = () => {
         return;
     }
     if (emptyMsg) emptyMsg.style.display = 'none';
+    // The keyboard stays on the same row's − or + through a redraw (a copies step draws
+    // the list again).
+    const a = document.activeElement;
+    const keep = a && list.contains(a) && a.dataset && a.dataset.queueCopies
+        ? { key: a.closest('[data-queue-key]') && a.closest('[data-queue-key]').getAttribute('data-queue-key'),
+            step: a.dataset.queueCopies } : null;
     list.innerHTML = labelQueue.map((item, index) => _queueRowHtml(item, index)).join('');
+    if (keep && keep.key) {
+        const row = Array.from(list.querySelectorAll('[data-queue-key]')).find(r => r.getAttribute('data-queue-key') === keep.key);
+        let btn = row && row.querySelector(`[data-queue-copies="${keep.step}"]`);
+        // A step that reached the end disables its button: the keyboard goes to the other one.
+        if (btn && btn.disabled) btn = row.querySelector(`[data-queue-copies="${keep.step === '1' ? '-1' : '1'}"]`);
+        if (btn) { try { btn.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
+    }
+};
+
+// Group 70b.6: one copy more or fewer of a queued label (its row's − and +), as FCC
+// keeps it. The page shows the new count at once, and FCC's answer is its queue.
+window.queueCopiesStep = (btn, step) => {
+    const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
+    const key = row ? row.getAttribute('data-queue-key') : null;
+    const item = key == null ? null : labelQueue.find(i => _queueKey(i) === key);
+    if (!item) return;
+    const n = Math.max(1, Math.min(QUEUE_MAX_COPIES, _queueCopies(item) + (step < 0 ? -1 : 1)));
+    if (n === _queueCopies(item)) return;
+    if (n > 1) item.copies = n; else delete item.copies;
+    window.updateQueueUI();
+    _queueOp('/api/state/queue/copies', { key, copies: n },
+        `FCC didn't answer, so ${_queueLabelName(item)}'s copies may not have changed. Check the 🛒 Queue.`)
+        .then((data) => {
+            if (data && data.success === false && data.msg) showToast(data.msg, 'warning', 7000);
+        });
 };
 
 // Reads what the open queue doesn't know yet, then redraws once.

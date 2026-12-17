@@ -12,7 +12,20 @@
             </div>
             
             <div class="modal-body bg-dark text-white">
-                
+
+                <!-- Group 70b.6 (Derek, 2026-12-16, (b)): Settings → 🖥️ This Browser → Label
+                     print buttons, here too, one click from the title bar: one setting, so the
+                     two can't disagree (inv_label_print.js keeps them in step). -->
+                <div class="fcc-queue-printpref mb-3 p-2 border border-secondary rounded">
+                    <label class="fw-bold mb-1 d-block" for="queue-print-pref">🖨️ on spools, filaments and places</label>
+                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="queue-print-pref"
+                        data-label-print-pref>
+                        <option value="Add the label to the print queue">Add the label to this queue</option>
+                        <option value="Print the label at once">Print the label at once</option>
+                    </select>
+                    <div class="fcc-queue-printpref-note mt-1">For this browser, as in ⚙️ Settings, under 🖥️ This Browser.</div>
+                </div>
+
                 <div id="queue-empty-msg" class="text-center text-info py-4" style="display:none;">
                     Your print queue is empty.<br>Go add some spools! 🧶
                 </div>

@@ -526,8 +526,13 @@ def _print_batch(data):
         body.update(more)
         return jsonify(body)
 
+    # Group 70b.6: a label queued for several copies is written that many times, so
+    # P-touch prints that many (each copy its row; a place's slot rows with it). An older
+    # page's send writes one of each, as it always did.
+    copies = {}
     if from_queue:
         queued = _queued_now(mode)
+        copies = _queued_copies(mode)
         not_queued.extend(key for key in order if key not in queued)
         order = [key for key in order if key in queued]
         if not order:
@@ -617,9 +622,10 @@ def _print_batch(data):
                 name = location_label_name(item_id, loc_data)
                 location_id = raw_ids[0]
                 row_data, slot_rows = location_label_rows(location_id, name, loc_data)
-                slots_to_print.extend(slot_rows)
+                n = copies.get(key, 1)
+                slots_to_print.extend(slot_rows * n)
 
-                items_to_print.append(row_data)
+                items_to_print.extend([row_data] * n)
                 written_ids.extend(raw_ids)
                 continue
 
@@ -639,8 +645,8 @@ def _print_batch(data):
                     unread.append((raw_ids, "its record couldn't be made into a label"))
                     break
 
-            # Append Spool/Filament rows
-            items_to_print.append(row_data)
+            # Append Spool/Filament rows, one per copy
+            items_to_print.extend([row_data] * copies.get(key, 1))
             written_ids.extend(raw_ids)
 
         gone_words = _gone_words(mode, gone)
@@ -959,6 +965,15 @@ def _fold(mode, raw):
         return ('loc', str(raw))
     n = _label_number(raw)
     return ('id', n) if n is not None else ('bad', str(raw))
+
+
+def _queued_copies(mode):
+    """How many of each label of this kind FCC's print queue holds now (its copies,
+    Group 70b.6), by the label folded."""
+    kind = _queue_type(mode)
+    items, _rev = print_queue_store.snapshot()
+    return {_fold(mode, i.get('id')): print_queue_store.copies_of(i) for i in items
+            if isinstance(i, dict) and (i.get('type') or 'spool') == kind}
 
 
 def _queued_now(mode):

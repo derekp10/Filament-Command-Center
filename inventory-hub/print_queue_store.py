@@ -20,7 +20,11 @@ still queued.
 Each change counts one revision, said as "<boot>:<n>" (this process's own token, so a
 restart never reuses a number), which a page compares to drop an answer older than one
 it has (`rev`). An item is {id, type, display}; one label is one key, "<type>:<id>"
-(the page's _queueKey: 57 and "57" are one label; a type left out is a spool).
+(the page's _queueKey: 57 and "57" are one label; a type left out is a spool). An item
+may also say how many of its label to print, `copies` (Group 70b.6: Derek, 2026-12-16,
+"I printed 1, 2, or 3 of the same label at any one time to use in different
+locations"): a whole number from 2 to MAX_COPIES, kept only when more than one, so a
+label printed once is kept as it always was.
 
 A file FCC can't read is never read as an empty queue and written over (weigh_stamps'
 rule): the queue reads as empty while it stays unreadable, said once in the Activity
@@ -58,6 +62,7 @@ _SAID = set()                    # (path, why) said in the Activity Log, once pe
 
 TYPES = ("spool", "filament", "location")
 MAX_ITEMS = 2000                 # a malformed or runaway page can't grow it past this
+MAX_COPIES = 10                  # copies of one label in one print (Group 70b.6)
 MAX_DISPLAY = 300
 MAX_ID = 120
 
@@ -67,10 +72,23 @@ class StoreUnreadable(Exception):
     or the disk refusing it)."""
 
 
+def copies_of(item):
+    """How many of a queued label to print: its `copies`, a whole number from 1 to
+    MAX_COPIES (more is MAX_COPIES); anything else, or none, is 1. A bool is no number."""
+    raw = item.get("copies", 1) if isinstance(item, dict) else 1
+    if isinstance(raw, bool):
+        return 1
+    if isinstance(raw, float) and raw.is_integer():
+        raw = int(raw)
+    if isinstance(raw, int):
+        return max(1, min(MAX_COPIES, raw))
+    return 1
+
+
 def _clean(item):
-    """A queue item as FCC keeps it: {id, type, display}, or None for one that isn't
-    a label (no id, an id that is neither a number nor a short text, a type FCC
-    doesn't print). A bool is no id (True == 1 in Python)."""
+    """A queue item as FCC keeps it: {id, type, display}, and `copies` when more than
+    one, or None for one that isn't a label (no id, an id that is neither a number nor
+    a short text, a type FCC doesn't print). A bool is no id (True == 1 in Python)."""
     if not isinstance(item, dict):
         return None
     kind = item.get("type") or "spool"
@@ -91,7 +109,11 @@ def _clean(item):
         return None
     display = item.get("display")
     display = "" if display is None else str(display)
-    return {"id": rid, "type": kind, "display": display[:MAX_DISPLAY]}
+    clean = {"id": rid, "type": kind, "display": display[:MAX_DISPLAY]}
+    n = copies_of(item)
+    if n > 1:
+        clean["copies"] = n
+    return clean
 
 
 def key_of(item):
@@ -287,6 +309,28 @@ def remove_if(test):
             state.GLOBAL_QUEUE = queue
             _changed()
     return gone
+
+
+def set_copies(key, n):
+    """Set how many of the label `key` names print, a whole number from 1 to MAX_COPIES
+    (Group 70b.6). Answers the copies it holds now, or None when the queue doesn't hold
+    that label. A change counts a revision; setting what it holds already changes
+    nothing."""
+    n = copies_of({"copies": n})
+    with _LOCK:
+        queue = list(state.GLOBAL_QUEUE)
+        for at, item in enumerate(queue):
+            if not isinstance(item, dict) or f"{item.get('type') or 'spool'}:{item.get('id')}" != str(key):
+                continue
+            if copies_of(item) != n:
+                new = {k: v for k, v in item.items() if k != "copies"}
+                if n > 1:
+                    new["copies"] = n
+                queue[at] = new
+                state.GLOBAL_QUEUE = queue
+                _changed()
+            return n
+    return None
 
 
 def clear():

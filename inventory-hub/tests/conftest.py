@@ -1270,7 +1270,9 @@ def own_the_queue(page, initial=()):
     /api/state/queue (its 2 s read, and an older page's whole-list POST) and its add,
     remove and clear are answered in the browser instead, from a queue that starts as
     `initial`, by FCC's own rule for a label (print_queue_store._clean: {id, type,
-    display}, one per "<type>:<id>") and with FCC's answers: the same keys, a revision
+    display}, and `copies` when more than one, one per "<type>:<id>"; a label's copies
+    are set as /api/state/queue/copies sets them, Group 70b.6) and with FCC's answers:
+    the same keys, a revision
     "<owner>:<n>" that grows at each change, and X-FCC-Queue-Kept "yes" (FCC keeps the
     queue, so a page hands over no copy of its own). Every context owns one from its birth
     (_own_at_birth), as it owns its scan buffer, so no test reaches dev's queue unless a
@@ -1380,6 +1382,32 @@ def own_the_queue(page, initial=()):
             held["queue"] = []
             held["rev"] += 1
             answer(route, cleared=cleared)
+        elif path.endswith("/api/state/queue/copies"):
+            k = data.get("key") if data is not None else None
+            n = data.get("copies") if data is not None else None
+            most = _pqs.MAX_COPIES
+            if not isinstance(k, str) or not k.strip():
+                reply(route, {"success": False, "error": "bad_key", "msg": "Name the queued label to change."},
+                      status=400)
+                return
+            if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
+                reply(route, {"success": False, "error": "bad_copies",
+                              "msg": f"Copies is a whole number from 1 to {most}."}, status=400)
+                return
+            at = next((i for i, item in enumerate(held["queue"]) if key(item) == k), None)
+            if at is None:
+                reply(route, {"success": False, "error": "not_queued",
+                              "msg": "That label isn't in the print queue any more.",
+                              "queue": list(held["queue"]), "rev": rev()}, status=404)
+                return
+            item = held["queue"][at]
+            if _pqs.copies_of(item) != n:
+                new = {f: v for f, v in item.items() if f != "copies"}
+                if n > 1:
+                    new["copies"] = n
+                held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
+                held["rev"] += 1
+            answer(route, copies=n)
         else:
             route.fallback()
 

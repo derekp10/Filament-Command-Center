@@ -279,12 +279,16 @@ def _save_jobs():
 # --- words -------------------------------------------------------------------
 
 def _label_word(item):
+    """A label's name, with its copies when more than one ("#57 ×2", Group 70b.6)."""
     kind = item.get("type") or "spool"
     if kind == "spool":
-        return f"#{item.get('id')}"
-    if kind == "filament":
-        return f"filament #{item.get('id')}"
-    return str(item.get("id"))
+        word = f"#{item.get('id')}"
+    elif kind == "filament":
+        word = f"filament #{item.get('id')}"
+    else:
+        word = str(item.get("id"))
+    n = print_queue_store.copies_of(item)
+    return f"{word} ×{n}" if n > 1 else word
 
 
 def _names(labels, most=3):
@@ -300,6 +304,11 @@ def _names(labels, most=3):
 
 def _count(n):
     return "1 label" if n == 1 else f"{n} labels"
+
+
+def _count_labels(labels):
+    """How many labels these queued labels print, their copies counted (Group 70b.6)."""
+    return _count(sum(print_queue_store.copies_of(i) for i in labels))
 
 
 def _clean_words(words):
@@ -517,7 +526,7 @@ def _sweep():
     if changed:
         _save_jobs()
         for j in changed:
-            _log(f"⚠️ Label printer “{state.esc(j['printer_name'])}” took {_count(len(j['labels']))} "
+            _log(f"⚠️ Label printer “{state.esc(j['printer_name'])}” took {_count_labels(j['labels'])} "
                  f"({state.esc(_names(j['labels']))}) and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
                  f"whether they printed. FCC won't send them again by itself: in the print queue, say "
                  f"whether they printed.", "WARNING", "ffaa00")
@@ -576,9 +585,14 @@ def make_jobs(printer_id, keys, look="r"):
         now = _now()
         ids = {j["id"] for j in _JOBS}
         for kind in KINDS:
-            labels = groups.get(kind) or []
+            labels = list(groups.get(kind) or [])
             while labels:
-                chunk, labels = labels[:MAX_LABELS_PER_JOB], labels[MAX_LABELS_PER_JOB:]
+                # A job prints MAX_LABELS_PER_JOB labels at most, each label's copies
+                # counted (Group 70b.6).
+                chunk, total = [], 0
+                while labels and (not chunk or total + print_queue_store.copies_of(labels[0]) <= MAX_LABELS_PER_JOB):
+                    total += print_queue_store.copies_of(labels[0])
+                    chunk.append(labels.pop(0))
                 jid = "lj-" + secrets.token_hex(5)
                 while jid in ids:
                     jid = "lj-" + secrets.token_hex(5)
@@ -591,7 +605,7 @@ def make_jobs(printer_id, keys, look="r"):
         if made:
             _save_jobs()
             for job in made:
-                _log(f"🖨️ {_count(len(job['labels']))} sent to the label printer “{state.esc(p['name'])}”: "
+                _log(f"🖨️ {_count_labels(job['labels'])} sent to the label printer “{state.esc(p['name'])}”: "
                      f"{state.esc(_names(job['labels']))}.")
         return [public(j) for j in made], not_queued, in_job
 
@@ -653,7 +667,7 @@ def give_back(printer, jid, attempt, why):
         _save_jobs()
         if not said:
             _log(f"⚠️ FCC couldn't hand the label printer “{state.esc(job['printer_name'])}” "
-                 f"{_count(len(job['labels']))} ({state.esc(_names(job['labels']))}): {state.esc(why)} "
+                 f"{_count_labels(job['labels'])} ({state.esc(_names(job['labels']))}): {state.esc(why)} "
                  f"It tries again when the printer next asks.", "WARNING", "ffaa00")
         return public(job)
 
@@ -707,7 +721,7 @@ def report(printer, jid, attempt, printed, words=""):
             removed = print_queue_store.remove([_key(i) for i in job["labels"]])
             job.update(state="printed", done_at=now, words="")
             _save_jobs()
-            _log(f"🖨️ Label printer “{pname}” printed {_count(len(job['labels']))}: "
+            _log(f"🖨️ Label printer “{pname}” printed {_count_labels(job['labels'])}: "
                  f"{state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
             return public(job), removed
         if printed is None:
@@ -716,7 +730,7 @@ def report(printer, jid, attempt, printed, words=""):
                 why += "."
             job.update(state="unsure", words=why)
             _save_jobs()
-            _log(f"⚠️ Label printer “{pname}” may have printed {_count(len(job['labels']))} "
+            _log(f"⚠️ Label printer “{pname}” may have printed {_count_labels(job['labels'])} "
                  f"({state.esc(_names(job['labels']))}): {state.esc(why)} FCC won't send them again by "
                  f"itself: in the print queue, say whether they printed.", "WARNING", "ffaa00")
             return public(job), []
@@ -725,7 +739,7 @@ def report(printer, jid, attempt, printed, words=""):
             why += "."              # the helper's words end a sentence in the log line
         job.update(state="failed", done_at=now, words=why)
         _save_jobs()
-        _log(f"⚠️ Label printer “{pname}” couldn't print {_count(len(job['labels']))} "
+        _log(f"⚠️ Label printer “{pname}” couldn't print {_count_labels(job['labels'])} "
              f"({state.esc(_names(job['labels']))}): {state.esc(why)} They are still in the print queue.",
              "WARNING", "ffaa00")
         return public(job), []
@@ -743,7 +757,7 @@ def cancel(jid):
         job.update(state="cancelled", done_at=_now(),
                    words="Cancelled before it printed." if was == "waiting" else "Cancelled: you said it didn't print.")
         _save_jobs()
-        _log(f"🖨️ Print job for “{state.esc(job['printer_name'])}” cancelled ({_count(len(job['labels']))}: "
+        _log(f"🖨️ Print job for “{state.esc(job['printer_name'])}” cancelled ({_count_labels(job['labels'])}: "
              f"{state.esc(_names(job['labels']))}); they are still in the print queue.")
         return public(job)
 
@@ -760,7 +774,7 @@ def mark_printed(jid):
         job.update(state="printed", done_at=_now(), words="You said it printed.")
         _save_jobs()
         _log(f"🖨️ You said label printer “{state.esc(job['printer_name'])}” printed "
-             f"{_count(len(job['labels']))}: {state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
+             f"{_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
         return public(job), removed
 
 
@@ -782,7 +796,7 @@ def again(jid):
                           "job has them, so there is nothing to print again.", 409)
         job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, done_at=None, words="")
         _save_jobs()
-        _log(f"🖨️ Printing {_count(len(kept))} again on “{state.esc(job['printer_name'])}”: "
+        _log(f"🖨️ Printing {_count_labels(kept)} again on “{state.esc(job['printer_name'])}”: "
              f"{state.esc(_names(kept))}.")
         return public(job)
 

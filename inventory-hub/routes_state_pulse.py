@@ -221,6 +221,31 @@ def api_state_queue_clear():
     """Empty the print queue (its 🗑️ Clear Queue)."""
     return _queue_answer(cleared=print_queue_store.clear())
 
+
+@app.route('/api/state/queue/copies', methods=['POST'])
+def api_state_queue_copies():
+    """How many of one queued label print (Group 70b.6; Derek, 2026-12-16: "I printed 1,
+    2, or 3 of the same label at any one time to use in different locations"): {key:
+    "spool:57", copies: 2}, a whole number from 1 to print_queue_store.MAX_COPIES. FCC's
+    own printing prints it that many times, and 📄 Send writes its row that many times.
+    Answers the queue as it is now; a label the queue no longer holds is a 404 in
+    words, with the queue."""
+    body = _queue_body()
+    key = body.get('key') if body is not None else None
+    n = body.get('copies') if body is not None else None
+    most = print_queue_store.MAX_COPIES
+    if not isinstance(key, str) or not key.strip():
+        return jsonify({"success": False, "error": "bad_key", "msg": "Name the queued label to change."}), 400
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": f"Copies is a whole number from 1 to {most}."}), 400
+    held = print_queue_store.set_copies(key, n)
+    if held is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    return _queue_answer(copies=held)
+
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():
     spools = request.json.get('spools', [])

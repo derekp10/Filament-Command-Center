@@ -21,6 +21,7 @@ import label_jobs  # type: ignore
 import label_raster  # type: ignore
 import label_render  # type: ignore
 import label_sources  # type: ignore
+import print_queue_store  # type: ignore
 from app_core import app
 
 
@@ -240,13 +241,17 @@ def api_label_jobs_next():
             return _answer(printer=who, job=None, labels=[])
         try:
             drawn, gone = label_sources.draw(job["labels"], job["look"])
+            # A label queued for several copies prints that many times, each copy all its
+            # pictures (a place's label and its slots' labels), one after another
+            # (Group 70b.6).
+            pages = [(item, lab) for item, labs in drawn
+                     for _copy in range(print_queue_store.copies_of(item)) for lab in labs]
             labels = [dict(label_sources.describe(lab, label_render.print_png(lab)),
                            key=label_sources.key_of(item))
-                      for item, labs in drawn for lab in labs]
+                      for item, lab in pages]
             raster = None
-            if commands and drawn:
-                raster = base64.b64encode(label_raster.job_bytes(
-                    [lab for _item, labs in drawn for lab in labs])).decode("ascii")
+            if commands and pages:
+                raster = base64.b64encode(label_raster.job_bytes([lab for _item, lab in pages])).decode("ascii")
         except Exception as e:
             if isinstance(e, label_raster.Unprintable):
                 words = f"FCC couldn't turn its labels into the printer's own commands: {e}"

@@ -337,6 +337,7 @@ from routes_config_attrs import (  # noqa: E402,F401
 from routes_state_pulse import (  # noqa: E402,F401
     api_audit_session, api_state_buffer, api_state_queue, api_spools_refresh,
     api_state_queue_add, api_state_queue_remove, api_state_queue_clear,  # Group 70's review: FCC keeps the queue
+    api_state_queue_copies,  # Group 70b.6: copies of a queued label
     api_log_event, _check_audit_idle_timeout, api_get_logs_route,
     api_bulk_move_session, _check_bulk_move_idle_timeout,
     _VALID_PULSE_SECTIONS, _pulse_section_logs, _pulse_section_locations,

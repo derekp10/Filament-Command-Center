@@ -126,6 +126,7 @@ EXPECTED_ROUTES = [
     ("/api/state/queue", "GET,POST", "api_state_queue"),
     ("/api/state/queue/add", "POST", "api_state_queue_add"),  # Group 70's review: FCC keeps the queue
     ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
+    ("/api/state/queue/copies", "POST", "api_state_queue_copies"),  # Group 70b.6
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools

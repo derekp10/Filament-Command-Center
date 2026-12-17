@@ -291,7 +291,7 @@
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
             '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each leaves the queue once its printer says it printed; the others stay.',
-            'A 🖨️ on a spool, filament or place adds its label here, or prints it straight away with Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser): it joins this queue first, and stays when it doesn\'t print.',
+            'A 🖨️ on a spool, filament or place adds its label here, or prints it straight away when the switch at the top says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
             '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
             'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
@@ -299,6 +299,12 @@
             'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
         ],
         sections: [{
+            title: '🔢 Copies',
+            when: '#queue-list-items .fcc-queue-copies',
+            lines: [
+                '− and + beside a label set how many copies of it print, up to 10: 🖨️ Print labels… prints it that many times (a place with its slots\' labels each time), and 📄 Send writes its row that many times.',
+            ],
+        }, {
             title: '🖨️ Print jobs',
             when: '#queue-label-jobs',
             lines: [
@@ -325,7 +331,7 @@
             'Printer: the label printer to print on. This browser remembers the one it last printed on. Under it, whether that printer\'s helper (the small program on the PC the printer is plugged into) is running: the labels wait for it either way.',
             "Look: New look, or Today's templates (the labels P-touch Editor prints). It starts on the Label look setting, and a pick here is for this print only. Places and their slots print in today's look either way.",
             'A note under a label says when its words only just fit, or when a character isn\'t in the label\'s font and prints as ?. A label whose spool or filament is no longer in Spoolman won\'t print, and leaves the queue.',
-            'Each label has a tick, all ticked when the window opens: untick one to leave it in the queue for later, and All ticks or unticks them all. A place\'s tick covers its slots\' labels too.',
+            'Each label has a tick, all ticked when the window opens: untick one to leave it in the queue for later, and All ticks or unticks them all. A place\'s tick covers its slots\' labels too. ×2 under a label: it prints twice (− and + in the queue).',
             'Print sends the ticked labels. Each leaves the queue once its printer says it printed; the print queue window lists the job while it prints, and says why when it didn\'t.',
             'A scan closes this window and goes on as a scan.',
         ],
