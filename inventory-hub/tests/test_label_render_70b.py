@@ -163,6 +163,53 @@ def test_layout_r_keeps_dereks_smallest_letters():
         assert all(px >= 13 for _role, px, _n in label.sizes), label.sizes
 
 
+def _lines_ink(monkeypatch, kind, row):
+    """The label, and each line of words as label_render drew it: (its text, its dots)."""
+    calls = []
+    real = label_render._Face.draw
+
+    def spy(self, cv, x, base, text, px):
+        pen, dots = 0, set()
+        for ch in text:
+            adv, glyph_dots, _top, _desc = self.glyph(ch, px)
+            ox = x + int(round(pen / 64.0))
+            dots.update((ox + dx, base + dy) for dx, dy in glyph_dots)
+            pen += adv
+        calls.append((text, dots))
+        return real(self, cv, x, base, text, px)
+
+    with monkeypatch.context() as m:
+        m.setattr(label_render._Face, "draw", spy)
+        label = label_render.draw(kind, row, "r")
+    return label, calls
+
+
+def test_no_two_lines_of_words_touch(monkeypatch):
+    """A letter that hangs below its line (y, g, p) beside the number keeps the same gap from
+    the line under it as any line does. Before 2026-12-16 the y of "Eryone" touched "High Speed
+    PETG" and the g of "Flashforge" "Carbon Fiber PETG" (swatch #95, printed that morning): 44 of
+    dev's 458 spool and swatch labels had two lines touching."""
+    rows = [("spool", SPOOL), ("filament", SWATCH), ("spool", LONG_BRAND), ("spool", LONG_COLOUR),
+            ("spool", dict(SPOOL, Brand="Eryone", Type="High Speed PETG",
+                           Color="Blue (Burnt Titanium Blue)")),
+            ("spool", dict(SPOOL, Brand="Anycubic", Type="PETG", Color="Black")),
+            ("spool", dict(SPOOL, Brand="Northwind Supply", Type="PLA", Color="Galaxy Black")),
+            ("spool", dict(SPOOL, Type="Glossy PLA", Color="Black")),
+            ("filament", dict(SWATCH, ID=95, Brand="Flashforge", Type="Carbon Fiber PETG",
+                              Color="Purple (Iris Purple, Carbon Fiber)", QR_Code="FIL:95"))]
+    seen = set()
+    for kind, row in rows:
+        label, calls = _lines_ink(monkeypatch, kind, row)
+        seen.add(label.arrangement)
+        for i in range(len(calls)):
+            for j in range(i + 1, len(calls)):
+                near = {(x + dx, y + dy) for x, y in calls[i][1] for dx in (-1, 0, 1)
+                        for dy in (-1, 0, 1)}
+                assert not (near & calls[j][1]), (
+                    f"{kind} {row['ID']}: {calls[i][0]!r} touches {calls[j][0]!r}")
+    assert {label_render.ARRANGEMENTS[m] for m in ("bt", "b1", "b2", "under")} <= seen, seen
+
+
 def test_a_brand_too_long_to_stand_beside_the_number_goes_under_it():
     label = label_render.draw("spool", LONG_BRAND, "r")
     assert label.arrangement == "the brand and the type under the number"

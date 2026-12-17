@@ -299,11 +299,16 @@ class _Fitter:
         return self.ft.cap(px) + (n - 1) * pitch + self.ft.desc(px), pitch
 
 
+def _ink_desc(ft, text, px):
+    """How many rows a line's own letters reach below its baseline (0 for a line with no y, g, p
+    or the like)."""
+    return max([0] + [ft.glyph(ch, px)[3] for ch in text])
+
+
 def _beside_pitch(ft, px, first):
     """Baseline to baseline for a brand on two lines beside the number: tight, but clear of the
     first line's descenders."""
-    d = max([0] + [ft.glyph(ch, px)[3] for ch in first])
-    return ft.cap(px) + d + max(3, round(px * 0.25))
+    return ft.cap(px) + _ink_desc(ft, first, px) + max(3, round(px * 0.25))
 
 
 def _lay_items(items, w, room, gaps):
@@ -418,14 +423,16 @@ def _layout_r(kind, row, floor, hard, missing):
         if mode == 'bt':                     # the brand over the type, beside the number
             b = bf.fit(t['brand'], 17, bmin, side, 1)
             ty = tf.fit(t['type'], 16, floor, side, 1)
-            if not (b and ty) or bf.ft.cap(b[0]) + GAP + tf.ft.cap(ty[0]) > hn:
+            if not (b and ty) or (bf.ft.cap(b[0]) + _ink_desc(bf.ft, b[1][0], b[0]) + GAP
+                                  + tf.ft.cap(ty[0]) > hn):
                 return None
-            return nw, hn, [('top', 'brand', b), ('base', 'type', ty)], False
+            return (nw, hn, [('top', 'brand', b), ('base', 'type', ty)], False,
+                    _ink_desc(tf.ft, ty[1][0], ty[0]))
         if mode == 'b1':                     # the brand alone beside the number, the type below
             b = bf.fit(t['brand'], 17, bmin, side, 1)
             if not b or bf.ft.cap(b[0]) > hn:
                 return None
-            return nw, hn, [('base', 'brand', b)], True
+            return nw, hn, [('base', 'brand', b)], True, _ink_desc(bf.ft, b[1][0], b[0])
         if ' ' not in t['brand'].strip():    # 'b2': the brand on two lines beside the number
             return None
         for bpx in range(17, bmin - 1, -1):
@@ -433,28 +440,32 @@ def _layout_r(kind, row, floor, hard, missing):
             if cand and len(cand[1]) == 2:
                 pitch = _beside_pitch(bf.ft, bpx, cand[1][0])
                 if bf.ft.cap(bpx) + pitch <= hn:
-                    return nw, hn, [('two', 'brand', cand, pitch)], True
+                    return (nw, hn, [('two', 'brand', cand, pitch)], True,
+                            _ink_desc(bf.ft, cand[1][1], bpx))
         return None
 
     def attempt(npx, bmin, mode):
         if mode == 'under':                  # the brand on a line of its own under the number
             nw = int(math.ceil(nft.width(num, npx)))
             hn = nft.cap(npx)
-            beside, type_below = [], True
+            beside, type_below, below = [], True, 0
             items, first, gaps = lower(True, item('brand', 17, 1))
         else:
             got = beside_try(npx, bmin, mode)
             if not got:
                 return None
-            nw, hn, beside, type_below = got
+            nw, hn, beside, type_below, below = got
             items, first, gaps = lower(type_below)
+        first_group = first == GAP_G
+        if below:                            # the line on the number's baseline reaches below it:
+            first = max(first, below + GAP)  # GAP rows from its lowest letter, as between lines
         if nw > tw:
             return None
         res = _lay_items(items, tw, BAND - 2 - hn - first, gaps)
         if not res:
             return None
         return dict(npx=npx, nw=nw, hn=hn, beside=beside, items=items, first=first, gaps=gaps,
-                    laid=res[0], hs=res[1], mode=mode)
+                    laid=res[0], hs=res[1], mode=mode, first_group=first_group)
 
     plan = None
     for npx in range(40, 29, -1):            # the research look first: the type beside the number
@@ -485,7 +496,7 @@ def _layout_r(kind, row, floor, hard, missing):
     first = plan['first']
     left = (BAND - 2) - (hn + first + sum(plan['hs']) + sum(gaps))
     if left > 0:                             # the spare rows spread between the groups
-        idx = [i for i, g in enumerate(gaps) if g == GAP_G] + (['first'] if first == GAP_G else [])
+        idx = [i for i, g in enumerate(gaps) if g == GAP_G] + (['first'] if plan['first_group'] else [])
         if idx:
             per = min(6, left // (len(idx) + 1))
             for i in idx:
