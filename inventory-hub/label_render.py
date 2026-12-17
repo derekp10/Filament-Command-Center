@@ -346,7 +346,9 @@ def _qr_r(cv, text):
     return rec, x0 + n * 2 * m + 3 * 2 * m          # 3 squares of white before the words
 
 
-R_WEIGHTS = dict(number='B', brand='B', color='R', type='B', hex='R', info='B')
+# The hex is bold, as the line under it (Derek, 2026-12-16, after the first real print: "I'd almost
+# be tempted to change the size/format of the hex to match the RGB as it seems a little small")
+R_WEIGHTS = dict(number='B', brand='B', color='R', type='B', hex='B', info='B')
 ARRANGEMENTS = dict(bt='the brand and the type beside the number',
                     b1='the brand beside the number, the type under it',
                     b2='the brand on two lines beside the number, the type under it',
