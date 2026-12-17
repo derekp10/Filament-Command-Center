@@ -366,9 +366,10 @@ def _r_texts(kind, row, missing):
         parts = (['FIL ' + fil] if fil else []) + (['VEN ' + ven] if ven else [])
         t['info'] = '  '.join(parts)
     else:
-        # A swatch's number reads FIL 67, as a spool label's bottom line names it, so a swatch
-        # and a spool of the same number are never mistaken for each other (Claude's call).
-        t['number'] = 'FIL ' + sid
+        # A swatch's number reads #67, as a spool label's does (Derek, 2026-12-16, (b): "I perfer
+        # the same look consistancy"); its R, G and B line tells it from a spool label ("The RGB
+        # values are the give away"), and its code still reads FIL:67.
+        t['number'] = '#' + sid
         rgb = [_words(row.get(c), missing) for c in ('Red', 'Green', 'Blue')]
         t['info'] = '  '.join('%s %s' % (k, v) for k, v in zip('RGB', rgb)) if all(rgb) else ''
     return t

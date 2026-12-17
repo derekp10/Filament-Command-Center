@@ -143,15 +143,17 @@ def test_a_brand_too_long_to_stand_beside_the_number_goes_under_it():
     assert label_render.draw("spool", SPOOL, "r").arrangement != label.arrangement
 
 
-def test_a_swatch_reads_fil_and_its_number_and_its_rgb():
-    """A swatch's number reads FIL 12, as a spool label's bottom line names it, and its bottom
-    line is its R, G and B (Claude's call)."""
+def test_a_swatch_reads_its_number_as_a_spool_does_and_its_rgb():
+    """A swatch's number reads #12, as a spool label's does (Derek, 2026-12-16, (b)), its
+    bottom line is its R, G and B, and its code still names the filament."""
     label = label_render.draw("filament", SWATCH, "r")
     texts = label_render._r_texts("filament", SWATCH, set())
-    assert texts["number"] == "FIL 12"
+    assert texts["number"] == "#12"
     assert texts["info"] == "R 61  G 62  B 61"
     assert texts["hex"] == "#3D3E3D"
     assert label.cramped == ""
+    read = read_code(label)
+    assert read["ok"] and read["text"] == "FIL:12"
 
 
 def test_words_no_size_takes_are_broken_and_said():
