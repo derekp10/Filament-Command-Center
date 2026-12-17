@@ -621,12 +621,59 @@ def _fit_copy(face, text, fw, fh, wraps):
     return 1.0, [text]
 
 
+# Location and slot labels draw their code as big as the tape takes, centred across it, with 4
+# squares of white before it counting the margin and 3 before the table, the table and its words
+# narrowed to keep the label's length (Derek, 2026-12-16: "the QR seems a little small, we should
+# make it as big as we can, so a scanner can read it easily"; the length fits the clips of his
+# wall spool mounts). The spool and swatch copies stay today's labels, the new look's fallback.
+BIG_CODE_KINDS = ('location', 'slot')
+
+
+def _big_code(text, margin):
+    """A code as big as the tape takes: (matrix, info, a square's dots across and along, where
+    it starts along the print area and across it, where the words may start along it)."""
+    M, info = qr_encode.encode(text, 'H')
+    n = len(M)
+    mc = min(6, BAND // n)
+    ma = 2 * mc
+    x0 = max(0, 4 * ma - margin)
+    y0 = (BAND - n * mc) // 2
+    return M, info, mc, ma, x0, y0, x0 + n * ma + 3 * ma
+
+
+def _beside_code(objects, left_pt):
+    """The template's tables and the words in them, started at `left_pt` with their right ends
+    kept, when the code reaches past the first table's left edge."""
+    tx = min(o[1] for o in objects if o[0] == 'table')
+    if left_pt <= tx:
+        return objects
+    out = []
+    for o in objects:
+        if o[0] == 'table':
+            _, x, y, gx, gy = o
+            nx = left_pt + (x - tx)
+            k = (x + gx[-1] - nx) / float(gx[-1])
+            out.append(('table', nx, y, [v * k for v in gx], gy))
+        elif o[0] == 'text' and o[1] >= tx:
+            _, x, y, w, h, what, weight, wraps, align = o
+            nx = left_pt + (x - tx)
+            out.append(('text', nx, y, x + w - nx, h, what, weight, wraps, align))
+        else:
+            out.append(o)
+    return out
+
+
 def _layout_copy(kind, row, missing):
     tpl = TEMPLATES[kind]
     ax, ay, aw, ah = tpl['area']
     W, H = int(round(aw * PT_ALONG)), BAND
     cv = _Canvas(W, H)
     sizes = []
+    objects = tpl['objects']
+    big = None
+    if kind in BIG_CODE_KINDS:
+        big = _big_code(str(row.get('QR_Code') or ''), int(round(ax * PT_ALONG)))
+        objects = _beside_code(objects, ax + big[6] / PT_ALONG)
 
     def X(pt):                     # along: 360 dpi
         return (pt - ax) * PT_ALONG
@@ -634,7 +681,7 @@ def _layout_copy(kind, row, missing):
     def Y(pt):                     # across: 180 dpi
         return (pt - ay) * PT_ACROSS
 
-    for o in tpl['objects']:
+    for o in objects:
         if o[0] != 'text':
             continue
         _, x, y, w, h, what, weight, wraps, align = o
@@ -662,7 +709,7 @@ def _layout_copy(kind, row, missing):
             got = [min(max(round(a0), 0), n - 1)]
         return [k for k in got if 0 <= k < n]
 
-    for o in tpl['objects']:
+    for o in objects:
         if o[0] != 'table':
             continue
         # P-touch draws a table along its grid, each 0.5 pt line right of and below its grid
@@ -681,18 +728,22 @@ def _layout_copy(kind, row, missing):
                 cv.box(cols[0], r, cols[-1], r)
 
     qr = None
-    for o in tpl['objects']:
+    for o in objects:
         if o[0] != 'qr':
             continue
         _, x, y, c = o
         text = str(row.get('QR_Code') or '')
-        M, info = qr_encode.encode(text, 'H')
-        n = len(M)
-        sx, sy = int(round(X(x + 2 * c))), int(round(Y(y + 2 * c)))
-        ma, mc = int(round(c * PT_ALONG)), int(round(c * PT_ACROSS))
-        if sy + n * mc > H:                  # a code too big for the tape: its squares made smaller
-            mc = max(1, (H - sy) // n)
-            ma = 2 * mc
+        if big:                              # a location or slot label: as big as the tape takes
+            M, info, mc, ma, sx, sy = big[:6]
+            n = len(M)
+        else:
+            M, info = qr_encode.encode(text, 'H')
+            n = len(M)
+            sx, sy = int(round(X(x + 2 * c))), int(round(Y(y + 2 * c)))
+            ma, mc = int(round(c * PT_ALONG)), int(round(c * PT_ACROSS))
+            if sy + n * mc > H:              # a code too big for the tape: its squares made smaller
+                mc = max(1, (H - sy) // n)
+                ma = 2 * mc
         for r, line in enumerate(M):
             for k, dark in enumerate(line):
                 if dark:
