@@ -54,7 +54,7 @@ label as its own page, waits until Windows says the job printed, and tells FCC.
 - `-DryRun`: takes one job and does everything but print it. It tells FCC the job didn't
   print, so its labels stay queued.
 
-## The printer's own commands (new, not yet tried on a printer)
+## The printer's own commands (tried on a PT-P710BT, 2026-12-17)
 
 The helper can also send the printer its own commands, straight to its USB device, with no
 Windows print queue and no driver in between. FCC turns each job into the commands Brother
@@ -73,9 +73,9 @@ with `"usb_device"`: any part of its device path, which `-Check` shows.
 
 `-Check` asks the printer for its status, printing nothing, and says what FCC makes of it.
 
-The first labels printed this way still need checking: that they come out the right way round,
-and that the printer prints while Brother's driver is installed. Until then, `"send": "driver"`
-(or no `send` at all) prints through the driver, as before.
+Tried on a PT-P710BT on 2026-12-17, with Brother's driver installed: the labels came out the
+right way round and cut apart, the printer confirmed each one, and they matched the ones the
+driver printed. `"send": "driver"` (or no `send` at all) still prints through the driver.
 
 ## More than one printer
 

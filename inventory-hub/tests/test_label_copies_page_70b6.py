@@ -42,6 +42,14 @@ COPIES_ROUTE = r"""() => {
             const it = window.__serverQueue.find((q) => `${q.type}:${q.id}` === body.key);
             if (!it) return answer(404, { success: false, error: 'not_queued',
                 msg: "That label isn't in the print queue any more.", queue: window.__serverQueue, rev: 'boot:' + window.__rev });
+            if (body.add != null) {
+                // A card's 🖨️ pressed again: FCC adds to what it holds, at most 10.
+                const before = it.copies || 1;
+                const now = Math.min(before + body.add, 10);
+                if (now > before) { it.copies = now; window.__rev += 1; }
+                return answer(200, { success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev,
+                    copies: now, at_most: before >= 10 });
+            }
             if (body.copies > 1) it.copies = body.copies; else delete it.copies;
             window.__rev += 1;
             return answer(200, { success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev, copies: body.copies });
@@ -94,6 +102,29 @@ def _drawn_toasts(page):
 
 
 # --- copies in the print queue's list ------------------------------------------------
+
+def test_a_cards_print_button_pressed_again_adds_a_copy_and_the_list_shows_it(isolated_page):
+    """Derek, 2026-12-17: "pressing multiple times could queue up multiple ... (As in changes
+    the count)". The second press of a double press counts once."""
+    page = _page(isolated_page, [])
+    page.evaluate("() => { window.fccLabelPressAgainMs = 200; }")
+    _press(page, S57)
+    _press(page, S57)                     # a double press: one label, no copy
+    page.wait_for_function("() => window.__serverQueue.length === 1")
+    page.wait_for_selector("#toast-container .toast-msg")
+    assert reqs(page, "POST", "/api/state/queue/copies") == []
+    page.wait_for_timeout(250)
+    _press(page, S57)
+    page.wait_for_function("() => window.__serverQueue[0].copies === 2")
+    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")] == [{"key": "spool:57", "add": 1}]
+    page.wait_for_function("() => document.querySelectorAll('#toast-container .toast-msg').length === 2")
+    assert [t[0] for t in _drawn_toasts(page)] == [
+        "Added #57's label to the print queue.",
+        "Added another copy of #57's label: it prints 2 copies now."]
+    page.wait_for_function(f"() => document.querySelector('{_row('spool:57')} .fcc-queue-copy-n')"
+                           ".innerText === '×2'")
+    no_errors(page)
+
 
 def test_each_queued_label_has_its_copies_and_plus_asks_fcc_for_one_more(isolated_page):
     page = _page(isolated_page, [dict(S57), dict(S58)])

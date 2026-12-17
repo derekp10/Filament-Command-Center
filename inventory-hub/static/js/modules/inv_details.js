@@ -576,7 +576,7 @@ const openFilamentDetails = (fid, silent = false) => {
                                 </button>
                                 <button class="btn btn-sm btn-outline-info py-0 px-2" 
                                     onclick="window.labelPrintPress({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} });" 
-                                    title="${typeof window.labelPrintTitle === 'function' ? window.labelPrintTitle() : 'Add to the print queue'}">
+                                    title="${typeof window.labelPrintTitle === 'function' ? window.labelPrintTitle() : 'Add to the print queue (press again for another copy)'}">
                                     🖨️
                                 </button>
                             </div>

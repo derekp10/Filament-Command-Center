@@ -303,6 +303,7 @@
             when: '#queue-list-items .fcc-queue-copies',
             lines: [
                 '− and + beside a label set how many copies of it print, up to 10: 🖨️ Print labels… prints it that many times (a place with its slots\' labels each time), and 📄 Send writes its row that many times.',
+                'A card\'s 🖨️ pressed again for a label in this queue adds a copy of it (a double click counts once).',
             ],
         }, {
             title: '🖨️ Print jobs',

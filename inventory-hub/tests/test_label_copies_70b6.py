@@ -13,6 +13,10 @@ the queue honours it:
   * 📄 Send writes a label's CSV row that many times (a place's slot rows too);
   * a job holds MAX_LABELS_PER_JOB labels at most, copies counted;
   * the Activity Log counts copies and names them ("#57 ×2").
+A card's 🖨️ pressed again for a label the queue holds adds a copy (Derek, 2026-12-17:
+"pressing multiple times could queue up multiple ... (As in changes the count)"): the same
+route with {key, add: 1}, which adds to what FCC holds, at most MAX_COPIES, and says
+`at_most` when FCC held that many already.
 
 On the real routes over a fresh print queue in tmp_path, with label_jobs' tests'
 made-up records and label_batch's Spoolman fake. Offline.
@@ -114,6 +118,57 @@ def test_adding_a_label_queued_already_keeps_its_copies(client):
     _copies(client, "spool:57", 2)
     r = client.post("/api/state/queue/add", json={"items": [{"id": 57, "type": "spool", "display": "again"}]})
     assert r.status_code == 200 and _held() == {"spool:57": 2}
+
+
+def _add_copy(client, key, more=1):
+    return client.post("/api/state/queue/copies", json={"key": key, "add": more})
+
+
+def test_a_press_again_adds_a_copy_to_what_fcc_holds_up_to_the_most(client):
+    """A card's 🖨️ pressed again adds one to what FCC holds, never to what a page last
+    saw, so two browsers' presses both count; at the most, nothing changes, and the
+    answer says so."""
+    _queue(("spool", 57), ("filament", 12))
+    rev = print_queue_store.rev()
+    r = _add_copy(client, "spool:57")
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert (body["success"], body["copies"], body["at_most"]) == (True, 2, False)
+    assert [i.get("copies") for i in body["queue"]] == [2, None]
+    assert body["rev"] != rev, "a change counts a revision, so every page takes it"
+    # Another browser set five meanwhile: this press makes it six, not three.
+    _copies(client, "spool:57", 5)
+    assert _add_copy(client, "spool:57").get_json()["copies"] == 6
+    # Up to the most, never past it.
+    body = _add_copy(client, "spool:57", 9).get_json()
+    assert (body["copies"], body["at_most"]) == (10, False)
+    rev = body["rev"]
+    body = _add_copy(client, "spool:57").get_json()
+    assert (body["success"], body["copies"], body["at_most"]) == (True, 10, True)
+    assert body["rev"] == rev, "at the most, nothing changed"
+    assert _held() == {"spool:57": 10, "filament:12": None}
+    assert print_queue_store.add_copies("spool:58") is None
+    assert print_queue_store.add_copies("filament:12") == (1, 2)
+
+
+def test_an_add_fcc_cant_take_or_a_label_not_queued_changes_nothing_in_words(client):
+    _queue(("spool", 57))
+    for bad in (0, 11, True, "1", 1.5, -1):
+        r = _add_copy(client, "spool:57", bad)
+        assert r.status_code == 400 and r.get_json()["error"] == "bad_copies", bad
+        assert r.get_json()["msg"] == "Add is a whole number from 1 to 10."
+    r = client.post("/api/state/queue/copies", json={"key": "spool:57", "add": 1, "copies": 3})
+    assert r.status_code == 400
+    assert r.get_json()["msg"] == "Send copies (how many print) or add (how many more), not both."
+    r = client.post("/api/state/queue/copies", json={"add": 1})
+    assert r.status_code == 400 and r.get_json()["error"] == "bad_key"
+    r = _add_copy(client, "spool:58")
+    assert r.status_code == 404
+    assert r.get_json() == {"success": False, "error": "not_queued",
+                            "msg": "That label isn't in the print queue any more.",
+                            "queue": [{"id": 57, "type": "spool", "display": "spool 57"}],
+                            "rev": print_queue_store.rev()}
+    assert _held() == {"spool:57": None}
 
 
 # --- FCC's own printing prints each copy ---------------------------------------------

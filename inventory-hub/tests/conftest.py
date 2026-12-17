@@ -1271,7 +1271,8 @@ def own_the_queue(page, initial=()):
     remove and clear are answered in the browser instead, from a queue that starts as
     `initial`, by FCC's own rule for a label (print_queue_store._clean: {id, type,
     display}, and `copies` when more than one, one per "<type>:<id>"; a label's copies
-    are set as /api/state/queue/copies sets them, Group 70b.6) and with FCC's answers:
+    are set and added as /api/state/queue/copies sets and adds them, Group 70b.6) and
+    with FCC's answers:
     the same keys, a revision
     "<owner>:<n>" that grows at each change, and X-FCC-Queue-Kept "yes" (FCC keeps the
     queue, so a page hands over no copy of its own). Every context owns one from its birth
@@ -1385,10 +1386,38 @@ def own_the_queue(page, initial=()):
         elif path.endswith("/api/state/queue/copies"):
             k = data.get("key") if data is not None else None
             n = data.get("copies") if data is not None else None
+            more = data.get("add") if data is not None else None
             most = _pqs.MAX_COPIES
             if not isinstance(k, str) or not k.strip():
                 reply(route, {"success": False, "error": "bad_key", "msg": "Name the queued label to change."},
                       status=400)
+                return
+            if more is not None:
+                # A card's 🖨️ pressed again: adds to what is held, at most `most` (Group 70b.6).
+                if n is not None:
+                    reply(route, {"success": False, "error": "bad_copies",
+                                  "msg": "Send copies (how many print) or add (how many more), not both."},
+                          status=400)
+                    return
+                if isinstance(more, bool) or not isinstance(more, int) or not 1 <= more <= most:
+                    reply(route, {"success": False, "error": "bad_copies",
+                                  "msg": f"Add is a whole number from 1 to {most}."}, status=400)
+                    return
+                at = next((i for i, item in enumerate(held["queue"]) if key(item) == k), None)
+                if at is None:
+                    reply(route, {"success": False, "error": "not_queued",
+                                  "msg": "That label isn't in the print queue any more.",
+                                  "queue": list(held["queue"]), "rev": rev()}, status=404)
+                    return
+                item = held["queue"][at]
+                before = _pqs.copies_of(item)
+                now = max(before, min(before + more, most))
+                if now != before:
+                    new = {f: v for f, v in item.items() if f != "copies"}
+                    new["copies"] = now
+                    held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
+                    held["rev"] += 1
+                answer(route, copies=now, at_most=before >= most)
                 return
             if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
                 reply(route, {"success": False, "error": "bad_copies",

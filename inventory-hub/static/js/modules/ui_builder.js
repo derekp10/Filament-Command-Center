@@ -6,7 +6,7 @@
 // Group 70b.6: a card's 🖨️ says in its title what a press does (Settings → 🖥️ This
 // Browser → Label print buttons; inv_label_print.js), read when the card is drawn.
 const _fccLabelPrintTitle = () => (typeof window.labelPrintTitle === 'function'
-    ? window.labelPrintTitle() : 'Add to the print queue');
+    ? window.labelPrintTitle() : 'Add to the print queue (press again for another copy)');
 
 const SpoolCardBuilder = {
 

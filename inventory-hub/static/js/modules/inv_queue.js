@@ -126,14 +126,78 @@ window.addToQueue = (item, opts) => _addLabel(item, !!(opts && opts.say)).added;
 // addToQueue(item, {say: true}), as each did before. A button whose words say it adds
 // to the print queue (the audit strip's, the wizard's after a create, the reprint
 // question's, the Prusament window's Queue label) keeps queueing.
-window.labelPrintPress = (item) => {
+//
+// Pressed again for a label the queue holds, it adds a copy (Derek, 2026-12-17:
+// "pressing multiple times could queue up multiple ... (As in changes the count)"), where
+// it said "already in the print queue": FCC adds one to what it holds, at most
+// QUEUE_MAX_COPIES (/api/state/queue/copies with `add`, so two browsers' presses both
+// count), and the toast says the count FCC holds. The second press of a double press
+// counts once (PRESS_AGAIN_MS, Group 58's 700 ms), and so does a scanner's second read of a
+// card's QR (`{scan: true}`: SCAN_AGAIN_MS, processScan's 1.5 s double-read window), each
+// counted from the last press of that label that acted (a test sets
+// window.fccLabelPressAgainMs / fccLabelScanAgainMs). With Print the label at once, each
+// press prints, as before.
+const PRESS_AGAIN_MS = 700;
+const SCAN_AGAIN_MS = 1500;
+const _pressActedAt = new Map();
+const _pressAgainMs = (scan) => {
+    const set = scan ? window.fccLabelScanAgainMs : window.fccLabelPressAgainMs;
+    return typeof set === 'number' ? set : (scan ? SCAN_AGAIN_MS : PRESS_AGAIN_MS);
+};
+const _saidFromQr = (words) => { if (window.logClientEvent) window.logClientEvent(words, 'INFO'); };
+window.labelPrintPress = (item, opts) => {
     if (!item || item.id == null) return;
+    if (!item.type) item.type = 'spool';
+    const scan = !!(opts && opts.scan);
+    const key = _queueKey(item);
+    const now = _queueClock();
+    const last = _pressActedAt.get(key);
+    if (last != null && now - last < _pressAgainMs(scan)) return;     // a double press, or a double read
+    _pressActedAt.set(key, now);
     if (typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce()
             && typeof window.labelPrintNow === 'function') {
         window.labelPrintNow(item);
         return;
     }
-    window.addToQueue(item, { say: true });
+    const held = labelQueue.find(s => _queueKey(s) === key);
+    if (!held) {
+        if (window.addToQueue(item, { say: true }) && scan) {
+            _saidFromQr(`🏷️ ${_queueLabelName(item)}'s label was queued from its card's QR.`);
+        }
+        return;
+    }
+    _addQueueCopy(item, held, scan);
+};
+
+// One more copy of a label the queue holds: drawn at once, then FCC's answer says the
+// count. A label FCC no longer holds (printed, or taken off, since this page last read
+// the queue) is queued again by this press.
+const _addQueueCopy = (item, held, scan) => {
+    const key = _queueKey(held);
+    const name = _queueLabelName(item);
+    const most = () => showToast(`${name.charAt(0).toUpperCase()}${name.slice(1)}'s label prints `
+        + `${QUEUE_MAX_COPIES} copies already, the most one label takes.`, 'warning', 7000);
+    if (_queueCopies(held) >= QUEUE_MAX_COPIES) { most(); return; }
+    held.copies = _queueCopies(held) + 1;
+    window.updateQueueUI();
+    _queueOp('/api/state/queue/copies', { key, add: 1 },
+        `FCC didn't answer, so ${name}'s label may not have another copy. Check the 🛒 Queue.`)
+        .then((data) => {
+            if (!data) return;
+            if (data.success === false) {
+                if (data.error === 'not_queued') {
+                    if (window.addToQueue(item, { say: true }) && scan) {
+                        _saidFromQr(`🏷️ ${name}'s label was queued from its card's QR.`);
+                    }
+                    return;
+                }
+                if (data.msg) showToast(data.msg, 'warning', 7000);
+                return;
+            }
+            if (data.at_most) { most(); return; }
+            showToast(`Added another copy of ${name}'s label: it prints ${data.copies} copies now.`, 'success', 4000);
+            if (scan) _saidFromQr(`🏷️ Another copy of ${name}'s label was queued from its card's QR: it prints ${data.copies} copies now.`);
+        });
 };
 
 // Queues a label as addToQueue does (the 🏷️ Label Backlog flag too), saying nothing,

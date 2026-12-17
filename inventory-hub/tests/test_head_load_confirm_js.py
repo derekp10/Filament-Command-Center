@@ -136,7 +136,7 @@ window.__respond = (url) => {
   if (window.__extra) { const r = window.__extra(url); if (r) return r; }
   // The print queue: the driver answers a change as FCC does (Group 70's review), and the
   // page's own read with nothing it takes, so FCC's queue stays this page's.
-  if (/^\/api\/state\/queue(\/(add|remove|clear))?$/.test(url)) return null;
+  if (/^\/api\/state\/queue(\/(add|remove|clear|copies))?$/.test(url)) return null;
   return { body: [] };
 };
 """

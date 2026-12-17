@@ -1015,9 +1015,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         if (_unkept) return _unkept === PRINT_AT_ONCE;
         try { return window.localStorage.getItem(PRINT_BUTTON_KEY) === PRINT_AT_ONCE; } catch (_) { return false; }
     };
-    // A card's 🖨️ says what a press does (read when the card is drawn).
+    // A card's 🖨️ says what a press does (read when the card is drawn): queued, pressed
+    // again it adds a copy (inv_queue.js's labelPrintPress).
     window.labelPrintTitle = () => (window.labelPrintsAtOnce()
-        ? "Print this label now, on this browser's label printer" : 'Add to the print queue');
+        ? "Print this label now, on this browser's label printer" : 'Add to the print queue (press again for another copy)');
 
     const _cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
     const _followEvery = () => (typeof window.fccLabelFollowMs === 'number' ? window.fccLabelFollowMs : FOLLOW_EVERY_MS);

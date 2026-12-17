@@ -16,6 +16,13 @@ browser print, which wrote into an element no page has: every scan ended in
 Activity Log line; anything after CMD:PRINT: that isn't a spool number queues nothing
 and says so (7 s, a WARNING line, the scan's text escaped).
 
+Group 70b.6 (Derek, 2026-12-17: "pressing multiple times could queue up multiple ... (As
+in changes the count)"): a one-label 🖨️ (labelPrintPress) pressed again for a label the
+queue holds adds a copy, through /api/state/queue/copies with `add`, and says the count
+FCC holds ("Added another copy of #57's label: it prints 2 copies now."), up to 10. The
+second press of a double press counts once, and so does a scanner's second read of a
+card's QR. addToQueue's own doors still say "already in the print queue".
+
 Base proof (b9d62439): every test fails there.
 """
 from __future__ import annotations
@@ -47,6 +54,7 @@ const queue = () => window.labelQueue.map(i => `${i.type}:${i.id}`);
 
 ADDED_57 = ["Added #57's label to the print queue.", "success", 4000]
 AGAIN_57 = ["#57's label is already in the print queue.", "info", 4000]
+COPY_57 = ["Added another copy of #57's label: it prints 2 copies now.", "success", 4000]
 
 
 def _run(tmp_path, body):
@@ -90,6 +98,7 @@ def test_every_cards_print_button_lets_the_queue_say_what_happened(tmp_path):
 state.allLocations = [{ LocationID: 'LR-MDB-1', Name: 'LR box', Type: 'Dryer Box', 'Max Spools': '4' }];
 const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
   .replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+window.fccLabelPressAgainMs = 0;     // every press a person's own (the double press: below)
 const out = {};
 for (const mode of ['search', 'loc_list', 'loc_grid', 'quickswap', 'buffer']) {
   const html = window.SpoolCardBuilder.buildCard(Object.assign({}, %s), mode,
@@ -100,11 +109,13 @@ for (const mode of ['search', 'loc_list', 'loc_grid', 'quickswap', 'buffer']) {
   for (const code of handlers) {
     window.labelQueue.length = 0;
     const before = toasts().length;
-    for (let i = 0; i < 2; i += 1) new Function('event', code)({ stopPropagation() {} });
-    out[mode].push(said().slice(before));
+    const sent = posts('/api/state/queue/copies').length;
+    // Group 70b.6: pressed again, it adds a copy (each press a person's own, apart).
+    for (let i = 0; i < 2; i += 1) { new Function('event', code)({ stopPropagation() {} }); await __settle(40); }
+    out[mode].push({ said: said().slice(before), copies: posts('/api/state/queue/copies').slice(sent),
+                     held: window.labelQueue.map(i => [`${i.type}:${i.id}`, i.copies || 1]) });
   }
 }
-await __settle(60);
 return { out };
 """ % json.dumps(CARD))
     out = res["out"]
@@ -112,21 +123,152 @@ return { out };
     for mode, clicks in out.items():
         assert clicks, f"{mode}: no 🖨️ handler found"
         for pair in clicks:
-            assert pair == [ADDED_57, AGAIN_57], (mode, pair)
+            assert pair == {"said": [ADDED_57, COPY_57], "copies": [{"key": "spool:57", "add": 1}],
+                            "held": [["spool:57", 2]]}, (mode, pair)
 
 
 def test_a_cards_label_qr_queues_the_label(tmp_path):
+    """Scanned again it adds a copy, as its button does (Group 70b.6); a scanner's second
+    read of it, 80 ms later, counts once."""
     res = _run(tmp_path, """
 window.processScan('CMD:PRINT:57', 'barcode');
 await __settle(80);
 window.processScan('cmd:print:0057', 'barcode');
 await __settle(80);
-return { said: said(), queue: queue(), logs: logs(), labelReads: __rec.fetches.filter(f => f.url === '/api/print_label').length };
+const once = { said: said(), copies: posts('/api/state/queue/copies').length };
+window.fccLabelScanAgainMs = 150;
+await __settle(200);
+window.processScan('CMD:PRINT:57', 'barcode');
+await __settle(80);
+return { once, said: said(), queue: queue(), logs: logs(), copies: posts('/api/state/queue/copies'),
+         held: window.labelQueue.map(i => i.copies || 1),
+         labelReads: __rec.fetches.filter(f => f.url === '/api/print_label').length };
 """)
-    assert res["queue"] == ["spool:57"]
-    assert res["said"] == [ADDED_57, AGAIN_57], res["said"]
-    assert res["logs"] == [["INFO", "🏷️ #57's label was queued from its card's QR."]], res["logs"]
+    assert res["once"] == {"said": [ADDED_57], "copies": 0}, res["once"]
+    assert res["queue"] == ["spool:57"] and res["held"] == [2]
+    assert res["said"] == [ADDED_57, COPY_57], res["said"]
+    assert res["copies"] == [{"key": "spool:57", "add": 1}]
+    assert res["logs"] == [["INFO", "🏷️ #57's label was queued from its card's QR."],
+                           ["INFO", "🏷️ Another copy of #57's label was queued from its card's QR: "
+                                    "it prints 2 copies now."]], res["logs"]
     assert res["labelReads"] == 0
+
+
+# --- Group 70b.6: pressed again, a copy ----------------------------------------------
+
+def test_a_double_press_counts_once_whether_it_adds_the_label_or_a_copy(tmp_path):
+    """The second press of a double press (a mouse's, a finger's, a double Enter) never adds
+    a copy nobody meant; a press after the window does."""
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 150;
+const item = { id: 57, type: 'spool', display: 'Spool #57' };
+window.labelPrintPress(item); window.labelPrintPress(item);
+await __settle(60);
+const first = { said: said(), held: window.labelQueue.map(i => i.copies || 1), copies: posts('/api/state/queue/copies').length };
+await __settle(160);
+window.labelPrintPress(item); window.labelPrintPress(item);
+await __settle(60);
+return { first, said: said(), held: window.labelQueue.map(i => i.copies || 1), copies: posts('/api/state/queue/copies') };
+""")
+    assert res["first"] == {"said": [ADDED_57], "held": [1], "copies": 0}, res["first"]
+    assert res["said"] == [ADDED_57, COPY_57], res["said"]
+    assert res["held"] == [2]
+    assert res["copies"] == [{"key": "spool:57", "add": 1}]
+
+
+def test_the_default_window_is_seven_tenths_of_a_second_and_a_scans_one_and_a_half():
+    js = (ROOT / "static" / "js" / "modules" / "inv_queue.js").read_text(encoding="utf-8")
+    assert "const PRESS_AGAIN_MS = 700;" in js and "const SCAN_AGAIN_MS = 1500;" in js
+
+
+def test_ten_copies_is_the_most_and_a_press_says_so_and_sends_nothing(tmp_path):
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 0;
+window.labelQueue.push({ id: 57, type: 'spool', display: 'Spool #57', copies: 10 });
+window.labelPrintPress({ id: 57, type: 'spool', display: 'Spool #57' });
+await __settle(60);
+return { said: said(), copies: posts('/api/state/queue/copies').length, adds: posts('/api/state/queue/add').length };
+""")
+    assert res["said"] == [["#57's label prints 10 copies already, the most one label takes.", "warning", 7000]]
+    assert res["copies"] == 0 and res["adds"] == 0
+
+
+def test_fccs_own_count_is_the_one_said(tmp_path):
+    """FCC adds to what it holds: another browser's presses count too, and the toast says
+    FCC's count; FCC at the most says so."""
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 0;
+window.labelQueue.push({ id: 57, type: 'spool', display: 'Spool #57', copies: 3 });
+let atMost = false;
+window.__extra = (url) => url === '/api/state/queue/copies'
+  ? { body: { success: true, rev: null, copies: atMost ? 10 : 5, at_most: atMost,
+              queue: [{ id: 57, type: 'spool', display: 'Spool #57', copies: atMost ? 10 : 5 }] } }
+  : (url === '/api/print_queue/set_flag' ? { body: { success: true } } : null);
+const item = { id: 57, type: 'spool', display: 'Spool #57' };
+window.labelPrintPress(item);
+await __settle(60);
+const held = window.labelQueue.map(i => i.copies || 1);
+atMost = true;
+window.labelPrintPress(item);
+await __settle(60);
+return { said: said(), held, after: window.labelQueue.map(i => i.copies || 1) };
+""")
+    assert res["said"] == [["Added another copy of #57's label: it prints 5 copies now.", "success", 4000],
+                           ["#57's label prints 10 copies already, the most one label takes.", "warning", 7000]]
+    assert res["held"] == [5] and res["after"] == [10]
+
+
+def test_a_label_fcc_no_longer_holds_is_queued_again_by_the_press(tmp_path):
+    """Printed, or taken off, since this page last read the queue: FCC's 404 says so, and
+    the press queues it again, as a first press would."""
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 0;
+window.labelQueue.push({ id: 57, type: 'spool', display: 'Spool #57' });
+window.__extra = (url) => url === '/api/state/queue/copies'
+  ? { status: 404, body: { success: false, error: 'not_queued', rev: null, queue: [],
+                           msg: "That label isn't in the print queue any more." } }
+  : (url === '/api/print_queue/set_flag' ? { body: { success: true } } : null);
+window.labelPrintPress({ id: 57, type: 'spool', display: 'Spool #57' });
+await __settle(80);
+return { said: said(), queue: queue(), held: window.labelQueue.map(i => i.copies || 1),
+         adds: posts('/api/state/queue/add').map(p => p.items) };
+""")
+    assert res["said"] == [ADDED_57], res["said"]
+    assert res["queue"] == ["spool:57"] and res["held"] == [1]
+    assert res["adds"] == [[{"id": 57, "type": "spool", "display": "Spool #57"}]]
+
+
+def test_a_copy_fcc_didnt_answer_says_so(tmp_path):
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 0;
+window.labelQueue.push({ id: 57, type: 'spool', display: 'Spool #57' });
+window.__extra = (url) => url === '/api/state/queue/copies' ? { status: 502, body: { error: 'down' } } : null;
+window.labelPrintPress({ id: 57, type: 'spool', display: 'Spool #57' });
+await __settle(80);
+return { said: said(), logs: logs() };
+""")
+    words = "FCC didn't answer, so #57's label may not have another copy. Check the 🛒 Queue."
+    assert res["said"] == [["⚠️ " + words, "warning", 7000]], res["said"]
+    assert res["logs"] == [["WARNING", "⚠️ Print Queue: " + words]], res["logs"]
+
+
+def test_print_at_once_still_prints_each_press(tmp_path):
+    """With Label print buttons on Print the label at once, a press prints (a copy is the
+    queue's way); the second press of a double press still counts once."""
+    res = _run(tmp_path, """
+const printed = [];
+window.labelPrintsAtOnce = () => true;
+window.labelPrintNow = (item) => { printed.push(item.id); };
+window.fccLabelPressAgainMs = 150;
+const item = { id: 57, type: 'spool', display: 'Spool #57' };
+window.labelPrintPress(item); window.labelPrintPress(item);
+await __settle(200);
+window.labelPrintPress(item);
+await __settle(40);
+return { printed, copies: posts('/api/state/queue/copies').length, adds: posts('/api/state/queue/add').length, said: said() };
+""")
+    got = {k: res[k] for k in ("printed", "copies", "adds", "said")}
+    assert got == {"printed": [57, 57], "copies": 0, "adds": 0, "said": []}, got
 
 
 @pytest.mark.parametrize("text", ["CMD:PRINT:ABC", "CMD:PRINT:0", "CMD:PRINT:57X", "CMD:PRINT:<b>1"])

@@ -321,7 +321,7 @@ def test_the_setting_is_kept_as_it_is_picked_and_the_windows_buttons_follow_it(i
     assert page.evaluate("window.labelPrintTitle()") == "Print this label now, on this browser's label printer"
     page.locator("#pref").select_option(QUEUE_IT)
     assert page.locator("#btn-print-action").inner_text() == "➕ Queue Label"
-    assert page.evaluate("window.labelPrintTitle()") == "Add to the print queue"
+    assert page.evaluate("window.labelPrintTitle()") == "Add to the print queue (press again for another copy)"
     # A scan's letters typed on the setting never pick a choice.
     page.locator("#pref").focus()
     page.keyboard.type("Print")
@@ -348,7 +348,8 @@ def test_every_one_label_print_button_goes_through_the_press_and_the_queue_words
     scripts = (HUB / "templates" / "components" / "scripts.html").read_text(encoding="utf-8")
     assert "window.labelPrintPress({ id: parseInt(idText), type: 'spool'" in scripts
     cmd = (js / "inv_cmd.js").read_text(encoding="utf-8")
-    assert "window.labelPrintNow({ id: sid, type: 'spool', display: `Spool #${sid}` });" in cmd
+    # Since "pressed again, a copy" (2026-12-17) the QR goes through the press itself.
+    assert "window.labelPrintPress({ id: sid, type: 'spool', display: `Spool #${sid}` }, { scan: true });" in cmd
     # The doors whose words say "queue" keep queueing.
     assert "window.addToQueue({ id: sid, type: 'spool', display: name }, { say: true });" in cmd     # Prusament
     assert "window.addToQueue({ id: Number(row.id), type: 'spool'" in cmd                            # audit strip

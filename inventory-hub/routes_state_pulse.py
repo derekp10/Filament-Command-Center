@@ -228,14 +228,32 @@ def api_state_queue_copies():
     2, or 3 of the same label at any one time to use in different locations"): {key:
     "spool:57", copies: 2}, a whole number from 1 to print_queue_store.MAX_COPIES. FCC's
     own printing prints it that many times, and 📄 Send writes its row that many times.
-    Answers the queue as it is now; a label the queue no longer holds is a 404 in
-    words, with the queue."""
+    {key, add: 1} adds to what FCC holds instead, at most MAX_COPIES (a card's 🖨️
+    pressed again, Derek 2026-12-17: "pressing multiple times could queue up multiple"),
+    so two browsers' presses both count; its answer says `at_most` when FCC held that
+    many already, and nothing changed. Answers the queue as it is now; a label the queue
+    no longer holds is a 404 in words, with the queue."""
     body = _queue_body()
     key = body.get('key') if body is not None else None
     n = body.get('copies') if body is not None else None
+    more = body.get('add') if body is not None else None
     most = print_queue_store.MAX_COPIES
     if not isinstance(key, str) or not key.strip():
         return jsonify({"success": False, "error": "bad_key", "msg": "Name the queued label to change."}), 400
+    if more is not None:
+        if n is not None:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": "Send copies (how many print) or add (how many more), not both."}), 400
+        if isinstance(more, bool) or not isinstance(more, int) or not 1 <= more <= most:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": f"Add is a whole number from 1 to {most}."}), 400
+        got = print_queue_store.add_copies(key, more)
+        if got is None:
+            items, rev = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "not_queued",
+                            "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+        before, held = got
+        return _queue_answer(copies=held, at_most=before >= most)
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
         return jsonify({"success": False, "error": "bad_copies",
                         "msg": f"Copies is a whole number from 1 to {most}."}), 400
