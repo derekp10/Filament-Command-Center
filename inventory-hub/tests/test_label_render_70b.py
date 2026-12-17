@@ -110,15 +110,17 @@ def test_every_label_is_the_printers_page(name):
 
 
 def test_layout_r_has_the_biggest_code_with_its_white():
-    """21 squares of 6 dots (17.8 mm), 4 squares of white before it counting the 2 mm margin,
-    3 after it before the words."""
+    """21 squares of 6 dots (17.8 mm), at the print area's edge (the printer's 2 mm margin is
+    the white before it), 2 squares of white after it before the words (Derek, 2026-12-16: the
+    tighter test strip scanned through his Drybox, and "the tighter labels read better to me")."""
     label = label_render.draw("spool", SPOOL, "r")
     q = label.qr
     assert (q["version"], q["squares"], q["along"], q["across"]) == (1, 21, 12, 6)
-    assert q["x"] + label.margin == 4 * q["along"]
+    assert (q["x"], label.margin) == (0, 28)
     end = q["x"] + q["squares"] * q["along"]
-    assert not ink_in(label, end, end + 3 * q["along"])
-    assert not ink_in(label, 0, q["x"])
+    assert label_render.WORDS_AFTER == 2
+    assert not ink_in(label, end, end + 2 * q["along"])
+    assert ink_in(label, end + 2 * q["along"], end + 4 * q["along"]), "the words start 2 squares on"
 
 
 def test_the_spool_and_swatch_copies_keep_the_templates_code_squares_and_place():
@@ -136,17 +138,17 @@ def test_the_spool_and_swatch_copies_keep_the_templates_code_squares_and_place()
 def test_location_and_slot_codes_are_as_big_as_the_tape_takes(kind, row, squares, across):
     """Derek, 2026-12-16: "the QR seems a little small, we should make it as big as we can, so a
     scanner can read it easily". Today's template drew 4-dot squares; the code now takes the
-    tape's height, centred across it, with 4 squares of white before it counting the 2 mm margin
-    and 3 before the table, and the label keeps its 60.4 mm (the clips of his wall mounts)."""
+    tape's height, centred across it, where the new look puts its code (at the print area's
+    edge, 2 squares of white before the table), and the label keeps its 60.4 mm (the clips of
+    his wall mounts)."""
     label = label_render.draw(kind, row, "copy")
     q = label.qr
     assert (q["squares"], q["across"], q["along"]) == (squares, across, 2 * across)
     assert q["y"] == (label_render.BAND - squares * across) // 2
-    assert q["x"] + label.margin == 4 * q["along"]
+    assert (q["x"], label.margin) == (0, 28)
     end = q["x"] + squares * q["along"]
-    assert not ink_in(label, 0, q["x"]), "ink in the white before the code"
-    assert not ink_in(label, end, end + 3 * q["along"]), "ink in the white after the code"
-    assert ink_in(label, end + 3 * q["along"], end + 3 * q["along"] + 2), "no table 3 squares on"
+    assert not ink_in(label, end, end + 2 * q["along"]), "ink in the white after the code"
+    assert ink_in(label, end + 2 * q["along"], end + 2 * q["along"] + 2), "no table 2 squares on"
     assert (label.length, label.length_mm) == (856, 60.4)
     read = read_code(label)
     assert read["ok"] and read["text"] == row["QR_Code"]

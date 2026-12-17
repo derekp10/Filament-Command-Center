@@ -327,14 +327,22 @@ def _lay_items(items, w, room, gaps):
         caps[i] = laid[i][0] - 1
 
 
+# Where an FCC label's code stands: at the print area's edge, the printer's 2 mm margin (its
+# smallest: Brother's raster reference, 2.3.3) the white before it, and WORDS_AFTER squares of
+# white between it and the words. The QR standard asks for 4 squares of white; Derek's cheaper
+# scanner read this spacing through his Drybox, and "the tighter labels read better to me"
+# (2026-12-16): it gives the words 2.3 mm more than 4 squares before and 3 after did.
+WORDS_AFTER = 2
+
+
 def _qr_r(cv, text):
     """The code at the label's left, as big as the tape takes (6-dot squares for every FCC label
-    text that fits a 21-square code), with 4 squares of white before it counting the 2 mm margin.
+    text that fits a 21-square code), at the print area's edge (WORDS_AFTER above).
     Returns (its record, where the words may start)."""
     M, info = qr_encode.encode(text, 'H')
     n = len(M)
     m = min(6, BAND // n)
-    x0 = 4 * 2 * m - FEED
+    x0 = 0
     y0 = (BAND - n * m) // 2
     for r, row in enumerate(M):
         for c, dark in enumerate(row):
@@ -343,7 +351,7 @@ def _qr_r(cv, text):
                 cv.box(x, y0 + r * m, x + 2 * m - 1, y0 + r * m + m - 1)
     rec = dict(text=text, version=info['version'], level=info['level'], squares=n,
                along=2 * m, across=m, x=x0, y=y0)
-    return rec, x0 + n * 2 * m + 3 * 2 * m          # 3 squares of white before the words
+    return rec, x0 + n * 2 * m + WORDS_AFTER * 2 * m
 
 
 # The hex is bold, as the line under it (Derek, 2026-12-16, after the first real print: "I'd almost
@@ -623,24 +631,24 @@ def _fit_copy(face, text, fw, fh, wraps):
     return 1.0, [text]
 
 
-# Location and slot labels draw their code as big as the tape takes, centred across it, with 4
-# squares of white before it counting the margin and 3 before the table, the table and its words
-# narrowed to keep the label's length (Derek, 2026-12-16: "the QR seems a little small, we should
-# make it as big as we can, so a scanner can read it easily"; the length fits the clips of his
-# wall spool mounts). The spool and swatch copies stay today's labels, the new look's fallback.
+# Location and slot labels draw their code as big as the tape takes, centred across it, where the
+# new look puts its code (WORDS_AFTER), the table and its words narrowed to keep the label's
+# length (Derek, 2026-12-16: "the QR seems a little small, we should make it as big as we can, so
+# a scanner can read it easily"; the length fits the clips of his wall spool mounts). The spool
+# and swatch copies stay today's labels, the new look's fallback.
 BIG_CODE_KINDS = ('location', 'slot')
 
 
-def _big_code(text, margin):
+def _big_code(text):
     """A code as big as the tape takes: (matrix, info, a square's dots across and along, where
     it starts along the print area and across it, where the words may start along it)."""
     M, info = qr_encode.encode(text, 'H')
     n = len(M)
     mc = min(6, BAND // n)
     ma = 2 * mc
-    x0 = max(0, 4 * ma - margin)
+    x0 = 0
     y0 = (BAND - n * mc) // 2
-    return M, info, mc, ma, x0, y0, x0 + n * ma + 3 * ma
+    return M, info, mc, ma, x0, y0, x0 + n * ma + WORDS_AFTER * ma
 
 
 def _beside_code(objects, left_pt):
@@ -674,7 +682,7 @@ def _layout_copy(kind, row, missing):
     objects = tpl['objects']
     big = None
     if kind in BIG_CODE_KINDS:
-        big = _big_code(str(row.get('QR_Code') or ''), int(round(ax * PT_ALONG)))
+        big = _big_code(str(row.get('QR_Code') or ''))
         objects = _beside_code(objects, ax + big[6] / PT_ALONG)
 
     def X(pt):                     # along: 360 dpi
