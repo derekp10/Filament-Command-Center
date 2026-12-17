@@ -95,7 +95,7 @@ for (const mode of ['search', 'loc_list', 'loc_grid', 'quickswap', 'buffer']) {
   const html = window.SpoolCardBuilder.buildCard(Object.assign({}, %s), mode,
     { index: 0, locId: 'LR-MDB-1', slotNum: 2, isFirst: true });
   const handlers = [...html.matchAll(/onclick="([^"]*)"/g)].map(m => decode(m[1]))
-    .filter(code => code.includes('addToQueue('));
+    .filter(code => code.includes('labelPrintPress('));
   out[mode] = [];
   for (const code of handlers) {
     window.labelQueue.length = 0;
@@ -152,8 +152,11 @@ def test_no_door_toasts_added_on_its_own_any_more():
                  "addToQueueWithToast", "handleLabelClick"):
         assert not any(gone in t for t in texts), gone
     loc_mgr = (ROOT / "static" / "js" / "modules" / "inv_loc_mgr.js").read_text(encoding="utf-8")
-    # READY TO SLOT's 🖨️ passes its display as a JS string (CLAUDE.md's inline rule).
-    assert "display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} }, { say: true });" in loc_mgr
+    # READY TO SLOT's 🖨️ passes its display as a JS string (CLAUDE.md's inline rule), and
+    # goes through labelPrintPress (Group 70b.6), which queues it with {say: true} unless
+    # This Browser's Label print buttons print it at once.
+    assert ("window.labelPrintPress({ id: ${curItem.id}, type: 'spool', "
+            "display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} });") in loc_mgr
 
 
 def test_februarys_browser_print_is_gone():

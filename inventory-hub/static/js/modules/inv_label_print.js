@@ -181,6 +181,13 @@ ${P} .fcc-lp-mm { color:#ccc; font-size:var(--fcc-fs-small); }
 ${P} .fcc-lp-note { color:#ffda6a; font-size:var(--fcc-fs-small); flex-basis:100%; }
 ${P} .fcc-lp-gone { color:#ffda6a; font-size:var(--fcc-fs-row); padding:6px 8px; border:1px dashed #ffb74d;
     border-radius:6px; }
+${P} .fcc-lp-pick { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; flex:0 0 auto; margin:8px 0 0; }
+${P} .fcc-lp-pick[hidden] { display:none; }
+${P} .fcc-lp-pick-hint { color:#ccc; font-size:var(--fcc-fs-small); }
+${P} .fcc-lp-tick { display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:#fff;
+    font-weight:700; font-size:var(--fcc-fs-row); }
+${P} .fcc-lp-tick .form-check-input { margin:0; float:none; flex:0 0 auto; width:1.2em; height:1.2em; cursor:pointer; }
+${P} .fcc-lp-label[data-lp-off] img { opacity:.35; }
 ${P} .fcc-lp-btns { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; margin-top:10px; flex:0 0 auto; }
 ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; padding-top:6px; flex:0 0 auto; }
 @media (max-height: 520px) {
@@ -255,11 +262,13 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         return true;
     }
 
+    let _pollPromise = null;
     function _pollJobs() {
-        if (_pollOut) return Promise.resolve();
+        // A read on its way answers this call too: a print at once waits for the printers.
+        if (_pollOut) return _pollPromise || Promise.resolve();
         _pollOut = true;
         const seq = ++_seq;
-        return Promise.resolve()
+        _pollPromise = Promise.resolve()
             .then(() => fetchT('/api/label_jobs', {}, 10000))
             .then((r) => r.json())
             .then((data) => {
@@ -272,6 +281,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 _paintJobs();
                 if (_current) _paintPrinter(_current);
             });
+        return _pollPromise;
     }
 
     function _stopPoll() {
@@ -453,6 +463,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             <div class="fcc-lp-state" id="fcc-lp-state" data-lp-state role="status"></div>
             <div class="fcc-lp-hint" id="fcc-lp-hint" data-lp-hint hidden>Places and their slots print in today's look either way.</div>
             <div class="fcc-lp-notice" role="alert" data-lp-notice hidden></div>
+            <div class="fcc-lp-pick" data-lp-pick hidden>
+                <label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-all checked> <span>All</span></label>
+                <span class="fcc-lp-pick-hint">Untick a label to leave it in the print queue for later.</span>
+            </div>
             <div class="fcc-lp-body" data-lp-body tabindex="0" role="region" aria-label="The labels as they print">
                 <div class="fcc-lp-wait">Drawing the labels…</div>
             </div>
@@ -514,15 +528,35 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         _sync(handle);
     }
 
+    // Group 70b.6 (Derek, 2026-12-16: "either specifically print one or all"): each queued
+    // label has a tick, every one ticked when the window opens. Print sends the ticked
+    // ones, and the rest stay in the print queue. A place's tick covers its label and its
+    // slots' labels (one queued label). `_lpOff` holds the keys unticked, so the ticks
+    // outlive a redraw (the look switched).
+    const _offOf = (handle) => handle._lpOff || (handle._lpOff = new Set());
+    // The pictures a press prints: every drawn one whose key is ticked.
+    const _ticked = (handle) => (Array.isArray(handle._lpLabels) ? handle._lpLabels : [])
+        .filter((l) => !_offOf(handle).has(l.key));
+    // The keys the window drew, once each, in its order.
+    const _drawnKeys = (handle) => {
+        const keys = [];
+        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => {
+            if (!keys.includes(l.key)) keys.push(l.key);
+        });
+        return keys;
+    };
+
     // The Print button says what a press does now.
     function _sync(handle) {
         const go = _q(handle, '[data-lp-go]');
         if (!go) return;
-        const n = Array.isArray(handle._lpLabels) ? handle._lpLabels.length : 0;
+        const drawn = Array.isArray(handle._lpLabels) ? handle._lpLabels.length : 0;
+        const n = _ticked(handle).length;
         go.textContent = n ? `🖨️ Print ${countWords(n)}` : '🖨️ Print';
         go.disabled = !!handle.busy || !n || !handle._lpPrinter;
-        go.title = !n ? 'Nothing to print yet.'
-            : (!handle._lpPrinter ? 'Pick a label printer first.' : 'Sends these labels to the printer.');
+        go.title = !drawn ? 'Nothing to print yet.'
+            : (!n ? 'Tick a label to print it.'
+                : (!handle._lpPrinter ? 'Pick a label printer first.' : 'Sends the ticked labels to the printer.'));
     }
 
     // After a refusal the keyboard goes back to Print (disabled while the print was on
@@ -535,7 +569,9 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         }
     }
 
-    function _labelHtml(lab) {
+    // `first`: the first picture of its key (a place's own label, before its slots'),
+    // which carries the key's tick; `on`: the key is ticked.
+    function _labelHtml(lab, first, on) {
         const base = nameOfKey(lab.key);
         const name = lab.kind === 'slot' && slotOf(lab) ? `${base} slot ${slotOf(lab)}` : base;
         const notes = [];
@@ -551,9 +587,13 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const width = Number.isFinite(mm) && mm > 0 ? `width:${(mm * MM_REM).toFixed(2)}rem;` : '';
         const png = typeof lab.png === 'string' && /^[A-Za-z0-9+/=]+$/.test(lab.png) ? lab.png : '';
         const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${name}`)}" style="${width}">` : '';
-        return `<figure class="fcc-lp-label" data-lp-key="${esc(lab.key)}">
+        const nameHtml = `<span class="fcc-lp-name">${esc(name)}</span>`;
+        const head = first
+            ? `<label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-tick="${esc(lab.key)}"${on ? ' checked' : ''}> ${nameHtml}</label>`
+            : nameHtml;
+        return `<figure class="fcc-lp-label" data-lp-key="${esc(lab.key)}"${on ? '' : ' data-lp-off'}>
             ${img}
-            <figcaption class="fcc-lp-cap"><span class="fcc-lp-name">${esc(name)}</span>
+            <figcaption class="fcc-lp-cap">${head}
                 ${Number.isFinite(mm) ? `<span class="fcc-lp-mm">${esc(mm.toFixed(1))} mm long</span>` : ''}
                 ${notes.map((t) => `<span class="fcc-lp-note">⚠️ ${esc(t)}</span>`).join('')}</figcaption>
         </figure>`;
@@ -579,19 +619,58 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             ? `<div class="fcc-lp-gone">⚠️ ${esc(gone.map((g) => `${nameOfKey(g.key)}: ${g.why}`).join('; '))}. `
               + `${gone.length === 1 ? "It won't print, and leaves" : "They won't print, and leave"} the print queue when the printer takes this job.</div>`
             : '';
-        body.innerHTML = goneHtml + labels.map(_labelHtml).join('')
+        const off = _offOf(handle);
+        const seen = new Set();
+        body.innerHTML = goneHtml + labels.map((lab) => {
+            const first = !seen.has(lab.key);
+            seen.add(lab.key);
+            return _labelHtml(lab, first, !off.has(lab.key));
+        }).join('')
             + (!labels.length ? '<div class="fcc-lp-error">Nothing here can be printed.</div>' : '');
-        if (sub) {
-            const cm = labels.reduce((s, l) => s + (Number(l.length_mm) || 0), 0) / 10;
-            const queued = handle._lpQueued;
-            const over = queued > handle._lpKeys.length
-                ? ` The print queue holds ${queued}: FCC draws ${MAX_PREVIEW} at a time, so these are the first ${MAX_PREVIEW}. Print them, then print again for the rest.`
-                : '';
-            sub.textContent = labels.length
-                ? `${countWords(labels.length)}, about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in, drawn as they print.${over}`
-                : `Nothing to print.${over}`;
-        }
         if (hint) hint.hidden = !handle._lpKeys.some((k) => String(k).startsWith('location:'));
+        _paintTicks(handle);
+    }
+
+    // The line under the title: what Print prints, and how much tape it takes.
+    function _paintSub(handle) {
+        const sub = _q(handle, '[data-lp-sub]');
+        if (!sub || handle._lpDrawing || handle._lpError) return;
+        const labels = Array.isArray(handle._lpLabels) ? handle._lpLabels : [];
+        const on = _ticked(handle);
+        const cm = on.reduce((s, l) => s + (Number(l.length_mm) || 0), 0) / 10;
+        const queued = handle._lpQueued;
+        const over = queued > handle._lpKeys.length
+            ? ` The print queue holds ${queued}: FCC draws ${MAX_PREVIEW} at a time, so these are the first ${MAX_PREVIEW}. Print them, then print again for the rest.`
+            : '';
+        const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`;
+        sub.textContent = !labels.length ? `Nothing to print.${over}`
+            : (on.length === labels.length
+                ? `${countWords(labels.length)}, ${tape}, drawn as they print.${over}`
+                : (on.length
+                    ? `${on.length} of ${countWords(labels.length)} ticked, ${tape}. The others stay in the print queue.${over}`
+                    : `None of the ${countWords(labels.length)} ticked: tick the ones to print.${over}`));
+    }
+
+    // A tick changes nothing else on screen, so the keyboard stays where it was.
+    function _paintTicks(handle) {
+        const panel = handle && handle.panel;
+        if (!panel) return;
+        const off = _offOf(handle);
+        panel.querySelectorAll('.fcc-lp-label[data-lp-key]').forEach((f) => {
+            if (off.has(f.dataset.lpKey)) f.setAttribute('data-lp-off', ''); else f.removeAttribute('data-lp-off');
+        });
+        panel.querySelectorAll('[data-lp-tick]').forEach((c) => { c.checked = !off.has(c.dataset.lpTick); });
+        const keys = _drawnKeys(handle);
+        const on = keys.filter((k) => !off.has(k)).length;
+        const all = _q(handle, '[data-lp-all]');
+        if (all) {
+            all.checked = !!keys.length && on === keys.length;
+            all.indeterminate = on > 0 && on < keys.length;
+        }
+        const pick = _q(handle, '[data-lp-pick]');
+        if (pick) pick.hidden = keys.length < 2;
+        _paintSub(handle);
+        _sync(handle);
     }
 
     async function _draw(handle) {
@@ -636,13 +715,18 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     async function _print(handle) {
         if (!handle || handle.busy || handle._lpDrawing || !Array.isArray(handle._lpLabels)
             || !handle._lpLabels.length || !handle._lpPrinter) return;
+        const n = _ticked(handle).length;
+        if (!n) return;
         const printer = handle._lpPrinter;
         const pname = ((_printers || []).find((p) => p.id === printer) || {}).name || 'the label printer';
-        const keys = handle._lpKeys.slice();
+        // The ticked keys, and any key with no picture (its record is gone: FCC takes it
+        // off the print queue when the helper takes the job, as ever).
+        const off = _offOf(handle);
+        const keys = handle._lpKeys.filter((k) => !off.has(k));
         handle.busy = true;
         _sync(handle);
         _paintPrinter(handle);
-        _say(handle, `Sending ${countWords(handle._lpLabels.length)} to “${pname}”…`, 'busy');
+        _say(handle, `Sending ${countWords(n)} to “${pname}”…`, 'busy');
         let data = null;
         let answered = false;
         try {
@@ -809,6 +893,14 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 handle._lpLook = t.value;
                 _say(handle, '');
                 _draw(handle);
+            } else if (t && t.matches && t.matches('[data-lp-tick]')) {
+                if (t.checked) _offOf(handle).delete(t.dataset.lpTick); else _offOf(handle).add(t.dataset.lpTick);
+                _paintTicks(handle);
+            } else if (t && t.matches && t.matches('[data-lp-all]')) {
+                const off = _offOf(handle);
+                off.clear();
+                if (!t.checked) _drawnKeys(handle).forEach((k) => off.add(k));
+                _paintTicks(handle);
             }
         });
         handle._lpKeysOn = (e) => _onKey(handle, e);
@@ -851,6 +943,210 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             if (e.detail) shield();
             _jobAction(btn);
         });
+    }
+
+    // --- One label printed at once (Group 70b.6) --------------------------------------------
+    //
+    // Derek, 2026-12-16: "sometimes I've got a lot and I want to do a queue, and sometimes I
+    // just want a quick one and just do a single and not have to mess with the queue"; "And
+    // anything that doesn't instant print or gets refused by the printer or the helper
+    // immediately goes into the queue." With Settings → 🖥️ This Browser → Label print buttons
+    // on "Print the label at once", a 🖨️ that stands for one label (inv_queue.js's
+    // labelPrintPress) prints it straight away: the label joins the print queue first, as it
+    // always did (and the 🏷️ Label Backlog), then FCC makes a print job of it alone on this
+    // browser's label printer (the one it last printed on from the print window, else FCC's
+    // only one: _startPrinter), in the Label look setting's look. So a label that doesn't
+    // print, whatever stopped it, is in the queue: it leaves only once its printer says it
+    // printed (70.1's rule). The page follows that job for a while and says how it ended.
+    // With no printer to print on, the label is queued and the toast says why. The queue
+    // stays the default: his first word was the queue, and a batch shares one blank start of
+    // tape.
+    const PRINT_BUTTON_KEY = 'fcc.labels.printButton';
+    const PRINT_AT_ONCE = 'Print the label at once';
+    const ADD_TO_QUEUE = 'Add the label to the print queue';
+    const FOLLOW_MS = 180000;       // how long the page follows a job a press made
+    const FOLLOW_EVERY_MS = 2500;   // the tests set window.fccLabelFollowMs / fccLabelFollowForMs
+    const _nowOut = new Set();      // keys whose press is on its way: a double press prints once
+    const _followed = new Map();    // job id -> { name, pname, since }
+    let _followTimer = null;
+    let _followBusy = false;
+    let _unkept = null;             // a pick this browser couldn't store, kept until a reload
+
+    window.labelPrintsAtOnce = () => {
+        if (_unkept) return _unkept === PRINT_AT_ONCE;
+        try { return window.localStorage.getItem(PRINT_BUTTON_KEY) === PRINT_AT_ONCE; } catch (_) { return false; }
+    };
+    // A card's 🖨️ says what a press does (read when the card is drawn).
+    window.labelPrintTitle = () => (window.labelPrintsAtOnce()
+        ? "Print this label now, on this browser's label printer" : 'Add to the print queue');
+
+    const _cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+    const _followEvery = () => (typeof window.fccLabelFollowMs === 'number' ? window.fccLabelFollowMs : FOLLOW_EVERY_MS);
+    const _followFor = () => (typeof window.fccLabelFollowForMs === 'number' ? window.fccLabelFollowForMs : FOLLOW_MS);
+
+    window.labelPrintNow = async function (item) {
+        if (!item || item.id == null) return;
+        if (!item.type) item.type = 'spool';
+        const key = keyOf(item);
+        if (_nowOut.has(key)) return;            // the second press of a double press
+        _nowOut.add(key);
+        try {
+            await _printNow(item, key);
+        } finally {
+            _nowOut.delete(key);
+        }
+    };
+
+    async function _printNow(item, key) {
+        const name = nameOfKey(key);
+        await _pollJobs();                       // FCC's label printers, as they are now
+        const printers = Array.isArray(_printers) && !_readFailed ? _printers : null;
+        const printer = printers ? _startPrinter(printers) : '';
+        if (!printer) {
+            // Nothing to print it on: it is queued, as the 🖨️ always did, and the toast says why.
+            const why = !printers
+                ? "FCC didn't answer, so it wasn't printed"
+                : (!printers.length
+                    ? 'FCC has no label printer to print it on yet (⚙️ Settings → 🏷️ Label Printers)'
+                    : "this browser has no label printer yet: print once from 🛒 Queue → 🖨️ Print labels… to choose one");
+            const added = typeof window.addToQueue === 'function' && window.addToQueue(item);
+            toast(added ? `Added ${name}'s label to the print queue: ${why}.`
+                : `${_cap(name)}'s label is in the print queue: ${why}.`, 'warning', 7000);
+            return;
+        }
+        const pname = (printers.find((p) => p.id === printer) || {}).name || 'the label printer';
+        const queued = typeof window.queueLabelThen === 'function' ? await window.queueLabelThen(item) : null;
+        if (!queued || !queued.held) {
+            const words = (queued && queued.answered
+                ? `FCC's print queue doesn't hold ${name}'s label, so it wasn't printed.`
+                : `FCC didn't answer, so ${name}'s label may not be in the print queue, and it wasn't printed.`)
+                + ' Check the 🛒 Queue, then press 🖨️ again.';
+            toast(words, 'warning', 7000);
+            logLine(`⚠️ Print labels: ${esc(words)}`, 'WARNING');
+            return;
+        }
+        let data = null;
+        let answered = false;
+        try {
+            const res = await post('/api/label_jobs', { printer, keys: [key] }, PRINT_TIMEOUT_MS);
+            answered = true;
+            data = await res.json().catch(() => null);
+        } catch (_) {
+            data = null;
+        }
+        if (data && data.success === true && Array.isArray(data.jobs) && data.jobs.length) {
+            _remember(printer);
+            // The new job shows in the print queue's list at once.
+            _painted = ++_seq;
+            const made = new Set(data.jobs.map((j) => j && j.id));
+            _jobs = data.jobs.concat((Array.isArray(_jobs) ? _jobs : []).filter((j) => j && !made.has(j.id)));
+            _paintJobs();
+            const s = helperState((Array.isArray(_printers) ? _printers : []).find((p) => p.id === printer));
+            if (s.tone === 'warn') toast(`${_cap(name)}'s label waits for “${pname}”. ${s.words}`, 'warning', 7000);
+            else toast(`Printing ${name}'s label on “${pname}”.`, 'info', 4000);
+            _follow(data.jobs[0], name, pname);
+            return;
+        }
+        if (data && typeof data.msg === 'string') {
+            // Already in a print job (a double press, or a print from the window): that job
+            // goes on. Any other refusal is FCC's words; the label stays in the queue.
+            if (Array.isArray(data.in_job) && data.in_job.includes(key)) {
+                toast(`${_cap(name)}'s label is in a print job already: 🛒 Queue's job list follows it.`, 'info', 4000);
+            } else {
+                toast(`${data.msg} ${_cap(name)}'s label stays in the print queue.`, 'warning', 7000);
+            }
+            _pollJobs();
+            return;
+        }
+        const words = (answered
+            ? `FCC's answer couldn't be read, so the page can't tell whether ${name}'s label was sent to print.`
+            : `FCC didn't answer, so the page can't tell whether ${name}'s label was sent to print.`)
+            + " It is in the print queue: pressing 🖨️ again prints it only if no print job holds it already.";
+        toast(words, 'warning', 7000);
+        logLine(`⚠️ Print labels: ${esc(words)}`, 'WARNING');
+        _pollJobs();
+    }
+
+    // How a followed job ended, in a toast: [words, type, ms].
+    const _ENDS = {
+        printed: (f) => [`${_cap(f.name)}'s label printed on “${f.pname}”.`, 'success', 4000],
+        failed: (f, j) => [`${_cap(f.name)}'s label didn't print on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+            + " It's still in the print queue.", 'error', 7000],
+        unsure: (f, j) => [`FCC can't tell whether ${f.name}'s label printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+            + " Say whether it did in 🛒 Queue's job list.", 'warning', 7000],
+        cancelled: (f) => [`${_cap(f.name)}'s print job was cancelled: its label is still in the print queue.`, 'info', 4000],
+    };
+
+    function _follow(job, name, pname) {
+        if (!job || !job.id) return;
+        _followed.set(job.id, { name, pname, since: clock() });
+        if (!_followTimer) _followTimer = setInterval(_followTick, _followEvery());
+    }
+
+    async function _followTick() {
+        if (_followBusy) return;
+        if (!_followed.size) { clearInterval(_followTimer); _followTimer = null; return; }
+        _followBusy = true;
+        try { await _pollJobs(); } finally { _followBusy = false; }
+        const jobs = Array.isArray(_jobs) ? _jobs : [];
+        _followed.forEach((f, jid) => {
+            const j = jobs.find((x) => x && x.id === jid);
+            if (j && _ENDS[j.state]) {
+                _followed.delete(jid);
+                const [msg, type, ms] = _ENDS[j.state](f, j);
+                toast(msg, type, ms);
+                return;
+            }
+            if (clock() - f.since > _followFor()) {
+                _followed.delete(jid);
+                toast(_readFailed
+                    ? `FCC didn't answer just now, so the page can't tell whether ${f.name}'s label printed: 🛒 Queue's job list shows what FCC has.`
+                    : `${_cap(f.name)}'s label hasn't printed yet: 🛒 Queue's job list follows it.`, 'info', 4000);
+            }
+        });
+        if (!_followed.size && _followTimer) { clearInterval(_followTimer); _followTimer = null; }
+    }
+
+    // The spool and filament windows' button says what a press does: ➕ Queue Label, or
+    // 🖨️ Print Label with the setting on.
+    function _paintWindowButtons() {
+        if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+        const now = window.labelPrintsAtOnce();
+        [['btn-print-action', 'its label'], ['btn-fil-print-action', 'its swatch label']].forEach(([id, what]) => {
+            const b = document.getElementById(id);
+            if (!b) return;
+            const words = now ? '🖨️ Print Label' : '➕ Queue Label';
+            if (String(b.textContent || '').replace(/\s+/g, ' ').trim() !== words) b.textContent = words;
+            b.title = now ? `Prints ${what} now, on this browser's label printer.` : `Adds ${what} to the print queue.`;
+        });
+    }
+    window.paintLabelPrintButtons = _paintWindowButtons;
+
+    // Settings → 🖥️ This Browser → Label print buttons: stored as soon as it is picked, with
+    // no Save, as Text size is (titlebar_prefs.js's way), and a scan never picks a choice.
+    const _isPrintPref = (el) => !!(el && el.matches && el.matches(`.cfgset-input[data-key="${PRINT_BUTTON_KEY}"]`));
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('change', (e) => {
+            const t = e.target;
+            if (!_isPrintPref(t) || (t.value !== PRINT_AT_ONCE && t.value !== ADD_TO_QUEUE)) return;
+            let stored = false;
+            try { window.localStorage.setItem(PRINT_BUTTON_KEY, t.value); stored = true; } catch (_) { /* said below */ }
+            _unkept = stored ? null : t.value;
+            if (stored) {
+                t.dataset.initial = t.value;
+            } else {
+                toast('Label print buttons changed, but this browser could not keep it (private mode or storage '
+                    + 'blocked): it goes back to adding the label to the print queue when the page reloads.', 'warning', 7000);
+            }
+            _paintWindowButtons();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (!_isPrintPref(e.target)) return;
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            if (typeof e.key === 'string' && e.key.length === 1) e.preventDefault();
+        }, true);
+        document.addEventListener('DOMContentLoaded', _paintWindowButtons);
+        _paintWindowButtons();
     }
 
     // --- Settings: the label printers --------------------------------------------------------

@@ -73,6 +73,11 @@
                 'Unknown lists the spools FCC has lost track of, each marked ❓ Lost with the audit that lost it. Scan one where you find it, then the label of the place it goes.',
                 '📦 Archive lost spools… opens a list to tick the ones you have looked for everywhere: after one question they are written off as used up (0 g left) and archived, still at Unknown.',
             ],
+        }, {
+            title: '🖨️ Labels',
+            lines: [
+                'Each 🖨️ here (a spool\'s, the QR under its 🖨️ LABEL, and 🖨️ Print Location Label) adds the label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
+            ],
         }],
     });
 
@@ -99,7 +104,8 @@
             'One spool: where it is, its filament, temperatures and slicer profile, and how much is used and left.',
             'Click the location badge to open that place. The ✏️ beside it moves the spool to a place you pick from a list, with no scanning.',
             '🧬 Swatch opens its filament, 🐑 Clone starts a new spool copied from this one, and ✏️ Edit opens it for editing.',
-            '➕ Queue Label adds its label to the print queue, and Spoolman ↗️ opens it in Spoolman. Its slicer profile comes from the filament: (from the filament) opens it there, to change it.',
+            '➕ Queue Label adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it reads 🖨️ Print Label and prints the label straight away.',
+            'Spoolman ↗️ opens it in Spoolman. Its slicer profile comes from the filament: (from the filament) opens it there, to change it.',
             '⚙️ holds Delete this spool…, which asks twice before it deletes anything.',
             'Scans still work here: a spool\'s label puts it in your buffer, and a place\'s label puts your buffer there.',
         ],
@@ -116,6 +122,7 @@
             'One filament, the brand, material and colour its spools share: its temperatures, weights, swatch and label status, and its spools.',
             'Associated Spools lists its spools and where each one is: 🔍 opens one, ✏️ edits it, 📥 puts it in your buffer, 🖨️ queues its label. Show Inactive adds the archived ones.',
             '➕ New Spool starts a spool of this filament, ✏️ Edit Filament changes the filament itself, and ➕ Queue Label adds its swatch label to the print queue.',
+            'With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), that button reads 🖨️ Print Label and prints the swatch label straight away.',
             'The ✏️ beside Swatch Printed or Slicer Profile changes it in place. The ✏️ beside Brand opens Edit Manufacturer, which changes the brand itself, for every filament of it.',
             '⚙️ holds Merge into another filament… (its spools move to the other one) and Delete this filament…, which deletes its spools too. Each asks first.',
             'Scans still work here: a spool\'s label puts it in your buffer, and another filament\'s label shows that filament instead.',
@@ -283,7 +290,8 @@
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
-            '🖨️ Print labels… shows each label as it will print and sends them to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each leaves the queue once its printer says it printed; one that didn\'t print stays.',
+            '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each leaves the queue once its printer says it printed; the others stay.',
+            'A 🖨️ on a spool, filament or place adds its label here, or prints it straight away with Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser): it joins this queue first, and stays when it doesn\'t print.',
             '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
             'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
@@ -317,7 +325,8 @@
             'Printer: the label printer to print on. This browser remembers the one it last printed on. Under it, whether that printer\'s helper (the small program on the PC the printer is plugged into) is running: the labels wait for it either way.',
             "Look: New look, or Today's templates (the labels P-touch Editor prints). It starts on the Label look setting, and a pick here is for this print only. Places and their slots print in today's look either way.",
             'A note under a label says when its words only just fit, or when a character isn\'t in the label\'s font and prints as ?. A label whose spool or filament is no longer in Spoolman won\'t print, and leaves the queue.',
-            'Print sends them all. Each label leaves the queue once its printer says it printed; the print queue window lists the job while it prints, and says why when it didn\'t.',
+            'Each label has a tick, all ticked when the window opens: untick one to leave it in the queue for later, and All ticks or unticks them all. A place\'s tick covers its slots\' labels too.',
+            'Print sends the ticked labels. Each leaves the queue once its printer says it printed; the print queue window lists the job while it prints, and says why when it didn\'t.',
             'A scan closes this window and goes on as a scan.',
         ],
         scopes: ['Print Labels'],

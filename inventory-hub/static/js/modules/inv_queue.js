@@ -68,16 +68,17 @@ const _queueLabelName = (item) => {
 // keeps its one summary; with `say: true` it says which (Group 70.4 a): every door
 // that queues one label passes it, where each toasted "added" whatever happened.
 // One label is one queue entry whatever form its id came in (57 or "57"): the same
-// key the queue window and the send use (_queueKey).
-window.addToQueue = (item, opts) => {
-    const say = !!(opts && opts.say);
+// key the queue window and the send use (_queueKey). Its work is _addLabel, which also
+// answers the add's request (`sent`, null for a label queued already), for
+// queueLabelThen; `failWords` replaces the words a lost add says (null: none).
+const _addLabel = (item, say, failWords) => {
     if (!item.type) item.type = 'spool';
     if (labelQueue.some(s => _queueKey(s) === _queueKey(item))) {
         if (say) {
             const name = _queueLabelName(item);
             showToast(`${name.charAt(0).toUpperCase()}${name.slice(1)}'s label is already in the print queue.`, 'info', 4000);
         }
-        return false;
+        return { added: false, sent: null };
     }
 
     // Auto-patch Spoolman flag for Backlog
@@ -105,10 +106,49 @@ window.addToQueue = (item, opts) => {
 
     labelQueue.push(item);
     window.updateQueueUI();
-    _queueOp('/api/state/queue/add', { items: [_queueItem(item)] },
-        `FCC didn't answer, so ${_queueLabelName(item)}'s label may not be in the print queue. Check the 🛒 Queue.`);
+    const sent = _queueOp('/api/state/queue/add', { items: [_queueItem(item)] },
+        failWords === undefined
+            ? `FCC didn't answer, so ${_queueLabelName(item)}'s label may not be in the print queue. Check the 🛒 Queue.`
+            : failWords);
     if (say) showToast(`Added ${_queueLabelName(item)}'s label to the print queue.`, 'success', 4000);
-    return true;
+    return { added: true, sent };
+};
+window.addToQueue = (item, opts) => _addLabel(item, !!(opts && opts.say)).added;
+
+// Group 70b.6 (Derek, 2026-12-16: "sometimes I've got a lot and I want to do a queue,
+// and sometimes I just want a quick one and just do a single and not have to mess with
+// the queue"). Every 🖨️ that stands for one label calls labelPrintPress: a spool or
+// filament card's, the spool and filament windows' ➕ Queue Label, the location window's
+// 🖨️ Print Location Label, and the QR under a location list's 🖨️ LABEL. With Settings →
+// 🖥️ This Browser's Label print buttons on "Print the label at once"
+// (inv_label_print.js's labelPrintsAtOnce) it prints the label straight away
+// (labelPrintNow); otherwise, and wherever inv_label_print.js isn't loaded, it is
+// addToQueue(item, {say: true}), as each did before. A button whose words say it adds
+// to the print queue (the audit strip's, the wizard's after a create, the reprint
+// question's, the Prusament window's Queue label) keeps queueing.
+window.labelPrintPress = (item) => {
+    if (!item || item.id == null) return;
+    if (typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce()
+            && typeof window.labelPrintNow === 'function') {
+        window.labelPrintNow(item);
+        return;
+    }
+    window.addToQueue(item, { say: true });
+};
+
+// Queues a label as addToQueue does (the 🏷️ Label Backlog flag too), saying nothing,
+// and answers once FCC has: {added, held, answered}. `held` is true when FCC's queue
+// holds it (a label this page holds already counts: the page's queue is FCC's own
+// answer), false when FCC didn't answer (`answered` false) or its answer doesn't list
+// it. labelPrintNow says what happened, in one set of words.
+window.queueLabelThen = (item) => {
+    const { added, sent } = _addLabel(item, false, null);
+    if (!sent) return Promise.resolve({ added, held: true, answered: true });
+    return sent.then((data) => ({
+        added,
+        answered: !!data,
+        held: !!(data && Array.isArray(data.queue) && data.queue.some(q => _queueKey(q) === _queueKey(item))),
+    }));
 };
 
 // Group 70.4 (f): several labels at once, for the doors that queue many (the

@@ -1069,7 +1069,7 @@ const renderManagerNav = () => {
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.removeBufferItem(${curItem.id});" title="Drop from Buffer">❌</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${curItem.id});" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${curItem.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} }, { say: true });" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${curItem.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} });" title="${typeof window.labelPrintTitle === 'function' ? window.labelPrintTitle() : 'Add to the print queue'}">🖨️</div>
                 </div>
                 <div class="nav-label">READY TO SLOT</div>
                 ${(curItem.archived === true || String(curItem.archived).toLowerCase() === 'true') ? `<div class="badge text-bg-danger mb-2" style="font-size: 0.9rem;">📦 ARCHIVED</div>` : ''}
@@ -2308,7 +2308,8 @@ const _runEjectAll = (target, opts) => {
 window.printCurrentLocationLabel = () => {
     const locId = document.getElementById('manage-loc-id').value;
     if (!locId) return;
-    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` }, { say: true });
+    // Group 70b.6: queued, or printed at once (Settings → 🖥️ This Browser → Label print buttons).
+    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}` });
 };
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be

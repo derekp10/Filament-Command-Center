@@ -220,8 +220,10 @@
                     // filament side, which already stays open. The toast is the
                     // only confirmation the user needs; the queue is reachable
                     // via the 🛒 Queue button. Group 70.4 (a): addToQueue's own
-                    // toast says whether it was added or queued already.
-                    addToQueue({ id: parseInt(idText), type: 'spool', display: document.getElementById('detail-color-name').innerText }, { say: true });
+                    // toast says whether it was added or queued already. Group
+                    // 70b.6: or it prints at once (Settings → 🖥️ This Browser →
+                    // Label print buttons), and the button says which.
+                    window.labelPrintPress({ id: parseInt(idText), type: 'spool', display: document.getElementById('detail-color-name').innerText });
                 }
             };
         }

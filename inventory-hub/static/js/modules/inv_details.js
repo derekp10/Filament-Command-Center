@@ -464,11 +464,12 @@ const openFilamentDetails = (fid, silent = false) => {
                 }
             }
 
-                // Action: Queue Swatch Label
+                // Action: Queue Swatch Label (Group 70b.6: or print it at once, by Settings →
+                // 🖥️ This Browser → Label print buttons; the button's words follow it).
                 const btnQueueSwatch = document.getElementById('btn-fil-print-action');
                 if (btnQueueSwatch) {
                     btnQueueSwatch.onclick = () => {
-                        addToQueue({ id: d.id, type: 'filament', display: d.name }, { say: true });
+                        window.labelPrintPress({ id: d.id, type: 'filament', display: d.name });
                     };
                 }
 
@@ -574,8 +575,8 @@ const openFilamentDetails = (fid, silent = false) => {
                                     📥
                                 </button>
                                 <button class="btn btn-sm btn-outline-info py-0 px-2" 
-                                    onclick="window.addToQueue({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} }, { say: true });" 
-                                    title="Send to Print Queue">
+                                    onclick="window.labelPrintPress({ id: ${s.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(`${d.name} (ID:${s.id})`)} });" 
+                                    title="${typeof window.labelPrintTitle === 'function' ? window.labelPrintTitle() : 'Add to the print queue'}">
                                     🖨️
                                 </button>
                             </div>

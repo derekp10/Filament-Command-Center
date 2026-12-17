@@ -194,6 +194,22 @@ CONFIG_SCHEMA = [
                "name is its tooltip. Take a second line keeps the title whole and puts the buttons "
                "on a line of their own, which takes some room from the panels below on a small "
                "screen. It changes as soon as you pick it, with no Save needed."),
+    # Group 70b.6 (Derek, 2026-12-16: "sometimes I've got a lot and I want to do a
+    # queue, and sometimes I just want a quick one and just do a single and not have
+    # to mess with the queue"). The queue stays the default: his first word was the
+    # queue, a batch shares one blank start of tape. inv_queue.js's labelPrintPress and
+    # inv_label_print.js key on these exact strings; a pick applies at once, with no
+    # Save, as the ones above do.
+    Field("fcc.labels.printButton", "Label print buttons", "select", "Add the label to the print queue",
+          section="client", scope="client",
+          choices=["Add the label to the print queue", "Print the label at once"],
+          help="What a spool or filament card's 🖨️ does, and the spool and filament windows' "
+               "➕ Queue Label and the location window's 🖨️ Print Location Label. Add the label "
+               "to the print queue: it waits in 🛒 Queue, to print several in one go (each print "
+               "starts with a short blank piece of tape). Print the label at once: it prints "
+               "straight away on this browser's label printer (the one it last printed on from "
+               "the print queue, or FCC's only one), and the windows' button reads 🖨️ Print "
+               "Label. It changes as soon as you pick it, with no Save needed."),
     Field("fcc.bulkMove.enabled", "Enable Bulk Moves", "bool", False,
           section="behavior", scope="server",
           help="Show the 🔀 Bulk Move affordances and accept bulk-move scans. "

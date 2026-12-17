@@ -3779,7 +3779,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (upper === 'CMD:PREV') { prevBuffer(); return; }
     if (upper === 'CMD:NEXT') { nextBuffer(); return; }
     // Group 70.3: the QR under a spool card's 🖨️ LABEL does what the button does: it
-    // adds that spool's label to the print queue. It called printLabel, February
+    // adds that spool's label to the print queue (Group 70b.6: or prints it at once, as
+    // the button does with Settings → 🖥️ This Browser → Label print buttons on "Print
+    // the label at once": labelPrintNow says how it went). It called printLabel, February
     // 2026's browser print, which wrote into an element no page had, and every scan
     // ended in "Connection Error"; 70.3 removed it (git keeps it: d339e692).
     if (upper.startsWith('CMD:PRINT:')) {
@@ -3793,6 +3795,11 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             return;
         }
         const sid = Number(m[1]);
+        if (typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce()
+                && typeof window.labelPrintNow === 'function') {
+            window.labelPrintNow({ id: sid, type: 'spool', display: `Spool #${sid}` });
+            return;
+        }
         if (typeof window.addToQueue === 'function'
                 && window.addToQueue({ id: sid, type: 'spool', display: `Spool #${sid}` }, { say: true })
                 && window.logClientEvent) {

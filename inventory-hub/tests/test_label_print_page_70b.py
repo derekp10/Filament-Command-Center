@@ -403,6 +403,101 @@ def test_the_window_is_readable(board):
     assert contrast_offenders(panel) == []
 
 
+# --- the ticks (Group 70b.6) ----------------------------------------------------------
+# Derek, 2026-12-16: "some sort of print queue manager where we can like either
+# specifically print one or all"; "checkboxes within the print queue is fine".
+
+TICK = WINDOW + " [data-lp-tick]"
+ALL = WINDOW + " [data-lp-all]"
+SUB = WINDOW + " [data-lp-sub]"
+
+
+def _tick(key):
+    return WINDOW + f' [data-lp-tick="{key}"]'
+
+
+def test_each_label_has_a_tick_and_print_sends_only_the_ticked_ones(board):
+    page = board
+    open_window(page)
+    # One tick per queued label, every one ticked: a place's covers its slot's label.
+    assert page.locator(TICK).count() == 3
+    assert all(page.locator(TICK).nth(i).is_checked() for i in range(3))
+    assert page.locator(WINDOW + " [data-lp-pick]").is_visible()
+    assert page.locator(ALL).is_checked()
+    page.locator(_tick("spool:58")).uncheck()
+    assert page.locator(GO).inner_text() == "🖨️ Print 3 labels"
+    assert page.locator(WINDOW + ' .fcc-lp-label[data-lp-key="spool:58"]').get_attribute("data-lp-off") == ""
+    assert page.evaluate("document.querySelector('#fcc-label-print [data-lp-all]').indeterminate") is True
+    sub = page.locator(SUB).inner_text()
+    assert sub.startswith("3 of 4 labels ticked, about ") and sub.endswith("The others stay in the print queue."), sub
+    page.locator(_tick("location:SHELF-1")).uncheck()
+    offs = page.evaluate("""() => Array.from(document.querySelectorAll('#fcc-label-print .fcc-lp-label'))
+        .map((f) => f.hasAttribute('data-lp-off'))""")
+    assert offs == [False, True, True, True]
+    assert page.locator(GO).inner_text() == "🖨️ Print 1 label"
+    page.locator(PRINTER).select_option("p1")
+    page.locator(GO).click()
+    page.wait_for_selector(WINDOW, state="detached")
+    assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [
+        {"printer": "p1", "keys": ["spool:57"], "look": "r"}]
+    # The rest stay in the print queue: the window takes nothing off it.
+    assert [i["id"] for i in page.evaluate("window.labelQueue")] == [57, 58, "SHELF-1"]
+    no_errors(page)
+
+
+def test_all_unticks_every_label_and_print_waits_for_a_tick(board):
+    page = board
+    open_window(page)
+    page.locator(PRINTER).select_option("p1")
+    page.locator(ALL).uncheck()
+    assert page.locator(GO).is_disabled()
+    assert page.locator(GO).get_attribute("title") == "Tick a label to print it."
+    assert page.locator(SUB).inner_text() == "None of the 4 labels ticked: tick the ones to print."
+    page.locator(_tick("spool:57")).check()
+    assert page.locator(GO).inner_text() == "🖨️ Print 1 label"
+    assert page.locator(GO).is_enabled()
+    page.locator(ALL).check()
+    assert page.locator(GO).inner_text() == "🖨️ Print 4 labels"
+    assert all(page.locator(TICK).nth(i).is_checked() for i in range(3))
+    assert page.locator(SUB).inner_text().startswith("4 labels, about ")
+
+
+def test_a_tick_outlives_the_look_switched_and_keeps_the_keyboard(board):
+    page = board
+    open_window(page)
+    tick = page.locator(_tick("spool:58"))
+    tick.focus()
+    page.keyboard.press("Space")
+    assert not tick.is_checked()
+    # A tick draws nothing again, so the keyboard stays on it.
+    assert page.evaluate("document.activeElement && document.activeElement.dataset.lpTick") == "spool:58"
+    page.locator(LOOK).select_option("copy")
+    page.wait_for_function("() => window.__req.filter((r) => r.u.indexOf('/api/labels/preview') === 0).length === 2")
+    page.wait_for_selector(_tick("spool:58"))
+    assert not page.locator(_tick("spool:58")).is_checked()
+    assert page.locator(GO).inner_text() == "🖨️ Print 3 labels"
+
+
+def test_one_queued_label_has_its_tick_and_no_all(board):
+    page = board
+    page.evaluate("() => { window.labelQueue.splice(1); window.__ans.preview.body.labels = [window.__LABELS[0]]; }")
+    open_window(page)
+    assert page.locator(TICK).count() == 1
+    assert page.locator(WINDOW + " [data-lp-pick]").is_hidden()
+    assert page.locator(GO).inner_text() == "🖨️ Print 1 label"
+
+
+def test_the_ticks_are_readable(board):
+    page = board
+    open_window(page)
+    page.locator(_tick("spool:58")).uncheck()
+    panel = page.locator(WINDOW + " .fcc-lp-panel")
+    scored = {o.get("text", "")[:24] for o in contrast_offenders(panel, min_ratio=100)}
+    assert any(t.startswith("Untick a label") for t in scored), scored
+    assert any(t.startswith("All") for t in scored), scored
+    assert contrast_offenders(panel) == []
+
+
 # --- the print jobs ------------------------------------------------------------------
 
 def _show_jobs(page, jobs):
