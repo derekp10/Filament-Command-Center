@@ -54,6 +54,29 @@ label as its own page, waits until Windows says the job printed, and tells FCC.
 - `-DryRun`: takes one job and does everything but print it. It tells FCC the job didn't
   print, so its labels stay queued.
 
+## The printer's own commands (new, not yet tried on a printer)
+
+The helper can also send the printer its own commands, straight to its USB device, with no
+Windows print queue and no driver in between. FCC turns each job into the commands Brother
+documents for the printer. The printer then says what it is doing:
+
+- Before each job the helper asks the printer for its status. With no tape, the cover open or
+  the wrong tape in it, the helper takes no job, and FCC's Settings says why beside the printer.
+- After a job it waits for the printer to say each label printed. A job the printer never
+  confirms is one FCC can't tell about: FCC asks you at once whether it printed.
+- A printer that is switched off is seen as off. Through the driver, Windows doesn't know.
+
+To use it, add `"send": "commands"` to `fcc-label-helper.json`. `printer` is then optional:
+when it names the printer's Windows queue, the helper waits while Windows has jobs for it, so
+the two never print at once. With more than one Brother printer plugged in, name the one to use
+with `"usb_device"`: any part of its device path, which `-Check` shows.
+
+`-Check` asks the printer for its status, printing nothing, and says what FCC makes of it.
+
+The first labels printed this way still need checking: that they come out the right way round,
+and that the printer prints while Brother's driver is installed. Until then, `"send": "driver"`
+(or no `send` at all) prints through the driver, as before.
+
 ## More than one printer
 
 Each label printer in FCC's Settings has its own token. A helper on another PC, with
@@ -62,6 +85,7 @@ another printer's token, prints only that printer's jobs.
 ## Needs
 
 - 24 mm tape in the printer: FCC's labels are drawn for it.
-- Brother's Windows driver for the printer: the one P-touch Editor prints through.
+- Brother's Windows driver for the printer, the one P-touch Editor prints through (not needed
+  with `"send": "commands"`).
 - Written for the Brother PT-P710BT. Another Brother P-touch printer may work: `-Check`
   says whether its driver gives the page FCC's labels need.

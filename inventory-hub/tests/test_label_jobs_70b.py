@@ -766,3 +766,108 @@ def test_a_helpers_words_end_their_sentence_in_the_log_line(client, logs):
     line = [m for m, *_ in logs if "couldn't print" in m][0]
     assert "it is out of tape. They are still in the print queue." in line
     assert list(_jobs(client).values())[0]["words"] == "it is out of tape."
+
+
+# --- Group 70b.5: a go-between that sends the printer's own commands -------------------
+
+def _status(errors1=0, errors2=0, width=24, media=0x01, kind=0x00):
+    """A Brother label printer's 32-byte status (its Raster Command Reference, 4.4), as hex."""
+    r = bytearray(32)
+    r[0], r[1], r[2], r[3] = 0x80, 0x20, 0x42, 0x30
+    r[8], r[9], r[10], r[11], r[18] = errors1, errors2, width, media, kind
+    return r.hex()
+
+
+def test_a_go_between_whose_printer_cant_print_takes_no_job_and_settings_hears_why(client):
+    """FCC words the printer's own status (label_raster.read_status), so a go-between on a PC,
+    a Pi or the NAS words nothing itself. A printer that can't print FCC's labels now takes no
+    job; its words are kept for Settings, as a hello's are, until a job is taken."""
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    for status, words in ((_status(errors1=0x01, media=0x00), "There is no tape in the printer."),
+                          (_status(errors2=0x10), "The printer's cover is open."),
+                          (_status(width=12), "The printer holds 12 mm tape: FCC's labels need 24 mm tape."),
+                          ("not hex", "The printer's status couldn't be read"),
+                          ("80" * 31, "The printer's status couldn't be read"),
+                          (12, "The printer's status couldn't be read")):
+        r = client.post("/api/label_jobs/next", json={"commands": True, "printer_status": status},
+                        headers=_auth(printer))
+        body = r.get_json()
+        assert r.status_code == 200 and body["job"] is None and body["printer_ok"] is False, (status, body)
+        assert body["printer_says"].startswith(words), body["printer_says"]
+        assert client.get("/api/label_printers").get_json()["printers"][0]["helper_says"] == body["printer_says"]
+        assert list(_jobs(client).values())[0]["state"] == "waiting", "no job is taken for a printer that can't print"
+    body = client.post("/api/label_jobs/next", json={"commands": True, "printer_status": _status()},
+                       headers=_auth(printer)).get_json()
+    assert body["job"]["state"] == "taken" and body["raster"]
+    assert client.get("/api/label_printers").get_json()["printers"][0]["helper_says"] == ""
+
+
+def test_a_go_between_says_its_printers_status_in_a_hello(client):
+    printer = _add(client, "Computer room")
+
+    def hello(**body):
+        r = client.post("/api/label_jobs/hello", json=body, headers=_auth(printer))
+        assert r.status_code == 200
+        b = r.get_json()
+        return b["printer_ok"], b["printer_says"], client.get("/api/label_printers").get_json()["printers"][0]["helper_says"]
+
+    assert hello(printer_status=_status(errors2=0x20)) == (False, "The printer is too hot: let it cool down.",
+                                                          "The printer is too hot: let it cool down.")
+    assert hello(printer_status=_status()) == (True, "", "")
+    assert hello(printer_status=_status(), printer_says="2 other print jobs wait in its Windows queue") == (
+        False, "2 other print jobs wait in its Windows queue", "2 other print jobs wait in its Windows queue")
+    r = client.post("/api/label_jobs/hello", json={"printer_says": "it is off"}, headers=_auth(printer)).get_json()
+    assert "printer_ok" not in r, "a helper that sends no status hears no word of one"
+
+
+def test_a_helper_that_cant_tell_whether_a_job_printed_makes_it_unsure_at_once(client, logs):
+    """The printer took the job and never said it printed (Group 70b.5): FCC asks the person at
+    once, as it does after ten minutes of silence, and its labels stay in the print queue."""
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57", "spool:58")
+    job = _next(client, printer)
+    r = _report(client, printer, job, printed=None, words="the printer said it printed 1 of 2 labels")
+    assert r.status_code == 200 and r.get_json()["removed"] == []
+    assert _jobs(client)[job["id"]]["state"] == "unsure"
+    assert _jobs(client)[job["id"]]["words"] == "the printer said it printed 1 of 2 labels."
+    assert _queued() == ["spool:57", "spool:58"]
+    line = [m for m, *_ in logs if "may have printed" in m][0]
+    assert "the printer said it printed 1 of 2 labels. FCC won't send them again by itself" in line
+    r = client.post(f"/api/label_jobs/{job['id']}/printed")
+    assert r.status_code == 200 and r.get_json()["removed"] == ["spool:57", "spool:58"]
+
+
+def test_a_failed_print_says_why_in_the_printers_own_words_first(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57")
+    _make(client, printer, "spool:58")
+
+    def report(job, printed, words, status):
+        body = {"attempt": job["attempt"], "printed": printed, "words": words, "printer_status": status}
+        r = client.post(f"/api/label_jobs/{job['id']}/report", json=body, headers=_auth(printer))
+        assert r.status_code == 200, r.get_json()
+        return _jobs(client)[job["id"]]
+
+    first = report(_next(client, printer), False, "it stopped after printing 0 of 1 labels",
+                   _status(errors2=0x01, kind=0x02))
+    assert (first["state"], first["words"]) == (
+        "failed", "The tape needs changing: it is used up, or isn't a kind this printer takes. "
+                  "It stopped after printing 0 of 1 labels.")
+    second = report(_next(client, printer), None, "", _status(errors2=0x10, kind=0x02))
+    assert (second["state"], second["words"]) == ("unsure", "The printer's cover is open.")
+
+
+def test_a_report_says_printed_true_false_or_null(client):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    job = _next(client, printer)
+    for body in ({"attempt": job["attempt"]}, {"attempt": job["attempt"], "printed": 0},
+                 {"attempt": job["attempt"], "printed": "yes"}, {"attempt": job["attempt"], "printed": []}):
+        r = client.post(f"/api/label_jobs/{job['id']}/report", json=body, headers=_auth(printer))
+        assert r.status_code == 400 and r.get_json()["error"] == "bad_report", body
+    assert _jobs(client)[job["id"]]["state"] == "taken"

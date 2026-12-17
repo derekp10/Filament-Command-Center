@@ -685,9 +685,12 @@ def drop_gone(printer, jid, gone):
 
 def report(printer, jid, attempt, printed, words=""):
     """The helper says how its job went. Printed: its labels leave the print queue
-    (those still in it). Failed: they stay, with the helper's words. A report of
-    another printer's job, of an earlier try, or of a job no longer taken changes
-    nothing. Answers (job, keys taken off the queue)."""
+    (those still in it). Failed: they stay, with the helper's words. None (Group 70b.5:
+    the helper can't tell, as when the printer took the job and never said it printed):
+    unsure at once, as a job taken and never reported becomes, and its labels stay in the
+    print queue until a person says. A report of another printer's job, of an earlier
+    try, or of a job no longer taken changes nothing. Answers (job, keys taken off the
+    queue)."""
     with _LOCK:
         _SEEN[printer["id"]] = _now()
         job = _job(jid) if isinstance(jid, str) else None
@@ -707,6 +710,16 @@ def report(printer, jid, attempt, printed, words=""):
             _log(f"🖨️ Label printer “{pname}” printed {_count(len(job['labels']))}: "
                  f"{state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
             return public(job), removed
+        if printed is None:
+            why = _clean_words(words) or "Its helper couldn't tell whether they printed."
+            if why[-1] not in ".!?":
+                why += "."
+            job.update(state="unsure", words=why)
+            _save_jobs()
+            _log(f"⚠️ Label printer “{pname}” may have printed {_count(len(job['labels']))} "
+                 f"({state.esc(_names(job['labels']))}): {state.esc(why)} FCC won't send them again by "
+                 f"itself: in the print queue, say whether they printed.", "WARNING", "ffaa00")
+            return public(job), []
         why = _clean_words(words) or "Its helper didn't say why."
         if why[-1] not in ".!?":
             why += "."              # the helper's words end a sentence in the log line

@@ -21,6 +21,14 @@
 # does everything but print it: it reads the labels, checks the driver's page for them, and tells
 # FCC the job didn't print (a dry run), so its labels stay queued.
 # Its settings are in fcc-label-helper.json beside it (see fcc-label-helper.example.json).
+#
+# With "send": "commands" in its settings (Group 70b.5) it sends the printer's own commands
+# instead, straight to its USB device (Windows' usbprint.sys: no print queue, no driver), as FCC
+# turns each job into them (Brother's Raster Command Reference). The printer then says what it is
+# doing: before a job the helper asks it for its status, and FCC words it (no tape, cover open,
+# the wrong tape); after the job it waits for the printer to say each label printed. A print the
+# printer never confirms is one FCC can't tell about, and FCC asks the person at once. -Check
+# reads the printer's status, printing nothing.
 param(
   [string]$Settings = '',
   [switch]$Check,
@@ -45,7 +53,13 @@ $fcc = ([string]$cfg.fcc_url).TrimEnd('/')
 $token = [string]$cfg.token
 $printerName = [string]$cfg.printer
 $every = if ($cfg.ask_every_seconds) { [Math]::Max(2, [int]$cfg.ask_every_seconds) } else { 5 }
-if (-not $fcc -or -not $token -or -not $printerName -or $token -like '*paste*') {
+$send = if ($cfg.send) { ([string]$cfg.send).Trim().ToLower() } else { 'driver' }
+$usbDevice = [string]$cfg.usb_device
+if ($send -ne 'driver' -and $send -ne 'commands') {
+  Say "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)."
+  exit 2
+}
+if (-not $fcc -or -not $token -or $token -like '*paste*' -or ($send -eq 'driver' -and -not $printerName)) {
   Say "Its settings need fcc_url (FCC's address), token (from FCC's Settings, Label printers) and printer (the label printer's name in Windows)."
   exit 2
 }
@@ -105,9 +119,147 @@ public static class FccLabelGdi {
 }
 "@
 
-$server = New-Object System.Printing.LocalPrintServer
-try { $queue = $server.GetPrintQueue($printerName) }
-catch { Say ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName); exit 2 }
+# The printer's USB device, for "send": "commands" (Group 70b.5). Windows' usbprint.sys gives
+# every USB printer a device interface (GUID_DEVINTERFACE_USBPRINT) that a program opens as a
+# file: a write goes to the printer, a read brings back what it says (its 32-byte status). No
+# install and no driver change: Brother's driver and P-touch Editor keep working.
+Add-Type @"
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+public static class FccUsbPrint {
+  [StructLayout(LayoutKind.Sequential)]
+  struct SP_DEVICE_INTERFACE_DATA { public int cbSize; public Guid InterfaceClassGuid; public int Flags; public IntPtr Reserved; }
+  [DllImport("setupapi.dll", SetLastError = true)]
+  static extern IntPtr SetupDiGetClassDevsW(ref Guid classGuid, IntPtr enumerator, IntPtr parent, int flags);
+  [DllImport("setupapi.dll", SetLastError = true)]
+  static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid classGuid, int index, ref SP_DEVICE_INTERFACE_DATA data);
+  [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr set, ref SP_DEVICE_INTERFACE_DATA data, IntPtr detail, int size, out int needed, IntPtr info);
+  [DllImport("setupapi.dll")]
+  static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool WriteFile(SafeFileHandle h, IntPtr buf, int n, IntPtr done, ref NativeOverlapped ov);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool ReadFile(SafeFileHandle h, IntPtr buf, int n, IntPtr done, ref NativeOverlapped ov);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetOverlappedResult(SafeFileHandle h, ref NativeOverlapped ov, out int done, bool wait);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CancelIoEx(SafeFileHandle h, ref NativeOverlapped ov);
+
+  // The device paths of the USB printers that are on and plugged in (\\?\usb#vid_04f9&pid_20af#...).
+  public static string[] Paths() {
+    var paths = new List<string>();
+    Guid usbPrint = new Guid("28d78fad-5a12-11d1-ae5b-0000f803a8c2");
+    IntPtr set = SetupDiGetClassDevsW(ref usbPrint, IntPtr.Zero, IntPtr.Zero, 0x02 | 0x10);   // present; interfaces
+    if (set == new IntPtr(-1)) return paths.ToArray();
+    try {
+      for (int i = 0; ; i++) {
+        var d = new SP_DEVICE_INTERFACE_DATA();
+        d.cbSize = Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
+        if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref usbPrint, i, ref d)) break;
+        int needed;
+        SetupDiGetDeviceInterfaceDetailW(set, ref d, IntPtr.Zero, 0, out needed, IntPtr.Zero);
+        if (needed <= 0) continue;
+        IntPtr detail = Marshal.AllocHGlobal(needed);
+        try {
+          Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);   // SP_DEVICE_INTERFACE_DETAIL_DATA_W's cbSize
+          if (SetupDiGetDeviceInterfaceDetailW(set, ref d, detail, needed, out needed, IntPtr.Zero))
+            paths.Add(Marshal.PtrToStringUni(new IntPtr(detail.ToInt64() + 4)));
+        } finally { Marshal.FreeHGlobal(detail); }
+      }
+    } finally { SetupDiDestroyDeviceInfoList(set); }
+    return paths.ToArray();
+  }
+
+  // The device, open to write to and read from (shared, so Windows' own use of it isn't refused).
+  public static SafeFileHandle Open(string path) {
+    SafeFileHandle h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+    if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+    return h;
+  }
+
+  // One transfer: the bytes it moved, or -1 when it didn't finish within timeoutMs (it is then
+  // cancelled, and waited for, so its buffer is free again before this returns).
+  static int Transfer(SafeFileHandle h, IntPtr buf, int n, bool write, int timeoutMs) {
+    using (var finished = new ManualResetEvent(false)) {
+      var ov = new NativeOverlapped();
+      ov.EventHandle = finished.SafeWaitHandle.DangerousGetHandle();
+      bool ok = write ? WriteFile(h, buf, n, IntPtr.Zero, ref ov) : ReadFile(h, buf, n, IntPtr.Zero, ref ov);
+      if (!ok) {
+        int err = Marshal.GetLastWin32Error();
+        if (err != 997) throw new Win32Exception(err);                 // not ERROR_IO_PENDING
+        if (!finished.WaitOne(Math.Max(0, timeoutMs))) {
+          CancelIoEx(h, ref ov);
+          int ignored;
+          GetOverlappedResult(h, ref ov, out ignored, true);
+          return -1;
+        }
+      }
+      int moved;
+      if (!GetOverlappedResult(h, ref ov, out moved, true)) {
+        int err = Marshal.GetLastWin32Error();
+        if (err == 995) return -1;                                       // ERROR_OPERATION_ABORTED
+        throw new Win32Exception(err);
+      }
+      return moved;
+    }
+  }
+
+  // Writes all of data, 16 KB at a time. Answers how many bytes the printer took: fewer when it
+  // stopped taking them for timeoutMs.
+  public static int Write(SafeFileHandle h, byte[] data, int timeoutMs) {
+    IntPtr buf = Marshal.AllocHGlobal(16384);
+    try {
+      int sent = 0;
+      while (sent < data.Length) {
+        int n = Math.Min(16384, data.Length - sent);
+        Marshal.Copy(data, sent, buf, n);
+        int moved = Transfer(h, buf, n, true, timeoutMs);
+        if (moved <= 0) break;
+        sent += moved;
+      }
+      return sent;
+    } finally { Marshal.FreeHGlobal(buf); }
+  }
+
+  // Up to `size` bytes the printer sends within timeoutMs. A read with nothing to give comes back
+  // empty, and is asked again a moment later.
+  public static byte[] Read(SafeFileHandle h, int size, int timeoutMs) {
+    var got = new List<byte>();
+    IntPtr buf = Marshal.AllocHGlobal(size);
+    try {
+      DateTime until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+      while (got.Count < size) {
+        int left = (int)(until - DateTime.UtcNow).TotalMilliseconds;
+        if (left <= 0) break;
+        int moved = Transfer(h, buf, size - got.Count, false, left);
+        if (moved < 0) break;
+        if (moved == 0) { Thread.Sleep(50); continue; }
+        var chunk = new byte[moved];
+        Marshal.Copy(buf, chunk, 0, moved);
+        got.AddRange(chunk);
+      }
+    } finally { Marshal.FreeHGlobal(buf); }
+    return got.ToArray();
+  }
+}
+"@
+
+$queue = $null
+if ($printerName) {
+  $server = New-Object System.Printing.LocalPrintServer
+  try { $queue = $server.GetPrintQueue($printerName) }
+  catch {
+    if ($send -eq 'driver') { Say ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName); exit 2 }
+    Say ("Windows has no printer named '{0}', so the helper can't see whether Windows is printing on it." -f $printerName)
+  }
+}
 
 # --- the printer ------------------------------------------------------------------
 function Get-PrinterProblem {
@@ -254,6 +406,78 @@ function Send-Labels($job, $labels) {
   return ''
 }
 
+# --- the printer's own commands ("send": "commands") ----------------------------------
+$statusRequest = New-Object byte[] 105      # invalidate (100 zeros), initialize (ESC @), ESC i S
+$statusRequest[100] = 0x1B; $statusRequest[101] = 0x40
+$statusRequest[102] = 0x1B; $statusRequest[103] = 0x69; $statusRequest[104] = 0x53
+$usbPath = ''
+
+function ConvertTo-Hex([byte[]]$bytes) {
+  return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Get-QueueBusy {
+  # Windows printing on the same printer, in words; '' when no printer is named or none waits.
+  if (-not $queue) { return '' }
+  $queue.Refresh()
+  if ($queue.NumberOfJobs -gt 0) { return ("{0} print job(s) are waiting in its Windows queue" -f $queue.NumberOfJobs) }
+  return ''
+}
+
+function Open-UsbPrinter {
+  # The printer's USB device, opened; throws with why not, in words that follow "the printer
+  # isn't ready:".
+  $paths = @([FccUsbPrint]::Paths() | Where-Object { $_ -match 'vid_04f9' })
+  if ($usbDevice) { $paths = @($paths | Where-Object { $_ -like ('*' + $usbDevice + '*') }) }
+  if ($paths.Count -eq 0) { throw 'no Brother label printer is on and plugged into this PC by USB' }
+  if ($paths.Count -gt 1) { throw ("{0} Brother printers are plugged in: name the one to use in the usb_device setting" -f $paths.Count) }
+  $script:usbPath = $paths[0]
+  try { return [FccUsbPrint]::Open($paths[0]) }
+  catch { throw ("Windows didn't let the helper open it ({0})" -f $_.Exception.GetBaseException().Message) }
+}
+
+function Read-PrinterStatus($h) {
+  # The printer's reply to a status request (Brother's Raster Command Reference, 4.4): its 32
+  # bytes, or $null when it didn't answer. A notice left from an earlier job is skipped.
+  if ([FccUsbPrint]::Write($h, $statusRequest, 5000) -lt $statusRequest.Length) { return $null }
+  for ($i = 0; $i -lt 5; $i++) {
+    $r = [FccUsbPrint]::Read($h, 32, 3000)
+    if ($r.Length -lt 32) { return $null }
+    if ($r[18] -eq 0) { return ,$r }
+  }
+  return $null
+}
+
+function Send-Commands($h, $answer) {
+  # Writes a job's commands to the printer and waits for it to say each label printed (status
+  # type 01). Answers the report: printed $true; $false when nothing printed; $null when FCC
+  # can't tell; with words, and the printer's status when it stopped with an error (type 02).
+  $count = @($answer.labels).Count
+  $data = [Convert]::FromBase64String([string]$answer.raster)
+  if ($DryRun) {
+    Say ("Dry run: {0} label(s) as {1} bytes of the printer's own commands, not sent." -f $count, $data.Length)
+    return @{ printed = $false; words = 'a dry run of the helper, so nothing was printed' }
+  }
+  $sent = [FccUsbPrint]::Write($h, $data, 30000)
+  if ($sent -eq 0) { return @{ printed = $false; words = 'the printer took none of the job, so nothing was printed' } }
+  if ($sent -lt $data.Length) {
+    return @{ printed = $null; words = ("the printer stopped taking the job part-way ({0} of {1} bytes)" -f $sent, $data.Length) }
+  }
+  $done = 0
+  $deadline = (Get-Date).AddSeconds(30 + 10 * $count)
+  while ($done -lt $count -and (Get-Date) -lt $deadline) {
+    $r = [FccUsbPrint]::Read($h, 32, 2000)
+    if ($r.Length -lt 32) { continue }
+    if ($r[18] -eq 2 -or $r[8] -ne 0 -or $r[9] -ne 0) {
+      if ($done -eq 0) { return @{ printed = $false; words = 'it stopped before a label printed'; printer_status = (ConvertTo-Hex $r) } }
+      return @{ printed = $null; words = ("it stopped after printing {0} of {1} labels" -f $done, $count); printer_status = (ConvertTo-Hex $r) }
+    }
+    if ($r[18] -eq 1) { $done++ }
+  }
+  if ($done -ge $count) { return @{ printed = $true } }
+  return @{ printed = $null; words = ("the printer took the job, and said it printed {0} of {1} labels" -f $done, $count) }
+}
+
 # --- FCC --------------------------------------------------------------------------
 function Invoke-Fcc([string]$path, $body) {
   # FCC's answer as an object, or throws with FCC's own words when it refused.
@@ -287,6 +511,94 @@ function Send-Reports {
   return $true
 }
 
+function Add-Report($job, $result) {
+  # Keeps a job's report until FCC hears it, and says how the job went.
+  $body = @{ attempt = $job.attempt; printed = $result.printed }
+  if ($result.words) { $body.words = $result.words }
+  if ($result.printer_status) { $body.printer_status = $result.printer_status }
+  [void]$pendingReports.Add(@{ id = $job.id; body = $body })
+  if ($null -eq $result.printed) { Say ("Job {0}: the helper can't tell whether it printed ({1}), so FCC asks you." -f $job.id, $result.words) }
+  elseif ($result.printed) { Say ("Job {0} printed." -f $job.id) }
+  else { Say ("Job {0} didn't print: {1}." -f $job.id, $result.words) }
+  [void](Send-Reports)
+}
+
+function Invoke-DriverRound {
+  # One round through the printer's Windows driver: @{ said; job; ready }.
+  $problem = Get-PrinterProblem
+  if ($problem) {
+    [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem })
+    return @{ said = "The printer isn't ready: $problem. Waiting." }
+  }
+  $answer = Invoke-Fcc '/api/label_jobs/next' @{}
+  if (-not $answer.job) { return @{ said = 'Ready. No labels to print.'; ready = $true } }
+  $job = $answer.job
+  Say ("Job {0}: {1} label(s), try {2}" -f $job.id, @($answer.labels).Count, $job.attempt)
+  $why = ''
+  try { $why = Send-Labels $job @($answer.labels) }
+  catch { $why = ("the helper couldn't print it ({0})" -f $_.Exception.Message) }
+  if ($why) { Add-Report $job @{ printed = $false; words = $why } } else { Add-Report $job @{ printed = $true } }
+  return @{ job = $true }
+}
+
+function Invoke-CommandsRound {
+  # One round with the printer's own commands over USB: @{ said; job; ready }. The printer's
+  # status goes to FCC with the request for work, and FCC gives no job to a printer that can't
+  # print FCC's labels now (no tape, cover open, the wrong tape), saying why in Settings.
+  $busy = Get-QueueBusy
+  if ($busy) {
+    [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $busy })
+    return @{ said = "The printer isn't ready: $busy. Waiting." }
+  }
+  $h = $null
+  try { $h = Open-UsbPrinter }
+  catch {
+    $why = [string]$_
+    [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $why })
+    return @{ said = "The printer isn't ready: $why. Waiting." }
+  }
+  try {
+    $st = Read-PrinterStatus $h
+    if ($null -eq $st) {
+      $why = "it didn't answer the helper's status request"
+      [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $why })
+      return @{ said = "The printer isn't ready: $why. Waiting." }
+    }
+    $answer = Invoke-Fcc '/api/label_jobs/next' @{ commands = $true; printer_status = (ConvertTo-Hex $st) }
+    if ($answer.printer_ok -eq $false) { return @{ said = ("The printer isn't ready: {0} Waiting." -f $answer.printer_says) } }
+    if (-not $answer.job) { return @{ said = 'Ready. No labels to print.'; ready = $true } }
+    $job = $answer.job
+    Say ("Job {0}: {1} label(s), try {2}, as the printer's own commands" -f $job.id, @($answer.labels).Count, $job.attempt)
+    try { $result = Send-Commands $h $answer }
+    catch { $result = @{ printed = $null; words = ("the helper couldn't finish sending it ({0})" -f $_.Exception.GetBaseException().Message) } }
+    Add-Report $job $result
+    return @{ job = $true }
+  } finally { $h.Dispose() }
+}
+
+if ($Check -and $send -eq 'commands') {
+  Say ("Settings: {0}; FCC at {1}; it sends the printer's own commands over USB" -f $Settings, $fcc)
+  $problem = ''; $hex = ''; $h = $null
+  try {
+    $h = Open-UsbPrinter
+    Say ("The printer's USB device: {0}" -f $usbPath)
+    $st = Read-PrinterStatus $h
+    if ($null -eq $st) { $problem = "it didn't answer the helper's status request" }
+    else { $hex = ConvertTo-Hex $st; Say ("Its status, as it sent it: {0}" -f $hex) }
+  } catch { $problem = [string]$_ } finally { if ($h) { $h.Dispose() } }
+  if (-not $problem) { $problem = Get-QueueBusy }
+  if ($problem) { Say ("The printer: {0}" -f $problem) }
+  try {
+    $body = @{ printer_says = $problem }
+    if ($hex) { $body.printer_status = $hex }
+    $hello = Invoke-Fcc '/api/label_jobs/hello' $body
+    if ($hex) { Say ("FCC reads its status as: {0}" -f $(if ($hello.printer_ok) { 'ready' } else { $hello.printer_says })) }
+    Say ("FCC knows this helper as the label printer '{0}'; jobs waiting for it: {1}" -f $hello.printer.name, $hello.waiting)
+  } catch { Say ("FCC: {0}" -f $_) }
+  Say 'Nothing was printed.'
+  exit 0
+}
+
 if ($Check) {
   Say ("Settings: {0}; FCC at {1}; printer '{2}'" -f $Settings, $fcc, $printerName)
   $problem = Get-PrinterProblem
@@ -304,35 +616,24 @@ if ($Check) {
   exit 0
 }
 
-Say ("FCC's label helper: printing FCC's labels on '{0}' for FCC at {1}. Ctrl+C stops it." -f $printerName, $fcc)
+if ($send -eq 'commands') {
+  Say ("FCC's label helper: printing FCC's labels with the printer's own commands, over USB, for FCC at {0}. Ctrl+C stops it." -f $fcc)
+} else {
+  Say ("FCC's label helper: printing FCC's labels on '{0}' through its Windows driver, for FCC at {1}. Ctrl+C stops it." -f $printerName, $fcc)
+}
 $lastSaid = $null
 while ($true) {
   $said = $null
   try {
     if (Send-Reports) {
-      $problem = Get-PrinterProblem
-      if ($problem) {
-        $said = "The printer isn't ready: $problem. Waiting."
-        [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem })
-      } else {
-        $answer = Invoke-Fcc '/api/label_jobs/next' @{}
-        if ($answer.job) {
-          $job = $answer.job
-          Say ("Job {0}: {1} label(s), try {2}" -f $job.id, @($answer.labels).Count, $job.attempt)
-          $why = ''
-          try { $why = Send-Labels $job @($answer.labels) }
-          catch { $why = ("the helper couldn't print it ({0})" -f $_.Exception.Message) }
-          $body = if ($why) { @{ attempt = $job.attempt; printed = $false; words = $why } } else { @{ attempt = $job.attempt; printed = $true } }
-          [void]$pendingReports.Add(@{ id = $job.id; body = $body })
-          if ($why) { Say ("Job {0} didn't print: {1}." -f $job.id, $why) } else { Say ("Job {0} printed." -f $job.id) }
-          [void](Send-Reports)
-          $lastSaid = $null
-          if ($Once -or $DryRun) { break }
-          continue
-        }
-        $said = 'Ready. No labels to print.'
-        if ($Once -or $DryRun) { Say $said; break }
+      $round = if ($send -eq 'commands') { Invoke-CommandsRound } else { Invoke-DriverRound }
+      if ($round.job) {
+        $lastSaid = $null
+        if ($Once -or $DryRun) { break }
+        continue
       }
+      $said = $round.said
+      if ($round.ready -and ($Once -or $DryRun)) { Say $said; break }
     } else {
       $said = "FCC didn't answer at $fcc. Trying again."
     }

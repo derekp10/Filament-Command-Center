@@ -64,6 +64,31 @@ def _helper():
     return printer
 
 
+def _status_said(body):
+    """What a go-between that sends the printer's own commands read of its printer (Group
+    70b.5): `printer_status`, the printer's 32-byte status as hex, put in words here, by
+    label_raster.read_status, so a helper on a PC, a Pi or the NAS words nothing itself.
+    None when it sent none, else (ok, words)."""
+    raw = body.get('printer_status')
+    if raw is None:
+        return None
+    try:
+        got = label_raster.read_status(bytes.fromhex(raw) if isinstance(raw, str) else b'')
+    except ValueError:
+        return False, ("The printer's status couldn't be read: it didn't answer as a Brother "
+                       "label printer does.")
+    return got["ok"], got["words"]
+
+
+def _sentence(words):
+    """A helper's words as a sentence, to follow the printer's own."""
+    w = words.strip() if isinstance(words, str) else ''
+    if not w:
+        return ''
+    w = w[0].upper() + w[1:]
+    return w if w[-1] in '.!?' else w + '.'
+
+
 # --- the page: label printers (Settings) ---------------------------------------
 
 @app.route('/api/label_printers', methods=['GET'])
@@ -194,13 +219,21 @@ def api_label_jobs_next():
     `job: null`. Its asking is also how FCC knows the helper is there. With
     {"commands": true} (Group 70b.5) the answer also carries the whole job as the
     printer's own raster commands (`raster`, base64: label_raster.job_bytes), for a
-    go-between that writes them to the printer's USB device."""
+    go-between that writes them to the printer's USB device. Such a go-between sends what
+    its printer just said (`printer_status`, its 32 bytes as hex): a printer that can't
+    print FCC's labels now takes no job, and FCC keeps the printer's words for Settings,
+    as a hello does (`printer_ok`, `printer_says`)."""
     try:
         printer = _helper()
     except label_jobs.Refused as e:
         return _refused(e)
-    commands = _body().get('commands') is True
+    body = _body()
+    commands = body.get('commands') is True
     who = {"id": printer["id"], "name": printer["name"]}
+    said = _status_said(body)
+    if said is not None and not said[0]:
+        label_jobs.hello(printer, said[1])
+        return _answer(printer=who, job=None, labels=[], printer_ok=False, printer_says=said[1])
     for _try in range(20):              # a job whose every record is gone is cancelled: the next
         job = label_jobs.take_next(printer)
         if job is None:
@@ -242,27 +275,43 @@ def api_label_jobs_next():
 @app.route('/api/label_jobs/hello', methods=['POST'])
 def api_label_jobs_hello():
     """A helper says it is there without taking a job: {printer_says: why its printer
-    isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait."""
+    isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait.
+    A go-between that sends the printer's own commands may send `printer_status` (its 32
+    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`."""
     try:
         printer = _helper()
     except label_jobs.Refused as e:
         return _refused(e)
-    says = _body().get('printer_says')
-    waiting = label_jobs.hello(printer, says if isinstance(says, str) else "")
-    return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting)
+    body = _body()
+    says = body.get('printer_says')
+    says = says if isinstance(says, str) else ""
+    said = _status_said(body)
+    if said is not None and not said[0]:
+        says = said[1]
+    waiting = label_jobs.hello(printer, says)
+    extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}
+    return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting, **extra)
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])
 def api_label_job_report(jid):
-    """A helper says how a job went: {attempt, printed: true} or {attempt, printed:
-    false, words}."""
+    """A helper says how a job went: {attempt, printed: true}, {attempt, printed: false,
+    words}, or (Group 70b.5) {attempt, printed: null, words} when it can't tell, as when the
+    printer took the job and never said it printed: FCC is then unsure of it at once, and
+    asks the person. With `printer_status` (the printer's 32 bytes as hex) the printer's own
+    words come first."""
     try:
         printer = _helper()
         body = _body()
-        printed = body.get('printed')
-        if not isinstance(printed, bool):
-            raise label_jobs.Refused('bad_report', "A report says printed: true or false.")
-        job, removed = label_jobs.report(printer, jid, body.get('attempt'), printed, body.get('words'))
+        printed = body.get('printed', 'missing')
+        if not (printed is True or printed is False or printed is None):
+            raise label_jobs.Refused('bad_report', "A report says printed: true, false, or null when "
+                                                   "its helper can't tell.")
+        words = body.get('words')
+        said = _status_said(body)
+        if said is not None and not said[0] and printed is not True:
+            words = ' '.join(w for w in (said[1], _sentence(words)) if w)
+        job, removed = label_jobs.report(printer, jid, body.get('attempt'), printed, words)
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(job=job, removed=removed)
