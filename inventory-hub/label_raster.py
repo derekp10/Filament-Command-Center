@@ -29,6 +29,17 @@ once, a job of four labels printed all four on 2026-12-17, but the helper heard 
 printer say only two had: it read what the printer said only once the whole job was
 written.
 
+A helper that prints copies one at a time (Group 70b.7) takes the job apart instead: the
+opening (`opening`), each label's page without its print command (`page_bodies`), and a
+closing page (`closing_page`). It picks each label's print command as it sends it, FF when
+another label follows, Control-Z after the last, so a job FCC stops part-way (a person's
+Cancel, or copies taken off the queue while it prints) never leaves a label sent as "more
+to come" hanging in the printer: the closing page, a short blank page ended with
+Control-Z, feeds that label out and cuts it. Brother's page byte in the print information
+says only "first page" or "another page", so a page's end can be chosen late. The manual
+gives the least page as 60 dots at 360 dpi with 2 mm margins and says the printer feeds
+at least about 24.5 mm out whatever is sent, so a closing page costs that much blank tape.
+
 Which pin is which, and which end of a label comes first: Brother's own figures
 disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
 first). Two projects tested on a PT-P710BT on 24 mm tape agree once each is read
@@ -172,6 +183,19 @@ def page_lines(label):
     return out
 
 
+def _head_bytes(lines, first):
+    """A page's commands before its raster lines: the print information (24 mm tape, its
+    line count, first page or another), auto cut, no chain printing and high resolution,
+    the 2 mm margin and TIFF compression. Nothing in it says whether the page is the
+    job's last: its print command (FF or Control-Z) does."""
+    info = struct.pack("<BBBBIBB", _INFO_RECOVER | _INFO_WIDTH, 0, TAPE_MM, 0, lines, 0 if first else 1, 0)
+    return (b"\x1b\x69\x7a" + info
+            + b"\x1b\x69\x4d" + bytes([_MODE_AUTO_CUT])
+            + b"\x1b\x69\x4b" + bytes([_ADV_NO_CHAIN | _ADV_HIGH_RES])
+            + b"\x1b\x69\x64" + struct.pack("<H", MARGIN_DOTS)
+            + COMPRESSION_TIFF)
+
+
 def _page_head(label, first):
     """The commands before a label's lines."""
     lines = label.canvas.w
@@ -182,12 +206,46 @@ def _page_head(label, first):
         # with another layout would come out a different length from its preview.
         raise Unprintable(f"This label's print area doesn't sit {MARGIN_DOTS} dots in from each end, "
                           f"so the printer can't print it as its preview shows it.")
-    info = struct.pack("<BBBBIBB", _INFO_RECOVER | _INFO_WIDTH, 0, TAPE_MM, 0, lines, 0 if first else 1, 0)
-    return (b"\x1b\x69\x7a" + info
-            + b"\x1b\x69\x4d" + bytes([_MODE_AUTO_CUT])
-            + b"\x1b\x69\x4b" + bytes([_ADV_NO_CHAIN | _ADV_HIGH_RES])
-            + b"\x1b\x69\x64" + struct.pack("<H", MARGIN_DOTS)
-            + COMPRESSION_TIFF)
+    return _head_bytes(lines, first)
+
+
+def opening():
+    """What opens a print job: invalidate, initialize, raster mode, the printer's status
+    words on. Sent once, in front of the job's first page."""
+    return INVALIDATE + INITIALIZE + RASTER_MODE + NOTIFY_ON
+
+
+def page_bodies(labels):
+    """Each label's page (label_render.Label, in order) WITHOUT its print command: its
+    head and raster lines. The first carries the first-page mark, so it goes first, right
+    after `opening()`. A helper that prints copies one at a time adds each page's print
+    command as it sends it: FF (`NEXT_PAGE`) when another page follows, Control-Z
+    (`LAST_PAGE`) after the last. `opening()` + each body + its end are `job_pages`."""
+    labels = list(labels)
+    if not labels:
+        raise Unprintable("A print job needs a label.")
+    bodies = []
+    for i, label in enumerate(labels):
+        out = bytearray(_page_head(label, i == 0))
+        for line in page_lines(label):
+            out += line
+        bodies.append(bytes(out))
+    return bodies
+
+
+# The closing page's raster lines: Brother's least page is 60 dots at 360 dpi, 4 lines with
+# its two 28-dot margins; 16 costs no more tape, since the printer feeds about 24.5 mm out
+# whatever it prints, and keeps clear of the least length's edge.
+CLOSE_LINES = 16
+
+
+def closing_page():
+    """A short blank page ended with Control-Z (print, feed and cut): what ends a job early
+    after a label sent with FF, "more to come", so that label is fed out and cut instead of
+    staying in the printer. Never a job's first page (its page byte says "another page"),
+    and never sent after an error (the printer has cleared what it held). It costs the
+    printer's least feed, about 24.5 mm of blank tape."""
+    return _head_bytes(CLOSE_LINES, False) + ZERO_LINE * CLOSE_LINES + LAST_PAGE
 
 
 def job_pages(labels):
@@ -195,18 +253,9 @@ def job_pages(labels):
     commands, one piece per label: the first opens the job (invalidate, initialize,
     raster mode, the printer's status words on), and each ends with its print command, FF, or Control-Z after the last
     (fed out and cut). Each label is cut off. Joined, the pieces are `job_bytes`."""
-    labels = list(labels)
-    if not labels:
-        raise Unprintable("A print job needs a label.")
-    pages = []
-    for i, label in enumerate(labels):
-        out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE + NOTIFY_ON) if i == 0 else bytearray()
-        out += _page_head(label, i == 0)
-        for line in page_lines(label):
-            out += line
-        out += LAST_PAGE if i == len(labels) - 1 else NEXT_PAGE
-        pages.append(bytes(out))
-    return pages
+    bodies = page_bodies(labels)
+    return [(opening() if i == 0 else b"") + body + (LAST_PAGE if i == len(bodies) - 1 else NEXT_PAGE)
+            for i, body in enumerate(bodies)]
 
 
 def job_bytes(labels):
@@ -221,11 +270,15 @@ def status_request():
 
 # --- reading a stream back (the tests, and a check before anything is sent) ------------
 
-def decode(stream):
+def decode(stream, strict=False):
     """The pages a command stream prints: [{lines, info, margin, high_res, auto_cut,
-    no_chain, rows}], `rows` being the label's print area as the printer lays it out
-    (rows[y][x], 1 black; x 0 at the label's left as read, y 0 at its top). Raises
-    ValueError for bytes the printer wouldn't read as this encoder writes them."""
+    no_chain, last, blank, rows}], `rows` being the label's print area as the printer lays
+    it out (rows[y][x], 1 black; x 0 at the label's left as read, y 0 at its top), `blank`
+    true for a page with no black dot (a closing page). Raises ValueError for bytes the
+    printer wouldn't read as this encoder writes them. With `strict`, a stream must also
+    be a whole job: a page with no print command at its end, or a job that never ended
+    with Control-Z (a label left "more to come" in the printer), is a ValueError too;
+    without it, such a page is left out, as a printer would print nothing of it."""
     b = bytes(stream)
     i = 0
     while i < len(b) and b[i] == 0:
@@ -240,6 +293,13 @@ def decode(stream):
         i += 4
     pages, page = [], None
     tiff = False
+    closed = False
+
+    def _in_page(what):
+        if page is None:
+            raise ValueError(f"{what} outside a page (before any print information)")
+        return page
+
     while i < len(b):
         if b[i:i + 3] == b"\x1b\x69\x7a":
             n = struct.unpack("<BBBBIBB", b[i + 3:i + 13])
@@ -247,14 +307,15 @@ def decode(stream):
                     "auto_cut": False, "no_chain": False, "high_res": False}
             i += 13
         elif b[i:i + 3] == b"\x1b\x69\x4d":
-            page["auto_cut"] = bool(b[i + 3] & _MODE_AUTO_CUT)
+            _in_page("the cut mode")["auto_cut"] = bool(b[i + 3] & _MODE_AUTO_CUT)
             i += 4
         elif b[i:i + 3] == b"\x1b\x69\x4b":
-            page["no_chain"] = bool(b[i + 3] & _ADV_NO_CHAIN)
-            page["high_res"] = bool(b[i + 3] & _ADV_HIGH_RES)
+            pg = _in_page("the advanced mode")
+            pg["no_chain"] = bool(b[i + 3] & _ADV_NO_CHAIN)
+            pg["high_res"] = bool(b[i + 3] & _ADV_HIGH_RES)
             i += 4
         elif b[i:i + 3] == b"\x1b\x69\x64":
-            page["margin"] = struct.unpack("<H", b[i + 3:i + 5])[0]
+            _in_page("the margin")["margin"] = struct.unpack("<H", b[i + 3:i + 5])[0]
             i += 5
         elif b[i:i + 2] == COMPRESSION_TIFF:
             tiff = True
@@ -265,30 +326,36 @@ def decode(stream):
             line = unpackbits(data) if tiff else data
             if len(line) != LINE_BYTES:
                 raise ValueError(f"a raster line of {len(line)} bytes")
-            page["lines"].append(line)
+            _in_page("a raster line")["lines"].append(line)
             i += 3 + k
         elif b[i] == 0x5A:
             if not tiff:
                 raise ValueError("a Z line outside TIFF mode")
-            page["lines"].append(bytes(LINE_BYTES))
+            _in_page("a blank raster line")["lines"].append(bytes(LINE_BYTES))
             i += 1
         elif b[i] in (0x0C, 0x1A):
-            page["last"] = b[i] == 0x1A
+            _in_page("a print command")["last"] = b[i] == 0x1A
             pages.append(page)
             page = None
             i += 1
             if b[i - 1] == 0x1A:
+                closed = True
                 break
         else:
             raise ValueError(f"an unknown byte {b[i]:#04x} at {i}")
     if i != len(b):
         raise ValueError("bytes after the job's end")
+    if strict and page is not None:
+        raise ValueError("a page with no print command at its end")
+    if strict and not closed:
+        raise ValueError("the job never ended with Control-Z: its last label stays in the printer, uncut")
     for p in pages:
         if len(p["lines"]) != p["lines_said"]:
             raise ValueError("a page's line count isn't the one its print information said")
         # The first line is the label's right end: the picture reads them back to front.
         cols = list(reversed(p["lines"]))
         p["rows"] = [[(int.from_bytes(c, "big") >> y) & 1 for c in cols] for y in range(PINS)]
+        p["blank"] = not any(any(c) for c in p["lines"])
     return pages
 
 

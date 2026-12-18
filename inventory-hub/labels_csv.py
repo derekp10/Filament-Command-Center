@@ -1049,14 +1049,18 @@ def _left_words(mode, keys):
 
 
 def _in_job_words(mode, keys):
-    """The sentence for labels a label job is printing now (the review of Group 70b)."""
+    """The sentence for labels a label job is printing now (the review of Group 70b; Group
+    70b.7: a job printed one copy at a time takes each copy off the queue as it prints it,
+    and any copy it doesn't print stays, to send once it has ended)."""
     entity = _KIND_ENTITY.get(mode, 'filament')
     names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in keys]
     if len(names) == 1:
         return (f"{entity.capitalize()} {names[0]}'s label is with a label printer now, so it wasn't written: "
-                f"it leaves the print queue once that print job says it printed.")
+                f"each copy leaves the print queue as that print job prints it, and any it doesn't print "
+                f"stay, to send once it has ended.")
     return (f"The labels of {entity}s {_join(names)} are with a label printer now, so they weren't written: "
-            f"they leave the print queue once that print job says they printed.")
+            f"each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
+            f"to send once it has ended.")
 
 
 # Group 70.1: the words a person reads for each kind of label.

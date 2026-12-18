@@ -40,6 +40,21 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 //    them know theres a pending print and let them decide"), so the person does, and the
 //    helper cancels it in Windows' print queue at its next word.
 //
+//    Group 70b.7, copies one at a time (Derek, 2026-12-18: "if 3 were queued and somebody
+//    realizes after the fact that maybe they clicked the print button too many times ...
+//    You should probably send them individually and clear them individually. That way we
+//    can cancel mid-print on the first one if they only really needed the first one"). A
+//    job a new helper prints the printer's own way (`follows`) leaves the print queue copy
+//    by copy, leaves out the copies a person lowered or took off while it printed, and its
+//    Cancel asks first (window 'fcc-label-stop-question'): Stop keeps the labels it doesn't
+//    print in the queue, or takes them off it. A job printing through Windows asks too:
+//    Windows has probably sent its labels to the printer already. FCC says each of this in
+//    new fields of the job (way, follows, can_cancel, done_copies, in_flight), every one
+//    read as optional: an older FCC sends none, and the list keeps today's words and
+//    buttons. window.labelJobFor(key) tells the print queue's list which job holds a
+//    label (its mark, "🖨️ printing: 1 of 3"), and 'fcc:label-jobs-updated' on the
+//    document says when the jobs changed.
+//
 // 3. window.renderLabelPrinters(): Settings' 🏷️ Label Printers section (openConfigModal
 //    calls it): each label printer with its helper's state, its token (shown on asking,
 //    copied with a button), New token… and Remove… (each asks first, opening on Cancel:
@@ -201,6 +216,7 @@ ${P} .fcc-lp-name { color:#fff; font-weight:700; }
 ${P} .fcc-lp-mm { color:#ccc; font-size:var(--fcc-fs-small); }
 ${P} .fcc-lp-copies { color:#9eeaf9; font-weight:700; font-size:var(--fcc-fs-small); }
 ${P} .fcc-lp-note { color:#ffda6a; font-size:var(--fcc-fs-small); flex-basis:100%; }
+${P} .fcc-lp-held { color:#9eeaf9; font-weight:700; font-size:var(--fcc-fs-small); }
 ${P} .fcc-lp-gone { color:#ffda6a; font-size:var(--fcc-fs-row); padding:6px 8px; border:1px dashed #ffb74d;
     border-radius:6px; }
 ${P} .fcc-lp-pick { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; flex:0 0 auto; margin:8px 0 0; }
@@ -223,6 +239,32 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 @media (pointer: coarse) {
     #queueModal .fcc-queue-copy { min-width:44px; min-height:44px; }
 }
+/* Group 70b.7: a queued label a print job holds says so ("🖨️ printing: 1 of 3"), and a row
+   whose last copy printed while its job is still open stays, ✓ printed, with no buttons. */
+#queueModal .fcc-queue-mark { flex:0 0 auto; margin-right:8px; font-size:var(--fcc-fs-label); font-weight:700;
+    color:#9eeaf9; white-space:nowrap; }
+#queueModal .fcc-queue-mark[data-tone="wait"] { color:#ced4da; }
+#queueModal .fcc-queue-mark[data-tone="ask"] { color:#ffda6a; }
+#queueModal .fcc-queue-mark[data-tone="done"] { color:#75b798; }
+#queueModal .fcc-queue-row[data-queue-done] { box-shadow:inset 3px 0 0 #75b798; }  /* never a border: the row keeps its size */
+#queueModal .fcc-queue-row[data-queue-done] .fcc-queue-text,
+#queueModal .fcc-queue-row[data-queue-done] .text-info { color:#adb5bd !important; }
+#queueModal .fcc-queue-row[data-queue-done] .fcc-queue-swatch { opacity:.5; }
+/* Cancel on a job being printed asks first (Group 70b.7). */
+#fcc-label-stop-question .fcc-ls-panel { position:relative; background:#1e1e1e; color:#fff; border:2px solid #ffb74d;
+    border-radius:8px; padding:16px 20px 10px; width:min(36rem, 94vw); box-sizing:border-box; text-align:left;
+    box-shadow:0 10px 40px rgba(0,0,0,.6); font-size:1rem; }
+#fcc-label-stop-question .fcc-ls-title { font-size:1.2em; font-weight:700; color:#fff; margin:0 0 6px; padding-right:2.4rem; }
+#fcc-label-stop-question .fcc-ls-job { color:#ddd; font-size:var(--fcc-fs-small); margin:0 0 8px; overflow-wrap:anywhere; }
+#fcc-label-stop-question .fcc-ls-words { color:#fff; font-size:var(--fcc-fs-row); margin:0 0 12px; overflow-wrap:anywhere; }
+#fcc-label-stop-question .fcc-ls-btns { display:flex; flex-wrap:wrap; gap:8px; }
+#fcc-label-stop-question .fcc-ls-btns .btn { font-weight:700; color:#fff; border:1px solid transparent; }
+#fcc-label-stop-question .fcc-ls-btns .fcc-ls-go { background-color:#0b5ed7; border-color:#6ea8fe; }
+#fcc-label-stop-question .fcc-ls-btns .fcc-ls-off { background-color:#842029; border-color:#ea868f; }
+#fcc-label-stop-question .fcc-ls-btns .fcc-ls-no { background-color:#495057; border-color:#adb5bd; }
+#fcc-label-stop-question .fcc-ls-btns .btn:focus-visible,
+#fcc-label-stop-question .fcc-ls-btns .btn.kb-active { outline:3px solid #ffda6a; outline-offset:2px; }
+#fcc-label-stop-question .fcc-ls-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:10px; }
 /* The print queue window's copy of This Browser's Label print buttons (Group 70b.6). */
 #queueModal .fcc-queue-printpref label { color:#fff; font-size:var(--fcc-fs-row); }
 #queueModal .fcc-queue-printpref-note { color:#ccc; font-size:var(--fcc-fs-small); }
@@ -354,12 +396,116 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // A job its helper says Windows is holding, that nobody has cancelled yet.
     const _held = (j) => !!(j && j.state === 'taken' && typeof j.held === 'string' && j.held && !j.cancel_asked);
 
+    // --- Group 70b.7: what FCC says of a job printed copy by copy -------------------------
+    //
+    // public(job)'s new fields, each read as optional (an older FCC sends none of them, and
+    // the list keeps today's words and buttons): `way` ('commands', the printer's own
+    // commands, or 'driver', through Windows), `follows` (a new helper prints it the
+    // printer's own way: each copy leaves the print queue as the printer finishes it, and
+    // the job can stop part-way), `can_cancel` (what Cancel may do now), `done_copies`
+    // ([{key, copies, printed, left_out, taken_off, stays}], in print order) and
+    // `in_flight` ({key, copy, part, parts}: the label the printer is on).
+    const OPEN_STATES = new Set(['waiting', 'taken', 'unsure']);
+    const _way = (j) => (j && (j.way === 'commands' || j.way === 'driver') ? j.way : '');
+    const _follows = (j) => !!(j && j.follows === true);
+    const _num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    const _doneCopies = (j) => (j && Array.isArray(j.done_copies)
+        ? j.done_copies.filter((d) => d && typeof d === 'object' && typeof d.key === 'string') : null);
+    const _flight = (j) => {
+        const f = j && j.in_flight;
+        return f && typeof f === 'object' && typeof f.key === 'string' ? f : null;
+    };
+    // done_copies added up; null when FCC sent none.
+    function _doneSum(j) {
+        const dc = _doneCopies(j);
+        if (!dc || !dc.length) return null;
+        const s = { total: 0, printed: 0, left_out: 0, taken_off: 0, stays: 0 };
+        dc.forEach((d) => {
+            s.total += _num(d.copies);
+            s.printed += _num(d.printed);
+            s.left_out += _num(d.left_out);
+            s.taken_off += _num(d.taken_off);
+            s.stays += _num(d.stays);
+        });
+        return s;
+    }
+    const _ordinal = (n) => {
+        const v = n % 100;
+        const end = (v >= 11 && v <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+        return `${n}${end}`;
+    };
+    // A list of names, three at most ("#57 ×2, #58 and 2 more").
+    const _listOf = (names) => (names.length <= 3 ? names.join(', ')
+        : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
+    // `n` copies of a label a job holds `d.copies` of: "#57 ×2", "1 copy of #57", or "#58"
+    // for a label the job prints once.
+    const _copiesOf = (d, n) => {
+        const name = nameOfKey(d.key);
+        if (_num(d.copies) <= 1) return name;
+        return n === 1 ? `1 copy of ${name}` : `${name} ×${n}`;
+    };
+    // A job its helper took the printer's own way, with an older helper: it prints every
+    // copy, and its Cancel can't stop it part-way (FCC refuses: not_cancellable).
+    const OLD_HELPER_WORDS = "Its helper can't stop a job part-way: update the label helper on the PC the printer is plugged into.";
+    // (A helper FCC names as new, `helper` 2 or more, isn't one: its job reads `follows` false
+    // only until FCC has stored what it prints.)
+    const _oldHelper = (j) => !!(j && j.state === 'taken' && !j.cancel_asked && _way(j) === 'commands'
+        && j.follows === false && !(typeof j.helper === 'number' && j.helper >= 2));
+
+    // Why FCC left a label's copies out: FCC's own word when it sends one (`why`), else what
+    // the print queue showed when this page first saw them left out (FCC leaves out the
+    // copies past the queue's count: a label still queued was lowered, one gone was taken
+    // off), kept, so a copy printed since never changes it.
+    const _whyKept = new Map();
+    function _leftOutWhy(j, d) {
+        if (d.why === 'lowered') return 'its count was lowered';
+        if (d.why === 'removed') return 'it was taken off the print queue';
+        const memo = `${j.id}\u0001${d.key}`;
+        if (!_whyKept.has(memo)) {
+            if (!Array.isArray(window.labelQueue)) return '';
+            _whyKept.set(memo, window.labelQueue.some((it) => it && keyOf(it) === d.key)
+                ? 'its count was lowered' : 'it was taken off the print queue');
+        }
+        return _whyKept.get(memo);
+    }
+
+    // How far a job printed copy by copy has got (" · 1 printed, printing the 2nd"), and
+    // the copies it leaves out ("; #57's other 2 left out (its count was lowered)"); null
+    // for any other job, whose words are _progressWords'.
+    function _copyProgress(j) {
+        const dc = _doneCopies(j);
+        if (!_follows(j) || !dc || j.state !== 'taken') return null;
+        const printed = dc.reduce((s, d) => s + _num(d.printed), 0);
+        const f = _flight(j);
+        let where = '';
+        if (f) {
+            where = `printing the ${_ordinal(printed + 1)}`;
+            const parts = _num(f.parts);
+            const part = _num(f.part);
+            if (parts > 1) where += part === 0 ? ' (its own label)' : ` (slot label ${part} of ${parts - 1})`;
+        }
+        let words = [printed ? `${printed} printed` : '', where].filter(Boolean).join(', ');
+        const out = dc.filter((d) => _num(d.left_out) > 0).map((d) => {
+            const n = _num(d.left_out);
+            const other = _num(d.printed) > 0 || _num(d.stays) > 0 || (f && f.key === d.key);
+            const what = other ? `${nameOfKey(d.key)}'s other ${n}` : _copiesOf(d, n);
+            const why = _leftOutWhy(j, d);
+            return `${what} left out${why ? ` (${why})` : ''}`;
+        });
+        if (out.length) words = words ? `${words}; ${out.join(', ')}` : out.join(', ');
+        return words ? ` · ${words}` : '';
+    }
+
     function _jobHead(j) {
         const on = `“${j.printer_name || 'a label printer'}”`;
         switch (j.state) {
         case 'waiting': return `🖨️ Waiting for ${on}`;
         case 'taken':
-            if (j.cancel_asked) return `🚫 Cancelling on ${on}`;
+            if (j.cancel_asked) {
+                if (_way(j) === 'commands') return '🚫 Stopping after the label the printer is on';
+                if (_way(j) === 'driver') return '🚫 Cancelling in Windows';
+                return `🚫 Cancelling on ${on}`;
+            }
             return j.held ? `⏸️ Held by Windows for ${on}` : `⏳ Printing on ${on}`;
         case 'unsure': return `❓ May have printed on ${on}`;
         case 'failed': return `❌ Didn't print on ${on}`;
@@ -370,14 +516,30 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     }
 
     function _jobActs(j) {
-        const b = (act, label, cls, title) => `<button type="button" class="btn btn-sm ${cls}" data-lj-act="${act}" title="${esc(title)}">${esc(label)}</button>`;
+        // `ask`: the press asks first (Group 70b.7's question), never posting by itself.
+        const b = (act, label, cls, title, ask) => `<button type="button" class="btn btn-sm ${cls}" data-lj-act="${act}"${
+            ask ? ` data-lj-ask="${ask}"` : ''} title="${esc(title)}">${esc(label)}</button>`;
+        const heldCancel = () => b('cancel', 'Cancel', 'btn-outline-light',
+            "Cancel this job: its helper cancels it in Windows' print queue. Its labels stay in the print queue.");
         switch (j.state) {
         case 'waiting':
+            if (j.can_cancel === false) return '';
             return b('cancel', 'Cancel', 'btn-outline-light', 'Cancel this job before its printer takes it. Its labels stay in the print queue.');
         case 'taken':
-            // Only a job Windows is holding: one its helper is printing has no Cancel.
-            return _held(j) ? b('cancel', 'Cancel', 'btn-outline-light',
-                "Cancel this job: its helper cancels it in Windows' print queue. Its labels stay in the print queue.") : '';
+            if (j.cancel_asked) return '';
+            // An older FCC (no can_cancel): only a job Windows is holding has a Cancel.
+            if (typeof j.can_cancel !== 'boolean') return _held(j) ? heldCancel() : '';
+            if (!j.can_cancel) return '';
+            if (_held(j)) return heldCancel();
+            if (_follows(j)) {
+                return b('cancel', 'Cancel', 'btn-outline-light',
+                    "Stop this job after the label the printer is on now. FCC asks first what to do with the labels it doesn't print.", 'follows');
+            }
+            if (_way(j) === 'driver') {
+                return b('cancel', 'Cancel', 'btn-outline-light',
+                    "Cancel this job in Windows' print queue. FCC asks first: Windows may have sent its labels to the printer already.", 'driver');
+            }
+            return b('cancel', 'Cancel', 'btn-outline-light', 'Cancel this job. Its labels stay in the print queue.');
         case 'unsure':
             return b('printed', 'It printed', 'btn-success', 'The labels came out: they leave the print queue.')
                 + b('again', 'Print again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
@@ -398,22 +560,47 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         return ` · ${Math.floor(p.printed)}${of} printed so far`;
     }
 
-    function _jobHtml(j) {
+    // The words after a job's head: "3 labels (#57 ×3)", then how far it has got.
+    function _jobWhat(j) {
         const labels = Array.isArray(j.labels) ? j.labels : [];
+        const copyWords = _copyProgress(j);
+        return `${countWords(countOf(labels))} (${namesOf(labels)})${copyWords == null ? _progressWords(j) : copyWords}`;
+    }
+
+    function _jobHtml(j) {
         const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
         const when = (j.state === 'printed' || j.state === 'cancelled') && age != null ? ` · ${_agoWords(age)}` : '';
         const said = _held(j)
             ? `Windows is holding it: ${sentence(j.held)} It prints once the printer is ready.` : (j.words || '');
-        const words = said ? `<div class="fcc-lj-words">${esc(sentence(said))}</div>` : '';
+        const lines = [said ? sentence(said) : '', _oldHelper(j) ? OLD_HELPER_WORDS : ''].filter(Boolean);
+        const words = lines.map((t) => `<div class="fcc-lj-words">${esc(t)}</div>`).join('');
         const acts = _jobActs(j);
+        const labels = Array.isArray(j.labels) ? j.labels : [];
+        const copyWords = _copyProgress(j);
+        const progress = copyWords == null ? _progressWords(j) : copyWords;
         return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}"${_held(j) ? ' data-lj-held="1"' : ''}>
             <div class="fcc-lj-main"><span class="fcc-lj-state">${esc(_jobHead(j))}</span>:
-                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(_progressWords(j))}${words}</div>
+                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(progress)}${words}</div>
             ${acts ? `<div class="fcc-lj-acts">${acts}</div>` : ''}
         </div>`;
     }
 
+    // The open jobs as they were last told: the print queue's list and the print window
+    // follow them (their marks, the labels a job holds), so each hears when they change.
+    let _jobsSig = '';
+    function _noteJobsChanged() {
+        const open = (Array.isArray(_jobs) ? _jobs : []).filter((j) => j && OPEN_STATES.has(j.state));
+        const sig = JSON.stringify(open.map((j) => [j.id, j.state, j.way, j.follows, j.can_cancel, j.cancel_asked,
+            j.held, j.printer_name, j.labels, j.done_copies, j.in_flight]));
+        if (sig === _jobsSig) return;
+        _jobsSig = sig;
+        if (_current) _paintTicks(_current);
+        try { document.dispatchEvent(new CustomEvent('fcc:label-jobs-updated')); } catch (_) { /* noop */ }
+    }
+
     function _paintJobs() {
+        _noteJobsChanged();
+        _refreshStop();
         const box = document.getElementById('queue-label-jobs');
         if (!box) return;
         const shown = _shownJobs();
@@ -446,16 +633,58 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 
     // "its label stays" / "its 3 labels stay"
     const _stays = (job) => { const n = countOf(job.labels); return n === 1 ? 'its label stays' : `its ${n} labels stay`; };
+    // Group 70b.7: the names of a job's copies of one kind ('stays', 'taken_off'), counted
+    // by done_copies: "#57 ×2, #58"; with `other`, a label some of whose copies printed reads
+    // "#57's other 2". `_oneDone`: exactly one label has copies of that kind (its verb).
+    const _doneOf = (job, field) => (_doneCopies(job) || []).filter((d) => _num(d[field]) > 0);
+    const _namesOfDone = (job, field, other) => _listOf(_doneOf(job, field).map((d) => {
+        const n = _num(d[field]);
+        if (other && _num(d.printed) > 0) return `${nameOfKey(d.key)}'s other ${n === 1 ? 'one' : n}`;
+        return _copiesOf(d, n);
+    }));
+    const _oneDone = (job, field) => _doneOf(job, field).length === 1;
     const DONE_WORDS = {
         cancel: (job) => {
-            if (job.state === 'cancelled') return `Cancelled: ${_stays(job)} in the print queue.`;
+            const d = _doneSum(job);
+            if (job.state === 'cancelled') {
+                // One that printed part of its labels is never "cancelled: its labels stay".
+                if (d && d.printed > 0) {
+                    const rest = d.taken_off > 0 ? `you took ${_namesOfDone(job, 'taken_off', true)} off the print queue`
+                        : (d.stays > 0 ? `${_namesOfDone(job, 'stays')} ${_oneDone(job, 'stays') ? 'stays' : 'stay'} in the print queue` : '');
+                    return `Cancelled after ${d.printed} of its ${countWords(d.total)} printed${rest ? `: ${rest}` : ''}.`;
+                }
+                if (d && d.taken_off > 0 && !d.stays) return `Cancelled: you took ${_namesOfDone(job, 'taken_off')} off the print queue.`;
+                return `Cancelled: ${_stays(job)} in the print queue.`;
+            }
+            if (job.state === 'printed') return 'Printed before your Cancel reached its helper.';
             if (job.state === 'taken' && job.cancel_asked) {
+                if (_way(job) === 'commands') {
+                    return job.cancel_take_off
+                        ? "Stopping after the label the printer is on now: you took the labels it doesn't print off the print queue."
+                        : "Stopping after the label the printer is on now: the labels it doesn't print stay in the print queue.";
+                }
+                if (_way(job) === 'driver' && !job.held) {
+                    return "Cancelling: its helper cancels it in Windows' print queue. Windows has probably sent its labels to "
+                        + 'the printer already, so they may all print: FCC then asks you whether it printed.';
+                }
                 return `Cancelling: its helper cancels it in Windows' print queue, and ${_stays(job)} in the print queue.`;
             }
             return 'Cancelled.';
         },
         again: (job) => `Printing ${countWords(countOf(job.labels))} again on “${job.printer_name}”.`,
-        printed: (job) => `Marked printed: its ${countWords(countOf(job.labels))} left the print queue.`,
+        printed: (job, before) => {
+            // A job printed copy by copy: only the label FCC couldn't confirm (the one the
+            // printer was on, `before` the answer) leaves; the ones never sent stay (FCC's
+            // mark_printed).
+            const d = _doneSum(job);
+            if (d && d.stays > 0) {
+                const f = _flight(before);
+                const which = f ? `${nameOfKey(f.key)}'s label that FCC couldn't confirm` : "the label FCC couldn't confirm";
+                return `Marked printed: ${which} left the print queue; `
+                    + `${d.stays === 1 ? "the other one wasn't sent and stays" : `the other ${d.stays} weren't sent and stay`}.`;
+            }
+            return `Marked printed: its ${countWords(countOf(job.labels))} left the print queue.`;
+        },
     };
 
     async function _jobAction(btn) {
@@ -463,11 +692,23 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const jid = row ? row.dataset.ljId : '';
         const act = btn.dataset.ljAct;
         if (!jid || !DONE_WORDS[act] || btn.disabled) return;
-        row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        await _postJobAct(jid, act, {}, row);
+    }
+
+    // A job's row in the print queue's list now (it is drawn again as the job moves on).
+    const _rowOf = (jid) => {
+        const box = document.getElementById('queue-label-jobs');
+        return box ? Array.from(box.querySelectorAll('[data-lj-id]')).find((r) => r.dataset.ljId === jid) || null : null;
+    };
+
+    // One action on a job (cancel, again, printed), its answer said in a toast.
+    async function _postJobAct(jid, act, body, row) {
+        if (row) row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        const before = _jobById(jid);
         let data = null;
         let answered = false;
         try {
-            const res = await post(`/api/label_jobs/${encodeURIComponent(jid)}/${act}`, {}, 15000);
+            const res = await post(`/api/label_jobs/${encodeURIComponent(jid)}/${act}`, body || {}, 15000);
             answered = true;
             data = await res.json().catch(() => null);
         } catch (_) {
@@ -480,7 +721,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             const at = jobs.findIndex((j) => j && j.id === data.job.id);
             if (at >= 0) jobs[at] = data.job; else jobs.unshift(data.job);
             _jobs = jobs;
-            toast(DONE_WORDS[act](data.job), 'success', 4000);
+            toast(DONE_WORDS[act](data.job, before), 'success', 4000);
         } else if (data && typeof data.msg === 'string') {
             toast(data.msg, 'warning', 7000);
         } else {
@@ -490,10 +731,237 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             toast(words, 'warning', 7000);
             logLine(`⚠️ Print jobs: ${esc(words)}`, 'WARNING');
         }
-        if (row.isConnected) row.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        if (row && row.isConnected) row.querySelectorAll('button').forEach((b) => { b.disabled = false; });
         _paintJobs();
         _pollJobs();
     }
+
+    // --- Cancel on a job being printed asks first (Group 70b.7) ------------------------------
+    //
+    // A job its new helper prints the printer's own way (`follows`) stops after the label the
+    // printer is on now: "Stop: keep them in the print queue" keeps the labels it doesn't
+    // print for the next print, "Stop: take them off the print queue" takes them off (the
+    // copies clicked too many times: Derek's ask), "Don't stop" (or Escape) lets it print. A
+    // job printing through Windows can only be cancelled in Windows' print queue, which has
+    // probably sent its labels to the printer already, so that question opens on Don't
+    // cancel. A mountOverlay hosted by the print queue window: Tab stays in it, Enter presses
+    // the button the keyboard is on (a scan's Enter is the scan accumulator's), the arrows
+    // move between its answers, and its answers that act take no click for a moment after it
+    // opens (window.armedClick: the second click of a double click on Cancel lands there). A
+    // key that opened it leaves its Enter and Space alone for DOUBLE_PRESS_MS, and a pointer's
+    // press that closes it shields the next press. It takes no scan: a scan closes it, as
+    // Don't stop, and goes on (closeLabelPrintForScan). While it is up it follows its job:
+    // its words say what won't print now, and a job that stopped printing closes it.
+    const STOP_ID = 'fcc-label-stop-question';
+    let _stop = null;           // the open question: { handle, jid, kind, opener, quietUntil, onKey }
+
+    const _jobById = (jid) => (Array.isArray(_jobs) ? _jobs : []).find((j) => j && j.id === jid) || null;
+    // The job's Cancel in the list now (its row is drawn again as the job moves on).
+    const _rowCancel = (jid) => {
+        const row = _rowOf(jid);
+        return row ? row.querySelector('[data-lj-act="cancel"]') : null;
+    };
+
+    // What a stop leaves unprinted: each label's copies not out yet, less the one the
+    // printer is on when that picture finishes its copy ("#57 ×2, #58 won't print.").
+    function _wontWords(j) {
+        const f = _flight(j);
+        const names = [];
+        (_doneCopies(j) || []).forEach((d) => {
+            let n = _num(d.stays);
+            if (f && f.key === d.key && _num(f.part) + 1 >= Math.max(1, _num(f.parts))) n -= 1;
+            if (n > 0) names.push(_copiesOf(d, n));
+        });
+        return names.length ? `${_listOf(names)} won't print.` : '';
+    }
+
+    function _stopWords(j, kind) {
+        if (kind === 'driver') {
+            return 'Windows has probably sent its labels to the printer already, so they may all print: FCC then asks you whether it printed.';
+        }
+        return 'It stops after the label the printer is on now (one more may come out if the printer already had it). '
+            + (_wontWords(j) || "The labels after it won't print.");
+    }
+
+    const _stopJobLine = (j) => `🖨️ “${j.printer_name || 'a label printer'}”: ${_jobWhat(j)}`;
+
+    function _stopHtml(j, kind) {
+        const help = typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-label-stop-question') : '';
+        const answers = kind === 'follows'
+            ? `<button type="button" class="btn btn-sm fcc-ls-go" data-ls="keep">Stop: keep them in the print queue</button>
+               <button type="button" class="btn btn-sm fcc-ls-off" data-ls="off">Stop: take them off the print queue</button>
+               <button type="button" class="btn btn-sm fcc-ls-no" data-ls="no">Don't stop</button>`
+            : `<button type="button" class="btn btn-sm fcc-ls-go" data-ls="windows">Cancel it in Windows' print queue</button>
+               <button type="button" class="btn btn-sm fcc-ls-no" data-ls="no">Don't cancel</button>`;
+        return `<div class="fcc-ls-panel" role="alertdialog" aria-modal="true" aria-labelledby="fcc-ls-title" aria-describedby="fcc-ls-words">
+            ${help}
+            <div class="fcc-ls-title" id="fcc-ls-title">Stop this print job?</div>
+            <div class="fcc-ls-job" data-ls-job>${esc(_stopJobLine(j))}</div>
+            <p class="fcc-ls-words" id="fcc-ls-words" data-ls-words>${esc(_stopWords(j, kind))}</p>
+            <div class="fcc-ls-btns">${answers}</div>
+            <div class="fcc-ls-foot">Tab moves · Enter presses · Esc: ${kind === 'follows' ? "Don't stop" : "Don't cancel"}</div>
+        </div>`;
+    }
+
+    function _closeStop(how) {
+        const q = _stop;
+        if (!q) return;
+        _stop = null;
+        if (q.onKey) document.removeEventListener('keydown', q.onKey, true);
+        try { q.handle.cleanup(); } catch (_) { /* noop */ }
+        // Not answered (Don't stop, Escape): the keyboard goes back to the job's Cancel.
+        if (how === 'no' || how === 'escape') {
+            const back = q.opener && q.opener.isConnected ? q.opener : _rowCancel(q.jid);
+            const a = document.activeElement;
+            if (back && (!a || a === document.body)) {
+                try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+            }
+        }
+    }
+
+    function _stopKey(q, e) {
+        if (_stop !== q || !q.handle.element || !q.handle.element.isConnected) return;
+        if (typeof window.isTopOverlay === 'function' && !window.isTopOverlay(q.handle.element)) return;
+        if (typeof window.fccShortcutsUp === 'function' && window.fccShortcutsUp()) return;
+        if ((e.key === 'Enter' || e.key === ' ') && Date.now() < q.quietUntil
+                && e.target && q.handle.panel.contains(e.target)) {
+            // The second press of a double Enter or Space on the job's Cancel lands here, and
+            // presses nothing; a scan's keys are the scan accumulator's, as ever.
+            const scan = e.key === 'Enter'
+                ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
+                : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
+            if (!scan) {
+                e.preventDefault();
+                if (e.key === 'Enter') e.stopImmediatePropagation();
+            }
+            return;
+        }
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        const answers = Array.from(q.handle.panel.querySelectorAll('[data-ls]'));
+        if (!answers.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const at = answers.indexOf(document.activeElement);
+        const step = (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 1;
+        const next = at < 0 ? answers[0] : answers[(at + step + answers.length) % answers.length];
+        answers.forEach((b) => b.classList.remove('kb-active'));
+        next.classList.add('kb-active');
+        try { next.focus(); } catch (_) { /* noop */ }
+    }
+
+    // `byKey`: a key pressed the job's Cancel (its click's `detail` is 0).
+    function _askStop(btn, byKey) {
+        const row = btn.closest('[data-lj-id]');
+        const jid = row ? row.dataset.ljId : '';
+        const kind = btn.dataset.ljAsk;
+        const job = _jobById(jid);
+        if (!job || (kind !== 'follows' && kind !== 'driver') || btn.disabled) return null;
+        if (typeof window.mountOverlay !== 'function') return null;
+        _ensureStyle();
+        if (_stop) _closeStop('replaced');
+        const host = document.getElementById('queueModal');
+        const armMs = typeof window.questionArmMs === 'function' ? window.questionArmMs() : DOUBLE_PRESS_MS;
+        const armed = (fn) => (typeof window.armedClick === 'function' ? window.armedClick(fn, armMs) : fn);
+        const handle = window.mountOverlay({
+            id: 'fcc-label-stop-question',
+            tier: 'standard',
+            content: _stopHtml(job, kind),
+            host: host && host.classList.contains('show') && host.contains(btn) ? host : undefined,
+            trapTab: true,
+            initialFocus: kind === 'follows' ? '[data-ls="keep"]' : '[data-ls="no"]',
+            onEscape: () => _closeStop('escape'),
+        });
+        const q = { handle, jid, kind, opener: btn, quietUntil: byKey ? Date.now() + DOUBLE_PRESS_MS : 0, onKey: null };
+        _stop = q;
+        const answer = (how, body) => (e) => {
+            if (_stop !== q) return;
+            // A pointer's press closes the question from under it: the second press of
+            // that double click reaches nothing behind it.
+            if (e && e.detail) shield();
+            _closeStop(how);
+            if (body) _postJobAct(jid, 'cancel', body, _rowOf(jid));
+        };
+        const on = (sel, fn) => { const b = handle.panel.querySelector(sel); if (b) b.addEventListener('click', fn); };
+        on('[data-ls="keep"]', armed(answer('keep', { take_off: false })));
+        on('[data-ls="off"]', armed(answer('off', { take_off: true })));
+        on('[data-ls="windows"]', armed(answer('windows', {})));
+        on('[data-ls="no"]', answer('no', null));
+        q.onKey = (e) => _stopKey(q, e);
+        document.addEventListener('keydown', q.onKey, true);
+        return handle;
+    }
+
+    // The jobs were read again while the question is up: its words follow its job, and a
+    // job that stopped printing closes it (there is nothing left to stop).
+    function _refreshStop() {
+        const q = _stop;
+        if (!q) return;
+        const job = _jobById(q.jid);
+        if (!job || job.state !== 'taken' || job.cancel_asked) {
+            _closeStop('gone');
+            toast(job && job.cancel_asked ? 'That print job is being stopped already: the list says how it goes.'
+                : "That print job isn't printing any more, so there is nothing to stop: the list says where it is.", 'info', 7000);
+            return;
+        }
+        const words = q.handle.panel.querySelector('[data-ls-words]');
+        const line = q.handle.panel.querySelector('[data-ls-job]');
+        const w = _stopWords(job, q.kind);
+        if (words && words.textContent !== w) words.textContent = w;
+        const l = _stopJobLine(job);
+        if (line && line.textContent !== l) line.textContent = l;
+    }
+
+    // Which open job holds a queued label, for the print queue's list (its mark, and its
+    // row's "✓ printed" while its job is open) and the print window (Print leaves it out).
+    function _openJobFor(key) {
+        const k = String(key);
+        return (Array.isArray(_jobs) ? _jobs : []).find((j) => j && OPEN_STATES.has(j.state)
+            && Array.isArray(j.labels) && j.labels.some((l) => l && keyOf(l) === k)) || null;
+    }
+
+    // The mark a queued label shows while a job holds it: {text, tone}.
+    function _queueMark(j, d, f) {
+        if (j.state === 'waiting') return { text: `⏳ waiting for “${j.printer_name || 'a label printer'}”`, tone: 'wait' };
+        if (j.state === 'unsure') return { text: '❓ may have printed: answer below', tone: 'ask' };
+        if (j.cancel_asked) {
+            const w = _way(j);
+            return { text: w === 'commands' ? '🚫 stopping' : (w === 'driver' ? '🚫 cancelling in Windows' : '🚫 cancelling'), tone: 'wait' };
+        }
+        if (_held(j)) return { text: '⏸️ held by Windows: answer below', tone: 'ask' };
+        if (_follows(j) && d) {
+            const planned = Math.max(0, _num(d.copies) - _num(d.left_out) - _num(d.taken_off));
+            if (f) return { text: `🖨️ printing: ${Math.max(1, _num(f.copy))} of ${Math.max(planned, _num(f.copy), 1)}`, tone: 'print' };
+            if (planned && _num(d.printed) >= planned) return { text: `✓ ${_num(d.printed)} printed`, tone: 'done' };
+            return { text: `🖨️ in its print job: ${_num(d.printed)} of ${planned} printed`, tone: 'print' };
+        }
+        if (_way(j) === 'driver') return { text: '🖨️ printing through Windows', tone: 'print' };
+        return { text: '🖨️ printing', tone: 'print' };
+    }
+
+    // window.labelJobFor(key): the open job holding a queued label, as the print queue's
+    // list reads it, or null. Its counts are this label's copies in the job (done_copies).
+    window.labelJobFor = (key) => {
+        const j = _openJobFor(key);
+        if (!j) return null;
+        const k = String(key);
+        const d = (_doneCopies(j) || []).find((x) => x.key === k) || null;
+        const lab = j.labels.find((l) => l && keyOf(l) === k);
+        const f = _flight(j);
+        const mine = f && f.key === k ? f : null;
+        return {
+            id: j.id, state: j.state, way: _way(j), follows: _follows(j), printer_name: j.printer_name || '',
+            counted: !!d,
+            copies: (d && _num(d.copies)) || copiesOfItem(lab),
+            printed: d ? _num(d.printed) : 0,
+            left_out: d ? _num(d.left_out) : 0,
+            taken_off: d ? _num(d.taken_off) : 0,
+            stays: d ? _num(d.stays) : 0,
+            flight: mine ? { copy: _num(mine.copy), part: _num(mine.part), parts: _num(mine.parts) } : null,
+            mark: _queueMark(j, d, mine),
+        };
+    };
+    // Read the job list now (a copies change on a label a job holds moves the job's plan).
+    window.readLabelJobs = () => _pollJobs();
 
     // --- The print window -----------------------------------------------------------------
 
@@ -601,9 +1069,15 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // slots' labels (one queued label). `_lpOff` holds the keys unticked, so the ticks
     // outlive a redraw (the look switched).
     const _offOf = (handle) => handle._lpOff || (handle._lpOff = new Set());
-    // The pictures a press prints: every drawn one whose key is ticked.
-    const _ticked = (handle) => (Array.isArray(handle._lpLabels) ? handle._lpLabels : [])
-        .filter((l) => !_offOf(handle).has(l.key));
+    // Group 70b.7: the drawn keys an open print job holds now. Each is drawn unticked,
+    // "printing now: Print leaves it out" (FCC would leave it out of a new job anyway).
+    const _heldKeys = (handle) => new Set(_drawnKeys(handle).filter((k) => !!_openJobFor(k)));
+    // The pictures a press prints: every drawn one whose key is ticked, and no job holds.
+    const _ticked = (handle) => {
+        const held = _heldKeys(handle);
+        return (Array.isArray(handle._lpLabels) ? handle._lpLabels : [])
+            .filter((l) => !_offOf(handle).has(l.key) && !held.has(l.key));
+    };
     // How many labels these pictures print, each key's copies counted (Group 70b.6).
     const _printCount = (labels) => (labels || []).reduce((s, l) => s + copiesOfKey(l.key), 0);
     // The keys the window drew, once each, in its order.
@@ -621,10 +1095,12 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         if (!go) return;
         const drawn = Array.isArray(handle._lpLabels) ? handle._lpLabels.length : 0;
         const n = _printCount(_ticked(handle));
+        const keys = _drawnKeys(handle);
+        const allHeld = !!keys.length && _heldKeys(handle).size === keys.length;
         go.textContent = n ? `🖨️ Print ${countWords(n)}` : '🖨️ Print';
         go.disabled = !!handle.busy || !n || !handle._lpPrinter;
         go.title = !drawn ? 'Nothing to print yet.'
-            : (!n ? 'Tick a label to print it.'
+            : (!n ? (allHeld ? 'Every label here is being printed now: Print leaves them out.' : 'Tick a label to print it.')
                 : (!handle._lpPrinter ? 'Pick a label printer first.' : 'Sends the ticked labels to the printer.'));
     }
 
@@ -730,16 +1206,44 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                     : `None of the ${countWords(all)} ticked: tick the ones to print.${over}`));
     }
 
-    // A tick changes nothing else on screen, so the keyboard stays where it was.
+    // A tick changes nothing else on screen, so the keyboard stays where it was. Group
+    // 70b.7: the window also follows the print jobs and the print queue while it is up. A
+    // label a job holds now is unticked and says so; one a job no longer holds stays
+    // unticked (Print never grows by itself: tick it to print it); each label's copies
+    // are FCC's count now (its − and + in the queue).
     function _paintTicks(handle) {
         const panel = handle && handle.panel;
         if (!panel) return;
         const off = _offOf(handle);
+        const held = _heldKeys(handle);
+        (handle._lpWasHeld || new Set()).forEach((k) => { if (!held.has(k)) off.add(k); });
+        handle._lpWasHeld = held;
         panel.querySelectorAll('.fcc-lp-label[data-lp-key]').forEach((f) => {
-            if (off.has(f.dataset.lpKey)) f.setAttribute('data-lp-off', ''); else f.removeAttribute('data-lp-off');
+            const k = f.dataset.lpKey;
+            if (off.has(k) || held.has(k)) f.setAttribute('data-lp-off', ''); else f.removeAttribute('data-lp-off');
+            if (held.has(k)) f.setAttribute('data-lp-held', ''); else f.removeAttribute('data-lp-held');
         });
-        panel.querySelectorAll('[data-lp-tick]').forEach((c) => { c.checked = !off.has(c.dataset.lpTick); });
-        const keys = _drawnKeys(handle);
+        panel.querySelectorAll('[data-lp-tick]').forEach((c) => {
+            const k = c.dataset.lpTick;
+            c.checked = !off.has(k) && !held.has(k);
+            // Never `disabled`: a control disabled under the keyboard drops it on the page.
+            if (held.has(k)) c.setAttribute('aria-disabled', 'true'); else c.removeAttribute('aria-disabled');
+            const tick = c.closest('.fcc-lp-tick');
+            const cap = tick && tick.parentNode;
+            let note = cap ? cap.querySelector('[data-lp-held-note]') : null;
+            if (held.has(k) && tick && !note) {
+                note = document.createElement('span');
+                note.className = 'fcc-lp-held';
+                note.setAttribute('data-lp-held-note', '');
+                note.textContent = '🖨️ printing now: Print leaves it out';
+                tick.insertAdjacentElement('afterend', note);
+            } else if (!held.has(k) && note) {
+                note.remove();
+            }
+        });
+        _paintCopies(handle);
+        const drawn = _drawnKeys(handle);
+        const keys = drawn.filter((k) => !held.has(k));
         const on = keys.filter((k) => !off.has(k)).length;
         const all = _q(handle, '[data-lp-all]');
         if (all) {
@@ -747,9 +1251,38 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             all.indeterminate = on > 0 && on < keys.length;
         }
         const pick = _q(handle, '[data-lp-pick]');
-        if (pick) pick.hidden = keys.length < 2;
+        if (pick) pick.hidden = drawn.length < 2;
         _paintSub(handle);
         _sync(handle);
+    }
+
+    // Each label's ×N, from the print queue as it is now (Group 70b.7: its counts follow a
+    // − or + pressed while the window is up).
+    function _paintCopies(handle) {
+        const panel = handle && handle.panel;
+        if (!panel) return;
+        const pictures = new Map();
+        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => pictures.set(l.key, (pictures.get(l.key) || 0) + 1));
+        panel.querySelectorAll('[data-lp-tick]').forEach((c) => {
+            const k = c.dataset.lpTick;
+            const tick = c.closest('.fcc-lp-tick');
+            const cap = tick && tick.parentNode;
+            if (!cap) return;
+            const n = copiesOfKey(k);
+            let badge = cap.querySelector('.fcc-lp-copies');
+            if (n > 1) {
+                const text = `×${n}: ${(pictures.get(k) || 0) > 1 ? `its label and its slots' labels print ${n} times` : `prints ${n} copies`}`;
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'fcc-lp-copies';
+                    tick.insertAdjacentElement('afterend', badge);
+                }
+                if (badge.textContent !== text) badge.textContent = text;
+                badge.setAttribute('data-lp-copies', String(n));
+            } else if (badge) {
+                badge.remove();
+            }
+        });
     }
 
     async function _draw(handle) {
@@ -799,9 +1332,11 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const printer = handle._lpPrinter;
         const pname = ((_printers || []).find((p) => p.id === printer) || {}).name || 'the label printer';
         // The ticked keys, and any key with no picture (its record is gone: FCC takes it
-        // off the print queue when the helper takes the job, as ever).
+        // off the print queue when the helper takes the job, as ever); never one an open
+        // job holds (Group 70b.7: it is drawn unticked, "Print leaves it out").
         const off = _offOf(handle);
-        const keys = handle._lpKeys.filter((k) => !off.has(k));
+        const held = _heldKeys(handle);
+        const keys = handle._lpKeys.filter((k) => !off.has(k) && !held.has(k));
         handle.busy = true;
         _sync(handle);
         _paintPrinter(handle);
@@ -865,6 +1400,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             document.removeEventListener('keydown', handle._lpKeysOn, true);
             handle._lpKeysOn = null;
         }
+        if (handle && handle._lpQueueOn) {
+            document.removeEventListener('inventory:queue-updated', handle._lpQueueOn);
+            handle._lpQueueOn = null;
+        }
         if (handle && handle._lpShows) {
             document.removeEventListener('show.bs.modal', handle._lpShows);
             document.removeEventListener('show.bs.offcanvas', handle._lpShows);
@@ -911,6 +1450,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // scan goes on, its answer on top.
     window.closeLabelPrintForScan = () => {
         if (_current) _close(_current, { keepFocus: true });
+        // Nor does the question Cancel asks on a job being printed: it closes as Don't stop.
+        if (_stop) _closeStop('scan');
     };
 
     window.openLabelPrint = function (opts) {
@@ -974,6 +1515,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 _say(handle, '');
                 _draw(handle);
             } else if (t && t.matches && t.matches('[data-lp-tick]')) {
+                // A label a job is printing now stays unticked (its note beside it says why).
+                if (t.checked && _openJobFor(t.dataset.lpTick)) { t.checked = false; return; }
                 if (t.checked) _offOf(handle).delete(t.dataset.lpTick); else _offOf(handle).add(t.dataset.lpTick);
                 _paintTicks(handle);
             } else if (t && t.matches && t.matches('[data-lp-all]')) {
@@ -985,6 +1528,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         });
         handle._lpKeysOn = (e) => _onKey(handle, e);
         document.addEventListener('keydown', handle._lpKeysOn, true);
+        // Group 70b.7: a − or + pressed in the queue while the window is up changes its
+        // counts (and a label printed or taken off since leaves them).
+        handle._lpQueueOn = () => { if (!handle._lpClosed) _paintTicks(handle); };
+        document.addEventListener('inventory:queue-updated', handle._lpQueueOn);
         // A window opened meanwhile would sit under this one: this one gives way.
         handle._lpShows = (e) => { if (!(e && e.target === host)) _close(handle, { keepFocus: true }); };
         document.addEventListener('show.bs.modal', handle._lpShows);
@@ -1002,6 +1549,13 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         // it: mountOverlay's cascade): it is closed here too.
         document.addEventListener('fcc:overlay-closed', (e) => {
             const d = e && e.detail;
+            // The stop question closed with its host (the print queue window): unanswered.
+            if (d && d.id === STOP_ID && _stop && _stop.handle.element === d.element) {
+                const q = _stop;
+                _stop = null;
+                if (q.onKey) document.removeEventListener('keydown', q.onKey, true);
+                return;
+            }
             if (!d || d.id !== OVERLAY_ID || !_current || _current.element !== d.element) return;
             const handle = _current;
             handle._lpClosed = true;
@@ -1021,6 +1575,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             // The list is drawn again once the answer is in: the second press of a double
             // click lands on whatever is drawn there by then, and reaches nothing.
             if (e.detail) shield();
+            // Group 70b.7: Cancel on a job being printed asks first.
+            if (btn.dataset.ljAsk) { _askStop(btn, !e.detail); return; }
             _jobAction(btn);
         });
     }
@@ -1156,14 +1712,54 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // "#57's label", or "2 copies of #57's label" (Group 70b.6).
     const _labelWhat = (name, copies) => (copies > 1 ? `${copies} copies of ${name}'s label` : `${name}'s label`);
 
-    // How a followed job ended, in a toast: [words, type, ms].
+    // How a followed job ended, in a toast: [words, type, ms]. Group 70b.7: a job printed
+    // copy by copy says what printed from its done_copies (FCC's count): a job cancelled
+    // after a copy printed is never "cancelled: its label is still in the print queue".
+    const _copiesWord = (n) => (n === 1 ? '1 copy' : `${n} copies`);
     const _ENDS = {
-        printed: (f) => [`${_cap(f.what)} printed on “${f.pname}”.`, 'success', 4000],
-        failed: (f, j) => [`${_cap(f.what)} didn't print on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
-            + (f.copies > 1 ? " They're still in the print queue." : " It's still in the print queue."), 'error', 7000],
-        unsure: (f, j) => [`FCC can't tell whether ${f.what} printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
-            + ` Say whether ${f.copies > 1 ? 'they' : 'it'} did in 🛒 Queue's job list.`, 'warning', 7000],
-        cancelled: (f) => [`${_cap(f.name)}'s print job was cancelled: its label is still in the print queue.`, 'info', 4000],
+        printed: (f, j) => {
+            const d = _doneSum(j);
+            if (d && d.left_out > 0) {
+                if (!d.printed) {
+                    return [`${_cap(f.what)} didn't print on “${f.pname}”: FCC left ${f.copies > 1 ? 'them' : 'it'} out `
+                        + '(its count was lowered, or it was taken off the print queue, while it waited).', 'info', 4000];
+                }
+                return [`${_cap(_copiesWord(d.printed))} of ${f.name}'s label printed on “${f.pname}”; `
+                    + `${d.left_out === 1 ? 'the other one was' : `the other ${d.left_out} were`} left out.`, 'success', 4000];
+            }
+            return [`${_cap(f.what)} printed on “${f.pname}”.`, 'success', 4000];
+        },
+        failed: (f, j) => {
+            const d = _doneSum(j);
+            if (d && d.printed > 0) {
+                return [`${_cap(f.what)} stopped part-way on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`, 'error', 7000];
+            }
+            return [`${_cap(f.what)} didn't print on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+                + (f.copies > 1 ? " They're still in the print queue." : " It's still in the print queue."), 'error', 7000];
+        },
+        unsure: (f, j) => {
+            const d = _doneSum(j);
+            if (d && d.printed > 0) {
+                return [`FCC can't tell whether all of ${f.what} printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+                    + " Say whether the last one came out in 🛒 Queue's job list.", 'warning', 7000];
+            }
+            return [`FCC can't tell whether ${f.what} printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+                + ` Say whether ${f.copies > 1 ? 'they' : 'it'} did in 🛒 Queue's job list.`, 'warning', 7000];
+        },
+        cancelled: (f, j) => {
+            const d = _doneSum(j);
+            if (d && d.printed > 0) {
+                const rest = d.taken_off > 0
+                    ? `: you took ${d.taken_off === 1 ? 'the other one' : `the other ${d.taken_off}`} off the print queue`
+                    : (d.stays > 0 ? `: ${d.stays === 1 ? 'the other one stays' : `the other ${d.stays} stay`} in the print queue` : '');
+                return [`${_cap(f.name)}'s print job was cancelled after ${_copiesWord(d.printed)} of its ${d.total} printed${rest}.`,
+                    'info', 4000];
+            }
+            if (d && d.taken_off > 0 && !d.stays) {
+                return [`${_cap(f.name)}'s print job was cancelled, and you took its label off the print queue.`, 'info', 4000];
+            }
+            return [`${_cap(f.name)}'s print job was cancelled: its label is still in the print queue.`, 'info', 4000];
+        },
     };
 
     function _follow(job, name, pname, copies) {
@@ -1598,6 +2194,19 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         window.registerShortcut({
             id: 'label-print-escape', scope: 'Print Labels', keys: ['Esc'],
             description: 'Close the 🖨️ Print labels window. Nothing is printed until you press Print.'
+        });
+        // Group 70b.7: the question Cancel asks on a print job being printed.
+        window.registerShortcut({
+            id: 'label-stop-arrows', scope: 'Stop a Print Job', keys: ['←', '→'],
+            description: 'Move between the answers (Tab too).'
+        });
+        window.registerShortcut({
+            id: 'label-stop-enter', scope: 'Stop a Print Job', keys: ['Enter'],
+            description: 'Press the answer the keyboard is on.'
+        });
+        window.registerShortcut({
+            id: 'label-stop-escape', scope: 'Stop a Print Job', keys: ['Esc'],
+            description: "Don't stop (or Don't cancel): the job goes on printing."
         });
     }
 })();

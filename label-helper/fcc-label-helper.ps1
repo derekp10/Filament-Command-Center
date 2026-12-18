@@ -5,11 +5,13 @@
 # its token, from FCC's Settings), prints each label as its own page, waits until Windows says
 # the job printed, and tells FCC. Labels leave FCC's print queue only once it says they printed;
 # a job that couldn't print keeps its labels queued, with the reason in FCC's Activity Log.
-# While Windows prints a long job, FCC hears every minute how far it has got, so FCC never
+# While Windows prints a long job, FCC hears every 10 seconds how far it has got, so FCC never
 # takes a job it is still printing for one whose helper went quiet. It never cancels a job in
 # Windows' print queue by itself: when Windows holds one (the printer off or out of tape, the job
 # paused, another job ahead of it), FCC hears why and shows it with a Cancel, and a person decides
-# there, or in Windows' print queue.
+# there, or in Windows' print queue. A person's Cancel in FCC reaches the helper at its next word,
+# held or printing, and the helper cancels the job in Windows' print queue (Windows may have sent
+# its labels to the printer already, so they may still print).
 # While the printer isn't ready (off, unplugged, paused, an error), it takes no job: it tells
 # FCC why instead, and FCC's Settings shows it.
 #
@@ -35,6 +37,13 @@
 # printer's word that it printed it and is ready for the next, then the next, and FCC hears how
 # far the job has got after each. A label the printer never confirms is one FCC can't tell
 # about, and FCC asks the person at once. -Check reads the printer's status, printing nothing.
+# With an FCC that sends each label's page on its own (Group 70b.7), the helper adds each page's
+# print command itself and asks FCC after each label which labels it still wants: a copy a
+# person took off the print queue or lowered is left out, and a Cancel stops the job after the
+# label the printer is on. FCC hears which labels are out of the printer, cut, so each copy
+# leaves the print queue as it comes out. A label sent with "more to come" stays in the printer,
+# uncut, until the next one prints, so a job stopped part-way ends with FCC's closing page, a
+# short blank one, which feeds that label out and cuts it.
 param(
   [string]$Settings = '',
   [switch]$Check,
@@ -68,14 +77,17 @@ $usbDevice = [string]$cfg.usb_device
 # saying nothing of why, before FCC hears that Windows is holding it (a reason Windows gives is
 # said at once); how long a job may print, past that and labelWaitS a label, before FCC hears it
 # is taking longer than its labels should; how often FCC hears how far a job Windows prints has
-# got; and how often it hears that Windows still holds one, so a person's Cancel there reaches
-# the helper soon. The helper never cancels a job in Windows' print queue by itself.
+# got, and how often it hears that Windows still holds one, so a person's Cancel there reaches
+# the helper soon. The helper never cancels a job in Windows' print queue by itself. After a job
+# of the printer's own commands, how long it waits before it asks the printer for its status
+# again, so that request never lands while the printer still feeds and cuts the job's end.
 $labelWaitS = 30
 $readyWaitS = 5
 $heldAfterS = 30
 $slowAfterS = 120
-$progressEveryS = 60
+$progressEveryS = 10
 $heldEveryS = 10
+$settleS = 1
 if ($send -ne 'driver' -and $send -ne 'commands') {
   Say "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)."
   exit 2
@@ -591,28 +603,52 @@ function Read-PrinterStatus($h) {
   return $null
 }
 
-function Send-Progress($job, [int]$printed, [int]$of, [string]$held = '') {
+function Send-Progress($job, [int]$printed, [int]$of, [string]$held = '', $pages = $null, $printing = $null) {
   # Tells FCC how far a job the helper is printing has got, and why Windows is holding it ('' when
   # it isn't), so a long job never turns unsure while it prints, and the print queue window's job
-  # list shows it. Answers @{} to go on; @{ cancel = $true } when a person cancelled the job in
-  # FCC while Windows held it (the helper cancels it there, and reports how it ended);
-  # @{ stop = <FCC's words> } when FCC says the job is no longer the helper's (not_taken: a
-  # person said it printed, or printed it again; old_attempt: an earlier try's word): the
-  # helper sends no more of it; or @{ quiet = <FCC's words> } for any other refusal (its token
-  # made again, say): the helper sends no more words of how far it has got, and lets the job
-  # finish (the review of Group 70b: any refusal cancelled the Windows job). FCC not answering
-  # is no refusal: the printing goes on.
-  if (-not $job) { return @{} }
+  # list shows it. Given `pages` (a job sent a picture at a time, Group 70b.7), it also says which
+  # labels are out of the printer, cut (`pages`, every one so far), and the one it has printed or
+  # is printing that isn't out yet (`printing`, or $null).
+  # Answers a hashtable, never a list: `answered` ($true when FCC answered); `has_todo` and `todo`
+  # (the labels FCC still wants printed, a List[int], when its answer gives them); `cancel` ($true
+  # when a person cancelled the job in FCC: the helper stops it, and reports how it ended);
+  # `stop` (FCC's words when it says the job is no longer the helper's: not_taken, a person said
+  # it printed or printed it again; old_attempt, an earlier try's word: the helper sends no more
+  # of it); `quiet` (FCC's words for any other refusal, its token made again, say: the helper
+  # sends no more words of how far it has got, and lets the job finish; the review of Group 70b:
+  # any refusal cancelled the Windows job). FCC not answering is no refusal: the printing goes on.
+  $heard = @{ answered = $false; has_todo = $false; todo = $null; cancel = $false; stop = ''; quiet = '' }
+  if (-not $job) { return $heard }
+  $body = @{ attempt = $job.attempt; printed = $printed; of = $of; held = $held }
+  if ($null -ne $pages) {
+    $body.pages = @($pages)
+    $body.printing = $printing
+  }
   $answer = $null
-  try { $answer = Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) @{ attempt = $job.attempt; printed = $printed; of = $of; held = $held } 5 }
+  try { $answer = Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) $body 5 }
   catch {
     $words = [string]$_
-    if ($words -like "FCC didn't answer*") { return @{} }
-    if (@('not_taken', 'old_attempt') -contains $script:fccError) { return @{ stop = $words } }
-    return @{ quiet = $words }
+    if ($words -like "FCC didn't answer*") { return $heard }
+    if (@('not_taken', 'old_attempt') -contains $script:fccError) { $heard.stop = $words; return $heard }
+    $heard.quiet = $words
+    return $heard
   }
-  if ($answer -and $answer.cancel -eq $true) { return @{ cancel = $true } }
-  return @{}
+  $heard.answered = $true
+  if ($null -eq $answer) { return $heard }
+  if ($answer.cancel -eq $true) { $heard.cancel = $true }
+  # The labels FCC still wants, when its answer gives them (a list, even of one; null or no
+  # todo at all leaves the helper's own list as it is). A number FCC can't have meant is left out.
+  $given = $answer.PSObject.Properties['todo']
+  if ($null -ne $given -and $null -ne $given.Value) {
+    $list = New-Object 'System.Collections.Generic.List[int]'
+    foreach ($t in @($given.Value)) {
+      $i = 0
+      if ($null -ne $t -and [int]::TryParse([string]$t, [ref]$i)) { $list.Add($i) }
+    }
+    $heard.has_todo = $true
+    $heard.todo = $list
+  }
+  return $heard
 }
 
 function Send-Commands($h, $answer) {
@@ -625,6 +661,15 @@ function Send-Commands($h, $answer) {
   # had. After each label but the last, FCC hears how far the job has got. Answers the report:
   # printed $true; $false when nothing printed; $null when FCC can't tell; with words, and the
   # printer's status when it stopped with an error (type 02).
+  # An FCC that sends each label's page without its print command (`raster_bodies`, Group 70b.7,
+  # told by its presence, never by what it holds) gets them a picture at a time, asked about
+  # after each (Send-Pictures); an older FCC's `raster_pages` are sent as below, unchanged.
+  $script:picturesJob = $false
+  $script:closing = $false
+  $script:out = New-Object 'System.Collections.Generic.List[int]'
+  $script:flight = $null
+  $script:todo = New-Object 'System.Collections.Generic.List[int]'
+  if ($null -ne $answer -and $null -ne $answer.PSObject.Properties['raster_bodies']) { return (Send-Pictures $h $answer) }
   $job = $answer.job
   if (-not $answer.raster_pages) {
     return @{ printed = $false; words = "FCC sent the job without the printer's own commands, so nothing was printed" }
@@ -693,6 +738,250 @@ function Send-Commands($h, $answer) {
   return @{ printed = $true }
 }
 
+# --- a picture at a time (Group 70b.7) ------------------------------------------------
+# The job Send-Pictures is sending: the labels out of the printer, cut ($out); the one it has
+# printed or is printing that isn't out yet ($flight); the labels still to send ($todo), each by
+# its place in the job's pictures. The report reads them when the helper couldn't finish a job.
+$picturesJob = $false
+$closing = $false
+$out = New-Object 'System.Collections.Generic.List[int]'
+$flight = $null
+$todo = New-Object 'System.Collections.Generic.List[int]'
+
+function Add-PicturesOut($pages) {
+  # These labels are out of the printer, cut.
+  foreach ($p in @($pages)) {
+    if ($null -ne $p -and -not $script:out.Contains([int]$p)) { $script:out.Add([int]$p) }
+  }
+  $script:out.Sort()
+}
+
+function Update-PicturesFlight($written) {
+  # The label the printer has printed or is printing that isn't out yet: the oldest one sent and
+  # not out, or $null.
+  $script:flight = $null
+  foreach ($w in $written) {
+    if (-not $script:out.Contains($w)) { $script:flight = $w; return }
+  }
+}
+
+function Get-PicturesResult($Printed, [string]$Words = '', [string]$Status = '', [string]$Stopped = '',
+    [string]$Close = '', [int]$Done = 0, [int]$Of = 0, [int]$Count = 0) {
+  # The report of a job sent a picture at a time: printed, the labels out (pages), the one not
+  # out yet (printing), why the helper sent no more of what FCC wanted (stopped), how its
+  # closing page went (close), words and the printer's status. Done, of and count are for the
+  # helper's own words: the labels the printer said it printed, the labels FCC wanted, and the
+  # job's pictures.
+  $r = @{ printed = $Printed; pages = @($script:out); printing = $script:flight; done = $Done; of = $Of; count = $Count }
+  if ($Words) { $r.words = $Words }
+  if ($Status) { $r.printer_status = $Status }
+  if ($Stopped) { $r.stopped = $Stopped }
+  if ($Close) { $r.close = $Close }
+  return $r
+}
+
+function Send-Pictures($h, $answer) {
+  # Sends a job a picture at a time, for an FCC that sends each label's page without its print
+  # command (`raster_bodies`, Group 70b.7): the job's opening (`raster_open`) and its first page,
+  # then the printer's word that it printed it, then FCC's word of which labels it still wants
+  # (a copy a person took off the print queue, or lowered, is left out; after a Cancel it wants
+  # none), then the next page. The helper ends each page with its print command: FF, "more to
+  # come", when another follows; Control-Z after the last, which the printer feeds out and cuts.
+  # A page sent with FF stays in the printer, uncut, until the next page prints (Brother's flow
+  # charts), so a label is out of the printer, cut, only once the next page's printing starts
+  # (status 06, phase 01, phase number 0), once the closing page has printed after it (01), or,
+  # for the job's last page, once the printer has said it printed it (01) and is waiting to
+  # receive again (06, phase 00, phase number 0: phase number 1 is a feed, not that). A printing
+  # completed that carries an error bit makes nothing out by itself. When FCC wants nothing more
+  # after a page sent with FF, the helper ends the job with FCC's closing page (`raster_close`), a
+  # short blank one with Control-Z, which feeds that label out and cuts it. After an error nothing
+  # more is sent (the printer has cleared what it held). FCC hears after each label which labels
+  # are out and which one isn't yet, so each copy leaves its print queue as it comes out.
+  # Answers the report: printed $true when every label FCC still wanted is out; $false when none
+  # printed; $null otherwise (FCC then asks the person); with pages and printing, stopped (cancel,
+  # fcc or error: why the helper sent no more of what FCC wanted), close (ok, error, off or
+  # silent: how its closing page went), words, and the printer's status when it stopped with an
+  # error.
+  $script:picturesJob = $true
+  $job = $answer.job
+  $bodies = @(@($answer.raster_bodies) | Where-Object { $null -ne $_ } | ForEach-Object { ,[Convert]::FromBase64String([string]$_) })
+  $count = $bodies.Count
+  if ($count -eq 0 -or -not $answer.raster_open -or -not $answer.raster_close) {
+    return (Get-PicturesResult -Printed $false -Words "FCC sent the job without the printer's own commands, so nothing was printed" -Count $count)
+  }
+  $open = [Convert]::FromBase64String([string]$answer.raster_open)
+  $close = [Convert]::FromBase64String([string]$answer.raster_close)
+  if ($DryRun) {
+    $bytes = $open.Length + $count
+    foreach ($b in $bodies) { $bytes += $b.Length }
+    Say ("Dry run: {0} label(s) as {1} bytes of the printer's own commands, not sent." -f $count, $bytes)
+    return (Get-PicturesResult -Printed $false -Words 'a dry run of the helper, so nothing was printed' -Count $count)
+  }
+  for ($i = 0; $i -lt $count; $i++) { $script:todo.Add($i) }
+  $written = New-Object 'System.Collections.Generic.List[int]'   # the pages sent whole, in order
+  $wordJob = $job          # $null once FCC is to hear no more words of this job
+  $done = 0                # labels the printer said it printed
+  $planned = $count        # labels FCC still wanted: sent, or still to send
+  $stopped = ''            # why the helper sent no more of what FCC wanted: cancel or fcc
+  $stopWords = ''
+  while ($true) {
+    $k = $script:todo[0]
+    $end = if ($script:todo.Count -gt 1) { 0x0C } else { 0x1A }
+    $ms = New-Object System.IO.MemoryStream
+    if ($written.Count -eq 0) { $ms.Write($open, 0, $open.Length) }
+    $page = [byte[]]$bodies[$k]
+    $ms.Write($page, 0, $page.Length)
+    $ms.WriteByte([byte]$end)
+    $data = $ms.ToArray()
+    $sent = [FccUsbPrint]::Write($h, $data, 30000)
+    if ($sent -lt $data.Length) {
+      if ($written.Count -eq 0 -and $sent -eq 0) {
+        return (Get-PicturesResult -Printed $false -Words 'the printer took none of the job, so nothing was printed' -Done $done -Of $planned -Count $count)
+      }
+      return (Get-PicturesResult -Printed $null -Words ("the printer stopped taking label {0} of {1} part-way, after printing {2}" -f ($k + 1), $count, $done) -Done $done -Of $planned -Count $count)
+    }
+    $written.Add($k)
+    [void]$script:todo.Remove($k)
+    Update-PicturesFlight $written
+    # The page's words: its printing, printing completed (01), then waiting to receive. Every
+    # word starts the wait again: labelWaitS for its printing completed, then readyWaitS for its
+    # ready (a page sent with FF: the next page's printing tells whether it came out), or
+    # labelWaitS for the job's last page, whose ready is what says it is out.
+    $after = if ($end -eq 0x1A) { $labelWaitS } else { $readyWaitS }
+    $printedIt = $false
+    $ready = $false
+    $until = (Get-Date).AddSeconds($labelWaitS)
+    while ((Get-Date) -lt $until) {
+      $r = [FccUsbPrint]::Read($h, 32, 1000)
+      if ($r.Length -lt 32) { continue }
+      $until = (Get-Date).AddSeconds($(if ($printedIt) { $after } else { $labelWaitS }))
+      $clean = $r[8] -eq 0 -and $r[9] -eq 0
+      $phase0 = $r[20] -eq 0 -and $r[21] -eq 0
+      if ($r[18] -eq 1) {
+        # Printing completed: the label printed, whatever else the status says, and the job goes
+        # on. A clean one also says the pages before it are out (its printing started). FCC
+        # hears how far the job has got, and says which labels it still wants.
+        if (-not $printedIt) {
+          $printedIt = $true
+          $done++
+          if ($clean) { Add-PicturesOut @($written | Where-Object { $_ -ne $k }) }
+          Update-PicturesFlight $written
+          if ($wordJob) {
+            $n = $script:out.Count
+            if ($null -ne $script:flight) { $n++ }
+            $heard = Send-Progress $wordJob $n $count '' $script:out $script:flight
+            $left = $script:todo.Count -gt 0
+            if ($heard.cancel) {
+              if ($left) { $stopped = 'cancel' }
+              $script:todo.Clear()
+            } elseif ($heard.stop) {
+              if ($left) { $stopped = 'fcc'; $stopWords = $heard.stop }
+              $script:todo.Clear()
+              $wordJob = $null
+            } elseif ($heard.quiet) {
+              Say ("Job {0}: FCC turned away the helper's word of how far it has got ({1}), so the helper sends no more of them and prints the rest." -f $job.id, $heard.quiet)
+              $wordJob = $null
+            } elseif ($heard.has_todo) {
+              # Only labels the helper still had to send: it never sends one twice, nor one it
+              # left out before.
+              $keep = New-Object 'System.Collections.Generic.List[int]'
+              foreach ($t in $heard.todo) {
+                if ($script:todo.Contains($t) -and -not $keep.Contains($t)) { $keep.Add($t) }
+              }
+              $keep.Sort()
+              $script:todo = $keep
+              $planned = $written.Count + $script:todo.Count
+            }
+          }
+        }
+        $until = (Get-Date).AddSeconds($after)
+        continue
+      }
+      if ($printedIt -and $r[18] -eq 6 -and $r[19] -eq 0 -and $phase0) { $ready = $true; break }
+      if ($r[18] -eq 6 -and $r[19] -eq 1 -and $phase0 -and $clean) {
+        # Its printing started: the pages before it, sent with FF, are out.
+        Add-PicturesOut @($written | Where-Object { $_ -ne $k })
+        Update-PicturesFlight $written
+        continue
+      }
+      if ($r[18] -eq 2 -or -not $clean -or $r[18] -eq 4) {
+        # An error, or the printer turned off: nothing more is sent, and no closing page.
+        $off = $r[18] -eq 4 -and $clean
+        if (-not $stopped -and ($script:todo.Count -gt 0 -or -not $printedIt)) { $stopped = 'error' }
+        $hex = if ($off) { '' } else { ConvertTo-Hex $r }
+        if ($done -eq 0) {
+          $words = if ($off) { 'the printer was turned off before a label printed' } else { 'it stopped before a label printed' }
+          return (Get-PicturesResult -Printed $false -Words $words -Status $hex -Stopped $stopped -Done $done -Of $planned -Count $count)
+        }
+        $words = if ($off) { ("the printer was turned off after printing {0} of {1} labels" -f $done, $planned) } else { ("it stopped after printing {0} of {1} labels" -f $done, $planned) }
+        return (Get-PicturesResult -Printed $null -Words $words -Status $hex -Stopped $stopped -Done $done -Of $planned -Count $count)
+      }
+    }
+    if (-not $printedIt) {
+      $earlier = if ($done) { (" (the {0} before it printed)" -f $done) } else { '' }
+      return (Get-PicturesResult -Printed $null -Words ("the printer took label {0} of {1} and didn't say it printed it{2}" -f ($k + 1), $count, $earlier) -Done $done -Of $planned -Count $count)
+    }
+    if ($end -eq 0x1A) {
+      # The job's last page: out once the printer is waiting to receive again.
+      if (-not $ready) {
+        return (Get-PicturesResult -Printed $null -Words ("the printer printed label {0} of {1} but didn't say it came out" -f ($k + 1), $count) -Done $done -Of $planned -Count $count)
+      }
+      Add-PicturesOut $written
+      Update-PicturesFlight $written
+      $p = if ($stopped) { $null } else { $true }
+      return (Get-PicturesResult -Printed $p -Done $done -Of $planned -Count $count)
+    }
+    if ($script:todo.Count -gt 0) { continue }
+    # FCC wants nothing more, and the last page went with FF: the closing page feeds that label
+    # out and cuts it. Its printing completed says the label is out; then it waits to receive
+    # again. It is never counted as a label, and FCC hears no word of it.
+    $script:closing = $true
+    $closeHow = ''
+    $hex = ''
+    $sent = [FccUsbPrint]::Write($h, $close, 30000)
+    if ($sent -lt $close.Length) { $closeHow = 'silent' }
+    else {
+      $closePrinted = $false
+      $until = (Get-Date).AddSeconds($labelWaitS)
+      while ((Get-Date) -lt $until) {
+        $r = [FccUsbPrint]::Read($h, 32, 1000)
+        if ($r.Length -lt 32) { continue }
+        $until = (Get-Date).AddSeconds($labelWaitS)
+        $clean = $r[8] -eq 0 -and $r[9] -eq 0
+        $phase0 = $r[20] -eq 0 -and $r[21] -eq 0
+        if ($r[18] -eq 1) {
+          if (-not $closePrinted) {
+            $closePrinted = $true
+            if ($clean) { Add-PicturesOut $written; Update-PicturesFlight $written }
+          }
+          continue
+        }
+        if ($closePrinted -and $r[18] -eq 6 -and $r[19] -eq 0 -and $phase0) {
+          Add-PicturesOut $written
+          Update-PicturesFlight $written
+          $closeHow = 'ok'
+          break
+        }
+        if ($r[18] -eq 2 -or -not $clean) { $closeHow = 'error'; $hex = ConvertTo-Hex $r; break }
+        if ($r[18] -eq 4) { $closeHow = 'off'; break }
+      }
+      if (-not $closeHow) { $closeHow = 'silent' }
+    }
+    $script:closing = $false
+    $words = ''
+    if ($stopped -eq 'cancel') { $words = ("you cancelled it in FCC after {0} of {1} labels printed, so the helper sent no more" -f $done, $planned) }
+    elseif ($stopped -eq 'fcc') { $words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $planned, $stopWords) }
+    if ($closeHow -ne 'ok' -and $null -ne $script:flight) {
+      $how = "the printer didn't say it fed out the last label it printed"
+      if ($closeHow -eq 'error') { $how = 'the printer reported a problem before it fed out the last label it printed' }
+      if ($closeHow -eq 'off') { $how = 'the printer was turned off before it fed out the last label it printed' }
+      $words = if ($words) { ("{0}, and {1}" -f $words, $how) } else { $how }
+    }
+    $p = if (-not $stopped -and $null -eq $script:flight) { $true } else { $null }
+    return (Get-PicturesResult -Printed $p -Words $words -Status $hex -Stopped $stopped -Close $closeHow -Done $done -Of $planned -Count $count)
+  }
+}
+
 # --- FCC --------------------------------------------------------------------------
 function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
   # FCC's answer as an object, or throws with FCC's own words when it refused; the refusal's
@@ -720,6 +1009,7 @@ function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
 }
 
 $pendingReports = New-Object System.Collections.ArrayList   # reports FCC hasn't heard yet
+$settleUntil = [DateTime]::MinValue                         # no status request before this
 
 function Send-Reports {
   while ($pendingReports.Count -gt 0) {
@@ -736,14 +1026,35 @@ function Send-Reports {
 }
 
 function Add-Report($job, $result) {
-  # Keeps a job's report until FCC hears it, and says how the job went.
+  # Keeps a job's report until FCC hears it, and says how the job went, as FCC settles it. A job
+  # sent a picture at a time (Group 70b.7) also tells FCC which labels are out of the printer
+  # (pages), the one that isn't out yet (printing), why the helper sent no more of what FCC
+  # wanted (stopped) and how its closing page went (close).
   $body = @{ attempt = $job.attempt; printed = $result.printed }
   if ($result.words) { $body.words = $result.words }
   if ($result.printer_status) { $body.printer_status = $result.printer_status }
+  # A hashtable's own keys, read by index: done, of and count are its keys, never its size.
+  $pictures = $result -is [hashtable] -and $result.ContainsKey('pages')
+  if ($pictures) {
+    $body.pages = @($result.pages)
+    $body.printing = $result.printing
+    if ($result.stopped) { $body.stopped = $result.stopped }
+    if ($result.close) { $body.close = $result.close }
+  }
   [void]$pendingReports.Add(@{ id = $job.id; body = $body })
-  if ($null -eq $result.printed) { Say ("Job {0}: the helper can't tell whether it printed ({1}), so FCC asks you." -f $job.id, $result.words) }
-  elseif ($result.printed) { Say ("Job {0} printed." -f $job.id) }
-  else { Say ("Job {0} didn't print: {1}." -f $job.id, $result.words) }
+  $inside = ''
+  if ($result.close -and $result.close -ne 'ok' -and $null -ne $result.printing) {
+    $inside = ' Its last label may still be inside the printer, uncut: open the cover and take it out.'
+  }
+  if ($result.stopped -eq 'cancel') { Say ("Job {0}: cancelled in FCC after {1} of its {2} labels printed.{3}" -f $job.id, $result['done'], $result['of'], $inside) }
+  elseif ($result.stopped -eq 'fcc') { Say ("Job {0}: FCC no longer wanted the rest of it ({1}).{2}" -f $job.id, $result.words, $inside) }
+  elseif ($result.printed -eq $false) { Say ("Job {0} didn't print: {1}." -f $job.id, $result.words) }
+  elseif ($result.stopped -eq 'error') { Say ("Job {0}: the printer stopped it ({1})." -f $job.id, $result.words) }
+  elseif ($null -eq $result.printed) { Say ("Job {0}: the helper can't tell whether it printed ({1}), so FCC asks you.{2}" -f $job.id, $result.words, $inside) }
+  elseif ($pictures -and @($result.pages).Count -lt [int]$result['count']) {
+    Say ("Job {0} printed {1} of its {2} labels: FCC no longer wanted the others." -f $job.id, @($result.pages).Count, $result['count'])
+  }
+  else { Say ("Job {0} printed." -f $job.id) }
   [void](Send-Reports)
 }
 
@@ -754,7 +1065,7 @@ function Invoke-DriverRound {
     [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem })
     return @{ said = "The printer isn't ready: $problem. Waiting." }
   }
-  $answer = Invoke-Fcc '/api/label_jobs/next' @{}
+  $answer = Invoke-Fcc '/api/label_jobs/next' @{ helper = 2 }
   if (-not $answer.job) { return @{ said = 'Ready. No labels to print.'; ready = $true } }
   $job = $answer.job
   Say ("Job {0}: {1} label(s), try {2}" -f $job.id, @($answer.labels).Count, $job.attempt)
@@ -782,19 +1093,34 @@ function Invoke-CommandsRound {
     return @{ said = "The printer isn't ready: $why. Waiting." }
   }
   try {
+    # After a job the printer feeds and cuts its end: its status request (which initializes it)
+    # waits settleS from the job's end, so it never lands on that.
+    $wait = ($script:settleUntil - (Get-Date)).TotalMilliseconds
+    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Ceiling($wait)) }
     $st = Read-PrinterStatus $h
     if ($null -eq $st) {
       $why = "it didn't answer the helper's status request"
       [void](Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $why })
       return @{ said = "The printer isn't ready: $why. Waiting." }
     }
-    $answer = Invoke-Fcc '/api/label_jobs/next' @{ commands = $true; printer_status = (ConvertTo-Hex $st) }
+    $answer = Invoke-Fcc '/api/label_jobs/next' @{ commands = $true; printer_status = (ConvertTo-Hex $st); helper = 2 }
     if ($answer.printer_ok -eq $false) { return @{ said = ("The printer isn't ready: {0} Waiting." -f $answer.printer_says) } }
     if (-not $answer.job) { return @{ said = 'Ready. No labels to print.'; ready = $true } }
     $job = $answer.job
     Say ("Job {0}: {1} label(s), try {2}, as the printer's own commands" -f $job.id, @($answer.labels).Count, $job.attempt)
+    $script:picturesJob = $false
+    $script:closing = $false
     try { $result = Send-Commands $h $answer }
-    catch { $result = @{ printed = $null; words = ("the helper couldn't finish sending it ({0})" -f $_.Exception.GetBaseException().Message) } }
+    catch {
+      $result = @{ printed = $null; words = ("the helper couldn't finish sending it ({0})" -f $_.Exception.GetBaseException().Message) }
+      if ($script:picturesJob) {
+        # FCC hears which labels are out, and the one that may be inside the printer.
+        $result.pages = @($script:out)
+        $result.printing = $script:flight
+        if ($script:closing) { $result.close = 'silent' }
+      }
+    }
+    $script:settleUntil = (Get-Date).AddSeconds($settleS)
     Add-Report $job $result
     return @{ job = $true }
   } finally { $h.Dispose() }

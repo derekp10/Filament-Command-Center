@@ -182,6 +182,63 @@ def test_decode_refuses_what_the_printer_wouldnt_read_this_way():
         LR.decode(good + b"\x00")                           # bytes after the end
 
 
+# --- one copy at a time (Group 70b.7) ----------------------------------------------------
+
+def test_a_job_taken_apart_is_the_same_bytes_as_the_whole_job():
+    """A helper that prints copies one at a time gets the opening, each label's page with no
+    print command, and the closing page, and ends each page as FCC's answers say: written
+    with FF between and Control-Z after the last, they are today's job, byte for byte."""
+    labels = [label_render.draw(*SAMPLES[n]) for n in ("r_spool", "r_swatch", "copy_location", "copy_slot")]
+    bodies = LR.page_bodies(labels)
+    assert len(bodies) == 4 and not any(b.endswith((b"\x0c", b"\x1a")) for b in bodies)
+    assert LR.opening() == OPENING
+    ends = [LR.NEXT_PAGE] * 3 + [LR.LAST_PAGE]
+    pieces = [(LR.opening() if i == 0 else b"") + body + end for i, (body, end) in enumerate(zip(bodies, ends))]
+    assert pieces == LR.job_pages(labels)
+    assert b"".join(pieces) == LR.job_bytes(labels)
+    with pytest.raises(LR.Unprintable, match="A print job needs a label"):
+        LR.page_bodies([])
+
+
+def test_the_closing_page_is_a_short_blank_page_that_ends_the_job():
+    (page,) = LR.decode(OPENING + LR.closing_page(), strict=True)
+    assert page["blank"] and page["last"] and len(page["lines"]) == LR.CLOSE_LINES == 16
+    assert page["info"][5] == 1, "never the job's first page: it follows a label"
+    assert page["auto_cut"] and page["no_chain"] and page["margin"] == LR.MARGIN_DOTS
+    assert LR.CLOSE_LINES + 2 * LR.MARGIN_DOTS >= 60, "Brother's least page is 60 dots with its margins"
+
+
+def test_a_job_stopped_after_a_label_ends_with_that_label_and_the_closing_page():
+    labels = [label_render.draw(*SAMPLES[n]) for n in ("r_spool", "r_swatch", "r_spool")]
+    bodies = LR.page_bodies(labels)
+    for k in range(1, 3):
+        stream = LR.opening() + b"".join(b + LR.NEXT_PAGE for b in bodies[:k]) + LR.closing_page()
+        pages = LR.decode(b"\x00" * 100 + stream, strict=True)
+        assert len(pages) == k + 1 and pages[-1]["blank"] and pages[-1]["last"]
+        assert [p["rows"] for p in pages[:k]] == [_rows(l) for l in labels[:k]]
+        assert not any(p["last"] for p in pages[:k]), "each label went as more to come"
+
+
+def test_a_strict_decode_refuses_a_job_left_open():
+    label = label_render.draw(*SAMPLES["r_spool"])
+    (body,) = LR.page_bodies([label])
+    left_open = b"\x00" * 100 + LR.opening() + body + LR.NEXT_PAGE
+    assert len(LR.decode(left_open)) == 1, "read loosely, the page is there"
+    with pytest.raises(ValueError, match="never ended with Control-Z"):
+        LR.decode(left_open, strict=True)
+    with pytest.raises(ValueError, match="no print command at its end"):
+        LR.decode(b"\x00" * 100 + LR.opening() + body, strict=True)
+
+
+def test_decode_says_a_command_came_outside_a_page_in_words():
+    """A mode, a raster line or a print command before any print information is a
+    ValueError, as every other byte the printer wouldn't read this way (it was a TypeError
+    from inside the reader)."""
+    for stray in (b"\x1b\x69\x4d\x40", b"\x1b\x69\x4b\x08", b"\x1b\x69\x64\x1c\x00", b"\x5a", b"\x0c"):
+        with pytest.raises(ValueError, match="outside a page"):
+            LR.decode(OPENING + b"\x4d\x02" + stray)
+
+
 # --- the printer's status ------------------------------------------------------------------
 
 def _status(err1=0, err2=0, width=24, media=0x01, kind=0x00):

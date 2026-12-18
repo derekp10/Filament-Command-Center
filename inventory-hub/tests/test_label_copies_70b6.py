@@ -153,10 +153,11 @@ def test_a_press_again_adds_a_copy_to_what_fcc_holds_up_to_the_most(client):
 
 def test_an_add_fcc_cant_take_or_a_label_not_queued_changes_nothing_in_words(client):
     _queue(("spool", 57))
-    for bad in (0, 11, True, "1", 1.5, -1):
+    # Group 70b.7: a step down by up to 9 is the queue window's − (test_label_one_at_a_time_70b).
+    for bad in (0, 11, True, "1", 1.5, -10):
         r = _add_copy(client, "spool:57", bad)
         assert r.status_code == 400 and r.get_json()["error"] == "bad_copies", bad
-        assert r.get_json()["msg"] == "Add is a whole number from 1 to 10."
+        assert r.get_json()["msg"] == "Add is a whole number from -9 to 10, never 0."
     r = client.post("/api/state/queue/copies", json={"key": "spool:57", "add": 1, "copies": 3})
     assert r.status_code == 400
     assert r.get_json()["msg"] == "Send copies (how many print) or add (how many more), not both."

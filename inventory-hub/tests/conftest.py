@@ -1261,6 +1261,10 @@ def own_the_buffer(page, initial):
     return held
 
 
+# What the copies answers say of a label no print job holds (label_jobs.printing_info).
+_NO_JOB = {"printing": 0, "printing_way": "", "printing_follows": False}
+
+
 def own_the_queue(page, initial=()):
     """Give `page` (a page, or a browser context) a label print queue of its own (Group
     70's review). FCC keeps the print queue since the review (print_queue_store.py, its
@@ -1393,15 +1397,18 @@ def own_the_queue(page, initial=()):
                       status=400)
                 return
             if more is not None:
-                # A card's 🖨️ pressed again: adds to what is held, at most `most` (Group 70b.6).
+                # A card's 🖨️ pressed again adds one to what is held, at most `most` (Group
+                # 70b.6), and the queue window's − and + step it by one, never below 1 (Group
+                # 70b.7: -(most - 1) to `most`, never 0).
                 if n is not None:
                     reply(route, {"success": False, "error": "bad_copies",
                                   "msg": "Send copies (how many print) or add (how many more), not both."},
                           status=400)
                     return
-                if isinstance(more, bool) or not isinstance(more, int) or not 1 <= more <= most:
+                if isinstance(more, bool) or not isinstance(more, int) or not -(most - 1) <= more <= most \
+                        or more == 0:
                     reply(route, {"success": False, "error": "bad_copies",
-                                  "msg": f"Add is a whole number from 1 to {most}."}, status=400)
+                                  "msg": f"Add is a whole number from -{most - 1} to {most}, never 0."}, status=400)
                     return
                 at = next((i for i, item in enumerate(held["queue"]) if key(item) == k), None)
                 if at is None:
@@ -1411,15 +1418,18 @@ def own_the_queue(page, initial=()):
                     return
                 item = held["queue"][at]
                 before = _pqs.copies_of(item)
-                now = max(before, min(before + more, most))
+                now = max(1, min(before + more, most))
                 if now != before:
                     new = {f: v for f, v in item.items() if f != "copies"}
-                    new["copies"] = now
+                    if now > 1:
+                        new["copies"] = now
                     held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
                     held["rev"] += 1
                 # A test's own queue has no print job holding a label (`printing`, the review
-                # of Group 70b: label_jobs.printing_copies).
-                answer(route, copies=now, at_most=before >= most, printing=0)
+                # of Group 70b: label_jobs.printing_info), so an older page's set is never
+                # refused as stale here either (Group 70b.7).
+                answer(route, copies=now, at_most=more > 0 and before >= most,
+                       at_least=more < 0 and before + more < 1, **_NO_JOB)
                 return
             if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
                 reply(route, {"success": False, "error": "bad_copies",
@@ -1438,7 +1448,7 @@ def own_the_queue(page, initial=()):
                     new["copies"] = n
                 held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
                 held["rev"] += 1
-            answer(route, copies=n, printing=0)
+            answer(route, copies=n, **_NO_JOB)
         else:
             route.fallback()
 
@@ -4076,6 +4086,7 @@ def _isolate_label_jobs_store(tmp_path, monkeypatch):
     monkeypatch.setattr(label_jobs, "_GAVE_BACK", {})
     monkeypatch.setattr(label_jobs, "_HELPER_SAYS", {})
     monkeypatch.setattr(label_jobs, "_HELD_SAID", {})
+    monkeypatch.setattr(label_jobs, "_PAGES_SAID", set())   # Group 70b.7
     monkeypatch.setattr(label_jobs, "_PRINTERS", [])
     monkeypatch.setattr(label_jobs, "_JOBS", [])
 

@@ -2185,7 +2185,9 @@ def test_the_in_app_help_is_readable(page: Page, base_url: str, assert_contrast)
     assert "?" in scored, scored
     page.locator('#manageModal [data-fcc-help="location-window"]').click()
     overlay = page.locator("#fcc-shortcuts-overlay")
-    expect(page.locator("#fcc-help-view .fcc-help-sub")).to_be_visible()
+    # The window's help has a section per part on screen (Quick-Swap here, and 🖨️ Labels):
+    # wait for the toolhead's own, by its name.
+    expect(page.locator("#fcc-help-view .fcc-help-sub", has_text="Quick-Swap")).to_be_visible()
     assert_contrast(overlay)
     scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(overlay, min_ratio=100))
     for words in ("Quick-Swap (a toolhead or a printer)", "Put the keyboard on the Quick-Swap grid", "All shortcuts"):

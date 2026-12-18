@@ -327,7 +327,11 @@ window.queueCopiesOf = (key) => {
     return item ? _queueCopies(item) : 1;
 };
 
-const _queueRowHtml = (item, index) => {
+// `done` (Group 70b.7): the label left the queue because its last copy printed, while the
+// print job printing it is still open. Its row stays where it was, dimmed and marked
+// ✓ printed, its buttons kept in their place but hidden (so the row keeps its height and
+// nothing below it moves under the pointer), until that job ends or the window opens again.
+const _queueRowHtml = (item, index, done) => {
     const type = item.type || 'spool';
     let swatch = '';
     let text;
@@ -365,58 +369,226 @@ const _queueRowHtml = (item, index) => {
                     onclick="queueCopiesStep(this, 1)" title="One more copy"
                     aria-label="${_queueEsc(`One more copy of ${name}'s label`)}"${n >= QUEUE_MAX_COPIES ? ' disabled' : ''}>+</button>
             </span>`;
+    // Group 70b.7: a label a print job holds says so (inv_label_print.js's labelJobFor:
+    // "🖨️ printing: 1 of 3", "⏳ waiting for “P”", "❓ may have printed: answer below").
+    const job = typeof window.labelJobFor === 'function' ? window.labelJobFor(_queueKey(item)) : null;
+    let mark = null;
+    if (done) mark = { text: '✓ printed', tone: 'done' };
+    else if (job && job.mark) mark = job.mark;
+    const markHtml = mark ? `<span class="fcc-queue-mark" data-tone="${_queueEsc(mark.tone || '')}">${_queueEsc(mark.text)}</span>` : '';
+    const hide = done ? ' style="visibility:hidden" aria-hidden="true"' : '';
     return `
         <li class="list-group-item bg-dark text-white border-secondary d-flex justify-content-between align-items-center fcc-queue-row"
-            data-queue-key="${_queueEsc(_queueKey(item))}">
+            data-queue-key="${_queueEsc(_queueKey(item))}"${done ? ' data-queue-done="1"' : ''}>
             <span class="d-flex align-items-center text-truncate">${swatch}<span class="me-2">${icon}</span>${idTag}<span class="fcc-queue-text text-truncate">${_queueEsc(text)}</span></span>
-            <span class="d-flex align-items-center flex-shrink-0">${copies}
-            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" onclick="removeFromQueue(${index}, this)" title="Remove from the queue">❌</button></span>
+            <span class="d-flex align-items-center flex-shrink-0">${markHtml}<span class="d-flex align-items-center flex-shrink-0 fcc-queue-hold"${hide}>${copies}
+            <button class="btn btn-sm btn-outline-danger flex-shrink-0 ms-2" data-queue-remove="1" onclick="removeFromQueue(${index}, this)" title="Remove from the queue"${done ? ' tabindex="-1" disabled' : ''}>❌</button></span></span>
         </li>`;
 };
+
+// Group 70b.7 (Derek, 2026-12-18: copies sent "individually and clear[ed] individually"):
+// a print job printed copy by copy takes each copy off the queue as its printer finishes
+// it, so a label whose last copy printed would leave the list mid-print, and every row
+// under it would move up under the pointer. Such a row stays where it was, ✓ printed,
+// until its job ends or the window opens again (_queueDone). A row this page took off
+// itself (❌, 🗑️ Clear Queue, 📄 Send) never stays.
+let _queueDrawn = [];               // [{key, item}] the rows drawn last, in order (✓ printed ones too)
+const _queueDone = new Map();       // key -> item: rows kept, ✓ printed, while their job is open
+const _queueTakenOffHere = new Set();
+let _queueListHtml = '';            // what the list drew last: the same list isn't drawn again
+let _queueOwnRemoval = null;        // the key whose ❌ this page pressed just now
+
+const _queueJobFor = (key) => (typeof window.labelJobFor === 'function' ? window.labelJobFor(key) : null);
 
 // Draws the list from what is known now (no reads).
 const _renderQueueList = () => {
     const list = document.getElementById('queue-list-items');
     const emptyMsg = document.getElementById('queue-empty-msg');
     if (!list) return;
-    if (labelQueue.length === 0) {
+    const liveKeys = new Set(labelQueue.map(_queueKey));
+    liveKeys.forEach((k) => _queueTakenOffHere.delete(k));
+    // A row drawn last whose label left the queue while the job printing it copy by copy
+    // (`follows`) is open, and had printed a copy of it or was printing one: its last copy
+    // printed. (A job that prints the whole label at once, an older FCC's, ends as its
+    // labels leave; a label none of whose copies printed was taken off, by a Stop or
+    // elsewhere, and goes as before.)
+    _queueDrawn.forEach(({ key, item }) => {
+        if (liveKeys.has(key) || _queueDone.has(key) || _queueTakenOffHere.has(key)) return;
+        const job = _queueJobFor(key);
+        if (job && job.follows && (job.state === 'taken' || job.state === 'unsure')
+                && (job.printed > 0 || job.flight)) {
+            _queueDone.set(key, item);
+        }
+    });
+    // It goes once its job has ended, or once the label is back in the queue.
+    Array.from(_queueDone.keys()).forEach((key) => {
+        if (liveKeys.has(key) || _queueTakenOffHere.has(key) || !_queueJobFor(key)) _queueDone.delete(key);
+    });
+    const prevAt = new Map(_queueDrawn.map((r, i) => [r.key, i]));
+    const rows = labelQueue.map((item, index) => ({ key: _queueKey(item), item, index, done: false }));
+    Array.from(_queueDone.entries())
+        .map(([key, item]) => ({ key, item, index: -1, done: true, at: prevAt.has(key) ? prevAt.get(key) : rows.length }))
+        .sort((x, y) => x.at - y.at)
+        .forEach((r) => rows.splice(Math.min(r.at, rows.length), 0, r));
+    // The keyboard stays on the same row's button through a redraw (a copies step draws
+    // the list again).
+    const a = document.activeElement;
+    const aRow = a && list.contains(a) && a.closest ? a.closest('[data-queue-key]') : null;
+    const keep = aRow && a.dataset && (a.dataset.queueCopies || a.dataset.queueRemove)
+        ? { key: aRow.getAttribute('data-queue-key'), step: a.dataset.queueCopies || null,
+            at: Array.from(list.querySelectorAll('[data-queue-key]')).indexOf(aRow) } : null;
+    _queueDrawn = rows.map(({ key, item }) => ({ key, item }));
+    if (!rows.length) {
         list.innerHTML = "";
+        _queueListHtml = '';
         if (emptyMsg) emptyMsg.style.display = 'block';
         return;
     }
     if (emptyMsg) emptyMsg.style.display = 'none';
-    // The keyboard stays on the same row's − or + through a redraw (a copies step draws
-    // the list again).
-    const a = document.activeElement;
-    const keep = a && list.contains(a) && a.dataset && a.dataset.queueCopies
-        ? { key: a.closest('[data-queue-key]') && a.closest('[data-queue-key]').getAttribute('data-queue-key'),
-            step: a.dataset.queueCopies } : null;
-    list.innerHTML = labelQueue.map((item, index) => _queueRowHtml(item, index)).join('');
-    if (keep && keep.key) {
-        const row = Array.from(list.querySelectorAll('[data-queue-key]')).find(r => r.getAttribute('data-queue-key') === keep.key);
-        let btn = row && row.querySelector(`[data-queue-copies="${keep.step}"]`);
+    const html = rows.map((r) => _queueRowHtml(r.item, r.index, r.done)).join('');
+    if (html === _queueListHtml && list.innerHTML) return;
+    _queueListHtml = html;
+    list.innerHTML = html;
+    if (!keep || !keep.key) return;
+    const rowEls = Array.from(list.querySelectorAll('[data-queue-key]'));
+    const pick = (row) => {
+        if (!row || row.hasAttribute('data-queue-done')) return null;
+        if (!keep.step) return row.querySelector('[data-queue-remove]');
+        let btn = row.querySelector(`[data-queue-copies="${keep.step}"]`);
         // A step that reached the end disables its button: the keyboard goes to the other one.
         if (btn && btn.disabled) btn = row.querySelector(`[data-queue-copies="${keep.step === '1' ? '-1' : '1'}"]`);
-        if (btn) { try { btn.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
+        return btn && !btn.disabled ? btn : null;
+    };
+    const rowEl = rowEls.find((r) => r.getAttribute('data-queue-key') === keep.key) || null;
+    let btn = pick(rowEl);
+    if (!btn && keep.key !== _queueOwnRemoval) {
+        // Its row went (or printed its last copy): the keyboard goes to the same button on
+        // the next row, else to the Cancel of the job printing it, never to the page.
+        const from = rowEl ? rowEls.indexOf(rowEl) + 1 : Math.max(0, keep.at);
+        for (let i = from; i < rowEls.length && !btn; i++) btn = pick(rowEls[i]);
+        if (!btn) {
+            const job = _queueJobFor(keep.key);
+            const jobRow = job && Array.from(document.querySelectorAll('#queue-label-jobs [data-lj-id]'))
+                .find((r) => r.getAttribute('data-lj-id') === String(job.id));
+            btn = (jobRow && jobRow.querySelector('[data-lj-act="cancel"]')) || null;
+        }
+        // No such job, or a job with no Cancel: the window's 🖨️ Print labels, so the
+        // keyboard stays in the window.
+        if (!btn) {
+            const go = document.getElementById('btn-queue-print');
+            btn = go && !go.disabled && go.offsetParent !== null ? go : null;
+        }
     }
+    if (btn) { try { btn.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
 };
+
+// The print jobs changed (inv_label_print.js reads them while this window is up): each
+// row's mark follows them, and a ✓ printed row goes once its job has ended.
+document.addEventListener('fcc:label-jobs-updated', () => { if (_queueWindowOpen()) _renderQueueList(); });
+// Opening the window again draws the queue as it is: no ✓ printed rows from before.
+document.addEventListener('show.bs.modal', (e) => {
+    if (!e || !e.target || e.target.id !== 'queueModal') return;
+    _queueDone.clear();
+    _queueDrawn = [];
+    _queueListHtml = '';
+    _renderQueueList();
+});
 
 // Group 70b.6: one copy more or fewer of a queued label (its row's − and +), as FCC
 // keeps it. The page shows the new count at once, and FCC's answer is its queue.
+//
+// Group 70b.7: the step is sent as one more or one fewer (`add`), as a card's 🖨️ pressed
+// again is, so FCC moves the count it holds now: a print job printing the label copy by
+// copy takes each copy off as it prints, and a count this page drew a moment ago may
+// already be one less. An older FCC refuses a step down (400 bad_copies): the count the
+// page shows is sent once instead, as before.
 window.queueCopiesStep = (btn, step) => {
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
     const key = row ? row.getAttribute('data-queue-key') : null;
     const item = key == null ? null : labelQueue.find(i => _queueKey(i) === key);
     if (!item) return;
-    const n = Math.max(1, Math.min(QUEUE_MAX_COPIES, _queueCopies(item) + (step < 0 ? -1 : 1)));
+    const add = step < 0 ? -1 : 1;
+    const n = Math.max(1, Math.min(QUEUE_MAX_COPIES, _queueCopies(item) + add));
     if (n === _queueCopies(item)) return;
     if (n > 1) item.copies = n; else delete item.copies;
     window.updateQueueUI();
-    _queueOp('/api/state/queue/copies', { key, copies: n },
-        `FCC didn't answer, so ${_queueLabelName(item)}'s copies may not have changed. Check the 🛒 Queue.`)
+    const name = _queueLabelName(item);
+    const lost = `FCC didn't answer, so ${name}'s copies may not have changed. Check the 🛒 Queue.`;
+    _queueOp('/api/state/queue/copies', { key, add }, lost, { refusals: true })
         .then((data) => {
-            if (data && data.success === false && data.msg) showToast(data.msg, 'warning', 7000);
+            if (data && data.success === false && data.error === 'bad_copies' && add < 0) {
+                return _queueOp('/api/state/queue/copies', { key, copies: n }, lost, { refusals: true });
+            }
+            return data;
+        })
+        .then((data) => {
+            if (!data) return;
+            if (data.success === false) {
+                if (data.msg) showToast(data.msg, 'warning', 7000);
+                return;
+            }
+            _sayCopiesChange(name, key, data);
         });
+};
+
+// Group 70b.7: what a − or + did to the print job holding the label, from FCC's answer
+// (`printing`: the copies of it that job prints now; `printing_way`, `printing_follows`;
+// `at_least`: a step down that stopped at 1) and the job as the print queue window reads
+// it. An older FCC sends none of them, and nothing is said, as before.
+const _sayCopiesChange = (name, key, data) => {
+    const num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    const printing = num(data && data.printing);
+    if (!printing || typeof data.printing_way !== 'string') return;
+    const read = typeof window.readLabelJobs === 'function' ? window.readLabelJobs() : null;
+    const say = () => {
+        const words = _copiesChangeWords(name, data, _queueJobFor(key));
+        if (words) showToast(words.text, words.type, words.ms);
+    };
+    // The job as FCC has it now (a copy may have printed since the list was read), for at
+    // most a moment and a half.
+    if (read && typeof read.then === 'function') {
+        Promise.race([read.catch(() => null), new Promise((r) => setTimeout(r, 1500))]).then(say);
+    } else {
+        say();
+    }
+};
+
+const _copiesChangeWords = (name, data, job) => {
+    const num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    const printing = num(data.printing);
+    const way = data.printing_way;
+    const follows = data.printing_follows === true;
+    const cop = (k) => (k === 1 ? '1 copy' : `${k} copies`);
+    const Name = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+    if (way === 'commands' && follows && data.at_least) {
+        return { text: `${Name}'s copy printing now finishes: ❌ takes the label off, but not that copy.`,
+                 type: 'warning', ms: 7000 };
+    }
+    const rest = num(data.copies) - printing;
+    if (rest > 0) {
+        return { text: `${Name}: ${rest === 1 ? '1 more copy waits' : `${rest} more copies wait`} in the print queue `
+            + `for the next print; its print job prints the ${printing} it has.`, type: 'info', ms: 7000 };
+    }
+    if (way === 'commands' && follows) {
+        const flight = job && job.flight ? (printing === 1 ? ', the one printing now' : ', counting the one printing now') : '';
+        const wont = job && job.counted ? Math.max(0, num(job.copies) - num(job.printed) - printing) : 0;
+        return { text: `${Name}: ${cop(printing)} left to print${flight}${wont ? `; its other ${wont === 1 ? 'one' : wont} won't print` : ''}.`,
+                 type: 'info', ms: 7000 };
+    }
+    if (way === 'commands') {
+        return { text: `${Name}'s print job prints its ${cop(printing)} all the same: its printer's helper can't leave `
+            + 'copies out (update the label helper).', type: 'warning', ms: 7000 };
+    }
+    if (way === 'driver') {
+        return { text: `${Name}'s print job prints its ${cop(printing)} all the same: Windows has the whole job. `
+            + 'To stop it, press Cancel on the job below.', type: 'warning', ms: 7000 };
+    }
+    // A job its printer took before FCC said how it prints (one taken across FCC's update)
+    // prints what it took.
+    if (job && (job.state === 'taken' || job.state === 'unsure')) {
+        return { text: `${Name}'s print job prints its ${cop(printing)} all the same.`, type: 'warning', ms: 7000 };
+    }
+    return { text: `${Name}'s print job prints ${cop(printing)} when its printer takes it.`, type: 'info', ms: 4000 };
 };
 
 // Reads what the open queue doesn't know yet, then redraws once.
@@ -457,8 +629,12 @@ const _fetchQueueLive = () => {
 
 window.openQueueModal = () => {
     // Opening the window reads every queued label afresh (a colour edited since
-    // the last open shows); redraws while it is open read only what is new.
+    // the last open shows); redraws while it is open read only what is new. It shows the
+    // queue as it is: no ✓ printed rows from the last time it was open (Group 70b.7).
     _queueLive.clear();
+    _queueDone.clear();
+    _queueDrawn = [];
+    _queueListHtml = '';
     _renderQueueList();
     _fetchQueueLive();
     if (modals.queueModal) modals.queueModal.show();
@@ -474,8 +650,12 @@ window.removeFromQueue = (index, btn) => {
     const at = key == null ? -1 : labelQueue.findIndex(i => _queueKey(i) === key);
     if (at < 0) return;
     if (window.fccShieldNextPress) window.fccShieldNextPress();
+    // Taken off here: its row never stays as ✓ printed, and the keyboard isn't handed to
+    // the next row's ❌ (a second Enter would take that label off too).
+    _queueTakenOffHere.add(key);
+    _queueOwnRemoval = key;
     labelQueue.splice(at, 1);
-    window.updateQueueUI();
+    try { window.updateQueueUI(); } finally { _queueOwnRemoval = null; }
     _queueOp('/api/state/queue/remove', { keys: [key] },
         "FCC didn't answer, so that label may still be in the print queue. Check the 🛒 Queue.");
 };
@@ -494,6 +674,8 @@ window.closeClearConfirm = () => {
 };
 
 window.executeClearQueue = () => {
+    labelQueue.forEach(i => _queueTakenOffHere.add(_queueKey(i)));
+    _queueDone.clear();
     labelQueue.length = 0;
     window.updateQueueUI();
     _queueOp('/api/state/queue/clear', {},
@@ -623,6 +805,7 @@ window.printQueueCSV = () => {
         // FCC took these off its own queue as it wrote them (from_queue): this page
         // takes them off its list, and sends nothing.
         if (leaving.size) {
+            leaving.forEach(k => _queueTakenOffHere.add(k));
             for (let i = labelQueue.length - 1; i >= 0; i--) {
                 if (leaving.has(_queueKey(labelQueue[i]))) labelQueue.splice(i, 1);
             }
@@ -760,7 +943,10 @@ const _adoptQueue = (items, revText) => {
 
 // One change, sent to FCC. Its answer is FCC's queue as it is now. No answer leaves
 // the page's own change on screen until the next poll reads FCC's, and says so.
-const _queueOp = (path, body, failWords) => {
+// `how.refusals` (Group 70b.7): a refusal FCC answered without its queue (a 400
+// bad_copies from an older FCC, say) is handed to the caller instead, unsaid; the next
+// poll reads FCC's queue.
+const _queueOp = (path, body, failWords, how) => {
     _queueOpsOut += 1;
     const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
     let sent;
@@ -773,6 +959,7 @@ const _queueOp = (path, body, failWords) => {
         .then(r => r.json())
         .then((data) => {
             if (data && Array.isArray(data.queue)) _adoptQueue(data.queue, data.rev);
+            else if (how && how.refusals && data && typeof data === 'object' && data.success === false) return data;
             else throw new Error('no queue in the answer');
             return data;
         })

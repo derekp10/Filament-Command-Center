@@ -24,9 +24,12 @@ it has (`rev`). An item is {id, type, display}; one label is one key, "<type>:<i
 may also say how many of its label to print, `copies` (Group 70b.6: Derek, 2026-12-16,
 "I printed 1, 2, or 3 of the same label at any one time to use in different
 locations"): a whole number from 2 to MAX_COPIES, kept only when more than one, so a
-label printed once is kept as it always was. The queue window's − and + set it
-(set_copies); a card's 🖨️ pressed again for a label the queue holds adds one
-(add_copies; Derek, 2026-12-17: "pressing multiple times could queue up multiple").
+label printed once is kept as it always was. A card's 🖨️ pressed again for a label the
+queue holds adds one (add_copies; Derek, 2026-12-17: "pressing multiple times could queue
+up multiple"), and the queue window's − and + step it down or up by one (add_copies, Group
+70b.7: a step works on what FCC holds, so a − pressed while a print job takes the label's
+copies off one by one as they print lowers what is left to print; never below 1, ❌ takes
+the label off). An older page sets the count outright (set_copies).
 
 A file FCC can't read is never read as an empty queue and written over (weigh_stamps'
 rule): the queue reads as empty while it stays unreadable, said once in the Activity
@@ -241,6 +244,13 @@ def kept():
     return bool(_KEPT)
 
 
+def readable():
+    """False while FCC couldn't read the queue's file at its load and nothing has been saved
+    since (the queue reads as empty then, so a print job must not read it as "every label
+    was taken off"): Group 70b.7."""
+    return _UNREADABLE is None
+
+
 def snapshot():
     """(items, rev) as one read."""
     with _LOCK:
@@ -382,12 +392,15 @@ def set_copies(key, n):
 
 
 def add_copies(key, more=1):
-    """Add `more` copies of the label `key` names, at most MAX_COPIES (a card's 🖨️
-    pressed again for a label the queue holds, Group 70b.6; Derek, 2026-12-17: "pressing
-    multiple times could queue up multiple ... (As in changes the count)"). It adds to
-    what FCC holds, never to what a page last saw, so two browsers' presses both count.
-    Answers (before, now), the copies held before and after, or None when the queue
-    doesn't hold that label. A change counts a revision; at MAX_COPIES nothing changes."""
+    """Step the copies of the label `key` names by `more`, from -(MAX_COPIES - 1) to
+    MAX_COPIES, never 0: a card's 🖨️ pressed again for a label the queue holds adds one
+    (Group 70b.6; Derek, 2026-12-17: "pressing multiple times could queue up multiple ... (As
+    in changes the count)"), and the queue window's − and + step it by one (Group 70b.7). It
+    works on what FCC holds, never on what a page last saw, so two browsers' presses both
+    count, and a − pressed while a print job takes copies off one by one lowers what is left
+    to print. It stays within 1 and MAX_COPIES (❌ takes a label off the queue). Answers
+    (before, now), the copies held before and after, or None when the queue doesn't hold that
+    label. A change counts a revision; a step that changes nothing changes nothing."""
     more = int(more)
     with _LOCK:
         queue = list(state.GLOBAL_QUEUE)
@@ -395,10 +408,11 @@ def add_copies(key, more=1):
             if not isinstance(item, dict) or f"{item.get('type') or 'spool'}:{item.get('id')}" != str(key):
                 continue
             before = copies_of(item)
-            now = max(before, min(before + more, MAX_COPIES))
+            now = max(1, min(before + more, MAX_COPIES))
             if now != before:
                 new = {k: v for k, v in item.items() if k != "copies"}
-                new["copies"] = now
+                if now > 1:
+                    new["copies"] = now
                 queue[at] = new
                 state.GLOBAL_QUEUE = queue
                 _changed()

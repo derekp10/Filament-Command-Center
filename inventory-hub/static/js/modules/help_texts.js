@@ -290,11 +290,11 @@
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
-            '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each leaves the queue once its printer says it printed; the others stay.',
+            '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each copy leaves the queue as its printer prints it (through Windows, once the whole job has).',
             'A 🖨️ on a spool, filament or place adds its label here, or prints it straight away when the switch at the top says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
             '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
             'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
-            '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
+            '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking (a copy being printed still finishes). 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
             'Queueing a label also lists it in the 🏷️ Label Backlog, and printing or sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
             'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
         ],
@@ -304,13 +304,19 @@
             lines: [
                 '− and + beside a label set how many copies of it print, up to 10: 🖨️ Print labels… prints it that many times (a place with its slots\' labels each time), and 📄 Send writes its row that many times.',
                 'A card\'s 🖨️ pressed again for a label in this queue adds a copy of it (a double click counts once).',
+                'While a print job prints a label, − leaves out a copy its printer hasn\'t started (the copy printing now always finishes), and + adds one for the next print: a copy left out stays out of that job. A job printing through Windows prints all its copies.',
+                '❌ on a label a print job is printing takes off its copies not started yet, and the copy printing now still finishes (through Windows, every copy prints).',
+                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it under Print jobs). One whose last copy printed stays in its place, dimmed, ✓ printed, until its job ends.',
             ],
         }, {
             title: '🖨️ Print jobs',
             when: '#queue-label-jobs',
             lines: [
-                'Each print job says where it is: waiting for its printer, printing, printed, or didn\'t print and why (out of tape, say). Cancel stops one its printer hasn\'t taken yet, or one Windows is holding (the printer off, say), and Print again sends a failed one again.',
-                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print.',
+                'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Print again sends a failed one again.',
+                'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). On a job being printed it asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
+                'A stopped job stops after the label its printer is on now. A job printing through Windows can only be cancelled in Windows\' print queue, and its labels may all print anyway: FCC then asks you whether it printed.',
+                'A job whose helper can\'t stop it part-way says so, with no Cancel: update the label helper on the PC the printer is plugged into.',
+                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print. For a job printed label by label, It printed takes off only the label FCC couldn\'t confirm.',
             ],
         }, {
             title: '📄 When a CSV send goes wrong',
@@ -333,10 +339,26 @@
             "Look: New look, or Today's templates (the labels P-touch Editor prints). It starts on the Label look setting, and a pick here is for this print only. Places and their slots print in today's look either way.",
             'A note under a label says when its words only just fit, or when a character isn\'t in the label\'s font and prints as ?. A label whose spool or filament is no longer in Spoolman won\'t print, and leaves the queue.',
             'Each label has a tick, all ticked when the window opens: untick one to leave it in the queue for later, and All ticks or unticks them all. A place\'s tick covers its slots\' labels too. ×2 under a label: it prints twice (− and + in the queue).',
-            'Print sends the ticked labels. Each leaves the queue once its printer says it printed; the print queue window lists the job while it prints, and says why when it didn\'t.',
-            'A scan closes this window and goes on as a scan.',
+            'Print sends the ticked labels. Each copy leaves the queue as its printer prints it (through Windows, once the whole job has); the print queue window lists the job while it prints, and says why when it didn\'t.',
+            'A label a print job is printing now is drawn unticked, printing now: Print leaves it out. A scan closes this window and goes on as a scan.',
         ],
         scopes: ['Print Labels'],
+    });
+
+    // Group 70b.7: the question Cancel asks on a print job being printed (inv_label_print.js).
+    help({
+        key: 'label-stop',
+        title: 'Stop a print job',
+        match: { overlay: 'fcc-label-stop-question' },
+        lines: [
+            'Cancel on a print job being printed asks first: the label its printer is on now finishes either way, and one more may come out when the printer already had it.',
+            'Stop: keep them in the print queue stops the job after that label. The labels it doesn\'t print stay in the print queue for the next print.',
+            'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
+            'Don\'t stop (or Esc) lets the job print on.',
+            'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
+            'Don\'t cancel (or Esc) lets that job print on.',
+        ],
+        scopes: ['Stop a Print Job'],
     });
 
     help({

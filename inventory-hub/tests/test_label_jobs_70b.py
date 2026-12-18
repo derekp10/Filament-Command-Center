@@ -433,10 +433,10 @@ def test_print_again_keeps_only_the_labels_still_queued_and_in_no_other_job(clie
     assert client.post(f"/api/label_jobs/{job['id']}/again").status_code == 409, "a waiting job is waiting already"
     assert client.post(f"/api/label_jobs/{job['id']}/cancel").status_code == 200
     taken_job = _make(client, printer, "spool:57").get_json()["jobs"][0]
-    _next(client, printer)
+    assert client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).status_code == 200
     r = client.post(f"/api/label_jobs/{taken_job['id']}/cancel")
-    assert r.status_code == 409 and "is with its printer now" in r.get_json()["msg"], \
-        "a job its printer has taken can't be cancelled from the page"
+    assert r.status_code == 409 and "older label helper" in r.get_json()["msg"], \
+        "a job an older helper prints the printer's own way can't be stopped part-way (Group 70b.7)"
     assert client.post("/api/label_jobs/lj-none/cancel").status_code == 404
 
 
@@ -1032,14 +1032,33 @@ def test_a_job_windows_holds_says_why_once_in_the_activity_log_and_in_the_list(c
     assert _progress(client, printer, job, 1, 2).get_json()["job"]["held"] == ""
 
 
-def test_a_job_its_helper_is_printing_has_no_cancel(client, clock):
-    """Only a job Windows is holding can be cancelled: one its helper is printing would stop
-    part-way, and FCC couldn't tell which labels came out."""
+def test_a_job_windows_prints_can_be_cancelled_and_says_its_labels_may_print_all_the_same(client, clock, logs):
+    """Group 70b.7 (Derek, 2026-12-18: "if 3 were queued and somebody realizes after the fact
+    that maybe they clicked the print button too many times ... wanted to stop the prints"):
+    a job Windows is printing can be cancelled now, as a held one could: its helper's next
+    word hears it and cancels it in Windows' print queue. Windows has probably sent its labels
+    to the printer already, so its words say they may all print, and an older helper, which
+    says how far Windows has got once a minute, hears it within a minute. (It was refused:
+    only a held job could be cancelled.)"""
     printer = _add(client, "Computer room")
-    job = _held_job(client, printer)
+    job = _held_job(client, printer)            # an older helper's take: it says no version
     r = client.post(f"/api/label_jobs/{job['id']}/cancel")
-    assert r.status_code == 409 and r.get_json()["error"] == "not_cancellable"
-    assert _jobs(client)[job["id"]]["state"] == "taken"
+    assert r.status_code == 200, r.get_json()
+    got = r.get_json()["job"]
+    assert got["state"] == "taken" and got["cancel_asked"] == clock["t"] and got["way"] == "driver"
+    assert got["words"] == label_jobs.CANCEL_DRIVER_WORDS + " Its helper hears this within a minute."
+    assert "they may all print" in got["words"] and got["can_cancel"] is False
+    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58) while "
+                            "Windows printed it") for m, *_ in logs)
+    clock["t"] += 10
+    r = _held_word(client, printer, job, "")
+    assert r.status_code == 200 and r.get_json()["cancel"] is True and "todo" not in r.get_json()
+    r = _report(client, printer, job, printed=False,
+                words="you cancelled it in FCC, so the helper cancelled it in Windows' print queue before it printed")
+    assert r.status_code == 200
+    done = r.get_json()["job"]
+    assert done["state"] == "cancelled" and done["words"] == "Cancelled before Windows printed it."
+    assert _queued() == ["spool:57", "spool:58"]
 
 
 def test_a_persons_cancel_of_a_held_job_reaches_its_helper_which_says_how_it_ended(client, clock, logs):

@@ -43,12 +43,20 @@ COPIES_ROUTE = r"""() => {
             if (!it) return answer(404, { success: false, error: 'not_queued',
                 msg: "That label isn't in the print queue any more.", queue: window.__serverQueue, rev: 'boot:' + window.__rev });
             if (body.add != null) {
-                // A card's 🖨️ pressed again: FCC adds to what it holds, at most 10.
+                // A card's 🖨️ pressed again, and (Group 70b.7) a row's − and +: FCC moves what it
+                // holds, from 1 to 10; a step down that stopped at 1 says `at_least`. An older FCC
+                // took only 1 to 10 (`__oldCopies`: 400 bad_copies, no queue). `__printing(key, now)`
+                // adds the answer's print-job fields (routes_state_pulse.py's printing,
+                // printing_way, printing_follows).
+                if (window.__oldCopies && body.add < 1) return answer(400, { success: false, error: 'bad_copies',
+                    msg: 'Add is a whole number from 1 to 10.' });
                 const before = it.copies || 1;
-                const now = Math.min(before + body.add, 10);
-                if (now > before) { it.copies = now; window.__rev += 1; }
-                return answer(200, { success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev,
-                    copies: now, at_most: before >= 10 });
+                const now = Math.max(1, Math.min(before + body.add, 10));
+                if (now !== before) { if (now > 1) it.copies = now; else delete it.copies; window.__rev += 1; }
+                return answer(200, Object.assign({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev,
+                    copies: now, at_most: body.add > 0 && before >= 10 },
+                    (body.add < 0 && before + body.add < 1) ? { at_least: true } : {},
+                    window.__printing ? window.__printing(body.key, now) : {}));
             }
             if (body.copies > 1) it.copies = body.copies; else delete it.copies;
             window.__rev += 1;
@@ -135,13 +143,14 @@ def test_each_queued_label_has_its_copies_and_plus_asks_fcc_for_one_more(isolate
     assert plus.get_attribute("aria-label") == "One more copy of #57's label"
     plus.click()
     page.wait_for_function("() => window.__serverQueue[0].copies === 2")
-    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")] == [{"key": "spool:57", "copies": 2}]
+    # Group 70b.7: one more, as FCC holds it now (a print job takes each copy off as it prints).
+    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")] == [{"key": "spool:57", "add": 1}]
     assert _shown(page, "spool:57") == "×2"
     assert page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').is_enabled()
     assert _shown(page, "spool:58") == "×1"
     page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').click()
     page.wait_for_function("() => window.__serverQueue[0].copies === undefined")
-    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")][-1] == {"key": "spool:57", "copies": 1}
+    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")][-1] == {"key": "spool:57", "add": -1}
     assert _shown(page, "spool:57") == "×1"
     no_errors(page)
 

@@ -10,6 +10,13 @@ printer's token as `Authorization: Bearer <token>`;
 a request with no token FCC knows gets nothing (401 / 403, in words the helper shows).
 The work, and the rules, are label_jobs.py's.
 
+Group 70b.7: a helper that sends the printer's own commands and says `helper` 2 or more
+gets a job's pictures one at a time (`raster_open`, `raster_bodies`, `raster_close`; each
+label with its `index`, `copy` and `part`), says after each which pictures are out and
+which is printing, and hears what FCC still wants printed (`todo`), so each copy leaves the
+print queue as it prints and a person can stop the job part-way. Any other helper gets
+today's answer.
+
 Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
 import time
@@ -195,9 +202,12 @@ def api_label_jobs_make():
 @app.route('/api/label_jobs/<jid>/cancel', methods=['POST'])
 def api_label_job_cancel(jid):
     """Cancel a waiting job, one FCC is unsure of (it didn't print), or one its helper
-    says Windows is holding (its helper cancels it there at its next word)."""
+    says Windows is holding (its helper cancels it there at its next word). Group 70b.7: a
+    job printing through Windows too, and a job printing one copy at a time, which stops
+    after the label its printer is on: {take_off: true} takes the labels it doesn't print off
+    the print queue, else they stay."""
     try:
-        job = label_jobs.cancel(jid)
+        job = label_jobs.cancel(jid, take_off=_body().get('take_off') is True)
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(job=job)
@@ -235,7 +245,8 @@ def api_label_jobs_next():
     USB device one at a time, waiting for the printer to say each printed. Such a
     go-between sends what its printer just said (`printer_status`, its 32 bytes as hex):
     a printer that can't print FCC's labels now takes no job, and FCC keeps the printer's
-    words for Settings, as a hello does (`printer_ok`, `printer_says`)."""
+    words for Settings, as a hello does (`printer_ok`, `printer_says`). With {"helper": 2}
+    as well (Group 70b.7) it gets the pictures one at a time instead (_take_job)."""
     try:
         printer = _helper()
         return _take_job(printer, _body())
@@ -245,15 +256,24 @@ def api_label_jobs_next():
 
 def _take_job(printer, body):
     """api_label_jobs_next's work, once its helper is known (a refusal of label_jobs,
-    such as a file FCC can't open for now, is answered in words by its caller)."""
+    such as a file FCC can't open for now, is answered in words by its caller). Group
+    70b.7: a helper that sends the printer's own commands and says `helper` 2 or more gets
+    each picture on its own (`raster_open`, then `raster_bodies` in `labels`' order, each a
+    page with no print command, so it ends each as FCC's answers say, and `raster_close`,
+    the blank page that ends a job stopped part-way), and each label says which picture it
+    is (`index`), of which copy (`copy`, from 1) and which part of that copy (`part`: a
+    place's own label is part 0, its slots' labels after it). Any other helper gets today's
+    answer."""
     commands = body.get('commands') is True
+    helper = body.get('helper')
+    helper = helper if isinstance(helper, int) and not isinstance(helper, bool) and helper >= 0 else 0
     who = {"id": printer["id"], "name": printer["name"]}
     said = _status_said(body)
     if said is not None and not said[0]:
         label_jobs.hello(printer, said[1])
         return _answer(printer=who, job=None, labels=[], printer_ok=False, printer_says=said[1])
     for _try in range(20):              # a job whose every record is gone is cancelled: the next
-        job = label_jobs.take_next(printer)
+        job = label_jobs.take_next(printer, {"commands": commands, "helper": helper})
         if job is None:
             return _answer(printer=who, job=None, labels=[])
         try:
@@ -261,21 +281,13 @@ def _take_job(printer, body):
             # A label queued for several copies prints that many times, each copy all its
             # pictures (a place's label and its slots' labels), one after another
             # (Group 70b.6).
-            pages = [(item, lab) for item, labs in drawn
-                     for _copy in range(print_queue_store.copies_of(item)) for lab in labs]
+            pictures = [(item, lab, copy, part) for item, labs in drawn
+                        for copy in range(1, print_queue_store.copies_of(item) + 1)
+                        for part, lab in enumerate(labs)]
             labels = [dict(label_sources.describe(lab, label_render.print_png(lab)),
                            key=label_sources.key_of(item))
-                      for item, lab in pages]
-            raster_pages = None
-            if commands and pages:
-                raster_pages = [base64.b64encode(piece).decode("ascii")
-                                for piece in label_raster.job_pages([lab for _item, lab in pages])]
+                      for item, lab, _copy, _part in pictures]
         except Exception as e:
-            if isinstance(e, label_raster.Unprintable):
-                words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
-                label_jobs.give_back(printer, job["id"], job["attempt"], words)
-                return jsonify({"success": False, "error": "unprintable", "msg": words,
-                                "server_now": time.time()}), 500
             words = getattr(e, 'words', None) or "FCC couldn't draw its labels: the server log (hub.log) says why."
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             if isinstance(e, label_render.Unavailable):
@@ -294,10 +306,36 @@ def _take_job(printer, body):
             job = label_jobs.drop_gone(printer, job["id"], gone)
             if job is None or job["state"] != "taken":
                 continue
-        if commands:
-            return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
-        return _answer(printer=who, job=job, labels=labels)
+        # The try's plan, in the order its pictures print (Group 70b.7): FCC clears each copy
+        # as it prints, and leaves out copies the queue no longer wants.
+        plan = [[label_sources.key_of(item), print_queue_store.copies_of(item), len(labs)]
+                for item, labs in drawn if labs]
+        job = label_jobs.set_plan(printer, job["id"], job["attempt"], plan)
+        if job is None:
+            continue
+        if not commands:
+            return _answer(printer=who, job=job, labels=labels)
+        labs = [lab for _item, lab, _copy, _part in pictures]
+        try:
+            if job.get("follows") and labs:
+                for i, (_item, _lab, copy, part) in enumerate(pictures):
+                    labels[i].update(index=i, copy=copy, part=part)
+                return _answer(printer=who, job=job, labels=labels,
+                               raster_open=_b64(label_raster.opening()),
+                               raster_bodies=[_b64(b) for b in label_raster.page_bodies(labs)],
+                               raster_close=_b64(label_raster.closing_page()))
+            raster_pages = [_b64(piece) for piece in label_raster.job_pages(labs)] if labs else None
+        except label_raster.Unprintable as e:
+            words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
+            label_jobs.give_back(printer, job["id"], job["attempt"], words)
+            return jsonify({"success": False, "error": "unprintable", "msg": words,
+                            "server_now": time.time()}), 500
+        return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
     return _answer(printer=who, job=None, labels=[])
+
+
+def _b64(data):
+    return base64.b64encode(data).decode("ascii")
 
 
 @app.route('/api/label_jobs/hello', methods=['POST'])
@@ -330,17 +368,23 @@ def api_label_job_progress(jid):
     the labels printed so far of the pictures it prints, and why Windows is holding it
     ('' when it isn't). It keeps the job from turning unsure while it prints a long one,
     and the page's job list shows it (label_jobs.progress). `cancel: true` in the answer
-    says a person cancelled it while Windows held it: the helper cancels it in Windows'
-    print queue and reports how it ended. A refusal (409: a person answered for the job,
-    or it is an earlier try) tells the helper to send no more of it."""
+    says a person cancelled it (while Windows held it or printed it, or, Group 70b.7, while
+    its helper printed it one copy at a time): the helper cancels it in Windows' print queue,
+    or stops after the label its printer is on, and reports how it ended. A refusal (409: a person answered for the job,
+    or it is an earlier try) tells the helper to send no more of it. Group 70b.7: the
+    helper of a job it prints one copy at a time also sends `pages` (the pictures out so
+    far) and `printing` (the one printing), and the answer's `todo` is what FCC still wants
+    printed, in order: none once a person cancelled it."""
     try:
         printer = _helper()
         body = _body()
-        job = label_jobs.progress(printer, jid, body.get('attempt'), body.get('printed'), body.get('of'),
-                                  body.get('held'))
+        job, todo = label_jobs.progress(printer, jid, body.get('attempt'), body.get('printed'), body.get('of'),
+                                        body.get('held'), pages=body.get('pages'),
+                                        printing=body.get('printing', label_jobs.UNSAID), want_todo=True)
     except label_jobs.Refused as e:
         return _refused(e)
-    return _answer(job=job, cancel=bool(job.get('cancel_asked')))
+    extra = {} if todo is None else {"todo": todo}
+    return _answer(job=job, cancel=bool(job.get('cancel_asked')), **extra)
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])
@@ -349,7 +393,9 @@ def api_label_job_report(jid):
     words}, or (Group 70b.5) {attempt, printed: null, words} when it can't tell, as when the
     printer took the job and never said it printed: FCC is then unsure of it at once, and
     asks the person. With `printer_status` (the printer's 32 bytes as hex) the printer's own
-    words come first."""
+    words come first. Group 70b.7: the helper of a job it printed one copy at a time also
+    sends `pages`, `printing`, `stopped` (cancel, fcc or error: why it stopped short of what
+    FCC still wanted) and `close` (how the blank page it ends a stopped job with went)."""
     try:
         printer = _helper()
         body = _body()
@@ -361,7 +407,10 @@ def api_label_job_report(jid):
         said = _status_said(body)
         if said is not None and not said[0] and printed is not True:
             words = ' '.join(w for w in (said[1], _sentence(words)) if w)
-        job, removed = label_jobs.report(printer, jid, body.get('attempt'), printed, words)
+        job, removed = label_jobs.report(printer, jid, body.get('attempt'), printed, words,
+                                         pages=body.get('pages'),
+                                         printing=body.get('printing', label_jobs.UNSAID),
+                                         stopped=body.get('stopped'), close=body.get('close'))
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(job=job, removed=removed)
