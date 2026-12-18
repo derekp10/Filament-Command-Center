@@ -1262,7 +1262,8 @@ def own_the_buffer(page, initial):
 
 
 # What the copies answers say of a label no print job holds (label_jobs.printing_info).
-_NO_JOB = {"printing": 0, "printing_way": "", "printing_follows": False}
+_NO_JOB = {"printing": 0, "printing_way": "", "printing_follows": False, "printing_state": None,
+           "printing_helper": 0}
 
 
 def own_the_queue(page, initial=()):

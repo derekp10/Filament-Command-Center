@@ -534,6 +534,7 @@ def _print_batch(data, reserved=None):
     files = []
     not_queued = []     # folded keys of labels that had left FCC's queue (from_queue)
     in_print_job = []   # folded keys of labels a label job is printing now (from_queue)
+    held_how = {}       # folded key -> how its job clears it: 'copy', 'whole' or 'ask' (_in_job_words)
 
     def _answer(success, msg, **more):
         written = list(more.pop('written', []))
@@ -543,7 +544,7 @@ def _print_batch(data, reserved=None):
             if not_queued:
                 msg = (str(msg or '') + " " + _left_words(mode, not_queued)).strip()
             if in_print_job:
-                msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job)).strip()
+                msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job, held_how)).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -573,6 +574,10 @@ def _print_batch(data, reserved=None):
             reserved.extend(mine)
         theirs = set(theirs)
         in_print_job.extend(key for key in order if qkeys.get(key) in theirs)
+        for key in in_print_job:
+            info = label_jobs.printing_info(qkeys[key])
+            held_how[key] = ('ask' if info.get('state') == 'unsure'
+                             else 'copy' if info.get('follows') else 'whole')
         order = [key for key in order if qkeys.get(key) not in theirs]
         if not order:
             return _answer(True, "")
@@ -1048,19 +1053,42 @@ def _left_words(mode, keys):
             f"wrote them, or they were taken off), so they weren't written again.")
 
 
-def _in_job_words(mode, keys):
-    """The sentence for labels a label job is printing now (the review of Group 70b; Group
-    70b.7: a job printed one copy at a time takes each copy off the queue as it prints it,
-    and any copy it doesn't print stays, to send once it has ended)."""
+# How a label a print job holds leaves the print queue, by how its job clears it (the
+# review of Group 70b.7: every job was said to clear copy by copy): (one label, several).
+_IN_JOB_HOW = {
+    'copy': ("each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
+             "to send once it has ended.",
+             "each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
+             "to send once it has ended."),
+    'whole': ("it leaves the print queue once that print job says it printed.",
+              "they leave the print queue once that print job says they printed."),
+    'ask': ("FCC can't tell whether that print job printed it, so it stays in the print queue until you say "
+            "in the print queue window.",
+            "FCC can't tell whether that print job printed them, so they stay in the print queue until you say "
+            "in the print queue window."),
+}
+
+
+def _in_job_words(mode, keys, how=None):
+    """The sentences for labels a label job is printing now (the review of Group 70b): one
+    for each way their jobs clear them (`how`: folded key -> 'copy' for a job printed one
+    copy at a time, 'ask' for a job FCC is unsure of, else 'whole'; Group 70b.7)."""
     entity = _KIND_ENTITY.get(mode, 'filament')
-    names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in keys]
-    if len(names) == 1:
-        return (f"{entity.capitalize()} {names[0]}'s label is with a label printer now, so it wasn't written: "
-                f"each copy leaves the print queue as that print job prints it, and any it doesn't print "
-                f"stay, to send once it has ended.")
-    return (f"The labels of {entity}s {_join(names)} are with a label printer now, so they weren't written: "
-            f"each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
-            f"to send once it has ended.")
+    how = how or {}
+    said = []
+    for kind in ('copy', 'whole', 'ask'):
+        mine = [k for k in keys if how.get(k, 'whole') == kind]
+        if not mine:
+            continue
+        names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in mine]
+        one, many = _IN_JOB_HOW[kind]
+        if len(names) == 1:
+            said.append(f"{entity.capitalize()} {names[0]}'s label is with a label printer now, so it wasn't "
+                        f"written: {one}")
+        else:
+            said.append(f"The labels of {entity}s {_join(names)} are with a label printer now, so they weren't "
+                        f"written: {many}")
+    return " ".join(said)
 
 
 # Group 70.1: the words a person reads for each kind of label.

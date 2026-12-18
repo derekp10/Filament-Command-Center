@@ -107,7 +107,7 @@ public static class FccUsbPrint {
   static List<byte> pend = new List<byte>();
   static MemoryStream all = new MemoryStream();
   static DateTime t0 = DateTime.UtcNow;
-  static bool rasterMode, inPage, tiff, afterZ, last01Read, troubleRead;
+  static bool rasterMode, inPage, tiff, afterZ, last01Read, troubleRead, gone;
   static int pagesSinceInit, seq, lastEnd, lastSeq, pLines, pGot, pN9, pMargin;
   static HashSet<int> pending01 = new HashSet<int>();
   static HashSet<int> pendingReady = new HashSet<int>();
@@ -121,6 +121,7 @@ public static class FccUsbPrint {
     Log = new List<string>(); Times = new List<long>(); Violations = new List<string>(); Pages = new List<string>();
     outq = new List<Ev>(); pend = new List<byte>(); all = new MemoryStream(); t0 = DateTime.UtcNow;
     rasterMode = false; inPage = false; tiff = false; afterZ = false; last01Read = false; troubleRead = false;
+    gone = false;
     pagesSinceInit = 0; seq = 0; lastEnd = 0; lastSeq = 0; pLines = 0; pGot = 0; pN9 = 0; pMargin = 0;
     pending01 = new HashSet<int>(); pendingReady = new HashSet<int>(); noted = new HashSet<string>();
   }
@@ -187,7 +188,7 @@ public static class FccUsbPrint {
       if (outq.Count > 0 && outq[0].At <= DateTime.UtcNow) {
         Ev e = outq[0];
         outq.RemoveAt(0);
-        if (e.Throws) { Add("read throws"); throw new IOException("the printer's device went away"); }
+        if (e.Throws) { gone = true; Add("read throws"); throw new IOException("the printer's device went away"); }
         byte[] s = e.S;
         StatusesRead++;
         int number = (s[20] << 8) | s[21];
@@ -207,10 +208,10 @@ public static class FccUsbPrint {
 
   // At the end of a scenario: a job whose last page went with FF, "more to come", and that the
   // printer said it printed, with no error since and no page begun after it (a printer that
-  // stopped taking bytes mid-page is no job the helper left open), was left open: that label
-  // stays in the printer.
+  // stopped taking bytes mid-page is no job the helper left open, and nor is one whose device
+  // went away: nothing can be written to it), was left open: that label stays in the printer.
   public static void Check() {
-    if (lastEnd == 0x0C && last01Read && !troubleRead && !inPage)
+    if (lastEnd == 0x0C && last01Read && !troubleRead && !inPage && !gone)
       Bad("the job was left open: its last page went with FF, so its label stays in the printer, uncut");
   }
 
@@ -628,6 +629,13 @@ SCENARIOS = [
     _new("cancel-after-first", LINES[:3], [SAID] * 3, fcc=[CANCEL]),
     _new("cancel-on-last", LINES[:2], [SAID] * 2, fcc=[WANTED, CANCEL]),
     _new("close-tape-end", LINES[:3], [SAID] * 3, fcc=[CANCEL], close="printing,tape-end"),
+    # The review of 70b.7: the closing page printed, then the printer stopped before its feed
+    # had cut the label before it (helper-1); a cancel heard, then the printer stopped before
+    # the closing page (helper-2).
+    _new("close-printed-cover", LINES[:3], [SAID] * 3, fcc=[CANCEL], close="printing,printed,cover"),
+    _new("lowered-close-printed-cover", LINES[:3], [SAID] * 3, fcc=[_raw(todo=[])],
+         close="printing,printed,cover"),
+    _new("cancel-then-cover", LINES[:3], ["printing,printed,cover", SAID, SAID], fcc=[CANCEL]),
     _new("close-silent", LINES[:3], [SAID] * 3, fcc=[CANCEL], close=""),
     _new("close-feed", LINES[:3], [SAID] * 3, fcc=[_raw(todo=[])], close="printing,printed,feed,delay:300,ready"),
     _new("last-feed", LINES[:2], [SAID, "printing,printed,feed"]),
@@ -657,6 +665,7 @@ SCENARIOS = [
     _new("pic-cover-first", LINES, ["printing,cover", SAID, SAID, SAID]),
     _new("pic-off-second", LINES, [SAID, "printing,off", SAID, SAID]),
     _new("pic-quiet", LINES, [SAID, "printing", SAID, SAID]),
+    _new("pic-silent-second", LINES[:3], [SAID, "", SAID]),
     _new("pic-stall", LINES, [SAID] * 4, stall_at=400),
     _new("pic-stall-none", LINES, [SAID] * 4, stall_at=0),
     _new("pic-printed-weak", LINES[:2], ["printing,printed-weak,ready", SAID]),
@@ -675,6 +684,8 @@ SCENARIOS = [
              fcc_next=[{"raw": _answer(LINES[:3])}], fcc_script=[CANCEL]),
     _printer("round-crash", "round", LINES[:3], [SAID, "printing,throw", SAID], rounds=1,
              fcc_next=[{"raw": _answer(LINES[:3])}]),
+    _printer("round-cancel-throw", "round", LINES[:3], ["printing,printed,throw", SAID, SAID], rounds=1,
+             fcc_next=[{"raw": _answer(LINES[:3])}], fcc_script=[CANCEL]),
     _printer("round-old", "round", LINES[:2], [SAID] * 2, rounds=2, fcc_next=[{"raw": _answer(LINES[:2], old=True)}]),
     _printer("driver-round", "driver-round", [], [], rounds=1, fcc_next=[{"raw": json.dumps(
         {"success": True, "job": {"id": "lj-d", "attempt": 1}, "labels": [{"key": "spool:57"}]})}]),
@@ -771,8 +782,14 @@ def _held(run):
 
 
 def _report(run):
-    """The job's report as the helper would send it (without the counts for its own words)."""
-    return {k: v for k, v in run["result"].items() if k not in ("done", "of", "count")}
+    """The job's report as the helper would send it (without the counts for its own words, and
+    without `sent`, the labels it sent whole, which _sent reads: the review of Group 70b.7)."""
+    return {k: v for k, v in run["result"].items() if k not in ("done", "of", "count", "sent")}
+
+
+def _sent(run):
+    """The labels the helper's report says it sent the printer whole (the review of 70b.7)."""
+    return list(run["result"].get("sent") or [])
 
 
 def _stream(run):
@@ -1211,7 +1228,8 @@ def test_the_last_label_is_out_only_once_the_printer_is_ready_again(runs):
     "pic-fcc-turns-away", "cover-recv", "pic-tape-end", "pic-cover-first", "pic-off-second", "pic-quiet",
     "pic-stall", "pic-stall-none", "pic-printed-weak", "pic-jam-ff", "pic-weak-last", "pic-last-no-ready",
     "pic-error-after-last", "round-pictures", "round-cancel", "round-lowered", "round-close-error",
-    "round-crash", "round-old"])
+    "round-crash", "round-old", "close-printed-cover", "lowered-close-printed-cover", "cancel-then-cover",
+    "round-cancel-throw"])
 def test_brothers_rules_hold(runs, name):
     """n9 0 only on the first page after ESC @; nothing written before the page before it said it
     printed; no ESC @ before the last page's ready; no job left open; no page under 60 dots."""
@@ -1252,7 +1270,7 @@ def test_a_round_asks_as_a_new_helper_and_reports_which_labels_came_out(runs):
     assert len(nexts) == 2 and all(b["helper"] == 2 and b["commands"] is True for b in nexts)
     assert bytes.fromhex(nexts[0]["printer_status"])[18] == 0, "the printer's reply to the status request"
     assert [_body(c) for c in _calls(run, "/report")] == [{"attempt": 3, "printed": True, "pages": [0, 1],
-                                                           "printing": None}]
+                                                           "printing": None, "sent": [0, 1]}]
     assert "Job lj-test printed." in run["said"]
     assert [r.get("job") for r in run["rounds"]] == [True, False]
 
@@ -1272,14 +1290,14 @@ def test_a_cancelled_round_reports_it_and_says_so(runs):
     run = runs["round-cancel"]
     assert [_body(c) for c in _calls(run, "/report")] == [{
         "attempt": 3, "printed": None, "pages": [0], "printing": None, "stopped": "cancel", "close": "ok",
-        "words": "you cancelled it in FCC after 1 of 3 labels printed, so the helper sent no more"}]
+        "sent": [0], "words": "you cancelled it in FCC after 1 of 3 labels printed, so the helper sent no more"}]
     assert "Job lj-test: cancelled in FCC after 1 of its 3 labels printed." in run["said"]
 
 
 def test_a_round_fcc_cut_short_says_how_many_printed(runs):
     run = runs["round-lowered"]
     assert [_body(c) for c in _calls(run, "/report")] == [{
-        "attempt": 3, "printed": True, "pages": [0], "printing": None, "close": "ok"}]
+        "attempt": 3, "printed": True, "pages": [0], "printing": None, "close": "ok", "sent": [0]}]
     assert "Job lj-test printed 1 of its 3 labels: FCC no longer wanted the others." in run["said"]
 
 
@@ -1295,7 +1313,7 @@ def test_a_round_whose_closing_page_failed_says_the_label_may_be_inside(runs):
 def test_a_round_the_helper_couldnt_finish_still_says_which_labels_came_out(runs):
     run = runs["round-crash"]
     assert [_body(c) for c in _calls(run, "/report")] == [{
-        "attempt": 3, "printed": None, "pages": [0], "printing": 1,
+        "attempt": 3, "printed": None, "pages": [0], "printing": 1, "sent": [0, 1],
         "words": "the helper couldn't finish sending it (the printer's device went away)"}]
 
 
@@ -1489,3 +1507,56 @@ def test_the_helpers_own_csharp_compiles_under_windows_powershell(tmp_path):
     out = p.stdout.decode("utf-8", "replace").strip()
     err = p.stderr.decode("utf-8", "replace")
     assert p.returncode == 0 and out == "FccUsbPrint FccLabelGdi", f"exit status {p.returncode}: {out}\n{err[-3000:]}"
+
+
+# --- the review of 70b.7 ------------------------------------------------------------------------
+
+def test_every_report_says_which_labels_the_helper_sent_whole(runs):
+    """FCC hears which labels were written to the printer whole (`sent`), so it knows which may
+    have come out without the printer saying so: the one printed and not yet cut, and the one
+    written after it (the review of 70b.7, server-2)."""
+    assert _sent(runs["four"]) == [0, 1, 2, 3]
+    assert _sent(runs["cancel-after-first"]) == [0], "the closing page is no label"
+    quiet = runs["pic-quiet"]
+    assert _report(quiet)["pages"] == [0] and _report(quiet)["printing"] == 1 and _sent(quiet) == [0, 1], \
+        "the second label was written, and the printer never said it printed"
+    two = runs["pic-silent-second"]
+    rep = _report(two)
+    assert rep["pages"] == [] and rep["printing"] == 0 and _sent(two) == [0, 1], \
+        ("the first label printed and wasn't cut, and the second was written after it: both "
+         "under way, which only `sent` tells FCC", rep)
+    assert _sent(runs["pic-cover-first"]) == [0], "nothing written after an error"
+
+
+def test_a_closing_page_printed_isnt_its_labels_cut_until_the_printer_is_ready_again(runs):
+    """The closing page's printing completed comes before its feed has cut the label before it
+    (the review of 70b.7, helper-1): an error then keeps that label as `printing`, never out."""
+    rep = _report(runs["close-printed-cover"])
+    assert rep["close"] == "error" and rep["stopped"] == "cancel" and rep["printed"] is None
+    assert rep["pages"] == [] and rep["printing"] == 0, rep
+    lowered = _report(runs["lowered-close-printed-cover"])
+    assert lowered["printed"] is None, "never printed: true with a label that may be inside"
+    assert lowered["pages"] == [] and lowered["printing"] == 0 and lowered["close"] == "error"
+    clean = _report(runs["cancel-after-first"])
+    assert clean["pages"] == [0] and clean["printing"] is None and clean["close"] == "ok"
+
+
+def test_a_cancel_then_a_printer_error_before_the_closing_page_keeps_the_cancel_and_the_label_inside(runs):
+    """A person's cancel heard, then the printer stopped before the closing page (its cover
+    opened): the report keeps the cancel, names the label printed and not out, and carries the
+    printer's own status (the review of 70b.7, helper-2)."""
+    rep = _report(runs["cancel-then-cover"])
+    assert rep["stopped"] == "cancel" and rep["printed"] is None and "close" not in rep
+    assert rep["pages"] == [] and rep["printing"] == 0 and _sent(runs["cancel-then-cover"]) == [0]
+    assert bytes.fromhex(rep["printer_status"])[9] == 0x10
+
+
+def test_a_round_that_lost_the_printer_after_a_cancel_reports_the_cancel(runs):
+    """The printer's device went away after a person's cancel was heard: the report says the
+    cancel was under way, so FCC ends it as cancelled and says the label may be inside."""
+    run = runs["round-cancel-throw"]
+    (rep,) = [_body(c) for c in _calls(run, "/report")]
+    assert rep["stopped"] == "cancel" and rep["printing"] == 0 and rep["pages"] == [] and rep["sent"] == [0], rep
+    assert any(s.startswith("Job lj-test: cancelled in FCC, and the helper lost the printer before the job ended")
+               and s.endswith("Its last label may still be inside the printer, uncut: open the cover and take it "
+                              "out.") for s in run["said"]), run["said"]

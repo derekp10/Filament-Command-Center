@@ -225,7 +225,9 @@ def api_label_job_again(jid):
 
 @app.route('/api/label_jobs/<jid>/printed', methods=['POST'])
 def api_label_job_printed(jid):
-    """A person says a job FCC is unsure of did print: its labels leave the print queue."""
+    """A person says a job FCC is unsure of did print: its labels leave the print queue
+    (Group 70b.7: for a job printed one copy at a time, the labels FCC couldn't confirm,
+    which its words name; the job's `words` say which left, for the page's toast)."""
     try:
         job, removed = label_jobs.mark_printed(jid)
     except label_jobs.Refused as e:
@@ -395,7 +397,9 @@ def api_label_job_report(jid):
     asks the person. With `printer_status` (the printer's 32 bytes as hex) the printer's own
     words come first. Group 70b.7: the helper of a job it printed one copy at a time also
     sends `pages`, `printing`, `stopped` (cancel, fcc or error: why it stopped short of what
-    FCC still wanted) and `close` (how the blank page it ends a stopped job with went)."""
+    FCC still wanted), `close` (how the blank page it ends a stopped job with went) and
+    `sent` (the pictures it sent the printer whole: the review of 70b.7). A job file the
+    disk refuses is a 503 (store_busy): the helper keeps its report and sends it again."""
     try:
         printer = _helper()
         body = _body()
@@ -410,7 +414,8 @@ def api_label_job_report(jid):
         job, removed = label_jobs.report(printer, jid, body.get('attempt'), printed, words,
                                          pages=body.get('pages'),
                                          printing=body.get('printing', label_jobs.UNSAID),
-                                         stopped=body.get('stopped'), close=body.get('close'))
+                                         stopped=body.get('stopped'), close=body.get('close'),
+                                         sent=body.get('sent', label_jobs.UNSAID))
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(job=job, removed=removed)

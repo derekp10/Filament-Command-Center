@@ -239,8 +239,11 @@ def api_state_queue_copies():
     one FCC is unsure of, holds the label: such a page's count may be from before copies left
     the queue. Answers the queue as it is now; a label the queue no longer holds is a 404 in
     words, with the queue. `printing` says how many copies of it an open print job will still
-    print, `printing_way` how that job prints ('commands', 'driver', or '' while it waits)
-    and `printing_follows` whether it leaves out copies the queue's count no longer wants."""
+    print, `printing_way` how that job prints ('commands', 'driver', or '' while it waits),
+    `printing_follows` whether it leaves out copies the queue's count no longer wants,
+    `printing_state` the job's state (None for none: 'unsure' prints nothing until a person
+    answers it) and `printing_helper` the version of the helper that took it (0 for none),
+    the review of Group 70b.7."""
     body = _queue_body()
     key = body.get('key') if body is not None else None
     n = body.get('copies') if body is not None else None
@@ -282,7 +285,8 @@ def api_state_queue_copies():
 def _printing_of(key):
     """The copies answers' word of the open print job holding the label (Group 70b.7)."""
     info = label_jobs.printing_info(key)
-    return {"printing": info["printing"], "printing_way": info["way"], "printing_follows": info["follows"]}
+    return {"printing": info["printing"], "printing_way": info["way"], "printing_follows": info["follows"],
+            "printing_state": info["state"], "printing_helper": info["helper"]}
 
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():

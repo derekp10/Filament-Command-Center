@@ -54,8 +54,8 @@ off the print queue each copy whose every picture is out, once (the job's file s
 so a disk that refuses never takes a copy off twice); leaves out the copies the queue's
 count no longer wants (a person's − on the queue window, or ❌), those not under way; and
 answers what it still wants printed (`todo`), nothing once a person cancelled the job, so
-the helper stops after the label the printer is on and closes the job with a short blank
-page. A person's Cancel on such a job keeps the labels it doesn't print in the print queue,
+the helper stops once the printer has printed the labels it already has (the one printing
+and the one sent after it) and closes the job with a short blank page. A person's Cancel on such a job keeps the labels it doesn't print in the print queue,
 or takes them off it. A job printed through Windows' driver, or by an older helper, is
 still cleared as a whole: Windows sends a whole job to the printer, so it can't be stopped
 part-way; its Cancel cancels it in Windows' print queue, where labels already sent may
@@ -114,14 +114,16 @@ CANCEL_DRIVER_WORDS = ("You cancelled it: its helper cancels it in Windows' prin
                        "sent its labels to the printer already, so they may all print: FCC then asks you "
                        "whether it printed.")
 OLDER_HELPER_HEARS = " Its helper hears this within a minute."
-CANCEL_COMMANDS_WORDS = ("You cancelled it: it stops after the label the printer is on now (one more may come "
-                         "out if the printer already had it). The labels it doesn't print stay in the print "
-                         "queue.")
-CANCEL_TAKE_OFF_WORDS = ("You cancelled it: it stops after the label the printer is on now (one more may come "
-                         "out if the printer already had it). You took the labels it doesn't print off the "
-                         "print queue.")
+CANCEL_COMMANDS_WORDS = ("You cancelled it: it stops once the printer has printed the labels it already has. The "
+                         "labels it doesn't print stay in the print queue.")
+CANCEL_TAKE_OFF_WORDS = ("You cancelled it: it stops once the printer has printed the labels it already has. You "
+                         "took the labels it doesn't print off the print queue.")
 INSIDE_WORDS = ("Its last label may be inside the printer, uncut: open the cover and take it out. It stays in "
                 "the print queue in case it was spoiled.")
+QUEUE_UNREAD_TAKE_WORDS = ("⚠️ FCC can't read its print queue file, so its label printers take no print job until it "
+                           "can: each job waits. The server log (hub.log) says why.")
+QUEUE_UNREAD_AGAIN_WORDS = ("FCC can't read its print queue file now, so it can't tell which of the job's labels are "
+                            "still in it. Try again once it can: the server log (hub.log) says why.")
 HELPER_PROTOCOL = 2     # a helper that says `helper` 2 or more prints a job one copy at a time (Group 70b.7)
 WAYS = ("commands", "driver", "")
 CLOSES = ("", "ok", "error", "off", "silent")
@@ -239,6 +241,7 @@ def _clean_job(raw):
         "out": _clean_indexes(raw.get("out"), n),
         "flight": _clean_index(raw.get("flight"), n),
         "sent_next": _clean_index(raw.get("sent_next"), n),
+        "sent": _clean_indexes(raw.get("sent"), n) if isinstance(raw.get("sent"), list) else None,
         "skipped": _clean_indexes(raw.get("skipped"), n),
         "cleared": _clean_copy_list(raw.get("cleared"), plan),
         "taken_off": _clean_copy_list(raw.get("taken_off"), plan),
@@ -673,8 +676,9 @@ def public(job):
     after the label its printer is on). Group 70b.7: `way` ('commands', 'driver', or '' for
     a job taken before it), `follows` (its helper prints it one copy at a time), `can_cancel`
     (what the job list's Cancel may do now), `done_copies` (per label of the try: its copies
-    printed, left out, taken off and staying in the print queue), `in_flight` (the picture
-    its printer is on: {key, copy, part, parts, index}), `close` (how the blank page a
+    printed, left out, taken off and staying in the print queue, and among those staying the
+    ones its printer has already, `finishing`), `in_flight` (the picture its helper was handed
+    last, else the one printing: {key, copy, part, parts, index, nth}), `close` (how the blank page a
     stopped job ends with went), `cancel_take_off` (the person's cancel took the labels it
     doesn't print off the print queue) and `helper` (the version its helper said when it took
     the job, 0 for none: a new helper's job reads `follows` false only while FCC draws its
@@ -793,8 +797,9 @@ def _clean_copy_list(raw, plan):
 
 
 def _fresh_try():
-    """The record each take starts a try with."""
-    return {"plan": [], "out": [], "flight": None, "sent_next": None, "skipped": [], "cleared": [],
+    """The record each take starts a try with. `sent` is None until its helper's report says
+    which pictures it sent the printer whole (the review of Group 70b.7)."""
+    return {"plan": [], "out": [], "flight": None, "sent_next": None, "sent": None, "skipped": [], "cleared": [],
             "taken_off": [], "skip_why": {}, "close": "", "cancel_take_off": False, "cancel_held": False}
 
 
@@ -842,18 +847,30 @@ def _take_counts(counts):
     return print_queue_store.take_printed(items) if items else ([], {})
 
 
-def _rows(job, handed=True):
-    """Each copy of the try, in picture order: {key, copy, first, parts, done, started,
-    skipped, cleared, taken}. `done`: every picture of it is out. `started`: not done, and a
-    picture of it is out or printing, or (with `handed`) is the one its helper was handed to
-    print next. `skipped`: neither, and FCC told its helper to leave every picture of it out.
-    `cleared`: it left the print queue as printed. `taken`: a person took it off the queue at
-    a cancel."""
-    out, skipped = set(job.get("out") or []), set(job.get("skipped") or [])
+def _busy(job, handed=True):
+    """The pictures its printer has and hasn't finished: the one printing (printed, not yet
+    cut), with `handed` the one its helper was handed to print next, and every one its
+    helper's report said it sent the printer whole (the review of Group 70b.7: the one handed
+    next is written as soon as the printer is ready, so two are under way after the first
+    word)."""
     busy = {job.get("flight")}
     if handed:
         busy.add(job.get("sent_next"))
+    if isinstance(job.get("sent"), list):
+        busy.update(job["sent"])
     busy.discard(None)
+    return busy
+
+
+def _rows(job, handed=True):
+    """Each copy of the try, in picture order: {key, copy, first, parts, done, started,
+    finishing, skipped, cleared, taken}. `done`: every picture of it is out. `started`: not
+    done, and a picture of it is out or under way (_busy). `finishing`: started, and every
+    picture of it not out is under way, so it prints whatever a stop does. `skipped`:
+    neither, and FCC told its helper to leave every picture of it out. `cleared`: it left the
+    print queue as printed. `taken`: a person took it off the queue at a cancel."""
+    out, skipped = set(job.get("out") or []), set(job.get("skipped") or [])
+    busy = _busy(job, handed)
     cleared = {tuple(c) for c in job.get("cleared") or []}
     taken = {tuple(c) for c in job.get("taken_off") or []}
     rows = []
@@ -864,6 +881,7 @@ def _rows(job, handed=True):
         started = not done and (n_out > 0 or any(i in busy for i in span))
         rows.append({"key": key, "copy": c, "first": first, "parts": parts, "done": done,
                      "started": started,
+                     "finishing": started and all(i in out or i in busy for i in span),
                      "skipped": not done and not started and all(i in skipped for i in span),
                      "cleared": (key, c) in cleared, "taken": (key, c) in taken})
     return rows
@@ -891,14 +909,24 @@ def _stoppable(job):
 
 
 def _uncertain(job):
-    """The picture that may have come out without FCC hearing it did, as a list of one or
-    none: the one printing (printed, not yet cut), else the one its helper was handed to
-    print next."""
+    """The pictures that may have come out without FCC hearing they did, in picture order:
+    every one its helper's report said it sent the printer whole that isn't out (the one
+    printed and not yet cut, and the one written after it: the review of Group 70b.7), or,
+    when its helper never said (it went silent), the one printing and the one it was handed
+    to print next."""
     out, skipped = set(job.get("out") or []), set(job.get("skipped") or [])
-    for i in (job.get("flight"), job.get("sent_next")):
-        if i is not None and i not in out and i not in skipped:
-            return [i]
-    return []
+    if isinstance(job.get("sent"), list):
+        maybe = set(job["sent"]) | ({job["flight"]} if job.get("flight") is not None else set())
+        return sorted(i for i in maybe if i not in out)
+    return sorted({i for i in (job.get("flight"), job.get("sent_next"))
+                   if i is not None and i not in out and i not in skipped})
+
+
+def _copies_hit(job, pictures):
+    """The copies (key, copy) the pictures `pictures` belong to, in print order."""
+    want = set(pictures)
+    return [(key, c) for key, c, first, parts in _copies(job.get("plan"))
+            if want & set(range(first, first + parts))]
 
 
 def _warn_pages(job, what):
@@ -940,14 +968,33 @@ def _read_printing(job, raw):
     return False, None
 
 
-def _note_out(job, pages, printing):
+def _read_sent(job, raw):
+    """The pictures a helper's report says it sent the printer whole (`sent`): a list of
+    whole numbers, or one; None when it says nothing (a helper from before the review of
+    Group 70b.7) or names them in a way FCC can't read (once in hub.log)."""
+    if raw is UNSAID or raw is None:
+        return None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        raw = [raw]
+    if not isinstance(raw, list) or len(raw) > MAX_PICTURES \
+            or not all(isinstance(i, int) and not isinstance(i, bool) for i in raw):
+        _warn_pages(job, "which pictures it sent in a way")
+        return None
+    return raw
+
+
+def _note_out(job, pages, printing, sent=UNSAID):
     """Step 1 of a helper's word: the pictures it says are out join `out` (every word names
     every one so far), and the one it says is printing is the flight (a late word naming an
-    earlier one leaves it as it is). A copy its helper printed after FCC said to leave it out
-    (FCC's answer never reached it) is printed after all, every picture of it: done wins."""
+    earlier one leaves it as it is). A report also says which pictures it sent the printer
+    whole (`sent`). A copy its helper printed, or sent, after FCC said to leave it out (FCC's
+    answer never reached it) is under way after all, every picture of it: done wins."""
     n = _pictures(job.get("plan"))
     pages = _read_pages(job, pages)
     said, now = _read_printing(job, printing)
+    wrote = _read_sent(job, sent)
+    if wrote is not None:
+        job["sent"] = sorted(set(job.get("sent") or []) | {i for i in wrote if 0 <= i < n})
     out = set(job.get("out") or [])
     if pages:
         out.update(i for i in pages if 0 <= i < n)
@@ -959,7 +1006,7 @@ def _note_out(job, pages, printing):
             flight = now
     if flight is not None and flight in out:
         flight = None
-    touched = set(out) | ({flight} if flight is not None else set())
+    touched = set(out) | ({flight} if flight is not None else set()) | set(job.get("sent") or [])
     skipped = set(job.get("skipped") or [])
     if skipped & touched:
         for _key, _c, first, parts in _copies(job.get("plan")):
@@ -969,14 +1016,21 @@ def _note_out(job, pages, printing):
     job["out"], job["flight"], job["skipped"] = sorted(out), flight, sorted(skipped)
 
 
-def _clear_out(job):
+UNSAVED_WORDS = ("FCC couldn't save its label print jobs just now (the disk refused the file), so nothing "
+                 "changed. Try again in a moment.")
+
+
+def _clear_out(job, strict=False):
     """Step 2: each copy whose every picture is out leaves the print queue as printed, once.
     The job's file is saved first, holding it as cleared, and only then does the queue lose
     it: a save the disk refuses keeps both as they were (the next word, which names every
     picture out again, clears it then), so a copy never leaves the queue twice. A copy a
     person took off at a cancel that printed all the same is cleared without leaving the
-    queue again. Answers (gone, left, cleared): gone and left as take_printed answers them,
-    cleared the copies cleared now as (key, copy)."""
+    queue again. With `strict` (a report, which ends the job, and It printed: no word comes
+    after them), a save the disk refuses is Refused (503 store_busy), so the helper sends its
+    report again and the person presses again, never a job ended with a printed copy still
+    in the queue (the review of Group 70b.7). Answers (gone, left, cleared): gone and left
+    as take_printed answers them, cleared the copies cleared now as (key, copy)."""
     newly = [r for r in _rows(job) if r["done"] and not r["cleared"]]
     if not newly:
         return [], {}, []
@@ -987,6 +1041,8 @@ def _clear_out(job):
         job["taken_off"] = [c for c in job["taken_off"] if tuple(c) not in moved]
     if not _save_jobs():
         job["cleared"], job["taken_off"] = before
+        if strict:
+            raise Refused("store_busy", UNSAVED_WORDS, 503)
         return [], {}, []
     take = {}
     for r in newly:
@@ -996,17 +1052,21 @@ def _clear_out(job):
     return gone, left, [(r["key"], r["copy"]) for r in newly]
 
 
-def _follow_queue(job):
+def _follow_queue(job, before=None):
     """Step 3: the copies of a label not under way yet are left out (`skipped`) once the
     print queue no longer wants them: the queue's count, less the copies under way and any
     printed copy not taken off it yet, is how many more it wants. A copy left out stays out
     (a count raised again waits for the next print). Not once a person cancelled the job,
     nor while FCC couldn't read its print queue (it reads as empty then). The first time a
-    label's copies are left out says why: lowered (the queue still holds it) or removed.
-    Answers True when it left a copy out."""
+    label's copies are left out says why: lowered (the queue still held it) or removed,
+    read from `before`, the queue's counts before this word took its printed copies off
+    (the review of Group 70b.7: a count lowered to the copies under way read as removed
+    once the printed one had left), else from the queue now. Answers True when it left a
+    copy out."""
     if job.get("cancel_asked") or not print_queue_store.readable():
         return False
     counts = _queue_counts()
+    held = before if isinstance(before, dict) else counts
     by_key = {}
     for r in _rows(job):
         by_key.setdefault(r["key"], []).append(r)
@@ -1020,7 +1080,7 @@ def _follow_queue(job):
         fresh = [r for r in rows if not (r["done"] or r["started"] or r["skipped"] or r["taken"])]
         for r in fresh[want:]:
             skipped.update(range(r["first"], r["first"] + r["parts"]))
-            job["skip_why"].setdefault(key, "lowered" if q > 0 else "removed")
+            job["skip_why"].setdefault(key, "lowered" if held.get(key, 0) > 0 else "removed")
             changed = True
     if changed:
         job["skipped"] = sorted(skipped)
@@ -1071,11 +1131,14 @@ def _take_rest(job):
 
 def _done_copies(job):
     """Per label of the try, in the order it prints: {key, copies, printed, left_out,
-    taken_off, stays, why}, in copies (a place's copy counted once): printed, left out by FCC
-    as the queue's count went down, taken off the queue by a person at a cancel, and the rest,
-    which stay in the print queue (printing now, to print, or cut short). `why` is why copies
-    were left out: 'lowered' (its count went down) or 'removed' (it was taken off the queue),
-    '' when none were."""
+    taken_off, stays, finishing, why}, in copies (a place's copy counted once): printed, left
+    out by FCC as the queue's count went down, taken off the queue by a person at a cancel,
+    and the rest, which stay in the print queue (printing now, to print, or cut short).
+    `finishing` (among `stays`): the copies its printer has already, which print whatever a
+    stop does (the review of Group 70b.7: after the first word there are two, the one printed
+    and not yet cut and the one written after it), so a stop now leaves `stays - finishing`
+    unprinted. `why` is why copies were left out: 'lowered' (its count went down) or
+    'removed' (it was taken off the queue), '' when none were."""
     rows = _rows(job)
     whys = job.get("skip_why") or {}
     tally = []
@@ -1084,22 +1147,33 @@ def _done_copies(job):
         printed = sum(1 for r in mine if r["done"] or r["cleared"])
         taken = sum(1 for r in mine if r["taken"] and not (r["done"] or r["cleared"]))
         left_out = sum(1 for r in mine if r["skipped"] and not r["taken"])
+        stays = max(0, copies - printed - left_out - taken)
+        finishing = min(stays, sum(1 for r in mine if r["finishing"] and not (r["taken"] or r["cleared"])))
         tally.append({"key": key, "copies": copies, "printed": printed, "left_out": left_out,
-                      "taken_off": taken, "stays": max(0, copies - printed - left_out - taken),
+                      "taken_off": taken, "stays": stays, "finishing": finishing,
                       "why": (whys.get(key) or "lowered") if left_out else ""})
     return tally
 
 
 def _in_flight(job):
     """The picture its printer is on now: the one its helper was handed to print next, else
-    the one printing and not yet cut. {key, copy, part, parts, index}, or None."""
+    the one printing and not yet cut. {key, copy, part, parts, index, nth}, or None. `nth`
+    is that copy's place among the try's copies that print (1 for the first; the copies left
+    out or taken off aren't counted), so every copy before it has printed (the review of
+    Group 70b.7: "1 printed, printing the 2nd" while the first is still being cut)."""
     out, skipped = set(job.get("out") or []), set(job.get("skipped") or [])
     for i in (job.get("sent_next"), job.get("flight")):
         if i is not None and i not in out and i not in skipped:
             at = _picture(job.get("plan"), i)
             if at is not None:
                 key, c, part, parts = at
-                return {"key": key, "copy": c, "part": part, "parts": parts, "index": i}
+                nth = 0
+                for r in _rows(job):
+                    if not (r["skipped"] or r["taken"]):
+                        nth += 1
+                    if r["key"] == key and r["copy"] == c:
+                        break
+                return {"key": key, "copy": c, "part": part, "parts": parts, "index": i, "nth": max(1, nth)}
     return None
 
 
@@ -1238,15 +1312,22 @@ def _end_follows(job, printed, words, stopped, now, removed):
              f"{_left_out_log(job, tally)}{_left_words(_queue_left(job))}", "SUCCESS", "00ff00")
         return public(job), removed
     if asked or stopped == "cancel":
+        # A label printed and not yet out (its helper names it as printing) when the blank
+        # page that ends a stopped job didn't finish (the printer stopped before that page,
+        # or during it, or its helper lost the printer): it may be inside, and the printer's
+        # own words say why (the review of Group 70b.7: they were dropped, and a cancel the
+        # printer cut short read as a clean one).
+        close = job.get("close") or ""
+        inside = close != "ok" and job.get("flight") is not None
+        verb = "came out" if inside and not done else "printed"
         head = (f"Cancelled after {done} of its {total} labels printed" if done
-                else "Cancelled before its label printed" if total == 1
-                else f"Cancelled before any of its {total} labels printed")
+                else f"Cancelled before its label {verb}" if total == 1
+                else f"Cancelled before any of its {total} labels {verb}")
         parts = _not_printed(job, tally)
         said = head + (": " + "; ".join(parts) if parts else "") + "."
-        if job.get("close") in ("error", "off", "silent") and job.get("flight") is not None:
-            # The blank page that ends a stopped job didn't finish while a label was still
-            # printed and uncut (its helper names it as printing): it may be inside. Once
-            # that page had printed, the label before it was cut, whatever came after.
+        if why and (close in ("error", "off", "silent") or inside):
+            said += " " + _sentence(why)
+        if inside:
             said += " " + INSIDE_WORDS
         job.update(state="cancelled", done_at=now, words=said, held="", held_since=None)
         _save_jobs()
@@ -1273,8 +1354,13 @@ def _end_follows(job, printed, words, stopped, now, removed):
     why = (why or "its helper couldn't tell whether it printed").rstrip(".")
     unsure = _uncertain(job)
     if unsure:
-        said = (f"{done} of its {total} labels printed; FCC can't tell whether the next one came out ({why})."
-                if done else f"FCC can't tell whether its first label came out ({why}).")
+        n = len(_copies_hit(job, unsure))
+        if done:
+            said = (f"{done} of its {total} labels printed; FCC can't tell whether "
+                    f"{'the next one' if n == 1 else f'the next {n}'} came out ({why}).")
+        else:
+            said = (f"FCC can't tell whether {'its first label' if n == 1 else f'its first {n} labels'} "
+                    f"came out ({why}).")
         if [i for i in left if i not in set(unsure)]:
             said += " The others weren't sent and stay in the print queue."
     else:
@@ -1346,12 +1432,16 @@ def set_plan(printer, jid, attempt, plan):
 
 def printing_info(key):
     """The open print job holding the label `key` names, as the queue's copies answers say
-    it: {printing, way, follows, state}. `printing`: how many copies of it that job will
-    still print. A waiting job prints what the queue holds when its printer takes it, its own
-    copies at most; a job that follows the queue prints the copies under way and as many of
-    the rest as the queue still wants (none more once cancelled, or while FCC is unsure of
-    it); any other job prints every copy it took. {printing: 0, way: '', follows: False,
-    state: None} when no open job holds it."""
+    it: {printing, way, follows, state, helper}. `printing`: how many copies of it that job
+    will still print. A waiting job prints what the queue holds when its printer takes it,
+    its own copies at most; a job that follows the queue prints the copies under way and as
+    many of the rest as the queue still wants (none more once cancelled); any other job
+    prints every copy it took; a job FCC is unsure of prints nothing by itself (the review of
+    Group 70b.7: it read as printing the copies under way, which wait for a person's
+    answer). `helper`: the version its printer's helper said when it took the job (0 for
+    none), so the page never tells a new helper's person to update it while FCC draws its
+    labels. {printing: 0, way: '', follows: False, state: None, helper: 0} when no open job
+    holds it."""
     key = str(key)
     with _LOCK:
         for j in _JOBS:
@@ -1364,10 +1454,13 @@ def printing_info(key):
             if j["state"] == "waiting":
                 if print_queue_store.readable():
                     mine = min(mine, _queue_counts().get(key, 0))
-                return {"printing": mine, "way": "", "follows": False, "state": "waiting"}
+                return {"printing": mine, "way": "", "follows": False, "state": "waiting", "helper": 0}
             way = j.get("way") or ""
+            helper = j.get("helper") or 0
+            if j["state"] == "unsure":
+                return {"printing": 0, "way": way, "follows": _follows(j), "state": "unsure", "helper": helper}
             if not j.get("plan"):
-                return {"printing": mine, "way": way, "follows": False, "state": j["state"]}
+                return {"printing": mine, "way": way, "follows": False, "state": j["state"], "helper": helper}
             rows = [r for r in _rows(j) if r["key"] == key]
             if _follows(j):
                 pending = sum(1 for r in rows if r["started"])
@@ -1379,10 +1472,10 @@ def printing_info(key):
                         uncleared = sum(1 for r in rows if r["done"] and not r["cleared"] and not r["taken"])
                         want = max(0, _queue_counts().get(key, 0) - pending - uncleared)
                     n += min(len(fresh), want)
-                return {"printing": n, "way": way, "follows": True, "state": j["state"]}
+                return {"printing": n, "way": way, "follows": True, "state": j["state"], "helper": helper}
             n = sum(1 for r in rows if not (r["cleared"] or r["skipped"] or r["taken"]))
-            return {"printing": n, "way": way, "follows": False, "state": j["state"]}
-    return {"printing": 0, "way": "", "follows": False, "state": None}
+            return {"printing": n, "way": way, "follows": False, "state": j["state"], "helper": helper}
+    return {"printing": 0, "way": "", "follows": False, "state": None, "helper": 0}
 
 
 # --- jobs, as each step changes them ---------------------------------------------
@@ -1538,6 +1631,11 @@ def take_next(printer, flags=None):
             waiting = [j for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting"]
             if not waiting:
                 return None
+            if not print_queue_store.readable():
+                # The queue reads as empty while FCC can't read its file: every job would read
+                # as having none of its labels left (the review of Group 70b.7). Each waits.
+                _say_once("print_queue", "unreadable", QUEUE_UNREAD_TAKE_WORDS)
+                return None
             job = min(waiting, key=lambda j: j["made_at"] or 0)
             queued = print_queue_store.keys()
             # A label a 📄 Send is writing now is the send's (it takes it off the queue
@@ -1678,9 +1776,10 @@ def progress(printer, jid, attempt, printed, of=None, held=None, pages=None, pri
         todo = None
         if follows:
             _note_out(job, pages, printing)
+            before = _queue_counts() if print_queue_store.readable() else None
             _clear_out(job)
             job["sent_next"] = None             # its helper has said where it is
-            _follow_queue(job)
+            _follow_queue(job, before)
             todo = _todo(job)
             job["sent_next"] = todo[0] if todo else None
         job.update(state="taken", heard_at=now, progress=got, held=why, held_since=since, words=words)
@@ -1698,7 +1797,8 @@ def progress(printer, jid, attempt, printed, of=None, held=None, pages=None, pri
         return (public(job), todo) if want_todo else public(job)
 
 
-def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID, stopped=None, close=None):
+def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID, stopped=None, close=None,
+           sent=UNSAID):
     """The helper says how its job went. Printed: its labels leave the print queue
     (those still in it). Failed: they stay, with the helper's words. None (Group 70b.5:
     the helper can't tell, as when the printer took the job and never said it printed):
@@ -1710,9 +1810,12 @@ def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID
     Group 70b.7: the helper of a job it printed one copy at a time also says which pictures
     came out (`pages`), which it was printing when it stopped (`printing`), why it stopped
     short of what FCC still wanted (`stopped`: cancel, fcc or error) and how the blank page it
-    ends a stopped job with went (`close`: ok, error, off or silent). Each copy that came out
-    leaves the print queue, and the job ends from what its pictures did (_end_follows). A
-    whole try printed takes off the queue only the copies that hadn't left it already."""
+    ends a stopped job with went (`close`: ok, error, off or silent), and (the review of Group
+    70b.7) which pictures it sent the printer whole (`sent`), so FCC knows which may have come
+    out unheard. Each copy that came out leaves the print queue, and the job ends from what
+    its pictures did (_end_follows). A whole try printed takes off the queue only the copies
+    that hadn't left it already. A job file the disk refuses as a copy leaves the queue is
+    Refused (503 store_busy): the helper keeps its report and sends it again."""
     with _LOCK:
         _ready("jobs")
         _SEEN[printer["id"]] = _now()
@@ -1727,8 +1830,8 @@ def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID
         follows = _follows(job)
         removed, newly = [], []
         if follows:
-            _note_out(job, pages, printing)
-            gone, _left, newly = _clear_out(job)
+            _note_out(job, pages, printing, sent)
+            gone, _left, newly = _clear_out(job, strict=True)
             removed = list(gone)
             if isinstance(close, str) and close in CLOSES and close:
                 job["close"] = close
@@ -1815,7 +1918,8 @@ def cancel(jid, take_off=False):
 
     Group 70b.7: a job printing through Windows can be cancelled the same way (Windows has
     probably sent its labels to the printer already, so they may print: FCC then asks). A job
-    printing one copy at a time stops after the label its printer is on: its helper's next
+    printing one copy at a time stops once its printer has printed the labels it already has
+    (the one printing and the one its helper was sent after it: _stoppable): its helper's next
     word hears it and closes the job; the labels it doesn't print stay in the print queue, or,
     with `take_off`, leave it now (the copies under way stay: they may print). One printing
     its last label has nothing left to stop. One taken by an older helper that sends the
@@ -1843,6 +1947,11 @@ def cancel(jid, take_off=False):
                 if not _stoppable(job):
                     raise Refused("last_label", "That job is printing its last label, so there is nothing left "
                                   "to stop.", 409)
+                has = {}
+                for d in _done_copies(job):
+                    if d["finishing"]:
+                        has[d["key"]] = d["finishing"]
+                has_words = f" ({state.esc(_names([_item_of(k, n) for k, n in has.items()]))})" if has else ""
                 took = {}
                 if take_off:
                     _follow_queue(job)
@@ -1856,8 +1965,8 @@ def cancel(jid, take_off=False):
                               " You took the labels it doesn't print off the print queue." if take_off else
                               " The labels it doesn't print stay in the print queue.")
                 _log(f"🖨️ You cancelled the print job for “{pname}” ({_count_labels(job['labels'])}: "
-                     f"{state.esc(_names(job['labels']))}) while it printed: it stops after the label the printer "
-                     f"is on now.{took_words}")
+                     f"{state.esc(_names(job['labels']))}) while it printed: it stops once the printer has printed "
+                     f"the labels it already has{has_words}.{took_words}")
                 return public(job)
             if way == "driver":
                 job.update(cancel_asked=_now(), cancel_held=False)
@@ -1898,10 +2007,12 @@ def cancel(jid, take_off=False):
 
 def mark_printed(jid):
     """A person says a job FCC is unsure of did print: its labels leave the print queue.
-    Group 70b.7: for a job its helper printed one copy at a time, that is the label FCC
-    couldn't confirm (the one printing, and the one its helper was handed next): its copy
-    leaves the print queue once every picture of it is out, and the copies its helper was
-    never sent stay. Answers (job, keys taken off the queue)."""
+    Group 70b.7: for a job its helper printed one copy at a time, that is every label FCC
+    couldn't confirm (_uncertain: the one printing and the one its helper sent after it, or
+    was handed to print next when it never said: its words named them all), each copy
+    leaving the print queue once every picture of it is out, and the copies its helper was
+    never sent stay. A job file the disk refuses is Refused (503 store_busy), nothing
+    changed. Answers (job, keys taken off the queue)."""
     with _LOCK:
         _ready("jobs")
         _sweep()
@@ -1911,11 +2022,17 @@ def mark_printed(jid):
         pname = state.esc(job["printer_name"])
         if _follows(job):
             unsure = _uncertain(job)
+            n_unsure = len(_copies_hit(job, unsure))
+            was = (list(job["out"]), job.get("flight"))
             if unsure:
                 job["out"] = sorted(set(job["out"]) | set(unsure))
                 if job.get("flight") in unsure:
                     job["flight"] = None
-            removed, _left, newly = _clear_out(job)
+            try:
+                removed, _left, newly = _clear_out(job, strict=True)
+            except Refused:
+                job["out"], job["flight"] = was
+                raise
             removed = list(removed)
             if job.get("cancel_take_off"):
                 removed += _take_off_rest(job, handed=False)[1]
@@ -1923,7 +2040,8 @@ def mark_printed(jid):
             counts = {}
             for key, _c in newly:
                 counts[key] = counts.get(key, 0) + 1
-            words = "You said its last label printed"
+            words = ("You said its last label printed" if n_unsure <= 1
+                     else f"You said its last {n_unsure} labels printed")
             if counts:
                 words += f": {_names([_item_of(k, n) for k, n in counts.items()])} left the print queue"
             words += "."
@@ -1958,6 +2076,8 @@ def again(jid):
             raise Refused("not_again", _cant_words(job, "printed again"), 409)
         _printer_or_refuse(job["printer"], "its labels are still in the print queue: print them from "
                                            "🖨️ Print labels… on another printer.")
+        if not print_queue_store.readable():
+            raise Refused("queue_unread", QUEUE_UNREAD_AGAIN_WORDS, 503)
         queued = print_queue_store.keys()
         busy = _busy_keys(but=job["id"])
         kept = [i for i in job["labels"] if _key(i) in queued and _key(i) not in busy and _key(i) not in _SENDING]

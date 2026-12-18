@@ -102,13 +102,14 @@ Claude's calls, for veto:
   down. A count raised while a job prints waits for the next print, and a copy left out stays out.
 - **A waiting job prints what the queue holds when its printer takes it,** its own copies at most.
 - **Cancel on a job printing one copy at a time asks:** keep the labels it doesn't print in the queue (the default
-  answer), or take them off. Either way it stops after the label the printer is on, then feeds a short blank page so
-  that label is cut (about 24.5 mm of tape, the printer's least feed). A job printing its last label has nothing to
-  stop, and says so.
+  answer), or take them off. Either way it stops once the printer has printed the labels it already has (the one
+  printing and the one its helper was handed next), then feeds a short blank page so the last is cut (about 24.5 mm
+  of tape, the printer's least feed). A job printing its last labels has nothing to stop, and says so.
 - **A job printing through Windows can now be cancelled while it prints** (before, only while Windows held it). Its
   words say Windows has probably sent its labels already, so they may all print, and FCC then asks whether they did.
-- **It printed, on a job FCC is unsure of, takes off only the label FCC couldn't confirm;** the labels its helper never
-  got stay in the queue.
+- **It printed, on a job FCC is unsure of, takes off every label FCC couldn't confirm** (the one printing and the one
+  its helper sent after it; the review below: it took off only the first); the labels its helper never got stay in the
+  queue.
 - **A place's copy counts only when its own label and every slot label are out;** one cut short stays in the queue.
 - **An older page's copies set is refused while a job prints the label** (reload), since its count may be from before
   copies left the queue.
@@ -126,13 +127,63 @@ screenshots the change moved (the queue window's, the shortcut list's) were chec
 Waits for Derek: one supervised test print before the closing page and the "cut" rule are trusted (a stop after a
 label, the status bytes logged, a pause of 10–15 s between labels, the cover opened mid-job, two jobs back to back,
 a Windows cancel), and his helper switched to the printer's own commands (`"send": "commands"`), without which none
-of this applies: the driver way keeps the whole-job rules. Also: an agent review of 70b.7 (with his meter first),
-and the full run on dev (browser tests) before the merge.
+of this applies: the driver way keeps the whole-job rules. Also the full run on dev (browser tests) before the
+merge. The agent review is done (below).
 
 Small follow-ups noticed, not fixed: the shortcut list's screenshot test captures only the top of the list (as it
 did before; the new section is below its cut); the page words its own toasts for a job's end, where FCC's job words
-say the same, so the two could drift; and an FCC from before 70b.7 that stops a job leaves the label it was on uncut
-in the printer (the helper's older loop, kept as it was).
+say the same, so the two could drift (It printed's now shows FCC's words: the review below); and an FCC from before
+70b.7 that stops a job leaves the label it was on uncut in the printer (the helper's older loop, kept as it was).
+
+## The review of 70b.7 (2026-12-18)
+
+Six agents on Derek's word ("Yes start the review"): four reviewers (the server, the helper, the page, and how the
+three and the docs agree) and two checkers trying to disprove each finding; about 2.3M tokens, 45 minutes. 24
+findings: 20 confirmed, 3 duplicates of others, 1 uncertain. Claude fixed every one inline, each with a test that
+fails on `660f7d90` (the server's 16, the helper's 8, the page's 21; the rest of each file passes on both).
+
+What was wrong, and what changed:
+- **Two copies are under way, not one.** After its helper's first word a job has the copy printed and not yet cut
+  and the one handed next. The page read the handed one as the one printing: the job row said "printing the 1st"
+  beside the mark's "2 of 3", and the Stop question said one copy more "won't print" than a stop stops (Derek's own
+  case: copies 1 and 2 both print). FCC now says so (`done_copies`' `finishing`, `in_flight`'s `nth`), and the
+  question names them: "It stops once the printer has printed the 2 labels it already has (#57 ×2). 1 copy of #57
+  won't print." The row, the mark and FCC's cancel words follow.
+- **It printed took off the wrong label.** A job of #57 and #58 went unsure: FCC took off only the copy printing,
+  kept the handed one and called it never sent, and the page's toast named #58 while FCC took #57. The helper's report
+  now says which labels it sent whole (`sent`), FCC takes off every label it couldn't confirm, and the page shows
+  FCC's own words.
+- **A report the disk refused lost a copy.** A save that failed while a job ended (a report, It printed, a cancel's
+  report) left a printed copy queued, to print again. It now changes nothing and answers 503 `store_busy`, which the
+  helper hears as FCC not answering: it keeps the report and sends it again.
+- **A cancel cut short lost the printer's words.** A cancel heard, then the printer stopped before the closing page
+  (or the helper lost the printer): the job said "cancelled before any printed" while a label was inside. The report
+  keeps the cancel, the printer's words and the label that may be inside.
+- **The closing page counted its label out too early.** The printer says the blank piece printed before its feed has
+  cut the label before it, so that label is out only at the printer's next ready.
+- **An unreadable queue file read as an empty one.** A printer took a waiting job, found nothing to print and
+  cancelled it, and Print again said nothing was left. Each job now waits (one WARNING line), and Print again says why.
+- **The Stop question stayed up with nothing left to stop**, offering a Stop FCC refused. It closes by itself now,
+  says why, and the keyboard goes to the job list, where an Enter presses nothing.
+- **A double Enter reached what the keyboard was handed:** after a key's answer the second Enter opened the print
+  window, or asked again. Enter and Space press nothing for 700 ms after a key's answer.
+- **The keyboard was handed to another row's ❌:** a row that went by itself gave the next row's ❌, − or + the
+  keyboard, and the next Enter took off or lowered a label nobody chose. It stays on that row (✓ printed), else on the
+  list.
+- **A printed row was lost when the queue's read came first** (two times in three): only `in_flight` kept it, which
+  names the next label by then. `finishing` keeps it.
+- **The mark took the label's room:** beside the buttons and never wrapping, it squeezed the name to nothing and
+  pushed ❌ off a phone. It is on a line of its own under the name.
+- Words: the copies toasts for a job FCC is unsure of ("answer it under Print jobs") and for a new helper's job FCC is
+  still drawing (never "update the label helper"); an unsure job's tooltips; "lowered", never "removed", for a count
+  lowered to the copies under way; 📄 Send says how the job holding a label clears it; the README.
+
+Claude's calls changed by the review (for veto): It printed takes off every label FCC couldn't confirm; the label
+before a closing page is out only at the printer's next ready; and while the print queue file can't be read, no
+printer takes a job.
+
+Left for the dev run before the merge: the queue window's screenshot (its rows now hold the name and the mark in one
+column) and the shortcut list's, both browser tests.
 
 ## Done when
 

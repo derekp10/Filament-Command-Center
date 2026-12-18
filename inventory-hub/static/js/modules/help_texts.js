@@ -304,8 +304,9 @@
             lines: [
                 '− and + beside a label set how many copies of it print, up to 10: 🖨️ Print labels… prints it that many times (a place with its slots\' labels each time), and 📄 Send writes its row that many times.',
                 'A card\'s 🖨️ pressed again for a label in this queue adds a copy of it (a double click counts once).',
-                'While a print job prints a label, − leaves out a copy its printer hasn\'t started (the copy printing now always finishes), and + adds one for the next print: a copy left out stays out of that job. A job printing through Windows prints all its copies.',
-                '❌ on a label a print job is printing takes off its copies not started yet, and the copy printing now still finishes (through Windows, every copy prints).',
+                'While a print job prints a label, − leaves out a copy its printer hasn\'t started, and + adds one for the next print: a copy left out stays out of that job.',
+                'The copies its printer has already always finish (the one printing and the one sent after it), and a job printing through Windows prints all its copies.',
+                '❌ on a label a print job is printing takes off its copies not started yet, and the copies its printer has already still finish (through Windows, every copy prints).',
                 'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it under Print jobs). One whose last copy printed stays in its place, dimmed, ✓ printed, until its job ends.',
             ],
         }, {
@@ -351,8 +352,8 @@
         title: 'Stop a print job',
         match: { overlay: 'fcc-label-stop-question' },
         lines: [
-            'Cancel on a print job being printed asks first: the label its printer is on now finishes either way, and one more may come out when the printer already had it.',
-            'Stop: keep them in the print queue stops the job after that label. The labels it doesn\'t print stay in the print queue for the next print.',
+            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
+            'Stop: keep them in the print queue stops the job once those are printed. The labels it doesn\'t print stay in the print queue for the next print.',
             'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
             'Don\'t stop (or Esc) lets the job print on.',
             'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
