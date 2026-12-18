@@ -5,7 +5,8 @@ renames one, makes its token again, takes it off the list), the print jobs (the 
 job made from the print queue, cancel, print again, and a person saying a job FCC is
 unsure of did print) and the labels' preview (Group 70b.2: each queued label drawn as
 it prints). The helper's: take the next job for its printer, with its labels' pictures,
-and say how it went. A helper sends its printer's token as `Authorization: Bearer <token>`;
+say how far it has got while it prints it, and say how it went. A helper sends its
+printer's token as `Authorization: Bearer <token>`;
 a request with no token FCC knows gets nothing (401 / 403, in words the helper shows).
 The work, and the rules, are label_jobs.py's.
 
@@ -218,12 +219,13 @@ def api_label_job_printed(jid):
 def api_label_jobs_next():
     """A helper asks for work: the oldest waiting job for its printer, now taken, or
     `job: null`. Its asking is also how FCC knows the helper is there. With
-    {"commands": true} (Group 70b.5) the answer also carries the whole job as the
-    printer's own raster commands (`raster`, base64: label_raster.job_bytes), for a
-    go-between that writes them to the printer's USB device. Such a go-between sends what
-    its printer just said (`printer_status`, its 32 bytes as hex): a printer that can't
-    print FCC's labels now takes no job, and FCC keeps the printer's words for Settings,
-    as a hello does (`printer_ok`, `printer_says`)."""
+    {"commands": true} (Group 70b.5) the answer also carries the job as the printer's own
+    raster commands, one piece per picture in `labels`' order (`raster_pages`, each
+    base64: label_raster.job_pages), for a go-between that writes them to the printer's
+    USB device one at a time, waiting for the printer to say each printed. Such a
+    go-between sends what its printer just said (`printer_status`, its 32 bytes as hex):
+    a printer that can't print FCC's labels now takes no job, and FCC keeps the printer's
+    words for Settings, as a hello does (`printer_ok`, `printer_says`)."""
     try:
         printer = _helper()
     except label_jobs.Refused as e:
@@ -249,9 +251,10 @@ def api_label_jobs_next():
             labels = [dict(label_sources.describe(lab, label_render.print_png(lab)),
                            key=label_sources.key_of(item))
                       for item, lab in pages]
-            raster = None
+            raster_pages = None
             if commands and pages:
-                raster = base64.b64encode(label_raster.job_bytes([lab for _item, lab in pages])).decode("ascii")
+                raster_pages = [base64.b64encode(piece).decode("ascii")
+                                for piece in label_raster.job_pages([lab for _item, lab in pages])]
         except Exception as e:
             if isinstance(e, label_raster.Unprintable):
                 words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
@@ -272,7 +275,7 @@ def api_label_jobs_next():
             if job is None or job["state"] != "taken":
                 continue
         if commands:
-            return _answer(printer=who, job=job, labels=labels, raster=raster)
+            return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
         return _answer(printer=who, job=job, labels=labels)
     return _answer(printer=who, job=None, labels=[])
 
@@ -296,6 +299,22 @@ def api_label_jobs_hello():
     waiting = label_jobs.hello(printer, says)
     extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}
     return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting, **extra)
+
+
+@app.route('/api/label_jobs/<jid>/progress', methods=['POST'])
+def api_label_job_progress(jid):
+    """A helper says how far a job it is printing has got: {attempt, printed, of}, the
+    labels printed so far of the pictures it prints. It keeps the job from turning
+    unsure while it prints a long one, and the page's job list shows it
+    (label_jobs.progress). A refusal (409: a person answered for the job, or it is an
+    earlier try) tells the helper to send no more of it."""
+    try:
+        printer = _helper()
+        body = _body()
+        job = label_jobs.progress(printer, jid, body.get('attempt'), body.get('printed'), body.get('of'))
+    except label_jobs.Refused as e:
+        return _refused(e)
+    return _answer(job=job)
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])

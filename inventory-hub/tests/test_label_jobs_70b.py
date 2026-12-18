@@ -617,22 +617,31 @@ def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_sh
 
 
 def test_a_go_between_that_asks_for_commands_gets_the_job_as_the_printers_own(client):
-    """Group 70b.5: {"commands": true} adds the whole job as raster commands, which read back
-    (label_raster.decode) to exactly the pictures the answer carries; without it, no `raster`."""
+    """Group 70b.5: {"commands": true} adds the job as raster commands, one piece per picture
+    in the answer's `labels` (`raster_pages`, for a go-between that sends one at a time and
+    waits for the printer to say each printed): the first opens the job, each reads back
+    (label_raster.decode) to exactly its picture, and joined they are the whole job; without
+    it, none."""
     import label_raster
     printer = _add(client, "Computer room")
     _queue(("spool", 57), ("filament", 12), ("spool", 58))
     _make(client, printer, "spool:57", "filament:12")
     _make(client, printer, "spool:58")
     first = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
-    pages = label_raster.decode(base64.b64decode(first["raster"]))
-    assert len(pages) == len(first["labels"]) == 2
-    for page, lab in zip(pages, first["labels"]):
+    assert "raster" not in first, "the job comes in pieces only"
+    pieces = [base64.b64decode(p) for p in first["raster_pages"]]
+    assert len(pieces) == len(first["labels"]) == 2
+    opening = b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01"
+    assert pieces[0].startswith(opening) and not pieces[1].startswith(b"\x00")
+    assert len(label_raster.decode(b"".join(pieces))) == 2, "joined, they are the whole job"
+    for i, (piece, lab) in enumerate(zip(pieces, first["labels"])):
+        (page,) = label_raster.decode(piece if i == 0 else opening + piece)
         img = _png(lab["png"])
         assert img.size == (lab["width_dots"], 128)
         assert page["rows"] == [[0 if img.getpixel((x, y)) else 1 for x in range(img.width)] for y in range(128)]
+        assert page["last"] == (i == 1)
     second = _next_answer(client, printer).get_json()
-    assert "raster" not in second and second["labels"]
+    assert "raster_pages" not in second and "raster" not in second and second["labels"]
 
 
 def test_a_job_made_with_no_look_prints_in_the_label_look_setting(client, monkeypatch):
@@ -800,7 +809,7 @@ def test_a_go_between_whose_printer_cant_print_takes_no_job_and_settings_hears_w
         assert list(_jobs(client).values())[0]["state"] == "waiting", "no job is taken for a printer that can't print"
     body = client.post("/api/label_jobs/next", json={"commands": True, "printer_status": _status()},
                        headers=_auth(printer)).get_json()
-    assert body["job"]["state"] == "taken" and body["raster"]
+    assert body["job"]["state"] == "taken" and body["raster_pages"]
     assert client.get("/api/label_printers").get_json()["printers"][0]["helper_says"] == ""
 
 
@@ -820,6 +829,115 @@ def test_a_go_between_says_its_printers_status_in_a_hello(client):
         False, "2 other print jobs wait in its Windows queue", "2 other print jobs wait in its Windows queue")
     r = client.post("/api/label_jobs/hello", json={"printer_says": "it is off"}, headers=_auth(printer)).get_json()
     assert "printer_ok" not in r, "a helper that sends no status hears no word of one"
+
+
+# --- a helper's word of how far a job has got (Group 70b.5: one label at a time) -----------
+
+def _progress(client, printer, job, printed, of=None, attempt=None):
+    body = {"attempt": job["attempt"] if attempt is None else attempt, "printed": printed}
+    if of is not None:
+        body["of"] = of
+    return client.post(f"/api/label_jobs/{job['id']}/progress", json=body, headers=_auth(printer))
+
+
+def test_a_helper_saying_how_far_a_long_job_has_got_keeps_it_from_turning_unsure(client, clock):
+    """A job of many labels takes longer than TAKEN_TIMEOUT_S to print (about 7 seconds a
+    label: 200 take some 25 minutes). The helper's word after each label restarts that clock,
+    and the page's list says how far it has got; ten minutes of silence still makes it
+    unsure. Before, a job over about 85 labels turned unsure while it printed, and its Print
+    again could print it twice."""
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, printer, "spool:57", "spool:58")
+    job = _next(client, printer)
+    assert job["progress"] is None and _jobs(client)[job["id"]]["progress"] is None
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S - 1
+    r = _progress(client, printer, job, 1, 2)
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["job"]["state"] == "taken"
+    assert r.get_json()["job"]["progress"] == {"printed": 1, "of": 2}
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S - 1          # 20 minutes after it was taken
+    seen = _jobs(client)[job["id"]]
+    assert seen["state"] == "taken" and seen["progress"] == {"printed": 1, "of": 2}
+    clock["t"] += 2                                        # 10 minutes since its last word
+    assert _jobs(client)[job["id"]]["state"] == "unsure"
+
+
+def test_a_word_from_a_helper_still_printing_a_job_fcc_turned_unsure_takes_it_again(client, clock, logs):
+    """A label that took the helper more than TAKEN_TIMEOUT_S: FCC turned the job unsure, and
+    the helper's next word says it is printing after all, so nobody prints it again meanwhile."""
+    printer = _add(client, "Computer <b>room</b>")
+    _queue(("spool", 57), ("spool", 58), ("spool", 59))
+    _make(client, printer, "spool:57", "spool:58", "spool:59")
+    job = _next(client, printer)
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    assert _jobs(client)[job["id"]]["state"] == "unsure"
+    r = _progress(client, printer, job, 2, 3)
+    assert r.status_code == 200, r.get_json()
+    back = r.get_json()["job"]
+    assert back["state"] == "taken" and back["words"] == "" and back["progress"] == {"printed": 2, "of": 3}
+    line = [m for m, *_ in logs if "after all" in m]
+    assert line == ["🖨️ Label printer “Computer &lt;b&gt;room&lt;/b&gt;” is printing 3 labels "
+                    "(#57, #58 and #59) after all: 2 of 3 printed so far."]
+    assert client.post(f"/api/label_jobs/{job['id']}/again").status_code == 409, \
+        "a job its helper is printing can't be printed again"
+    assert _report(client, printer, job, printed=True).get_json()["job"]["state"] == "printed"
+
+
+def test_a_word_about_a_job_a_person_answered_an_earlier_try_or_another_printers_job_is_refused(client, clock):
+    """The helper sends no more of a job FCC refuses its word about: a person said it printed,
+    or printed it again, or another try has it."""
+    a = _add(client, "Computer room")
+    b = _add(client, "Living room")
+    _queue(("spool", 57), ("spool", 58))
+    _make(client, a, "spool:57")
+    job = _next(client, a)
+    r = _progress(client, b, job, 1)
+    assert r.status_code == 404 and r.get_json()["error"] == "no_job"
+    r = client.post(f"/api/label_jobs/{job['id']}/progress", json={"attempt": 1, "printed": 1})
+    assert r.status_code == 401
+    for bad in (-1, "1", True, None, 1.5, label_jobs.MAX_PICTURES + 1):
+        r = _progress(client, a, job, bad)
+        assert r.status_code == 400 and r.get_json()["error"] == "bad_progress", bad
+    r = _progress(client, a, job, 1, attempt=0)
+    assert r.status_code == 409 and r.get_json()["error"] == "old_attempt"
+    # FCC turns it unsure, and a person says it printed: the helper's next word is refused.
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    assert client.post(f"/api/label_jobs/{job['id']}/printed").status_code == 200
+    r = _progress(client, a, job, 1)
+    assert r.status_code == 409 and r.get_json()["error"] == "not_taken"
+    assert "the helper sends no more of it" in r.get_json()["msg"]
+    # Printed again: waiting, no try has it; taken again, the first try's word is an earlier try's.
+    _make(client, a, "spool:58")
+    two = _next(client, a)
+    _progress(client, a, two, 0, 1)
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    assert client.post(f"/api/label_jobs/{two['id']}/again").status_code == 200
+    r = _progress(client, a, two, 1)
+    assert r.status_code == 409 and r.get_json()["error"] == "not_taken"
+    retry = _next(client, a)
+    assert retry["attempt"] == 2 and retry["progress"] is None, "a new try starts with no word"
+    r = _progress(client, a, two, 1)        # the first try's
+    assert r.status_code == 409 and r.get_json()["error"] == "old_attempt"
+
+
+def test_a_helpers_word_is_bounded_and_kept_across_a_restart(client, clock):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57))
+    _make(client, printer, "spool:57")
+    job = _next(client, printer)
+    assert _progress(client, printer, job, 5, 3).get_json()["job"]["progress"] == {"printed": 3, "of": 3}, \
+        "never more printed than it prints"
+    assert _progress(client, printer, job, 2, 0).get_json()["job"]["progress"] == {"printed": 2, "of": None}, \
+        "an `of` of nothing is no `of`"
+    assert _progress(client, printer, job, 2).get_json()["job"]["progress"] == {"printed": 2, "of": None}
+    clock["t"] += 100
+    _progress(client, printer, job, 1, 1)
+    _restart()
+    kept = _jobs(client)[job["id"]]
+    assert kept["progress"] == {"printed": 1, "of": 1} and kept["heard_at"] == clock["t"]
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S - 1
+    assert _jobs(client)[job["id"]]["state"] == "taken", "the clock counts from its last word, after a restart too"
 
 
 def test_a_helper_that_cant_tell_whether_a_job_printed_makes_it_unsure_at_once(client, logs):

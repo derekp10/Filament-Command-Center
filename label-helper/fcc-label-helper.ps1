@@ -5,6 +5,8 @@
 # its token, from FCC's Settings), prints each label as its own page, waits until Windows says
 # the job printed, and tells FCC. Labels leave FCC's print queue only once it says they printed;
 # a job that couldn't print keeps its labels queued, with the reason in FCC's Activity Log.
+# While Windows prints a long job, FCC hears every minute how far it has got, so FCC never
+# takes a job it is still printing for one whose helper went quiet.
 # While the printer isn't ready (off, unplugged, paused, an error), it takes no job: it tells
 # FCC why instead, and FCC's Settings shows it.
 #
@@ -26,9 +28,10 @@
 # instead, straight to its USB device (Windows' usbprint.sys: no print queue, no driver), as FCC
 # turns each job into them (Brother's Raster Command Reference). The printer then says what it is
 # doing: before a job the helper asks it for its status, and FCC words it (no tape, cover open,
-# the wrong tape); after the job it waits for the printer to say each label printed. A print the
-# printer never confirms is one FCC can't tell about, and FCC asks the person at once. -Check
-# reads the printer's status, printing nothing.
+# the wrong tape). It sends one label at a time, as Brother's manual does: a label, then the
+# printer's word that it printed it and is ready for the next, then the next, and FCC hears how
+# far the job has got after each. A label the printer never confirms is one FCC can't tell
+# about, and FCC asks the person at once. -Check reads the printer's status, printing nothing.
 param(
   [string]$Settings = '',
   [switch]$Check,
@@ -55,6 +58,16 @@ $printerName = [string]$cfg.printer
 $every = if ($cfg.ask_every_seconds) { [Math]::Max(2, [int]$cfg.ask_every_seconds) } else { 5 }
 $send = if ($cfg.send) { ([string]$cfg.send).Trim().ToLower() } else { 'driver' }
 $usbDevice = [string]$cfg.usb_device
+# How long it waits, in seconds. With the printer's own commands: for the printer's word after it
+# sends a label, each word starting the wait again (a label prints in about 7); and once the
+# printer says a label printed, for its word that it is ready for the next, before it sends the
+# next anyway. Through Windows' driver: for a job Windows holds without printing it, before it
+# cancels it (a job Windows is printing is waited for, up to that and labelWaitS a label). And
+# how often FCC hears how far a job Windows prints has got.
+$labelWaitS = 30
+$readyWaitS = 5
+$heldWaitS = 120
+$progressEveryS = 60
 if ($send -ne 'driver' -and $send -ne 'commands') {
   Say "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)."
   exit 2
@@ -330,30 +343,73 @@ function Get-PageProblem($hdm, [int]$width, [int]$height, [int]$dpiAlong) {
   return ''
 }
 
-function Wait-Printed([int]$jobId) {
-  # Waits until Windows has sent the job to the printer: '' when it printed, else why not.
-  # A job still held after two minutes is cancelled, so it never prints later by surprise.
-  $deadline = (Get-Date).AddSeconds(120)
-  while ((Get-Date) -lt $deadline) {
-    $queue.Refresh()
+function Wait-Printed([int]$jobId, $fccJob, [int]$before, [int]$total, [int]$count) {
+  # Waits until Windows has sent the job (`count` labels) to the printer. Answers the report:
+  # printed $true; $false when Windows printed none of it; $null when it may have printed some;
+  # with words. While Windows prints it, FCC hears every progressEveryS seconds how far the FCC
+  # job has got (the pages Windows says it printed, after `before` its earlier sizes printed, of
+  # `total`). A job Windows holds without printing it (paused, or waiting for the printer) for
+  # heldWaitS is cancelled, so it never prints later by surprise. One Windows is printing is
+  # waited for, up to heldWaitS and labelWaitS a label: before, every job was cancelled after two
+  # minutes, and one of about 20 labels or more could be cut off while it printed.
+  $start = Get-Date
+  $moved = $start                     # when Windows last showed the job going on
+  $said = $start                      # when FCC last heard how far it has got
+  $seen = ''
+  $printing = $false                  # Windows was seen printing it
+  while ($true) {
+    try { $queue.Refresh() }
+    catch { return @{ printed = $null; words = ("the helper lost sight of the job in Windows' print queue ({0})" -f $_.Exception.Message) } }
     $job = $null
-    try { $job = $queue.GetJob($jobId) } catch { return '' }      # gone from the queue: printed
+    try { $job = $queue.GetJob($jobId) } catch { return @{ printed = $true } }      # gone from the queue: printed
     $job.Refresh()
+    $pages = [int]$job.NumberOfPagesPrinted
+    if ($job.IsPrinting -or $pages -gt 0) { $printing = $true }
     if ($job.IsInError -or $job.IsPaperOut -or $job.IsOffline -or $job.IsBlocked -or $job.IsUserInterventionRequired) {
       $why = if ($job.IsPaperOut) { 'the printer ran out of tape' } elseif ($job.IsOffline) { 'the printer went off or was unplugged' } else { ("Windows reports a problem with the job ({0})" -f $job.JobStatus) }
       try { $job.Cancel() } catch { }
-      return ("{0}, so the job was cancelled" -f $why)
+      if ($printing) { return @{ printed = $null; words = ("{0} while Windows was printing the job, so it was cancelled: some of its labels may have printed" -f $why) } }
+      return @{ printed = $false; words = ("{0}, so the job was cancelled" -f $why) }
     }
-    if ($job.IsDeleted -or $job.IsPrinted -or $job.IsCompleted) { return '' }
+    if ($job.IsDeleted -or $job.IsPrinted -or $job.IsCompleted) { return @{ printed = $true } }
+    $now = Get-Date
+    $state = '{0}|{1}|{2}' -f $job.IsPrinting, $job.IsSpooling, $pages
+    if ($state -ne $seen) { $seen = $state; $moved = $now }
+    if ($fccJob -and ($now - $said).TotalSeconds -ge $progressEveryS) {
+      $said = $now
+      $why = Send-Progress $fccJob ($before + $pages) $total
+      if ($why) {
+        try { $job.Cancel() } catch { }
+        return @{ printed = $null; words = ("FCC stopped the job while Windows was printing it, so it was cancelled: {0}" -f $why) }
+      }
+    }
+    if (-not $job.IsPrinting -and ($now - $moved).TotalSeconds -ge $heldWaitS) {
+      try { $job.Cancel() } catch { }
+      if ($printing) { return @{ printed = $null; words = 'Windows stopped printing the job and held it, so it was cancelled: some of its labels may have printed' } }
+      return @{ printed = $false; words = 'Windows held the job without printing it, so it was cancelled' }
+    }
+    if (($now - $start).TotalSeconds -ge ($heldWaitS + $labelWaitS * $count)) {
+      try { $job.Cancel() } catch { }
+      return @{ printed = $null; words = ("Windows was still printing the job after {0} minutes, so it was cancelled: some of its labels may have printed" -f [int][Math]::Round(($now - $start).TotalMinutes)) }
+    }
     Start-Sleep -Milliseconds 500
   }
-  try { $queue.GetJob($jobId).Cancel() } catch { }
-  return "Windows still held the job after two minutes, so it was cancelled"
+}
+
+function Stop-Labels([int]$before, [int]$total, [string]$why) {
+  # The report of a job that stopped before Windows took one of its label sizes: nothing
+  # printed, or its earlier sizes did.
+  if ($before -gt 0) { return @{ printed = $null; words = ("{0}, after {1} of its {2} labels printed" -f $why, $before, $total) } }
+  return @{ printed = $false; words = $why }
 }
 
 function Send-Labels($job, $labels) {
-  # Prints a job's labels, each its own page. '' when Windows says they printed, else why not.
-  # A dry run stops before the printer: it answers why nothing was printed.
+  # Prints a job's labels, each its own page, through the printer's Windows driver. Answers the
+  # report, as Send-Commands does: printed $true when Windows says they printed; $false when
+  # none did; $null when some may have; with words. A dry run stops before the printer.
+  $labels = @($labels)
+  $total = $labels.Count
+  $before = 0
   $groups = $labels | Group-Object { "{0}x{1}" -f $_.length_dots, $_.dpi_along }
   foreach ($g in $groups) {
     $first = $g.Group[0]
@@ -367,19 +423,19 @@ function Send-Labels($job, $labels) {
     $hdm = New-LabelDevMode ([int]$first.length_dots) $dpiAlong
     try {
       $problem = Get-PageProblem $hdm ([int]$first.width_dots) ([int]$first.height_dots) $dpiAlong
-      if ($problem) { return $problem }
+      if ($problem) { return (Stop-Labels $before $total $problem) }
       if ($DryRun) {
         Say ("Dry run: {0} label(s) of {1} dots read, and the driver's page fits them." -f $pages.Count, $first.length_dots)
         continue
       }
       $dc = [FccLabelGdi]::CreateDCW('WINSPOOL', $printerName, $null, $hdm)
-      if ($dc -eq [IntPtr]::Zero) { return "the driver didn't open a page to print on" }
+      if ($dc -eq [IntPtr]::Zero) { return (Stop-Labels $before $total "the driver didn't open a page to print on") }
       try {
         $di = New-Object FccLabelGdi+DOCINFOW
         $di.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][FccLabelGdi+DOCINFOW])
         $di.lpszDocName = ("FCC labels {0} (try {1})" -f $job.id, $job.attempt)
         $jobId = [FccLabelGdi]::StartDocW($dc, [ref]$di)
-        if ($jobId -le 0) { return "Windows didn't start the print job" }
+        if ($jobId -le 0) { return (Stop-Labels $before $total "Windows didn't start the print job") }
         $ok = $false
         try {
           foreach ($p in $pages) {
@@ -392,18 +448,22 @@ function Send-Labels($job, $labels) {
           if ([FccLabelGdi]::EndDoc($dc) -le 0) { throw 'EndDoc failed' }
           $ok = $true
         } catch {
-          return ("Windows refused the job ({0}), so nothing was printed" -f $_.Exception.Message)
+          return (Stop-Labels $before $total ("Windows refused the job ({0})" -f $_.Exception.Message))
         } finally {
           if (-not $ok) { [void][FccLabelGdi]::AbortDoc($dc) }
         }
       } finally { [void][FccLabelGdi]::DeleteDC($dc) }
     } finally { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($hdm) }
     if ($DryRun) { continue }
-    $why = Wait-Printed $jobId
-    if ($why) { return $why }
+    $result = Wait-Printed $jobId $job $before $total $g.Count
+    if ($result.printed -ne $true) {
+      if ($before -gt 0 -and $result.printed -eq $false) { return (Stop-Labels $before $total $result.words) }
+      return $result
+    }
+    $before += $g.Count
   }
-  if ($DryRun) { return 'a dry run of the helper, so nothing was printed' }
-  return ''
+  if ($DryRun) { return @{ printed = $false; words = 'a dry run of the helper, so nothing was printed' } }
+  return @{ printed = $true }
 }
 
 # --- the printer's own commands ("send": "commands") ----------------------------------
@@ -448,43 +508,92 @@ function Read-PrinterStatus($h) {
   return $null
 }
 
+function Send-Progress($job, [int]$printed, [int]$of) {
+  # Tells FCC how far a job the helper is printing has got, so a long job never turns unsure
+  # while it prints, and the print queue window's job list shows it. Answers '' to go on, or
+  # FCC's words when it refused (a person said the job printed, or printed it again): the helper
+  # then sends no more of it. FCC not answering is no refusal: the printing goes on.
+  if (-not $job) { return '' }
+  try { [void](Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) @{ attempt = $job.attempt; printed = $printed; of = $of } 5) }
+  catch {
+    $words = [string]$_
+    if ($words -like "FCC didn't answer*") { return '' }
+    return $words
+  }
+  return ''
+}
+
 function Send-Commands($h, $answer) {
-  # Writes a job's commands to the printer and waits for it to say each label printed (status
-  # type 01). Answers the report: printed $true; $false when nothing printed; $null when FCC
-  # can't tell; with words, and the printer's status when it stopped with an error (type 02).
-  $count = @($answer.labels).Count
-  $data = [Convert]::FromBase64String([string]$answer.raster)
+  # Sends a job's commands one label at a time, as Brother's manual does (its Raster Command
+  # Reference, 5.4, buffered printing over USB): a label's commands (`raster_pages`, one piece
+  # a label, the first opening the job), then the printer's word that it printed it (status
+  # type 01) and is waiting to receive again (a phase change, type 06, to phase type 00), then
+  # the next label. Every word the printer says starts the wait again. Written all at once, a
+  # job of four printed all four on 2026-12-17, but the helper heard the printer say only two
+  # had. After each label but the last, FCC hears how far the job has got. Answers the report:
+  # printed $true; $false when nothing printed; $null when FCC can't tell; with words, and the
+  # printer's status when it stopped with an error (type 02).
+  $job = $answer.job
+  if (-not $answer.raster_pages) {
+    return @{ printed = $false; words = "FCC sent the job without the printer's own commands, so nothing was printed" }
+  }
+  $pages = @(@($answer.raster_pages) | ForEach-Object { ,[Convert]::FromBase64String([string]$_) })
+  $count = $pages.Count
   if ($DryRun) {
-    Say ("Dry run: {0} label(s) as {1} bytes of the printer's own commands, not sent." -f $count, $data.Length)
+    $bytes = 0
+    foreach ($p in $pages) { $bytes += $p.Length }
+    Say ("Dry run: {0} label(s) as {1} bytes of the printer's own commands, not sent." -f $count, $bytes)
     return @{ printed = $false; words = 'a dry run of the helper, so nothing was printed' }
   }
-  $sent = [FccUsbPrint]::Write($h, $data, 30000)
-  if ($sent -eq 0) { return @{ printed = $false; words = 'the printer took none of the job, so nothing was printed' } }
-  if ($sent -lt $data.Length) {
-    return @{ printed = $null; words = ("the printer stopped taking the job part-way ({0} of {1} bytes)" -f $sent, $data.Length) }
-  }
   $done = 0
-  $deadline = (Get-Date).AddSeconds(30 + 10 * $count)
-  while ($done -lt $count -and (Get-Date) -lt $deadline) {
-    $r = [FccUsbPrint]::Read($h, 32, 2000)
-    if ($r.Length -lt 32) { continue }
-    if ($r[18] -eq 2 -or $r[8] -ne 0 -or $r[9] -ne 0) {
-      if ($done -eq 0) { return @{ printed = $false; words = 'it stopped before a label printed'; printer_status = (ConvertTo-Hex $r) } }
-      return @{ printed = $null; words = ("it stopped after printing {0} of {1} labels" -f $done, $count); printer_status = (ConvertTo-Hex $r) }
+  for ($i = 0; $i -lt $count; $i++) {
+    $data = $pages[$i]
+    $sent = [FccUsbPrint]::Write($h, $data, 30000)
+    if ($sent -lt $data.Length) {
+      if ($i -eq 0 -and $sent -eq 0) { return @{ printed = $false; words = 'the printer took none of the job, so nothing was printed' } }
+      return @{ printed = $null; words = ("the printer stopped taking label {0} of {1} part-way, after printing {2}" -f ($i + 1), $count, $done) }
     }
-    if ($r[18] -eq 1) { $done++ }
+    $printedIt = $false
+    $until = (Get-Date).AddSeconds($labelWaitS)
+    while ((Get-Date) -lt $until) {
+      $r = [FccUsbPrint]::Read($h, 32, 1000)
+      if ($r.Length -lt 32) { continue }
+      $until = (Get-Date).AddSeconds($(if ($printedIt) { $readyWaitS } else { $labelWaitS }))
+      if ($r[18] -eq 2 -or $r[8] -ne 0 -or $r[9] -ne 0) {
+        $hex = ConvertTo-Hex $r
+        if ($done -eq 0) { return @{ printed = $false; words = 'it stopped before a label printed'; printer_status = $hex } }
+        return @{ printed = $null; words = ("it stopped after printing {0} of {1} labels" -f $done, $count); printer_status = $hex }
+      }
+      if ($r[18] -eq 4) {
+        if ($done -eq 0) { return @{ printed = $false; words = 'the printer was turned off before a label printed' } }
+        return @{ printed = $null; words = ("the printer was turned off after printing {0} of {1} labels" -f $done, $count) }
+      }
+      if ($r[18] -eq 1 -and -not $printedIt) {
+        $printedIt = $true
+        $done++
+        if ($i -eq $count - 1) { break }
+        $why = Send-Progress $job $done $count
+        if ($why) { return @{ printed = $null; words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $count, $why) } }
+        $until = (Get-Date).AddSeconds($readyWaitS)
+        continue
+      }
+      if ($printedIt -and $r[18] -eq 6 -and $r[19] -eq 0) { break }      # waiting to receive: the next label
+    }
+    if (-not $printedIt) {
+      $earlier = if ($done) { (" (the {0} before it printed)" -f $done) } else { '' }
+      return @{ printed = $null; words = ("the printer took label {0} of {1} and didn't say it printed it{2}" -f ($i + 1), $count, $earlier) }
+    }
   }
-  if ($done -ge $count) { return @{ printed = $true } }
-  return @{ printed = $null; words = ("the printer took the job, and said it printed {0} of {1} labels" -f $done, $count) }
+  return @{ printed = $true }
 }
 
 # --- FCC --------------------------------------------------------------------------
-function Invoke-Fcc([string]$path, $body) {
+function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
   # FCC's answer as an object, or throws with FCC's own words when it refused.
   $json = ($body | ConvertTo-Json -Compress -Depth 5)
   try {
     return Invoke-RestMethod -Method Post -Uri ($fcc + $path) -Headers @{ Authorization = "Bearer $token" } `
-      -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 60
+      -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec $timeoutS
   } catch {
     $words = $null
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
@@ -534,10 +643,10 @@ function Invoke-DriverRound {
   if (-not $answer.job) { return @{ said = 'Ready. No labels to print.'; ready = $true } }
   $job = $answer.job
   Say ("Job {0}: {1} label(s), try {2}" -f $job.id, @($answer.labels).Count, $job.attempt)
-  $why = ''
-  try { $why = Send-Labels $job @($answer.labels) }
-  catch { $why = ("the helper couldn't print it ({0})" -f $_.Exception.Message) }
-  if ($why) { Add-Report $job @{ printed = $false; words = $why } } else { Add-Report $job @{ printed = $true } }
+  $result = $null
+  try { $result = Send-Labels $job @($answer.labels) }
+  catch { $result = @{ printed = $false; words = ("the helper couldn't print it ({0})" -f $_.Exception.Message) } }
+  Add-Report $job $result
   return @{ job = $true }
 }
 

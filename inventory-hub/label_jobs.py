@@ -25,8 +25,12 @@ says. Its labels stay in the print queue until the helper says they printed (Gro
 70.1's rule: only what printed leaves it); a failed job's stay there for the next try.
 A job taken and not reported within TAKEN_TIMEOUT_S becomes unsure: FCC can't tell
 whether it printed, and never sends it again by itself; a person says it printed,
-prints it again, or cancels it. Each take counts an attempt, and a report names its
-attempt, so a late report of an earlier try changes nothing.
+prints it again, or cancels it. A helper that is still printing a job says how far it
+has got (`progress`: after each label, or every minute while Windows prints it), and
+each word restarts that clock, so a long job is never unsure while its helper prints
+it (at about 7 seconds a label, a job of 200 takes some 25 minutes). Each take counts
+an attempt, and a report names its attempt, so a late report of an earlier try changes
+nothing.
 
 A print marks no label printed in Spoolman (D3): a scan of the new label still does.
 
@@ -62,19 +66,21 @@ _PRINTERS_PATH = _data_path("label_printers.json")
 _JOBS_PATH = _data_path("label_jobs.json")
 _LOCK = threading.RLock()
 _PRINTERS = []          # [{id, name, token, made_at, token_at}]
-_JOBS = []              # [{id, printer, printer_name, kind, look, labels, state, attempt, made_at, taken_at, done_at, words}]
+_JOBS = []              # [{id, printer, printer_name, kind, look, labels, state, attempt, made_at, taken_at,
+                        #   heard_at, progress, done_at, words}]
 _UNREADABLE = {}        # path -> why, while that file can't be read
 _SAID = set()           # (path, why) said in the Activity Log, once per process
 _SEEN = {}              # printer id -> when its helper last asked (time.time())
 _GAVE_BACK = {}         # job id -> the words its last give_back said, so an ask that fails alike says nothing
 _HELPER_SAYS = {}       # printer id -> what its helper last said of its printer ('' when ready)
 
-TAKEN_TIMEOUT_S = 600   # a job taken and not reported in this long becomes unsure
+TAKEN_TIMEOUT_S = 600   # a job taken and not heard of in this long becomes unsure
 KEEP_FINISHED = 50      # finished jobs kept for the page's list
 MAX_PRINTERS = 20
 MAX_NAME = 40
 MAX_WORDS = 500
 MAX_LABELS_PER_JOB = 200
+MAX_PICTURES = 100000   # more pictures than a job can print (a place's slots, every copy): a bound for what a helper says
 MAX_KEYS = 2000
 STATES = ("waiting", "taken", "printed", "failed", "cancelled", "unsure")
 OPEN_STATES = ("waiting", "taken", "unsure")
@@ -157,9 +163,31 @@ def _clean_job(raw):
         "look": look if look in LOOKS else "r",
         "labels": labels, "state": st, "attempt": attempt,
         "made_at": _num(raw.get("made_at")), "taken_at": _num(raw.get("taken_at")),
+        "heard_at": _num(raw.get("heard_at")), "progress": _clean_progress(raw.get("progress")),
         "done_at": _num(raw.get("done_at")),
         "words": str(raw.get("words") or "")[:MAX_WORDS],
     }
+
+
+def _whole(v):
+    """`v` when it is a whole number of 0 or more (never a bool), else None."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _clean_progress(raw):
+    """How far a helper said a job has got: {printed, of}, `of` the labels its pictures
+    print (a place's slot labels and every copy counted) or None when the helper didn't
+    say; None for anything else."""
+    if not isinstance(raw, dict):
+        return None
+    printed, of = _whole(raw.get("printed")), _whole(raw.get("of"))
+    if printed is None or printed > MAX_PICTURES:
+        return None
+    if of is not None and (of == 0 or of > MAX_PICTURES):
+        of = None
+    if of is not None and printed > of:
+        printed = of
+    return {"printed": printed, "of": of}
 
 
 def _read_list(path, key):
@@ -495,9 +523,11 @@ def _job_or_refuse(jid):
 
 
 def public(job):
-    """A job as the page and the helper read it."""
-    out = {k: job[k] for k in ("id", "printer", "printer_name", "kind", "look", "state", "attempt",
-                               "made_at", "taken_at", "done_at", "words")}
+    """A job as the page and the helper read it. `progress` ({printed, of}, or None) is
+    how far its helper last said it had got, while it prints it."""
+    out = {k: job.get(k) for k in ("id", "printer", "printer_name", "kind", "look", "state", "attempt",
+                                   "made_at", "taken_at", "heard_at", "done_at", "words")}
+    out["progress"] = dict(job["progress"]) if job.get("progress") else None
     out["labels"] = [dict(i) for i in job["labels"]]
     return out
 
@@ -513,12 +543,14 @@ def _busy_keys(but=None):
 
 
 def _sweep():
-    """A job taken longer than TAKEN_TIMEOUT_S ago with no report becomes unsure, said
-    once in the Activity Log. Called under _LOCK by every read and change."""
+    """A job its helper took, and hasn't said anything of for TAKEN_TIMEOUT_S (no report,
+    and no word of how far it has got), becomes unsure, said once in the Activity Log.
+    Called under _LOCK by every read and change."""
     now = _now()
     changed = []
     for j in _JOBS:
-        if j["state"] == "taken" and j["taken_at"] is not None and now - j["taken_at"] > TAKEN_TIMEOUT_S:
+        last = j.get("heard_at") or j["taken_at"]
+        if j["state"] == "taken" and last is not None and now - last > TAKEN_TIMEOUT_S:
             j.update(state="unsure",
                      words=f"Its helper took it and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
                            f"whether it printed.")
@@ -599,7 +631,8 @@ def make_jobs(printer_id, keys, look="r"):
                 ids.add(jid)
                 job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": kind,
                        "look": look, "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
-                       "made_at": now, "taken_at": None, "done_at": None, "words": ""}
+                       "made_at": now, "taken_at": None, "heard_at": None, "progress": None,
+                       "done_at": None, "words": ""}
                 _JOBS.append(job)
                 made.append(job)
         if made:
@@ -634,7 +667,8 @@ def take_next(printer):
                 _save_jobs()
                 continue
             job["labels"] = kept
-            job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, words="")
+            job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, heard_at=None,
+                       progress=None, words="")
             _save_jobs()
             return public(job)
 
@@ -663,7 +697,7 @@ def give_back(printer, jid, attempt, why):
         why = _clean_words(why) or "FCC couldn't draw its labels."
         said = _GAVE_BACK.get(job["id"]) == why
         _GAVE_BACK[job["id"]] = why
-        job.update(state="waiting", taken_at=None, words=why)
+        job.update(state="waiting", taken_at=None, heard_at=None, progress=None, words=why)
         _save_jobs()
         if not said:
             _log(f"⚠️ FCC couldn't hand the label printer “{state.esc(job['printer_name'])}” "
@@ -694,6 +728,42 @@ def drop_gone(printer, jid, gone):
         _save_jobs()
         _log(f"🗑️ {_count(len(out))} taken off the print queue, as {'its record is' if len(out) == 1 else 'their records are'} "
              f"no longer there: {state.esc(_names(out))} ({state.esc('; '.join(whys))}).", "WARNING", "ffaa00")
+        return public(job)
+
+
+def progress(printer, jid, attempt, printed, of=None):
+    """The helper of this printer says how far a job it is printing has got: `printed`
+    labels so far, of `of` (the pictures it prints: a place's slot labels and every copy
+    counted; None when it can't say). Each word restarts the job's TAKEN_TIMEOUT_S clock,
+    so a long job is never unsure while its helper prints it, and the page's job list
+    shows how far it has got. A job FCC turned unsure meanwhile (its helper said nothing
+    for TAKEN_TIMEOUT_S) is printing after all: it is taken again, said in the Activity
+    Log. A word about another printer's job, an earlier try, or a job no longer taken (a
+    person said it printed, printed it again or cancelled it) is refused, and its helper
+    sends no more of it. Answers the job."""
+    with _LOCK:
+        now = _now()
+        _SEEN[printer["id"]] = now
+        job = _job(jid) if isinstance(jid, str) else None
+        if job is None or job["printer"] != printer["id"]:
+            raise Refused("no_job", "FCC has no such job for this printer.", 404)
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt != job["attempt"]:
+            raise Refused("old_attempt", "That is an earlier try of this job, so FCC changed nothing: "
+                          "the helper sends no more of it.", 409)
+        if job["state"] not in ("taken", "unsure"):
+            raise Refused("not_taken", f"That job is {job['state']} already, so FCC changed nothing: "
+                          f"the helper sends no more of it.", 409)
+        got = _clean_progress({"printed": printed, "of": of})
+        if got is None:
+            raise Refused("bad_progress", "A helper says how far a job has got as printed: a whole number "
+                          "of labels, and of: how many it prints.", 400)
+        revived = job["state"] == "unsure"
+        job.update(state="taken", heard_at=now, progress=got, words="" if revived else job["words"])
+        _save_jobs()
+        if revived:
+            of_words = f" of {got['of']}" if got["of"] else ""
+            _log(f"🖨️ Label printer “{state.esc(job['printer_name'])}” is printing {_count_labels(job['labels'])} "
+                 f"({state.esc(_names(job['labels']))}) after all: {got['printed']}{of_words} printed so far.")
         return public(job)
 
 
@@ -794,7 +864,8 @@ def again(jid):
         if not kept:
             raise Refused("nothing_left", "None of its labels are in the print queue now, or another print "
                           "job has them, so there is nothing to print again.", 409)
-        job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, done_at=None, words="")
+        job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, heard_at=None,
+                   progress=None, done_at=None, words="")
         _save_jobs()
         _log(f"🖨️ Printing {_count_labels(kept)} again on “{state.esc(job['printer_name'])}”: "
              f"{state.esc(_names(kept))}.")

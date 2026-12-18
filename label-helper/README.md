@@ -17,8 +17,11 @@ label as its own page, waits until Windows says the job printed, and tells FCC.
   ("it is out of tape").
 - While the printer isn't ready (off, unplugged, paused, or with another job waiting), the
   helper takes no job. It tells FCC why, and FCC's Settings shows it beside the printer.
-- A job Windows still holds after two minutes is cancelled, so it never prints later by
-  surprise when the printer is switched on.
+- A job Windows holds without printing it for two minutes is cancelled, so it never prints
+  later by surprise when the printer is switched on. A job Windows is printing is waited for,
+  however long it is.
+- While a job prints, FCC hears every minute how far it has got, and 🛒 Queue's job list shows
+  it. So FCC never mistakes a long job for one whose helper went quiet.
 
 ## Setting it up
 
@@ -62,8 +65,14 @@ documents for the printer. The printer then says what it is doing:
 
 - Before each job the helper asks the printer for its status. With no tape, the cover open or
   the wrong tape in it, the helper takes no job, and FCC's Settings says why beside the printer.
-- After a job it waits for the printer to say each label printed. A job the printer never
-  confirms is one FCC can't tell about: FCC asks you at once whether it printed.
+- It sends one label at a time: a label, then the printer's word that it printed it and is
+  ready for the next, then the next label, as Brother's manual does it. Sent all at once, a
+  job of four printed all four, but the helper heard the printer confirm only two.
+- After each label FCC hears how far the job has got, and 🛒 Queue's job list shows it
+  ("3 of 12 printed so far").
+- A label the printer never confirms is one FCC can't tell about: FCC asks you at once
+  whether the job printed. An error stops the job where it is, and FCC says how many labels
+  printed before it, in the printer's own words ("There is no tape in the printer").
 - A printer that is switched off is seen as off. Through the driver, Windows doesn't know.
 
 To use it, add `"send": "commands"` to `fcc-label-helper.json`. `printer` is then optional:

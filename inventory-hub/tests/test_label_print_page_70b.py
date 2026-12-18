@@ -528,6 +528,28 @@ def test_the_print_queue_lists_open_jobs_a_failed_one_and_the_last_few_done(boar
     assert contrast_offenders(page.locator(JOBS)) == []
 
 
+def test_a_job_being_printed_says_how_far_its_helper_has_got(board):
+    """Group 70b.5: the helper says after each label how far a job has got, and the list
+    shows it while the job prints; before its first word, and once it is no longer being
+    printed, it says nothing of it."""
+    page = board
+    two = [{"id": 57, "type": "spool", "display": "#57"}, {"id": 58, "type": "spool", "display": "#58"}]
+    _show_jobs(page, [
+        dict(_job("j1", "taken", labels=two), progress={"printed": 1, "of": 2}),
+        dict(_job("j2", "taken"), progress=None),
+        dict(_job("j3", "taken"), progress={"printed": 0, "of": None}),
+        dict(_job("j4", "unsure"), progress={"printed": 1, "of": 1}),
+    ])
+    rows = page.locator(JOBS + " .fcc-lj-row")
+    text = lambda i: rows.nth(i).inner_text()  # noqa: E731
+    assert "⏳ Printing on “Computer room”: 2 labels (#57, #58) · 1 of 2 printed so far" in text(0)
+    assert "printed so far" not in text(1), "no word yet: nothing said"
+    assert "1 label (#57) · 0 printed so far" in text(2)
+    assert "printed so far" not in text(3), "only a job being printed says it"
+    assert contrast_offenders(page.locator(JOBS)) == []
+    no_errors(page)
+
+
 def test_it_printed_asks_fcc_and_the_list_says_so(board):
     page = board
     _show_jobs(page, [_job("j2", "unsure")])

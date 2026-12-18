@@ -87,6 +87,35 @@ def test_several_labels_are_one_job_each_its_own_page():
     assert stream.count(b"\x0c") >= 3                      # FF between pages (a 0Ch may sit in data too)
 
 
+OPENING = b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01"    # invalidate, initialize, raster mode
+
+
+def test_a_job_comes_in_one_piece_per_label_for_a_go_between_to_send_one_at_a_time():
+    """Brother's manual (5.4, buffered printing over USB): a page's commands, then the
+    printer's word that it printed it and is waiting to receive again, then the next page.
+    So a job comes in pieces, one per label: the first opens the job, each ends with its
+    print command, and joined they are the whole job (2026-12-17: written all at once, a
+    job of four printed all four, and the helper heard the printer say only two had)."""
+    labels = [label_render.draw(*SAMPLES[n]) for n in ("r_spool", "r_swatch", "copy_location", "copy_slot")]
+    pieces = LR.job_pages(labels)
+    assert len(pieces) == 4
+    assert b"".join(pieces) == LR.job_bytes(labels)
+    assert pieces[0].startswith(OPENING)
+    assert all(not p.startswith(b"\x00") for p in pieces[1:]), "only the first opens the job"
+    for i, (piece, label) in enumerate(zip(pieces, labels)):
+        own = piece[len(OPENING):] if i == 0 else piece
+        assert own.startswith(b"\x1b\x69\x7a"), "each piece is one page: its print information first"
+        assert piece.endswith(b"\x1a" if i == 3 else b"\x0c")
+        (page,) = LR.decode(piece if i == 0 else OPENING + piece)
+        assert page["rows"] == _rows(label)
+        assert page["info"][5] == (0 if i == 0 else 1)     # the first page, then the others
+        assert page["last"] == (i == 3)
+    (one,) = LR.job_pages(labels[:1])
+    assert one == LR.job_bytes(labels[:1]) and one.endswith(b"\x1a")
+    with pytest.raises(LR.Unprintable, match="A print job needs a label"):
+        LR.job_pages([])
+
+
 def _dot_label(points, w=40):
     """A label whose print area holds only these dots (x along, y across)."""
     cv = label_render._Canvas(w)

@@ -75,6 +75,7 @@ EXPECTED_ROUTES = [
     ("/api/label_jobs/<jid>/again", "POST", "api_label_job_again"),
     ("/api/label_jobs/<jid>/cancel", "POST", "api_label_job_cancel"),
     ("/api/label_jobs/<jid>/printed", "POST", "api_label_job_printed"),
+    ("/api/label_jobs/<jid>/progress", "POST", "api_label_job_progress"),  # the helper's (70b.5 fix)
     ("/api/label_jobs/<jid>/report", "POST", "api_label_job_report"),  # the helper's
     ("/api/label_jobs/hello", "POST", "api_label_jobs_hello"),  # the helper's
     ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's

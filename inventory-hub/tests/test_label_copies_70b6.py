@@ -203,7 +203,9 @@ def test_the_printers_own_commands_print_each_copy_too(client):
     _make(client, printer, "spool:57")
     answer = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
     assert len(answer["labels"]) == 3
-    assert len(label_raster.decode(base64.b64decode(answer["raster"]))) == 3
+    pieces = [base64.b64decode(p) for p in answer["raster_pages"]]
+    assert len(pieces) == 3, "each copy is a piece of its own, sent and confirmed on its own"
+    assert len(label_raster.decode(b"".join(pieces))) == 3
 
 
 def test_a_job_keeps_the_copies_its_labels_had_when_it_was_made(client):

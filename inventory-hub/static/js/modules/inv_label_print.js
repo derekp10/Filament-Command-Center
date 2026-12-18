@@ -367,6 +367,15 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         }
     }
 
+    // How far its helper last said a job it is printing has got (Group 70b.5: it says so
+    // after each label): " · 3 of 12 printed so far", or '' before its first word.
+    function _progressWords(j) {
+        const p = j && j.state === 'taken' && j.progress && typeof j.progress === 'object' ? j.progress : null;
+        if (!p || typeof p.printed !== 'number' || !isFinite(p.printed) || p.printed < 0) return '';
+        const of = typeof p.of === 'number' && isFinite(p.of) && p.of > 0 ? ` of ${Math.floor(p.of)}` : '';
+        return ` · ${Math.floor(p.printed)}${of} printed so far`;
+    }
+
     function _jobHtml(j) {
         const labels = Array.isArray(j.labels) ? j.labels : [];
         const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
@@ -375,7 +384,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const acts = _jobActs(j);
         return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}">
             <div class="fcc-lj-main"><span class="fcc-lj-state">${esc(_jobHead(j))}</span>:
-                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${words}</div>
+                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(_progressWords(j))}${words}</div>
             ${acts ? `<div class="fcc-lj-acts">${acts}</div>` : ''}
         </div>`;
     }

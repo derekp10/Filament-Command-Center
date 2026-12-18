@@ -20,6 +20,15 @@ folder, which Brother's terms keep out of the public repo):
     G n1 n2 and the line's 16 bytes PackBits-compressed, or Z for a blank line;
   - FF between labels, Control-Z after the last (print, feed and cut).
 
+A job comes in pieces, one per label (`job_pages`): the first opens the job, each ends
+with its print command. A go-between sends one, then waits for the printer to say it
+printed it ("printing completed") and is waiting to receive again (a phase change)
+before it sends the next: the manual's "buffered printing normal flow for USB
+connection" (its section 5.4), which FCC's labels take, being compressed. Written all at
+once, a job of four labels printed all four on 2026-12-17, but the helper heard the
+printer say only two had: it read what the printer said only once the whole job was
+written.
+
 Which pin is which, and which end of a label comes first: Brother's own figures
 disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
 first). Two projects tested on a PT-P710BT on 24 mm tape agree once each is read
@@ -176,19 +185,28 @@ def _page_head(label, first):
             + COMPRESSION_TIFF)
 
 
-def job_bytes(labels):
+def job_pages(labels):
     """A print job of these labels (label_render.Label, in order) as the printer's own
-    commands: one page each, each cut off, the last fed out and cut."""
+    commands, one piece per label: the first opens the job (invalidate, initialize,
+    raster mode), and each ends with its print command, FF, or Control-Z after the last
+    (fed out and cut). Each label is cut off. Joined, the pieces are `job_bytes`."""
     labels = list(labels)
     if not labels:
         raise Unprintable("A print job needs a label.")
-    out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE)
+    pages = []
     for i, label in enumerate(labels):
+        out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE) if i == 0 else bytearray()
         out += _page_head(label, i == 0)
         for line in page_lines(label):
             out += line
         out += LAST_PAGE if i == len(labels) - 1 else NEXT_PAGE
-    return bytes(out)
+        pages.append(bytes(out))
+    return pages
+
+
+def job_bytes(labels):
+    """The whole print job at once: `job_pages` joined."""
+    return b"".join(job_pages(labels))
 
 
 def status_request():
