@@ -115,10 +115,24 @@ Claude's calls, for veto:
 - **A job printed by an older helper the printer's own way can't be cancelled** while it prints (it can't stop part
   way without leaving a label uncut): update the helper.
 
+Checked overnight (2026-12-18): Claude read both agents' code against the server's side and fixed four things
+(each with a test that fails without it): the left-out reason now comes from FCC (`done_copies`' `why`); a stopped
+job says a label may be inside the printer only while one may be (its closing page hadn't printed); a new helper's
+job carries `helper`, so the page never asks to update it while FCC draws its labels; and a Stop answered from the
+keyboard hands it to 🖨️ Print labels. A word that comes after a person answered for the job says in the Activity
+Log which copies it took off the queue. Offline, the whole suite passes on `c926618a` (12,620 tests), and the two
+screenshots the change moved (the queue window's, the shortcut list's) were checked and retaken.
+
 Waits for Derek: one supervised test print before the closing page and the "cut" rule are trusted (a stop after a
 label, the status bytes logged, a pause of 10–15 s between labels, the cover opened mid-job, two jobs back to back,
 a Windows cancel), and his helper switched to the printer's own commands (`"send": "commands"`), without which none
-of this applies: the driver way keeps the whole-job rules.
+of this applies: the driver way keeps the whole-job rules. Also: an agent review of 70b.7 (with his meter first),
+and the full run on dev (browser tests) before the merge.
+
+Small follow-ups noticed, not fixed: the shortcut list's screenshot test captures only the top of the list (as it
+did before; the new section is below its cut); the page words its own toasts for a job's end, where FCC's job words
+say the same, so the two could drift; and an FCC from before 70b.7 that stops a job leaves the label it was on uncut
+in the printer (the helper's older loop, kept as it was).
 
 ## Done when
 
