@@ -197,6 +197,11 @@ class _Face:
     def cap(self, px):
         return self.glyph('H', px)[2]
 
+    def ink_top(self, text, px):
+        """How many rows over its baseline the text's ink reaches (an accent on a capital
+        reaches over the cap height)."""
+        return max([self.glyph(ch, px)[2] for ch in text] or [0])
+
     def desc(self, px):
         return max(self.glyph(c, px)[3] for c in 'gpy(')
 
@@ -661,7 +666,9 @@ def _layout_r(kind, row, floor, hard, missing, grow=True):
         kind_, role, (px, ls) = b[0], b[1], b[2]
         f = F[role].ft
         if kind_ == 'top':
-            f.draw(cv, sx, top + f.cap(px), ls[0], px)
+            # Its ink never above the label's first row (the review of Group 70b: a brand's
+            # accented capital, ÉLÉGOO, lost its accents off the tape's edge).
+            f.draw(cv, sx, max(top + f.cap(px), f.ink_top(ls[0], px)), ls[0], px)
         elif kind_ == 'base':
             f.draw(cv, sx, top + hn, ls[0], px)
         else:
@@ -778,16 +785,21 @@ def _wrap(face, text, px, width):
     return lines
 
 
+COPY_FLOOR_PT = 3.4  # P-touch's smallest size: its text shrinks no further
+
+
 def _fit_copy(face, text, fw, fh, wraps):
     """P-touch's shrink: the largest em (in rows, 0.1 pt steps) whose lines fit the frame, each
-    line LINE em tall, wrapping at spaces where the template wraps."""
+    line LINE em tall, wrapping at spaces where the template wraps. Answers (em, lines, fitted):
+    `fitted` is False when no size fits, and the words are drawn at the smallest em past their
+    frame."""
     em = math.floor(fh / LINE * 4) / 4.0
     while em >= 1:
         lines = _wrap(face, text, em, fw) if wraps else [text]
         if lines and len(lines) * LINE * em <= fh + 1e-6 and all(face.width(ln, em) <= fw for ln in lines):
-            return em, lines
+            return em, lines, True
         em -= 0.25
-    return 1.0, [text]
+    return 1.0, [text], False
 
 
 # Location and slot labels draw their code as big as the tape takes, centred across it, where the
@@ -838,6 +850,7 @@ def _layout_copy(kind, row, missing):
     W, H = int(round(aw * PT_ALONG)), BAND
     cv = _Canvas(W, H)
     sizes = []
+    small, over = [], []      # fields under P-touch's smallest size; fields past their frame
     objects = tpl['objects']
     big = None
     if kind in BIG_CODE_KINDS:
@@ -862,7 +875,12 @@ def _layout_copy(kind, row, missing):
             continue
         face = _face(weight)
         fx, fy, fw, fh = X(x), Y(y), w * PT_ALONG, h * PT_ACROSS
-        em, lines = _fit_copy(face, text, fw, fh, wraps)
+        em, lines, fitted = _fit_copy(face, text, fw, fh, wraps)
+        name = what if isinstance(what, str) else what[0]
+        if not fitted:
+            over.append(name)
+        elif em / PT_ACROSS < COPY_FLOOR_PT - 1e-9:
+            small.append(name)
         top = fy + (fh - len(lines) * LINE * em) / 2.0
         for j, line in enumerate(lines):
             base = int(round(top + ASC * em + j * LINE * em))
@@ -919,7 +937,15 @@ def _layout_copy(kind, row, missing):
                     cv.box(sx + k * ma, sy + r * mc, sx + (k + 1) * ma - 1, sy + (r + 1) * mc - 1)
         qr = dict(text=text, version=info['version'], level=info['level'], squares=n,
                   along=ma, across=mc, x=sx, y=sy)
-    return cv, qr, sizes, int(round(tpl['length'] * PT_ALONG)), int(round(ax * PT_ALONG))
+    # The copy says when its words only fit under P-touch's smallest size, or not at all, as the
+    # new look does (the review of Group 70b: it never did, so a long place id printed at a few
+    # points with no word before the tape was used).
+    cramped = ''
+    if over:
+        cramped = "its words don't fit their space on this label, even at the smallest size"
+    elif small:
+        cramped = "its words are drawn under the smallest size (%s pt)" % COPY_FLOOR_PT
+    return cv, qr, sizes, int(round(tpl['length'] * PT_ALONG)), int(round(ax * PT_ALONG)), cramped
 
 
 # --------------------------------------------------------------------------- the label
@@ -971,8 +997,8 @@ def draw(kind, row, look='r'):
         _libs()
         missing = set()
         if look == 'copy':
-            cv, qr, sizes, length, margin = _layout_copy(kind, row, missing)
-            return Label(kind, look, cv, length, margin, qr, sizes, missing, '')
+            cv, qr, sizes, length, margin, cramped = _layout_copy(kind, row, missing)
+            return Label(kind, look, cv, length, margin, qr, sizes, missing, cramped)
         tries = ((FLOOR, False, ''),
                  (FLOOR, True, 'a word was broken to fit its line'),
                  (11, True, 'its words are drawn under the smallest size (13 dots)'),

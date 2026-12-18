@@ -140,8 +140,10 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         if (typeof at !== 'number' || typeof _serverNow !== 'number') return null;
         return Math.max(0, _serverNow + (clock() - _readAt) / 1000 - at);
     };
-    const _agoWords = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} s ago`
-        : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`);
+    // Never in seconds (the review of Group 70b: a count of seconds redrew the whole list,
+    // its buttons and its spoken region, at every poll for a minute and a half).
+    const _agoWords = (s) => (s < 60 ? 'just now'
+        : s < 5400 ? `${Math.max(1, Math.round(s / 60))} min ago` : `${Math.round(s / 3600)} h ago`);
     // {words, tone}: tone 'ok' or 'warn'.
     function helperState(p) {
         if (!p) return { words: '', tone: '' };
@@ -335,13 +337,18 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     function _shownJobs() {
         const all = Array.isArray(_jobs) ? _jobs : [];
         const open = new Set(['waiting', 'taken', 'unsure']);
-        return all.filter((j) => {
+        const shown = all.filter((j) => {
             if (!j || typeof j !== 'object') return false;
             if (open.has(j.state)) return true;
             const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
             if (age == null) return false;
             return j.state === 'failed' ? age < FAILED_SHOWN_S : age < DONE_SHOWN_S;
         });
+        // A job that asks the person (one FCC is unsure of, or one Windows holds) comes
+        // first, so it is never one of the "older jobs" the list leaves out (the review of
+        // Group 70b); the rest keep FCC's order.
+        const asks = (j) => j.state === 'unsure' || _held(j);
+        return shown.filter(asks).concat(shown.filter((j) => !asks(j)));
     }
 
     // A job its helper says Windows is holding, that nobody has cancelled yet.
@@ -798,7 +805,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         handle.busy = true;
         _sync(handle);
         _paintPrinter(handle);
-        _say(handle, `Sending ${countWords(n)} to “${pname}”…`, 'busy');
+        // Copies counted, as the Print button counts them (the review of Group 70b).
+        _say(handle, `Sending ${countWords(_printCount(_ticked(handle)))} to “${pname}”…`, 'busy');
         let data = null;
         let answered = false;
         try {
@@ -1408,20 +1416,36 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 return;
             } catch (_) { /* the copy command below */ }
         }
+        // The copy command's own event puts the token in the clipboard, and only an event
+        // that ran counts as copied; its hidden box sits in the row, inside Settings' window
+        // (the review of Group 70b: in the page's body, Bootstrap's focus trap took the focus
+        // back into the window, the copy had nothing selected, and the page still said
+        // "Token copied").
         let copied = false;
         const ta = document.createElement('textarea');
         ta.value = token;
         ta.setAttribute('readonly', '');
+        ta.setAttribute('aria-hidden', 'true');
+        ta.tabIndex = -1;
         ta.style.position = 'fixed';
         ta.style.left = '-9999px';
-        document.body.appendChild(ta);
+        (row || document.body).appendChild(ta);
         const back = document.activeElement;
+        const onCopy = (e) => {
+            if (!e.clipboardData) return;
+            e.clipboardData.setData('text/plain', token);
+            e.preventDefault();
+            copied = true;
+        };
+        document.addEventListener('copy', onCopy, true);
         try {
+            ta.focus({ preventScroll: true });
             ta.select();
-            copied = !!(document.execCommand && document.execCommand('copy'));
+            if (!(document.execCommand && document.execCommand('copy'))) copied = false;
         } catch (_) {
             copied = false;
         }
+        document.removeEventListener('copy', onCopy, true);
         ta.remove();
         if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
         if (copied) {

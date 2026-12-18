@@ -37,6 +37,7 @@ import routes_locations  # type: ignore
 import routes_print_queue  # type: ignore
 import stock_report  # type: ignore
 import print_queue_store  # type: ignore
+import label_jobs  # type: ignore
 
 from app_core import app
 
@@ -232,7 +233,9 @@ def api_state_queue_copies():
     pressed again, Derek 2026-12-17: "pressing multiple times could queue up multiple"),
     so two browsers' presses both count; its answer says `at_most` when FCC held that
     many already, and nothing changed. Answers the queue as it is now; a label the queue
-    no longer holds is a 404 in words, with the queue."""
+    no longer holds is a 404 in words, with the queue. `printing` says how many copies of
+    it an open print job holds (the review of Group 70b): that job prints those, and the
+    queue keeps the rest for after it (label_jobs takes off only what a job printed)."""
     body = _queue_body()
     key = body.get('key') if body is not None else None
     n = body.get('copies') if body is not None else None
@@ -253,7 +256,7 @@ def api_state_queue_copies():
             return jsonify({"success": False, "error": "not_queued",
                             "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
         before, held = got
-        return _queue_answer(copies=held, at_most=before >= most)
+        return _queue_answer(copies=held, at_most=before >= most, printing=label_jobs.printing_copies(key))
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
         return jsonify({"success": False, "error": "bad_copies",
                         "msg": f"Copies is a whole number from 1 to {most}."}), 400
@@ -262,7 +265,7 @@ def api_state_queue_copies():
         items, rev = print_queue_store.snapshot()
         return jsonify({"success": False, "error": "not_queued",
                         "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
-    return _queue_answer(copies=held)
+    return _queue_answer(copies=held, printing=label_jobs.printing_copies(key))
 
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():

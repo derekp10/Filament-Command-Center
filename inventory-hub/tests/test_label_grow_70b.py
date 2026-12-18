@@ -20,7 +20,7 @@ sys.path.insert(0, HUB)
 
 import label_render  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not label_render.available(), reason="Pillow / freetype-py not installed")
+pytestmark = pytest.mark.skipif(not label_render.available()[0], reason="Pillow / freetype-py not installed")
 
 
 def _spool(sid, brand, typ, colour, hexv, fil, ven):

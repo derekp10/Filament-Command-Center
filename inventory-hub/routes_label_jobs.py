@@ -23,6 +23,7 @@ import label_raster  # type: ignore
 import label_render  # type: ignore
 import label_sources  # type: ignore
 import print_queue_store  # type: ignore
+import state  # type: ignore
 from app_core import app
 
 
@@ -96,7 +97,10 @@ def _sentence(words):
 @app.route('/api/label_printers', methods=['GET'])
 def api_label_printers():
     """The label printers, each with its token and when its helper last asked."""
-    return _answer(printers=label_jobs.printers(with_tokens=True))
+    try:
+        return _answer(printers=label_jobs.printers(with_tokens=True))
+    except label_jobs.Refused as e:
+        return _refused(e)
 
 
 @app.route('/api/label_printers', methods=['POST'])
@@ -144,13 +148,18 @@ def api_label_printer_remove(pid):
 @app.route('/api/label_jobs', methods=['GET'])
 def api_label_jobs():
     """Every open print job and the newest finished ones, with the printers' names."""
-    return _answer(jobs=label_jobs.jobs(), printers=label_jobs.printers())
+    try:
+        return _answer(jobs=label_jobs.jobs(), printers=label_jobs.printers())
+    except label_jobs.Refused as e:
+        return _refused(e)
 
 
 def _made_words(made, not_queued, in_job):
     parts = []
     if made:
-        n = sum(len(j["labels"]) for j in made)
+        # Copies counted, as the Activity Log, the Print button and the tape count them (the
+        # review of Group 70b: #57 ×3 said "1 label sent").
+        n = sum(print_queue_store.copies_of(i) for j in made for i in j["labels"])
         parts.append(f"{'1 label' if n == 1 else f'{n} labels'} sent to “{made[0]['printer_name']}”.")
     if not_queued:
         n = len(not_queued)
@@ -229,9 +238,14 @@ def api_label_jobs_next():
     words for Settings, as a hello does (`printer_ok`, `printer_says`)."""
     try:
         printer = _helper()
+        return _take_job(printer, _body())
     except label_jobs.Refused as e:
         return _refused(e)
-    body = _body()
+
+
+def _take_job(printer, body):
+    """api_label_jobs_next's work, once its helper is known (a refusal of label_jobs,
+    such as a file FCC can't open for now, is answered in words by its caller)."""
     commands = body.get('commands') is True
     who = {"id": printer["id"], "name": printer["name"]}
     said = _status_said(body)
@@ -262,7 +276,7 @@ def api_label_jobs_next():
                 label_jobs.give_back(printer, job["id"], job["attempt"], words)
                 return jsonify({"success": False, "error": "unprintable", "msg": words,
                                 "server_now": time.time()}), 500
-            words = getattr(e, 'words', None) or "FCC couldn't draw its labels: the server log says why."
+            words = getattr(e, 'words', None) or "FCC couldn't draw its labels: the server log (hub.log) says why."
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             if isinstance(e, label_render.Unavailable):
                 return jsonify({"success": False, "error": "labels_unavailable", "msg": words,
@@ -270,7 +284,12 @@ def api_label_jobs_next():
             if isinstance(e, label_sources.Unread):
                 return jsonify({"success": False, "error": "unread", "msg": words,
                                 "server_now": time.time()}), 502
-            raise
+            # Anything else: in hub.log, as the words promise, and an answer in words (the
+            # review of Group 70b: it was Flask's HTML 500, which the helper read as FCC not
+            # answering, and hub.log had nothing).
+            state.logger.exception(f"Labels: couldn't draw job {job['id']}'s labels")
+            return jsonify({"success": False, "error": "draw_failed", "msg": words,
+                            "server_now": time.time()}), 500
         if gone:
             job = label_jobs.drop_gone(printer, job["id"], gone)
             if job is None or job["state"] != "taken":
@@ -297,7 +316,10 @@ def api_label_jobs_hello():
     said = _status_said(body)
     if said is not None and not said[0]:
         says = said[1]
-    waiting = label_jobs.hello(printer, says)
+    try:
+        waiting = label_jobs.hello(printer, says)
+    except label_jobs.Refused as e:
+        return _refused(e)
     extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}
     return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting, **extra)
 

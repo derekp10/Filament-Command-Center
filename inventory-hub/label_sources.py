@@ -67,6 +67,15 @@ def parse_key(key):
     return {"type": kind, "id": rid, "display": ""}
 
 
+def _number(rid):
+    """A spool's or a swatch's id as Spoolman's number: 57 and "57" are one label (the
+    queue keeps a text id as a number since the review of Group 70b; a job made before
+    then, or an older page's whole list, can still hold one as text)."""
+    if isinstance(rid, str) and rid.strip().isascii() and rid.strip().isdigit():
+        return int(rid.strip())
+    return rid
+
+
 class _Reads:
     """One call's reads, each made once, when first needed."""
 
@@ -78,17 +87,28 @@ class _Reads:
     def _by_id(self, reader, what):
         rows, why = reader()
         if rows is None:
-            raise Unread(f"FCC couldn't read the {what} from Spoolman ({why}), so it drew no labels. "
+            # In words a person can read (the review of Group 70b: requests' own text
+            # carried Spoolman's address, and a connect timeout's held an object's memory
+            # address that changed at every ask, so give_back's "said once" never held
+            # and a waiting job wrote the same warning at every ask). The full text goes
+            # to hub.log.
+            state.logger.warning(f"Labels: couldn't read the {what} from Spoolman: {why}")
+            said = spoolman_api.refusal_words(why) or "Spoolman didn't answer."
+            if said[-1] not in ".!?":
+                said += "."
+            raise Unread(f"FCC couldn't read the {what} from Spoolman, so it drew no labels: {said} "
                          f"Try again in a moment.")
         return {r["id"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), int)
                 and not isinstance(r.get("id"), bool)}
 
     def spool(self, sid):
+        sid = _number(sid)
         if self._spools is None:
             self._spools = self._by_id(lambda: spoolman_api.read_spool_list(allow_archived=True), "spools")
         return self._spools.get(sid)
 
     def filament(self, fid):
+        fid = _number(fid)
         if self._filaments is None:
             self._filaments = self._by_id(spoolman_api.read_filament_list, "filaments")
         return self._filaments.get(fid)
@@ -129,7 +149,7 @@ def rows_for(item, reads):
         rec = reads.filament(rid)
         return None if rec is None else [("filament", labels_csv.filament_label_row(rec, rid))]
     loc = reads.location(rid)
-    name = labels_csv.location_label_name(rid, loc)
+    name = labels_csv.location_label_name(rid, loc, ask_spoolman=False)
     row, slots = labels_csv.location_label_rows(str(rid), name, loc)
     return [("location", row)] + [("slot", s) for s in slots]
 

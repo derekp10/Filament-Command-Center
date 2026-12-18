@@ -65,7 +65,7 @@ def test_every_kind_of_label_reads_back_to_its_own_dots(name):
     kind, row, look = SAMPLES[name]
     label = label_render.draw(kind, row, look)
     stream = LR.job_bytes([label])
-    assert stream.startswith(b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01")
+    assert stream.startswith(OPENING)
     assert stream.endswith(b"\x1a")
     (page,) = LR.decode(stream)
     assert page["rows"] == _rows(label)
@@ -87,7 +87,17 @@ def test_several_labels_are_one_job_each_its_own_page():
     assert stream.count(b"\x0c") >= 3                      # FF between pages (a 0Ch may sit in data too)
 
 
-OPENING = b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01"    # invalidate, initialize, raster mode
+# Invalidate, initialize, raster mode, and the printer's own status words switched on (the
+# review of Group 70b: the switch lasts until the printer is turned off, and a go-between
+# counts each label by those words).
+OPENING = b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01\x1b\x69\x21\x00"
+
+
+def test_a_job_switches_the_printers_status_words_on():
+    label = label_render.draw(*SAMPLES["r_spool"])
+    first = LR.job_pages([label, label])[0]
+    assert first.startswith(OPENING)
+    assert first.count(b"\x1b\x69\x21\x00") == 1
 
 
 def test_a_job_comes_in_one_piece_per_label_for_a_go_between_to_send_one_at_a_time():
@@ -194,6 +204,8 @@ def test_a_ready_printer_with_24_mm_tape_says_nothing_wrong():
     (_status(width=12), "The printer holds 12 mm tape: FCC's labels need 24 mm tape."),
     (_status(width=0, media=0x00), "There is no tape in the printer."),
     (_status(media=0x11), "The printer holds heat-shrink tube: FCC's labels need 24 mm tape."),
+    (_status(media=0xFF), "The printer holds a tape it can't use: FCC's labels need 24 mm laminated or "
+                          "non-laminated tape."),
     (_status(err1=0x01, err2=0x10, width=0, media=0x00),
      "There is no tape in the printer. The printer's cover is open."),
 ])

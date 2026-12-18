@@ -12,18 +12,25 @@ needs no administrator, and it never changes the printer's saved settings.
 Every few seconds it asks FCC for the next print job of its label printer, prints each
 label as its own page, waits until Windows says the job printed, and tells FCC.
 
-- A label leaves FCC's print queue only once the helper says it printed.
-- A job that couldn't print keeps its labels in the queue, and FCC's Activity Log says why
-  ("it is out of tape").
-- While the printer isn't ready (off, unplugged, paused, or with another job waiting), the
-  helper takes no job. It tells FCC why, and FCC's Settings shows it beside the printer.
+- A label leaves FCC's print queue only once the helper says it printed, and only the
+  copies that job printed: a copy you add while it prints stays queued for after it.
+- A job the helper hears didn't print keeps its labels in the queue, and FCC's Activity Log
+  says why. Through the driver, a job counts as printed once Windows says it is done: if the
+  tape ran out part-way, Windows may still say so, so look at what came out.
+- While Windows says the printer isn't ready (paused, offline, or with another job waiting),
+  the helper takes no job. It tells FCC why, and FCC's Settings shows it beside the printer.
+  Windows often can't tell a printer that is switched off: then the helper takes the job, and
+  🛒 Queue's job list shows it held, as below.
 - The helper never cancels a print in Windows by itself. When Windows holds a job (the
   printer is off or out of tape, the job is paused, another job is ahead of it, or it hasn't
   started for 30 seconds), FCC hears why, and 🛒 Queue's job list shows it as "Held by
   Windows" with a Cancel button. It prints once the printer is ready, or you press Cancel: the
   helper then cancels it in Windows' print queue, and its labels stay in FCC's queue. You can
   also cancel it in Windows' own print queue, and FCC hears that too. A job Windows is
-  printing is waited for, however long it is.
+  printing is waited for, however long it is. The one time the helper cancels a job is when
+  FCC says it is no longer the helper's to print (you said in FCC that it printed, or pressed
+  Print again): FCC refusing its word for another reason (its token was made again, say)
+  only stops its words, and Windows finishes the job.
 - While a job prints, FCC hears every minute how far it has got, and 🛒 Queue's job list shows
   it. So FCC never mistakes a long job for one whose helper went quiet.
 
@@ -54,6 +61,7 @@ label as its own page, waits until Windows says the job printed, and tells FCC.
    ```
 
    Leave its window open: it prints while it runs. Ctrl+C or closing the window stops it.
+   One copy of it runs for a printer: a second one says another is running, and stops.
 
 ## Other ways to run it
 
@@ -80,9 +88,11 @@ documents for the printer. The printer then says what it is doing:
 - A printer that is switched off is seen as off. Through the driver, Windows doesn't know.
 
 To use it, add `"send": "commands"` to `fcc-label-helper.json`. `printer` is then optional:
-when it names the printer's Windows queue, the helper waits while Windows has jobs for it, so
-the two never print at once. With more than one Brother printer plugged in, name the one to use
-with `"usb_device"`: any part of its device path, which `-Check` shows.
+when it names the printer's Windows queue, the helper takes no job while Windows has one
+waiting for the printer (it looks before each job, so a print you start in Windows while the
+helper prints still waits for you). With more than one Brother printer plugged in, name the one
+to use with `"usb_device"`: any part of its device path that the others' don't share. `-Check`
+lists each printer's path when there are several, and shows the one it uses when there is one.
 
 `-Check` asks the printer for its status, printing nothing, and says what FCC makes of it.
 

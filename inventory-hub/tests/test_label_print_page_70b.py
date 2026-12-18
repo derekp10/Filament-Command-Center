@@ -517,11 +517,12 @@ def test_the_print_queue_lists_open_jobs_a_failed_one_and_the_last_few_done(boar
         _job("j5", "printed", done_at=100),                 # long ago: not shown
     ])
     rows = page.locator(JOBS + " .fcc-lj-row")
-    assert [rows.nth(i).get_attribute("data-lj-id") for i in range(rows.count())] == ["j1", "j2", "j3", "j4"]
-    assert rows.nth(0).inner_text().startswith("🖨️ Waiting for “Computer <b>room</b>”: 1 label (#57)")
+    # The job that asks the person comes first (the review of Group 70b), the rest in FCC's order.
+    assert [rows.nth(i).get_attribute("data-lj-id") for i in range(rows.count())] == ["j2", "j1", "j3", "j4"]
+    assert rows.nth(1).inner_text().startswith("🖨️ Waiting for “Computer <b>room</b>”: 1 label (#57)")
     acts = lambda i: [b.inner_text() for b in rows.nth(i).locator("[data-lj-act]").all()]  # noqa: E731
-    assert acts(0) == ["Cancel"]
-    assert acts(1) == ["It printed", "Print again", "It didn't print"]
+    assert acts(1) == ["Cancel"]
+    assert acts(0) == ["It printed", "Print again", "It didn't print"]
     assert acts(2) == ["Print again"]
     assert acts(3) == []
     assert "Out of tape." in rows.nth(2).inner_text()
@@ -542,11 +543,37 @@ def test_a_job_being_printed_says_how_far_its_helper_has_got(board):
     ])
     rows = page.locator(JOBS + " .fcc-lj-row")
     text = lambda i: rows.nth(i).inner_text()  # noqa: E731
-    assert "⏳ Printing on “Computer room”: 2 labels (#57, #58) · 1 of 2 printed so far" in text(0)
-    assert "printed so far" not in text(1), "no word yet: nothing said"
-    assert "1 label (#57) · 0 printed so far" in text(2)
-    assert "printed so far" not in text(3), "only a job being printed says it"
+    # The job FCC is unsure of asks the person, so it comes first (the review of Group 70b).
+    assert "printed so far" not in text(0), "only a job being printed says it"
+    assert "⏳ Printing on “Computer room”: 2 labels (#57, #58) · 1 of 2 printed so far" in text(1)
+    assert "printed so far" not in text(2), "no word yet: nothing said"
+    assert "1 label (#57) · 0 printed so far" in text(3)
     assert contrast_offenders(page.locator(JOBS)) == []
+    no_errors(page)
+
+
+def test_a_job_that_asks_the_person_is_never_one_of_the_older_jobs_left_out(board):
+    """The review of Group 70b: an older unsure job sat behind six newer waiting ones as
+    "and 1 older job", with no way to answer it, while its label read as "in a print job
+    already: the job list follows it"."""
+    page = board
+    _show_jobs(page, [_job(f"w{i}", "waiting", made_at=995 - i) for i in range(6)]
+               + [_job("old", "unsure", made_at=900, words="Its helper took it and hasn't said.")])
+    rows = page.locator(JOBS + " .fcc-lj-row")
+    assert rows.nth(0).get_attribute("data-lj-id") == "old"
+    assert [b.inner_text() for b in rows.nth(0).locator("[data-lj-act]").all()] == [
+        "It printed", "Print again", "It didn't print"]
+    assert "and 1 older job" in page.locator(JOBS).inner_text()
+    no_errors(page)
+
+
+def test_a_finished_jobs_age_never_counts_seconds(board):
+    """The review of Group 70b: "10 s ago" changed at every 3 s poll, and the whole list was
+    drawn again each time, its buttons and its spoken region with it."""
+    page = board
+    _show_jobs(page, [_job("j1", "printed", done_at=995)])
+    assert "just now" in page.locator(JOBS).inner_text()
+    assert " s ago" not in page.locator(JOBS).inner_text()
     no_errors(page)
 
 
@@ -641,6 +668,47 @@ def test_settings_lists_each_printer_with_its_token_hidden_until_asked(board):
     assert "Its helper is running" in rows.nth(0).inner_text()
     assert "hasn't asked FCC for work since FCC started" in rows.nth(1).inner_text()
     assert contrast_offenders(page.locator("#configModal")) == []
+    no_errors(page)
+
+
+def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_settings_focus_trap(board):
+    """The review of Group 70b: on FCC's usual plain-http address the clipboard isn't offered,
+    and the copy command's hidden box sat outside Settings' window, where Bootstrap's focus
+    trap took the focus back: the copy had nothing selected, and the page said "Token
+    copied". Here the clipboard isn't offered, and a focus trap as Bootstrap's stands in."""
+    page = board
+    page.evaluate("""() => {
+        Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+        const modal = document.getElementById('configModal');
+        document.addEventListener('focusin', (e) => {
+            if (!modal.contains(e.target)) modal.querySelector('button').focus();
+        });
+        window.__copied = [];
+        window.addEventListener('copy', (e) => window.__copied.push(e.clipboardData.getData('text/plain')));
+    }""")
+    _settings(page)
+    page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
+    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
+    assert page.evaluate("window.__copied") == ["tok-aaaa"]
+    assert page.locator(LPS + " [data-lps-notice]").inner_text().startswith("Token copied")
+    no_errors(page)
+
+
+def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(board):
+    page = board
+    page.evaluate("""() => {
+        Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+        document.execCommand = () => false;
+    }""")
+    _settings(page)
+    page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
+    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
+    assert "press Ctrl+C" in page.locator(LPS + " [data-lps-notice]").inner_text()
+    box = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-token-box]')
+    assert box.input_value() == "tok-aaaa"
+    assert page.evaluate("document.activeElement.dataset.lpsTokenBox !== undefined")
     no_errors(page)
 
 

@@ -87,6 +87,7 @@ public static class FccUsbPrint {
       switch (tok) {
         case "printing": s = Status(6, 1, 0, 0); break;     // phase change: printing
         case "printed": s = Status(1, 0, 0, 0); break;      // printing completed
+        case "printed-weak": s = Status(1, 0, 0x08, 0); break;  // printing completed, the battery weak
         case "ready": s = Status(6, 0, 0, 0); break;        // phase change: waiting to receive
         case "notice": s = Status(5, 0, 0, 0); break;       // a notification
         case "off": s = Status(4, 0, 0, 0); break;          // turned off
@@ -142,13 +143,15 @@ $said = New-Object System.Collections.ArrayList
 $fccCalls = New-Object System.Collections.ArrayList
 $fccMode = 'ok'
 $fccRefusal = ''
+$fccRefusalCode = 'not_taken'
 # The stand-ins name the harness's own variables by their scope: a helper function's local of the
 # same name would be found first.
 function Say([string]$words) { [void]$script:said.Add($words) }
 function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
   [void]$script:fccCalls.Add(@{ path = $path; body = $body; timeoutS = $timeoutS })
   if ($script:fccMode -eq 'down') { throw "FCC didn't answer at http://fcc.test (no answer)" }
-  if ($script:fccMode -eq 'refuse' -and $path -like '*/progress') { throw $script:fccRefusal }
+  $script:fccError = ''
+  if ($script:fccMode -eq 'refuse' -and $path -like '*/progress') { $script:fccError = $script:fccRefusalCode; throw $script:fccRefusal }
   # A person presses Cancel once the job list shows Windows holding the job.
   if ($script:fccMode -eq 'cancel' -and $path -like '*/progress' -and $body.held) { return [pscustomobject]@{ success = $true; cancel = $true } }
   return [pscustomobject]@{ success = $true; cancel = $false }
@@ -169,6 +172,7 @@ foreach ($s in (Get-Content -Raw -Encoding UTF8 $Scenarios | ConvertFrom-Json)) 
   $said.Clear(); $fccCalls.Clear()
   $fccMode = if ($s.fcc) { $s.fcc } else { 'ok' }
   $fccRefusal = [string]$s.refusal
+  $fccRefusalCode = if ($s.refusal_code) { [string]$s.refusal_code } else { 'not_taken' }
   $DryRun = [bool]$s.dry_run
   $labelWaitS = 1.0; $readyWaitS = 0.3; $heldAfterS = 1.0; $slowAfterS = 1.0; $progressEveryS = 0.4; $heldEveryS = 0.2
   if ($null -ne $s.waits) { foreach ($p in $s.waits.PSObject.Properties) { Set-Variable -Name $p.Name -Value ([double]$p.Value) } }
@@ -269,6 +273,20 @@ SCENARIOS = [
      "fcc": "refuse", "refusal": "That job is printed already, so FCC changed nothing: the helper sends no more of it."},
     {"name": "fcc-down", "kind": "commands", "pages": PAGES, "scripts": [SAID] * 4, "buffer": 6, "stall_at": -1,
      "fcc": "down"},
+    # FCC turns the word away for another reason (the label printer's token made again): the
+    # job isn't the helper's to stop.
+    {"name": "fcc-turns-away", "kind": "commands", "pages": PAGES, "scripts": [SAID] * 4, "buffer": 6,
+     "stall_at": -1, "fcc": "refuse", "refusal_code": "bad_token",
+     "refusal": "FCC doesn't know this helper's token."},
+    # The printer says it printed a label with an error bit set (a weak battery).
+    {"name": "printed-weak", "kind": "commands", "pages": PAGES[:2], "buffer": 6, "stall_at": -1,
+     "scripts": ["printing,printed-weak,ready", SAID]},
+    # The last label: it waits for the printer to be ready again (feeding and cutting) before
+    # the job is done.
+    {"name": "last-ready", "kind": "commands", "pages": PAGES[:2], "buffer": 6, "stall_at": -1,
+     "scripts": [SAID, "printing,printed,delay:150,ready"]},
+    {"name": "error-after-last", "kind": "commands", "pages": PAGES[:2], "buffer": 6, "stall_at": -1,
+     "scripts": [SAID, "printing,printed,cover"]},
     {"name": "one", "kind": "commands", "pages": PAGES[:1], "scripts": [SAID], "buffer": 6, "stall_at": -1},
     {"name": "slow", "kind": "commands", "pages": PAGES[:2], "buffer": 6, "stall_at": -1,
      "scripts": [SAID, "printing,delay:700,notice,delay:700,printed,ready"]},
@@ -306,6 +324,10 @@ SCENARIOS = [
     {"name": "win-fcc-refuses", "kind": "driver", "count": 4, "total": 6, "before": 2, "gone_at": None, "fcc": "refuse",
      "refusal": "That job is waiting already, so FCC changed nothing: the helper sends no more of it.",
      "timeline": _steps((0, {"IsPrinting": True}))},
+    {"name": "win-fcc-turns-away", "kind": "driver", "count": 2, "total": 2, "before": 0, "gone_at": 1400,
+     "fcc": "refuse", "refusal_code": "bad_token", "refusal": "FCC doesn't know this helper's token.",
+     "timeline": _steps((0, {"IsPrinting": True}), (500, {"NumberOfPagesPrinted": 1}),
+                        (1000, {"NumberOfPagesPrinted": 2}))},
     {"name": "win-too-long", "kind": "driver", "count": 1, "total": 1, "before": 0, "gone_at": 2600,
      "waits": {"labelWaitS": 0.5},
      "timeline": _steps((0, {"IsPrinting": True}), *[(200 * k, {"NumberOfPagesPrinted": k}) for k in range(1, 30)])},
@@ -444,6 +466,35 @@ def test_fcc_not_answering_its_word_never_stops_the_printing(runs):
     assert _writes(run) == PAGES and len(_progress(run)) == 3
 
 
+def test_fcc_turning_its_word_away_for_another_reason_never_stops_the_job(runs):
+    """The review of Group 70b: any refusal stopped the job. Only FCC saying the job is no
+    longer the helper's does; another (its token made again) stops the words, not the labels."""
+    run = runs["fcc-turns-away"]
+    assert run["result"] == {"printed": True}
+    assert _writes(run) == PAGES
+    assert len(_progress(run)) == 1, "no more words once FCC turned one away"
+    assert any("sends no more of them and prints the rest" in s for s in run["said"])
+
+
+def test_a_label_the_printer_says_printed_counts_whatever_error_bit_it_carries(runs):
+    run = runs["printed-weak"]
+    assert run["result"] == {"printed": True}
+    assert _writes(run) == PAGES[:2]
+
+
+def test_the_last_label_waits_for_the_printer_to_be_ready_again(runs):
+    """The review of Group 70b: the job ended at the last label's "printed", and the next
+    round wrote its status request while the printer still fed and cut."""
+    run = runs["last-ready"]
+    assert run["result"] == {"printed": True}
+    assert run["log"][-1] == "read 6/0", run["log"]
+
+
+def test_an_error_after_the_last_label_printed_is_a_job_that_printed(runs):
+    run = runs["error-after-last"]
+    assert run["result"] == {"printed": True}
+
+
 def test_one_label_needs_no_word_of_progress(runs):
     run = runs["one"]
     assert run["result"] == {"printed": True} and _writes(run) == PAGES[:1] and run["fcc"] == []
@@ -576,6 +627,14 @@ def test_fcc_refusing_its_word_cancels_the_windows_job(runs):
     assert _progress(run) == [(2, 6, 2)], "the labels its earlier sizes printed count"
 
 
+def test_fcc_turning_its_word_away_for_another_reason_never_cancels_the_windows_job(runs):
+    """The review of Group 70b: a token made again cancelled a print Windows was making."""
+    run = runs["win-fcc-turns-away"]
+    assert run["result"] == {"printed": True} and run["cancelled"] == 0
+    assert len(_progress(run)) == 1
+    assert any("lets Windows finish it" in s for s in run["said"])
+
+
 def test_a_job_still_printing_past_its_labels_time_is_said_and_never_cancelled(runs):
     run = runs["win-too-long"]
     assert run["result"] == {"printed": True} and run["cancelled"] == 0
@@ -591,3 +650,33 @@ def test_fcc_not_answering_never_cancels_a_windows_job(runs):
     run = runs["win-fcc-down"]
     assert run["result"] == {"printed": True} and run["cancelled"] == 0
     assert len(_progress(run)) >= 2
+
+
+def test_the_helpers_own_csharp_compiles_under_windows_powershell(tmp_path):
+    """The review of Group 70b: the harness stands in for the helper's C# (its GDI printing and
+    its USB device), so no test compiled the real code, and a mistake in it would be found on
+    the printer's PC. Each Add-Type of the helper, as it is written there, compiles here."""
+    text = open(HELPER, encoding="utf-8").read()
+    lines = text.splitlines()
+    blocks, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("Add-Type") and line.rstrip().endswith('@"'):
+            j = i + 1
+            while lines[j] != '"@':
+                j += 1
+            blocks.append("\n".join(lines[i:j + 1]))
+            i = j + 1
+            continue
+        i += 1
+    assert len(blocks) == 2, "the helper's GDI printing and its USB device"
+    script = tmp_path / "compile.ps1"
+    script.write_text("$ErrorActionPreference = 'Stop'\n"
+                      "Add-Type -AssemblyName System.Printing\nAdd-Type -AssemblyName ReachFramework\n"
+                      "Add-Type -AssemblyName System.Drawing\n" + "\n".join(blocks)
+                      + "\nWrite-Output ([FccUsbPrint].Name + ' ' + [FccLabelGdi].Name)\n", encoding="utf-8-sig")
+    p = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                        str(script)], capture_output=True, timeout=180)
+    out = p.stdout.decode("utf-8", "replace").strip()
+    err = p.stderr.decode("utf-8", "replace")
+    assert p.returncode == 0 and out == "FccUsbPrint FccLabelGdi", f"exit status {p.returncode}: {out}\n{err[-3000:]}"

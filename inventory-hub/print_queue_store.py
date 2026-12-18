@@ -101,6 +101,13 @@ def _clean(item):
         return None
     if isinstance(rid, float) and rid.is_integer():
         rid = int(rid)
+    if isinstance(rid, str) and kind != "location" and rid.strip().isascii() and rid.strip().isdigit():
+        # A spool's or a swatch's id that came as text ("57": the spool window's Edit
+        # passes its id as the window's text) is kept as Spoolman's number, so every
+        # reader finds the one label, the helper's drawing included (the review of Group
+        # 70b: a job looked "57" up among numbers, found nothing, and took the label off
+        # the queue as no longer in Spoolman).
+        rid = int(rid.strip())
     if isinstance(rid, int):
         if rid < 0:
             return None
@@ -311,6 +318,45 @@ def remove_if(test):
             state.GLOBAL_QUEUE = queue
             _changed()
     return gone
+
+
+def take_printed(items):
+    """A print job printed these labels (items as the job held them, each with the
+    copies it printed): take off the queue what it printed, never more. A label whose
+    copies were raised while the job held it keeps the rest (the review of Group 70b: a
+    card's 🖨️ pressed again while its job printed said "it prints 2 copies now", and the
+    job's report took the whole label off the queue, the added copy with it). Answers
+    (gone, left): the keys taken off, and {key: copies still queued} for the rest. One
+    revision for the whole change."""
+    printed = {}
+    for raw in items if isinstance(items, list) else []:
+        clean = _clean(raw)
+        if clean is not None:
+            key = f"{clean['type']}:{clean['id']}"
+            printed[key] = printed.get(key, 0) + copies_of(clean)
+    gone, left = [], {}
+    with _LOCK:
+        queue, changed = [], False
+        for item in state.GLOBAL_QUEUE:
+            clean = _clean(item)
+            key = None if clean is None else f"{clean['type']}:{clean['id']}"
+            if key not in printed:
+                queue.append(item)
+                continue
+            changed = True
+            rest = copies_of(item) - printed.pop(key)
+            if rest <= 0:
+                gone.append(key)
+                continue
+            new = {k: v for k, v in item.items() if k != "copies"}
+            if rest > 1:
+                new["copies"] = rest
+            queue.append(new)
+            left[key] = rest
+        if changed:
+            state.GLOBAL_QUEUE = queue
+            _changed()
+    return gone, left
 
 
 def set_copies(key, n):

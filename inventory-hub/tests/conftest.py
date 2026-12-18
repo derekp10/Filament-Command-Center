@@ -1417,7 +1417,9 @@ def own_the_queue(page, initial=()):
                     new["copies"] = now
                     held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
                     held["rev"] += 1
-                answer(route, copies=now, at_most=before >= most)
+                # A test's own queue has no print job holding a label (`printing`, the review
+                # of Group 70b: label_jobs.printing_copies).
+                answer(route, copies=now, at_most=before >= most, printing=0)
                 return
             if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
                 reply(route, {"success": False, "error": "bad_copies",
@@ -1436,7 +1438,7 @@ def own_the_queue(page, initial=()):
                     new["copies"] = n
                 held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
                 held["rev"] += 1
-            answer(route, copies=n)
+            answer(route, copies=n, printing=0)
         else:
             route.fallback()
 

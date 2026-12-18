@@ -53,6 +53,11 @@ import label_render  # type: ignore
 INVALIDATE = b"\x00" * 100
 INITIALIZE = b"\x1b\x40"
 RASTER_MODE = b"\x1b\x69\x61\x01"
+# The printer's own words of each label printed, switched on at each job (the review of
+# Group 70b): a go-between counts each label by them, and the switch lasts until the
+# printer is turned off, so a program that switched them off would leave every job of the
+# helper's unsure after its first label. The order of a stream checked on this printer.
+NOTIFY_ON = b"\x1b\x69\x21\x00"
 STATUS_REQUEST = b"\x1b\x69\x53"
 COMPRESSION_TIFF = b"\x4d\x02"
 ZERO_LINE = b"\x5a"
@@ -188,14 +193,14 @@ def _page_head(label, first):
 def job_pages(labels):
     """A print job of these labels (label_render.Label, in order) as the printer's own
     commands, one piece per label: the first opens the job (invalidate, initialize,
-    raster mode), and each ends with its print command, FF, or Control-Z after the last
+    raster mode, the printer's status words on), and each ends with its print command, FF, or Control-Z after the last
     (fed out and cut). Each label is cut off. Joined, the pieces are `job_bytes`."""
     labels = list(labels)
     if not labels:
         raise Unprintable("A print job needs a label.")
     pages = []
     for i, label in enumerate(labels):
-        out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE) if i == 0 else bytearray()
+        out = bytearray(INVALIDATE + INITIALIZE + RASTER_MODE + NOTIFY_ON) if i == 0 else bytearray()
         out += _page_head(label, i == 0)
         for line in page_lines(label):
             out += line
@@ -231,6 +236,8 @@ def decode(stream):
     if b[i:i + 4] != RASTER_MODE:
         raise ValueError("not switched to raster mode")
     i += 4
+    if b[i:i + 4] == NOTIFY_ON:
+        i += 4
     pages, page = [], None
     tiff = False
     while i < len(b):
@@ -314,4 +321,9 @@ def read_status(reply):
         words.append(f"The printer holds {width} mm tape: FCC's labels need {TAPE_MM} mm tape.")
     if r[11] in (0x11, 0x17) and not words:
         words.append(f"The printer holds {media}: FCC's labels need {TAPE_MM} mm tape.")
+    if r[11] == 0xFF and not words:
+        # The printer's own word for a cassette it can't use (the review of Group 70b: it
+        # read as ready, and a job went to it).
+        words.append(f"The printer holds a tape it can't use: FCC's labels need {TAPE_MM} mm laminated "
+                     f"or non-laminated tape.")
     return {"ok": not words, "words": " ".join(words), "width_mm": width, "media": media, "kind": kind}

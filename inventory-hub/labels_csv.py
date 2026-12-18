@@ -26,6 +26,7 @@ import config_loader  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import print_queue_store  # type: ignore
+import label_jobs  # type: ignore
 
 from app_core import app
 
@@ -119,6 +120,10 @@ def get_color_name(item_data):
     # original_color path); a JSON-quoted filament name would otherwise print
     # with literal quotes on the label.
     name = clean_string(item_data.get('name', 'Unknown'))
+    if name is None:
+        # A filament Spoolman holds with no name (and no Original Color): no colour words,
+        # never the word "None" on its label (the review of Group 70b, older than it).
+        return ''
     return _colour_from_name(name, extra) if isinstance(name, str) else name
 
 def get_best_hex(item_data):
@@ -229,12 +234,16 @@ def filament_label_row(raw_data, item_id):
     return row_data
 
 
-def location_label_name(item_id, loc_data):
+def location_label_name(item_id, loc_data, ask_spoolman=True):
     """The name a location label prints: its locations.json row's Name, else the name of
     Spoolman's location of that id, else the id itself (the location CSV's rule; Group
-    70b.2: label_render's callers read it too)."""
+    70b.2: label_render's callers read it too). `ask_spoolman=False` (FCC's own drawing,
+    which reads each source once per call: the review of Group 70b) names a place the file
+    doesn't hold by its id, with no read."""
     if loc_data:
         return loc_data.get('Name', 'Unknown')
+    if not ask_spoolman:
+        return str(item_id)
     sm_url, _ = config_loader.get_api_urls()
     try:
         resp = requests.get(f"{sm_url}/api/v1/location/{item_id}", timeout=2)
@@ -448,16 +457,32 @@ def api_print_batch_csv():
     holds nothing, or one Excel saved with a BOM, keeps its header; two sends of one
     kind take turns; and a send from today's page (`from_queue`) writes only labels
     still in FCC's print queue (print_queue_store), takes off it the ones it wrote or
-    found gone, and names the rest under `not_queued`."""
+    found gone, and names the rest under `not_queued`.
+
+    The review of Group 70b: a label a label job's helper is printing now, or one FCC
+    is unsure of, is that job's, and a send from today's page leaves it out and names
+    it under `in_print_job` (it stays in the queue until the job says it printed);
+    the labels the send writes are its own until it ends (label_jobs.reserve_for_send),
+    so a helper taking a job meanwhile leaves them out, as it does a label sent before
+    it took the job."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         data = {}
+    reserved = []
     with _send_lock(data.get('mode', 'spool')):
-        return _print_batch(data)
+        try:
+            return _print_batch(data, reserved)
+        finally:
+            if reserved:
+                try:
+                    label_jobs.release_send(reserved)
+                except Exception as e:
+                    state.logger.warning(f"Label CSV: couldn't let go of the labels it was writing: {e}")
 
 
-def _print_batch(data):
-    """The send itself, under its kind's lock (api_print_batch_csv)."""
+def _print_batch(data, reserved=None):
+    """The send itself, under its kind's lock (api_print_batch_csv). The queue keys it
+    holds for itself go into `reserved`, which its caller lets go of."""
     ids = data.get('ids', [])
     mode = data.get('mode', 'spool')
     clear_old = data.get('clear_old', False)
@@ -508,6 +533,7 @@ def _print_batch(data):
     gone, unread = [], []
     files = []
     not_queued = []     # folded keys of labels that had left FCC's queue (from_queue)
+    in_print_job = []   # folded keys of labels a label job is printing now (from_queue)
 
     def _answer(success, msg, **more):
         written = list(more.pop('written', []))
@@ -516,6 +542,8 @@ def _print_batch(data):
                             | {_fold(mode, rid) for rids, _why in gone for rid in rids})
             if not_queued:
                 msg = (str(msg or '') + " " + _left_words(mode, not_queued)).strip()
+            if in_print_job:
+                msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job)).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -523,6 +551,7 @@ def _print_batch(data):
                 "files": files}
         if from_queue:
             body["not_queued"] = [rid for key in not_queued for rid in sent_as[key]]
+            body["in_print_job"] = [rid for key in in_print_job for rid in sent_as[key]]
         body.update(more)
         return jsonify(body)
 
@@ -535,6 +564,16 @@ def _print_batch(data):
         copies = _queued_copies(mode)
         not_queued.extend(key for key in order if key not in queued)
         order = [key for key in order if key in queued]
+        qkeys = {key: f"{_queue_type(mode)}:{key[1]}" for key in order if key[0] != 'bad'}
+        try:
+            mine, theirs = label_jobs.reserve_for_send(list(qkeys.values()))
+        except label_jobs.Refused as e:
+            return _answer(False, e.words)
+        if reserved is not None:
+            reserved.extend(mine)
+        theirs = set(theirs)
+        in_print_job.extend(key for key in order if qkeys.get(key) in theirs)
+        order = [key for key in order if qkeys.get(key) not in theirs]
         if not order:
             return _answer(True, "")
 
@@ -1007,6 +1046,17 @@ def _left_words(mode, keys):
                 f"wrote it, or it was taken off), so it wasn't written again.")
     return (f"The labels of {entity}s {_join(names)} had left the print queue already (another send "
             f"wrote them, or they were taken off), so they weren't written again.")
+
+
+def _in_job_words(mode, keys):
+    """The sentence for labels a label job is printing now (the review of Group 70b)."""
+    entity = _KIND_ENTITY.get(mode, 'filament')
+    names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in keys]
+    if len(names) == 1:
+        return (f"{entity.capitalize()} {names[0]}'s label is with a label printer now, so it wasn't written: "
+                f"it leaves the print queue once that print job says it printed.")
+    return (f"The labels of {entity}s {_join(names)} are with a label printer now, so they weren't written: "
+            f"they leave the print queue once that print job says they printed.")
 
 
 # Group 70.1: the words a person reads for each kind of label.

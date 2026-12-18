@@ -195,8 +195,16 @@ const _addQueueCopy = (item, held, scan) => {
                 return;
             }
             if (data.at_most) { most(); return; }
-            showToast(`Added another copy of ${name}'s label: it prints ${data.copies} copies now.`, 'success', 4000);
-            if (scan) _saidFromQr(`🏷️ Another copy of ${name}'s label was queued from its card's QR: it prints ${data.copies} copies now.`);
+            // A print job holding the label prints the copies it was made with; the queue
+            // keeps the rest for after it (the review of Group 70b: "it prints 2 copies
+            // now", and the job took the whole label off the queue when it printed).
+            const printing = Number(data.printing) || 0;
+            const rest = data.copies - printing;
+            const words = (printing > 0 && rest > 0)
+                ? `its print job prints ${printing === 1 ? '1 copy' : `${printing} copies`} now, and ${rest === 1 ? '1 more waits' : `${rest} more wait`} in the print queue for after it.`
+                : `it prints ${data.copies} copies now.`;
+            showToast(`Added another copy of ${name}'s label: ${words}`, 'success', printing > 0 ? 7000 : 4000);
+            if (scan) _saidFromQr(`🏷️ Another copy of ${name}'s label was queued from its card's QR: ${words}`);
         });
 };
 
@@ -207,8 +215,12 @@ const _addQueueCopy = (item, held, scan) => {
 // it. labelPrintNow says what happened, in one set of words.
 window.queueLabelThen = (item) => {
     const { added, sent } = _addLabel(item, false, null);
-    if (!sent) return Promise.resolve({ added, held: true, answered: true });
-    return sent.then((data) => ({
+    // A label this page holds is asked of FCC too: the page's copy of the queue can be a
+    // poll behind (the review of Group 70b: a label printed since the last read was taken
+    // as held, and the print was refused as not in the queue), and FCC's add answers its
+    // own queue, adding the label only when it doesn't hold it.
+    const ask = sent || _queueOp('/api/state/queue/add', { items: [_queueItem(item)] }, null);
+    return ask.then((data) => ({
         added,
         answered: !!data,
         held: !!(data && Array.isArray(data.queue) && data.queue.some(q => _queueKey(q) === _queueKey(item))),
@@ -590,13 +602,16 @@ window.printQueueCSV = () => {
             // Labels that had left FCC's queue before this send (another send wrote
             // them): FCC wrote them no second time, and they leave this list too.
             const notQueued = Array.isArray(res.not_queued) ? res.not_queued : [];
+            // Labels a label printer is printing now: FCC didn't write them, and they stay in
+            // the queue until their print job says they printed (the review of Group 70b).
+            const inJob = Array.isArray(res.in_print_job) ? res.in_print_job : [];
             let left;
             if (Array.isArray(res.written)) left = res.written.concat(gone.map(g => g.id), notQueued);
             else left = res.success ? ids : [];
             left.forEach(id => leaving.add(_queueKey({ type: mode, id })));
             // res.msg names the file and every label that left unwritten; the server
             // logs each outcome itself.
-            if (res.success && !gone.length && !notQueued.length
+            if (res.success && !gone.length && !notQueued.length && !inJob.length
                     && !(res.files || []).some(f => f && f.emptied === false)) {
                 showToast(`✅ ${res.msg || `${QUEUE_NOUNS[mode] || mode} labels saved`}`, 'success', 4000);
             } else if (res.success) {

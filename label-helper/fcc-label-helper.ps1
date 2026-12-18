@@ -295,12 +295,24 @@ function Get-QueueProblem {
   return ''
 }
 
+function Get-WaitingJobs {
+  # How many jobs in the printer's Windows queue are still to print: never one Windows keeps
+  # after printing it ("Keep printed documents") or is deleting, nor one just printed (the
+  # review of Group 70b: they counted as waiting, and with kept documents the helper took no
+  # job again).
+  try {
+    return @($queue.GetPrintJobInfoCollection() | Where-Object {
+      -not ($_.IsCompleted -or $_.IsPrinted -or $_.IsDeleted -or $_.IsDeleting) }).Count
+  } catch { return [int]$queue.NumberOfJobs }
+}
+
 function Get-PrinterProblem {
   # Why the printer can't take a job now, in words; '' when it can.
   $queue.Refresh()
   $problem = Get-QueueProblem
   if ($problem) { return $problem }
-  if ($queue.NumberOfJobs -gt 0) { return ("{0} other print job(s) are waiting in its Windows queue" -f $queue.NumberOfJobs) }
+  $n = Get-WaitingJobs
+  if ($n -gt 0) { return ("{0} other print job(s) are waiting in its Windows queue" -f $n) }
   return ''
 }
 
@@ -447,6 +459,10 @@ function Wait-Printed([int]$jobId, $fccJob, [int]$before, [int]$total, [int]$cou
         try { $job.Cancel() } catch { }
         return @{ printed = $null; words = ("FCC stopped the job while Windows was printing it, so it was cancelled: {0}" -f $heard.stop) }
       }
+      if ($heard.quiet) {
+        Say ("Job {0}: FCC turned away the helper's word of how far it has got ({1}), so the helper sends no more of them and lets Windows finish it." -f $fccJob.id, $heard.quiet)
+        $fccJob = $null
+      }
     }
     Start-Sleep -Milliseconds 500
   }
@@ -544,7 +560,8 @@ function Get-QueueBusy {
   # Windows printing on the same printer, in words; '' when no printer is named or none waits.
   if (-not $queue) { return '' }
   $queue.Refresh()
-  if ($queue.NumberOfJobs -gt 0) { return ("{0} print job(s) are waiting in its Windows queue" -f $queue.NumberOfJobs) }
+  $n = Get-WaitingJobs
+  if ($n -gt 0) { return ("{0} print job(s) are waiting in its Windows queue" -f $n) }
   return ''
 }
 
@@ -554,7 +571,9 @@ function Open-UsbPrinter {
   $paths = @([FccUsbPrint]::Paths() | Where-Object { $_ -match 'vid_04f9' })
   if ($usbDevice) { $paths = @($paths | Where-Object { $_ -like ('*' + $usbDevice + '*') }) }
   if ($paths.Count -eq 0) { throw 'no Brother label printer is on and plugged into this PC by USB' }
-  if ($paths.Count -gt 1) { throw ("{0} Brother printers are plugged in: name the one to use in the usb_device setting" -f $paths.Count) }
+  if ($paths.Count -gt 1) {
+    throw ("{0} Brother printers are plugged in: name the one to use in the usb_device setting, by any part of its device path that the others' don't share: {1}" -f $paths.Count, ($paths -join '; '))
+  }
   $script:usbPath = $paths[0]
   try { return [FccUsbPrint]::Open($paths[0]) }
   catch { throw ("Windows didn't let the helper open it ({0})" -f $_.Exception.GetBaseException().Message) }
@@ -576,17 +595,21 @@ function Send-Progress($job, [int]$printed, [int]$of, [string]$held = '') {
   # Tells FCC how far a job the helper is printing has got, and why Windows is holding it ('' when
   # it isn't), so a long job never turns unsure while it prints, and the print queue window's job
   # list shows it. Answers @{} to go on; @{ cancel = $true } when a person cancelled the job in
-  # FCC while Windows held it (the helper cancels it there, and reports how it ended); or
-  # @{ stop = <FCC's words> } when FCC refused the word (the job is no longer the helper's: a
-  # person said it printed, or printed it again): the helper sends no more of it. FCC not
-  # answering is no refusal: the printing goes on.
+  # FCC while Windows held it (the helper cancels it there, and reports how it ended);
+  # @{ stop = <FCC's words> } when FCC says the job is no longer the helper's (not_taken: a
+  # person said it printed, or printed it again; old_attempt: an earlier try's word): the
+  # helper sends no more of it; or @{ quiet = <FCC's words> } for any other refusal (its token
+  # made again, say): the helper sends no more words of how far it has got, and lets the job
+  # finish (the review of Group 70b: any refusal cancelled the Windows job). FCC not answering
+  # is no refusal: the printing goes on.
   if (-not $job) { return @{} }
   $answer = $null
   try { $answer = Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) @{ attempt = $job.attempt; printed = $printed; of = $of; held = $held } 5 }
   catch {
     $words = [string]$_
     if ($words -like "FCC didn't answer*") { return @{} }
-    return @{ stop = $words }
+    if (@('not_taken', 'old_attempt') -contains $script:fccError) { return @{ stop = $words } }
+    return @{ quiet = $words }
   }
   if ($answer -and $answer.cancel -eq $true) { return @{ cancel = $true } }
   return @{}
@@ -628,26 +651,39 @@ function Send-Commands($h, $answer) {
       $r = [FccUsbPrint]::Read($h, 32, 1000)
       if ($r.Length -lt 32) { continue }
       $until = (Get-Date).AddSeconds($(if ($printedIt) { $readyWaitS } else { $labelWaitS }))
+      if ($r[18] -eq 1) {
+        # Printing completed: the label printed, whatever else the status says (the review of
+        # Group 70b: an error bit on it read as nothing printed). The job goes on only once the
+        # printer says it is waiting to receive again, the last label too, so nothing is sent
+        # while it still feeds and cuts (or readyWaitS passes).
+        if (-not $printedIt) {
+          $printedIt = $true
+          $done++
+          if ($i -lt $count - 1) {
+            $heard = Send-Progress $job $done $count
+            if ($heard.stop) { return @{ printed = $null; words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $count, $heard.stop) } }
+            if ($heard.cancel) { return @{ printed = $null; words = ("you cancelled it in FCC after {0} of {1} labels printed, so the helper sent no more" -f $done, $count) } }
+            if ($heard.quiet) {
+              Say ("Job {0}: FCC turned away the helper's word of how far it has got ({1}), so the helper sends no more of them and prints the rest." -f $job.id, $heard.quiet)
+              $job = $null
+            }
+          }
+        }
+        $until = (Get-Date).AddSeconds($readyWaitS)
+        continue
+      }
+      if ($printedIt -and $r[18] -eq 6 -and $r[19] -eq 0) { break }      # waiting to receive: the next label
       if ($r[18] -eq 2 -or $r[8] -ne 0 -or $r[9] -ne 0) {
+        if ($done -eq $count) { break }                                  # after the last label printed
         $hex = ConvertTo-Hex $r
         if ($done -eq 0) { return @{ printed = $false; words = 'it stopped before a label printed'; printer_status = $hex } }
         return @{ printed = $null; words = ("it stopped after printing {0} of {1} labels" -f $done, $count); printer_status = $hex }
       }
       if ($r[18] -eq 4) {
+        if ($done -eq $count) { break }
         if ($done -eq 0) { return @{ printed = $false; words = 'the printer was turned off before a label printed' } }
         return @{ printed = $null; words = ("the printer was turned off after printing {0} of {1} labels" -f $done, $count) }
       }
-      if ($r[18] -eq 1 -and -not $printedIt) {
-        $printedIt = $true
-        $done++
-        if ($i -eq $count - 1) { break }
-        $heard = Send-Progress $job $done $count
-        if ($heard.stop) { return @{ printed = $null; words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $count, $heard.stop) } }
-        if ($heard.cancel) { return @{ printed = $null; words = ("you cancelled it in FCC after {0} of {1} labels printed, so the helper sent no more" -f $done, $count) } }
-        $until = (Get-Date).AddSeconds($readyWaitS)
-        continue
-      }
-      if ($printedIt -and $r[18] -eq 6 -and $r[19] -eq 0) { break }      # waiting to receive: the next label
     }
     if (-not $printedIt) {
       $earlier = if ($done) { (" (the {0} before it printed)" -f $done) } else { '' }
@@ -659,17 +695,26 @@ function Send-Commands($h, $answer) {
 
 # --- FCC --------------------------------------------------------------------------
 function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
-  # FCC's answer as an object, or throws with FCC's own words when it refused.
+  # FCC's answer as an object, or throws with FCC's own words when it refused; the refusal's
+  # code (FCC's `error`) is left in $script:fccError. An answer FCC gives while it can't read
+  # its own files for a moment (HTTP 503) is no refusal: its words start "FCC didn't answer
+  # just now", as when FCC is down, so a report waits to be sent again.
+  $script:fccError = ''
   $json = ($body | ConvertTo-Json -Compress -Depth 5)
   try {
     return Invoke-RestMethod -Method Post -Uri ($fcc + $path) -Headers @{ Authorization = "Bearer $token" } `
       -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec $timeoutS
   } catch {
     $words = $null
+    $code = ''
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-      try { $words = ($_.ErrorDetails.Message | ConvertFrom-Json).msg } catch { }
+      try { $o = ($_.ErrorDetails.Message | ConvertFrom-Json); $words = $o.msg; $code = [string]$o.error } catch { }
     }
+    $status = 0
+    try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+    if ($words -and $status -eq 503) { $words = ("FCC didn't answer just now: {0}" -f $words) }
     if (-not $words) { $words = ("FCC didn't answer at {0} ({1})" -f $fcc, $_.Exception.Message) }
+    $script:fccError = $code
     throw $words
   }
 }
@@ -755,7 +800,24 @@ function Invoke-CommandsRound {
   } finally { $h.Dispose() }
 }
 
+function Enter-OnlyHelper {
+  # One copy of the helper for one printer on this PC (the review of Group 70b): two would
+  # share its USB device, and one's status request could land in the other's job. Exits with
+  # words when another copy runs. The name comes from the settings that pick the printer.
+  $sha = [System.Security.Cryptography.SHA1]::Create()
+  $id = ('{0}|{1}|{2}' -f $send, $usbDevice, $printerName).ToLowerInvariant()
+  $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object { $_.ToString('x2') })
+  $script:onlyHelper = New-Object System.Threading.Mutex($false, ('Local\FccLabelHelper-' + $hash))
+  $mine = $false
+  try { $mine = $script:onlyHelper.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+  if (-not $mine) {
+    Say 'Another copy of the helper is running for this printer on this PC: stop it first (Ctrl+C in its window), then run this one again.'
+    exit 3
+  }
+}
+
 if ($Check -and $send -eq 'commands') {
+  Enter-OnlyHelper
   Say ("Settings: {0}; FCC at {1}; it sends the printer's own commands over USB" -f $Settings, $fcc)
   $problem = ''; $hex = ''; $h = $null
   try {
@@ -795,6 +857,7 @@ if ($Check) {
   exit 0
 }
 
+Enter-OnlyHelper
 if ($send -eq 'commands') {
   Say ("FCC's label helper: printing FCC's labels with the printer's own commands, over USB, for FCC at {0}. Ctrl+C stops it." -f $fcc)
 } else {
