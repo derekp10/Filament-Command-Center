@@ -879,7 +879,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             // that double click reaches nothing behind it.
             if (e && e.detail) shield();
             _closeStop(how);
-            if (body) _postJobAct(jid, 'cancel', body, _rowOf(jid));
+            if (body) _postJobAct(jid, 'cancel', body, _rowOf(jid)).then(() => _keyboardAfterStop(jid));
         };
         const on = (sel, fn) => { const b = handle.panel.querySelector(sel); if (b) b.addEventListener('click', fn); };
         on('[data-ls="keep"]', armed(answer('keep', { take_off: false })));
@@ -889,6 +889,22 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         q.onKey = (e) => _stopKey(q, e);
         document.addEventListener('keydown', q.onKey, true);
         return handle;
+    }
+
+    // A stop was answered: the answer is gone, and so is the job's Cancel (a job being
+    // stopped has none), so the keyboard would be left on the page. It goes to the job's next
+    // button, else the window's 🖨️ Print labels, as a row of the queue that went by itself
+    // hands it on (inv_queue.js); never when the person has put it somewhere since.
+    function _keyboardAfterStop(jid) {
+        const a = document.activeElement;
+        if (a && a !== document.body && a.isConnected) return;
+        const row = _rowOf(jid);
+        let btn = row ? Array.from(row.querySelectorAll('button')).find((b) => !b.disabled) || null : null;
+        if (!btn) {
+            const go = document.getElementById('btn-queue-print');
+            btn = go && !go.disabled && go.offsetParent !== null ? go : null;
+        }
+        if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
     }
 
     // The jobs were read again while the question is up: its words follow its job, and a

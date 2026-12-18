@@ -269,6 +269,27 @@ def test_the_question_keeps_the_keyboard_and_enter_presses_the_answer_it_is_on(i
     no_errors(page)
 
 
+def test_an_answer_hands_the_keyboard_to_print_labels_never_to_the_page(isolated_page):
+    """The answer pressed from the keyboard goes with the question, and the job being stopped has
+    no Cancel any more: the keyboard goes to the window's 🖨️ Print labels, as a queue row that
+    went by itself hands it on, so the next Tab or Enter stays in the window."""
+    page = _board(isolated_page, [dict(S57, copies=3)])
+    job = _fjob(flight=_fl())
+    _jobs(page, [job])
+    page.locator(JOBS + ' [data-lj-act="cancel"]').focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector(PANEL)
+    _wait_focus(page, "keep")
+    page.wait_for_timeout(750)                  # past the double press the opening Enter guards
+    _answer(page, dict(job, cancel_asked=1000))
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => window.__toasts.length > 0")
+    assert _cancels(page) == [{"take_off": False}]
+    page.wait_for_function("() => document.activeElement && document.activeElement.id === 'btn-queue-print'",
+                           timeout=3000)
+    no_errors(page)
+
+
 def test_a_double_enter_on_cancel_presses_nothing_in_the_question(isolated_page):
     """The second Enter of a double Enter on the job's Cancel lands on the question, which opens on
     Stop: keep them in the print queue: it presses nothing for a moment."""
