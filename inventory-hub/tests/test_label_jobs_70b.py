@@ -989,3 +989,142 @@ def test_a_report_says_printed_true_false_or_null(client):
         r = client.post(f"/api/label_jobs/{job['id']}/report", json=body, headers=_auth(printer))
         assert r.status_code == 400 and r.get_json()["error"] == "bad_report", body
     assert _jobs(client)[job["id"]]["state"] == "taken"
+
+
+# --- a job Windows holds (2026-12-17) -------------------------------------------------------
+# Derek: "canceling a print that came from windows might be a bad idea ... letting them know
+# theres a pending print and let them decide". The helper never cancels a Windows job by itself:
+# its word says why Windows holds one, the job list shows it with a Cancel, and a person's Cancel
+# reaches the helper as FCC's answer to its next word.
+
+def _held_word(client, printer, job, held, printed=0, of=2):
+    body = {"attempt": job["attempt"], "printed": printed, "of": of, "held": held}
+    return client.post(f"/api/label_jobs/{job['id']}/progress", json=body, headers=_auth(printer))
+
+
+def _held_job(client, printer, keys=("spool:57", "spool:58")):
+    _queue(*[(k.split(":")[0], int(k.split(":")[1])) for k in keys])
+    _make(client, printer, *keys)
+    return _next(client, printer)
+
+
+def test_a_job_windows_holds_says_why_once_in_the_activity_log_and_in_the_list(client, clock, logs):
+    printer = _add(client, "Computer <b>room</b>")
+    job = _held_job(client, printer)
+    r = _held_word(client, printer, job, "the printer is <off> or unplugged")
+    assert r.status_code == 200 and r.get_json()["cancel"] is False
+    seen = _jobs(client)[job["id"]]
+    assert seen["state"] == "taken" and seen["held"] == "the printer is <off> or unplugged"
+    assert seen["held_since"] == clock["t"] and seen["cancel_asked"] is None
+    lines = [m for m, *_ in logs if m.startswith("⏸️")]
+    assert lines == ["⏸️ Windows is holding 2 labels (#57 and #58) for label printer “Computer &lt;b&gt;room&lt;/b&gt;”: "
+                     "The printer is &lt;off&gt; or unplugged. They print once it is ready, or press Cancel on the job "
+                     "in the print queue window to cancel them."]
+    clock["t"] += 10
+    _held_word(client, printer, job, "the printer is <off> or unplugged")
+    assert len([m for m, *_ in logs if m.startswith("⏸️")]) == 1, "said once, not at every word"
+    assert _jobs(client)[job["id"]]["held_since"] == clock["t"] - 10, "held since its first word"
+    # Windows prints it once the printer is back: the list no longer says it is held.
+    _held_word(client, printer, job, "", printed=1)
+    seen = _jobs(client)[job["id"]]
+    assert seen["held"] == "" and seen["held_since"] is None
+    # A word from the printer's own commands (no `held`) is no hold either.
+    assert _progress(client, printer, job, 1, 2).get_json()["job"]["held"] == ""
+
+
+def test_a_job_its_helper_is_printing_has_no_cancel(client, clock):
+    """Only a job Windows is holding can be cancelled: one its helper is printing would stop
+    part-way, and FCC couldn't tell which labels came out."""
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    r = client.post(f"/api/label_jobs/{job['id']}/cancel")
+    assert r.status_code == 409 and r.get_json()["error"] == "not_cancellable"
+    assert _jobs(client)[job["id"]]["state"] == "taken"
+
+
+def test_a_persons_cancel_of_a_held_job_reaches_its_helper_which_says_how_it_ended(client, clock, logs):
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    _held_word(client, printer, job, "the printer is out of tape")
+    r = client.post(f"/api/label_jobs/{job['id']}/cancel")
+    assert r.status_code == 200
+    asked = r.get_json()["job"]
+    assert asked["state"] == "taken" and asked["cancel_asked"] == clock["t"]
+    assert asked["words"] == "You cancelled it: its helper cancels it in Windows' print queue."
+    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58), which "
+                            "Windows was holding") for m, *_ in logs)
+    assert client.post(f"/api/label_jobs/{job['id']}/cancel").status_code == 200, "a second press changes nothing"
+    assert len([m for m, *_ in logs if m.startswith("🖨️ You cancelled")]) == 1
+    # The helper's next word hears it, cancels the job in Windows and reports: nothing printed.
+    clock["t"] += 10
+    r = _held_word(client, printer, job, "the printer is out of tape")
+    assert r.status_code == 200 and r.get_json()["cancel"] is True
+    assert len([m for m, *_ in logs if m.startswith("⏸️")]) == 1, "no hold is said after the Cancel"
+    r = _report(client, printer, job, printed=False,
+                words="you cancelled it in FCC, so the helper cancelled it in Windows' print queue before it printed")
+    assert r.status_code == 200
+    done = _jobs(client)[job["id"]]
+    assert done["state"] == "cancelled" and done["held"] == ""
+    assert done["words"] == "Cancelled while Windows was holding it: it didn't print."
+    assert _queued() == ["spool:57", "spool:58"], "its labels stay in the print queue"
+    assert any("its helper cancelled it in Windows' print queue before it printed" in m for m, *_ in logs)
+    assert client.post(f"/api/label_jobs/{job['id']}/again").status_code == 200, "and can be printed again"
+
+
+def test_a_held_job_that_printed_before_the_cancel_reached_its_helper_counts_as_printed(client, clock, logs):
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    _held_word(client, printer, job, "the printer is off or unplugged")
+    client.post(f"/api/label_jobs/{job['id']}/cancel")
+    r = _report(client, printer, job, printed=True)
+    assert r.status_code == 200 and sorted(r.get_json()["removed"]) == ["spool:57", "spool:58"]
+    done = _jobs(client)[job["id"]]
+    assert done["state"] == "printed" and done["words"] == "Printed before your Cancel reached its helper."
+    assert any(m.endswith("#57 and #58 (before your Cancel reached its helper).") for m, *_ in logs)
+
+
+def test_a_cancel_that_may_have_come_too_late_is_one_fcc_asks_about(client, clock):
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    _held_word(client, printer, job, "Windows stopped printing it after 1 of its 2 labels, and doesn't say why", 1)
+    client.post(f"/api/label_jobs/{job['id']}/cancel")
+    _report(client, printer, job, printed=None, words=(
+        "you cancelled it in FCC while Windows was printing it, so the helper cancelled it in Windows' print "
+        "queue: some of its labels may have printed"))
+    done = _jobs(client)[job["id"]]
+    assert done["state"] == "unsure" and done["held"] == ""
+    assert _queued() == ["spool:57", "spool:58"]
+
+
+def test_a_cancel_its_helper_never_hears_says_to_check_windows_print_queue(client, clock, logs):
+    """The helper went quiet after the Cancel (closed, or the PC off): Windows may still hold the
+    job and print it once the printer is back, so FCC says to check there."""
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    _held_word(client, printer, job, "the printer is off or unplugged")
+    client.post(f"/api/label_jobs/{job['id']}/cancel")
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    seen = _jobs(client)[job["id"]]
+    assert seen["state"] == "unsure" and seen["held"] == ""
+    assert seen["words"] == ("You cancelled it while Windows was holding it, and its helper hasn't said within 10 "
+                             "minutes whether it did: Windows' print queue may still hold it, so check there.")
+    assert any("Windows' print queue may still hold them: check there" in m for m, *_ in logs)
+    # Its helper comes back and hears the Cancel at its next word.
+    r = _held_word(client, printer, job, "the printer is off or unplugged")
+    assert r.get_json()["cancel"] is True
+    assert r.get_json()["job"]["state"] == "taken"
+    assert r.get_json()["job"]["words"] == "You cancelled it: its helper cancels it in Windows' print queue."
+
+
+def test_a_hold_and_a_cancel_are_kept_across_a_restart_and_a_new_try_starts_with_neither(client, clock):
+    printer = _add(client, "Computer room")
+    job = _held_job(client, printer)
+    _held_word(client, printer, job, "the printer is off or unplugged")
+    client.post(f"/api/label_jobs/{job['id']}/cancel")
+    _restart()
+    kept = _jobs(client)[job["id"]]
+    assert kept["held"] == "the printer is off or unplugged" and kept["cancel_asked"] == clock["t"]
+    _report(client, printer, job, printed=False, words="you cancelled it in FCC")
+    assert client.post(f"/api/label_jobs/{job['id']}/again").status_code == 200
+    retry = _next(client, printer)
+    assert retry["held"] == "" and retry["cancel_asked"] is None and retry["held_since"] is None

@@ -6,7 +6,10 @@
 # the job printed, and tells FCC. Labels leave FCC's print queue only once it says they printed;
 # a job that couldn't print keeps its labels queued, with the reason in FCC's Activity Log.
 # While Windows prints a long job, FCC hears every minute how far it has got, so FCC never
-# takes a job it is still printing for one whose helper went quiet.
+# takes a job it is still printing for one whose helper went quiet. It never cancels a job in
+# Windows' print queue by itself: when Windows holds one (the printer off or out of tape, the job
+# paused, another job ahead of it), FCC hears why and shows it with a Cancel, and a person decides
+# there, or in Windows' print queue.
 # While the printer isn't ready (off, unplugged, paused, an error), it takes no job: it tells
 # FCC why instead, and FCC's Settings shows it.
 #
@@ -61,13 +64,18 @@ $usbDevice = [string]$cfg.usb_device
 # How long it waits, in seconds. With the printer's own commands: for the printer's word after it
 # sends a label, each word starting the wait again (a label prints in about 7); and once the
 # printer says a label printed, for its word that it is ready for the next, before it sends the
-# next anyway. Through Windows' driver: for a job Windows holds without printing it, before it
-# cancels it (a job Windows is printing is waited for, up to that and labelWaitS a label). And
-# how often FCC hears how far a job Windows prints has got.
+# next anyway. Through Windows' driver: how long Windows may sit on a job without printing it,
+# saying nothing of why, before FCC hears that Windows is holding it (a reason Windows gives is
+# said at once); how long a job may print, past that and labelWaitS a label, before FCC hears it
+# is taking longer than its labels should; how often FCC hears how far a job Windows prints has
+# got; and how often it hears that Windows still holds one, so a person's Cancel there reaches
+# the helper soon. The helper never cancels a job in Windows' print queue by itself.
 $labelWaitS = 30
 $readyWaitS = 5
-$heldWaitS = 120
+$heldAfterS = 30
+$slowAfterS = 120
 $progressEveryS = 60
+$heldEveryS = 10
 if ($send -ne 'driver' -and $send -ne 'commands') {
   Say "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)."
   exit 2
@@ -275,16 +283,41 @@ if ($printerName) {
 }
 
 # --- the printer ------------------------------------------------------------------
-function Get-PrinterProblem {
-  # Why the printer can't take a job now, in words; '' when it can.
-  $queue.Refresh()
+function Get-QueueProblem {
+  # What Windows says is wrong with the printer, in words, from its print queue as last
+  # refreshed; '' when nothing.
   if ($queue.IsOffline -or $queue.IsNotAvailable) { return 'it is off or unplugged' }
   if ($queue.IsPaused) { return "its Windows print queue is paused" }
   if ($queue.IsOutOfPaper) { return 'it is out of tape' }
   if ($queue.IsPaperJammed -or $queue.HasPaperProblem) { return 'it reports a tape problem' }
   if ($queue.IsDoorOpened) { return 'its cover is open' }
   if ($queue.IsInError) { return ("it reports a problem ({0})" -f $queue.QueueStatus) }
+  return ''
+}
+
+function Get-PrinterProblem {
+  # Why the printer can't take a job now, in words; '' when it can.
+  $queue.Refresh()
+  $problem = Get-QueueProblem
+  if ($problem) { return $problem }
   if ($queue.NumberOfJobs -gt 0) { return ("{0} other print job(s) are waiting in its Windows queue" -f $queue.NumberOfJobs) }
+  return ''
+}
+
+function Get-HeldWhy($job) {
+  # Why Windows holds a job, in words: what Windows says of the job, then of its printer, then
+  # the jobs ahead of it; '' when Windows says nothing of why.
+  if ($job.IsPaperOut) { return 'the printer is out of tape' }
+  if ($job.IsOffline) { return 'the printer is off or unplugged' }
+  if ($job.IsPaused) { return "the job is paused in Windows' print queue" }
+  if ($job.IsUserInterventionRequired) { return 'Windows says the printer needs attention' }
+  if ($job.IsBlocked) { return 'Windows says the job is blocked' }
+  if ($job.IsInError) { return ("Windows reports a problem with the job ({0})" -f $job.JobStatus) }
+  $problem = Get-QueueProblem
+  if ($problem) { return ($problem -replace '^its ', "the printer's " -replace '^it ', 'the printer ') }
+  $ahead = [int]$job.PositionInPrintQueue - 1
+  if ($ahead -eq 1) { return "another print job is ahead of it in Windows' print queue" }
+  if ($ahead -gt 1) { return ("{0} other print jobs are ahead of it in Windows' print queue" -f $ahead) }
   return ''
 }
 
@@ -348,52 +381,83 @@ function Wait-Printed([int]$jobId, $fccJob, [int]$before, [int]$total, [int]$cou
   # printed $true; $false when Windows printed none of it; $null when it may have printed some;
   # with words. While Windows prints it, FCC hears every progressEveryS seconds how far the FCC
   # job has got (the pages Windows says it printed, after `before` its earlier sizes printed, of
-  # `total`). A job Windows holds without printing it (paused, or waiting for the printer) for
-  # heldWaitS is cancelled, so it never prints later by surprise. One Windows is printing is
-  # waited for, up to heldWaitS and labelWaitS a label: before, every job was cancelled after two
-  # minutes, and one of about 20 labels or more could be cut off while it printed.
+  # `total`). It never cancels the job by itself (Derek, 2026-12-17: "canceling a print that came
+  # from windows might be a bad idea ... letting them know theres a pending print and let them
+  # decide"). When Windows holds it (Windows says why; it hasn't moved on for heldAfterS, saying
+  # nothing of why; or it has printed past slowAfterS and labelWaitS a label), FCC hears why at
+  # once and every heldEveryS seconds after, and its print queue window shows it with a Cancel.
+  # A person's Cancel there comes back as FCC's answer: the helper cancels the job in Windows'
+  # print queue and reports how it ended. FCC refusing its word (the job is no longer the
+  # helper's: a person said it printed, or printed it again) cancels it too. A person who
+  # cancels it in Windows' print queue is heard as such, and a job that leaves the queue while
+  # Windows held it, never seen printing, is one FCC asks about.
   $start = Get-Date
   $moved = $start                     # when Windows last showed the job going on
-  $said = $start                      # when FCC last heard how far it has got
+  $said = $start                      # when FCC last heard of it
   $seen = ''
   $printing = $false                  # Windows was seen printing it
+  $held = ''                          # why Windows holds it, as the helper last said
+  $wasHeld = $false                   # Windows held it at some point
+  $deleting = $false                  # Windows was seen deleting it: cancelled in its print queue
+  $labelWords = if ($count -eq 1) { 'one label' } else { "its $count labels" }
   while ($true) {
     try { $queue.Refresh() }
     catch { return @{ printed = $null; words = ("the helper lost sight of the job in Windows' print queue ({0})" -f $_.Exception.Message) } }
     $job = $null
-    try { $job = $queue.GetJob($jobId) } catch { return @{ printed = $true } }      # gone from the queue: printed
-    $job.Refresh()
+    try { $job = $queue.GetJob($jobId); $job.Refresh() } catch { $job = $null }
+    if ($job -and ($job.IsPrinted -or $job.IsCompleted)) { return @{ printed = $true } }
+    if ($job -and $job.IsDeleting) { $deleting = $true }
+    if (-not $job -or $job.IsDeleted) {
+      # Gone from the queue: printed, unless Windows was seen deleting it, or it was holding it
+      # and never seen printing it.
+      if ($deleting -and $printing) { return @{ printed = $null; words = "the job was cancelled in Windows' print queue while Windows was printing it: some of its labels may have printed" } }
+      if ($deleting) { return @{ printed = $false; words = "the job was cancelled in Windows' print queue before it printed" } }
+      if ($wasHeld -and -not $printing) { return @{ printed = $null; words = "the job left Windows' print queue while Windows was holding it, and Windows didn't say it printed it: a person may have cancelled it there" } }
+      return @{ printed = $true }
+    }
     $pages = [int]$job.NumberOfPagesPrinted
     if ($job.IsPrinting -or $pages -gt 0) { $printing = $true }
-    if ($job.IsInError -or $job.IsPaperOut -or $job.IsOffline -or $job.IsBlocked -or $job.IsUserInterventionRequired) {
-      $why = if ($job.IsPaperOut) { 'the printer ran out of tape' } elseif ($job.IsOffline) { 'the printer went off or was unplugged' } else { ("Windows reports a problem with the job ({0})" -f $job.JobStatus) }
-      try { $job.Cancel() } catch { }
-      if ($printing) { return @{ printed = $null; words = ("{0} while Windows was printing the job, so it was cancelled: some of its labels may have printed" -f $why) } }
-      return @{ printed = $false; words = ("{0}, so the job was cancelled" -f $why) }
-    }
-    if ($job.IsDeleted -or $job.IsPrinted -or $job.IsCompleted) { return @{ printed = $true } }
     $now = Get-Date
     $state = '{0}|{1}|{2}' -f $job.IsPrinting, $job.IsSpooling, $pages
     if ($state -ne $seen) { $seen = $state; $moved = $now }
-    if ($fccJob -and ($now - $said).TotalSeconds -ge $progressEveryS) {
-      $said = $now
-      $why = Send-Progress $fccJob ($before + $pages) $total
-      if ($why) {
-        try { $job.Cancel() } catch { }
-        return @{ printed = $null; words = ("FCC stopped the job while Windows was printing it, so it was cancelled: {0}" -f $why) }
+    $why = ''
+    if (-not $deleting) {
+      $why = Get-HeldWhy $job
+      if (-not $why -and -not $job.IsPrinting -and ($now - $moved).TotalSeconds -ge $heldAfterS) {
+        $why = if ($pages -gt 0) { ("Windows stopped printing it after {0} of {1}, and doesn't say why" -f $pages, $labelWords) } else { "Windows hasn't started printing it, and doesn't say why" }
+      }
+      if (-not $why -and ($now - $start).TotalSeconds -ge ($slowAfterS + $labelWaitS * $count)) {
+        $why = ("Windows has been printing it for longer than {0} should take" -f $labelWords)
       }
     }
-    if (-not $job.IsPrinting -and ($now - $moved).TotalSeconds -ge $heldWaitS) {
-      try { $job.Cancel() } catch { }
-      if ($printing) { return @{ printed = $null; words = 'Windows stopped printing the job and held it, so it was cancelled: some of its labels may have printed' } }
-      return @{ printed = $false; words = 'Windows held the job without printing it, so it was cancelled' }
+    if ($why) { $wasHeld = $true }
+    $changed = $why -ne $held
+    if ($changed) {
+      $id = if ($fccJob) { $fccJob.id } else { $jobId }
+      if ($why) { Say ("Job {0}: Windows is holding it: {1}. It prints once the printer is ready; to cancel it, press Cancel on it in FCC's print queue window, or cancel it in Windows' print queue." -f $id, $why) }
+      else { Say ("Job {0}: Windows isn't holding it any more." -f $id) }
+      $held = $why
     }
-    if (($now - $start).TotalSeconds -ge ($heldWaitS + $labelWaitS * $count)) {
-      try { $job.Cancel() } catch { }
-      return @{ printed = $null; words = ("Windows was still printing the job after {0} minutes, so it was cancelled: some of its labels may have printed" -f [int][Math]::Round(($now - $start).TotalMinutes)) }
+    $due = if ($why) { $heldEveryS } else { $progressEveryS }
+    if ($fccJob -and ($changed -or ($now - $said).TotalSeconds -ge $due)) {
+      $said = $now
+      $heard = Send-Progress $fccJob ($before + $pages) $total $why
+      if ($heard.cancel) { return (Stop-WindowsJob $job $printing 'you cancelled it in FCC') }
+      if ($heard.stop) {
+        try { $job.Cancel() } catch { }
+        return @{ printed = $null; words = ("FCC stopped the job while Windows was printing it, so it was cancelled: {0}" -f $heard.stop) }
+      }
     }
     Start-Sleep -Milliseconds 500
   }
+}
+
+function Stop-WindowsJob($job, [bool]$printing, [string]$why) {
+  # Cancels a job in Windows' print queue because a person asked (`why`), and answers its report.
+  try { $job.Cancel() }
+  catch { return @{ printed = $null; words = ("{0}, but Windows didn't let the helper cancel it in its print queue ({1}): it may still print, so check there" -f $why, $_.Exception.GetBaseException().Message) } }
+  if ($printing) { return @{ printed = $null; words = ("{0} while Windows was printing it, so the helper cancelled it in Windows' print queue: some of its labels may have printed" -f $why) } }
+  return @{ printed = $false; words = ("{0}, so the helper cancelled it in Windows' print queue before it printed" -f $why) }
 }
 
 function Stop-Labels([int]$before, [int]$total, [string]$why) {
@@ -508,19 +572,24 @@ function Read-PrinterStatus($h) {
   return $null
 }
 
-function Send-Progress($job, [int]$printed, [int]$of) {
-  # Tells FCC how far a job the helper is printing has got, so a long job never turns unsure
-  # while it prints, and the print queue window's job list shows it. Answers '' to go on, or
-  # FCC's words when it refused (a person said the job printed, or printed it again): the helper
-  # then sends no more of it. FCC not answering is no refusal: the printing goes on.
-  if (-not $job) { return '' }
-  try { [void](Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) @{ attempt = $job.attempt; printed = $printed; of = $of } 5) }
+function Send-Progress($job, [int]$printed, [int]$of, [string]$held = '') {
+  # Tells FCC how far a job the helper is printing has got, and why Windows is holding it ('' when
+  # it isn't), so a long job never turns unsure while it prints, and the print queue window's job
+  # list shows it. Answers @{} to go on; @{ cancel = $true } when a person cancelled the job in
+  # FCC while Windows held it (the helper cancels it there, and reports how it ended); or
+  # @{ stop = <FCC's words> } when FCC refused the word (the job is no longer the helper's: a
+  # person said it printed, or printed it again): the helper sends no more of it. FCC not
+  # answering is no refusal: the printing goes on.
+  if (-not $job) { return @{} }
+  $answer = $null
+  try { $answer = Invoke-Fcc ("/api/label_jobs/{0}/progress" -f $job.id) @{ attempt = $job.attempt; printed = $printed; of = $of; held = $held } 5 }
   catch {
     $words = [string]$_
-    if ($words -like "FCC didn't answer*") { return '' }
-    return $words
+    if ($words -like "FCC didn't answer*") { return @{} }
+    return @{ stop = $words }
   }
-  return ''
+  if ($answer -and $answer.cancel -eq $true) { return @{ cancel = $true } }
+  return @{}
 }
 
 function Send-Commands($h, $answer) {
@@ -572,8 +641,9 @@ function Send-Commands($h, $answer) {
         $printedIt = $true
         $done++
         if ($i -eq $count - 1) { break }
-        $why = Send-Progress $job $done $count
-        if ($why) { return @{ printed = $null; words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $count, $why) } }
+        $heard = Send-Progress $job $done $count
+        if ($heard.stop) { return @{ printed = $null; words = ("FCC stopped the job after {0} of {1} labels printed: {2}" -f $done, $count, $heard.stop) } }
+        if ($heard.cancel) { return @{ printed = $null; words = ("you cancelled it in FCC after {0} of {1} labels printed, so the helper sent no more" -f $done, $count) } }
         $until = (Get-Date).AddSeconds($readyWaitS)
         continue
       }

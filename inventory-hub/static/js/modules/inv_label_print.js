@@ -34,7 +34,11 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 //    (#queue-label-jobs): each open job, a failed one (a day), and the ones that printed or
 //    were cancelled in the last few minutes, read from GET /api/label_jobs every POLL_MS
 //    while the window is up. A job FCC is unsure of (its helper took it and never said how
-//    it went) asks the person: It printed, Print again, It didn't print.
+//    it went) asks the person: It printed, Print again, It didn't print. A job its helper
+//    says Windows is holding (its printer off, out of tape, paused...) says why, with a
+//    Cancel: the helper never cancels a Windows job by itself (Derek, 2026-12-17: "letting
+//    them know theres a pending print and let them decide"), so the person does, and the
+//    helper cancels it in Windows' print queue at its next word.
 //
 // 3. window.renderLabelPrinters(): Settings' 🏷️ Label Printers section (openConfigModal
 //    calls it): each label printer with its helper's state, its token (shown on asking,
@@ -230,8 +234,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 #queue-label-jobs .fcc-lj-state { font-weight:700; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="waiting"] .fcc-lj-state,
 #queue-label-jobs .fcc-lj-row[data-lj-state="taken"] .fcc-lj-state { color:#6edff6; }
-#queue-label-jobs .fcc-lj-row[data-lj-state="unsure"] { border-color:#ffb74d; }
-#queue-label-jobs .fcc-lj-row[data-lj-state="unsure"] .fcc-lj-state { color:#ffda6a; }
+#queue-label-jobs .fcc-lj-row[data-lj-state="unsure"],
+#queue-label-jobs .fcc-lj-row[data-lj-held="1"] { border-color:#ffb74d; }
+#queue-label-jobs .fcc-lj-row[data-lj-state="unsure"] .fcc-lj-state,
+#queue-label-jobs .fcc-lj-row[data-lj-held="1"] .fcc-lj-state { color:#ffda6a; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="failed"] { border-color:#ea868f; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="failed"] .fcc-lj-state { color:#ea868f; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="printed"] .fcc-lj-state { color:#75b798; }
@@ -338,11 +344,16 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         });
     }
 
+    // A job its helper says Windows is holding, that nobody has cancelled yet.
+    const _held = (j) => !!(j && j.state === 'taken' && typeof j.held === 'string' && j.held && !j.cancel_asked);
+
     function _jobHead(j) {
         const on = `“${j.printer_name || 'a label printer'}”`;
         switch (j.state) {
         case 'waiting': return `🖨️ Waiting for ${on}`;
-        case 'taken': return `⏳ Printing on ${on}`;
+        case 'taken':
+            if (j.cancel_asked) return `🚫 Cancelling on ${on}`;
+            return j.held ? `⏸️ Held by Windows for ${on}` : `⏳ Printing on ${on}`;
         case 'unsure': return `❓ May have printed on ${on}`;
         case 'failed': return `❌ Didn't print on ${on}`;
         case 'printed': return `✅ Printed on ${on}`;
@@ -356,6 +367,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         switch (j.state) {
         case 'waiting':
             return b('cancel', 'Cancel', 'btn-outline-light', 'Cancel this job before its printer takes it. Its labels stay in the print queue.');
+        case 'taken':
+            // Only a job Windows is holding: one its helper is printing has no Cancel.
+            return _held(j) ? b('cancel', 'Cancel', 'btn-outline-light',
+                "Cancel this job: its helper cancels it in Windows' print queue. Its labels stay in the print queue.") : '';
         case 'unsure':
             return b('printed', 'It printed', 'btn-success', 'The labels came out: they leave the print queue.')
                 + b('again', 'Print again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
@@ -380,9 +395,11 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const labels = Array.isArray(j.labels) ? j.labels : [];
         const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
         const when = (j.state === 'printed' || j.state === 'cancelled') && age != null ? ` · ${_agoWords(age)}` : '';
-        const words = j.words ? `<div class="fcc-lj-words">${esc(sentence(j.words))}</div>` : '';
+        const said = _held(j)
+            ? `Windows is holding it: ${sentence(j.held)} It prints once the printer is ready.` : (j.words || '');
+        const words = said ? `<div class="fcc-lj-words">${esc(sentence(said))}</div>` : '';
         const acts = _jobActs(j);
-        return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}">
+        return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}"${_held(j) ? ' data-lj-held="1"' : ''}>
             <div class="fcc-lj-main"><span class="fcc-lj-state">${esc(_jobHead(j))}</span>:
                 ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(_progressWords(j))}${words}</div>
             ${acts ? `<div class="fcc-lj-acts">${acts}</div>` : ''}
@@ -420,9 +437,16 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         }
     }
 
+    // "its label stays" / "its 3 labels stay"
+    const _stays = (job) => { const n = countOf(job.labels); return n === 1 ? 'its label stays' : `its ${n} labels stay`; };
     const DONE_WORDS = {
-        cancel: (job) => (job.state === 'cancelled'
-            ? `Cancelled: its ${countWords(countOf(job.labels))} stay in the print queue.` : 'Cancelled.'),
+        cancel: (job) => {
+            if (job.state === 'cancelled') return `Cancelled: ${_stays(job)} in the print queue.`;
+            if (job.state === 'taken' && job.cancel_asked) {
+                return `Cancelling: its helper cancels it in Windows' print queue, and ${_stays(job)} in the print queue.`;
+            }
+            return 'Cancelled.';
+        },
         again: (job) => `Printing ${countWords(countOf(job.labels))} again on “${job.printer_name}”.`,
         printed: (job) => `Marked printed: its ${countWords(countOf(job.labels))} left the print queue.`,
     };
@@ -1155,8 +1179,17 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 toast(msg, type, ms);
                 return;
             }
+            if (_held(j) && !f.heldSaid) {
+                // Said once: the job list follows it from here, with its Cancel.
+                f.heldSaid = true;
+                const them = f.copies > 1;
+                toast(`Windows is holding ${f.what} for “${f.pname}”: ${sentence(j.held)} `
+                    + `${them ? 'They print' : 'It prints'} once the printer is ready, or cancel ${them ? 'them' : 'it'} `
+                    + "in 🛒 Queue's job list.", 'warning', 7000);
+            }
             if (clock() - f.since > _followFor()) {
                 _followed.delete(jid);
+                if (f.heldSaid) return;          // its hold was said, and the job list has it
                 toast(_readFailed
                     ? `FCC didn't answer just now, so the page can't tell whether ${f.what} printed: 🛒 Queue's job list shows what FCC has.`
                     : `${_cap(f.what)} ${f.copies > 1 ? "haven't" : "hasn't"} printed yet: 🛒 Queue's job list follows it.`, 'info', 4000);

@@ -185,7 +185,8 @@ def api_label_jobs_make():
 
 @app.route('/api/label_jobs/<jid>/cancel', methods=['POST'])
 def api_label_job_cancel(jid):
-    """Cancel a waiting job, or one FCC is unsure of (it didn't print)."""
+    """Cancel a waiting job, one FCC is unsure of (it didn't print), or one its helper
+    says Windows is holding (its helper cancels it there at its next word)."""
     try:
         job = label_jobs.cancel(jid)
     except label_jobs.Refused as e:
@@ -303,18 +304,21 @@ def api_label_jobs_hello():
 
 @app.route('/api/label_jobs/<jid>/progress', methods=['POST'])
 def api_label_job_progress(jid):
-    """A helper says how far a job it is printing has got: {attempt, printed, of}, the
-    labels printed so far of the pictures it prints. It keeps the job from turning
-    unsure while it prints a long one, and the page's job list shows it
-    (label_jobs.progress). A refusal (409: a person answered for the job, or it is an
-    earlier try) tells the helper to send no more of it."""
+    """A helper says how far a job it is printing has got: {attempt, printed, of, held},
+    the labels printed so far of the pictures it prints, and why Windows is holding it
+    ('' when it isn't). It keeps the job from turning unsure while it prints a long one,
+    and the page's job list shows it (label_jobs.progress). `cancel: true` in the answer
+    says a person cancelled it while Windows held it: the helper cancels it in Windows'
+    print queue and reports how it ended. A refusal (409: a person answered for the job,
+    or it is an earlier try) tells the helper to send no more of it."""
     try:
         printer = _helper()
         body = _body()
-        job = label_jobs.progress(printer, jid, body.get('attempt'), body.get('printed'), body.get('of'))
+        job = label_jobs.progress(printer, jid, body.get('attempt'), body.get('printed'), body.get('of'),
+                                  body.get('held'))
     except label_jobs.Refused as e:
         return _refused(e)
-    return _answer(job=job)
+    return _answer(job=job, cancel=bool(job.get('cancel_asked')))
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])

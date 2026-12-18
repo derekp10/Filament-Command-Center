@@ -32,6 +32,16 @@ it (at about 7 seconds a label, a job of 200 takes some 25 minutes). Each take c
 an attempt, and a report names its attempt, so a late report of an earlier try changes
 nothing.
 
+A job Windows holds (Derek, 2026-12-17: "canceling a print that came from windows might be
+a bad idea ... letting them know theres a pending print and let them decide"): a helper
+printing through Windows' driver never cancels a job by itself. When Windows holds one (its
+printer off, out of tape or paused, another job ahead of it, or no reason given), the
+helper's word says why (`held`), the page's job list shows it with a Cancel button, and the
+Activity Log says it once. A person's Cancel there (`cancel_asked`) reaches the helper as
+FCC's answer to its next word: it cancels the job in Windows' print queue and reports how
+it ended, which FCC takes (it printed before the Cancel reached it; it didn't print, and is
+cancelled; or FCC can't tell). A person can also cancel it in Windows' print queue.
+
 A print marks no label printed in Spoolman (D3): a scan of the new label still does.
 
 A store FCC can't read is never read as empty and written over (print_queue_store's
@@ -73,8 +83,10 @@ _SAID = set()           # (path, why) said in the Activity Log, once per process
 _SEEN = {}              # printer id -> when its helper last asked (time.time())
 _GAVE_BACK = {}         # job id -> the words its last give_back said, so an ask that fails alike says nothing
 _HELPER_SAYS = {}       # printer id -> what its helper last said of its printer ('' when ready)
+_HELD_SAID = {}         # job id -> (attempt, held words) the Activity Log last said, so a word alike says nothing
 
 TAKEN_TIMEOUT_S = 600   # a job taken and not heard of in this long becomes unsure
+CANCEL_ASKED_WORDS = "You cancelled it: its helper cancels it in Windows' print queue."
 KEEP_FINISHED = 50      # finished jobs kept for the page's list
 MAX_PRINTERS = 20
 MAX_NAME = 40
@@ -166,6 +178,8 @@ def _clean_job(raw):
         "heard_at": _num(raw.get("heard_at")), "progress": _clean_progress(raw.get("progress")),
         "done_at": _num(raw.get("done_at")),
         "words": str(raw.get("words") or "")[:MAX_WORDS],
+        "held": _clean_words(raw.get("held")), "held_since": _num(raw.get("held_since")),
+        "cancel_asked": _num(raw.get("cancel_asked")),
     }
 
 
@@ -343,6 +357,12 @@ def _clean_words(words):
     if not isinstance(words, str):
         return ""
     return " ".join(words.split())[:MAX_WORDS]
+
+
+def _sentence(words):
+    """Words that end a sentence, with a capital first, for a log line."""
+    w = words[:1].upper() + words[1:]
+    return w if w[-1:] in (".", "!", "?") else w + "."
 
 
 def _log(msg, level="INFO", color="00ccff"):
@@ -524,9 +544,13 @@ def _job_or_refuse(jid):
 
 def public(job):
     """A job as the page and the helper read it. `progress` ({printed, of}, or None) is
-    how far its helper last said it had got, while it prints it."""
+    how far its helper last said it had got, while it prints it. `held` is why its helper
+    last said Windows is holding it ('' when it isn't), since `held_since`; `cancel_asked`
+    is when a person cancelled it while Windows held it (its helper cancels it there)."""
     out = {k: job.get(k) for k in ("id", "printer", "printer_name", "kind", "look", "state", "attempt",
-                                   "made_at", "taken_at", "heard_at", "done_at", "words")}
+                                   "made_at", "taken_at", "heard_at", "done_at", "words",
+                                   "held_since", "cancel_asked")}
+    out["held"] = job.get("held") or ""
     out["progress"] = dict(job["progress"]) if job.get("progress") else None
     out["labels"] = [dict(i) for i in job["labels"]]
     return out
@@ -544,20 +568,31 @@ def _busy_keys(but=None):
 
 def _sweep():
     """A job its helper took, and hasn't said anything of for TAKEN_TIMEOUT_S (no report,
-    and no word of how far it has got), becomes unsure, said once in the Activity Log.
-    Called under _LOCK by every read and change."""
+    and no word of how far it has got), becomes unsure, said once in the Activity Log. One
+    a person cancelled while Windows held it says that Windows' print queue may still hold
+    it. Called under _LOCK by every read and change."""
     now = _now()
     changed = []
     for j in _JOBS:
         last = j.get("heard_at") or j["taken_at"]
         if j["state"] == "taken" and last is not None and now - last > TAKEN_TIMEOUT_S:
-            j.update(state="unsure",
-                     words=f"Its helper took it and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
-                           f"whether it printed.")
+            mins = TAKEN_TIMEOUT_S // 60
+            words = (f"You cancelled it while Windows was holding it, and its helper hasn't said within {mins} "
+                     f"minutes whether it did: Windows' print queue may still hold it, so check there."
+                     if j.get("cancel_asked") else
+                     f"Its helper took it and hasn't said within {mins} minutes whether it printed.")
+            j.update(state="unsure", held="", held_since=None, words=words)
             changed.append(j)
     if changed:
         _save_jobs()
         for j in changed:
+            if j.get("cancel_asked"):
+                _log(f"⚠️ You cancelled {_count_labels(j['labels'])} ({state.esc(_names(j['labels']))}) that "
+                     f"Windows was holding for label printer “{state.esc(j['printer_name'])}”, and its helper "
+                     f"hasn't said within {TAKEN_TIMEOUT_S // 60} minutes whether it cancelled them. Windows' "
+                     f"print queue may still hold them: check there, then say in the print queue whether they "
+                     f"printed.", "WARNING", "ffaa00")
+                continue
             _log(f"⚠️ Label printer “{state.esc(j['printer_name'])}” took {_count_labels(j['labels'])} "
                  f"({state.esc(_names(j['labels']))}) and hasn't said within {TAKEN_TIMEOUT_S // 60} minutes "
                  f"whether they printed. FCC won't send them again by itself: in the print queue, say "
@@ -632,7 +667,7 @@ def make_jobs(printer_id, keys, look="r"):
                 job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": kind,
                        "look": look, "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
                        "made_at": now, "taken_at": None, "heard_at": None, "progress": None,
-                       "done_at": None, "words": ""}
+                       "done_at": None, "words": "", "held": "", "held_since": None, "cancel_asked": None}
                 _JOBS.append(job)
                 made.append(job)
         if made:
@@ -668,7 +703,7 @@ def take_next(printer):
                 continue
             job["labels"] = kept
             job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, heard_at=None,
-                       progress=None, words="")
+                       progress=None, words="", held="", held_since=None, cancel_asked=None)
             _save_jobs()
             return public(job)
 
@@ -697,7 +732,8 @@ def give_back(printer, jid, attempt, why):
         why = _clean_words(why) or "FCC couldn't draw its labels."
         said = _GAVE_BACK.get(job["id"]) == why
         _GAVE_BACK[job["id"]] = why
-        job.update(state="waiting", taken_at=None, heard_at=None, progress=None, words=why)
+        job.update(state="waiting", taken_at=None, heard_at=None, progress=None, words=why,
+                   held="", held_since=None, cancel_asked=None)
         _save_jobs()
         if not said:
             _log(f"⚠️ FCC couldn't hand the label printer “{state.esc(job['printer_name'])}” "
@@ -731,16 +767,20 @@ def drop_gone(printer, jid, gone):
         return public(job)
 
 
-def progress(printer, jid, attempt, printed, of=None):
+def progress(printer, jid, attempt, printed, of=None, held=None):
     """The helper of this printer says how far a job it is printing has got: `printed`
     labels so far, of `of` (the pictures it prints: a place's slot labels and every copy
     counted; None when it can't say). Each word restarts the job's TAKEN_TIMEOUT_S clock,
     so a long job is never unsure while its helper prints it, and the page's job list
-    shows how far it has got. A job FCC turned unsure meanwhile (its helper said nothing
-    for TAKEN_TIMEOUT_S) is printing after all: it is taken again, said in the Activity
-    Log. A word about another printer's job, an earlier try, or a job no longer taken (a
-    person said it printed, printed it again or cancelled it) is refused, and its helper
-    sends no more of it. Answers the job."""
+    shows how far it has got. `held` is why Windows is holding the job ('' or None when it
+    isn't): the job list shows it with a Cancel button, and the Activity Log says it once
+    a try (again only when the words change). A job FCC turned unsure meanwhile (its
+    helper said nothing for TAKEN_TIMEOUT_S) is printing after all: it is taken again,
+    said in the Activity Log. A word about another printer's job, an earlier try, or a job
+    no longer taken (a person said it printed, printed it again or cancelled it) is
+    refused, and its helper sends no more of it. Answers the job: its `cancel_asked` set
+    tells the helper a person cancelled it, so the helper cancels it in Windows' print
+    queue and reports how it ended."""
     with _LOCK:
         now = _now()
         _SEEN[printer["id"]] = now
@@ -757,13 +797,25 @@ def progress(printer, jid, attempt, printed, of=None):
         if got is None:
             raise Refused("bad_progress", "A helper says how far a job has got as printed: a whole number "
                           "of labels, and of: how many it prints.", 400)
+        why = _clean_words(held)
         revived = job["state"] == "unsure"
-        job.update(state="taken", heard_at=now, progress=got, words="" if revived else job["words"])
+        since = (job.get("held_since") or now) if why else None
+        if revived:
+            words = CANCEL_ASKED_WORDS if job.get("cancel_asked") else ""
+        else:
+            words = job["words"]
+        job.update(state="taken", heard_at=now, progress=got, held=why, held_since=since, words=words)
         _save_jobs()
         if revived:
             of_words = f" of {got['of']}" if got["of"] else ""
             _log(f"🖨️ Label printer “{state.esc(job['printer_name'])}” is printing {_count_labels(job['labels'])} "
                  f"({state.esc(_names(job['labels']))}) after all: {got['printed']}{of_words} printed so far.")
+        if why and not job.get("cancel_asked") and _HELD_SAID.get(job["id"]) != (job["attempt"], why):
+            _HELD_SAID[job["id"]] = (job["attempt"], why)
+            _log(f"⏸️ Windows is holding {_count_labels(job['labels'])} ({state.esc(_names(job['labels']))}) "
+                 f"for label printer “{state.esc(job['printer_name'])}”: {state.esc(_sentence(why))} They print "
+                 f"once it is ready, or press Cancel on the job in the print queue window to cancel them.",
+                 "WARNING", "ffaa00")
         return public(job)
 
 
@@ -787,18 +839,29 @@ def report(printer, jid, attempt, printed, words=""):
             raise Refused("not_taken", f"That job is {job['state']} already, so FCC changed nothing.", 409)
         now = _now()
         pname = state.esc(job["printer_name"])
+        asked = job.get("cancel_asked")
         if printed is True:
             removed = print_queue_store.remove([_key(i) for i in job["labels"]])
-            job.update(state="printed", done_at=now, words="")
+            job.update(state="printed", done_at=now, words="Printed before your Cancel reached its helper." if asked else "",
+                       held="", held_since=None)
             _save_jobs()
             _log(f"🖨️ Label printer “{pname}” printed {_count_labels(job['labels'])}: "
-                 f"{state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
+                 f"{state.esc(_names(job['labels']))}{' (before your Cancel reached its helper)' if asked else ''}.",
+                 "SUCCESS", "00ff00")
             return public(job), removed
+        if printed is False and asked:
+            job.update(state="cancelled", done_at=now, held="", held_since=None,
+                       words="Cancelled while Windows was holding it: it didn't print.")
+            _save_jobs()
+            _log(f"🖨️ Print job for “{pname}” cancelled ({_count_labels(job['labels'])}: "
+                 f"{state.esc(_names(job['labels']))}): its helper cancelled it in Windows' print queue before it "
+                 f"printed, and they are still in the print queue.")
+            return public(job), []
         if printed is None:
             why = _clean_words(words) or "Its helper couldn't tell whether they printed."
             if why[-1] not in ".!?":
                 why += "."
-            job.update(state="unsure", words=why)
+            job.update(state="unsure", words=why, held="", held_since=None)
             _save_jobs()
             _log(f"⚠️ Label printer “{pname}” may have printed {_count_labels(job['labels'])} "
                  f"({state.esc(_names(job['labels']))}): {state.esc(why)} FCC won't send them again by "
@@ -807,7 +870,7 @@ def report(printer, jid, attempt, printed, words=""):
         why = _clean_words(words) or "Its helper didn't say why."
         if why[-1] not in ".!?":
             why += "."              # the helper's words end a sentence in the log line
-        job.update(state="failed", done_at=now, words=why)
+        job.update(state="failed", done_at=now, words=why, held="", held_since=None)
         _save_jobs()
         _log(f"⚠️ Label printer “{pname}” couldn't print {_count_labels(job['labels'])} "
              f"({state.esc(_names(job['labels']))}): {state.esc(why)} They are still in the print queue.",
@@ -817,14 +880,24 @@ def report(printer, jid, attempt, printed, words=""):
 
 def cancel(jid):
     """A person cancels a job that is waiting, or one FCC is unsure of (they say it
-    didn't print). Its labels stay in the print queue."""
+    didn't print), or one its helper says Windows is holding: that one stays taken, with
+    `cancel_asked`, until its helper's next word hears it, cancels it in Windows' print
+    queue and reports how it ended. Its labels stay in the print queue."""
     with _LOCK:
         _sweep()
         job = _job_or_refuse(jid)
+        if job["state"] == "taken" and job.get("held"):
+            if not job.get("cancel_asked"):
+                job.update(cancel_asked=_now(), words=CANCEL_ASKED_WORDS)
+                _save_jobs()
+                _log(f"🖨️ You cancelled the print job for “{state.esc(job['printer_name'])}” "
+                     f"({_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}), which Windows was "
+                     f"holding: its helper cancels it in Windows' print queue, and they stay in the print queue.")
+            return public(job)
         if job["state"] not in ("waiting", "unsure"):
             raise Refused("not_cancellable", _cant_words(job, "cancelled"), 409)
         was = job["state"]
-        job.update(state="cancelled", done_at=_now(),
+        job.update(state="cancelled", done_at=_now(), held="", held_since=None,
                    words="Cancelled before it printed." if was == "waiting" else "Cancelled: you said it didn't print.")
         _save_jobs()
         _log(f"🖨️ Print job for “{state.esc(job['printer_name'])}” cancelled ({_count_labels(job['labels'])}: "
@@ -841,7 +914,7 @@ def mark_printed(jid):
         if job["state"] != "unsure":
             raise Refused("not_unsure", _cant_words(job, "marked printed"), 409)
         removed = print_queue_store.remove([_key(i) for i in job["labels"]])
-        job.update(state="printed", done_at=_now(), words="You said it printed.")
+        job.update(state="printed", done_at=_now(), words="You said it printed.", held="", held_since=None)
         _save_jobs()
         _log(f"🖨️ You said label printer “{state.esc(job['printer_name'])}” printed "
              f"{_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}.", "SUCCESS", "00ff00")
@@ -865,7 +938,7 @@ def again(jid):
             raise Refused("nothing_left", "None of its labels are in the print queue now, or another print "
                           "job has them, so there is nothing to print again.", 409)
         job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, heard_at=None,
-                   progress=None, done_at=None, words="")
+                   progress=None, done_at=None, words="", held="", held_since=None, cancel_asked=None)
         _save_jobs()
         _log(f"🖨️ Printing {_count_labels(kept)} again on “{state.esc(job['printer_name'])}”: "
              f"{state.esc(_names(kept))}.")

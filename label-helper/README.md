@@ -17,9 +17,13 @@ label as its own page, waits until Windows says the job printed, and tells FCC.
   ("it is out of tape").
 - While the printer isn't ready (off, unplugged, paused, or with another job waiting), the
   helper takes no job. It tells FCC why, and FCC's Settings shows it beside the printer.
-- A job Windows holds without printing it for two minutes is cancelled, so it never prints
-  later by surprise when the printer is switched on. A job Windows is printing is waited for,
-  however long it is.
+- The helper never cancels a print in Windows by itself. When Windows holds a job (the
+  printer is off or out of tape, the job is paused, another job is ahead of it, or it hasn't
+  started for 30 seconds), FCC hears why, and 🛒 Queue's job list shows it as "Held by
+  Windows" with a Cancel button. It prints once the printer is ready, or you press Cancel: the
+  helper then cancels it in Windows' print queue, and its labels stay in FCC's queue. You can
+  also cancel it in Windows' own print queue, and FCC hears that too. A job Windows is
+  printing is waited for, however long it is.
 - While a job prints, FCC hears every minute how far it has got, and 🛒 Queue's job list shows
   it. So FCC never mistakes a long job for one whose helper went quiet.
 

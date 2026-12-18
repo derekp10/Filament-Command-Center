@@ -195,6 +195,46 @@ def test_at_once_a_print_fcc_cant_tell_about_asks_in_the_job_list(isolated_page)
         "printed. Say whether it did in 🛒 Queue's job list.", "warning", 7000)
 
 
+def test_at_once_a_job_windows_holds_is_said_once_and_its_end_is_still_said(isolated_page):
+    """2026-12-17: the helper never cancels a Windows job by itself. A job it says Windows is
+    holding is said once, saying where to cancel it, and the page goes on following it: its end
+    is said too. A hold said is no "hasn't printed yet" at the end of the following."""
+    page = _page(isolated_page, [PRINTERS[0]])
+    _at_once(page)
+    _made(page, _job("j1", "waiting"))
+    _press(page)
+    _wait_toasts(page, 1)
+    page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""",
+                  dict(_job("j1", "taken"), held="the printer is off or unplugged"))
+    _wait_toasts(page, 2)
+    assert _toasts(page)[1] == (
+        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "printer is ready, or cancel it in 🛒 Queue's job list.", "warning", 7000)
+    page.wait_for_timeout(200)
+    assert len(_toasts(page)) == 2, "said once"
+    page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""", _job("j1", "printed", done_at=999))
+    _wait_toasts(page, 3)
+    assert _toasts(page)[2] == ("#57's label printed on “Computer room”.", "success", 4000)
+    no_errors(page)
+
+
+def test_at_once_a_job_held_to_the_end_of_the_following_says_nothing_more(isolated_page):
+    page = _page(isolated_page, [PRINTERS[0]])
+    _at_once(page)
+    page.evaluate("() => { window.fccLabelFollowForMs = 300; }")
+    _made(page, _job("j1", "waiting"))
+    page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""",
+                  dict(_job("j1", "taken"), held="the printer is off or unplugged"))
+    _press(page)
+    _wait_toasts(page, 2)
+    page.wait_for_timeout(600)
+    assert [t[0] for t in _toasts(page)] == [
+        "Printing #57's label on “Computer room”.",
+        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "printer is ready, or cancel it in 🛒 Queue's job list."], "no 'hasn't printed yet' after its hold was said"
+    no_errors(page)
+
+
 def test_at_once_a_job_still_waiting_when_the_page_stops_following_says_so(isolated_page):
     page = _page(isolated_page, [PRINTERS[0]])
     _at_once(page)

@@ -8,7 +8,10 @@ printer's word that it printed it and is waiting to receive again, then the next
 printer say only two had. After each label FCC hears how far the job has got, so a long job
 never turns unsure while it prints (label_jobs.progress). Through Windows' driver a job Windows
 is printing is waited for, where every job used to be cancelled after two minutes, and FCC hears
-every minute how far it has got.
+every minute how far it has got. The helper never cancels a Windows job by itself (Derek,
+2026-12-17: "canceling a print that came from windows might be a bad idea ... letting them know
+theres a pending print and let them decide"): when Windows holds one, FCC hears why, and a
+person's Cancel there comes back as FCC's answer, which the helper carries out.
 
 Hermetic: Windows PowerShell runs the helper's own functions, taken out of the script by
 PowerShell's parser, against stand-ins: for the printer's USB device a C# class of the same
@@ -126,7 +129,8 @@ public static class FccUsbPrint {
 $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Helper, [ref]$null, [ref]$errs)
 if ($errs.Count) { throw ("the helper doesn't parse: " + (($errs | ForEach-Object { $_.ToString() }) -join '; ')) }
-$wanted = @('ConvertTo-Hex', 'Send-Progress', 'Send-Commands', 'Wait-Printed')
+$wanted = @('ConvertTo-Hex', 'Send-Progress', 'Send-Commands', 'Wait-Printed', 'Get-QueueProblem', 'Get-HeldWhy',
+  'Stop-WindowsJob')
 $found = @()
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
   if ($wanted -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)); $found += $f.Name }
@@ -138,12 +142,27 @@ $said = New-Object System.Collections.ArrayList
 $fccCalls = New-Object System.Collections.ArrayList
 $fccMode = 'ok'
 $fccRefusal = ''
-function Say([string]$words) { [void]$said.Add($words) }
+# The stand-ins name the harness's own variables by their scope: a helper function's local of the
+# same name would be found first.
+function Say([string]$words) { [void]$script:said.Add($words) }
 function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
-  [void]$fccCalls.Add(@{ path = $path; body = $body; timeoutS = $timeoutS })
-  if ($fccMode -eq 'down') { throw "FCC didn't answer at http://fcc.test (no answer)" }
-  if ($fccMode -eq 'refuse' -and $path -like '*/progress') { throw $fccRefusal }
-  return [pscustomobject]@{ success = $true }
+  [void]$script:fccCalls.Add(@{ path = $path; body = $body; timeoutS = $timeoutS })
+  if ($script:fccMode -eq 'down') { throw "FCC didn't answer at http://fcc.test (no answer)" }
+  if ($script:fccMode -eq 'refuse' -and $path -like '*/progress') { throw $script:fccRefusal }
+  # A person presses Cancel once the job list shows Windows holding the job.
+  if ($script:fccMode -eq 'cancel' -and $path -like '*/progress' -and $body.held) { return [pscustomobject]@{ success = $true; cancel = $true } }
+  return [pscustomobject]@{ success = $true; cancel = $false }
+}
+# Windows' print queue and its job, as a scenario's timeline sets them ("Q.<name>": the queue's).
+function Set-Timeline {
+  $ms = ((Get-Date) - $script:t0).TotalMilliseconds
+  foreach ($step in $script:timeline) {
+    if ([double]$step.at -le $ms) {
+      foreach ($p in $step.set.PSObject.Properties) {
+        if ($p.Name.StartsWith('Q.')) { $script:queue.($p.Name.Substring(2)) = $p.Value } else { $script:winJob.($p.Name) = $p.Value }
+      }
+    }
+  }
 }
 
 foreach ($s in (Get-Content -Raw -Encoding UTF8 $Scenarios | ConvertFrom-Json)) {
@@ -151,7 +170,7 @@ foreach ($s in (Get-Content -Raw -Encoding UTF8 $Scenarios | ConvertFrom-Json)) 
   $fccMode = if ($s.fcc) { $s.fcc } else { 'ok' }
   $fccRefusal = [string]$s.refusal
   $DryRun = [bool]$s.dry_run
-  $labelWaitS = 1.0; $readyWaitS = 0.3; $heldWaitS = 1.0; $progressEveryS = 0.4
+  $labelWaitS = 1.0; $readyWaitS = 0.3; $heldAfterS = 1.0; $slowAfterS = 1.0; $progressEveryS = 0.4; $heldEveryS = 0.2
   if ($null -ne $s.waits) { foreach ($p in $s.waits.PSObject.Properties) { Set-Variable -Name $p.Name -Value ([double]$p.Value) } }
   $t0 = Get-Date
   $out = @{ name = $s.name }
@@ -192,18 +211,20 @@ foreach ($s in (Get-Content -Raw -Encoding UTF8 $Scenarios | ConvertFrom-Json)) 
     $timeline = @($s.timeline)
     $goneAt = $s.gone_at
     $cancelled = 0
+    $cancelFails = [bool]$s.cancel_fails
     $winJob = [pscustomobject]@{ IsPrinting = $false; IsSpooling = $false; NumberOfPagesPrinted = 0; IsInError = $false
       IsPaperOut = $false; IsOffline = $false; IsBlocked = $false; IsUserInterventionRequired = $false; IsDeleted = $false
-      IsPrinted = $false; IsCompleted = $false; JobStatus = 'None' }
-    $winJob | Add-Member -MemberType ScriptMethod -Name Refresh -Value {
-      $ms = ((Get-Date) - $t0).TotalMilliseconds
-      foreach ($step in $timeline) {
-        if ([double]$step.at -le $ms) { foreach ($p in $step.set.PSObject.Properties) { $this.($p.Name) = $p.Value } }
-      }
+      IsPrinted = $false; IsCompleted = $false; IsPaused = $false; IsDeleting = $false; PositionInPrintQueue = 1
+      JobStatus = 'None' }
+    $winJob | Add-Member -MemberType ScriptMethod -Name Refresh -Value { Set-Timeline }
+    $winJob | Add-Member -MemberType ScriptMethod -Name Cancel -Value {
+      if ($script:cancelFails) { throw 'Access is denied.' }
+      $script:cancelled++
     }
-    $winJob | Add-Member -MemberType ScriptMethod -Name Cancel -Value { $script:cancelled++ }
-    $queue = [pscustomobject]@{}
-    $queue | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }
+    $queue = [pscustomobject]@{ IsOffline = $false; IsNotAvailable = $false; IsPaused = $false; IsOutOfPaper = $false
+      IsPaperJammed = $false; HasPaperProblem = $false; IsDoorOpened = $false; IsInError = $false; QueueStatus = 'None'
+      NumberOfJobs = 1 }
+    $queue | Add-Member -MemberType ScriptMethod -Name Refresh -Value { Set-Timeline }
     $queue | Add-Member -MemberType ScriptMethod -Name GetJob -Value {
       param($id)
       $ms = ((Get-Date) - $t0).TotalMilliseconds
@@ -260,18 +281,32 @@ SCENARIOS = [
      "timeline": _steps((0, {"IsPrinting": True}), (500, {"NumberOfPagesPrinted": 1}),
                         (1000, {"NumberOfPagesPrinted": 2}), (1500, {"NumberOfPagesPrinted": 3}),
                         (2000, {"NumberOfPagesPrinted": 4}))},
-    {"name": "win-held", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None,
-     "timeline": _steps((0, {"JobStatus": "Paused"}))},
-    {"name": "win-stopped", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None,
+    # Windows holds it: a person's Cancel in FCC, a printer back, a cancel in Windows' own queue.
+    {"name": "win-held", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None, "fcc": "cancel",
+     "timeline": _steps((0, {"IsPaused": True}))},
+    {"name": "win-quiet", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": 2600,
+     "timeline": _steps((0, {"JobStatus": "Spooled"}))},
+    {"name": "win-stopped", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None, "fcc": "cancel",
      "timeline": _steps((0, {"IsPrinting": True}), (300, {"NumberOfPagesPrinted": 1}), (600, {"IsPrinting": False}))},
-    {"name": "win-tape-out", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None,
-     "timeline": _steps((0, {"IsPrinting": True}), (400, {"IsPaperOut": True}))},
-    {"name": "win-tape-out-first", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None,
-     "timeline": _steps((0, {"IsPaperOut": True}))},
+    {"name": "win-tape-out", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": 1900,
+     "timeline": _steps((0, {"IsPrinting": True}), (400, {"IsPaperOut": True}),
+                        (1500, {"IsPaperOut": False, "NumberOfPagesPrinted": 4}))},
+    {"name": "win-offline-first", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None, "fcc": "cancel",
+     "timeline": _steps((0, {"Q.IsOffline": True}))},
+    # Windows deletes it for a while before it is gone: long enough for a poll (every 500 ms) to see.
+    {"name": "win-cancelled-there", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": 1600,
+     "timeline": _steps((0, {"IsPaperOut": True}), (600, {"IsDeleting": True}))},
+    {"name": "win-cancelled-there-printing", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": 1600,
+     "timeline": _steps((0, {"IsPrinting": True}), (300, {"NumberOfPagesPrinted": 1}), (600, {"IsDeleting": True}))},
+    {"name": "win-behind", "kind": "driver", "count": 2, "total": 2, "before": 0, "gone_at": 1300,
+     "timeline": _steps((0, {"PositionInPrintQueue": 2}), (800, {"PositionInPrintQueue": 1, "IsPrinting": True}),
+                        (1100, {"NumberOfPagesPrinted": 2}))},
+    {"name": "win-cancel-refused", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": None,
+     "fcc": "cancel", "cancel_fails": True, "timeline": _steps((0, {"IsPaused": True}))},
     {"name": "win-fcc-refuses", "kind": "driver", "count": 4, "total": 6, "before": 2, "gone_at": None, "fcc": "refuse",
      "refusal": "That job is waiting already, so FCC changed nothing: the helper sends no more of it.",
      "timeline": _steps((0, {"IsPrinting": True}))},
-    {"name": "win-too-long", "kind": "driver", "count": 1, "total": 1, "before": 0, "gone_at": None,
+    {"name": "win-too-long", "kind": "driver", "count": 1, "total": 1, "before": 0, "gone_at": 2600,
      "waits": {"labelWaitS": 0.5},
      "timeline": _steps((0, {"IsPrinting": True}), *[(200 * k, {"NumberOfPagesPrinted": k}) for k in range(1, 30)])},
     {"name": "win-gone", "kind": "driver", "count": 4, "total": 4, "before": 0, "gone_at": 0, "timeline": []},
@@ -313,7 +348,12 @@ def _progress(run):
 
 
 def test_the_harness_runs_the_helpers_own_functions(runs):
-    assert sorted(runs["_loaded"]["found"]) == ["ConvertTo-Hex", "Send-Commands", "Send-Progress", "Wait-Printed"]
+    assert sorted(runs["_loaded"]["found"]) == ["ConvertTo-Hex", "Get-HeldWhy", "Get-QueueProblem", "Send-Commands",
+                                                "Send-Progress", "Stop-WindowsJob", "Wait-Printed"]
+
+
+def _held(run):
+    return [c["body"]["held"] for c in run["fcc"] if c["path"].endswith("/progress")]
 
 
 # --- the printer's own commands --------------------------------------------------------------
@@ -446,27 +486,85 @@ def test_a_long_job_windows_is_printing_is_waited_for_and_fcc_hears_how_far_it_h
     assert [p for p, _of, _a in words] == sorted(p for p, _of, _a in words) and words[-1][0] >= 3
 
 
-def test_a_job_windows_holds_without_printing_is_cancelled(runs):
+def test_a_job_windows_holds_is_said_at_once_and_a_persons_cancel_in_fcc_cancels_it(runs):
+    """Derek, 2026-12-17: "letting them know theres a pending print and let them decide". FCC
+    hears why at once (Windows said why), and the person's Cancel comes back as FCC's answer: the
+    helper cancels it in Windows' print queue, and nothing printed."""
     run = runs["win-held"]
-    assert run["result"] == {"printed": False, "words": "Windows held the job without printing it, so it was cancelled"}
+    assert _held(run)[0] == "the job is paused in Windows' print queue"
+    assert run["result"] == {"printed": False, "words": (
+        "you cancelled it in FCC, so the helper cancelled it in Windows' print queue before it printed")}
     assert run["cancelled"] == 1
-    assert 1000 <= run["ms"] < 4000
+    assert run["ms"] < 1000, "Windows said why, so FCC heard it at once"
+    assert run["said"][0] == ("Job lj-test: Windows is holding it: the job is paused in Windows' print queue. It "
+                              "prints once the printer is ready; to cancel it, press Cancel on it in FCC's print "
+                              "queue window, or cancel it in Windows' print queue.")
 
 
-def test_a_job_windows_stops_printing_and_holds_may_have_printed_some(runs):
+def test_the_helper_never_cancels_a_held_job_by_itself(runs):
+    """A job Windows sits on, saying nothing of why: FCC hears so after heldAfterS, and again
+    every heldEveryS while it waits for a person; the helper waits. Before, it cancelled the job
+    after two minutes. Gone from the queue while held and never seen printing (a person cancelled
+    it there?), it is one FCC asks about."""
+    run = runs["win-quiet"]
+    assert run["cancelled"] == 0
+    held = [h for h in _held(run) if h]
+    assert held and set(held) == {"Windows hasn't started printing it, and doesn't say why"}
+    assert _held(run)[-1] == held[-1], "held until it left the queue"
+    assert len(held) >= 4, "said again every heldEveryS, so a Cancel in FCC reaches the helper soon"
+    assert run["result"] == {"printed": None, "words": (
+        "the job left Windows' print queue while Windows was holding it, and Windows didn't say it printed it: "
+        "a person may have cancelled it there")}
+    assert run["ms"] >= 2600
+
+
+def test_a_job_windows_stops_printing_is_said_and_a_cancel_says_some_may_have_printed(runs):
     run = runs["win-stopped"]
-    assert run["result"]["printed"] is None
-    assert run["result"]["words"] == ("Windows stopped printing the job and held it, so it was cancelled: "
-                                      "some of its labels may have printed")
+    assert _held(run)[-1] == "Windows stopped printing it after 1 of its 4 labels, and doesn't say why"
+    assert run["result"] == {"printed": None, "words": (
+        "you cancelled it in FCC while Windows was printing it, so the helper cancelled it in Windows' print "
+        "queue: some of its labels may have printed")}
     assert run["cancelled"] == 1
 
 
-def test_a_printer_out_of_tape_says_whether_any_label_printed(runs):
-    assert runs["win-tape-out"]["result"] == {"printed": None, "words": (
-        "the printer ran out of tape while Windows was printing the job, so it was cancelled: some of its "
-        "labels may have printed")}
-    assert runs["win-tape-out-first"]["result"] == {"printed": False,
-                                                    "words": "the printer ran out of tape, so the job was cancelled"}
+def test_a_printer_out_of_tape_waits_and_prints_once_it_is_back(runs):
+    """Out of tape mid-job, the helper waits (it cancelled the job before): FCC hears why, then
+    that Windows isn't holding it any more, and the job prints."""
+    run = runs["win-tape-out"]
+    assert run["result"] == {"printed": True} and run["cancelled"] == 0
+    held = _held(run)
+    assert "the printer is out of tape" in held and held[-1] == ""
+    assert "Job lj-test: Windows isn't holding it any more." in run["said"]
+
+
+def test_a_printer_windows_says_is_off_is_said_as_the_printers(runs):
+    run = runs["win-offline-first"]
+    assert _held(run)[0] == "the printer is off or unplugged"
+    assert run["result"]["printed"] is False and run["cancelled"] == 1
+
+
+def test_a_job_cancelled_in_windows_own_print_queue_is_heard_as_such(runs):
+    """A person decided in Windows' print queue: before a label printed it didn't print, after
+    one it may have printed some. Before, a job that left the queue read as printed."""
+    assert runs["win-cancelled-there"]["result"] == {"printed": False, "words": (
+        "the job was cancelled in Windows' print queue before it printed")}
+    assert runs["win-cancelled-there"]["cancelled"] == 0
+    assert runs["win-cancelled-there-printing"]["result"] == {"printed": None, "words": (
+        "the job was cancelled in Windows' print queue while Windows was printing it: some of its labels may "
+        "have printed")}
+
+
+def test_a_job_behind_another_is_said_and_prints_in_its_turn(runs):
+    run = runs["win-behind"]
+    assert run["result"] == {"printed": True} and run["cancelled"] == 0
+    assert _held(run)[0] == "another print job is ahead of it in Windows' print queue"
+
+
+def test_a_cancel_windows_refuses_is_one_fcc_cant_tell_about(runs):
+    run = runs["win-cancel-refused"]
+    assert run["result"] == {"printed": None, "words": (
+        "you cancelled it in FCC, but Windows didn't let the helper cancel it in its print queue (Access is "
+        "denied.): it may still print, so check there")}
 
 
 def test_fcc_refusing_its_word_cancels_the_windows_job(runs):
@@ -478,12 +576,10 @@ def test_fcc_refusing_its_word_cancels_the_windows_job(runs):
     assert _progress(run) == [(2, 6, 2)], "the labels its earlier sizes printed count"
 
 
-def test_a_job_still_printing_past_its_labels_time_is_cancelled(runs):
+def test_a_job_still_printing_past_its_labels_time_is_said_and_never_cancelled(runs):
     run = runs["win-too-long"]
-    assert run["result"]["printed"] is None
-    assert run["result"]["words"].startswith("Windows was still printing the job after ")
-    assert run["cancelled"] == 1
-    assert 1500 <= run["ms"] < 5000, "heldWaitS and labelWaitS a label"
+    assert run["result"] == {"printed": True} and run["cancelled"] == 0
+    assert "Windows has been printing it for longer than one label should take" in _held(run)
 
 
 def test_a_job_gone_from_windows_queue_printed(runs):

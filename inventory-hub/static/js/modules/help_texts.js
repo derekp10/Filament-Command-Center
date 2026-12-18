@@ -309,7 +309,7 @@
             title: '🖨️ Print jobs',
             when: '#queue-label-jobs',
             lines: [
-                'Each print job says where it is: waiting for its printer, printing, printed, or didn\'t print and why (out of tape, say). Cancel stops one its printer hasn\'t taken yet, and Print again sends a failed one again.',
+                'Each print job says where it is: waiting for its printer, printing, printed, or didn\'t print and why (out of tape, say). Cancel stops one its printer hasn\'t taken yet, or one Windows is holding (the printer off, say), and Print again sends a failed one again.',
                 'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print.',
             ],
         }, {

@@ -550,6 +550,48 @@ def test_a_job_being_printed_says_how_far_its_helper_has_got(board):
     no_errors(page)
 
 
+def test_a_job_windows_holds_says_why_with_a_cancel_and_a_cancelled_one_says_so(board):
+    """2026-12-17 (Derek: "letting them know theres a pending print and let them decide"): the
+    helper never cancels a Windows job by itself. A job it says Windows is holding says why, with
+    a Cancel; one a person cancelled says its helper cancels it there, with no button."""
+    page = board
+    _show_jobs(page, [
+        dict(_job("j1", "taken", name="Computer <b>room</b>"), held="the printer is off or <unplugged>",
+             held_since=980, progress={"printed": 0, "of": 1}),
+        dict(_job("j2", "taken", words="You cancelled it: its helper cancels it in Windows' print queue."),
+             held="the printer is off or unplugged", cancel_asked=995),
+        dict(_job("j3", "taken"), held="", progress={"printed": 1, "of": 2}),
+    ])
+    rows = page.locator(JOBS + " .fcc-lj-row")
+    text = lambda i: rows.nth(i).inner_text()  # noqa: E731
+    acts = lambda i: [b.inner_text() for b in rows.nth(i).locator("[data-lj-act]").all()]  # noqa: E731
+    assert text(0).startswith("⏸️ Held by Windows for “Computer <b>room</b>”: 1 label (#57) · 0 of 1 printed so far")
+    assert "Windows is holding it: the printer is off or <unplugged>. It prints once the printer is ready." in text(0)
+    assert acts(0) == ["Cancel"] and rows.nth(0).get_attribute("data-lj-held") == "1"
+    assert text(1).startswith("🚫 Cancelling on “Computer room”")
+    assert "You cancelled it: its helper cancels it in Windows' print queue." in text(1)
+    assert acts(1) == [] and rows.nth(1).get_attribute("data-lj-held") is None
+    assert text(2).startswith("⏳ Printing on") and acts(2) == [], "a job its helper is printing has no Cancel"
+    assert contrast_offenders(page.locator(JOBS)) == []
+    no_errors(page)
+
+
+def test_cancel_on_a_held_job_asks_fcc_and_says_its_helper_cancels_it(board):
+    page = board
+    held = dict(_job("j1", "taken"), held="the printer is out of tape")
+    _show_jobs(page, [held])
+    page.evaluate("""(job) => { const asked = Object.assign({}, job, { cancel_asked: 1000,
+        words: "You cancelled it: its helper cancels it in Windows' print queue." });
+        window.__ans.act.body.job = asked; window.__ans.jobs.body.jobs = [asked]; }""", held)
+    page.locator(JOBS + ' [data-lj-act="cancel"]').click()
+    page.wait_for_function("() => window.__toasts.length > 0")
+    assert reqs(page, "POST", "/api/label_jobs/j1/cancel")
+    assert page.evaluate("window.__toasts")[-1] == {
+        "msg": "Cancelling: its helper cancels it in Windows' print queue, and its label stays in the print queue.",
+        "type": "success", "ms": 4000}
+    page.wait_for_function("() => document.querySelector('#queue-label-jobs [data-lj-id=\"j1\"]').innerText.startsWith('🚫 Cancelling')")
+
+
 def test_it_printed_asks_fcc_and_the_list_says_so(board):
     page = board
     _show_jobs(page, [_job("j2", "unsure")])

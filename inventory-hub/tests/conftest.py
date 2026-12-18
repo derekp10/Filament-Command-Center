@@ -4073,6 +4073,7 @@ def _isolate_label_jobs_store(tmp_path, monkeypatch):
     monkeypatch.setattr(label_jobs, "_SEEN", {})
     monkeypatch.setattr(label_jobs, "_GAVE_BACK", {})
     monkeypatch.setattr(label_jobs, "_HELPER_SAYS", {})
+    monkeypatch.setattr(label_jobs, "_HELD_SAID", {})
     monkeypatch.setattr(label_jobs, "_PRINTERS", [])
     monkeypatch.setattr(label_jobs, "_JOBS", [])
 
