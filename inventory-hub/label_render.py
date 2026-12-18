@@ -367,6 +367,28 @@ ARRANGEMENTS = dict(bt='the brand and the type beside the number',
                     b2='the brand on two lines beside the number, the type under it',
                     under='the brand and the type under the number')
 
+# Then the words grow into the rows the tape still has (Derek, 2026-12-17, D6 (b): "I want as much
+# of that space used to make the words as legible as possible"; "Large and legible is always
+# prefered, on every item"). Each line grows by the same share of its size here, the line with the
+# smallest share first (the first of R_ORDER on a tie), one dot at a time, until no line can: a
+# line its width stops keeps its size, and the rows go to the others. No line is ever smaller than
+# the plan above makes it, and the arrangement stays the plan's. A line breaks onto one more line
+# only when that leaves it bigger after the fitter's own price of a line (3 dots, 2 more for a
+# break inside brackets), so a colour that fills its line becomes two only when it gains 4 dots.
+# The number stays the biggest line and the colour the biggest under it: the colour grows to 3/4
+# of the number at most (R_UNDER_NUMBER) and the number to twice the colour (R_OVER_COLOR, as the
+# plan has them), and the brand, the type, the hex and the numbers at the bottom to 85% of the
+# colour (R_UNDER_COLOR; the plan has them at 70% to 85%), so the lines keep looking like what
+# they are; a line the plan made bigger stays as big (and the number twice the colour keeps a
+# brand over a type beside it from drifting apart: a bigger number alone pulled them 20 rows
+# apart). A line with no words doesn't grow.
+R_BASE = dict(number=40, brand=17, type=16, color=20, hex=14, info=14)
+R_UNDER_NUMBER = 0.75
+R_OVER_COLOR = 2.0
+R_UNDER_COLOR = 0.85
+R_ORDER = ('color', 'number', 'brand', 'type', 'hex', 'info')
+R_MAX_LINES = dict(brand=1, type=2, color=3, hex=1, info=1)
+
 
 def _r_texts(kind, row, missing):
     """What a layout R label says, from its label CSV row."""
@@ -390,8 +412,10 @@ def _r_texts(kind, row, missing):
     return t
 
 
-def _layout_r(kind, row, floor, hard, missing):
-    """One layout R label's print area, or None when its words don't fit at `floor`."""
+def _layout_r(kind, row, floor, hard, missing, grow=True):
+    """One layout R label's print area, or None when its words don't fit at `floor`. Its words
+    are planned at the sizes below, then grown into the rows left (R_BASE above); `grow=False`
+    keeps the plan's sizes (the tests compare the two)."""
     F = {role: _Fitter(_face(wt), hard) for role, wt in R_WEIGHTS.items()}
     cv = _Canvas(R_LENGTH - 2 * FEED)
     qr, tx = _qr_r(cv, str(row.get('QR_Code') or ''))
@@ -490,6 +514,130 @@ def _layout_r(kind, row, floor, hard, missing):
                 break
     if plan is None:
         return None
+
+    def lines_at(role, px, w, most, exactly=None):
+        """How `role`'s words take width `w` at exactly `px`, the fitter's best way: (lines, its
+        size less the fitter's price of its lines) or None."""
+        best = None
+        for ls, inside in F[role].options(t[role], px, w, most):
+            if exactly and len(ls) != exactly:
+                continue
+            worth = px - 3 * (len(ls) - 1) - (2 if inside else 0)
+            if best is None or worth > best[1]:
+                best = (ls, worth)
+        return best
+
+    def realise(mode, size):
+        """The plan of `mode` with every line at exactly its size in `size`, as attempt() lays
+        it: (plan, None), or (None, 'stop') when a line's width or the rows don't fit (a bigger
+        line never fits better), or (None, 'wait') when a line beside the number is taller than
+        it (a bigger number may make room)."""
+        npx = size['number']
+        nw = int(math.ceil(nft.width(num, npx)))
+        hn = nft.cap(npx)
+        if nw > tw:
+            return None, 'stop'
+        side = tw - nw - 14
+        bf, tf = F['brand'].ft, F['type'].ft
+        worth = {'number': npx}
+        beside, below, top_roles = [], 0, []
+        if mode == 'bt':
+            b = lines_at('brand', size['brand'], side, 1)
+            ty = lines_at('type', size['type'], side, 1)
+            if not (b and ty):
+                return None, 'stop'
+            if (bf.cap(size['brand']) + _ink_desc(bf, b[0][0], size['brand']) + GAP
+                    + tf.cap(size['type']) > hn):
+                return None, 'wait'
+            beside = [('top', 'brand', (size['brand'], b[0])), ('base', 'type', (size['type'], ty[0]))]
+            worth['brand'], worth['type'] = b[1], ty[1]
+            below = _ink_desc(tf, ty[0][0], size['type'])
+        elif mode == 'b1':
+            b = lines_at('brand', size['brand'], side, 1)
+            if not b:
+                return None, 'stop'
+            if bf.cap(size['brand']) > hn:
+                return None, 'wait'
+            beside = [('base', 'brand', (size['brand'], b[0]))]
+            worth['brand'] = b[1]
+            below = _ink_desc(bf, b[0][0], size['brand'])
+        elif mode == 'b2':
+            b = lines_at('brand', size['brand'], side, 2, exactly=2)
+            if not b:
+                return None, 'stop'
+            pitch = _beside_pitch(bf, size['brand'], b[0][0])
+            if bf.cap(size['brand']) + pitch > hn:
+                return None, 'wait'
+            beside = [('two', 'brand', (size['brand'], b[0]), pitch)]
+            worth['brand'] = b[1]
+            below = _ink_desc(bf, b[0][1], size['brand'])
+        else:
+            top_roles.append('brand')
+        if mode != 'bt':
+            top_roles.append('type')
+        roles = top_roles + ['color'] + [r for r in ('hex', 'info') if t[r]]
+        groups = [0] * len(top_roles) + [1] + [2] * (len(roles) - len(top_roles) - 1)
+        first = GAP if groups[0] == 0 else GAP_G
+        first_group = first == GAP_G
+        if below:
+            first = max(first, below + GAP)
+        gaps = [GAP if groups[i] == groups[i + 1] else GAP_G for i in range(len(roles) - 1)]
+        items, laid, hs = [], [], []
+        for role in roles:
+            got = lines_at(role, size[role], tw, R_MAX_LINES[role])
+            if not got:
+                return None, 'stop'
+            worth[role] = got[1]
+            items.append(dict(role=role, text=t[role], fit=F[role]))
+            laid.append((size[role], got[0]))
+            hs.append(F[role].block_height(size[role], len(got[0]))[0])
+        if hn + first + sum(hs) + sum(gaps) > BAND - 2:
+            return None, 'stop'
+        return dict(npx=npx, nw=nw, hn=hn, beside=beside, items=items, first=first, gaps=gaps,
+                    laid=laid, hs=hs, mode=mode, first_group=first_group, worth=worth), None
+
+    if grow:
+        size = {'number': plan['npx']}
+        for b in plan['beside']:
+            size[b[1]] = b[2][0]
+        for itm, (px, _ls) in zip(plan['items'], plan['laid']):
+            size[itm['role']] = px
+        cur = realise(plan['mode'], size)[0]
+        colour = bool(t['color'].strip())
+        done = {r for r in size if r != 'number' and not t[r].strip()}
+        waiting = set()                      # held by another line, until a line grows
+        while cur:
+            live = [r for r in size if r not in done and r not in waiting]
+            if not live:
+                break
+            role = min(live, key=lambda r: (cur['worth'][r] / float(R_BASE[r]), R_ORDER.index(r)))
+            if role == 'number':
+                most = int(size['color'] * R_OVER_COLOR) if colour else None
+            elif role == 'color':
+                most = int(size['number'] * R_UNDER_NUMBER)
+            else:
+                most = int((size['color'] if colour else size['number']) * R_UNDER_COLOR)
+            step, held = None, False
+            for px in range(size[role] + 1, size[role] + 8):
+                if most is not None and px > most:
+                    held = True
+                    break
+                got, why = realise(plan['mode'], dict(size, **{role: px}))
+                if got is None:              # 'stop': bigger only takes more width or rows
+                    held = why == 'wait'
+                    break
+                if got['worth'][role] > cur['worth'][role]:
+                    step = px, got
+                    break
+            if step:
+                size[role], cur = step
+                waiting.clear()
+            elif held:
+                waiting.add(role)
+            else:
+                done.add(role)
+        if cur:
+            plan = cur
 
     npx, nw, hn = plan['npx'], plan['nw'], plan['hn']
     gaps = list(plan['gaps'])

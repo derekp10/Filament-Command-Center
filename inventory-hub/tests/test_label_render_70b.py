@@ -5,7 +5,8 @@ dots an inch along it, the letters fitted to that grid by FreeType (Liberation S
 Two looks (D2 (c)): layout R for spool and filament labels, and a copy of today's P-touch
 templates for every kind. Layout R's port drew the six spools of the strip Derek approved
 (round-2/r_strip.png, 2026-12-15) dot for dot the same as the research drawer (checked once,
-2026-12-16: the research pictures are git-ignored); the goldens here pin that look.
+2026-12-16: the research pictures are git-ignored); the goldens here pin that look, its words
+grown into the rows the tape still has since D6 (b), 2026-12-17 (tests/test_label_grow_70b.py).
 
 Every code is read back by tests/qr_reader.py, written apart from the encoder. Offline: no
 Spoolman, no browser. UPDATE_LABEL_GOLDENS=1 takes the golden pictures again.
