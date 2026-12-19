@@ -18,8 +18,10 @@ never carries a token. When a helper last asked is kept in memory only (it asks 
 few seconds).
 
 Jobs: the print queue's 🖨️ Print makes a job of the labels the page showed that FCC's
-queue still holds and that no open job holds yet, one job per label size (spool and
-filament labels; location labels), for the printer the page's browser picked. A job
+queue still holds and that no open job holds yet, every label size in one job (Derek's
+D5, 2026-12-18: a print of spool and location labels then starts with one blank lead-in
+of tape, not one per size; through Windows' driver the helper prints each size as a
+Windows job of its own), for the printer the page's browser picked. A job
 is waiting, then taken by its printer's helper, then printed or failed, as the helper
 says. Its labels stay in the print queue until the helper says they printed (Group
 70.1's rule: only what printed leaves it); a failed job's stay there for the next try.
@@ -144,6 +146,7 @@ OPEN_STATES = ("waiting", "taken", "unsure")
 # (a slot's too) are 60.4 mm. One job holds one size.
 _KIND_OF_TYPE = {"spool": "spool", "filament": "spool", "location": "location"}
 KINDS = ("spool", "location")
+JOB_KINDS = KINDS + ("mixed",)   # a job of both sizes is "mixed" (Derek's D5, 2026-12-18)
 LOOKS = ("r", "copy")    # label_render's looks: the job prints in the one its preview showed
 
 
@@ -192,6 +195,13 @@ def _kind_of(item):
     return _KIND_OF_TYPE.get(item.get("type") or "spool", "spool")
 
 
+def _job_kind(labels):
+    """A job's label size: 'spool' (spool and filament labels), 'location', or 'mixed'
+    when it holds both (Derek's D5, 2026-12-18: every size prints in one job)."""
+    kinds = {_kind_of(i) for i in labels}
+    return kinds.pop() if len(kinds) == 1 else "mixed"
+
+
 def _key(item):
     """The label's one key, "<type>:<id>", as print_queue_store and the page make it."""
     return f"{item.get('type') or 'spool'}:{item.get('id')}"
@@ -226,7 +236,7 @@ def _clean_job(raw):
     return {
         "id": jid, "printer": pid,
         "printer_name": str(raw.get("printer_name") or "")[:MAX_NAME],
-        "kind": kind if kind in KINDS else _kind_of(labels[0]),
+        "kind": kind if kind in JOB_KINDS else _job_kind(labels),
         "look": look if look in LOOKS else "r",
         "labels": labels, "state": st, "attempt": attempt,
         "made_at": _num(raw.get("made_at")), "taken_at": _num(raw.get("taken_at")),
@@ -669,8 +679,9 @@ def _job_or_refuse(jid):
 
 
 def public(job):
-    """A job as the page and the helper read it. `progress` ({printed, of}, or None) is
-    how far its helper last said it had got, while it prints it. `held` is why its helper
+    """A job as the page and the helper read it. `kind` is its labels' size as they stand
+    now: 'spool', 'location', or 'mixed' for both (Derek's D5, 2026-12-18). `progress`
+    ({printed, of}, or None) is how far its helper last said it had got, while it prints it. `held` is why its helper
     last said Windows is holding it ('' when it isn't), since `held_since`; `cancel_asked`
     is when a person cancelled it (its helper cancels it in Windows' print queue, or stops
     after the label its printer is on). Group 70b.7: `way` ('commands', 'driver', or '' for
@@ -689,6 +700,8 @@ def public(job):
     out["held"] = job.get("held") or ""
     out["progress"] = dict(job["progress"]) if job.get("progress") else None
     out["labels"] = [dict(i) for i in job["labels"]]
+    # Its size as its labels stand now: a label left out since it was made counts no more.
+    out["kind"] = _job_kind(job["labels"])
     live = job["state"] != "waiting"           # a waiting job's record is its last try's
     out["way"] = job.get("way") or ""
     out["follows"] = live and _follows(job)
@@ -1538,11 +1551,15 @@ def jobs(most_finished=20):
 
 
 def make_jobs(printer_id, keys, look="r"):
-    """Make print jobs of the queued labels these keys name, for one printer: one job
-    per label size, in the order the keys came, each to print in `look` (the look its
-    preview showed: label_render's 'r' or 'copy'). A key FCC's queue doesn't hold, or
-    that an open job holds already, is left out and named. Answers (jobs, not_queued,
-    in_job)."""
+    """Make print jobs of the queued labels these keys name, for one printer: one job of
+    them all, every label size together, in the order the keys came (Derek's D5,
+    2026-12-18: a print of spool and location labels then starts with one blank lead-in
+    of tape, not one per size; through Windows' driver the helper prints each size as a
+    Windows job of its own), MAX_LABELS_PER_JOB labels a job at most, copies counted.
+    Each prints in `look` (the look its preview showed: label_render's 'r' or 'copy'; a
+    place's labels print in today's templates whatever the look). A key FCC's queue
+    doesn't hold, or that an open job holds already, is left out and named. Answers
+    (jobs, not_queued, in_job)."""
     if look not in LOOKS:
         raise Refused("bad_look", "FCC has no such label look.")
     if not isinstance(keys, list) or not keys:
@@ -1573,32 +1590,28 @@ def make_jobs(printer_id, keys, look="r"):
                 in_job.append(k)
             else:
                 wanted.append(queued[k])
-        groups = {}
-        for item in wanted:
-            groups.setdefault(_kind_of(item), []).append(item)
         made = []
         now = _now()
         ids = {j["id"] for j in _JOBS}
-        for kind in KINDS:
-            labels = list(groups.get(kind) or [])
-            while labels:
-                # A job prints MAX_LABELS_PER_JOB labels at most, each label's copies
-                # counted (Group 70b.6).
-                chunk, total = [], 0
-                while labels and (not chunk or total + print_queue_store.copies_of(labels[0]) <= MAX_LABELS_PER_JOB):
-                    total += print_queue_store.copies_of(labels[0])
-                    chunk.append(labels.pop(0))
+        labels = list(wanted)
+        while labels:
+            # A job prints MAX_LABELS_PER_JOB labels at most, each label's copies counted
+            # (Group 70b.6), whatever their sizes (Derek's D5, 2026-12-18).
+            chunk, total = [], 0
+            while labels and (not chunk or total + print_queue_store.copies_of(labels[0]) <= MAX_LABELS_PER_JOB):
+                total += print_queue_store.copies_of(labels[0])
+                chunk.append(labels.pop(0))
+            jid = "lj-" + secrets.token_hex(5)
+            while jid in ids:
                 jid = "lj-" + secrets.token_hex(5)
-                while jid in ids:
-                    jid = "lj-" + secrets.token_hex(5)
-                ids.add(jid)
-                job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": kind,
-                       "look": look, "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
-                       "made_at": now, "taken_at": None, "heard_at": None, "progress": None,
-                       "done_at": None, "words": "", "held": "", "held_since": None, "cancel_asked": None,
-                       "way": "", "helper": 0, **_fresh_try()}
-                _JOBS.append(job)
-                made.append(job)
+            ids.add(jid)
+            job = {"id": jid, "printer": p["id"], "printer_name": p["name"], "kind": _job_kind(chunk),
+                   "look": look, "labels": [dict(i) for i in chunk], "state": "waiting", "attempt": 0,
+                   "made_at": now, "taken_at": None, "heard_at": None, "progress": None,
+                   "done_at": None, "words": "", "held": "", "held_since": None, "cancel_asked": None,
+                   "way": "", "helper": 0, **_fresh_try()}
+            _JOBS.append(job)
+            made.append(job)
         if made:
             _save_jobs()
             for job in made:

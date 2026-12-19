@@ -181,20 +181,20 @@ def test_a_job_prints_each_label_as_many_times_as_it_was_queued(client, logs):
     _copies(client, "location:DRYBOX-1", 2)
     made = _make(client, printer, "spool:57", "filament:12", "location:DRYBOX-1").get_json()
     assert made["success"] is True
-    spool_job = next(j for j in made["jobs"] if j["kind"] == "spool")
-    assert [(lab["id"], lab.get("copies")) for lab in spool_job["labels"]] == [(57, 2), (12, None)]
+    (job,) = made["jobs"]
+    assert [(lab["id"], lab.get("copies")) for lab in job["labels"]] == [(57, 2), (12, None), ("DRYBOX-1", 2)], \
+        "every label size in one job (Derek's D5, 2026-12-18)"
     first = _next_answer(client, printer).get_json()
-    assert [lab["key"] for lab in first["labels"]] == ["spool:57", "spool:57", "filament:12"]
-    second = _next_answer(client, printer).get_json()
-    assert [(lab["key"], lab["kind"]) for lab in second["labels"]] == [
+    assert [(lab["key"], lab["kind"]) for lab in first["labels"]] == [
+        ("spool:57", "spool"), ("spool:57", "spool"), ("filament:12", "filament")] + [
         ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")] * 2, \
         "each copy of a place prints its label and its slots' labels"
     sent = [m for m, *_ in logs if m.startswith("🖨️ ") and "sent to the label printer" in m]
-    assert sent == ["🖨️ 3 labels sent to the label printer “Computer room”: #57 ×2 and filament #12.",
-                    "🖨️ 2 labels sent to the label printer “Computer room”: DRYBOX-1 ×2."]
+    assert sent == ["🖨️ 5 labels sent to the label printer “Computer room”: #57 ×2, filament #12 and DRYBOX-1 ×2."]
     _report(client, printer, first["job"], printed=True)
-    assert any(m == "🖨️ Label printer “Computer room” printed 3 labels: #57 ×2 and filament #12." for m, *_ in logs)
-    assert [f"{i['type']}:{i['id']}" for i in state.GLOBAL_QUEUE] == ["location:DRYBOX-1"]
+    assert any(m == "🖨️ Label printer “Computer room” printed 5 labels: #57 ×2, filament #12 and DRYBOX-1 ×2."
+               for m, *_ in logs)
+    assert state.GLOBAL_QUEUE == []
 
 
 def test_the_printers_own_commands_print_each_copy_too(client):

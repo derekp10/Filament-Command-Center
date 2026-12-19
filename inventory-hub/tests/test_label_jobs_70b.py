@@ -2,9 +2,9 @@
 
 FCC keeps a list of label printers, each the helper on one PC or device, with a token
 FCC made for it (D4; Derek, 2026-12-15: several PCs, each with its own printer and
-token). The print queue's 🖨️ Print makes jobs of the labels the page showed, one per
-label size, for one printer; that printer's helper takes them, prints them and says
-how it went. Its labels leave the print queue only once the helper says they printed
+token). The print queue's 🖨️ Print makes a job of the labels the page showed, every
+label size together (Derek's D5, 2026-12-18), for one printer; that printer's helper
+takes it, prints it and says how it went. Its labels leave the print queue only once the helper says they printed
 (Group 70.1's rule); a failed job's stay. A job taken and never reported becomes
 unsure, and FCC never sends it again by itself: a person says it printed, prints it
 again, or cancels it. A report names its try, so a late report of an earlier try
@@ -233,15 +233,18 @@ def test_seen_at_says_when_a_printers_helper_last_asked(client, clock):
 
 # --- making jobs ----------------------------------------------------------------
 
-def test_a_job_holds_the_queued_labels_the_page_showed_one_job_per_label_size(client):
+def test_a_job_holds_the_queued_labels_the_page_showed_every_label_size_together(client):
+    """Derek's D5, 2026-12-18 ("If say theres a bunch of different types in the queue, just
+    send them all along"): one job of spool and location labels, so a print through the
+    printer's own commands starts with one blank lead-in of tape, not one per size."""
     printer = _add(client, "Computer room")
     _queue(("spool", 57), ("filament", 12), ("location", "SHELF-1:SLOT:3"), ("spool", 58))
     r = _make(client, printer, "spool:57", "location:SHELF-1:SLOT:3", "filament:12", "spool:99")
     assert r.status_code == 200, r.get_json()
     body = r.get_json()
     kinds = [(j["kind"], [f"{i['type']}:{i['id']}" for i in j["labels"]]) for j in body["jobs"]]
-    assert kinds == [("spool", ["spool:57", "filament:12"]), ("location", ["location:SHELF-1:SLOT:3"])], \
-        "spool and filament labels share a job, a location label has its own, in the order the page sent"
+    assert kinds == [("mixed", ["spool:57", "location:SHELF-1:SLOT:3", "filament:12"])], \
+        "every label size in one job, in the order the page sent"
     assert body["not_queued"] == ["spool:99"]
     assert "3 labels sent to “Computer room”." in body["msg"]
     assert "1 label wasn't in the print queue any more." in body["msg"]
@@ -257,6 +260,26 @@ def test_a_job_holds_the_queued_labels_the_page_showed_one_job_per_label_size(cl
     r = _make(client, printer, "spool:57")
     assert r.status_code == 409 and r.get_json()["error"] == "nothing_to_print"
     assert r.get_json()["msg"] == "Nothing was sent to print: 1 label is in a print job already."
+
+
+def test_a_jobs_size_is_its_labels_size_and_a_restart_keeps_it(client, records):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("filament", 12), ("location", "SHELF-1"), ("location", "DRYBOX-1"), ("spool", 58))
+    assert [j["kind"] for j in _make(client, printer, "spool:57", "filament:12").get_json()["jobs"]] == ["spool"]
+    assert [j["kind"] for j in _make(client, printer, "location:SHELF-1").get_json()["jobs"]] == ["location"]
+    assert [j["kind"] for j in _make(client, printer, "location:DRYBOX-1", "spool:58").get_json()["jobs"]] \
+        == ["mixed"]
+    _restart()
+    assert sorted(j["kind"] for j in _jobs(client).values()) == ["location", "mixed", "spool"]
+
+
+def test_a_job_holds_its_most_labels_whatever_their_sizes_in_the_order_the_page_sent(client, monkeypatch):
+    monkeypatch.setattr(label_jobs, "MAX_LABELS_PER_JOB", 3)
+    printer = _add(client, "Computer room")
+    _queue(("spool", 1), ("location", "SHELF-1"), ("spool", 2), ("location", "DRYBOX-1"))
+    made = _make(client, printer, "spool:1", "location:SHELF-1", "spool:2", "location:DRYBOX-1").get_json()
+    assert [(j["kind"], [f"{i['type']}:{i['id']}" for i in j["labels"]]) for j in made["jobs"]] == [
+        ("mixed", ["spool:1", "location:SHELF-1", "spool:2"]), ("location", ["location:DRYBOX-1"])]
 
 
 def test_a_job_for_a_printer_fcc_doesnt_know_or_with_no_labels_is_refused(client):
@@ -602,18 +625,18 @@ def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_sh
                                                 "keys": ["spool:57", "filament:12", "location:DRYBOX-1"]})
     assert made.status_code == 200, made.get_json()
     assert {j["look"] for j in made.get_json()["jobs"]} == {"copy"}
+    assert len(made.get_json()["jobs"]) == 1, "every label size in one job (Derek's D5)"
     first = _next_answer(client, printer).get_json()
-    assert [(lab["key"], lab["kind"], lab["look"]) for lab in first["labels"]] == [
-        ("spool:57", "spool", "copy"), ("filament:12", "filament", "copy")]
-    for lab in first["labels"]:
+    assert [(lab["key"], lab["kind"]) for lab in first["labels"]] == [
+        ("spool:57", "spool"), ("filament:12", "filament"),
+        ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")], \
+        "a box of two slots prints its slot labels too, as its slots CSV does"
+    assert [lab["look"] for lab in first["labels"][:2]] == ["copy", "copy"]
+    for lab in first["labels"][:2]:
         img = _png(lab["png"])
         assert (img.mode, img.size) == ("1", (lab["width_dots"], 128))
         assert (lab["length_dots"], lab["margin_dots"], lab["dpi_along"], lab["dpi_across"]) == (688, 28, 360, 180)
-    second = _next_answer(client, printer).get_json()
-    assert [(lab["key"], lab["kind"]) for lab in second["labels"]] == [
-        ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")], \
-        "a box of two slots prints its slot labels too, as its slots CSV does"
-    assert second["labels"][0]["length_dots"] == 856
+    assert first["labels"][2]["length_dots"] == 856
 
 
 def test_a_go_between_that_asks_for_commands_gets_the_job_as_the_printers_own(client):
@@ -642,6 +665,41 @@ def test_a_go_between_that_asks_for_commands_gets_the_job_as_the_printers_own(cl
         assert page["last"] == (i == 1)
     second = _next_answer(client, printer).get_json()
     assert "raster_pages" not in second and "raster" not in second and second["labels"]
+
+
+def test_the_printers_own_commands_print_every_size_in_one_job_after_one_opening(client):
+    """Derek's D5, 2026-12-18: a job of spool and location labels goes to a go-between that
+    sends the printer's own commands as one print, each page with its own length: one
+    opening, so the print starts with one blank lead-in of tape, not one per size."""
+    import label_raster
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("location", "SHELF-1"), ("filament", 12))
+    _make(client, printer, "spool:57", "location:SHELF-1", "filament:12")
+    answer = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
+    assert [lab["key"] for lab in answer["labels"]] == ["spool:57", "location:SHELF-1", "filament:12"]
+    assert len({lab["length_dots"] for lab in answer["labels"]}) == 2, "two label sizes"
+    pieces = [base64.b64decode(p) for p in answer["raster_pages"]]
+    opening = b"\x00" * 100 + b"\x1b\x40\x1b\x69\x61\x01"
+    assert [p.startswith(opening) for p in pieces] == [True, False, False], "one job: one opening"
+    pages = label_raster.decode(b"".join(pieces), strict=True)
+    assert [len(p["rows"][0]) for p in pages] == [lab["width_dots"] for lab in answer["labels"]]
+    assert [p["last"] for p in pages] == [False, False, True]
+
+
+def test_a_helper_that_prints_copies_one_at_a_time_gets_every_size_in_one_job_too(client):
+    import label_raster
+    printer = _add(client, "Computer room")
+    _queue(("location", "SHELF-1"), ("spool", 57))
+    _make(client, printer, "location:SHELF-1", "spool:57")
+    a = client.post("/api/label_jobs/next", json={"commands": True, "helper": 2},
+                    headers=_auth(printer)).get_json()
+    assert [lab["key"] for lab in a["labels"]] == ["location:SHELF-1", "spool:57"]
+    bodies = [base64.b64decode(b) for b in a["raster_bodies"]]
+    stream = (base64.b64decode(a["raster_open"]) + bodies[0] + label_raster.NEXT_PAGE + bodies[1]
+              + label_raster.LAST_PAGE)
+    pages = label_raster.decode(stream, strict=True)
+    assert [len(p["rows"][0]) for p in pages] == [lab["width_dots"] for lab in a["labels"]]
+    assert pages[0]["rows"] != pages[1]["rows"] and len(pages[0]["rows"][0]) != len(pages[1]["rows"][0])
 
 
 def test_a_job_made_with_no_look_prints_in_the_label_look_setting(client, monkeypatch):
@@ -686,12 +744,24 @@ def test_a_record_no_longer_there_leaves_the_job_and_the_queue_and_the_rest_prin
 def test_a_job_whose_every_record_is_gone_is_cancelled_and_the_next_is_taken(client, records):
     printer = _add(client, "Computer room")
     _queue(("spool", 57), ("location", "SHELF-1"))
-    _make(client, printer, "spool:57", "location:SHELF-1")
+    _make(client, printer, "spool:57")
+    _make(client, printer, "location:SHELF-1")
     records["gone"].add(57)
     r = _next_answer(client, printer).get_json()
     assert [lab["key"] for lab in r["labels"]] == ["location:SHELF-1"]
     states = sorted(j["state"] for j in _jobs(client).values())
     assert states == ["cancelled", "taken"]
+
+
+def test_a_record_gone_from_a_job_of_both_sizes_leaves_the_other_size_to_print(client, records):
+    printer = _add(client, "Computer room")
+    _queue(("spool", 57), ("location", "SHELF-1"))
+    _make(client, printer, "spool:57", "location:SHELF-1")
+    records["gone"].add(57)
+    r = _next_answer(client, printer).get_json()
+    assert [lab["key"] for lab in r["labels"]] == ["location:SHELF-1"]
+    assert r["job"]["kind"] == "location", "a job's size is its labels' as they stand now"
+    assert [j["state"] for j in _jobs(client).values()] == ["taken"]
 
 
 def test_a_helper_hears_in_words_when_this_fcc_cant_draw_labels(client, monkeypatch):

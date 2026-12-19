@@ -182,8 +182,9 @@ def _made_words(made, not_queued, in_job):
 @app.route('/api/label_jobs', methods=['POST'])
 def api_label_jobs_make():
     """Print queued labels: {printer, keys: ["spool:57", "location:SHELF-1"]}, the keys
-    the page showed. Makes one job per label size; a key the queue no longer holds, or
-    that an open job holds, is left out and named."""
+    the page showed. Makes one job of them all, every label size together (Derek's D5,
+    2026-12-18; label_jobs.make_jobs); a key the queue no longer holds, or that an open
+    job holds, is left out and named."""
     body = _body()
     look = body.get('look')
     if look is None:

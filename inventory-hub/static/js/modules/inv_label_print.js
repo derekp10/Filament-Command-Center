@@ -1282,7 +1282,12 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const over = queued > handle._lpKeys.length
             ? ` The print queue holds ${queued}: FCC draws ${MAX_PREVIEW} at a time, so these are the first ${MAX_PREVIEW}. Print them, then print again for the rest.`
             : '';
-        const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`;
+        // Every size prints in one job (Derek's D5, 2026-12-18): one blank lead-in through
+        // the printer's own commands, but the helper prints each size as a Windows job of
+        // its own through Windows' driver, as it groups them (by their length).
+        const sizes = new Set(on.map((l) => Number(l.length_mm) || 0)).size;
+        const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`
+            + (sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : '');
         sub.textContent = !labels.length ? `Nothing to print.${over}`
             : (on.length === labels.length
                 ? `${countWords(all)}, ${tape}, drawn as they print.${over}`

@@ -207,9 +207,15 @@ def test_the_print_window_shows_each_labels_copies_and_counts_them(isolated_page
     assert page.locator(GO).inner_text() == "🖨️ Print 9 labels"
     sub = page.locator(SUB).inner_text()
     assert sub.startswith("9 labels, about 50.8 cm of tape"), sub
+    # Every size prints in one job (Derek's D5, 2026-12-18): one blank lead-in, but one a
+    # size through Windows' driver, which prints each size as a Windows job of its own.
+    assert ("about 50.8 cm of tape plus the printer's blank lead-in (one for each label size when "
+            "its helper prints through Windows)") in sub, sub
     page.locator(WINDOW + ' [data-lp-tick="location:SHELF-1"]').uncheck()
     assert page.locator(GO).inner_text() == "🖨️ Print 3 labels"
-    assert page.locator(SUB).inner_text().startswith("3 of 9 labels ticked, about 14.6 cm of tape")
+    sub = page.locator(SUB).inner_text()
+    assert sub.startswith("3 of 9 labels ticked, about 14.6 cm of tape plus the printer's blank lead-in. "), \
+        "labels of one size: one lead-in either way"
     no_errors(page)
 
 
