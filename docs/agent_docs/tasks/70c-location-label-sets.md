@@ -10,7 +10,7 @@
 
 > **Status: TODO, filed 2026-12-19** at Group 70b's test print. Derek: *"Yes, merge and then work on the two changes as the next set."*
 > **Place in the recommended order:** next after 70b (before 71).
-> **Starts:** with Derek's answers to the questions below, one at a time, with pictures.
+> **Started 2026-12-19** on its branch, with Derek's answers below (picture rounds 1 to 4 of the queue window). The questions still open are under "Still to ask".
 
 ## What Derek asked (2026-12-19)
 
@@ -29,13 +29,29 @@
 - **70c.1, a location's sub-labels with their own counts.** Queuing a location lists its own label, its slot labels and its sub-locations' labels, each with its own − ×N + (0 leaves it out), in 🛒 Queue and in 🖨️ Print labels…. A print, and 📄 Send, print what the counts say, in one batch.
 - **70c.2, a Stop inside a location's set stops at once.** The printer finishes only the labels it already has (the one printing and at most one more). Labels finished before the location leave the queue as printed; the location's labels, those that printed included, and everything after them stay in the queue (or come off, with Stop: take them off).
 
-## Questions for Derek (ask cold, one at a time, with pictures)
+## Derek's answers (2026-12-19)
 
-1. **Which sub-labels come with a location, and how deep.** Its slots (from Max Spools) and the locations whose parent it is; their own slots and sub-locations too (a shelf's sections' slots)?
-2. **Their counts when a location is queued.** Every sub-label at 1 (today's set, plus the sub-locations), or the sub-locations at 0 until raised (queuing a room would otherwise print every shelf in it)?
-3. **How a set shows in the queue.** Nested under its location (folded, or open), or as lines of their own grouped by it?
-4. **What a Stop keeps.** The location's whole set as it was queued, or only what didn't print?
-5. **A slot's label alone.** Queued from a box's window (each slot), or only through its location's set?
+1. **Which labels a set holds: every level down.** A location's own label, its slots (a Dryer Box whose Max Spools is above 1) and every location under it, with their slots and the locations under them, rooms included. Derek: *"Every level down I suppose. A Room print is rare, but should be kept just incase someone presets up a room and then needs to label afterwords."*
+2. **What each label starts at: "Both".** A setting in Settings for each kind of location, Print (×1) or Leave out (×0), a Dryer Box's slots being a line of their own; and a location's own choice, in its editor, over its kind's. Derek's walls are why: *"as for the WL (N,S,E,W,Etc) those wall items are ment to be shelvs in function, and can have one or more shelves, but the WL (Wall) designation is for which wall in the room they are so WLN is the north wall, in the computer room. A wall may start out with 1 row, but then have more added to it depending (Because they are effectivly a shelf that I've built specifically for holding spools.) So I think that is the one distinction that needs addressing. Oh, and for the walls shelves, I only print the section labels on these, so while it might be handy for some, printing the row level label might not make too much sense. SO I'm thinking that we need a bit more customization in how some of these labels print for locations."* His setup then: Wall Shelf and Row left out, Section printed. The counts apply to a set's own location too: a Wall Shelf queued alone starts at ×0, its sections at ×1 (round 4's picture, "12 labels: 12 sections (the wall and its 3 rows at ×0)").
+3. **How a set shows in 🛒 Queue (picture rounds 1 to 4).**
+   - One line, folded (option B of round 1), with a summary line under its name that opens and folds it ("▸ 12 labels: …", option (b) of round 4: *"Yeah, lets go with b for now."*). Open, its labels are nested under it, each level's └ under its parent's 📍 (round 2: *"if we align the carrage return symble more to the left, we could get some more space that way. (Carrage return under the one above it's pin symble)"*).
+   - The list scrolls inside the window (*"first and formost, we need to add the ability to scroll the print queue"*), and the window isn't widened (*"we run into space issues on smaller devices where when viewed in portrate, we have a hard limit on width"*).
+   - A name reads as its ID with its name on a line under it on a desktop (T), and as "ID — name", wrapped, on a phone or a small window (W): *"desktop T, on moble/small form factor, w. I like the formatting of T on desktop, it looks cleaner, with wrap looking best on small screens, without wasting space."*
+   - Every row's buttons are on a line of their own under its words, so the words take the box's whole width; − ×N + keeps the number between its buttons, and ✕ is at the far right, after them, as today; a row with no ✕ (a label inside a set) keeps its room, so the counts line up. Round 4: *"lets keep the incremental buttons on the left and right side of the counter, like it was before. Your right, it does help explain what that "x0" number is about I don't like how far the remove button gets shoved to the left in some shorts, so maybe we move that back to where it was before. ... I'm seeing a lot of white space and weirdness with cramping in the desktop shot, where if the buttons were on there own row, that might be better, and then the text lines can take up the width of the box."*
+4. **✕ asks first, on a set and on a single label,** opening on Cancel (today a single label's ✕ takes it off at once). Derek: *"Yes x on set asks first, opens cancel. We shoudl also confirm on single labels if we aren't already. (Mostly because if someone hits it on mobile, it's a big pain to get it back in the queue.)"*
+5. **What a Stop keeps:** the location's whole set as it was queued, and everything after it in the job, as his own words above say (*"anything at the location label or after would probably need to stay in the queue"*); labels finished before the location leave the queue as printed.
+6. **A slot's label alone:** through its box's set, the box and its other slots set to ×0. No button of its own.
+
+## Still to ask (cold, one at a time, with pictures)
+
+- The kinds list in Settings: where it sits and how it reads, and what each kind starts at on a new install.
+- A location's own choice in its editor: how it reads (and for a Dryer Box, its slots' too?).
+- A set whose labels all start at ×0 (a Row queued alone with Rows left out and no sections under it).
+- How 🖨️ Print labels… shows a set, and how a set's summary line reads.
+
+## Claude's calls (for Derek's veto)
+
+- **A set follows the locations file.** A location added under a queued location, or a slot added to its box, joins its set at its kind's count; one deleted, or a slot taken away, leaves it. A count the person changed stays with its label. So the queue never prints a label for a place that is gone, and a wall's new row joins its set without queuing the wall again.
 
 ## Files to touch (expected)
 
