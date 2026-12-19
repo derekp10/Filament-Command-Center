@@ -43,7 +43,8 @@
 # printer has printed the labels it has (a place's label with its slots' labels). FCC hears which labels are out of the printer, cut, so each copy
 # leaves the print queue as it comes out. A label sent with "more to come" stays in the printer,
 # uncut, until the next one prints, so a job stopped part-way ends with FCC's closing page, a
-# short blank one, which feeds that label out and cuts it.
+# blank one, which carries that label past the cutter to be cut off and stays in the printer
+# as the next print's blank start.
 param(
   [string]$Settings = '',
   [switch]$Check,
@@ -798,11 +799,11 @@ function Send-Pictures($h, $answer) {
   # charts), so a label is out of the printer, cut, only once the next page's printing starts
   # (status 06, phase 01, phase number 0), or, for the job's last page and for the closing page
   # after it, once the printer has said it printed it (01) and is waiting to receive again (06,
-  # phase 00, phase number 0: phase number 1 is a feed, not that): the closing page's printing
-  # completed comes before its feed has cut the label before it (the review of Group 70b.7). A printing
+  # phase 00, phase number 0: phase number 1 is a feed, not that): a closing page fed and cut
+  # said it printed before its feed had cut the label before it (the review of Group 70b.7). A printing
   # completed that carries an error bit makes nothing out by itself. When FCC wants nothing more
   # after a page sent with FF, the helper ends the job with FCC's closing page (`raster_close`), a
-  # short blank one with Control-Z, which feeds that label out and cuts it. After an error nothing
+  # blank one with Control-Z, which carries that label past the cutter to be cut off. After an error nothing
   # more is sent (the printer has cleared what it held). FCC hears after each label which labels
   # are out and which one isn't yet, so each copy leaves its print queue as it comes out.
   # Answers the report: printed $true when every label FCC still wanted is out; $false when none
@@ -942,10 +943,10 @@ function Send-Pictures($h, $answer) {
       return (Get-PicturesResult -Printed $p -Done $done -Of $planned -Count $count)
     }
     if ($script:todo.Count -gt 0) { continue }
-    # FCC wants nothing more, and the last page went with FF: the closing page feeds that label
-    # out and cuts it. The label is out once the printer is waiting to receive again after it (its
-    # printing completed comes before the feed has reached the cutter: the review of Group
-    # 70b.7). It is never counted as a label, and FCC hears no word of it.
+    # FCC wants nothing more, and the last page went with FF: the closing page carries that label
+    # past the cutter, which cuts it off. The label is out once the printer is waiting to receive
+    # again after it (a closing page fed and cut said it printed before the feed had reached the
+    # cutter: the review of Group 70b.7). It is never counted as a label, and FCC hears no word of it.
     $script:closing = $true
     $closeHow = ''
     $hex = ''

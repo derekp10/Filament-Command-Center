@@ -200,12 +200,18 @@ def test_a_job_taken_apart_is_the_same_bytes_as_the_whole_job():
         LR.page_bodies([])
 
 
-def test_the_closing_page_is_a_short_blank_page_that_ends_the_job():
+def test_the_closing_page_is_a_blank_page_in_chain_printing_that_ends_the_job():
+    """It carries the label before it past the cutter, which cuts it off, and nothing is fed
+    or cut after it (chain printing), so it stays in the printer as the next print's blank
+    start. Fed and cut (no chain printing), it came out as a blank piece of its own, one
+    more for each stopped job (2026-12-18)."""
     (page,) = LR.decode(OPENING + LR.closing_page(), strict=True)
-    assert page["blank"] and page["last"] and len(page["lines"]) == LR.CLOSE_LINES == 16
+    assert page["blank"] and page["last"] and len(page["lines"]) == LR.CLOSE_LINES
     assert page["info"][5] == 1, "never the job's first page: it follows a label"
-    assert page["auto_cut"] and page["no_chain"] and page["margin"] == LR.MARGIN_DOTS
-    assert LR.CLOSE_LINES + 2 * LR.MARGIN_DOTS >= 60, "Brother's least page is 60 dots with its margins"
+    assert page["auto_cut"] and page["high_res"] and page["margin"] == LR.MARGIN_DOTS
+    assert not page["no_chain"], "chain printing: nothing is fed or cut after it, so it stays in the printer"
+    mm = (LR.CLOSE_LINES + 2 * LR.MARGIN_DOTS) * 25.4 / 360
+    assert 25.5 <= mm <= 27, f"{mm:.2f} mm: past the 24.5 mm from the print head to the cutter, with little to spare"
 
 
 def test_a_job_stopped_after_a_label_ends_with_that_label_and_the_closing_page():
@@ -217,6 +223,8 @@ def test_a_job_stopped_after_a_label_ends_with_that_label_and_the_closing_page()
         assert len(pages) == k + 1 and pages[-1]["blank"] and pages[-1]["last"]
         assert [p["rows"] for p in pages[:k]] == [_rows(l) for l in labels[:k]]
         assert not any(p["last"] for p in pages[:k]), "each label went as more to come"
+        assert all(p["no_chain"] for p in pages[:k]) and not pages[-1]["no_chain"], \
+            "only the closing page stays in the printer"
 
 
 def test_a_strict_decode_refuses_a_job_left_open():

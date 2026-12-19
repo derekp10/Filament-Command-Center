@@ -14,7 +14,8 @@ folder, which Brother's terms keep out of the public repo):
   - a job: 100 NULs (invalidate), ESC @ (initialize), ESC i a 01 (raster mode);
   - each label (a page): ESC i z (print information: 24 mm tape, its raster line
     count, first page or not), ESC i M 40 (auto cut), ESC i K (08: no chain printing,
-    so the last label is fed and cut; 40: high resolution, 360 dpi along the tape),
+    so the last label is fed and cut; 40: high resolution, 360 dpi along the tape; the
+    closing page alone leaves 08 out, so it stays in the printer),
     ESC i d (the margin before and after the print area: 2 mm, 28 dots at 360 dpi),
     M 02 (TIFF compression), then one raster line per dot along the print area:
     G n1 n2 and the line's 16 bytes PackBits-compressed, or Z for a blank line;
@@ -34,11 +35,13 @@ opening (`opening`), each label's page without its print command (`page_bodies`)
 closing page (`closing_page`). It picks each label's print command as it sends it, FF when
 another label follows, Control-Z after the last, so a job FCC stops part-way (a person's
 Cancel, or copies taken off the queue while it prints) never leaves a label sent as "more
-to come" hanging in the printer: the closing page, a short blank page ended with
-Control-Z, feeds that label out and cuts it. Brother's page byte in the print information
-says only "first page" or "another page", so a page's end can be chosen late. The manual
-gives the least page as 60 dots at 360 dpi with 2 mm margins and says the printer feeds
-at least about 24.5 mm out whatever is sent, so a closing page costs that much blank tape.
+to come" hanging in the printer: the closing page, a blank page ended with Control-Z and
+sent in chain printing, carries that label past the cutter, which cuts it off, and stays
+in the printer as the next print's blank start. Brother's page byte in the print
+information says only "first page" or "another page", so a page's end can be chosen late.
+The manual says the printer feeds at least about 24.5 mm out whatever is sent, because of
+where its cutter is, so the closing page is 26 mm long: fed and cut (no chain printing), it
+came out as a blank piece of its own, one more for each stopped job (2026-12-18).
 
 Which pin is which, and which end of a label comes first: Brother's own figures
 disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
@@ -86,7 +89,8 @@ MAX_LINES = 14172            # 1000 mm at 360 dpi, the manual's longest page in 
 _INFO_WIDTH = 0x04
 _INFO_RECOVER = 0x80
 # ESC i M: auto cut (each label cut off). ESC i K: no chain printing (the last label is
-# fed out and cut, not held for the next job); high resolution (360 dpi along the tape).
+# fed out and cut, not held for the next job; the closing page alone is sent without it);
+# high resolution (360 dpi along the tape).
 _MODE_AUTO_CUT = 0x40
 _ADV_NO_CHAIN = 0x08
 _ADV_HIGH_RES = 0x40
@@ -183,15 +187,16 @@ def page_lines(label):
     return out
 
 
-def _head_bytes(lines, first):
+def _head_bytes(lines, first, chain=False):
     """A page's commands before its raster lines: the print information (24 mm tape, its
-    line count, first page or another), auto cut, no chain printing and high resolution,
-    the 2 mm margin and TIFF compression. Nothing in it says whether the page is the
-    job's last: its print command (FF or Control-Z) does."""
+    line count, first page or another), auto cut, no chain printing (with `chain`, chain
+    printing: nothing is fed or cut after the page when it is the job's last, the closing
+    page's way) and high resolution, the 2 mm margin and TIFF compression. Nothing in it
+    says whether the page is the job's last: its print command (FF or Control-Z) does."""
     info = struct.pack("<BBBBIBB", _INFO_RECOVER | _INFO_WIDTH, 0, TAPE_MM, 0, lines, 0 if first else 1, 0)
     return (b"\x1b\x69\x7a" + info
             + b"\x1b\x69\x4d" + bytes([_MODE_AUTO_CUT])
-            + b"\x1b\x69\x4b" + bytes([_ADV_NO_CHAIN | _ADV_HIGH_RES])
+            + b"\x1b\x69\x4b" + bytes([(0 if chain else _ADV_NO_CHAIN) | _ADV_HIGH_RES])
             + b"\x1b\x69\x64" + struct.pack("<H", MARGIN_DOTS)
             + COMPRESSION_TIFF)
 
@@ -233,19 +238,23 @@ def page_bodies(labels):
     return bodies
 
 
-# The closing page's raster lines: Brother's least page is 60 dots at 360 dpi, 4 lines with
-# its two 28-dot margins; 16 costs no more tape, since the printer feeds about 24.5 mm out
-# whatever it prints, and keeps clear of the least length's edge.
-CLOSE_LINES = 16
+# The closing page's raster lines: 312, so with its two 28-dot margins it is 368 dots at
+# 360 dpi, 26 mm, more than the 24.5 mm from the print head to the cutter (the manual's
+# least feed): printing it carries the label before it past the cutter, which cuts it off.
+CLOSE_LINES = 312
 
 
 def closing_page():
-    """A short blank page ended with Control-Z (print, feed and cut): what ends a job early
-    after a label sent with FF, "more to come", so that label is fed out and cut instead of
-    staying in the printer. Never a job's first page (its page byte says "another page"),
-    and never sent after an error (the printer has cleared what it held). It costs the
-    printer's least feed, about 24.5 mm of blank tape."""
-    return _head_bytes(CLOSE_LINES, False) + ZERO_LINE * CLOSE_LINES + LAST_PAGE
+    """A blank page ended with Control-Z and sent in chain printing: what ends a job early
+    after a label sent with FF, "more to come". Printing it carries that label past the
+    cutter, which cuts it off, and nothing is fed or cut after it, so the blank page stays
+    in the printer and comes out ahead of the next print, as the blank start every print
+    has. Sent feeding and cutting (no chain printing), the printer fed it out as a blank
+    piece of its least feed, about 24.5 mm, besides the next print's blank start: one more
+    blank piece for each stopped job (2026-12-18). Never a job's first page (its page byte
+    says "another page"), and never sent after an error (the printer has cleared what it
+    held)."""
+    return _head_bytes(CLOSE_LINES, False, chain=True) + ZERO_LINE * CLOSE_LINES + LAST_PAGE
 
 
 def job_pages(labels):

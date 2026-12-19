@@ -28,8 +28,10 @@ FCC.
 - You can stop a job while it prints: press Cancel on it in 🛒 Queue's job list.
   - With the printer's own commands, the printer stops once it has printed the labels it
     already has (the one printing and the one sent after it: FCC names them when it asks; a
-    place's label prints with its slots' labels), then feeds out a short blank piece of tape,
-    about 25 mm, which cuts that last label off.
+    place's label prints with its slots' labels), then prints a blank piece of tape, about
+    26 mm, which carries that last label past the cutter to be cut off. The blank piece stays
+    in the printer and comes out ahead of your next print, as the blank start every print has,
+    so a stopped print costs no extra blank piece.
     FCC asks whether the labels it didn't print stay in the print queue or come off it.
   - Through the driver, the helper cancels the job in Windows' print queue. Windows has
     usually sent its labels to the printer already, so they may all print: FCC then asks you
@@ -115,9 +117,10 @@ documents for the printer. The printer then says what it is doing:
   printing.
 - A label sent with more to come stays in the printer, uncut, until the next one prints. So
   when a job stops part-way (your Cancel, or copies you took off), the helper ends it with a
-  short blank piece of tape that feeds the last label out and cuts it. That label counts as
-  out only once the printer says it is ready again after the blank piece: if the printer
-  stops before then, it stays in FCC's queue, and FCC says it may be inside the printer.
+  blank piece of tape that carries the last label past the cutter, which cuts it off; the
+  blank piece stays in the printer for the next print. That label counts as out only once
+  the printer says it is ready again after the blank piece: if the printer stops before
+  then, it stays in FCC's queue, and FCC says it may be inside the printer.
 - A label the printer never confirms is one FCC can't tell about: FCC asks you at once
   whether the job printed. It printed then takes off the labels FCC couldn't confirm (the one
   printing and the one sent after it), and the labels never sent stay in the queue; It didn't

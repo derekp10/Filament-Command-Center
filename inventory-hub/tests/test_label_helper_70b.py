@@ -21,7 +21,7 @@ follows, Control-Z after the last), tells FCC after every label which labels are
 the printer, cut (`pages`), and which one isn't yet (`printing`), and FCC answers which labels it
 still wants (`todo`): a copy a person lowered or took off the print queue is left out, and a
 Cancel wants none. A label sent with FF stays in the printer, uncut, until the next page prints,
-so a job stopped part-way ends with FCC's closing page, which feeds it out and cuts it. An older
+so a job stopped part-way ends with FCC's closing page, which carries it past the cutter to be cut off. An older
 FCC (`raster_pages`) gets today's loop and today's bytes.
 
 Hermetic: Windows PowerShell runs the helper's own functions, taken out of the script by
@@ -65,7 +65,8 @@ pytestmark = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell isn't
 
 # The printer's word after each label, as the manual's flow chart has it.
 SAID = "printing,printed,ready"
-# Each test page's raster lines: its name for the pretend printer (never 16, the closing page's).
+# Each test page's raster lines: its name for the pretend printer (never label_raster.CLOSE_LINES,
+# the closing page's).
 LINES = [161, 171, 221, 191]
 CLOSE = len(LR.closing_page())
 STATUS_REQUEST = LR.status_request()
@@ -86,7 +87,7 @@ using System.Threading;
 // then each page: its print information (ESC i z: its raster line count, and whether it is the
 // first page since ESC @), its mode commands, its G and Z lines, then its print command, FF or
 // Control-Z. After each page's print command it says what it is doing (32-byte statuses, 4.4),
-// by that page's script, found by its line count ("close" for FCC's closing page, 16 lines). It
+// by that page's script, found by its line count ("close" for FCC's closing page, label_raster.CLOSE_LINES). It
 // keeps only Buffer of them while nobody reads: the rest are lost. It writes down each break of
 // Brother's rules it sees.
 public static class FccUsbPrint {
@@ -308,7 +309,7 @@ public static class FccUsbPrint {
     lastEnd = b; lastSeq = seq; last01Read = false; troubleRead = false;
     if (b == 0x1A) afterZ = true;
     string script;
-    if (pLines == 16) script = CloseScript;
+    if (pLines == __CLOSE_LINES__) script = CloseScript;
     else if (!Scripts.TryGetValue(pLines, out script)) script = DefaultScript;
     Say(seq, script, b == 0x1A);
   }
@@ -489,6 +490,8 @@ foreach ($s in (Get-Content -Raw -Encoding UTF8 $Scenarios | ConvertFrom-Json)) 
   Write-Output ($row | ConvertTo-Json -Compress -Depth 8)
 }
 '''
+# The pretend printer knows FCC's closing page by its raster line count.
+HARNESS = HARNESS.replace("__CLOSE_LINES__", str(LR.CLOSE_LINES))
 
 
 # --- the test pages, made by label_raster's own functions -------------------------------------
@@ -1045,15 +1048,15 @@ def test_the_helper_never_sends_a_label_twice_whatever_fcc_answers(runs):
 
 def test_fcc_wanting_nothing_more_ends_the_job_with_its_closing_page(runs):
     """The first label went with FF ("more to come"), so it is still in the printer, uncut: the
-    closing page feeds it out and cuts it. Its printing completed says the label is out. The
+    closing page carries it past the cutter, which cuts it off. Its printing completed says the label is out. The
     closing page is no label, and FCC hears no word of it."""
     run = runs["stop-after-first"]
     assert _report(run) == {"printed": True, "pages": [0], "printing": None, "close": "ok"}
     assert _writes(run) == [PAGES[0], CLOSE]
-    assert run["printed_pages"] == ["161 n9=0 end=FF", "16 n9=1 end=1A"]
+    assert run["printed_pages"] == ["161 n9=0 end=FF", f"{LR.CLOSE_LINES} n9=1 end=1A"]
     assert len(_words(run)) == 1
     log = run["log"]
-    assert all(e != "fcc progress" for e in log[log.index("print 16 1A"):]), "no word for the closing page"
+    assert all(e != "fcc progress" for e in log[log.index(f"print {LR.CLOSE_LINES} 1A"):]), "no word for the closing page"
     assert run["violations"] == []
 
 
@@ -1242,15 +1245,15 @@ def test_brothers_rules_hold(runs, name):
     ("four", [(161, False), (171, False), (221, False), (191, True)]),
     ("one", [(161, True)]),
     ("skip-middle", [(161, False), (221, True)]),
-    ("stop-after-first", [(161, False), (16, True)]),
-    ("cancel-after-first", [(161, False), (16, True)]),
-    ("close-tape-end", [(161, False), (16, True)]),
-    ("lost-then-empty", [(161, False), (171, False), (16, True)]),
+    ("stop-after-first", [(161, False), (LR.CLOSE_LINES, True)]),
+    ("cancel-after-first", [(161, False), (LR.CLOSE_LINES, True)]),
+    ("close-tape-end", [(161, False), (LR.CLOSE_LINES, True)]),
+    ("lost-then-empty", [(161, False), (171, False), (LR.CLOSE_LINES, True)]),
     ("todo-one", [(161, False), (191, True)]),
-    ("pic-fcc-refuses", [(161, False), (16, True)]),
+    ("pic-fcc-refuses", [(161, False), (LR.CLOSE_LINES, True)]),
     ("round-pictures", [(161, False), (171, True)]),
-    ("round-cancel", [(161, False), (16, True)]),
-    ("round-lowered", [(161, False), (16, True)]),
+    ("round-cancel", [(161, False), (LR.CLOSE_LINES, True)]),
+    ("round-lowered", [(161, False), (LR.CLOSE_LINES, True)]),
 ])
 def test_every_job_it_ends_reads_back_as_a_whole_job(runs, name, pages):
     """label_raster.decode, strictly: every page has its print command, and the job ends with
