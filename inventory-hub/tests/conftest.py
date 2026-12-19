@@ -1518,6 +1518,51 @@ def _own_every_context_at_birth() -> None:
 _own_every_context_at_birth()
 
 
+# The full dev run of 2026-12-18 (Group 70b) left a made-up spool in dev's shared scan buffer:
+# a page's buffer save, sent as its test closed the page, went past every route to dev. Once
+# page.close() is called, Playwright's client holds each request of that page a route would
+# see (BrowserContext._on_route returns at once for a page whose close was called), and its
+# server keeps it as a route in flight; when a teardown then takes the context's last route
+# off (`page.context.unroute_all(...)`, in nine e2e files), the server drops the context's
+# route interceptor and each such route goes on to the network (server/browserContext.js:
+# removeRequestInterceptor, then Route.removeHandler, then continue). So Page.close first
+# takes the page to about:blank and makes one round trip with the browser: every request the
+# page sent is answered by its routes while it is still open (once the blank page commits,
+# its scripts are gone and it sends nothing more), and none is held for an unroute to let
+# through. A close that runs the page's beforeunload (`run_before_unload=True`) is left as
+# asked. Pinned by tests/test_closing_page_sends_nothing_70b.py. Not covered: a page closed
+# any other way (its context's close, which lets nothing through, or the page's own
+# window.close()).
+def _leave_before_close(close):
+    """`close`, Page.close, taking the page to about:blank and making one round trip with
+    the browser before it closes, so nothing the page sent is held when its routes come off."""
+    import functools
+
+    @functools.wraps(close)
+    def leave_then_close(self, *args, **kwargs):
+        if not kwargs.get("run_before_unload") and not self.is_closed():
+            try:
+                self.goto("about:blank", wait_until="commit", timeout=5_000)
+                self.evaluate("0")   # the round trip: the routes answer what it sent first
+            except Exception:
+                pass    # a page that won't leave (it crashed, a dialog holds it) closes as it is
+        return close(self, *args, **kwargs)
+    leave_then_close.fcc_leaves_before_close = True
+    return leave_then_close
+
+
+def _leave_every_page_before_it_closes() -> None:
+    try:
+        from playwright.sync_api import Page
+    except ImportError:   # no Playwright here, so no page to close
+        return
+    if not getattr(Page.close, "fcc_leaves_before_close", False):
+        Page.close = _leave_before_close(Page.close)
+
+
+_leave_every_page_before_it_closes()
+
+
 # The check of the end check's fixes (N8): tests/test_shared_buffer_68_7.py reads an address
 # a test writes out, so one put together at run time (a `%` or a `.format()`, a
 # PurePosixPath, a name holding part of it, a urljoin of a base it can't read) passed. So

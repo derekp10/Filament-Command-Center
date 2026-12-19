@@ -219,6 +219,25 @@ Claude's calls (for veto): a Stop finishes a place's copy under way rather than 
 It didn't print keeps both copies under way, after a stop that took labels off too; a report that sent the
 printer nothing is a failure, not a question.
 
+## The full dev run (2026-12-18)
+
+On `31e50e24`, after the reboot: 14,573 passed, 55 skipped, none failed, in 94 minutes (load 1.05x usual,
+2.9 GB of memory free). Dev's print queue, label jobs and label printers were as they were, and its
+locations file held no test row. Its scan buffer was not: it held "FCC Test PETG #999202", the made-up
+spool of `tests/test_deposit_card_race_e2e.py`. Two of that file's tests (the Quick-Swap deposit and the
+late render) end with a deposit whose answer makes the page save its buffer again, and that save went
+out as the teardown closed the page. Playwright holds a request a page sends once its close was called,
+and lets it through to the network when the context's last route comes off, which the teardown then did
+(`page.context.unroute_all(behavior="ignoreErrors")`, the same in nine e2e files). Older than this
+group: none of those files, nor the page's buffer code, changed here. The fix is conftest's: `Page.close`
+first takes the page to about:blank and makes one round trip with the browser, so every request it sent
+is answered by its routes while it is open (`_leave_every_page_before_it_closes`). Pinned by
+`tests/test_closing_page_sends_nothing_70b.py` (a stand-in server for dev on a free local port; red
+without the fix in its first round); the deposit file left dev's buffer empty in 3 runs of 3 (it left the
+spool in the first run before), and the eight other files with that teardown passed (170 browser
+tests) with dev's buffer empty after.
+Dev's buffer was put back empty by hand.
+
 ## Done when
 
 - The test strip's answers are written down here.
