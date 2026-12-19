@@ -238,6 +238,12 @@ spool in the first run before), and the eight other files with that teardown pas
 tests) with dev's buffer empty after.
 Dev's buffer was put back empty by hand.
 
+A second full run on `3e535df8` (the fix): 14,574 passed, 55 skipped, none failed, in 88 minutes (load
+0.99x usual). The skips are the usual opt-in ones (the integration tests, two sets of pictures, a
+live-printer probe, two that wait for a dev state or a real spool, a capture kept out of the repo), none
+of this group's. Dev's print queue, scan buffer (empty), label jobs, label printers and locations file
+were as they were before it.
+
 ## Done when
 
 - The test strip's answers are written down here.
