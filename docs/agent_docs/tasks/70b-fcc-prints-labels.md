@@ -270,6 +270,22 @@ the cutter), and the next print's blank start should be the only blank. A blank 
 the stop means the printer doesn't take chain printing on the closing page alone (the branch
 is dropped); a stopped label left inside means the page is too short.
 
+The fix's test prints the same morning (10:43 to 10:53, Derek at the printer):
+
+- The 26 mm page: a stop, then one label, gave blank, label, blank, label, the second blank
+  about 2 mm longer than usual: one blank piece fewer than before. A stop with nothing after
+  it gave a blank and the label, cut off, so the stopped label was out at the stop and the
+  page stayed in the printer.
+- Derek: "if we can remove that extra 2mm of waste that would be cool." So the old 16-line
+  page, still in chain printing: a stop with nothing after it gave a blank (the 26 mm page
+  left from the stop before) and the label, cut off. The printer stretches a page that short
+  to its least feed in chain printing too, so the page it leaves is the usual blank start.
+- One label printed after that stop: its blank start came out the usual length (Derek), so a
+  stop now costs no tape.
+- The closing page stays 16 lines, in chain printing, and `feature/group-70b-stop-blank`
+  joined this branch. Each stop kept #108 ×2 in dev's print queue, as it should. The label
+  tests and every test that reads CLAUDE.md passed: 1,558, with 55 opt-in skips.
+
 ## Done when
 
 - The test strip's answers are written down here.

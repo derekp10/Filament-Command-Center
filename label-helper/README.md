@@ -28,10 +28,10 @@ FCC.
 - You can stop a job while it prints: press Cancel on it in 🛒 Queue's job list.
   - With the printer's own commands, the printer stops once it has printed the labels it
     already has (the one printing and the one sent after it: FCC names them when it asks; a
-    place's label prints with its slots' labels), then prints a blank piece of tape, about
-    26 mm, which carries that last label past the cutter to be cut off. The blank piece stays
-    in the printer and comes out ahead of your next print, as the blank start every print has,
-    so a stopped print costs no extra blank piece.
+    place's label prints with its slots' labels), then prints a short blank page, which the
+    printer stretches to about 25 mm, carrying that last label past the cutter to be cut off.
+    The blank stays in the printer and comes out as your next print's blank start, so a
+    stopped print costs no extra tape.
     FCC asks whether the labels it didn't print stay in the print queue or come off it.
   - Through the driver, the helper cancels the job in Windows' print queue. Windows has
     usually sent its labels to the printer already, so they may all print: FCC then asks you

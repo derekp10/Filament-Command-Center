@@ -35,13 +35,16 @@ opening (`opening`), each label's page without its print command (`page_bodies`)
 closing page (`closing_page`). It picks each label's print command as it sends it, FF when
 another label follows, Control-Z after the last, so a job FCC stops part-way (a person's
 Cancel, or copies taken off the queue while it prints) never leaves a label sent as "more
-to come" hanging in the printer: the closing page, a blank page ended with Control-Z and
-sent in chain printing, carries that label past the cutter, which cuts it off, and stays
-in the printer as the next print's blank start. Brother's page byte in the print
+to come" hanging in the printer: the closing page, a short blank page ended with Control-Z
+and sent in chain printing, carries that label past the cutter, which cuts it off, and
+stays in the printer as the next print's blank start. Brother's page byte in the print
 information says only "first page" or "another page", so a page's end can be chosen late.
-The manual says the printer feeds at least about 24.5 mm out whatever is sent, because of
-where its cutter is, so the closing page is 26 mm long: fed and cut (no chain printing), it
-came out as a blank piece of its own, one more for each stopped job (2026-12-18).
+The manual gives the least page as 60 dots at 360 dpi with 2 mm margins and says the
+printer feeds at least about 24.5 mm out whatever is sent, because of where its cutter is:
+the printer stretches the closing page to that, in chain printing too, which is just what
+carries the label before it to the cutter (test prints, 2026-12-19). Fed and cut (no chain
+printing), the closing page came out as a blank piece of its own, one more for each
+stopped job (2026-12-18).
 
 Which pin is which, and which end of a label comes first: Brother's own figures
 disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
@@ -238,22 +241,25 @@ def page_bodies(labels):
     return bodies
 
 
-# The closing page's raster lines: 312, so with its two 28-dot margins it is 368 dots at
-# 360 dpi, 26 mm, more than the 24.5 mm from the print head to the cutter (the manual's
-# least feed): printing it carries the label before it past the cutter, which cuts it off.
-CLOSE_LINES = 312
+# The closing page's raster lines: Brother's least page is 60 dots at 360 dpi, 4 lines with
+# its two 28-dot margins, and 16 keeps clear of its edge. The printer stretches a page that
+# short to its least feed, about 24.5 mm, the distance from its print head to its cutter, so
+# printing it carries the label before it to the cutter, which cuts it off, and the page
+# itself is just the next print's usual blank start (test prints, 2026-12-19: a 26 mm page
+# worked too, and the next print's blank start came out about 2 mm longer than usual).
+CLOSE_LINES = 16
 
 
 def closing_page():
-    """A blank page ended with Control-Z and sent in chain printing: what ends a job early
-    after a label sent with FF, "more to come". Printing it carries that label past the
-    cutter, which cuts it off, and nothing is fed or cut after it, so the blank page stays
-    in the printer and comes out ahead of the next print, as the blank start every print
-    has. Sent feeding and cutting (no chain printing), the printer fed it out as a blank
-    piece of its least feed, about 24.5 mm, besides the next print's blank start: one more
-    blank piece for each stopped job (2026-12-18). Never a job's first page (its page byte
-    says "another page"), and never sent after an error (the printer has cleared what it
-    held)."""
+    """A short blank page ended with Control-Z and sent in chain printing: what ends a job
+    early after a label sent with FF, "more to come". The printer stretches it to its least
+    feed, which carries that label to the cutter, which cuts it off, and nothing is fed or
+    cut after it, so the blank page stays in the printer and comes out ahead of the next
+    print as its blank start, no longer than the usual one. Sent feeding and cutting (no
+    chain printing), it came out as a blank piece of its own besides the next print's blank
+    start: one more for each stopped job (2026-12-18). Never a job's first page (its page
+    byte says "another page"), and never sent after an error (the printer has cleared what
+    it held)."""
     return _head_bytes(CLOSE_LINES, False, chain=True) + ZERO_LINE * CLOSE_LINES + LAST_PAGE
 
 
