@@ -8,7 +8,7 @@
 - a job printed twice, or lost between FCC and the helper;
 - 📄 Send to P-Touch and the label CSVs must keep working exactly as now until the new way has proven itself.
 
-> **Status: IN PROGRESS on its branch (since 2026-12-14); filed 2026-12-14** from Group 70.5. Derek, 2026-12-13: *"This have been a pretty big feature for me, so I'd be willing to roll it into the current group list we are actively working 70b or something."*
+> **Status: DONE, merged to `dev` `601f8142` 2026-12-19** (Derek: *"Yes, merge and then work on the two changes as the next set."*); started and filed 2026-12-14, from Group 70.5. Derek, 2026-12-13: *"This have been a pretty big feature for me, so I'd be willing to roll it into the current group list we are actively working 70b or something."*
 > **Place in the recommended order:** next after 70 (before 71).
 > **Starts:** 70b.1, the test strip, ✅ done 2026-12-14 (two strips, printed and read by Derek). Everything else waits for its answers, which settle the label sizes. Group 70 merges without it.
 
@@ -285,6 +285,14 @@ The fix's test prints the same morning (10:43 to 10:53, Derek at the printer):
 - The closing page stays 16 lines, in chain printing, and `feature/group-70b-stop-blank`
   joined this branch. Each stop kept #108 ×2 in dev's print queue, as it should. The label
   tests and every test that reads CLAUDE.md passed: 1,558, with 55 opt-in skips.
+
+## At the release (when `main` takes this group)
+
+- Prod's TrueNAS app installs its libraries from its Command at each start: edit it once to install
+  `inventory-hub/requirements.txt` (Pillow and freetype-py, pinned). Without it FCC on prod says it can't
+  draw labels, and everything else works. Claude gives the exact Command at the release.
+- Make the label printer on prod's FCC (Settings, 🏷️ Label Printers) and put its token and prod's address
+  in the helper's settings file (`label-helper/fcc-label-helper.json`): dev's token is dev's alone.
 
 ## Done when
 
