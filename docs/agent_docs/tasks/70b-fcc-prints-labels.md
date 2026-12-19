@@ -244,6 +244,32 @@ live-printer probe, two that wait for a dev state or a real spool, a capture kep
 of this group's. Dev's print queue, scan buffer (empty), label jobs, label printers and locations file
 were as they were before it.
 
+## The test print (2026-12-19)
+
+The helper on this PC was switched to the printer's own commands (`"send": "commands"` in its
+settings file, with Derek's OK), its check found the printer ready, and Derek stood by the
+printer for two prints on dev (00:34):
+
+- Print A: two copies of a spool label and a location label, as one job. They came out cut
+  apart after the print's one blank start, in about 30 seconds, and each copy left the print
+  queue as it came out.
+- Print B: three copies of a spool label, stopped while the first was printing (Stop: keep
+  them). The printer printed that copy and stopped; FCC said "Cancelled after 1 of its 3
+  labels printed: #108 ×2 stays in the print queue." Stopped that early, the printer had been
+  sent only the first copy, so only it printed: a stop a few seconds later, with the next copy
+  sent, prints two.
+- Derek's count: three blank pieces of about 24 mm. Each print's blank start, and one more
+  after the stop: the closing page, fed and cut, came out at the printer's least feed.
+
+The fix is on `feature/group-70b-stop-blank` and joins this branch only after a test print:
+the closing page goes in chain printing (nothing fed or cut after it), 26 mm long, so printing
+it carries the stopped label past the cutter, which cuts it off, and it stays in the printer as
+the next print's blank start. To check: stop a print of three copies after the first, then
+print one label. No blank piece should come out after the stop (a little blank tape shows at
+the cutter), and the next print's blank start should be the only blank. A blank piece after
+the stop means the printer doesn't take chain printing on the closing page alone (the branch
+is dropped); a stopped label left inside means the page is too short.
+
 ## Done when
 
 - The test strip's answers are written down here.
