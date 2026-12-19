@@ -41,17 +41,19 @@
 4. **✕ asks first, on a set and on a single label,** opening on Cancel (today a single label's ✕ takes it off at once). Derek: *"Yes x on set asks first, opens cancel. We shoudl also confirm on single labels if we aren't already. (Mostly because if someone hits it on mobile, it's a big pain to get it back in the queue.)"*
 5. **What a Stop keeps:** the location's whole set as it was queued, and everything after it in the job, as his own words above say (*"anything at the location label or after would probably need to stay in the queue"*); labels finished before the location leave the queue as printed.
 6. **A slot's label alone:** through its box's set, the box and its other slots set to ×0. No button of its own.
+7. **A set follows the locations file** (Claude's call, Derek: *"Yeah, a queued set follows the location information."*). A location added under a queued location, or a slot added to its box, joins its set at its kind's count; one deleted, or a slot taken away, leaves it. A count the person changed stays with its label.
+8. **The kinds list in Settings: a dropdown per kind,** Print (×1) or Leave out (×0), each kind's line saying how many of the person's locations are of that kind, what they sit inside, and a few of their IDs (picture rounds 1 and 2 of Settings). Derek: *"A, it just reads better and has more info on the line about what it is and how many you have. We should group them in a way or show the link to make sure that the parent and child relationship is apparent, incase some one is like what is a slot?. Perhaps a slot lists Slots (part of Dryerboxes) or something along those lines, I'm open to suggestions. One of the reasons I don't like the check boxes is because of that lack of information, as well as the lack of how many a location uses. I don't want to do a tree hirearchy, but that's what I'm thinking helps here so a user doesn't have to go back and forth between location and here to set it up. Other option is to give locations the ability to set there pintibility status from the location manager?"* Slots read "Slots (part of Dryer Boxes)". The location's own choice in the Location Manager is answer 2's second half.
 
 ## Still to ask (cold, one at a time, with pictures)
 
-- The kinds list in Settings: where it sits and how it reads, and what each kind starts at on a new install.
+- The kinds list in Settings: flat, biggest kinds first (a1), or a small tree of the kinds (a2: each kind under the kind most of its locations sit inside, its line naming any other).
 - A location's own choice in its editor: how it reads (and for a Dryer Box, its slots' too?).
 - A set whose labels all start at ×0 (a Row queued alone with Rows left out and no sections under it).
 - How 🖨️ Print labels… shows a set, and how a set's summary line reads.
 
 ## Claude's calls (for Derek's veto)
 
-- **A set follows the locations file.** A location added under a queued location, or a slot added to its box, joins its set at its kind's count; one deleted, or a slot taken away, leaves it. A count the person changed stays with its label. So the queue never prints a label for a place that is gone, and a wall's new row joins its set without queuing the wall again.
+- None open.
 
 ## Files to touch (expected)
 
