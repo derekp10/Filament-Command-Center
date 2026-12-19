@@ -3719,6 +3719,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     // Group 69.1: nor does the Unknown list's 📦 Archive lost spools (its question, when it is
     // up, holds every scan above). A scanner's second read of the Cancel that closed that
     // question is dropped here, the window and its ticks kept (the review of Group 69, D3).
+    // Group 70b.3: nor does the print queue's 🖨️ Print labels window.
+    if (window.closeLabelPrintForScan) window.closeLabelPrintForScan();
     if (window.closeLostArchiveForScan && window.closeLostArchiveForScan(upper, capturedAt) === 'kept') {
         if (window.logClientEvent) window.logClientEvent(
             `ℹ️ A second read of "${escLog(text)}" was ignored: the Archive lost spools window stays open`, 'INFO');
@@ -3777,9 +3779,13 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (upper === 'CMD:PREV') { prevBuffer(); return; }
     if (upper === 'CMD:NEXT') { nextBuffer(); return; }
     // Group 70.3: the QR under a spool card's 🖨️ LABEL does what the button does: it
-    // adds that spool's label to the print queue. It called printLabel, February
-    // 2026's browser print, which wrote into an element no page had, and every scan
-    // ended in "Connection Error"; 70.3 removed it (git keeps it: d339e692).
+    // adds that spool's label to the print queue (Group 70b.6: or prints it at once, as
+    // the button does with Settings → 🖥️ This Browser → Label print buttons on "Print
+    // the label at once": labelPrintNow says how it went), through labelPrintPress, so
+    // scanned again it adds a copy, and a scanner's second read of it counts once
+    // (`scan`: 1.5 s). It called printLabel, February 2026's browser print, which wrote
+    // into an element no page had, and every scan ended in "Connection Error"; 70.3
+    // removed it (git keeps it: d339e692).
     if (upper.startsWith('CMD:PRINT:')) {
         const m = upper.match(/^CMD:PRINT:0*([1-9]\d*)$/);
         if (!m) {
@@ -3791,10 +3797,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             return;
         }
         const sid = Number(m[1]);
-        if (typeof window.addToQueue === 'function'
-                && window.addToQueue({ id: sid, type: 'spool', display: `Spool #${sid}` }, { say: true })
-                && window.logClientEvent) {
-            window.logClientEvent(`🏷️ #${sid}'s label was queued from its card's QR.`, 'INFO');
+        if (typeof window.labelPrintPress === 'function') {
+            window.labelPrintPress({ id: sid, type: 'spool', display: `Spool #${sid}` }, { scan: true });
         }
         return;
     }

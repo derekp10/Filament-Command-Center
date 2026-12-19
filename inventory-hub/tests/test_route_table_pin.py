@@ -69,6 +69,24 @@ EXPECTED_ROUTES = [
     ("/api/get_contents", "GET", "api_get_contents_route"),
     ("/api/get_multi_spool_filaments", "GET", "api_get_multi_spool_filaments"),
     ("/api/identify_scan", "POST", "api_identify_scan"),
+    # Group 70b.3: label printers and their print jobs (routes_label_jobs.py).
+    ("/api/label_jobs", "GET", "api_label_jobs"),
+    ("/api/label_jobs", "POST", "api_label_jobs_make"),
+    ("/api/label_jobs/<jid>/again", "POST", "api_label_job_again"),
+    ("/api/label_jobs/<jid>/cancel", "POST", "api_label_job_cancel"),
+    ("/api/label_jobs/<jid>/printed", "POST", "api_label_job_printed"),
+    ("/api/label_jobs/<jid>/progress", "POST", "api_label_job_progress"),  # the helper's (70b.5 fix)
+    ("/api/label_jobs/<jid>/report", "POST", "api_label_job_report"),  # the helper's
+    ("/api/label_jobs/hello", "POST", "api_label_jobs_hello"),  # the helper's
+    ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's
+    # Group 70b.2: the labels drawn as they print (routes_label_jobs.py).
+    ("/api/labels/preview", "GET", "api_labels_preview"),
+    ("/api/labels/preview.png", "GET", "api_labels_preview_png"),
+    ("/api/label_printers", "GET", "api_label_printers"),
+    ("/api/label_printers", "POST", "api_label_printer_add"),
+    ("/api/label_printers/<pid>", "DELETE", "api_label_printer_remove"),
+    ("/api/label_printers/<pid>", "PATCH", "api_label_printer_rename"),
+    ("/api/label_printers/<pid>/new_token", "POST", "api_label_printer_new_token"),
     ("/api/locations", "DELETE", "api_delete_location"),
     ("/api/locations", "GET", "api_get_locations"),
     ("/api/locations", "POST", "api_save_location"),
@@ -109,6 +127,7 @@ EXPECTED_ROUTES = [
     ("/api/state/queue", "GET,POST", "api_state_queue"),
     ("/api/state/queue/add", "POST", "api_state_queue_add"),  # Group 70's review: FCC keeps the queue
     ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
+    ("/api/state/queue/copies", "POST", "api_state_queue_copies"),  # Group 70b.6
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools

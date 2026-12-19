@@ -114,8 +114,8 @@ def test_a_pencil_on_a_spool_spoolman_has_no_record_of_says_so(tmp_path):
 DISPLAY = "#57 FCC Test PLA (Robin's Egg Blue) \"Big\" <b>&amp;"
 QUEUE = """
 const got = [];
-window.addToQueue = (o) => { got.push(o); return true; };
-globalThis.addToQueue = window.addToQueue;
+// Group 70b.6: a card's 🖨️ calls labelPrintPress (queue, or print at once).
+window.labelPrintPress = (o) => { got.push(o); };
 window.processScan = () => {};
 const item = __ITEM__;
 const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
@@ -125,7 +125,7 @@ for (const mode of ['search', 'loc_list', 'loc_grid', 'quickswap', 'buffer']) {
   const html = window.SpoolCardBuilder.buildCard(Object.assign({}, item), mode,
     { index: 0, locId: 'LR-MDB-1', slotNum: 2, isFirst: true });
   const handlers = [...html.matchAll(/onclick="([^"]*)"/g)].map(m => decode(m[1]))
-    .filter(code => code.includes('addToQueue('));
+    .filter(code => code.includes('labelPrintPress('));
   out[mode] = handlers.map(code => {
     const before = got.length;
     try { new Function('event', code)({ stopPropagation() {} }); }

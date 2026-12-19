@@ -26,6 +26,7 @@ import config_loader  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import print_queue_store  # type: ignore
+import label_jobs  # type: ignore
 
 from app_core import app
 
@@ -56,7 +57,61 @@ def get_smart_type(material, extra_data):
     parts = clean_attrs + ([material] if material else [])
     return ' '.join(parts)
 
+# A filament name "Family (Maker's name)": one pair of brackets, at its end.
+_NAME_BRACKETS = re.compile(r'^\s*(?P<family>[^()]*?[^()\s])\s*\(\s*(?P<maker>[^()]*?)\s*\)\s*$')
+_NAME_WORDS = re.compile(r'[^\W\d_]+')
+
+
+def _tag_key(text):
+    return ' '.join(str(text).lower().split())
+
+
+def _colour_from_name(name, extra):
+    """What a label prints for the colour of a filament with no Original Color.
+
+    Derek names filaments "Family (Maker's name)", the colour family first so
+    Spoolman's lists sort and filter by it, and puts some of a filament's tags in the
+    brackets too, since Spoolman can't filter or sort on a tag (2026-12-16: "Including
+    the tags was a way to get the color and some of the tags into the list of
+    colors"). On a label that made the colour long, so small ("the color can be a bit
+    on the small side"). Two rules, each true of any name (his pick (a), over taking
+    the brackets always: "I don't want to get too crazy here with the names and trying
+    to figure it out, when it only works for this instance, and could break others"):
+
+    - a piece of the brackets, between commas, that is one of the filament's own tags
+      is left out, since the type line prints the tags ("Blue (Gradient Blue-Purple,
+      Transparent, High Speed)" with those two tags is "Blue (Gradient Blue-Purple)"),
+      and brackets with nothing left print the colour before them ("Blue (Matte)" with
+      the tag Matte is "Blue");
+    - brackets that repeat a word of the colour before them and add words of their own
+      are the colour alone ("Black (Galaxy Black)" is "Galaxy Black", while "Galaxy
+      Black (Black)" adds nothing and stays whole).
+
+    Any other name prints as it is ("White (Marble Cement Gray)"): its Original Color
+    is what says a shorter colour for its label."""
+    m = _NAME_BRACKETS.match(name)
+    if not m:
+        return name
+    family, maker = m.group('family'), m.group('maker')
+    raw = extra.get('filament_attributes', '[]') if isinstance(extra, dict) else '[]'
+    tags = set(_tag_key(clean_string(t)) for t in spoolman_api._parse_filament_attrs_value(raw) if t)
+    pieces = [p.strip() for p in maker.split(',') if p.strip()]
+    kept = [p for p in pieces if _tag_key(p) not in tags]
+    if not kept:
+        return family
+    left = ', '.join(kept)
+    family_words = set(w.lower() for w in _NAME_WORDS.findall(family))
+    left_words = set(w.lower() for w in _NAME_WORDS.findall(left))
+    if family_words & left_words and left_words - family_words:
+        return left
+    if len(kept) == len(pieces):
+        return name
+    return '%s (%s)' % (family, left)
+
+
 def get_color_name(item_data):
+    """The colour a label prints: the filament's Original Color, else its name, read by
+    _colour_from_name (Group 70b, 2026-12-16)."""
     extra = item_data.get('extra', {})
     if 'original_color' in extra:
         val = clean_string(extra['original_color'])
@@ -64,7 +119,12 @@ def get_color_name(item_data):
     # 28.A3 — quote-strip the name fallback too (symmetry with the
     # original_color path); a JSON-quoted filament name would otherwise print
     # with literal quotes on the label.
-    return clean_string(item_data.get('name', 'Unknown'))
+    name = clean_string(item_data.get('name', 'Unknown'))
+    if name is None:
+        # A filament Spoolman holds with no name (and no Original Color): no colour words,
+        # never the word "None" on its label (the review of Group 70b, older than it).
+        return ''
+    return _colour_from_name(name, extra) if isinstance(name, str) else name
 
 def get_best_hex(item_data):
     extra = item_data.get('extra', {})
@@ -102,6 +162,134 @@ def label_words(filament, swatch=False):
         if hex_val and r != "":
             words += f", Hex {hex_val} (R{r} G{g} B{b})"
     return words
+
+
+def spool_label_row(raw_data, item_id):
+    """The spool label CSV's row for one spool record (`raw_data`, Spoolman's spool with
+    its filament nested). Group 70b.2: FCC's own drawn labels read the same row
+    (label_render), so a label FCC draws says what P-touch's would. Raises on a record
+    it can't make a row of, as the send's own code did."""
+    row_data = {}
+    fil_data = raw_data.get('filament', {})
+    vendor_data = fil_data.get('vendor', {})
+    fil_extra = fil_data.get('extra', {})
+
+    row_data['ID'] = item_id
+    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+    raw_material = fil_data.get('material', 'Unknown')
+    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+    hex_val = get_best_hex(fil_data)
+    row_data['Hex'] = hex_val
+    r, g, b = hex_to_rgb(hex_val)
+    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+    # Group 70.1: Spoolman answers a spool whose weight it can't work out
+    # with "remaining_weight": null, which made every spool label of the
+    # send fail (None has no :.0f). Its label leaves the column blank.
+    left = raw_data.get('remaining_weight', 0)
+    row_data['Weight'] = (f"{left:.0f}g" if isinstance(left, (int, float))
+                          and not isinstance(left, bool) else "")
+    row_data['QR_Code'] = f"ID:{item_id}"
+
+    flat_data = flatten_json(raw_data)
+    for k, v in flat_data.items():
+        if k not in row_data: row_data[k] = v
+    return row_data
+
+
+def filament_label_row(raw_data, item_id):
+    """The swatch label CSV's row for one filament record (Group 70b.2: label_render
+    reads it too). Raises on a record it can't make a row of."""
+    row_data = {}
+    fil_data = raw_data
+    vendor_data = raw_data.get('vendor', {})
+    fil_extra = raw_data.get('extra', {})
+
+    row_data['ID'] = item_id
+    # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
+    # location modes already do); without this, emoji reach the
+    # P-touch swatch CSV unsanitized.
+    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
+    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
+    raw_material = fil_data.get('material', 'Unknown')
+    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
+    hex_val = get_best_hex(fil_data)
+    row_data['Hex'] = hex_val
+    r, g, b = hex_to_rgb(hex_val)
+    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
+
+    # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
+    # test `is not None`, not falsiness, so it prints '0°C' not blank.
+    t_noz = fil_data.get('settings_extruder_temp')
+    row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
+    t_bed = fil_data.get('settings_bed_temp')
+    row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
+    dens = fil_data.get('density')
+    row_data['Density'] = f"{dens} g/cm³" if dens else ""
+    row_data['QR_Code'] = f"FIL:{item_id}"
+
+    flat_data = flatten_json(raw_data)
+    for k, v in flat_data.items():
+        if k not in row_data: row_data[k] = v
+    return row_data
+
+
+def location_label_name(item_id, loc_data, ask_spoolman=True):
+    """The name a location label prints: its locations.json row's Name, else the name of
+    Spoolman's location of that id, else the id itself (the location CSV's rule; Group
+    70b.2: label_render's callers read it too). `ask_spoolman=False` (FCC's own drawing,
+    which reads each source once per call: the review of Group 70b) names a place the file
+    doesn't hold by its id, with no read."""
+    if loc_data:
+        return loc_data.get('Name', 'Unknown')
+    if not ask_spoolman:
+        return str(item_id)
+    sm_url, _ = config_loader.get_api_urls()
+    try:
+        resp = requests.get(f"{sm_url}/api/v1/location/{item_id}", timeout=2)
+        if resp.ok:
+            s_data = resp.json()
+            return s_data.get('name', str(item_id))
+        return str(item_id)
+    except:
+        return str(item_id)
+
+
+def location_label_rows(location_id, name, loc_data):
+    """A location label's CSV row, and its slot labels' rows when its locations.json row
+    (`loc_data`) holds more than one spool: (row, [slot rows]). Group 70b.2: label_render's
+    callers read them too."""
+    row_data = {}
+    row_data['LocationID'] = location_id
+    row_data['Name'] = name
+    # [ALEX FIX] Enforce LOC: prefix for Location QR Codes
+    row_data['QR_Code'] = f"LOC:{location_id}"
+
+    # --- CLEAN NAME & SLOT GENERATION ---
+    clean_name = sanitize_label_text(name)
+    row_data['Cleaned_Name'] = clean_name
+
+    max_spools = 0
+    if loc_data:
+        for k, v in loc_data.items():
+            if k.strip().lower() == 'max spools':
+                try: max_spools = int(v)
+                except: max_spools = 0
+                break
+
+    # [ALEX FIX] Removed the DUPLICATE "Slot Generation" block that was here.
+    # [ALEX FIX] Added "Slot" column logic.
+    slots = []
+    if max_spools > 1:
+        for i in range(1, max_spools + 1):
+            slots.append({
+                "LocationID": location_id,
+                "Slot": f"Slot {i}", # <--- NEW FIELD
+                "Name": f"{name} Slot {i}",
+                "Cleaned_Name": f"{clean_name} Slot {i}",
+                "QR_Code": f"LOC:{location_id}:SLOT:{i}"
+            })
+    return row_data, slots
 
 
 def sanitize_label_text(text):
@@ -269,16 +457,32 @@ def api_print_batch_csv():
     holds nothing, or one Excel saved with a BOM, keeps its header; two sends of one
     kind take turns; and a send from today's page (`from_queue`) writes only labels
     still in FCC's print queue (print_queue_store), takes off it the ones it wrote or
-    found gone, and names the rest under `not_queued`."""
+    found gone, and names the rest under `not_queued`.
+
+    The review of Group 70b: a label a label job's helper is printing now, or one FCC
+    is unsure of, is that job's, and a send from today's page leaves it out and names
+    it under `in_print_job` (it stays in the queue until the job says it printed);
+    the labels the send writes are its own until it ends (label_jobs.reserve_for_send),
+    so a helper taking a job meanwhile leaves them out, as it does a label sent before
+    it took the job."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         data = {}
+    reserved = []
     with _send_lock(data.get('mode', 'spool')):
-        return _print_batch(data)
+        try:
+            return _print_batch(data, reserved)
+        finally:
+            if reserved:
+                try:
+                    label_jobs.release_send(reserved)
+                except Exception as e:
+                    state.logger.warning(f"Label CSV: couldn't let go of the labels it was writing: {e}")
 
 
-def _print_batch(data):
-    """The send itself, under its kind's lock (api_print_batch_csv)."""
+def _print_batch(data, reserved=None):
+    """The send itself, under its kind's lock (api_print_batch_csv). The queue keys it
+    holds for itself go into `reserved`, which its caller lets go of."""
     ids = data.get('ids', [])
     mode = data.get('mode', 'spool')
     clear_old = data.get('clear_old', False)
@@ -329,6 +533,8 @@ def _print_batch(data):
     gone, unread = [], []
     files = []
     not_queued = []     # folded keys of labels that had left FCC's queue (from_queue)
+    in_print_job = []   # folded keys of labels a label job is printing now (from_queue)
+    held_how = {}       # folded key -> how its job clears it: 'copy', 'whole' or 'ask' (_in_job_words)
 
     def _answer(success, msg, **more):
         written = list(more.pop('written', []))
@@ -337,6 +543,8 @@ def _print_batch(data):
                             | {_fold(mode, rid) for rids, _why in gone for rid in rids})
             if not_queued:
                 msg = (str(msg or '') + " " + _left_words(mode, not_queued)).strip()
+            if in_print_job:
+                msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job, held_how)).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -344,13 +552,33 @@ def _print_batch(data):
                 "files": files}
         if from_queue:
             body["not_queued"] = [rid for key in not_queued for rid in sent_as[key]]
+            body["in_print_job"] = [rid for key in in_print_job for rid in sent_as[key]]
         body.update(more)
         return jsonify(body)
 
+    # Group 70b.6: a label queued for several copies is written that many times, so
+    # P-touch prints that many (each copy its row; a place's slot rows with it). An older
+    # page's send writes one of each, as it always did.
+    copies = {}
     if from_queue:
         queued = _queued_now(mode)
+        copies = _queued_copies(mode)
         not_queued.extend(key for key in order if key not in queued)
         order = [key for key in order if key in queued]
+        qkeys = {key: f"{_queue_type(mode)}:{key[1]}" for key in order if key[0] != 'bad'}
+        try:
+            mine, theirs = label_jobs.reserve_for_send(list(qkeys.values()))
+        except label_jobs.Refused as e:
+            return _answer(False, e.words)
+        if reserved is not None:
+            reserved.extend(mine)
+        theirs = set(theirs)
+        in_print_job.extend(key for key in order if qkeys.get(key) in theirs)
+        for key in in_print_job:
+            info = label_jobs.printing_info(qkeys[key])
+            held_how[key] = ('ask' if info.get('state') == 'unsure'
+                             else 'copy' if info.get('follows') else 'whole')
+        order = [key for key in order if qkeys.get(key) not in theirs]
         if not order:
             return _answer(True, "")
 
@@ -425,30 +653,7 @@ def _print_batch(data):
                     unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
                     break
                 try:
-                    fil_data = raw_data.get('filament', {})
-                    vendor_data = fil_data.get('vendor', {})
-                    fil_extra = fil_data.get('extra', {})
-
-                    row_data['ID'] = item_id
-                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                    raw_material = fil_data.get('material', 'Unknown')
-                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                    hex_val = get_best_hex(fil_data)
-                    row_data['Hex'] = hex_val
-                    r, g, b = hex_to_rgb(hex_val)
-                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
-                    # Group 70.1: Spoolman answers a spool whose weight it can't work out
-                    # with "remaining_weight": null, which made every spool label of the
-                    # send fail (None has no :.0f). Its label leaves the column blank.
-                    left = raw_data.get('remaining_weight', 0)
-                    row_data['Weight'] = (f"{left:.0f}g" if isinstance(left, (int, float))
-                                          and not isinstance(left, bool) else "")
-                    row_data['QR_Code'] = f"ID:{item_id}"
-
-                    flat_data = flatten_json(raw_data)
-                    for k, v in flat_data.items():
-                        if k not in row_data: row_data[k] = v
+                    row_data = spool_label_row(raw_data, item_id)
                 except Exception as e:
                     state.logger.error(f"Label CSV: couldn't make spool {item_id}'s label row: {e}")
                     unread.append((raw_ids, "its record couldn't be made into a label"))
@@ -456,55 +661,15 @@ def _print_batch(data):
 
             # === LOCATION MODE (HYBRID LOOKUP) ===
             elif mode == 'location':
-                # 1. Try Local CSV
+                # 1. Try Local CSV, 2. Spoolman's location of that id, 3. the id itself
                 loc_data = loc_lookup.get(str(item_id))
-
-                if loc_data:
-                    name = loc_data.get('Name', 'Unknown')
-                else:
-                    # 2. Try Spoolman API (Fallback)
-                    sm_url, _ = config_loader.get_api_urls()
-                    try:
-                        resp = requests.get(f"{sm_url}/api/v1/location/{item_id}", timeout=2)
-                        if resp.ok:
-                            s_data = resp.json()
-                            name = s_data.get('name', str(item_id))
-                        else:
-                            name = str(item_id)
-                    except:
-                        name = str(item_id)
-
+                name = location_label_name(item_id, loc_data)
                 location_id = raw_ids[0]
-                row_data['LocationID'] = location_id
-                row_data['Name'] = name
-                # [ALEX FIX] Enforce LOC: prefix for Location QR Codes
-                row_data['QR_Code'] = f"LOC:{location_id}"
+                row_data, slot_rows = location_label_rows(location_id, name, loc_data)
+                n = copies.get(key, 1)
+                slots_to_print.extend(slot_rows * n)
 
-                # --- CLEAN NAME & SLOT GENERATION ---
-                clean_name = sanitize_label_text(name)
-                row_data['Cleaned_Name'] = clean_name
-
-                max_spools = 0
-                if loc_data:
-                    for k, v in loc_data.items():
-                        if k.strip().lower() == 'max spools':
-                            try: max_spools = int(v)
-                            except: max_spools = 0
-                            break
-
-                # [ALEX FIX] Removed the DUPLICATE "Slot Generation" block that was here.
-                # [ALEX FIX] Added "Slot" column logic.
-                if max_spools > 1:
-                    for i in range(1, max_spools + 1):
-                        slots_to_print.append({
-                            "LocationID": location_id,
-                            "Slot": f"Slot {i}", # <--- NEW FIELD
-                            "Name": f"{name} Slot {i}",
-                            "Cleaned_Name": f"{clean_name} Slot {i}",
-                            "QR_Code": f"LOC:{location_id}:SLOT:{i}"
-                        })
-
-                items_to_print.append(row_data)
+                items_to_print.extend([row_data] * n)
                 written_ids.extend(raw_ids)
                 continue
 
@@ -518,43 +683,14 @@ def _print_batch(data):
                     unread.append((raw_ids, "it didn't answer" if not answered else "it answered with an error"))
                     break
                 try:
-                    fil_data = raw_data
-                    vendor_data = raw_data.get('vendor', {})
-                    fil_extra = raw_data.get('extra', {})
-
-                    row_data['ID'] = item_id
-                    # 28.A9 — sanitize Brand/Color/Type in swatch mode too (spool and
-                    # location modes already do); without this, emoji reach the
-                    # P-touch swatch CSV unsanitized.
-                    row_data['Brand'] = sanitize_label_text(vendor_data.get('name', 'Unknown') if vendor_data else 'Unknown')
-                    row_data['Color'] = sanitize_label_text(get_color_name(fil_data))
-                    raw_material = fil_data.get('material', 'Unknown')
-                    row_data['Type'] = sanitize_label_text(get_smart_type(raw_material, fil_extra))
-                    hex_val = get_best_hex(fil_data)
-                    row_data['Hex'] = hex_val
-                    r, g, b = hex_to_rgb(hex_val)
-                    row_data['Red'] = r; row_data['Green'] = g; row_data['Blue'] = b
-
-                    # 28.A10 — a deliberate 0°C bed/extruder temp is a real value:
-                    # test `is not None`, not falsiness, so it prints '0°C' not blank.
-                    t_noz = fil_data.get('settings_extruder_temp')
-                    row_data['Temp_Nozzle'] = f"{t_noz}°C" if t_noz is not None else ""
-                    t_bed = fil_data.get('settings_bed_temp')
-                    row_data['Temp_Bed'] = f"{t_bed}°C" if t_bed is not None else ""
-                    dens = fil_data.get('density')
-                    row_data['Density'] = f"{dens} g/cm³" if dens else ""
-                    row_data['QR_Code'] = f"FIL:{item_id}"
-
-                    flat_data = flatten_json(raw_data)
-                    for k, v in flat_data.items():
-                        if k not in row_data: row_data[k] = v
+                    row_data = filament_label_row(raw_data, item_id)
                 except Exception as e:
                     state.logger.error(f"Label CSV: couldn't make filament {item_id}'s label row: {e}")
                     unread.append((raw_ids, "its record couldn't be made into a label"))
                     break
 
-            # Append Spool/Filament rows
-            items_to_print.append(row_data)
+            # Append Spool/Filament rows, one per copy
+            items_to_print.extend([row_data] * copies.get(key, 1))
             written_ids.extend(raw_ids)
 
         gone_words = _gone_words(mode, gone)
@@ -875,6 +1011,15 @@ def _fold(mode, raw):
     return ('id', n) if n is not None else ('bad', str(raw))
 
 
+def _queued_copies(mode):
+    """How many of each label of this kind FCC's print queue holds now (its copies,
+    Group 70b.6), by the label folded."""
+    kind = _queue_type(mode)
+    items, _rev = print_queue_store.snapshot()
+    return {_fold(mode, i.get('id')): print_queue_store.copies_of(i) for i in items
+            if isinstance(i, dict) and (i.get('type') or 'spool') == kind}
+
+
 def _queued_now(mode):
     """The labels of this kind in FCC's print queue now, folded."""
     kind = _queue_type(mode)
@@ -906,6 +1051,49 @@ def _left_words(mode, keys):
                 f"wrote it, or it was taken off), so it wasn't written again.")
     return (f"The labels of {entity}s {_join(names)} had left the print queue already (another send "
             f"wrote them, or they were taken off), so they weren't written again.")
+
+
+# How a label a print job holds leaves the print queue, by how its job clears it (the
+# review of Group 70b.7: every job was said to clear copy by copy): (one label, several).
+_IN_JOB_HOW = {
+    'copy': ("each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
+             "to send once it has ended.",
+             "each copy leaves the print queue as that print job prints it, and any it doesn't print stay, "
+             "to send once it has ended."),
+    'whole': ("it leaves the print queue once that print job says it printed.",
+              "they leave the print queue once that print job says they printed."),
+    'ask': ("it stays in the print queue until you say whether it printed, under Print jobs in the print queue "
+            "window.",
+            "they stay in the print queue until you say whether they printed, under Print jobs in the print "
+            "queue window."),
+}
+# Where such a label is (one, several): a job FCC is unsure of may be with no printer (the
+# check of the review of Group 70b.7).
+_IN_JOB_WHERE = {
+    'ask': ("is in a print job FCC is unsure of", "are in a print job FCC is unsure of"),
+}
+_IN_JOB_AT_PRINTER = ("is with a label printer now", "are with a label printer now")
+
+
+def _in_job_words(mode, keys, how=None):
+    """The sentences for labels a label job is printing now (the review of Group 70b): one
+    for each way their jobs clear them (`how`: folded key -> 'copy' for a job printed one
+    copy at a time, 'ask' for a job FCC is unsure of, else 'whole'; Group 70b.7)."""
+    entity = _KIND_ENTITY.get(mode, 'filament')
+    how = how or {}
+    said = []
+    for kind in ('copy', 'whole', 'ask'):
+        mine = [k for k in keys if how.get(k, 'whole') == kind]
+        if not mine:
+            continue
+        names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in mine]
+        one, many = _IN_JOB_HOW[kind]
+        is_at, are_at = _IN_JOB_WHERE.get(kind, _IN_JOB_AT_PRINTER)
+        if len(names) == 1:
+            said.append(f"{entity.capitalize()} {names[0]}'s label {is_at}, so it wasn't written: {one}")
+        else:
+            said.append(f"The labels of {entity}s {_join(names)} {are_at}, so they weren't written: {many}")
+    return " ".join(said)
 
 
 # Group 70.1: the words a person reads for each kind of label.

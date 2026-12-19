@@ -99,7 +99,7 @@ DEV_LOCATIONS_FILE = os.path.join(_HUB_DIR, "data", "locations.json")
 # reading it goes here too.
 _READS_FCC_DATA_DIR = ("locations_db", "cancel_fetch_store", "cancel_review_store",
                        "print_deduct_ledger", "print_tracker_store", "attr_migration",
-                       "archive_takeoff", "weigh_stamps", "print_queue_store")
+                       "archive_takeoff", "weigh_stamps", "print_queue_store", "label_jobs")
 _DATA_DIR_ROOT = os.path.join(tempfile.gettempdir(), "fcc-pytest-data")
 _DATA_DIR_MAX_AGE_S = 24 * 3600
 # What a dev locations.json that won't parse is copied as: JSON that won't parse
@@ -1261,6 +1261,11 @@ def own_the_buffer(page, initial):
     return held
 
 
+# What the copies answers say of a label no print job holds (label_jobs.printing_info).
+_NO_JOB = {"printing": 0, "printing_way": "", "printing_follows": False, "printing_state": None,
+           "printing_helper": 0}
+
+
 def own_the_queue(page, initial=()):
     """Give `page` (a page, or a browser context) a label print queue of its own (Group
     70's review). FCC keeps the print queue since the review (print_queue_store.py, its
@@ -1270,7 +1275,10 @@ def own_the_queue(page, initial=()):
     /api/state/queue (its 2 s read, and an older page's whole-list POST) and its add,
     remove and clear are answered in the browser instead, from a queue that starts as
     `initial`, by FCC's own rule for a label (print_queue_store._clean: {id, type,
-    display}, one per "<type>:<id>") and with FCC's answers: the same keys, a revision
+    display}, and `copies` when more than one, one per "<type>:<id>"; a label's copies
+    are set and added as /api/state/queue/copies sets and adds them, Group 70b.6) and
+    with FCC's answers:
+    the same keys, a revision
     "<owner>:<n>" that grows at each change, and X-FCC-Queue-Kept "yes" (FCC keeps the
     queue, so a page hands over no copy of its own). Every context owns one from its birth
     (_own_at_birth), as it owns its scan buffer, so no test reaches dev's queue unless a
@@ -1380,6 +1388,68 @@ def own_the_queue(page, initial=()):
             held["queue"] = []
             held["rev"] += 1
             answer(route, cleared=cleared)
+        elif path.endswith("/api/state/queue/copies"):
+            k = data.get("key") if data is not None else None
+            n = data.get("copies") if data is not None else None
+            more = data.get("add") if data is not None else None
+            most = _pqs.MAX_COPIES
+            if not isinstance(k, str) or not k.strip():
+                reply(route, {"success": False, "error": "bad_key", "msg": "Name the queued label to change."},
+                      status=400)
+                return
+            if more is not None:
+                # A card's 🖨️ pressed again adds one to what is held, at most `most` (Group
+                # 70b.6), and the queue window's − and + step it by one, never below 1 (Group
+                # 70b.7: -(most - 1) to `most`, never 0).
+                if n is not None:
+                    reply(route, {"success": False, "error": "bad_copies",
+                                  "msg": "Send copies (how many print) or add (how many more), not both."},
+                          status=400)
+                    return
+                if isinstance(more, bool) or not isinstance(more, int) or not -(most - 1) <= more <= most \
+                        or more == 0:
+                    reply(route, {"success": False, "error": "bad_copies",
+                                  "msg": f"Add is a whole number from -{most - 1} to {most}, never 0."}, status=400)
+                    return
+                at = next((i for i, item in enumerate(held["queue"]) if key(item) == k), None)
+                if at is None:
+                    reply(route, {"success": False, "error": "not_queued",
+                                  "msg": "That label isn't in the print queue any more.",
+                                  "queue": list(held["queue"]), "rev": rev()}, status=404)
+                    return
+                item = held["queue"][at]
+                before = _pqs.copies_of(item)
+                now = max(1, min(before + more, most))
+                if now != before:
+                    new = {f: v for f, v in item.items() if f != "copies"}
+                    if now > 1:
+                        new["copies"] = now
+                    held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
+                    held["rev"] += 1
+                # A test's own queue has no print job holding a label (`printing`, the review
+                # of Group 70b: label_jobs.printing_info), so an older page's set is never
+                # refused as stale here either (Group 70b.7).
+                answer(route, copies=now, at_most=more > 0 and before >= most,
+                       at_least=more < 0 and before + more < 1, **_NO_JOB)
+                return
+            if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
+                reply(route, {"success": False, "error": "bad_copies",
+                              "msg": f"Copies is a whole number from 1 to {most}."}, status=400)
+                return
+            at = next((i for i, item in enumerate(held["queue"]) if key(item) == k), None)
+            if at is None:
+                reply(route, {"success": False, "error": "not_queued",
+                              "msg": "That label isn't in the print queue any more.",
+                              "queue": list(held["queue"]), "rev": rev()}, status=404)
+                return
+            item = held["queue"][at]
+            if _pqs.copies_of(item) != n:
+                new = {f: v for f, v in item.items() if f != "copies"}
+                if n > 1:
+                    new["copies"] = n
+                held["queue"] = held["queue"][:at] + [new] + held["queue"][at + 1:]
+                held["rev"] += 1
+            answer(route, copies=n, **_NO_JOB)
         else:
             route.fallback()
 
@@ -1446,6 +1516,51 @@ def _own_every_context_at_birth() -> None:
 
 
 _own_every_context_at_birth()
+
+
+# The full dev run of 2026-12-18 (Group 70b) left a made-up spool in dev's shared scan buffer:
+# a page's buffer save, sent as its test closed the page, went past every route to dev. Once
+# page.close() is called, Playwright's client holds each request of that page a route would
+# see (BrowserContext._on_route returns at once for a page whose close was called), and its
+# server keeps it as a route in flight; when a teardown then takes the context's last route
+# off (`page.context.unroute_all(...)`, in nine e2e files), the server drops the context's
+# route interceptor and each such route goes on to the network (server/browserContext.js:
+# removeRequestInterceptor, then Route.removeHandler, then continue). So Page.close first
+# takes the page to about:blank and makes one round trip with the browser: every request the
+# page sent is answered by its routes while it is still open (once the blank page commits,
+# its scripts are gone and it sends nothing more), and none is held for an unroute to let
+# through. A close that runs the page's beforeunload (`run_before_unload=True`) is left as
+# asked. Pinned by tests/test_closing_page_sends_nothing_70b.py. Not covered: a page closed
+# any other way (its context's close, which lets nothing through, or the page's own
+# window.close()).
+def _leave_before_close(close):
+    """`close`, Page.close, taking the page to about:blank and making one round trip with
+    the browser before it closes, so nothing the page sent is held when its routes come off."""
+    import functools
+
+    @functools.wraps(close)
+    def leave_then_close(self, *args, **kwargs):
+        if not kwargs.get("run_before_unload") and not self.is_closed():
+            try:
+                self.goto("about:blank", wait_until="commit", timeout=5_000)
+                self.evaluate("0")   # the round trip: the routes answer what it sent first
+            except Exception:
+                pass    # a page that won't leave (it crashed, a dialog holds it) closes as it is
+        return close(self, *args, **kwargs)
+    leave_then_close.fcc_leaves_before_close = True
+    return leave_then_close
+
+
+def _leave_every_page_before_it_closes() -> None:
+    try:
+        from playwright.sync_api import Page
+    except ImportError:   # no Playwright here, so no page to close
+        return
+    if not getattr(Page.close, "fcc_leaves_before_close", False):
+        Page.close = _leave_before_close(Page.close)
+
+
+_leave_every_page_before_it_closes()
 
 
 # The check of the end check's fixes (N8): tests/test_shared_buffer_68_7.py reads an address
@@ -3998,6 +4113,28 @@ def _isolate_weigh_stamps_store(tmp_path, monkeypatch):
     if hasattr(weigh_stamps, "_UNREADABLE_SAID"):
         # Group 66.10 review (A4): a store it couldn't read is said once per process.
         monkeypatch.setattr(weigh_stamps, "_UNREADABLE_SAID", set())
+
+
+@pytest.fixture(autouse=True)
+def _isolate_label_jobs_store(tmp_path, monkeypatch):
+    """Group 70b.3: each test gets its own label printers and print jobs (label_jobs),
+    both files in its own tmp_path and nothing in memory, so a printer or job one test
+    makes never reaches the next. Host-side only, as above."""
+    try:
+        import label_jobs  # type: ignore
+    except ImportError:  # pragma: no cover - backend not importable in this env
+        return
+    monkeypatch.setattr(label_jobs, "_PRINTERS_PATH", str(tmp_path / "label_printers.json"))
+    monkeypatch.setattr(label_jobs, "_JOBS_PATH", str(tmp_path / "label_jobs.json"))
+    monkeypatch.setattr(label_jobs, "_UNREADABLE", {})
+    monkeypatch.setattr(label_jobs, "_SAID", set())
+    monkeypatch.setattr(label_jobs, "_SEEN", {})
+    monkeypatch.setattr(label_jobs, "_GAVE_BACK", {})
+    monkeypatch.setattr(label_jobs, "_HELPER_SAYS", {})
+    monkeypatch.setattr(label_jobs, "_HELD_SAID", {})
+    monkeypatch.setattr(label_jobs, "_PAGES_SAID", set())   # Group 70b.7
+    monkeypatch.setattr(label_jobs, "_PRINTERS", [])
+    monkeypatch.setattr(label_jobs, "_JOBS", [])
 
 
 @pytest.fixture(autouse=True)

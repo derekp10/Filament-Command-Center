@@ -1,0 +1,8 @@
+{
+  "fcc_url": "http://localhost:8000",
+  "token": "paste the label printer's token from FCC's Settings here",
+  "printer": "Brother PT-P710BT",
+  "ask_every_seconds": 5,
+  "send": "driver",
+  "usb_device": ""
+}

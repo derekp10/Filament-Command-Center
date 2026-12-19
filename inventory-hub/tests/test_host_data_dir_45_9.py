@@ -44,6 +44,7 @@ import conftest
 import locations_db
 import print_deduct_ledger
 import print_queue_store
+import label_jobs
 import print_tracker_store
 import state
 
@@ -96,6 +97,8 @@ def test_every_data_path_was_set_inside_the_runs_folder_at_import(monkeypatch):
             ("archive_takeoff._STORE_PATH", os.path.dirname(archive_takeoff._STORE_PATH)),
             ("weigh_stamps._STORE_PATH", os.path.dirname(weigh_stamps._STORE_PATH)),
             ("print_queue_store._STORE_PATH", os.path.dirname(print_queue_store._STORE_PATH)),
+            ("label_jobs._PRINTERS_PATH", os.path.dirname(label_jobs._PRINTERS_PATH)),
+            ("label_jobs._JOBS_PATH", os.path.dirname(label_jobs._JOBS_PATH)),
             ("attr_migration._DATA_DIR", attr_migration._DATA_DIR),
             ("attr_migration._HIDDEN_PATH", os.path.dirname(attr_migration._HIDDEN_PATH))):
         assert os.path.normcase(os.path.abspath(path)) == os.path.normcase(d), (name, path, d)
@@ -340,14 +343,16 @@ def test_the_reset_fixture_checks_the_files_reset_dev_restores_from():
 # --- the backend's paths, with and without FCC_DATA_DIR ----------------------
 
 # Imports ONLY the modules that read FCC_DATA_DIR, plus state; never app, and it
-# calls nothing that reads a data file. One import reads one: print_queue_store reads
-# its queue at import (Group 70's review), only a read, which writes nothing even when
-# the file can't be read (a WARNING line, and the file is set aside at the next save).
+# calls nothing that reads a data file. Two imports read some: print_queue_store reads
+# its queue at import (Group 70's review), and label_jobs its printers and jobs (Group
+# 70b.3), only reads, which write nothing even when a file can't be read (a WARNING
+# line, and the file is set aside at the next save).
 _PATHS_SCRIPT = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import locations_db, cancel_fetch_store, cancel_review_store, print_deduct_ledger
 import print_tracker_store, attr_migration, archive_takeoff, weigh_stamps, print_queue_store, state
+import label_jobs
 print("@@" + json.dumps({
     "locations_db._DATA_DIR": locations_db._DATA_DIR,
     "locations_db.JSON_FILE": locations_db.JSON_FILE,
@@ -360,6 +365,8 @@ print("@@" + json.dumps({
     "archive_takeoff._STORE_PATH": archive_takeoff._STORE_PATH,
     "weigh_stamps._STORE_PATH": weigh_stamps._STORE_PATH,
     "print_queue_store._STORE_PATH": print_queue_store._STORE_PATH,
+    "label_jobs._PRINTERS_PATH": label_jobs._PRINTERS_PATH,
+    "label_jobs._JOBS_PATH": label_jobs._JOBS_PATH,
     "attr_migration._DATA_DIR": attr_migration._DATA_DIR,
     "attr_migration._HIDDEN_PATH": attr_migration._HIDDEN_PATH,
     "state.f_handler.baseFilename": state.f_handler.baseFilename,
@@ -407,6 +414,8 @@ def test_with_fcc_data_dir_unset_every_path_is_todays():
         "archive_takeoff._STORE_PATH": HUB + sep + "data" + sep + "pending_archive_takeoffs.json",
         "weigh_stamps._STORE_PATH": HUB + sep + "data" + sep + "weigh_stamps.json",
         "print_queue_store._STORE_PATH": HUB + sep + "data" + sep + "print_queue.json",
+        "label_jobs._PRINTERS_PATH": HUB + sep + "data" + sep + "label_printers.json",
+        "label_jobs._JOBS_PATH": HUB + sep + "data" + sep + "label_jobs.json",
         "attr_migration._DATA_DIR": HUB + sep + "data",
         "attr_migration._HIDDEN_PATH": HUB + sep + "data" + sep + "attr_hidden_choices.json",
     }
@@ -433,6 +442,8 @@ def test_with_fcc_data_dir_set_every_data_path_moves_into_it(tmp_path):
         "archive_takeoff._STORE_PATH": j(d, "pending_archive_takeoffs.json"),
         "weigh_stamps._STORE_PATH": j(d, "weigh_stamps.json"),
         "print_queue_store._STORE_PATH": j(d, "print_queue.json"),
+        "label_jobs._PRINTERS_PATH": j(d, "label_printers.json"),
+        "label_jobs._JOBS_PATH": j(d, "label_jobs.json"),
         "attr_migration._DATA_DIR": d,
         "attr_migration._HIDDEN_PATH": j(d, "attr_hidden_choices.json"),
     }

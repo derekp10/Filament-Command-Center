@@ -37,6 +37,7 @@ import routes_locations  # type: ignore
 import routes_print_queue  # type: ignore
 import stock_report  # type: ignore
 import print_queue_store  # type: ignore
+import label_jobs  # type: ignore
 
 from app_core import app
 
@@ -220,6 +221,72 @@ def api_state_queue_remove():
 def api_state_queue_clear():
     """Empty the print queue (its 🗑️ Clear Queue)."""
     return _queue_answer(cleared=print_queue_store.clear())
+
+
+@app.route('/api/state/queue/copies', methods=['POST'])
+def api_state_queue_copies():
+    """How many of one queued label print (Group 70b.6; Derek, 2026-12-16: "I printed 1,
+    2, or 3 of the same label at any one time to use in different locations"): {key,
+    add: 1} adds one to what FCC holds, at most print_queue_store.MAX_COPIES (a card's 🖨️
+    pressed again, Derek 2026-12-17: "pressing multiple times could queue up multiple"), so
+    two browsers' presses both count; its answer says `at_most` when FCC held that many
+    already, and nothing changed. Group 70b.7: `add` steps by -(MAX_COPIES - 1) to
+    MAX_COPIES, never 0 (the queue window's − and + send -1 and 1), never below 1 (the answer
+    says `at_least` when a step down stopped there: ❌ takes a label off), and works on what
+    FCC holds, so a − pressed while a print job takes the label's copies off one by one as
+    they print lowers what is left to print. {key, copies: 2} sets the count outright, an
+    older page's way, refused (409 `stale_page`) while a print job its printer has taken, or
+    one FCC is unsure of, holds the label: such a page's count may be from before copies left
+    the queue. Answers the queue as it is now; a label the queue no longer holds is a 404 in
+    words, with the queue. `printing` says how many copies of it an open print job will still
+    print, `printing_way` how that job prints ('commands', 'driver', or '' while it waits),
+    `printing_follows` whether it leaves out copies the queue's count no longer wants,
+    `printing_state` the job's state (None for none: 'unsure' prints nothing until a person
+    answers it) and `printing_helper` the version of the helper that took it (0 for none),
+    the review of Group 70b.7."""
+    body = _queue_body()
+    key = body.get('key') if body is not None else None
+    n = body.get('copies') if body is not None else None
+    more = body.get('add') if body is not None else None
+    most = print_queue_store.MAX_COPIES
+    if not isinstance(key, str) or not key.strip():
+        return jsonify({"success": False, "error": "bad_key", "msg": "Name the queued label to change."}), 400
+    if more is not None:
+        if n is not None:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": "Send copies (how many print) or add (how many more), not both."}), 400
+        if isinstance(more, bool) or not isinstance(more, int) or not -(most - 1) <= more <= most or more == 0:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": f"Add is a whole number from -{most - 1} to {most}, never 0."}), 400
+        got = print_queue_store.add_copies(key, more)
+        if got is None:
+            items, rev = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "not_queued",
+                            "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+        before, held = got
+        return _queue_answer(copies=held, at_most=more > 0 and before >= most, at_least=more < 0 and before + more < 1,
+                             **_printing_of(key))
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": f"Copies is a whole number from 1 to {most}."}), 400
+    if label_jobs.printing_info(key)["state"] in ("taken", "unsure"):
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "stale_page",
+                        "msg": "This page is older than FCC: reload it (Ctrl+F5) to change a label's copies "
+                               "while it prints.", "queue": items, "rev": rev}), 409
+    held = print_queue_store.set_copies(key, n)
+    if held is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    return _queue_answer(copies=held, **_printing_of(key))
+
+
+def _printing_of(key):
+    """The copies answers' word of the open print job holding the label (Group 70b.7)."""
+    info = label_jobs.printing_info(key)
+    return {"printing": info["printing"], "printing_way": info["way"], "printing_follows": info["follows"],
+            "printing_state": info["state"], "printing_helper": info["helper"]}
 
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():

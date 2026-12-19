@@ -230,11 +230,25 @@ function prelude() {
     let r = globalThis.__respond(u, method, body) || {};
     // FCC keeps the print queue (Group 70's review): a change to it is answered with the
     // queue as FCC holds it. With no answer of the scenario's own, FCC's queue is this
-    // page's (one page, one FCC), so the answer changes nothing on the page.
-    if (r.body === undefined && method === 'POST' && /^\/api\/state\/queue\/(add|remove|clear)$/.test(u)) {
+    // page's (one page, one FCC), so the answer changes nothing on the page: a label's
+    // copies included, and a copies change (Group 70b.6) answers the count the page holds
+    // now (it draws its own change first), or FCC's 404 for a label it doesn't hold.
+    if (r.body === undefined && method === 'POST' && /^\/api\/state\/queue\/(add|remove|clear|copies)$/.test(u)) {
       const q = Array.isArray(globalThis.labelQueue) ? globalThis.labelQueue : [];
-      r = { body: { success: true, rev: null, queue: q.map(i => ({
-        id: i.id, type: i.type || 'spool', display: i.display == null ? '' : String(i.display) })) } };
+      const items = q.map(i => Object.assign({
+        id: i.id, type: i.type || 'spool', display: i.display == null ? '' : String(i.display) },
+        Number.isInteger(i.copies) && i.copies > 1 ? { copies: Math.min(i.copies, 10) } : {}));
+      r = { body: { success: true, rev: null, queue: items } };
+      if (u.endsWith('/copies')) {
+        const held = items.find(i => `${i.type}:${i.id}` === (body && body.key));
+        if (!held) {
+          r = { status: 404, body: { success: false, error: 'not_queued',
+            msg: "That label isn't in the print queue any more.", queue: items, rev: null } };
+        } else {
+          r.body.copies = held.copies || 1;
+          if (body && body.add != null) r.body.at_most = false;
+        }
+      }
     }
     const status = r.status || 200;
     const payload = r.body === undefined ? {} : r.body;
