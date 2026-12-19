@@ -207,7 +207,9 @@ const _addQueueCopy = (item, held, scan) => {
                 : (printing > 0 && rest > 0)
                     ? `its print job prints ${printing === 1 ? '1 copy' : `${printing} copies`} now, and ${rest === 1 ? '1 more waits' : `${rest} more wait`} in the print queue for after it.`
                     : `it prints ${data.copies} copies now.`;
-            showToast(`Added another copy of ${name}'s label: ${words}`, 'success', printing > 0 ? 7000 : 4000);
+            const ask = data.printing_state === 'unsure';
+            showToast(`Added another copy of ${name}'s label: ${words}`, ask ? 'info' : 'success',
+                ask || printing > 0 ? 7000 : 4000);
             if (scan) _saidFromQr(`🏷️ Another copy of ${name}'s label was queued from its card's QR: ${words}`);
         });
 };
@@ -567,7 +569,11 @@ const _copiesChangeWords = (name, data, job) => {
             + 'answer it under Print jobs.', type: 'info', ms: 7000 };
     }
     if (way === 'commands' && follows && data.at_least) {
-        return { text: `${Name}'s copy printing now finishes: ❌ takes the label off, but not that copy.`,
+        // The printer can have two copies (the one printing and the one sent after it): the
+        // check of the review of Group 70b.7, where it named one.
+        return { text: printing > 1
+            ? `${Name}'s ${printing} copies its printer has already finish: ❌ takes the label off, but not those.`
+            : `${Name}'s copy printing now finishes: ❌ takes the label off, but not that copy.`,
                  type: 'warning', ms: 7000 };
     }
     const rest = num(data.copies) - printing;
@@ -576,7 +582,9 @@ const _copiesChangeWords = (name, data, job) => {
             + `for the next print; its print job prints the ${printing} it has.`, type: 'info', ms: 7000 };
     }
     if (way === 'commands' && follows) {
-        const flight = job && job.flight ? (printing === 1 ? ', the one printing now' : ', counting the one printing now') : '';
+        const fin = job ? num(job.finishing) : 0;
+        const flight = fin > 1 ? (fin >= printing ? ', all in its printer already' : `, counting the ${fin} its printer has already`)
+            : (job && job.flight ? (printing === 1 ? ', the one printing now' : ', counting the one printing now') : '');
         const wont = job && job.counted ? Math.max(0, num(job.copies) - num(job.printed) - printing) : 0;
         return { text: `${Name}: ${cop(printing)} left to print${flight}${wont ? `; its other ${wont === 1 ? 'one' : wont} won't print` : ''}.`,
                  type: 'info', ms: 7000 };

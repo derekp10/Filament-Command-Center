@@ -39,8 +39,8 @@
 # about, and FCC asks the person at once. -Check reads the printer's status, printing nothing.
 # With an FCC that sends each label's page on its own (Group 70b.7), the helper adds each page's
 # print command itself and asks FCC after each label which labels it still wants: a copy a
-# person took off the print queue or lowered is left out, and a Cancel stops the job after the
-# label the printer is on. FCC hears which labels are out of the printer, cut, so each copy
+# person took off the print queue or lowered is left out, and a Cancel stops the job once the
+# printer has printed the labels it has (a place's label with its slots' labels). FCC hears which labels are out of the printer, cut, so each copy
 # leaves the print queue as it comes out. A label sent with "more to come" stays in the printer,
 # uncut, until the next one prints, so a job stopped part-way ends with FCC's closing page, a
 # short blank one, which feeds that label out and cuts it.

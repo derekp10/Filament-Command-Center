@@ -218,6 +218,25 @@ return { said: said(), held, after: window.labelQueue.map(i => i.copies || 1) };
     assert res["held"] == [5] and res["after"] == [10]
 
 
+def test_a_copy_added_while_fcc_is_unsure_of_its_job_is_said_as_information_for_7_seconds(tmp_path):
+    """The check of the review of Group 70b.7 (P5): the words ask the person to answer the job,
+    and a 4 s success toast said them."""
+    res = _run(tmp_path, """
+window.fccLabelPressAgainMs = 0;
+window.labelQueue.push({ id: 57, type: 'spool', display: 'Spool #57', copies: 2 });
+window.__extra = (url) => url === '/api/state/queue/copies'
+  ? { body: { success: true, rev: null, copies: 3, printing: 0, printing_way: 'commands', printing_follows: true,
+              printing_state: 'unsure', printing_helper: 2,
+              queue: [{ id: 57, type: 'spool', display: 'Spool #57', copies: 3 }] } }
+  : (url === '/api/print_queue/set_flag' ? { body: { success: true } } : null);
+window.labelPrintPress({ id: 57, type: 'spool', display: 'Spool #57' });
+await __settle(60);
+return { said: said() };
+""")
+    assert res["said"] == [["Added another copy of #57's label: the print queue holds 3 copies now. Its print job "
+                            "may have printed: answer it under Print jobs in the 🛒 Queue.", "info", 7000]]
+
+
 def test_a_label_fcc_no_longer_holds_is_queued_again_by_the_press(tmp_path):
     """Printed, or taken off, since this page last read the queue: FCC's 404 says so, and
     the press queues it again, as a first press would."""

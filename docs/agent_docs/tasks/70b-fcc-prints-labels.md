@@ -164,7 +164,8 @@ What was wrong, and what changed:
 - **An unreadable queue file read as an empty one.** A printer took a waiting job, found nothing to print and
   cancelled it, and Print again said nothing was left. Each job now waits (one WARNING line), and Print again says why.
 - **The Stop question stayed up with nothing left to stop**, offering a Stop FCC refused. It closes by itself now,
-  says why, and the keyboard goes to the job list, where an Enter presses nothing.
+  says why, and the keyboard goes to the job list, where an Enter presses nothing. (The check of these fixes
+  changed this: below.)
 - **A double Enter reached what the keyboard was handed:** after a key's answer the second Enter opened the print
   window, or asked again. Enter and Space press nothing for 700 ms after a key's answer.
 - **The keyboard was handed to another row's ❌:** a row that went by itself gave the next row's ❌, − or + the
@@ -184,6 +185,39 @@ printer takes a job.
 
 Left for the dev run before the merge: the queue window's screenshot (its rows now hold the name and the mark in one
 column) and the shortcut list's, both browser tests.
+
+## The check of the review's fixes (2026-12-18)
+
+Four agents (three checkers, one verifier) read `2200de41`: 17 findings, 15 confirmed (the other two repeat W3 and
+P4). Each fix has a test that fails on `0043bb6c`: 12 server, 8 page, 1 node.
+
+- **The Stop question closed under the pointer** (P1, red). Once its job had nothing left to stop it closed within
+  a label's time, and a click meant for a stop landed on the print queue window beneath it: at 1366×768 with four
+  labels queued, on #60's ❌. It stays up now, "Nothing to stop now", its stops turned off where they stand and
+  Don't stop reading Close; the keyboard on a stop goes to Close, and Close gives it to the job's Cancel, else the
+  job list.
+- **A Stop cut a place's copy short** (P2 / S4). It counted only whole copies under way, so it stopped after the
+  place's own label, before its slots' labels, and the end words said none printed. A Stop now finishes every copy
+  under way (`finishing` is every copy started), and its helper hears the cancel only once the rest of that copy is
+  sent (the progress route holds `cancel` back while `todo` has some).
+- **It didn't print after Stop: take them off** (S3 / P3). The label handed next left the queue unsaid while the
+  one printing stayed, and the page said "its 3 labels stay". Both copies under way stay, FCC's words say what
+  stays and what the stop took off, the page shows those words, and the buttons' tooltips say what a stop took off.
+- **A copy whose clear the disk refused** (S2). It stayed in the queue while the job's record said it came out:
+  It didn't print left it there, Print again printed it twice, and a report answered 503 left the record changed.
+  Cancel and Print again now save the clears the record owes first (or answer 503), and a refused report puts the
+  record back as it was.
+- **The words** (S1, S6, W1, W3, W5, W6, P4, P5, and the help, W2). FCC's question names the labels it can't
+  confirm, "the next 2" or "its first label", and so do It printed's and It didn't print's answers and a job FCC
+  lost sight of; "came out" where a label may still be inside; "1 copy of #57" where a label was queued more than
+  once; a report that sent the printer nothing ends failed, asking nothing ("couldn't print" in the Activity
+  Log); 📄 Send's words for a label in a job FCC is unsure of say what to answer; − on a label whose printer has two
+  copies names both; a copy added to a job FCC is unsure of is said as information for 7 s; the help states today's
+  rules.
+
+Claude's calls (for veto): a Stop finishes a place's copy under way rather than cutting it after its own label;
+It didn't print keeps both copies under way, after a stop that took labels off too; a report that sent the
+printer nothing is a failure, not a question.
 
 ## Done when
 

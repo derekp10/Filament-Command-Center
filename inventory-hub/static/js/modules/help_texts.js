@@ -315,9 +315,11 @@
             lines: [
                 'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Print again sends a failed one again.',
                 'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). On a job being printed it asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
-                'A stopped job stops after the label its printer is on now. A job printing through Windows can only be cancelled in Windows\' print queue, and its labels may all print anyway: FCC then asks you whether it printed.',
+                'A stopped job stops once its printer has printed the labels it already has: the one printing and the one sent after it (a place\'s label prints with its slots\' labels).',
+                'A job printing through Windows can only be cancelled in Windows\' print queue, and its labels may all print anyway: FCC then asks you whether it printed.',
                 'A job whose helper can\'t stop it part-way says so, with no Cancel: update the label helper on the PC the printer is plugged into.',
-                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print. For a job printed label by label, It printed takes off only the label FCC couldn\'t confirm.',
+                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print.',
+                'For a job printed label by label, It printed takes off every label FCC couldn\'t confirm (usually the one printing and the one sent after it), and the ones never sent stay.',
             ],
         }, {
             title: '📄 When a CSV send goes wrong',
@@ -352,12 +354,13 @@
         title: 'Stop a print job',
         match: { overlay: 'fcc-label-stop-question' },
         lines: [
-            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
+            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it; a place\'s label prints with its slots\' labels).',
             'Stop: keep them in the print queue stops the job once those are printed. The labels it doesn\'t print stay in the print queue for the next print.',
             'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
             'Don\'t stop (or Esc) lets the job print on.',
             'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
             'Don\'t cancel (or Esc) lets that job print on.',
+            'When the job has nothing left to stop (it is printing its last labels, say), the question says so, with its stops turned off: Close (or Esc) closes it.',
         ],
         scopes: ['Stop a Print Job'],
     });

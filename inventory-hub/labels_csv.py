@@ -1062,11 +1062,17 @@ _IN_JOB_HOW = {
              "to send once it has ended."),
     'whole': ("it leaves the print queue once that print job says it printed.",
               "they leave the print queue once that print job says they printed."),
-    'ask': ("FCC can't tell whether that print job printed it, so it stays in the print queue until you say "
-            "in the print queue window.",
-            "FCC can't tell whether that print job printed them, so they stay in the print queue until you say "
-            "in the print queue window."),
+    'ask': ("it stays in the print queue until you say whether it printed, under Print jobs in the print queue "
+            "window.",
+            "they stay in the print queue until you say whether they printed, under Print jobs in the print "
+            "queue window."),
 }
+# Where such a label is (one, several): a job FCC is unsure of may be with no printer (the
+# check of the review of Group 70b.7).
+_IN_JOB_WHERE = {
+    'ask': ("is in a print job FCC is unsure of", "are in a print job FCC is unsure of"),
+}
+_IN_JOB_AT_PRINTER = ("is with a label printer now", "are with a label printer now")
 
 
 def _in_job_words(mode, keys, how=None):
@@ -1082,12 +1088,11 @@ def _in_job_words(mode, keys, how=None):
             continue
         names = [str(k[1]) if mode == 'location' else f"#{k[1]}" for k in mine]
         one, many = _IN_JOB_HOW[kind]
+        is_at, are_at = _IN_JOB_WHERE.get(kind, _IN_JOB_AT_PRINTER)
         if len(names) == 1:
-            said.append(f"{entity.capitalize()} {names[0]}'s label is with a label printer now, so it wasn't "
-                        f"written: {one}")
+            said.append(f"{entity.capitalize()} {names[0]}'s label {is_at}, so it wasn't written: {one}")
         else:
-            said.append(f"The labels of {entity}s {_join(names)} are with a label printer now, so they weren't "
-                        f"written: {many}")
+            said.append(f"The labels of {entity}s {_join(names)} {are_at}, so they weren't written: {many}")
     return " ".join(said)
 
 

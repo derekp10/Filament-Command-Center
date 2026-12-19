@@ -205,8 +205,9 @@ def api_label_job_cancel(jid):
     """Cancel a waiting job, one FCC is unsure of (it didn't print), or one its helper
     says Windows is holding (its helper cancels it there at its next word). Group 70b.7: a
     job printing through Windows too, and a job printing one copy at a time, which stops
-    after the label its printer is on: {take_off: true} takes the labels it doesn't print off
-    the print queue, else they stay."""
+    once its printer has printed the labels it has (a place's copy under way with its slots'
+    labels): {take_off: true} takes the labels it doesn't print off the print queue, else
+    they stay."""
     try:
         job = label_jobs.cancel(jid, take_off=_body().get('take_off') is True)
     except label_jobs.Refused as e:
@@ -373,11 +374,14 @@ def api_label_job_progress(jid):
     and the page's job list shows it (label_jobs.progress). `cancel: true` in the answer
     says a person cancelled it (while Windows held it or printed it, or, Group 70b.7, while
     its helper printed it one copy at a time): the helper cancels it in Windows' print queue,
-    or stops after the label its printer is on, and reports how it ended. A refusal (409: a person answered for the job,
+    or stops once its printer has printed the labels it has, and reports how it ended. A
+    stopped job whose place's copy is under way hears it only once `todo` (the rest of that
+    copy) is sent: a stop never cuts a place's copy part-way (the check of the review of
+    Group 70b.7). A refusal (409: a person answered for the job,
     or it is an earlier try) tells the helper to send no more of it. Group 70b.7: the
     helper of a job it prints one copy at a time also sends `pages` (the pictures out so
     far) and `printing` (the one printing), and the answer's `todo` is what FCC still wants
-    printed, in order: none once a person cancelled it."""
+    printed, in order: once a person cancelled it, only the rest of a copy under way."""
     try:
         printer = _helper()
         body = _body()
@@ -387,7 +391,8 @@ def api_label_job_progress(jid):
     except label_jobs.Refused as e:
         return _refused(e)
     extra = {} if todo is None else {"todo": todo}
-    return _answer(job=job, cancel=bool(job.get('cancel_asked')), **extra)
+    stopping = bool(job.get('cancel_asked')) and not (todo and job.get('follows'))
+    return _answer(job=job, cancel=stopping, **extra)
 
 
 @app.route('/api/label_jobs/<jid>/report', methods=['POST'])

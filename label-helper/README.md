@@ -27,8 +27,9 @@ FCC.
   🛒 Queue's job list shows it held, as below.
 - You can stop a job while it prints: press Cancel on it in 🛒 Queue's job list.
   - With the printer's own commands, the printer stops once it has printed the labels it
-    already has (the one printing and the one sent after it: FCC names them when it asks),
-    then feeds out a short blank piece of tape, about 25 mm, which cuts that last label off.
+    already has (the one printing and the one sent after it: FCC names them when it asks; a
+    place's label prints with its slots' labels), then feeds out a short blank piece of tape,
+    about 25 mm, which cuts that last label off.
     FCC asks whether the labels it didn't print stay in the print queue or come off it.
   - Through the driver, the helper cancels the job in Windows' print queue. Windows has
     usually sent its labels to the printer already, so they may all print: FCC then asks you
@@ -119,7 +120,9 @@ documents for the printer. The printer then says what it is doing:
   stops before then, it stays in FCC's queue, and FCC says it may be inside the printer.
 - A label the printer never confirms is one FCC can't tell about: FCC asks you at once
   whether the job printed. It printed then takes off the labels FCC couldn't confirm (the one
-  printing and the one sent after it), and the labels never sent stay in the queue. An error stops the job where it is, and FCC says how many labels
+  printing and the one sent after it), and the labels never sent stay in the queue; It didn't
+  print keeps them all. A job the helper sent nothing of didn't print, and FCC asks nothing.
+  An error stops the job where it is, and FCC says how many labels
   printed before it, in the printer's own words ("There is no tape in the printer"). When a
   label may still be inside the printer, uncut, FCC says so: open the cover and take it out.
 - A printer that is switched off is seen as off. Through the driver, Windows doesn't know.

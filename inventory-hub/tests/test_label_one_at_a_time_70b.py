@@ -389,7 +389,7 @@ def test_it_printed_takes_off_only_the_copy_fcc_couldnt_confirm(client):
     assert r.status_code == 200
     done = r.get_json()["job"]
     assert done["state"] == "printed"
-    assert done["words"] == ("You said its last label printed: #57 left the print queue. The rest weren't sent "
+    assert done["words"] == ("You said the next one printed: #57 left the print queue. The rest weren't sent "
                              "and stay in the print queue: #57.")
     assert _held("spool:57") == 2, "the copy never sent and the one added stay"
 
@@ -489,7 +489,7 @@ def test_cancel_stops_after_the_label_the_printer_is_on_and_keeps_the_rest_in_th
     assert done["words"] == "Cancelled after 2 of its 3 labels printed: #57 stays in the print queue."
     assert _held("spool:57") == 1
     assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (3 labels: #57 ×3) while it "
-                            "printed: it stops once the printer has printed the labels it already has (#57 ×2). "
+                            "printed: it stops once the printer has printed the 2 labels it already has (#57 ×2). "
                             "The labels it doesn't print stay in the print queue.") for m in logs), logs
 
 
@@ -501,7 +501,8 @@ def test_cancel_can_take_the_labels_it_doesnt_print_off_the_queue(client, logs):
     assert r.get_json()["job"]["words"] == label_jobs.CANCEL_TAKE_OFF_WORDS
     assert r.get_json()["job"]["cancel_take_off"] is True
     assert _held("spool:57") == 2, "the third copy left the queue; the second, which its helper has, may print"
-    assert any(m.endswith("You took #57 off the print queue.") for m in logs), logs
+    # "1 copy of #57": #57 was queued 3 times, and 2 stay (the check of the review of 70b.7).
+    assert any(m.endswith("You took 1 copy of #57 off the print queue.") for m in logs), logs
     assert h.todo([0], 1) == []
     done = h.ended(False, [0, 1], stopped="cancel", close="ok")
     assert done["state"] == "cancelled"
@@ -536,7 +537,9 @@ def test_a_cancel_whose_closing_page_failed_says_a_label_may_be_inside(client):
     h.todo([0], 1)
     done = h.ended(False, [0], printing=1, stopped="cancel", close="silent")
     assert done["state"] == "cancelled"
-    assert done["words"] == ("Cancelled after 1 of its 3 labels printed: #57 ×2 stays in the print queue. "
+    # "came out": FCC counts the labels cut, and one printed may be inside (the check of the
+    # review of Group 70b.7).
+    assert done["words"] == ("Cancelled after 1 of its 3 labels came out: #57 ×2 stays in the print queue. "
                              + label_jobs.INSIDE_WORDS)
     assert _held("spool:57") == 2, "the label that may be inside stays, in case it was spoiled"
 
@@ -561,7 +564,7 @@ def test_a_printer_error_part_way_keeps_the_rest_and_the_label_inside_in_the_que
     h.todo([0], 1)
     done = h.ended(False, [0], printing=1, stopped="error", words="the printer says: no tape")
     assert done["state"] == "failed"
-    assert done["words"] == ("1 of its 3 labels printed before the printer stopped: the printer says: no tape. "
+    assert done["words"] == ("1 of its 3 labels came out before the printer stopped: the printer says: no tape. "
                              "#57 ×2 stays in the print queue. " + label_jobs.INSIDE_WORDS)
     assert _held("spool:57") == 2
 
@@ -623,8 +626,11 @@ def test_a_cancel_its_helper_never_answers_is_asked_about_in_words_for_its_way(c
     clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
     seen = _job(client, h.job["id"])
     assert seen["state"] == "unsure"
+    # It names what It printed would take (the check of the review of Group 70b.7): the one
+    # printing and the one handed next.
     assert seen["words"] == ("You cancelled it while it printed, and its helper hasn't said within 10 minutes how "
-                             "far it got: say whether its labels printed.")
+                             "far it got, so FCC can't tell whether its first 2 labels came out: say whether "
+                             "they did.")
     assert any("while label printer “Computer room” printed them, and its helper hasn't said" in m for m in logs)
     assert _held("spool:57") == 2, "the copies under way stay: they may have printed"
     printer = h.printer
@@ -690,8 +696,8 @@ def test_an_unsure_job_whose_helper_sent_two_labels_names_both_and_it_printed_ta
     r = client.post(f"/api/label_jobs/{h.job['id']}/printed")
     assert r.status_code == 200, r.get_json()
     done = r.get_json()["job"]
-    assert done["words"] == ("You said its last 2 labels printed: #57 ×2 left the print queue. The rest weren't "
-                             "sent and stay in the print queue: #57.")
+    assert done["words"] == ("You said its first 2 labels printed: #57 ×2 left the print queue. The rest "
+                             "weren't sent and stay in the print queue: #57.")
     assert _held("spool:57") == 1, "the third copy, never sent, stays"
 
 
@@ -716,8 +722,8 @@ def test_a_job_whose_helper_went_silent_counts_the_label_it_was_handed_as_unconf
     clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
     assert _job(client, h.job["id"])["state"] == "unsure"
     done = client.post(f"/api/label_jobs/{h.job['id']}/printed").get_json()["job"]
-    assert done["words"] == ("You said its last 2 labels printed: #57 ×2 left the print queue. The rest weren't "
-                             "sent and stay in the print queue: #57.")
+    assert done["words"] == ("You said its first 2 labels printed: #57 ×2 left the print queue. The rest "
+                             "weren't sent and stay in the print queue: #57.")
     assert _held("spool:57") == 1
 
 
@@ -782,7 +788,7 @@ def test_a_cancel_whose_helper_lost_the_printer_before_the_closing_page_says_a_l
     h.todo([0], 1)
     done = h.ended(None, [0], printing=1, stopped="cancel",
                    words="the helper couldn't finish sending it (the printer's device went away)")
-    assert done["words"] == ("Cancelled after 1 of its 3 labels printed: #57 ×2 stays in the print queue. The "
+    assert done["words"] == ("Cancelled after 1 of its 3 labels came out: #57 ×2 stays in the print queue. The "
                              "helper couldn't finish sending it (the printer's device went away). "
                              + label_jobs.INSIDE_WORDS)
 
@@ -794,7 +800,7 @@ def test_a_cancel_whose_closing_page_ran_out_of_tape_says_so(client):
     h.todo([0], 1)
     done = h.ended(None, [0], printing=1, stopped="cancel", close="error",
                    words="There is no tape in the printer. You cancelled it in FCC after 2 of 3 labels printed")
-    assert done["words"].startswith("Cancelled after 1 of its 3 labels printed: #57 ×2 stays in the print queue. "
+    assert done["words"].startswith("Cancelled after 1 of its 3 labels came out: #57 ×2 stays in the print queue. "
                                     "There is no tape in the printer.")
     assert done["words"].endswith(label_jobs.INSIDE_WORDS)
 
@@ -880,11 +886,185 @@ def test_send_words_follow_how_the_job_holding_a_label_clears_it():
                      "queue once that print job says it printed.")
     ask = labels_csv._in_job_words("spool", [("spool", "57"), ("spool", "58")],
                                    {("spool", "57"): "ask", ("spool", "58"): "ask"})
-    assert ask == ("The labels of spools #57 and #58 are with a label printer now, so they weren't written: FCC "
-                   "can't tell whether that print job printed them, so they stay in the print queue until you say "
+    # A job FCC is unsure of may be with no printer, and the words say what to answer (the check
+    # of the review of 70b.7: "until you say in the print queue window").
+    assert ask == ("The labels of spools #57 and #58 are in a print job FCC is unsure of, so they weren't "
+                   "written: they stay in the print queue until you say whether they printed, under Print jobs "
                    "in the print queue window.")
+    one = labels_csv._in_job_words("spool", [("spool", "57")], {("spool", "57"): "ask"})
+    assert one == ("Spool #57's label is in a print job FCC is unsure of, so it wasn't written: it stays in the "
+                   "print queue until you say whether it printed, under Print jobs in the print queue window.")
     mixed = labels_csv._in_job_words("spool", [("spool", "57"), ("spool", "58")],
                                      {("spool", "57"): "copy", ("spool", "58"): "whole"})
     assert mixed.startswith("Spool #57's label is with a label printer now, so it wasn't written: each copy leaves")
     assert mixed.endswith("Spool #58's label is with a label printer now, so it wasn't written: it leaves the print "
                           "queue once that print job says it printed.")
+
+
+# --- the check of the review's fixes (2026-12-18) ---------------------------------------------
+
+def _refuse_saves_while(monkeypatch, step):
+    """Run `step` with every save of FCC's job and queue files refused, as a disk Carbonite or
+    a backup holds."""
+    real = label_jobs._save
+    monkeypatch.setattr(label_jobs, "_save", lambda *a, **k: False)
+    try:
+        return step()
+    finally:
+        monkeypatch.setattr(label_jobs, "_save", real)
+
+
+def test_a_swept_job_names_the_labels_it_printed_would_take(client, clock):
+    """S1: its helper went silent with copy 2 printing and copy 3 handed to it. The words name
+    both, as It printed takes both off (they said only that FCC couldn't tell how it went)."""
+    h = _started(client, copies=4)
+    h.todo([], 0)
+    h.todo([0], 1)                      # copy 1 out, copy 2 printing, copy 3 handed
+    assert _held("spool:57") == 3
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    seen = _job(client, h.job["id"])
+    assert seen["state"] == "unsure"
+    assert seen["words"] == ("1 of its 4 labels printed; its helper hasn't said within 10 minutes how the rest "
+                             "went, so FCC can't tell whether the next 2 came out.")
+    done = client.post(f"/api/label_jobs/{h.job['id']}/printed").get_json()["job"]
+    assert done["words"] == ("You said the next 2 printed: #57 ×2 left the print queue. The rest weren't sent and "
+                             "stay in the print queue: #57.")
+    assert _held("spool:57") == 1
+
+
+def test_it_didnt_print_takes_off_a_copy_that_printed_whose_clear_the_disk_refused(client, clock, monkeypatch):
+    """S2: copy 1 came out, but the disk refused the save that takes it off the queue, then its
+    helper went silent. It didn't print keeps the two FCC couldn't confirm and takes copy 1
+    off, as its words say: it stayed, and the next print printed it again."""
+    h = _started(client, copies=3)
+    h.todo([], 0)
+    _refuse_saves_while(monkeypatch, lambda: h.todo([0], 1))
+    assert _held("spool:57") == 3, "copy 1 is out, but its clear wasn't saved"
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    assert _job(client, h.job["id"])["state"] == "unsure"
+    done = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={}).get_json()["job"]
+    assert done["state"] == "cancelled"
+    assert done["words"] == ("Cancelled after 1 of its 3 labels printed. You said the next 2 didn't print: #57 ×2 "
+                             "stays in the print queue.")
+    assert _held("spool:57") == 2
+
+
+def test_print_again_never_prints_a_copy_that_printed_whose_clear_the_disk_refused(client, clock, monkeypatch):
+    """S2: the same, answered with Print again: copy 1 printed, so only the other two print."""
+    h = _started(client, copies=3)
+    h.todo([], 0)
+    _refuse_saves_while(monkeypatch, lambda: h.todo([0], 1))
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    r = client.post(f"/api/label_jobs/{h.job['id']}/again")
+    assert r.status_code == 200, r.get_json()
+    assert _held("spool:57") == 2
+    again = _take(client, h.printer)
+    assert len(again["labels"]) == 2, "copy 1 printed: it doesn't print again"
+
+
+def test_a_report_whose_save_the_disk_refused_changes_nothing_until_it_comes_again(client, monkeypatch):
+    """S2: a 503 changes nothing, so the job still reads copy 3 as printing (it read as
+    printed while the queue still held it), and the report sent again ends it."""
+    h = _started(client, copies=3)
+    h.todo([], 0)
+    h.todo([0], 1)
+    h.todo([0, 1], 2)
+    r = _refuse_saves_while(monkeypatch, lambda: h.report(True, [0, 1, 2], sent=[0, 1, 2]))
+    assert r.status_code == 503 and r.get_json()["error"] == "store_busy"
+    seen = _job(client, h.job["id"])
+    assert seen["state"] == "taken"
+    assert seen["done_copies"][0]["printed"] == 2
+    assert seen["in_flight"]["copy"] == 3
+    assert _held("spool:57") == 1
+    done = h.ended(True, [0, 1, 2], sent=[0, 1, 2])
+    assert done["state"] == "printed"
+    assert _held("spool:57") == 0
+
+
+def test_it_didnt_print_after_a_stop_that_took_labels_off_keeps_both_labels_under_way(client, clock, logs):
+    """S3: Stop: take them off took copy 3 off; the printer then went silent. It didn't print
+    keeps copies 1 and 2, the ones the stop let finish (the one handed next left the queue
+    unsaid), and the words count the copy taken off as one of three."""
+    h = _started(client, copies=3)
+    h.todo([], 0)                       # copy 1 printing, copy 2 handed
+    r = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={"take_off": True})
+    assert r.status_code == 200, r.get_json()
+    assert _held("spool:57") == 2
+    assert logs[-1].endswith("it stops once the printer has printed the 2 labels it already has (#57 ×2). You "
+                             "took 1 copy of #57 off the print queue.")
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    seen = _job(client, h.job["id"])
+    assert seen["words"] == ("You cancelled it while it printed, and its helper hasn't said within 10 minutes how "
+                             "far it got, so FCC can't tell whether its first 2 labels came out: say whether they "
+                             "did.")
+    done = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={}).get_json()["job"]
+    assert done["state"] == "cancelled"
+    assert done["words"] == ("Cancelled. You said its first 2 labels didn't print: #57 ×2 stays in the print "
+                             "queue; you took 1 copy of #57 off the print queue.")
+    assert _held("spool:57") == 2
+    assert logs[-1] == ("🖨️ Print job for “Computer room” (3 labels: #57 ×3): Cancelled. You said its first 2 "
+                        "labels didn't print: #57 ×2 stays in the print queue; you took 1 copy of #57 off the "
+                        "print queue.")
+
+
+def test_it_printed_after_a_stop_that_took_labels_off_takes_the_two_under_way(client, clock):
+    h = _started(client, copies=3)
+    h.todo([], 0)
+    client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={"take_off": True})
+    clock["t"] += label_jobs.TAKEN_TIMEOUT_S + 1
+    done = client.post(f"/api/label_jobs/{h.job['id']}/printed").get_json()["job"]
+    assert done["state"] == "printed"
+    assert done["words"] == "You said its first 2 labels printed: #57 ×2 left the print queue."
+    assert _held("spool:57") == 0
+
+
+def test_it_didnt_print_names_the_labels_its_question_named(client):
+    """W3: FCC asked about the next 2; It didn't print said "the next one"."""
+    h = _started(client, copies=4)
+    h.todo([], 0)
+    h.todo([0], 1)
+    unsure = h.ended(None, [0], printing=1, sent=[0, 1, 2], words="the printer stopped answering")
+    assert unsure["words"] == ("1 of its 4 labels printed; FCC can't tell whether the next 2 came out (the "
+                               "printer stopped answering). The others weren't sent and stay in the print queue.")
+    done = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={}).get_json()["job"]
+    assert done["words"] == ("Cancelled after 1 of its 4 labels printed. You said the next 2 didn't print: #57 ×3 "
+                             "stays in the print queue.")
+    assert _held("spool:57") == 3
+
+
+def test_a_report_that_sent_nothing_ends_failed_and_asks_nothing(client, logs):
+    """S6: the helper sent the printer nothing, so nothing can have printed: the job fails,
+    its labels stay, and nobody is asked whether it printed (It printed would have taken a
+    label off that never went out)."""
+    h = _started(client, copies=3)
+    done = h.ended(None, [], None, sent=[],
+                   words="the helper couldn't finish sending it (the printer's device went away)")
+    assert done["state"] == "failed"
+    assert done["words"] == ("The helper couldn't finish sending it (the printer's device went away). #57 ×3 "
+                             "stays in the print queue.")
+    assert _held("spool:57") == 3
+    assert logs[-1].startswith("⚠️ Label printer “Computer room” couldn't print 3 labels (#57 ×3): ")
+
+
+def test_a_stop_finishes_a_places_copy_under_way_with_its_slots_labels(client, logs):
+    """S4: a place's copy is its label and its slots' labels. A Stop while its first copy
+    prints lets that copy finish (it was cut short after its label, and the words said none
+    printed) and stops before the second."""
+    h = _started(client, key="location:DRYBOX-1", copies=2)
+    assert h.todo([], 0) == [1, 2, 3, 4, 5]
+    seen = _job(client, h.job["id"])
+    assert seen["can_cancel"] is True
+    assert [(d["finishing"], d["stays"]) for d in seen["done_copies"]] == [(1, 2)]
+    r = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={})
+    assert r.status_code == 200, r.get_json()
+    assert logs[-1] == ("🖨️ You cancelled the print job for “Computer room” (2 labels: DRYBOX-1 ×2) while it "
+                        "printed: it stops once the printer has printed the label it already has (1 copy of "
+                        "DRYBOX-1). The labels it doesn't print stay in the print queue.")
+    r = h.word([0], 1)                  # its first slot's label prints: the second still comes
+    assert (r.get_json()["todo"], r.get_json()["cancel"]) == ([2], False)
+    r = h.word([0, 1], 2)               # the copy's last picture is printing: now it stops
+    assert (r.get_json()["todo"], r.get_json()["cancel"]) == ([], True)
+    done = h.ended(True, [0, 1, 2], sent=[0, 1, 2])
+    assert done["state"] == "cancelled"
+    assert done["words"] == "Cancelled after 1 of its 2 labels printed: DRYBOX-1 stays in the print queue."
+    assert _held("location:DRYBOX-1") == 1

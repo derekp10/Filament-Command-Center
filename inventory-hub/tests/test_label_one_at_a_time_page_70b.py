@@ -416,12 +416,20 @@ def test_the_question_has_its_help_is_readable_and_follows_its_job(isolated_page
         "It stops once the printer has printed the 2 labels it already has (#57 ×2). 1 copy of #57 won't print.")
     assert page.locator(Q + " [data-ls-job]").inner_text() == (
         "🖨️ “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
-    # The job ended meanwhile: there is nothing left to stop, so the question closes and says so.
+    # The job ended meanwhile: there is nothing left to stop. The question stays where it is and
+    # says so, its stops turned off (the check of the review of 70b.7: it closed under the
+    # pointer), and is still readable.
     _jobs(page, [dict(job, state="printed", done_at=1000, in_flight=None)])
+    page.wait_for_function("() => document.querySelector('#fcc-label-stop-question [data-ls=\"keep\"]').disabled")
+    assert page.locator(Q + " [data-ls-title]").inner_text() == "Nothing to stop now"
+    assert page.locator(Q + " [data-ls-words]").inner_text() == (
+        "That print job isn't printing any more, so there is nothing to stop: the list says where it is.")
+    assert page.locator(Q + " [data-ls]").all_inner_texts() == [
+        "Stop: keep them in the print queue", "Stop: take them off the print queue", "Close"]
+    assert page.evaluate("window.__toasts.length") == 0, "the question says it: no toast under it"
+    assert contrast_offenders(panel) == []
+    page.locator(Q + ' [data-ls="no"]').click()
     page.wait_for_function("() => !document.getElementById('fcc-label-stop-question')")
-    assert page.evaluate("window.__toasts")[-1] == {
-        "msg": "That print job isn't printing any more, so there is nothing to stop: the list says where it is.",
-        "type": "info", "ms": 7000}
     assert _cancels(page) == []
     no_errors(page)
 
@@ -530,6 +538,11 @@ def test_it_printed_with_no_words_from_fcc_names_no_label_it_cant_vouch_for(isol
       "info", 4000)),
     ("printed", [_dc("spool:57", 3, printed=1, left_out=2)],
      ("1 copy of #57's label printed on “Computer room”; the other 2 were left out.", "success", 4000)),
+    # The check of the review of 70b.7 (W3): FCC can be unsure of two labels, and its words name
+    # them; the toast said "Say whether the last one came out".
+    ("unsure", [_dc("spool:57", 3, printed=1, finishing=2)],
+     ("FCC can't tell whether all of 3 copies of #57's label printed on “Computer room”. Answer it in 🛒 Queue's "
+      "job list.", "warning", 7000)),
 ])
 def test_print_at_once_says_what_printed_of_a_job_printed_copy_by_copy(isolated_page, state, done, said):
     page = _page(isolated_page, [dict(S57, copies=3)], window_open=False)
@@ -634,6 +647,32 @@ def test_minus_that_finds_one_copy_left_says_the_copy_printing_now_finishes(isol
     assert _drawn_toasts(page) == [["#57's copy printing now finishes: ❌ takes the label off, but not that copy.",
                                     "toast-msg toast-warning"]]
     assert _shown(page, "spool:57") == "×1"
+    no_errors(page)
+
+
+def test_minus_that_stops_at_one_while_the_printer_has_two_copies_names_both(isolated_page):
+    """The check of the review of 70b.7 (P4): after its helper's first word the printer has two
+    copies (the one printing and the one sent after it), and both finish; it said "that copy"."""
+    page = _board(isolated_page, [dict(S57, copies=2)])
+    _jobs(page, [_t1()])
+    page.evaluate(PRINTING, ["commands", True, 3, 2])
+    page.evaluate("""() => { delete window.__serverQueue[0].copies;
+        document.querySelector('[data-queue-key="spool:57"] [data-queue-copies="-1"]').click(); }""")
+    _wait_drawn(page, 1)
+    assert _drawn_toasts(page) == [["#57's 2 copies its printer has already finish: ❌ takes the label off, but "
+                                    "not those.", "toast-msg toast-warning"]]
+    no_errors(page)
+
+
+def test_minus_while_the_printer_has_two_copies_says_they_are_in_it(isolated_page):
+    """P4: the words for the copies left to print count the two its printer has."""
+    page = _board(isolated_page, [dict(S57, copies=3)])
+    _jobs(page, [_t1()])
+    page.evaluate(PRINTING, ["commands", True, 3, 2])
+    page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').click()
+    _wait_drawn(page, 1)
+    assert _drawn_toasts(page) == [["#57: 2 copies left to print, all in its printer already; its other one "
+                                    "won't print.", "toast-msg toast-info"]]
     no_errors(page)
 
 
@@ -861,25 +900,68 @@ def test_after_the_first_word_the_row_the_mark_and_the_question_agree(isolated_p
     no_errors(page)
 
 
-def test_the_question_closes_once_nothing_is_left_to_stop_and_an_enter_meant_for_it_presses_nothing(isolated_page):
-    """page-4: its job's next word left nothing to stop (can_cancel false): the question closes by
-    itself and says why, and the keyboard goes to the job list, where an Enter meant for the
-    question presses nothing (no cancel FCC would refuse, no print window)."""
+def test_the_question_stays_up_once_nothing_is_left_to_stop_and_an_enter_meant_for_it_stops_nothing(isolated_page):
+    """page-4, and the check of the review of 70b.7 (P1): its job's next word left nothing to stop
+    (can_cancel false). The question stays up and says so, its stops turned off and Don't stop now
+    Close, the keyboard moved from Stop to Close: an Enter meant for Stop closes it and stops
+    nothing, and the keyboard goes to the job list, where a Space presses nothing. (It closed by
+    itself, and a click meant for it reached the print queue window under it.)"""
     page = _board(isolated_page, [dict(S57, copies=3)])
     _jobs(page, [_t1()])
     _ask(page)
     _wait_focus(page, "keep")
     _jobs(page, [_t2()])
+    page.wait_for_function("() => document.querySelector('#fcc-label-stop-question [data-ls=\"keep\"]').disabled")
+    assert page.locator(Q + " [data-ls-title]").inner_text() == "Nothing to stop now"
+    assert page.locator(Q + " [data-ls-words]").inner_text() == (
+        "That print job is printing its last labels now, so there is nothing left to stop: the list says how it goes.")
+    assert page.evaluate("() => Array.from(document.querySelectorAll('#fcc-label-stop-question [data-ls]'))"
+                         ".map((b) => [b.dataset.ls, b.innerText, b.disabled])") == [
+        ["keep", "Stop: keep them in the print queue", True], ["off", "Stop: take them off the print queue", True],
+        ["no", "Close", False]]
+    assert page.locator(Q + " [data-ls-foot]").inner_text() == "Tab moves · Enter presses · Esc: Close"
+    assert _focused_answer(page) == "no"
+    assert page.evaluate("window.__toasts.length") == 0
+    page.keyboard.press("ArrowLeft")            # the arrows skip the stops turned off
+    assert _focused_answer(page) == "no"
+    page.keyboard.press("Enter")                # meant for Stop: keep them in the print queue
     page.wait_for_function("() => !document.getElementById('fcc-label-stop-question')")
-    assert page.evaluate("window.__toasts")[-1] == {
-        "msg": "That print job is printing its last labels now, so there is nothing left to stop: the list says how it goes.",
-        "type": "info", "ms": 7000}
     assert page.evaluate("document.activeElement.id") == "queue-label-jobs"
     assert page.locator(JOBS + ' [data-lj-act="cancel"]').count() == 0
-    page.keyboard.press("Enter")
     page.keyboard.press("Space")
     page.wait_for_timeout(200)
-    assert _cancels(page) == [] and page.locator(Q).count() == 0 and page.locator(WINDOW).count() == 0
+    assert _cancels(page) == [] and page.locator(WINDOW).count() == 0
+    no_errors(page)
+
+
+def test_a_click_meant_for_a_stop_after_its_job_moved_on_presses_nothing(isolated_page):
+    """The check of the review of 70b.7 (P1): the person reads the question and goes to press
+    Stop: take them off the print queue; its job's next word leaves nothing to stop just before
+    the click. The question is still where it was, that stop turned off: the click presses
+    nothing. (It closed, and the click landed on the print queue window under it: at 1366x768
+    with four labels queued, on #60's ❌, which took #60 off.)"""
+    page = _board(isolated_page, [dict(S57, copies=3), dict(S58), dict(S59), dict(S60)])
+    page.set_viewport_size({"width": 1366, "height": 768})
+    _jobs(page, [_t1()])
+    _ask(page)
+    page.wait_for_timeout(800)                  # past its answers' arming: the person read it
+    box = page.locator(Q + ' [data-ls="off"]').bounding_box()
+    spot = [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2]
+    page.mouse.move(*spot)
+    _jobs(page, [_t2()])
+    page.wait_for_timeout(150)
+    page.mouse.click(*spot)
+    page.wait_for_timeout(300)
+    assert page.evaluate("""([x, y]) => { const el = document.elementFromPoint(x, y);
+        const b = el && el.closest('#fcc-label-stop-question [data-ls]');
+        return b ? [b.dataset.ls, b.disabled] : null; }""", spot) == ["off", True]
+    assert _cancels(page) == []
+    assert reqs(page, "POST", "/api/state/queue/remove") == []
+    assert page.evaluate("() => window.__serverQueue.map((q) => q.type + ':' + q.id)") == [
+        "spool:57", "spool:58", "spool:59", "spool:60"]
+    page.locator(Q + ' [data-ls="no"]').click()        # Close
+    page.wait_for_function("() => !document.getElementById('fcc-label-stop-question')")
+    assert _cancels(page) == []
     no_errors(page)
 
 
@@ -950,6 +1032,39 @@ def test_an_unsure_job_printed_copy_by_copy_says_what_its_buttons_do(isolated_pa
         "The labels FCC couldn't confirm came out: they leave the print queue. The ones never sent stay.")
     assert titles["cancel"] == ("The labels FCC couldn't confirm didn't come out: the job is closed and they stay "
                                 "in the print queue. The ones that printed have left it already.")
+    no_errors(page)
+
+
+def test_an_unsure_job_a_stop_took_labels_off_says_what_its_buttons_do_and_fccs_words(isolated_page):
+    """The check of the review of 70b.7 (P3): Stop: take them off took copy 3 off, then FCC lost
+    sight of the job. Its buttons said the ones never sent stay and that some printed, and It
+    didn't print said "its 3 labels stay"; FCC's own words say what stays."""
+    page = _board(isolated_page, [dict(S57, copies=2)])
+    job = _fjob(st="unsure", cancel_asked=1000, cancel_take_off=True,
+                done=[_dc("spool:57", 3, taken_off=1, finishing=2)], flight=_fl(copy=2, nth=2))
+    _jobs(page, [job])
+    titles = {b.get_attribute("data-lj-act"): b.get_attribute("title")
+              for b in page.locator(JOBS + " [data-lj-act]").all()}
+    assert titles["printed"] == ("The labels FCC couldn't confirm came out: they leave the print queue. The ones "
+                                 "your stop took off have left it already.")
+    assert titles["cancel"] == ("The labels FCC couldn't confirm didn't come out: the job is closed and they stay "
+                                "in the print queue. The ones your stop took off have left it already.")
+    words = ("Cancelled. You said its first 2 labels didn't print: #57 ×2 stays in the print queue; you took 1 "
+             "copy of #57 off the print queue.")
+    _answer(page, dict(job, state="cancelled", done_at=1000, in_flight=None, words=words))
+    page.locator(JOBS + ' [data-lj-act="cancel"]').click()          # It didn't print
+    page.wait_for_function("() => window.__toasts.length > 0")
+    assert page.evaluate("window.__toasts")[-1] == {"msg": words, "type": "success", "ms": 4000}
+    no_errors(page)
+
+
+def test_an_unsure_job_that_printed_nothing_never_says_some_printed(isolated_page):
+    page = _board(isolated_page, [dict(S57, copies=3)])
+    _jobs(page, [_fjob(st="unsure", done=[_dc("spool:57", 3, finishing=2)], flight=_fl(copy=2, nth=2))])
+    titles = {b.get_attribute("data-lj-act"): b.get_attribute("title")
+              for b in page.locator(JOBS + " [data-lj-act]").all()}
+    assert titles["cancel"] == ("The labels FCC couldn't confirm didn't come out: the job is closed and they stay "
+                                "in the print queue.")
     no_errors(page)
 
 
