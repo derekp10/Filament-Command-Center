@@ -132,6 +132,7 @@ EXPECTED_ROUTES = [
     ("/api/state/queue/add", "POST", "api_state_queue_add"),  # Group 70's review: FCC keeps the queue
     ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
     ("/api/state/queue/copies", "POST", "api_state_queue_copies"),  # Group 70b.6
+    ("/api/state/queue/counts", "POST", "api_state_queue_counts"),  # Group 70d.2
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/state/queue/sets", "GET", "api_state_queue_sets"),  # Group 70c: what each location set prints
     ("/api/undo", "POST", "api_undo"),

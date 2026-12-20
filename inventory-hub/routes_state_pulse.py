@@ -249,7 +249,32 @@ def api_state_queue_add():
         why = _set_press_refusal(p)
         if why:
             return jsonify({"success": False, "error": "bad_mode", "msg": why}), 400
+    # Group 70d.3: a place's window adds its plan whole ({..., mode: 'set', counts: {member:
+    # n}}), before the rest of the request: a plan refused adds nothing else.
+    plans = [p for p in presses if 'counts' in p]
+    presses = [p for p in presses if 'counts' not in p]
+    planned = []
+    for p in plans:
+        if p.get('mode') != 'set':
+            return jsonify({"success": False, "error": "bad_mode", "msg": "A place's plan says mode 'set'."}), 400
+        lid = p['id']
+        try:
+            what, prints = label_sets.plan(lid, str(p.get('display') or ''), p.get('counts'))
+        except label_sets.Unread as e:
+            return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+        except ValueError:
+            return jsonify({"success": False, "error": "bad_counts",
+                            "msg": f"Each count is a whole number from 0 to {print_queue_store.MAX_COPIES}."}), 400
+        refusal = _plan_refusal(lid, what)
+        if refusal:
+            return refusal
+        planned.append({"key": f"location:{lid}", "what": what, "prints": prints})
     added, already, refused = print_queue_store.add(plain) if plain else ([], [], 0)
+    for pl in planned:
+        if pl["what"] == "added":
+            added.append(pl["key"])
+        else:
+            refused += 1
     pressed = []
     for p in presses:
         try:
@@ -263,7 +288,54 @@ def api_state_queue_add():
             continue
         (added if got["what"] == "added" else already).append(key)
         pressed.append({"key": key, "what": got["what"], "prints": got["prints"], "added": got["added"]})
-    return _queue_answer(added=added, already=already, refused=refused, pressed=pressed)
+    return _queue_answer(added=added, already=already, refused=refused, pressed=pressed, planned=planned)
+
+
+def _plan_refusal(lid, what):
+    """A place's plan that wasn't added, in words (Group 70d.3), or None: one queued
+    meanwhile from another window (409), one the file no longer holds (404), one that prints
+    nothing (400). A full queue (what None) is counted as refused, as any add is."""
+    if what == 'queued':
+        return jsonify({"success": False, "error": "queued_meanwhile",
+                        "msg": f"{lid} is in the print queue already (added from another window), so nothing was "
+                               f"added. Open it from 🛒 Queue to change its labels."}), 409
+    if what == 'gone':
+        return jsonify({"success": False, "error": "gone",
+                        "msg": f"{lid} isn't in the locations file any more, so nothing was added."}), 404
+    if what == 'nothing':
+        return jsonify({"success": False, "error": "nothing",
+                        "msg": f"Every one of {lid}'s labels is at ×0, so nothing was added."}), 400
+    return None
+
+
+@app.route('/api/state/queue/counts', methods=['POST'])
+def api_state_queue_counts():
+    """A place's window sets the counts of a queued place's labels (Group 70d.2: its − and +,
+    Only its own label, Leave these out, Back to the defaults): {key: "location:SHELF-1",
+    counts: {member: n}}, each n a whole number from 0 to MAX_COPIES, the rest of its labels
+    left as they are. Answers the queue, its sets, `prints` (how many labels the place prints
+    now) and `what` ('changed' or 'same'); 404 not_queued for a place the queue doesn't hold."""
+    body = _queue_body()
+    key = body.get('key') if body is not None else None
+    wanted = body.get('counts') if body is not None else None
+    lid = key.partition(':')[2] if isinstance(key, str) and key.startswith('location:') else ''
+    if not lid.strip() or len(lid) > print_queue_store.MAX_ID:
+        return jsonify({"success": False, "error": "bad_key", "msg": "Name the place: location:SHELF-1."}), 400
+    if not isinstance(wanted, dict) or not wanted:
+        return jsonify({"success": False, "error": "bad_counts",
+                        "msg": "Say which labels to set: {member: count}."}), 400
+    try:
+        what, prints = label_sets.set_counts(lid, wanted)
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_counts",
+                        "msg": f"Each count is a whole number from 0 to {print_queue_store.MAX_COPIES}."}), 400
+    if what is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": f"{lid} isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    return _queue_answer(key=key, what=what, prints=prints)
 
 
 @app.route('/api/state/queue/remove', methods=['POST'])

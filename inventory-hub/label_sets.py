@@ -475,10 +475,14 @@ def view(entry, tree, setting_, elsewhere):
         return {"mode": mode_of(entry), "members": [], "prints": 0, "gone": True, "summary": summary([], {})}
     c = counts(entry, tree, ms, setting_)
     over = overrides(entry)
+    # Group 70d: each label's default, its kind's (or its own location's override), whatever
+    # the entry's mode: a place's window folds a label left out by default and puts the
+    # defaults back with Back to the defaults.
+    kind_base = defaults({"id": lid, "type": "location", "mode": "set"}, tree, ms, setting_)
     out = []
     for m in ms:
         also = [{"id": oid, "count": n} for oid, n in elsewhere.get(_uc(m["key"]), []) if _uc(oid) != _uc(lid)]
-        out.append(dict(m, count=c[m["key"]], changed=m["key"] in over, also=also))
+        out.append(dict(m, count=c[m["key"]], default=kind_base[m["key"]], changed=m["key"] in over, also=also))
     return {"mode": mode_of(entry), "members": out, "prints": sum(c.values()), "gone": False,
             "summary": summary(ms, c)}
 
@@ -602,7 +606,9 @@ def preview(lid):
     return {"id": _lid(row), "kind": kind, "inside": inside, "prints": sum(c.values()), "summary": summary(ms, c),
             "own": own_choice(row) or "", "own_slots": own_choice(row, slots=True) or "",
             "kind_choice": "leave" if kind in leave else "print", "slots": slots_of(row),
-            "slots_choice": "leave" if leave_slots else "print"}
+            "slots_choice": "leave" if leave_slots else "print",
+            # Group 70d: every label, at its default, for a place's window opened as a plan.
+            "members": view(entry, tree, sett, {})["members"]}
 
 
 def press_answer(what, entry, lid, tree_setting, result):
@@ -669,6 +675,90 @@ def step(lid, member, more):
     if what is None:
         return None
     return got.get("v")
+
+
+def _wanted_counts(ms, wanted):
+    """The counts a place's window asks for ({member: n}), on the place's labels only: a
+    label the locations file no longer holds is left out (the file changed since the window
+    read it). Raises ValueError for a count that isn't a whole number from 0 to MAX, or a
+    `wanted` that isn't a dict."""
+    if not isinstance(wanted, dict):
+        raise ValueError("counts")
+    keys = {_uc(m["key"]): m["key"] for m in ms}
+    out = {}
+    for k, n in wanted.items():
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0 or n > MAX:
+            raise ValueError("count")
+        mk = keys.get(_uc(k))
+        if mk is not None:
+            out[mk] = n
+    return out
+
+
+def plan_change(lid, display, wanted, tree, sett):
+    """What a place's window's Add (or Print now) does to the queue (Group 70d.3), the pure
+    half conftest's stand-in queue runs too: (change, got). A place not queued joins it at
+    the window's counts, a 'set' entry keeping only the counts that differ from each label's
+    default; one queued meanwhile, from another window, stays as it is ('queued'); a plan
+    that prints nothing adds nothing ('nothing'); a place the file no longer holds, 'gone'.
+    `got["prints"]`: how many labels the new entry prints. Raises ValueError (_wanted_counts)."""
+    ms = members(tree, lid)
+    want = _wanted_counts(ms, wanted)
+    got = {}
+
+    def change(item):
+        if item is not None:
+            return item, "queued"
+        if not ms:
+            return None, "gone"
+        new = {"id": _lid(tree.row(lid)), "type": "location", "display": display, "mode": "set", "counts": {}}
+        base = defaults(new, tree, ms, sett)
+        new["counts"] = _changed_counts(new, dict(base, **want), base)
+        got["prints"] = sum(counts(new, tree, ms, sett).values())
+        if not got["prints"]:
+            return None, "nothing"
+        return new, "added"
+
+    return change, got
+
+
+def plan(lid, display, wanted):
+    """plan_change on FCC's queue: (what, prints), `what` 'added', 'queued', 'nothing',
+    'gone', or None (a full queue). Raises Unread, ValueError."""
+    tree, sett = read()
+    change, got = plan_change(lid, display, wanted, tree, sett)
+    what, _entry = print_queue_store.change_location(entry_key(lid), change)
+    return what, got.get("prints")
+
+
+def counts_change(lid, wanted, tree, sett):
+    """What a place's window does to a place in the queue (Group 70d.2: a − or +, Only its
+    own label, Leave these out, Back to the defaults), the pure half conftest's stand-in
+    queue runs too: (change, got), the labels `wanted` names set to its counts and the rest
+    left as they are; `got["prints"]`. A place not queued: what None. Raises ValueError."""
+    ms = members(tree, lid)
+    want = _wanted_counts(ms, wanted)
+    got = {}
+
+    def change(item):
+        if item is None or not ms:
+            return item, None
+        item = _with_mode(item, tree, ms, sett)
+        base = defaults(item, tree, ms, sett)
+        new = dict(item, counts=_changed_counts(item, dict(counts(item, tree, ms, sett), **want), base))
+        got["prints"] = sum(counts(new, tree, ms, sett).values())
+        return new, ("changed" if new != item else "same")
+
+    return change, got
+
+
+def set_counts(lid, wanted):
+    """counts_change on FCC's queue: (what, prints), `what` 'changed', 'same', or None when
+    the queue holds no entry of `lid`. Raises Unread, ValueError."""
+    tree, sett = read()
+    change, got = counts_change(lid, wanted, tree, sett)
+    what, _entry = print_queue_store.change_location(entry_key(lid), change)
+    return what, got.get("prints")
 
 
 def take_parts(printed):

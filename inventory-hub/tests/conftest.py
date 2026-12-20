@@ -1365,6 +1365,20 @@ def own_the_queue(page, initial=()):
             return "Name the location to print."
         return None
 
+    def plan_refusal(lid, what):
+        # routes_state_pulse._plan_refusal's answers (Group 70d.3): (body, status) or None.
+        if what == "queued":
+            return {"success": False, "error": "queued_meanwhile",
+                    "msg": f"{lid} is in the print queue already (added from another window), so nothing was "
+                           f"added. Open it from 🛒 Queue to change its labels."}, 409
+        if what == "gone":
+            return {"success": False, "error": "gone",
+                    "msg": f"{lid} isn't in the locations file any more, so nothing was added."}, 404
+        if what == "nothing":
+            return {"success": False, "error": "nothing",
+                    "msg": f"Every one of {lid}'s labels is at ×0, so nothing was added."}, 400
+        return None
+
     def set_step(route, k, entry, member, more, n):
         # routes_state_pulse._set_step, on this queue.
         most = _pqs.MAX_COPIES
@@ -1466,7 +1480,37 @@ def own_the_queue(page, initial=()):
                 if why:
                     reply(route, {"success": False, "error": "bad_mode", "msg": why}, status=400)
                     return
+            # Group 70d.3: a place's window's plan, whole, before the rest of the request.
+            plans = [p for p in presses if "counts" in p]
+            presses = [p for p in presses if "counts" not in p]
+            planned = []
+            for p in plans:
+                if p.get("mode") != "set":
+                    reply(route, {"success": False, "error": "bad_mode", "msg": "A place's plan says mode 'set'."},
+                          status=400)
+                    return
+                try:
+                    tree, sett = _ls.read()
+                    change, got = _ls.plan_change(p["id"], str(p.get("display") or ""), p.get("counts"), tree, sett)
+                except _ls.Unread as e:
+                    reply(route, {"success": False, "error": "locations_unread", "msg": e.words}, status=503)
+                    return
+                except ValueError:
+                    reply(route, {"success": False, "error": "bad_counts",
+                                  "msg": f"Each count is a whole number from 0 to {_pqs.MAX_COPIES}."}, status=400)
+                    return
+                what, _entry = change_location(f"location:{p['id']}", change)
+                refusal = plan_refusal(p["id"], what)
+                if refusal:
+                    reply(route, refusal[0], status=refusal[1])
+                    return
+                planned.append({"key": f"location:{p['id']}", "what": what, "prints": got.get("prints")})
             added, already, refused = add(plain) if plain else ([], [], 0)
+            for pl in planned:
+                if pl["what"] == "added":
+                    added.append(pl["key"])
+                else:
+                    refused += 1
             pressed = []
             for p in presses:
                 try:
@@ -1487,7 +1531,37 @@ def own_the_queue(page, initial=()):
                     continue
                 (added if got["what"] == "added" else already).append(k)
                 pressed.append({"key": k, "what": got["what"], "prints": got["prints"], "added": got["added"]})
-            answer(route, added=added, already=already, refused=refused, pressed=pressed)
+            answer(route, added=added, already=already, refused=refused, pressed=pressed, planned=planned)
+        elif path.endswith("/api/state/queue/counts"):
+            # routes_state_pulse.api_state_queue_counts (Group 70d.2), on this queue.
+            k = data.get("key") if data is not None else None
+            wanted = data.get("counts") if data is not None else None
+            lid = k.partition(":")[2] if isinstance(k, str) and k.startswith("location:") else ""
+            if not lid.strip() or len(lid) > _pqs.MAX_ID:
+                reply(route, {"success": False, "error": "bad_key", "msg": "Name the place: location:SHELF-1."},
+                      status=400)
+                return
+            if not isinstance(wanted, dict) or not wanted:
+                reply(route, {"success": False, "error": "bad_counts",
+                              "msg": "Say which labels to set: {member: count}."}, status=400)
+                return
+            try:
+                tree, sett = _ls.read()
+                change, got = _ls.counts_change(lid, wanted, tree, sett)
+            except _ls.Unread as e:
+                reply(route, {"success": False, "error": "locations_unread", "msg": e.words}, status=503)
+                return
+            except ValueError:
+                reply(route, {"success": False, "error": "bad_counts",
+                              "msg": f"Each count is a whole number from 0 to {_pqs.MAX_COPIES}."}, status=400)
+                return
+            what, _entry = change_location(k, change)
+            if what is None:
+                reply(route, {"success": False, "error": "not_queued",
+                              "msg": f"{lid} isn't in the print queue any more.",
+                              "queue": list(held["queue"]), "rev": rev()}, status=404)
+                return
+            answer(route, key=k, what=what, prints=got.get("prints"))
         elif path.endswith("/api/state/queue/remove"):
             keys = data.get("keys") if data is not None else None
             if not isinstance(keys, list):
