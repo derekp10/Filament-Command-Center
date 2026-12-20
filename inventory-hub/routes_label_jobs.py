@@ -496,6 +496,25 @@ def api_label_set_kinds():
     return _answer(kinds=label_sets.kinds_tree(tree, sett))
 
 
+@app.route('/api/label_sets/preview', methods=['GET'])
+def api_label_set_preview():
+    """A location's set before it is queued (Group 70c): how many labels sit under it, how
+    many its set starts at and in words, and its own and its kind's choices, for its window's
+    🖨️ Print its label set (N) and Edit Location's 📍 In a label set. Read only. 404 for a
+    location the file doesn't hold, 503 in words while the file can't be read."""
+    lid = str(request.args.get('id') or '').strip()
+    if not lid:
+        return jsonify({"success": False, "error": "no_id", "msg": "Name a location."}), 400
+    try:
+        got = label_sets.preview(lid)
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    if got is None:
+        return jsonify({"success": False, "error": "not_found",
+                        "msg": f"{lid} isn't in the locations file."}), 404
+    return _answer(**got)
+
+
 @app.route('/api/label_sets/kinds', methods=['POST'])
 def api_label_set_kind_set():
     """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): whether a location's

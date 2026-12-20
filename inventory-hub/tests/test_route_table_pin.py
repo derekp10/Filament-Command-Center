@@ -84,6 +84,7 @@ EXPECTED_ROUTES = [
     # Group 70c: Settings' kinds of location for label sets (routes_label_jobs.py).
     ("/api/label_sets/kinds", "GET", "api_label_set_kinds"),
     ("/api/label_sets/kinds", "POST", "api_label_set_kind_set"),
+    ("/api/label_sets/preview", "GET", "api_label_set_preview"),
     ("/api/labels/preview.png", "GET", "api_labels_preview_png"),
     ("/api/label_printers", "GET", "api_label_printers"),
     ("/api/label_printers", "POST", "api_label_printer_add"),

@@ -53,6 +53,7 @@ OWN_SLOTS = "label_set_slots"                      # a row's extra, for its slot
 CHOICES = ("print", "leave")
 MODES = print_queue_store.LOCATION_MODES
 SLOTS_KIND = "Slots"                               # the kinds list's name for slots
+NO_TYPE = "(no type)"                              # the kinds list's name for a row with no Type
 MAX = print_queue_store.MAX_COPIES
 MAX_MEMBERS = 3000                                 # a set never holds more labels than this
 
@@ -305,7 +306,8 @@ def _kind_count(tree, m, leave, leave_slots):
         return 1 if choice == "print" else 0
     if m["kind"] == "slot":
         return 0 if leave_slots else 1
-    return 0 if m["type"] in leave else 1
+    # A row with no Type is the kinds list's "(no type)", so that line's setting reaches it.
+    return 0 if (m["type"] or NO_TYPE) in leave else 1
 
 
 def mode_of(entry):
@@ -579,6 +581,30 @@ def press_change(lid, display, mode, tree_setting):
     return change, result
 
 
+def preview(lid):
+    """What a location's set holds before it is queued, for its window's 🖨️ Print its label
+    set (N): {id, kind, inside, prints, summary, own, own_slots, kind_choice, slots,
+    slots_choice}. `inside` is how many labels sit under it (its slots, and the locations
+    inside it with theirs), `prints` how many its set starts at (its own label included),
+    `own` / `own_slots` its own choices ('' to follow its kind), `kind_choice` /
+    `slots_choice` its kind's ('print' or 'leave'). None when the file holds no row of it;
+    raises Unread when the file can't be read."""
+    tree, sett = read()
+    ms = members(tree, lid)
+    if not ms:
+        return None
+    row = tree.row(lid)
+    entry = {"id": _lid(row), "type": "location", "mode": "set"}
+    c = counts(entry, tree, ms, sett)
+    leave, leave_slots = sett
+    kind = str(row.get("Type") or "").strip() or NO_TYPE
+    inside = sum(1 for m in ms if m["rel"] == "down" or (m["rel"] == "self" and m["kind"] == "slot"))
+    return {"id": _lid(row), "kind": kind, "inside": inside, "prints": sum(c.values()), "summary": summary(ms, c),
+            "own": own_choice(row) or "", "own_slots": own_choice(row, slots=True) or "",
+            "kind_choice": "leave" if kind in leave else "print", "slots": slots_of(row),
+            "slots_choice": "leave" if leave_slots else "print"}
+
+
 def press_answer(what, entry, lid, tree_setting, result):
     """press's answer: {what, prints, added, entry}; `prints` how many labels the entry
     prints now (None when the file couldn't be read)."""
@@ -710,13 +736,13 @@ def kinds_tree(tree, setting_=None):
     leave, leave_slots = setting_ if setting_ is not None else setting()
     kinds = {}
     for u, row in tree.by.items():
-        k = str(row.get("Type") or "").strip() or "(no type)"
+        k = str(row.get("Type") or "").strip() or NO_TYPE
         info = kinds.setdefault(k, {"count": 0, "inside": {}, "alone": 0, "ids": []})
         info["count"] += 1
         info["ids"].append(_lid(row))
         p = tree.parent.get(u)
         if p:
-            pk = str(tree.by[p].get("Type") or "").strip() or "(no type)"
+            pk = str(tree.by[p].get("Type") or "").strip() or NO_TYPE
             info["inside"][pk] = info["inside"].get(pk, 0) + 1
         else:
             info["alone"] += 1
@@ -724,7 +750,7 @@ def kinds_tree(tree, setting_=None):
     for u, row in tree.by.items():
         n = slots_of(row)
         if n:
-            k = str(row.get("Type") or "").strip() or "(no type)"
+            k = str(row.get("Type") or "").strip() or NO_TYPE
             slot_boxes.setdefault(k, []).append((_lid(row), n))
     parent_of = {}
     for k, info in kinds.items():

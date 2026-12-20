@@ -478,6 +478,48 @@ def test_the_kinds_list_is_a_small_tree_and_a_change_is_saved(client, places, mo
     assert client.post("/api/label_sets/kinds", json={"kind": "Section", "choice": "maybe"}).status_code == 400
 
 
+def test_a_location_with_no_type_follows_the_kinds_lists_no_type_line(client, places):
+    """The kinds list names a row with no Type "(no type)"; that line's setting reaches it
+    (it compared the bare blank Type, so the line changed nothing)."""
+    rows, cfg = places
+    rows.append({"LocationID": "BIN-1", "Name": "Bin", "Type": "", "parent_id": "ROOM-1"})
+    kinds = {k["kind"]: k for k in client.get("/api/label_sets/kinds").get_json()["kinds"]}
+    assert kinds[label_sets.NO_TYPE]["ids"] == ["BIN-1"] and kinds[label_sets.NO_TYPE]["choice"] == "print"
+    cfg[label_sets.LEAVE_SETTING] = ["Wall Shelf", label_sets.NO_TYPE]
+    _press(client, "ROOM-1", "set")
+    assert _counts("ROOM-1")["location:BIN-1"] == 0
+    kinds = {k["kind"]: k for k in client.get("/api/label_sets/kinds").get_json()["kinds"]}
+    assert kinds[label_sets.NO_TYPE]["choice"] == "leave"
+
+
+def test_the_preview_says_what_a_set_holds_before_it_is_queued(client, places, monkeypatch):
+    """A location's window asks what its set would print (🖨️ Print its label set (N)) and
+    Edit Location what its kind says, with nothing queued."""
+    rows, _cfg = places
+    got = client.get("/api/label_sets/preview?id=SHELF-1").get_json()
+    # Its two Sections, BOX-1 and BOX-1's two slots sit under it; a Wall Shelf is left out.
+    assert got["success"] is True and got["inside"] == 5 and got["prints"] == 5, got
+    assert got["kind"] == "Wall Shelf" and got["kind_choice"] == "leave" and got["own"] == "", got
+    assert got["summary"] == label_sets.view({"id": "SHELF-1", "type": "location", "mode": "set"},
+                                             *label_sets.read(), {})["summary"]
+    box = client.get("/api/label_sets/preview?id=box-1").get_json()
+    assert box["id"] == "BOX-1" and box["slots"] == 2 and box["slots_choice"] == "print", box
+    assert box["inside"] == 2 and box["prints"] == 3, box
+    rows[4] = dict(rows[4], extra={"slot_targets": {"1": "HEAD-1"}, "label_set": "leave", "label_set_slots": "leave"})
+    box = client.get("/api/label_sets/preview?id=BOX-1").get_json()
+    assert box["own"] == "leave" and box["own_slots"] == "leave", box
+    assert box["prints"] == 1, box          # nothing would print: its own label starts at ×1
+    leaf = client.get("/api/label_sets/preview?id=CART-1-R1").get_json()
+    assert leaf["inside"] == 0 and leaf["prints"] == 1, leaf
+    assert print_queue_store.snapshot()[0] == []       # nothing was queued
+    r = client.get("/api/label_sets/preview?id=NOPE-9")
+    assert r.status_code == 404 and r.get_json()["error"] == "not_found"
+    assert client.get("/api/label_sets/preview").status_code == 400
+    monkeypatch.setattr(locations_db, "last_read_failed", lambda: True)
+    r = client.get("/api/label_sets/preview?id=SHELF-1")
+    assert r.status_code == 503 and r.get_json()["msg"] == label_sets.UNREAD_WORDS
+
+
 def test_edit_locations_own_choice_is_kept_in_its_extra_beside_its_feeds(client, places, monkeypatch):
     rows, _cfg = places
     saved = []
