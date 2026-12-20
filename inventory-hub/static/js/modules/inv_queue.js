@@ -702,8 +702,15 @@ function _fitQueueWords(list) {
         }
     });
 }
+// Once the window is fully shown, the list is drawn with what the page knows: Bootstrap puts
+// `show` on it only after its backdrop has faded in, so an answer that came meanwhile (a
+// set's view, read as it opens) was kept but not drawn, and its later reads, unchanged, drew
+// nothing (found at Group 70c's picture walk: a set read "Reading what its label set
+// prints…" for good).
 document.addEventListener('shown.bs.modal', (e) => {
-    if (e && e.target && e.target.id === 'queueModal') _fitQueueWords();
+    if (!e || !e.target || e.target.id !== 'queueModal') return;
+    _renderQueueList();
+    _fitQueueWords();
 });
 let _queueFitTimer = null;
 if (typeof window.addEventListener === 'function') {

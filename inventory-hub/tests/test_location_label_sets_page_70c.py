@@ -222,6 +222,23 @@ def test_a_queued_set_is_one_row_whose_summary_line_opens_it(board):
     _no_errors(page)
 
 
+def test_a_sets_view_read_while_the_window_fades_in_is_drawn_once_it_is_shown(board):
+    """Bootstrap puts `show` on the window only once its backdrop has faded in: a set's view
+    read meanwhile was kept and never drawn, and its later reads, unchanged, drew nothing (the
+    picture walk on dev: "Reading what its label set prints…" for good)."""
+    page = board.page
+    # The window starts opening; the set's view lands before Bootstrap shows it.
+    page.evaluate("""() => document.getElementById('queueModal')
+        .dispatchEvent(new Event('show.bs.modal', { bubbles: true }))""")
+    _press(page, "SHELF-1", "set")
+    page.wait_for_function("() => window.labelQueue.length === 1 && window.labelSets && window.labelSets['SHELF-1']")
+    assert page.locator(SET + " [data-set-toggle]").count() == 0
+    page.evaluate("""() => { const m = document.getElementById('queueModal'); m.classList.add('show');
+        m.dispatchEvent(new Event('shown.bs.modal', { bubbles: true })); }""")
+    page.wait_for_selector(SET + " [data-set-toggle]")
+    _no_errors(page)
+
+
 def test_each_label_of_a_set_steps_its_own_count_through_fcc_and_keeps_the_keyboard(board):
     page = board.page
     _open_queue(page)
