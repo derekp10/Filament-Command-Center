@@ -102,6 +102,8 @@ console.log("🚀 Loaded Module: CONFIG");
         if (window.renderPrinterMap) window.renderPrinterMap();
         // Group 70b.3 — the label printers (inv_label_print.js).
         if (window.renderLabelPrinters) window.renderLabelPrinters();
+        // Group 70c — what a location's label set prints, kind by kind (inv_label_sets.js).
+        if (window.renderLabelSetKinds) window.renderLabelSetKinds();
         // L18 Phase 4 — wire the import/export controls (once).
         if (window.wireImportExport) window.wireImportExport();
         window.modals.configModal.show();

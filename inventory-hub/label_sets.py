@@ -732,7 +732,8 @@ def kinds_tree(tree, setting_=None):
     kind under the kind most of its locations sit inside (never itself), a kind none of them
     sit inside at the top; the biggest branch first, kinds under one kind in alphabetical
     order; Slots under the kind holding most slots. [{kind, depth, count, inside: [[kind,
-    n], ...], alone, ids, choice}], `choice` 'print' or 'leave'."""
+    n, parents], ...], alone, ids, choice}]: `n` of this kind sit inside `parents` locations
+    of that kind; `choice` 'print' or 'leave'."""
     leave, leave_slots = setting_ if setting_ is not None else setting()
     kinds = {}
     for u, row in tree.by.items():
@@ -744,6 +745,7 @@ def kinds_tree(tree, setting_=None):
         if p:
             pk = str(tree.by[p].get("Type") or "").strip() or NO_TYPE
             info["inside"][pk] = info["inside"].get(pk, 0) + 1
+            info.setdefault("parents", {}).setdefault(pk, set()).add(p)
         else:
             info["alone"] += 1
     slot_boxes = {}
@@ -799,7 +801,8 @@ def kinds_tree(tree, setting_=None):
             continue
         info = kinds[k]
         out.append({"kind": k, "slots": False, "depth": d, "count": info["count"],
-                    "inside": sorted(([pk, n] for pk, n in info["inside"].items()), key=lambda t: -t[1]),
+                    "inside": sorted(([pk, n, len(info["parents"][pk])] for pk, n in info["inside"].items()),
+                                     key=lambda t: -t[1]),
                     "alone": info["alone"], "ids": sorted(info["ids"], key=_nat),
                     "choice": "leave" if k in leave else "print"})
     return out

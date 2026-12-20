@@ -51,10 +51,13 @@
      editor in inv_details.js; it registers its keys at load (the registerShortcut shim above). -->
 <script src="{{ url_for('static', filename='js/modules/inv_vendor_merge.js') }}?v=1.8"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=1.2"></script>
 <!-- Group 70b.3: 🖨️ Print labels (the print queue's preview, its print jobs, and Settings'
      label printers). After inv_queue.js, whose window.labelQueue it reads at a press. -->
-<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=1.1"></script>
+<!-- Group 70c: 📍 Location Label Sets (Settings' kinds list, Edit Location's own choice, and the
+     location window's 🖨️ Print its label set (N)). -->
+<script src="{{ url_for('static', filename='js/modules/inv_label_sets.js') }}?v=1.0"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_backlog.js') }}?v=1.2"></script>
 
@@ -62,7 +65,7 @@
      the picker's "🖨️ Print new label" path can call window.addToQueue. -->
 <script src="{{ url_for('static', filename='js/modules/duplicate_picker.js') }}?v=1.6"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.8"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.9"></script>
 
 <script src="{{ url_for('static', filename='js/modules/inv_search.js') }}?v=1.5"></script>
 <!-- Group 49.2a: the ⚠️ Low-stock list, opened by the title bar's ⚠️ count
