@@ -45,15 +45,22 @@
 8. **The kinds list in Settings: a dropdown per kind,** Print (×1) or Leave out (×0), each kind's line saying how many of the person's locations are of that kind, what they sit inside, and a few of their IDs (picture rounds 1 and 2 of Settings). Derek: *"A, it just reads better and has more info on the line about what it is and how many you have. We should group them in a way or show the link to make sure that the parent and child relationship is apparent, incase some one is like what is a slot?. Perhaps a slot lists Slots (part of Dryerboxes) or something along those lines, I'm open to suggestions. One of the reasons I don't like the check boxes is because of that lack of information, as well as the lack of how many a location uses. I don't want to do a tree hirearchy, but that's what I'm thinking helps here so a user doesn't have to go back and forth between location and here to set it up. Other option is to give locations the ability to set there pintibility status from the location manager?"* Slots read "Slots (part of Dryer Boxes)". The location's own choice in the Location Manager is answer 2's second half.
 9. **The kinds list is a small tree of the kinds** (option (a2) of Settings round 2; Derek: *"a2"*): each kind under the kind most of the person's locations of that kind sit inside, a kind none of them sit inside at the top, its line naming any other place they sit ("4 of yours, 3 inside Wall Shelves and 1 inside a Cart"); the biggest branch first, kinds under one kind in alphabetical order; Slots under Dryer Box. A tree of the kinds, never of the locations.
 10. **A location's own choice, in Edit Location (option L1 of the editor round):** a "📍 In a label set" part under Max Spools, one dropdown for its label, Follow its kind (saying what the kind is set to: "Rows are left out (×0)"), Print this one (×1) or Leave this one out (×0), and for a Dryer Box with slots a second one for its slots (Follow Slots, Print them, Leave them out). A line says where the kind is set, and "📍 Every kind's setting…" opens the kinds list over the window; the kinds' dropdowns aren't in the window (option L2). The location's own choice always wins over its kind for that location, its slots' choice over Slots for its slots. Derek: *"L1 is probably fine, As long as the setting set above overwrites the kind for that item."*
+11. **A location's 🖨️ is two buttons** (the location window's picture round). Both put the same entry in 🛒 Queue: the location, with everything inside it in its set.
+    - **🖨️ Print Location Label:** its own label at ×1, everything inside it at ×0, whatever the kinds say: one label is one press, and anything inside it is a + away in 🛒 Queue. A box's slots no longer print with it. The location list's 🖨️ LABEL and the QR under it are this button. Derek: *"Having access to the actual location (print label) and it's underlying items in it (set N) probably is the way to go, instead of just taking the location's label an putting it at x1, and then having the user have to go in and deincrement that one, and put one on the label type they actually want (or multiple), and as long at putting the ting in there brings in the tree at x0, then if they needed to , they could customize out at the print queue which gets printed."*
+    - **🖨️ Print its label set (N):** every label at its kind's count, or its location's own choice; N says how many labels that prints. It always goes to 🛒 Queue, even with Print the label at once on, and shows only when something is inside the location.
+    - **A set that would print nothing** starts its location's own label at ×1 (option (b); Derek: *"I think the answer here is probably b, The goal, I assume here would be to print one label?"*).
+    - A set holds what is inside its location, never what the location sits inside: a row's set holds its sections, not its wall.
 
 ## Still to ask (cold, one at a time, with pictures)
 
-- A set whose labels all start at ×0 (a Row queued alone with Rows left out and no sections under it).
-- How 🖨️ Print labels… shows a set, and how a set's summary line reads.
+- None: the calls below are shown to Derek at the build's picture walk.
 
-## Claude's calls (for Derek's veto)
+## Claude's calls (for Derek's veto, shown at the picture walk)
 
-- None open.
+- **One entry per location.** Pressing either button for a location already in the queue changes that entry: 🖨️ Print Location Label again adds one to its own label (Group 70b.7's press again); 🖨️ Print its label set raises each label at ×0 to its count and leaves the rest as they are, and says what it added.
+- **🖨️ Print labels… shows a set as today's window shows a box and its slots:** one tick for the set, its labels that print drawn under it, each with its ×N, and one line naming those at ×0.
+- **A set's summary line** counts what prints and names the kinds ("12 labels: 12 Sections; the Wall Shelf and 3 Rows at ×0"), three kinds at most, then "and N more".
+- **With Print the label at once,** 🖨️ Print Location Label prints its label at once; an entry with nothing left to print leaves the queue once its job printed.
 
 ## Files to touch (expected)
 
