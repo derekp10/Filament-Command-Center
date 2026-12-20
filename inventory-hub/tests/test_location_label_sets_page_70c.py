@@ -199,11 +199,19 @@ def test_a_queued_set_is_one_row_whose_summary_line_opens_it(board):
     assert toggle.get_attribute("aria-expanded") == "false"
     assert page.locator(f"{LIST} [data-set-of]").count() == 0
     assert _drawn_toasts(page, 1) == [f"Added SHELF-1's label set to the print queue: it prints {view['prints']} labels now."]
-    # Its own label is at ×0 (a Wall Shelf is left out here), its row dimmed.
-    assert page.locator(SET + " .fcc-queue-copy-n").inner_text() == "×0"
-    assert "fcc-queue-off" in page.locator(SET).get_attribute("class")
+    # Folded, its row has no − ×N +: a note says to open it (Derek's (b) at the picture walk:
+    # its own label's ×0 there read as the whole set's count), and it isn't dimmed: it prints.
+    assert page.locator(SET + " .fcc-queue-copy-n").count() == 0
+    assert page.locator(SET + " .fcc-q-hint").inner_text() == "Open the blue line to see each label and change its count."
+    assert "fcc-queue-off" not in page.locator(SET).get_attribute("class")
     toggle.click()
     page.wait_for_selector(_member("location:ROOM-1"))
+    # Open, its own label's − ×N + is back, captioned; at ×0 (a Wall Shelf is left out here)
+    # its row is dimmed.
+    assert page.locator(SET + " .fcc-q-own").inner_text() == "Its own label"
+    assert page.locator(SET + " .fcc-queue-copy-n").inner_text() == "×0"
+    assert "fcc-queue-off" in page.locator(SET).get_attribute("class")
+    assert page.locator(SET + " .fcc-q-hint").count() == 0
     drawn = page.evaluate("""() => Array.from(document.querySelectorAll('#queue-list-items [data-set-of]')).map((r) => [
         r.getAttribute('data-set-member') || 'caption', r.style.getPropertyValue('--fcc-q-level'),
         r.querySelector('.fcc-q-guide') ? r.querySelector('.fcc-q-guide').textContent : '',
@@ -270,6 +278,26 @@ def test_each_label_of_a_set_steps_its_own_count_through_fcc_and_keeps_the_keybo
     page.locator(SET + " [data-set-toggle]").click()
     page.wait_for_function("(s) => document.querySelector('#queue-list-items [data-queue-key=\"location:SHELF-1\"] "
                            "[data-set-toggle]').textContent.trim() === '▸ ' + s", arg=_view("SHELF-1")["summary"])
+    _no_errors(page)
+
+
+def test_a_folded_set_is_dimmed_only_when_it_prints_nothing(board):
+    """Its own label at ×0 dims the row only while the set is open, where the row stands for
+    that label; folded, only a set that prints nothing is dimmed."""
+    page = board.page
+    _open_queue(page)
+    _press(page, "BOX-1", "label")                 # its own label ×1, its two slots ×0
+    box = LIST + ' [data-queue-key="location:BOX-1"]'
+    page.wait_for_selector(box + " [data-set-toggle]")
+    assert "fcc-queue-off" not in page.locator(box).get_attribute("class")
+    page.locator(box + " [data-set-toggle]").click()
+    page.wait_for_selector(box + ' > .fcc-q-btnrow [data-set-step="-1"]')
+    page.locator(box + ' > .fcc-q-btnrow [data-set-step="-1"]').click()
+    page.wait_for_function("() => window.labelSets['BOX-1'] && window.labelSets['BOX-1'].prints === 0")
+    page.wait_for_function("(s) => document.querySelector(s).classList.contains('fcc-queue-off')", arg=box)
+    page.locator(box + " [data-set-toggle]").click()
+    page.wait_for_selector(box + " .fcc-q-hint")
+    assert "fcc-queue-off" in page.locator(box).get_attribute("class")
     _no_errors(page)
 
 
@@ -508,6 +536,8 @@ def test_the_new_surfaces_are_readable(board):
     page = board.page
     _open_queue(page)
     _press(page, "SHELF-1", "set")
+    page.wait_for_selector(SET + " .fcc-q-hint")
+    assert contrast_offenders(page.locator(LIST)) == []
     page.locator(SET + " [data-set-toggle]").click()
     page.wait_for_selector(_member("location:ROOM-1"))
     assert contrast_offenders(page.locator(LIST)) == []

@@ -318,7 +318,8 @@
             when: '#queue-list-items .fcc-queue-set',
             lines: [
                 'A place you queued is its label set: its own label, its slots, the places inside it with theirs, and the places it sits in. The line under its name says what prints: press it to open the set, and again to fold it.',
-                'Open, each label has its own − ×N +, from ×0 (left out) to 10. Each starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or the place\'s own choice in Edit Location.',
+                'Folded, its row has no − ×N +: open it to change a count. Open, each label has its own − ×N +, from ×0 (left out) to 10, the place\'s own under its name (Its own label).',
+                'Each label starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or the place\'s own choice in Edit Location.',
                 'The set follows the locations file: a place added inside it later joins it.',
                 'A label counted in two places\' sets says so (also ×1 in SHELF-1\'s entry), and prints for each.',
                 'A print job stopped inside a set keeps the whole set in the queue as it was, the labels that came out included. Labels that finished before the set leave the queue.',

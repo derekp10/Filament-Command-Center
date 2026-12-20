@@ -473,13 +473,22 @@ const _setRowsHtml = (item, index, view, done) => {
         : `<span class="fcc-q-sum fcc-q-sum-text">${_queueEsc(summary)}</span>`;
     const unread = _setsUnread ? `<span class="fcc-q-unread" role="status">⚠️ ${_queueEsc(_setsUnread)}</span>` : '';
     const hide = done ? ' style="visibility:hidden" aria-hidden="true"' : '';
-    const off = own && own.count === 0 ? ' fcc-queue-off' : '';
+    // Folded, a set's row has no − ×N +: a note says to open it (Derek's (b) at the picture
+    // walk: a ×0 there, its own label's, read as the whole set's count, and its + as one more
+    // of the whole set). Open, its own label's − ×N + comes back, captioned. A set holding its
+    // own label alone keeps it, as a place's label did. Folded, its row is dimmed only when the
+    // set prints nothing.
+    const showOwn = !many || open;
+    const off = (showOwn ? !!own && own.count === 0 : view.prints === 0) ? ' fcc-queue-off' : '';
+    const qty = !own ? '' : (showOwn
+        ? `${many ? '<span class="fcc-q-own">Its own label</span>' : ''}${_setQtyHtml(own.count, `${id}'s own label`)}`
+        : '<span class="fcc-q-hint">Open the blue line to see each label and change its count.</span>');
     let html = `
         <li class="list-group-item bg-dark text-white border-secondary fcc-queue-row fcc-queue-set${off}"
             data-queue-key="${_queueEsc(key)}" data-set-member="${_queueEsc(own ? own.key : '')}"${done ? ' data-queue-done="1"' : ''}>
             <div class="fcc-q-words"><span class="fcc-q-pin" aria-hidden="true">📍</span><span class="fcc-queue-text">${_namesHtml(id, _locName(id, own ? own.name : null))}</span></div>
             ${toggle}${unread}${_markHtml(mark)}
-            <div class="fcc-q-btnrow fcc-queue-hold"${hide}>${own ? _setQtyHtml(own.count, `${id}'s own label`) : ''}${_removeHtml(index, done, `${id}'s label set`)}</div>
+            <div class="fcc-q-btnrow fcc-queue-hold"${hide}>${qty}${_removeHtml(index, done, `${id}'s label set`)}</div>
         </li>`;
     if (!open) return html;
     const base = own ? own.depth : 0;

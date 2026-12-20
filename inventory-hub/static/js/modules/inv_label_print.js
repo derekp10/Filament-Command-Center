@@ -323,6 +323,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     font-size:var(--fcc-fs-small); }
 #queueModal .fcc-q-btnrow { display:flex; align-items:center; justify-content:flex-end; margin-top:.35rem; }
 #queueModal .fcc-q-rm-gap { display:inline-block; width:2.35rem; margin-left:.5rem; flex-shrink:0; }
+#queueModal .fcc-q-hint { min-width:0; margin:0 auto 0 var(--fcc-q-step); color:#ced4da; font-size:var(--fcc-fs-small); }
+#queueModal .fcc-q-own { margin-right:.5rem; color:#ced4da; font-size:var(--fcc-fs-small); }
 #queueModal .fcc-queue-member { padding-left:calc(1rem + (var(--fcc-q-level, 1) - 1) * var(--fcc-q-step)); }
 #queueModal .fcc-q-caption { color:#ced4da; font-size:var(--fcc-fs-small); font-weight:700; }
 #queueModal .fcc-queue-off .fcc-q-id, #queueModal .fcc-queue-off .fcc-q-w,
