@@ -11,6 +11,7 @@
 > **Status: TODO, filed 2026-12-19** at Group 70b's test print. Derek: *"Yes, merge and then work on the two changes as the next set."*
 > **Place in the recommended order:** next after 70b (before 71).
 > **Started 2026-12-19** on its branch, with Derek's answers below (picture rounds 1 to 4 of the queue window). The questions still open are under "Still to ask".
+> **Built 2026-12-19, waiting for Derek's picture walk** (Claude alone, no agents): the server `37377783`; the queue window, ❌ asking first and the preview route `52e1eb9a`; Settings' kinds, Edit Location's own choice and the location window's Print its label set `5d9f19e4`; then Claude's own review against the checklist. Still to come: the picture walk, a full dev run, a test print with Derek, and his word to merge.
 
 ## What Derek asked (2026-12-19)
 
@@ -65,7 +66,10 @@ Built by Claude alone, with no agents: *"I'm not sure we can fit a 11 agent run 
 - **One entry per location.** Pressing either button for a location already in the queue changes that entry: 🖨️ Print Location Label again adds one to its own label (Group 70b.7's press again); 🖨️ Print its label set raises each label at ×0 to its count and leaves the rest as they are, and says what it added.
 - **🖨️ Print labels… shows a set as today's window shows a box and its slots:** one tick for the set, its labels that print drawn under it, each with its ×N, and one line naming those at ×0.
 - **A set's summary line** counts what prints and names the kinds ("12 labels: 12 Sections; the Wall Shelf and 3 Rows at ×0"), three kinds at most, then "and N more".
-- **With Print the label at once,** 🖨️ Print Location Label prints its label at once; an entry with nothing left to print leaves the queue once its job printed.
+- **With Print the label at once,** 🖨️ Print Location Label prints its label at once only while the queue holds no entry of the location; with one, the press adds a copy of its own label there and says so, because printing the entry would print its whole set unasked. 🖨️ Print its label set always goes to the queue.
+- **Settings' kinds list words each group by how many hold it** ("3 inside a Wall Shelf and 1 inside a Cart"): the mock counted the locations inside, and read "3 inside Wall Shelves" for one shelf.
+- **Edit Location sends its slots' choice only while the form shows slots** (Max Spools above 1), so lowering Max Spools for a moment loses no choice; and a location that follows its kind is saved with no `extra` of its own (the first build wrote an empty one onto every location saved).
+- **A double click on a set's summary line** opens it once (its second click did nothing visible: it folded it again).
 
 ## Files to touch (expected)
 

@@ -241,6 +241,8 @@
         const again = _out.get(key).again;
         _out.delete(key);
         if (data && data.success === true) {
+            // Newer than any read still on its way, which would draw the choice from before it.
+            _readSeq += 1;
             if (Array.isArray(data.kinds)) { _kinds = data.kinds; _readFailed = null; }
             const text = pickedWords(k, choice) + (typeof data.msg === 'string' && data.msg ? ` ${data.msg}` : '');
             _paint({ kind, slots, text, tone: '' });

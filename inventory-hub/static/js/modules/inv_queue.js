@@ -469,7 +469,7 @@ const _setRowsHtml = (item, index, view, done) => {
     const summary = String(view.summary || '');
     const toggle = many
         ? `<button type="button" class="btn btn-sm fcc-q-sum" data-set-toggle aria-expanded="${open ? 'true' : 'false'}"
-                onclick="queueSetToggle(this)" title="${_queueEsc(`${open ? 'Fold' : 'Open'} ${id}'s label set`)}">${open ? '▾' : '▸'} ${_queueEsc(summary)}</button>`
+                onclick="queueSetToggle(this, event)" title="${_queueEsc(`${open ? 'Fold' : 'Open'} ${id}'s label set`)}">${open ? '▾' : '▸'} ${_queueEsc(summary)}</button>`
         : `<span class="fcc-q-sum fcc-q-sum-text">${_queueEsc(summary)}</span>`;
     const unread = _setsUnread ? `<span class="fcc-q-unread" role="status">⚠️ ${_queueEsc(_setsUnread)}</span>` : '';
     const hide = done ? ' style="visibility:hidden" aria-hidden="true"' : '';
@@ -551,7 +551,9 @@ const _queueRowHtml = (item, index, done) => {
     const name = _queueLabelName(item);
     // A location queued with a mode is a set whose view FCC hasn't given yet (or can't, while
     // it can't read the locations file): its counts wait for it.
-    const pending = type === 'location' && (item.mode === 'label' || item.mode === 'set');
+    // A set that printed (kept as ✓ printed until its job ends) has no view any more: it
+    // waits for nothing.
+    const pending = !done && type === 'location' && (item.mode === 'label' || item.mode === 'set');
     const n = _queueCopies(item);
     // Group 70b.6: − and + set how many of this label print (FCC's printing and 📄 Send alike).
     const copies = pending ? _setQtyHtml(null, `${name}'s label`) : `<span class="fcc-queue-copies d-inline-flex align-items-center flex-shrink-0" role="group"
@@ -605,6 +607,8 @@ const _renderQueueList = () => {
     if (!list) return;
     const liveKeys = new Set(labelQueue.map(_queueKey));
     liveKeys.forEach((k) => _queueTakenOffHere.delete(k));
+    // A set that left the queue is folded again: queued once more, it starts folded (Group 70c).
+    Array.from(_setOpen).forEach((k) => { if (!liveKeys.has(k)) _setOpen.delete(k); });
     // A row drawn last whose label left the queue while the job printing it copy by copy
     // (`follows`) is open, and had printed a copy of it or had one under way: its last copy
     // printed. (A job that prints the whole label at once, an older FCC's, ends as its
@@ -931,7 +935,9 @@ window.askRemoveFromQueue = async (index, btn) => {
     window.removeFromQueue(index, btn && btn.isConnected ? btn : null, key);
 };
 
-window.queueSetToggle = (btn) => {
+window.queueSetToggle = (btn, e) => {
+    // The second click of a double click opened it and folded it again at once.
+    if (e && e.detail > 1) return;
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
     const key = row ? row.getAttribute('data-queue-key') : null;
     if (!key) return;

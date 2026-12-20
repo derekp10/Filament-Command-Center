@@ -555,13 +555,17 @@ def _api_save_location_locked(old_id, new_entry):
             new_entry['extra'] = _ex
     if _own_sets:
         _ex = new_entry.get('extra')
-        _ex = dict(_ex) if isinstance(_ex, dict) else {}
+        _had = isinstance(_ex, dict)
+        _ex = dict(_ex) if _had else {}
         for _k, _v in _own_sets.items():
             if _v:
                 _ex[_k] = _v
             else:
                 _ex.pop(_k, None)
-        new_entry['extra'] = _ex
+        # Every editor save sends its choice, '' to follow its kind: a row with no extra of
+        # its own gets none from that (an empty one was written onto every location saved).
+        if _had or _ex:
+            new_entry['extra'] = _ex
     # Hotfix 2026-09-29: a toolhead that is new here, or newly a toolhead under
     # this Printer (re-typed / re-parented), joins that printer's toolheads[]
     # when its tool number is unambiguous, so the printer status, bindings and

@@ -520,6 +520,22 @@ def test_the_preview_says_what_a_set_holds_before_it_is_queued(client, places, m
     assert r.status_code == 503 and r.get_json()["msg"] == label_sets.UNREAD_WORDS
 
 
+def test_following_its_kind_adds_no_extra_to_a_location_that_has_none(client, places, monkeypatch):
+    """Every Edit Location save sends its choice, '' to follow its kind: a location with no
+    extra of its own is saved with none (an empty one was written onto every location saved)."""
+    saved = []
+    monkeypatch.setattr(locations_db, "save_locations_list", lambda lst: saved.append(lst) or True)
+    new = {"LocationID": "CART-1", "Name": "Cart", "Type": "Cart", "Max Spools": "1", "parent_id": "ROOM-1",
+           "label_set": "", "label_set_slots": ""}
+    r = client.post("/api/locations", json={"old_id": "CART-1", "new_data": new})
+    assert r.status_code == 200, r.get_json()
+    cart = next(x for x in saved[-1] if x["LocationID"] == "CART-1")
+    assert "extra" not in cart and "label_set" not in cart, cart
+    r = client.post("/api/locations", json={"old_id": "", "new_data": dict(new, LocationID="CART-2", label_set="leave")})
+    assert r.status_code == 200, r.get_json()
+    assert next(x for x in saved[-1] if x["LocationID"] == "CART-2")["extra"] == {"label_set": "leave"}
+
+
 def test_edit_locations_own_choice_is_kept_in_its_extra_beside_its_feeds(client, places, monkeypatch):
     rows, _cfg = places
     saved = []
