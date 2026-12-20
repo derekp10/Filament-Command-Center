@@ -12,6 +12,7 @@
 > **Place in the recommended order:** next after 70b (before 71).
 > **Started 2026-12-19** on its branch, with Derek's answers below (picture rounds 1 to 4 of the queue window). The questions still open are under "Still to ask".
 > **Built 2026-12-19, waiting for Derek's picture walk** (Claude alone, no agents): the server `37377783`; the queue window, ❌ asking first and the preview route `52e1eb9a`; Settings' kinds, Edit Location's own choice and the location window's Print its label set `5d9f19e4`; then Claude's own review against the checklist. Still to come: the rest of the picture walk ("The picture walk" below), a full dev run, a test print with Derek, and his word to merge.
+> **DONE 2026-12-20: merged to `dev` `d16ab476`** on Derek's word (*"if 70c is what we got for now, we should probably merg that, and treat the re-design as its own branch?"*), after the whole offline suite, a full dev run and the queue's dev browser tests. Its test print waits in PENDING DEREK; the redesign is Group 70d.
 
 ## What Derek asked (2026-12-19)
 
