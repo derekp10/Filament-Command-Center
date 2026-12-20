@@ -49,7 +49,12 @@
     - **🖨️ Print Location Label:** its own label at ×1, everything inside it at ×0, whatever the kinds say: one label is one press, and anything inside it is a + away in 🛒 Queue. A box's slots no longer print with it. The location list's 🖨️ LABEL and the QR under it are this button. Derek: *"Having access to the actual location (print label) and it's underlying items in it (set N) probably is the way to go, instead of just taking the location's label an putting it at x1, and then having the user have to go in and deincrement that one, and put one on the label type they actually want (or multiple), and as long at putting the ting in there brings in the tree at x0, then if they needed to , they could customize out at the print queue which gets printed."*
     - **🖨️ Print its label set (N):** every label at its kind's count, or its location's own choice; N says how many labels that prints. It always goes to 🛒 Queue, even with Print the label at once on, and shows only when something is inside the location.
     - **A set that would print nothing** starts its location's own label at ×1 (option (b); Derek: *"I think the answer here is probably b, The goal, I assume here would be to print one label?"*).
-    - A set holds what is inside its location, never what the location sits inside: a row's set holds its sections, not its wall.
+    - A set holds what is inside its location; what the location sits inside shows too (answer 12).
+12. **An entry shows what its location sits in.** Opened in 🛒 Queue, a queued location also shows the chain above it (a box's room; a row's wall and room), each at ×0 with its − ×N +. Derek: *"if I was on say a slot, and realized I wanted to print the box (or room, bad example but I'm trying to show the chain here.) That I'd be able to access and put a +1 on say the box, and the room as well. (Or what ever might be above that box in the string of locations/set?)"* Each entry keeps its own counts: a label counted in two entries (a row queued on its own and inside its wall's set) prints both, and each row says where else it is counted ("also ×1 in CR-WLN's entry").
+
+## How it is built (Derek, 2026-12-19)
+
+Built by Claude alone, with no agents: *"I'm not sure we can fit a 11 agent run in this now, and an 11 agent run after the weekly reset, might destroy my availability to continue working this week on FCC (I have the next 3 weeks off.)."* Reviewed by Claude against `docs/agent_docs/review-checklist.md`; any agent check (2 or 3 agents at most) only with Derek's OK and his meters at the time.
 
 ## Still to ask (cold, one at a time, with pictures)
 
