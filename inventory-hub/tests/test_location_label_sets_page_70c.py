@@ -202,7 +202,7 @@ def test_a_queued_set_is_one_row_whose_summary_line_opens_it(board):
     # Folded, its row has no − ×N +: a note says to open it (Derek's (b) at the picture walk:
     # its own label's ×0 there read as the whole set's count), and it isn't dimmed: it prints.
     assert page.locator(SET + " .fcc-queue-copy-n").count() == 0
-    assert page.locator(SET + " .fcc-q-hint").inner_text() == "Open the blue line to see each label and change its count."
+    assert page.locator(SET + " .fcc-q-hint").inner_text() == "Click or tap the blue line to see each label and change its count."
     assert "fcc-queue-off" not in page.locator(SET).get_attribute("class")
     toggle.click()
     page.wait_for_selector(_member("location:ROOM-1"))

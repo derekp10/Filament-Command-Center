@@ -482,7 +482,7 @@ const _setRowsHtml = (item, index, view, done) => {
     const off = (showOwn ? !!own && own.count === 0 : view.prints === 0) ? ' fcc-queue-off' : '';
     const qty = !own ? '' : (showOwn
         ? `${many ? '<span class="fcc-q-own">Its own label</span>' : ''}${_setQtyHtml(own.count, `${id}'s own label`)}`
-        : '<span class="fcc-q-hint">Open the blue line to see each label and change its count.</span>');
+        : '<span class="fcc-q-hint">Click or tap the blue line to see each label and change its count.</span>');
     let html = `
         <li class="list-group-item bg-dark text-white border-secondary fcc-queue-row fcc-queue-set${off}"
             data-queue-key="${_queueEsc(key)}" data-set-member="${_queueEsc(own ? own.key : '')}"${done ? ' data-queue-done="1"' : ''}>

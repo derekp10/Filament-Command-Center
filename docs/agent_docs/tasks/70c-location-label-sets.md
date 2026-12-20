@@ -11,7 +11,7 @@
 > **Status: TODO, filed 2026-12-19** at Group 70b's test print. Derek: *"Yes, merge and then work on the two changes as the next set."*
 > **Place in the recommended order:** next after 70b (before 71).
 > **Started 2026-12-19** on its branch, with Derek's answers below (picture rounds 1 to 4 of the queue window). The questions still open are under "Still to ask".
-> **Built 2026-12-19, waiting for Derek's picture walk** (Claude alone, no agents): the server `37377783`; the queue window, ❌ asking first and the preview route `52e1eb9a`; Settings' kinds, Edit Location's own choice and the location window's Print its label set `5d9f19e4`; then Claude's own review against the checklist. Still to come: the picture walk, a full dev run, a test print with Derek, and his word to merge.
+> **Built 2026-12-19, waiting for Derek's picture walk** (Claude alone, no agents): the server `37377783`; the queue window, ❌ asking first and the preview route `52e1eb9a`; Settings' kinds, Edit Location's own choice and the location window's Print its label set `5d9f19e4`; then Claude's own review against the checklist. Still to come: the rest of the picture walk ("The picture walk" below), a full dev run, a test print with Derek, and his word to merge.
 
 ## What Derek asked (2026-12-19)
 
@@ -70,6 +70,13 @@ Built by Claude alone, with no agents: *"I'm not sure we can fit a 11 agent run 
 - **Settings' kinds list words each group by how many hold it** ("3 inside a Wall Shelf and 1 inside a Cart"): the mock counted the locations inside, and read "3 inside Wall Shelves" for one shelf.
 - **Edit Location sends its slots' choice only while the form shows slots** (Max Spools above 1), so lowering Max Spools for a moment loses no choice; and a location that follows its kind is saved with no `extra` of its own (the first build wrote an empty one onto every location saved).
 - **A double click on a set's summary line** opens it once (its second click did nothing visible: it folded it again).
+
+## The picture walk (2026-12-19 and 20)
+
+- **Two bugs the pictures found, fixed:** a set's row read "Reading what its label set prints…" for good when its view came while the queue window was fading in (`d79ff560`); and side by side, the location window's two 🖨️ squeezed its title until LR-MDB-1 broke at its hyphen (`dd9e3319`).
+- **The two 🖨️ one above the other** (`dd9e3319`): *"Yeah, I think stacking the buttons work."* The phone's header still runs off the screen: Group 60.2's item, which now names the second button.
+- **A folded set's row has no − ×N +** (his (b)): *"I think b, with a note to click on the blue bit to modify quantitys and see details? or a remark to click to edit quantities. I can see people thinking that that 0 applys to the group or the items sent to the printer. Adding more to get ore lables of the set, not just the one line."* In its place the row says "Click or tap the blue line to see each label and change its count." (the first words, "Open the blue line…", read oddly: *"the idea of a line opening just sounds weird to me"*), and it is dimmed only when the set prints nothing. Open, its own label's − ×N + is on its row, captioned "Its own label" (`63f80a58`, then the words).
+- **Still to show:** the Print the label at once rule, the print window's one tick per set, Settings' kinds words, and Edit Location's section.
 
 ## Files to touch (expected)
 
