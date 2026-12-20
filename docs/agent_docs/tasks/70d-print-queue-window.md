@@ -29,9 +29,13 @@ The 🏷️ Label Backlog is a window of its own; ⚙️ Settings holds the labe
 - **One place to see, change and print:** perhaps the print window's drawn labels and the queue become one window.
 - Ideas raised at the walk, for later or for these pictures: one 🖨️ in the location window that asks "Just SHELF-1's label, or SHELF-1 and the 12 labels inside it?", in place of two buttons with like names.
 
+## Derek's answers
+
+1. **The layout: B,** one bigger window doing the printing itself, the list beside a preview (2026-12-20, mockups A and B): *"Yeah, I like B. One thing is that we should probably put the printing status on top, so the user doesn't have to scroll on mobile. The buttons on mobile are a bit big in the lower section, we could try shortening the ptouch line to just export so each one doesn't go 2nd line on us. One thing with the how they will print, the location label gets clipped a bit, which reads as some of this won't print if the user things that's an exact example. I think we might want to investigate a preview window of the currently selected item, and possibly what's current printing from the printer maybe? Seeing the lable would definitely help a user decide if its the one they want to print."* So: what is printing at the top, with a small picture of the label printing now; 📄 Export for P-touch's CSV; a preview of the row picked, one whole label at a time, never cut off (a place's labels stepped ‹ 1 of 12 ›); on a phone, the row picked opens its label under it. Pictures: `.captures/g70d-mockups-2026-12-20/` (B2_desk, B2_phone; the first round A and B).
+
 ## Decisions to ask (cold, one at a time, with pictures)
 
-1. The window's layout (two or three mockups).
+1. ~~The window's layout~~ (answered: B, above).
 2. The words for a place and its labels.
 3. Where print jobs show.
 4. P-touch's CSV's place.
