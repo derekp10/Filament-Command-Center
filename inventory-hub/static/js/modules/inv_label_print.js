@@ -114,6 +114,24 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // A queued label's key ("spool:57"), and how the page names it (the print queue's own
     // words: "#57", "filament #12", a place's id).
     const keyOf = (item) => `${(item && item.type) || 'spool'}:${item && item.id}`;
+    // Group 70c: a label of a location's set prints as a part ("part:<LocationID>|<label>",
+    // label_sets.part_key): its entry ("location:SHELF-1") and its label ("location:SHELF-1-S1",
+    // "slot:BOX-1:3").
+    const partOf = (key) => {
+        const k = String(key == null ? '' : key);
+        if (!k.startsWith('part:')) return null;
+        const rest = k.slice(5);
+        const bar = rest.indexOf('|');
+        if (bar <= 0) return null;
+        const id = rest.slice(0, bar).replace(/%7C/gi, '|').replace(/%25/g, '%');
+        return { entry: `location:${id}`, id, member: rest.slice(bar + 1) };
+    };
+    const memberWord = (member) => {
+        const m = String(member == null ? '' : member);
+        if (m.startsWith('location:')) return m.slice(9);
+        const s = /^slot:(.*):(\d+)$/.exec(m);
+        return s ? `${s[1]} slot ${s[2]}` : m;
+    };
     const nameOfKey = (key) => {
         const k = String(key == null ? '' : key);
         const i = k.indexOf(':');
@@ -121,7 +139,19 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const id = i < 0 ? k : k.slice(i + 1);
         if (type === 'filament') return `filament #${id}`;
         if (type === 'location') return id;
+        if (type === 'part') { const p = partOf(k); return p ? memberWord(p.member) : id; }
         return `#${id}`;
+    };
+    // The key a drawn label's tick stands for: a set's entry for each of its labels.
+    const tickKey = (lab) => (lab && lab.entry) || (lab && lab.key);
+    // How many of a drawn label print: a set's label its count in the set (the print queue's
+    // − and + move it while the window is up), any other its queued copies.
+    const copiesOfLabel = (lab) => {
+        if (lab && lab.entry) {
+            const n = typeof window.queueSetCount === 'function' ? window.queueSetCount(lab.entry, lab.member) : null;
+            return Number.isInteger(n) ? n : Math.max(0, Number(lab.copies) || 0);
+        }
+        return copiesOfKey(lab && lab.key);
     };
     // Group 70b.6: how many of a queued label print, as FCC keeps it (its `copies`, at
     // most 10, print_queue_store.MAX_COPIES); 1 unless it says more.
@@ -266,6 +296,42 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 #fcc-label-stop-question .fcc-ls-btns .btn:focus-visible,
 #fcc-label-stop-question .fcc-ls-btns .btn.kb-active { outline:3px solid #ffda6a; outline-offset:2px; }
 #fcc-label-stop-question .fcc-ls-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:10px; }
+/* Group 70c: every queued row's buttons on a line of their own under its words; a set folded,
+   its summary line opening it; its labels nested, each level's └ under its parent's 📍; T on a
+   desktop (the ID, its name under it), W on a phone ("ID — name", wrapped); the list scrolls. */
+#queueModal #queue-list-items { max-height:min(52vh, 34rem); overflow-y:auto; }
+#queueModal .fcc-queue-row, #queueModal .fcc-queue-member { display:block; --fcc-q-step:1.5rem; }
+#queueModal .fcc-q-words { display:flex; align-items:flex-start; min-width:0; }
+#queueModal .fcc-q-words .fcc-queue-text { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+#queueModal .fcc-q-pin, #queueModal .fcc-q-guide { display:inline-block; width:var(--fcc-q-step); flex-shrink:0; }
+#queueModal .fcc-q-guide { color:#adb5bd; padding-left:.2rem; }
+#queueModal .fcc-q-t { display:flex; flex-direction:column; min-width:0; }
+#queueModal .fcc-q-w { display:none; }
+#queueModal .fcc-q-id { color:#fff; }
+#queueModal .fcc-q-sub { color:#ced4da; font-size:var(--fcc-fs-small); }
+@media (max-width: 575.98px) {
+    #queueModal .fcc-q-t { display:none; }
+    #queueModal .fcc-q-w { display:inline; }
+}
+#queueModal .fcc-q-sum { display:block; text-align:left; margin:.2rem 0 0 var(--fcc-q-step); padding:.15rem 0;
+    font-size:var(--fcc-fs-small); font-weight:700; color:#6edff6; border:0; background:none; white-space:normal; }
+#queueModal .fcc-q-sum-text { color:#ced4da; }
+#queueModal button.fcc-q-sum:focus-visible { outline:3px solid #ffda6a; outline-offset:2px; }
+#queueModal .fcc-q-unread { display:block; margin:.2rem 0 0 var(--fcc-q-step); color:#ffda6a;
+    font-size:var(--fcc-fs-small); }
+#queueModal .fcc-q-also { display:block; margin:.1rem 0 0 calc(2 * var(--fcc-q-step)); color:#ced4da;
+    font-size:var(--fcc-fs-small); }
+#queueModal .fcc-q-btnrow { display:flex; align-items:center; justify-content:flex-end; margin-top:.35rem; }
+#queueModal .fcc-q-rm-gap { display:inline-block; width:2.35rem; margin-left:.5rem; flex-shrink:0; }
+#queueModal .fcc-q-change { margin:0 auto 0 var(--fcc-q-step); white-space:nowrap; }
+#queueModal .fcc-q-own { margin-right:.5rem; color:#ced4da; font-size:var(--fcc-fs-small); }
+#queueModal .fcc-queue-member { padding-left:calc(1rem + (var(--fcc-q-level, 1) - 1) * var(--fcc-q-step)); }
+#queueModal .fcc-q-caption { color:#ced4da; font-size:var(--fcc-fs-small); font-weight:700; }
+#queueModal .fcc-queue-off .fcc-q-id, #queueModal .fcc-queue-off .fcc-q-w,
+#queueModal .fcc-queue-off .fcc-queue-copy-n { color:#adb5bd !important; }
+/* The print window: a set's labels under its one tick (Group 70c). */
+.fcc-lp-set-sum { display:block; color:#ced4da; font-size:var(--fcc-fs-small); margin:2px 0 4px; }
+.fcc-lp-label[data-lp-zero] img { opacity:.35; }
 /* The print queue window's copy of This Browser's Label print buttons (Group 70b.6). */
 #queueModal .fcc-queue-printpref label { color:#fff; font-size:var(--fcc-fs-row); }
 #queueModal .fcc-queue-printpref-note { color:#ccc; font-size:var(--fcc-fs-small); }
@@ -1034,8 +1100,26 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // row's "✓ printed" while its job is open) and the print window (Print leaves it out).
     function _openJobFor(key) {
         const k = String(key);
-        return (Array.isArray(_jobs) ? _jobs : []).find((j) => j && OPEN_STATES.has(j.state)
-            && Array.isArray(j.labels) && j.labels.some((l) => l && keyOf(l) === k)) || null;
+        const jobs = Array.isArray(_jobs) ? _jobs : [];
+        const open = (j) => j && OPEN_STATES.has(j.state) && Array.isArray(j.labels);
+        // A location's set is held by the job printing any of its labels (Group 70c).
+        return jobs.find((j) => open(j) && j.labels.some((l) => l && keyOf(l) === k))
+            || (k.startsWith('location:') ? jobs.find((j) => open(j) && j.labels.some((l) => {
+                const p = l && partOf(keyOf(l));
+                return !!p && p.entry === k;
+            })) : null) || null;
+    }
+
+    // A set's mark in the print queue while a job prints its labels (Group 70c).
+    function _setMark(j, d, inFlight) {
+        if (j.state === 'waiting' || j.state === 'unsure' || j.cancel_asked || _held(j) || !_follows(j) || !d) {
+            return _queueMark(j, null, null);
+        }
+        const planned = Math.max(0, d.copies - d.left_out - d.taken_off);
+        const at = Math.min(planned, d.printed + Math.max(d.finishing, inFlight ? 1 : 0));
+        if (planned && d.printed >= planned) return { text: `✓ ${countWords(d.printed)} printed`, tone: 'done' };
+        if (at > d.printed) return { text: `🖨️ printing: ${at} of ${countWords(planned)}`, tone: 'print' };
+        return { text: `🖨️ in its print job: ${d.printed} of ${countWords(planned)} printed`, tone: 'print' };
     }
 
     // The mark a queued label shows while a job holds it: {text, tone}.
@@ -1070,6 +1154,24 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const j = _openJobFor(key);
         if (!j) return null;
         const k = String(key);
+        // A location's set (Group 70c): its labels' copies in the job, added up.
+        const parts = k.startsWith('location:') && !j.labels.some((l) => l && keyOf(l) === k)
+            ? j.labels.filter((l) => { const p = l && partOf(keyOf(l)); return !!p && p.entry === k; }) : [];
+        if (parts.length) {
+            const pk = new Set(parts.map(keyOf));
+            const ds = (_doneCopies(j) || []).filter((x) => pk.has(x.key));
+            const sum = (f) => ds.reduce((s, x) => s + _num(x[f]), 0);
+            const f = _flight(j);
+            const agg = {
+                copies: ds.length ? sum('copies') : parts.reduce((s, l) => s + copiesOfItem(l), 0),
+                printed: sum('printed'), left_out: sum('left_out'), taken_off: sum('taken_off'),
+                stays: sum('stays'), finishing: sum('finishing'),
+            };
+            return Object.assign({
+                id: j.id, state: j.state, way: _way(j), follows: _follows(j), printer_name: j.printer_name || '',
+                counted: ds.length > 0, set: true, flight: f && pk.has(f.key) ? { copy: _num(f.copy) } : null,
+            }, agg, { mark: _setMark(j, ds.length ? agg : null, !!(f && pk.has(f.key))) });
+        }
         const d = (_doneCopies(j) || []).find((x) => x.key === k) || null;
         const lab = j.labels.find((l) => l && keyOf(l) === k);
         const f = _flight(j);
@@ -1203,15 +1305,16 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     const _ticked = (handle) => {
         const held = _heldKeys(handle);
         return (Array.isArray(handle._lpLabels) ? handle._lpLabels : [])
-            .filter((l) => !_offOf(handle).has(l.key) && !held.has(l.key));
+            .filter((l) => !_offOf(handle).has(tickKey(l)) && !held.has(tickKey(l)));
     };
-    // How many labels these pictures print, each key's copies counted (Group 70b.6).
-    const _printCount = (labels) => (labels || []).reduce((s, l) => s + copiesOfKey(l.key), 0);
-    // The keys the window drew, once each, in its order.
+    // How many labels these pictures print, each key's copies counted (Group 70b.6), a set's
+    // label its count in the set (Group 70c).
+    const _printCount = (labels) => (labels || []).reduce((s, l) => s + copiesOfLabel(l), 0);
+    // The keys the window drew, once each, in its order (a set once, for all its labels).
     const _drawnKeys = (handle) => {
         const keys = [];
         (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => {
-            if (!keys.includes(l.key)) keys.push(l.key);
+            if (!keys.includes(tickKey(l))) keys.push(tickKey(l));
         });
         return keys;
     };
@@ -1244,7 +1347,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // `first`: the first picture of its key (a place's own label, before its slots'),
     // which carries the key's tick and its copies; `on`: the key is ticked; `pictures`:
     // how many pictures its key has (a place's label and its slots').
-    function _labelHtml(lab, first, on, pictures) {
+    function _labelHtml(lab, first, on, pictures, handle) {
+        if (lab.entry) return _setLabelHtml(lab, first, on, handle);
         const base = nameOfKey(lab.key);
         const name = lab.kind === 'slot' && slotOf(lab) ? `${base} slot ${slotOf(lab)}` : base;
         const notes = [];
@@ -1276,6 +1380,41 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         </figure>`;
     }
 
+    // A label of a location's set (Group 70c): the set's first label carries the set's tick and
+    // its summary line (what prints, and what is at ×0), and each label says its own ×N.
+    function _setLabelHtml(lab, first, on, handle) {
+        const name = memberWord(lab.member);
+        const notes = [];
+        if (lab.cramped) notes.push(`A tight fit: ${sentence(lab.cramped)}`);
+        const missing = Array.isArray(lab.missing) ? lab.missing : [];
+        if (missing.length) {
+            const chars = missing.map((c) => `“${c}”`).join(' ');
+            notes.push(missing.length === 1
+                ? `${chars} isn't in the label's font, so it prints as ?.`
+                : `${chars} aren't in the label's font, so they print as ?.`);
+        }
+        const mm = Number(lab.length_mm);
+        const width = Number.isFinite(mm) && mm > 0 ? `width:${(mm * MM_REM).toFixed(2)}rem;` : '';
+        const png = typeof lab.png === 'string' && /^[A-Za-z0-9+/=]+$/.test(lab.png) ? lab.png : '';
+        const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${name}`)}" style="${width}">` : '';
+        const entry = String(lab.entry);
+        const id = entry.replace(/^location:/, '');
+        const view = (handle && handle._lpSets && handle._lpSets[entry]) || (window.labelSets || {})[id] || null;
+        const head = first
+            ? `<label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-tick="${esc(entry)}"${on ? ' checked' : ''}> `
+              + `<span class="fcc-lp-name">📍 ${esc(id)}'s label set</span></label>`
+              + (view && view.summary ? `<span class="fcc-lp-set-sum">${esc(view.summary)}</span>` : '')
+            : '';
+        const n = copiesOfLabel(lab);
+        return `<figure class="fcc-lp-label" data-lp-key="${esc(entry)}" data-lp-part="${esc(lab.key)}"${on ? '' : ' data-lp-off'}>
+            ${img}
+            <figcaption class="fcc-lp-cap">${head}<span class="fcc-lp-name fcc-lp-part-name">${esc(name)}</span>`
+            + `<span class="fcc-lp-copies" data-lp-part-copies="${esc(lab.key)}"${n > 1 ? '' : ' hidden'}>×${n}: prints ${n} copies</span>
+                ${Number.isFinite(mm) ? `<span class="fcc-lp-mm">${esc(mm.toFixed(1))} mm long</span>` : ''}
+                ${notes.map((t) => `<span class="fcc-lp-note">⚠️ ${esc(t)}</span>`).join('')}</figcaption>
+        </figure>`;
+    }
+
     function _paintBody(handle) {
         const body = _q(handle, '[data-lp-body]');
         const sub = _q(handle, '[data-lp-sub]');
@@ -1299,11 +1438,11 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const off = _offOf(handle);
         const seen = new Set();
         const pictures = new Map();
-        labels.forEach((lab) => pictures.set(lab.key, (pictures.get(lab.key) || 0) + 1));
+        labels.forEach((lab) => pictures.set(tickKey(lab), (pictures.get(tickKey(lab)) || 0) + 1));
         body.innerHTML = goneHtml + labels.map((lab) => {
-            const first = !seen.has(lab.key);
-            seen.add(lab.key);
-            return _labelHtml(lab, first, !off.has(lab.key), pictures.get(lab.key));
+            const first = !seen.has(tickKey(lab));
+            seen.add(tickKey(lab));
+            return _labelHtml(lab, first, !off.has(tickKey(lab)), pictures.get(tickKey(lab)), handle);
         }).join('')
             + (!labels.length ? '<div class="fcc-lp-error">Nothing here can be printed.</div>' : '');
         if (hint) hint.hidden = !handle._lpKeys.some((k) => String(k).startsWith('location:'));
@@ -1317,7 +1456,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const labels = Array.isArray(handle._lpLabels) ? handle._lpLabels : [];
         const on = _ticked(handle);
         // A label printed several times takes its tape that many times (Group 70b.6).
-        const cm = on.reduce((s, l) => s + (Number(l.length_mm) || 0) * copiesOfKey(l.key), 0) / 10;
+        const cm = on.reduce((s, l) => s + (Number(l.length_mm) || 0) * copiesOfLabel(l), 0) / 10;
         const all = _printCount(labels);
         const onN = _printCount(on);
         const queued = handle._lpQueued;
@@ -1395,8 +1534,21 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         if (!panel) return;
         const pictures = new Map();
         (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => pictures.set(l.key, (pictures.get(l.key) || 0) + 1));
+        // A set's labels each say their count in the set (Group 70c).
+        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).filter((l) => l && l.entry).forEach((l) => {
+            const badge = Array.from(panel.querySelectorAll('[data-lp-part-copies]'))
+                .find((b) => b.getAttribute('data-lp-part-copies') === l.key);
+            if (!badge) return;
+            const n = copiesOfLabel(l);
+            const text = `×${n}: prints ${n} copies`;
+            if (badge.textContent !== text) badge.textContent = text;
+            badge.hidden = n <= 1;
+            const fig = badge.closest('.fcc-lp-label');
+            if (fig) { if (n === 0) fig.setAttribute('data-lp-zero', ''); else fig.removeAttribute('data-lp-zero'); }
+        });
         panel.querySelectorAll('[data-lp-tick]').forEach((c) => {
             const k = c.dataset.lpTick;
+            if (k.startsWith('location:') && (handle._lpLabels || []).some((l) => l && l.entry === k)) return;
             const tick = c.closest('.fcc-lp-tick');
             const cap = tick && tick.parentNode;
             if (!cap) return;
@@ -1440,6 +1592,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         if (data && data.success === true && Array.isArray(data.labels)) {
             handle._lpLabels = data.labels;
             handle._lpGone = Array.isArray(data.gone) ? data.gone : [];
+            // What each set prints, as FCC drew it (Group 70c): its summary line.
+            handle._lpSets = data.sets && typeof data.sets === 'object' ? data.sets : {};
             // FCC's own look (the Label look setting) when the window named none; a look
             // the person picked stays theirs.
             if (!handle._lpLook && (data.look === 'r' || data.look === 'copy')) handle._lpLook = data.look;
@@ -1738,7 +1892,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // anything that doesn't instant print or gets refused by the printer or the helper
     // immediately goes into the queue." With Settings → 🖥️ This Browser → Label print buttons
     // on "Print the label at once", a 🖨️ that stands for one label (inv_queue.js's
-    // labelPrintPress) prints it straight away: the label joins the print queue first, as it
+    // labelPrintPress; never a place's, Group 70c) prints it straight away: the label joins the print queue first, as it
     // always did (and the 🏷️ Label Backlog), then FCC makes a print job of it alone on this
     // browser's label printer (the one it last printed on from the print window, else FCC's
     // only one: _startPrinter), in the Label look setting's look. So a label that doesn't

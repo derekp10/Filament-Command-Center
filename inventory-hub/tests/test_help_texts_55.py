@@ -294,6 +294,8 @@ SCRIPT_DRAWN = {
     "label-print": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-print'"),
     # Group 70b.7: the question Cancel asks on a print job being printed, the same way.
     "label-stop": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-stop-question'"),
+    # Group 70c: the kinds list opened over Edit Location, the same way.
+    "label-set-kinds": ("inv_label_sets.js", "fccCornerHelpHtml('fcc-label-set-kinds'"),
 }
 
 

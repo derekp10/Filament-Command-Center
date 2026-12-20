@@ -14,6 +14,7 @@ Base proof (52741e6): every test fails there (rows were "#57 - Spool #57").
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from test_core1_return_ejectall_js import pytestmark, run_js  # noqa: F401  (pytestmark: skip without node)
@@ -65,7 +66,11 @@ return { first, after: list(), refreshes: refreshes().map(f => f.body), filament
     assert "Prusament - Matte PLA - Lipstick Red" in after, after
     assert "#57" in after and "fcc-queue-swatch" in after and res["red"] in after, (res["red"], after)
     assert "Prusament - PETG - Jet Black" in after and "#12" in after, after
-    assert "CR-CT-2-R1 — Cart row 1" in after, after
+    # Group 70c: a location reads as its ID with its name under it on a desktop, and as
+    # "ID — name" on a phone; both are drawn (the window's width shows one), the ID kept whole.
+    text = re.sub(r"<[^>]+>", "", after)
+    assert "CR-CT-2-R1 — Cart row 1" in text, text
+    assert '<span class="fcc-q-sub">Cart row 1</span>' in after, after
     # #58 was not in the live answer: its stored text, the leading "#58" stripped.
     assert "Prusament PLA (Galaxy Black)" in after and "#58 Prusament" not in after, after
     assert res["refreshes"] == [{"spools": [57, 58]}], res["refreshes"]

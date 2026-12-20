@@ -81,6 +81,10 @@ EXPECTED_ROUTES = [
     ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's
     # Group 70b.2: the labels drawn as they print (routes_label_jobs.py).
     ("/api/labels/preview", "GET", "api_labels_preview"),
+    # Group 70c: Settings' kinds of location for label sets (routes_label_jobs.py).
+    ("/api/label_sets/kinds", "GET", "api_label_set_kinds"),
+    ("/api/label_sets/kinds", "POST", "api_label_set_kind_set"),
+    ("/api/label_sets/preview", "GET", "api_label_set_preview"),
     ("/api/labels/preview.png", "GET", "api_labels_preview_png"),
     ("/api/label_printers", "GET", "api_label_printers"),
     ("/api/label_printers", "POST", "api_label_printer_add"),
@@ -129,6 +133,7 @@ EXPECTED_ROUTES = [
     ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
     ("/api/state/queue/copies", "POST", "api_state_queue_copies"),  # Group 70b.6
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
+    ("/api/state/queue/sets", "GET", "api_state_queue_sets"),  # Group 70c: what each location set prints
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),

@@ -18,7 +18,11 @@ console.log("🚀 Loaded Module: CONFIG");
     // things"). The browser's own confirm() opened on OK, and a held Enter
     // pressed the button AND that OK: once Enter presses a focused button, one
     // long press removed or purged a tag. Resolves true only for the yes.
-    const _dangerConfirm = ({ id, title, lines, yesLabel }) => new Promise((resolve) => {
+    // Group 70c: `host` names the window it is asked over (Settings when left out: the 🛒
+    // Queue's ❌ asks over its own window), and `arm` makes its yes wait out a double
+    // click (window.armedClick: the question can open with its yes under the pointer), and
+    // a pointer's yes shields the press after it (window.fccShieldNextPress).
+    const _dangerConfirm = ({ id, title, lines, yesLabel, host: hostId, arm }) => new Promise((resolve) => {
         const body = `
             <div style="background:#181818; color:#fff; border:2px solid #dc3545; border-radius:6px;
                         width:32.5rem; max-width:92vw; display:flex; flex-direction:column;">
@@ -31,7 +35,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     <button type="button" class="btn btn-sm btn-danger fw-bold" data-dc="yes">${_esc(yesLabel)}</button>
                 </div>
             </div>`;
-        const host = document.getElementById('configModal');
+        const host = document.getElementById(hostId || 'configModal');
         let done = false;
         let handle = null;
         const onHostGone = () => answer(false);
@@ -52,7 +56,13 @@ console.log("🚀 Loaded Module: CONFIG");
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
         handle.panel.querySelector('[data-dc="no"]').addEventListener('click', () => answer(false));
-        handle.panel.querySelector('[data-dc="yes"]').addEventListener('click', () => answer(true));
+        const yes = (e) => {
+            if (arm && e && e.detail !== 0 && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            answer(true);
+        };
+        handle.panel.querySelector('[data-dc="yes"]').addEventListener('click',
+            arm && typeof window.armedClick === 'function'
+                ? window.armedClick(yes, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : yes);
     });
     // Group 70b.3: Settings' label printers ask the same way (New token…, Remove…).
     window.settingsDangerConfirm = _dangerConfirm;
@@ -92,6 +102,8 @@ console.log("🚀 Loaded Module: CONFIG");
         if (window.renderPrinterMap) window.renderPrinterMap();
         // Group 70b.3 — the label printers (inv_label_print.js).
         if (window.renderLabelPrinters) window.renderLabelPrinters();
+        // Group 70c — what a location's label set prints, kind by kind (inv_label_sets.js).
+        if (window.renderLabelSetKinds) window.renderLabelSetKinds();
         // L18 Phase 4 — wire the import/export controls (once).
         if (window.wireImportExport) window.wireImportExport();
         window.modals.configModal.show();

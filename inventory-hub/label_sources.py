@@ -17,6 +17,7 @@ import base64
 
 import config_loader  # type: ignore
 import label_render  # type: ignore
+import label_sets  # type: ignore
 import labels_csv  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
@@ -148,6 +149,21 @@ def rows_for(item, reads):
     if kind == "filament":
         rec = reads.filament(rid)
         return None if rec is None else [("filament", labels_csv.filament_label_row(rec, rid))]
+    if kind == "part":
+        # One label of a location's set (Group 70c): the location's own label, or one of its
+        # slots' labels, as the label CSVs write it.
+        got = label_sets.split_part(str(rid))
+        member = label_sets.parse_member(got[1]) if got else None
+        if member is None:
+            return None
+        lid = member[1]
+        loc = reads.location(lid)
+        name = labels_csv.location_label_name(lid, loc, ask_spoolman=False)
+        row, slots = labels_csv.location_label_rows(str(lid), name, loc)
+        if member[0] == "location":
+            return [("location", row)]
+        n = member[2]
+        return [("slot", slots[n - 1])] if loc is not None and 1 <= n <= len(slots) else None
     loc = reads.location(rid)
     name = labels_csv.location_label_name(rid, loc, ask_spoolman=False)
     row, slots = labels_csv.location_label_rows(str(rid), name, loc)
@@ -173,7 +189,8 @@ def draw(items, look_=None):
     for item in items:
         rows = rows_for(item, reads)
         if rows is None:
-            gone.append((key_of(item), "no longer in Spoolman"))
+            gone.append((key_of(item), "no longer in the locations file" if item.get("type") == "part"
+                         else "no longer in Spoolman"))
             continue
         drawn.append((item, [_draw_one(kind, row, look_) for kind, row in rows]))
     return drawn, gone

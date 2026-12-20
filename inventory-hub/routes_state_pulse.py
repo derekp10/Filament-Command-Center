@@ -36,6 +36,7 @@ import prusalink_api  # type: ignore
 import routes_locations  # type: ignore
 import routes_print_queue  # type: ignore
 import stock_report  # type: ignore
+import label_sets  # type: ignore
 import print_queue_store  # type: ignore
 import label_jobs  # type: ignore
 
@@ -182,11 +183,46 @@ def api_state_queue():
     return resp
 
 
+def _set_views(items):
+    """(views, unread words): label_sets.views of the queue's location entries (Group 70c),
+    or ({}, words) while the locations file can't be read."""
+    views = label_sets.views(items)
+    if isinstance(views.get("unread"), str):
+        return {}, views["unread"]
+    return views, None
+
+
 def _queue_answer(**more):
     items, rev = print_queue_store.snapshot()
     body = {"success": True, "queue": items, "rev": rev}
+    # What each location set prints (Group 70c), so the queue window draws a change at once.
+    body["sets"], unread = _set_views(items)
+    if unread:
+        body["sets_unread"] = unread
     body.update(more)
     return jsonify(body)
+
+
+@app.route('/api/state/queue/sets', methods=['GET'])
+def api_state_queue_sets():
+    """What each location the print queue holds prints (Group 70c): {sets: {LocationID:
+    view}}, a view being label_sets.view's {mode, members, prints, summary, gone}, each member
+    with its count. 503 in words while the locations file can't be read."""
+    items, rev = print_queue_store.snapshot()
+    views, unread = _set_views(items)
+    if unread:
+        return jsonify({"success": False, "error": "locations_unread", "msg": unread, "rev": rev}), 503
+    return jsonify({"success": True, "sets": views, "rev": rev})
+
+
+def _set_press_refusal(item):
+    """Why a location's 🖨️ press can't be taken, or None (Group 70c)."""
+    lid = item.get('id')
+    if item.get('mode') not in label_sets.MODES:
+        return "A location's print button says mode 'label' or 'set'."
+    if not isinstance(lid, str) or not lid.strip() or len(lid) > print_queue_store.MAX_ID:
+        return "Name the location to print."
+    return None
 
 
 def _queue_body():
@@ -203,8 +239,31 @@ def api_state_queue_add():
     items = body.get('items') if body is not None else None
     if not isinstance(items, list):
         return jsonify({"success": False, "error": "items must be a list"}), 400
-    added, already, refused = print_queue_store.add(items)
-    return _queue_answer(added=added, already=already, refused=refused)
+    # Group 70c: a location's 🖨️ says which button it was (`mode`: 'label' for Print Location
+    # Label, 'set' for Print its label set). A location queued already then counts the press
+    # (label_sets.press): its own label one more, or its set's labels at ×0 raised.
+    presses = [i for i in items if isinstance(i, dict) and (i.get('type') or 'spool') == 'location'
+               and i.get('mode') is not None]
+    plain = [i for i in items if not any(i is p for p in presses)]
+    for p in presses:
+        why = _set_press_refusal(p)
+        if why:
+            return jsonify({"success": False, "error": "bad_mode", "msg": why}), 400
+    added, already, refused = print_queue_store.add(plain) if plain else ([], [], 0)
+    pressed = []
+    for p in presses:
+        try:
+            got = label_sets.press(p['id'], str(p.get('display') or ''), p['mode'])
+        except label_sets.Unread as e:
+            return jsonify({"success": False, "error": "locations_unread", "msg": e.words,
+                            "added": added, "pressed": pressed}), 503
+        key = f"location:{p['id']}"
+        if got["what"] is None:
+            refused += 1
+            continue
+        (added if got["what"] == "added" else already).append(key)
+        pressed.append({"key": key, "what": got["what"], "prints": got["prints"], "added": got["added"]})
+    return _queue_answer(added=added, already=already, refused=refused, pressed=pressed)
 
 
 @app.route('/api/state/queue/remove', methods=['POST'])
@@ -251,6 +310,10 @@ def api_state_queue_copies():
     most = print_queue_store.MAX_COPIES
     if not isinstance(key, str) or not key.strip():
         return jsonify({"success": False, "error": "bad_key", "msg": "Name the queued label to change."}), 400
+    member = body.get('member')
+    entry = print_queue_store.location(key) if key.startswith('location:') else None
+    if member is not None or (entry is not None and label_sets.mode_of(entry)):
+        return _set_step(key, entry, member, more, n)
     if more is not None:
         if n is not None:
             return jsonify({"success": False, "error": "bad_copies",
@@ -280,6 +343,48 @@ def api_state_queue_copies():
         return jsonify({"success": False, "error": "not_queued",
                         "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
     return _queue_answer(copies=held, **_printing_of(key))
+
+
+def _set_step(key, entry, member, more, n):
+    """The copies route's step for a location's set (Group 70c): {key, member, add} moves one
+    of its labels by `add`, within 0 and MAX_COPIES ({key, add} with no member, its own
+    label). Answers the queue with `member`, its `count` now, `at_most` and `at_least` (a
+    step down stopped at 0)."""
+    most = print_queue_store.MAX_COPIES
+    if n is not None:
+        if member is None:
+            items, rev = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "stale_page",
+                            "msg": "This page is older than FCC: reload it (Ctrl+F5) to change how many of a "
+                                   "location's labels print.", "queue": items, "rev": rev}), 409
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": "Send add (how many more) for one label of a location's set."}), 400
+    if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": f"Add is a whole number from -{most} to {most}, never 0."}), 400
+    lid = key.partition(':')[2]
+    if member is None:
+        member = label_sets.loc_member(lid)
+    if not isinstance(member, str) or label_sets.parse_member(member) is None:
+        return jsonify({"success": False, "error": "bad_member",
+                        "msg": "Name the label of the set to change: location:SHELF-1 or slot:BOX-1:2."}), 400
+    if entry is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": "That location isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    try:
+        got = label_sets.step(lid, member, more)
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    if got is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": f"{label_sets.member_word(member)} isn't in {lid}'s label set any more.",
+                        "queue": items, "rev": rev}), 404
+    before, now = got
+    return _queue_answer(member=member, count=now, at_most=more > 0 and before >= most,
+                         at_least=more < 0 and before + more < 0,
+                         **_printing_of(label_sets.part_key(lid, member)))
 
 
 def _printing_of(key):

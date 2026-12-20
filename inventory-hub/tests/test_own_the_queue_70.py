@@ -216,6 +216,88 @@ def test_each_change_is_answered_as_fccs_own_routes_answer_it(client, store):
         _same(real, mine, (i, method, path))
 
 
+# Group 70c: a location's 🖨️ presses and its set's − and +, over a fixed tree of places.
+SET_ROWS = [
+    {"LocationID": "ROOM-1", "Name": "Room", "Type": "Room", "parent_id": None},
+    {"LocationID": "SHELF-1", "Name": "Shelf", "Type": "Wall Shelf", "parent_id": "ROOM-1"},
+    {"LocationID": "SHELF-1-S1", "Name": "Top", "Type": "Section", "parent_id": "SHELF-1"},
+    {"LocationID": "SHELF-1-S2", "Name": "Bottom", "Type": "Section", "parent_id": "SHELF-1"},
+    {"LocationID": "BOX-1", "Name": "Box", "Type": "Dryer Box", "Max Spools": "2", "parent_id": "SHELF-1-S1"},
+]
+
+SET_STEPS = [
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "display": "Box",
+                                                 "mode": "label"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "label"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "set"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "set"}]}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:2", "add": 1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "add": -1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "location:ROOM-1", "add": 1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "location:ROOM-1", "add": -5}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:9", "add": 1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "copies": 2}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:1", "copies": 2}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "nope", "add": 1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:1", "add": 11}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:SHELF-1", "member": "location:SHELF-1", "add": 1}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1", "type": "location", "display": "Shelf",
+                                                 "mode": "set"}, {"id": 57, "type": "spool"}]}, None),
+    ("GET", "/api/state/queue/sets", None, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1", "type": "location", "mode": "bogus"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "ROOM-1", "type": "location", "display": "Room",
+                                                 "counts": {"location:ROOM-1": 4}}]}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:ROOM-1", "add": 1}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:ROOM-1", "member": "location:ROOM-1", "add": 1}, None),
+    ("GET", "/api/state/queue", None, None),
+    ("UNREAD", True),
+    ("GET", "/api/state/queue/sets", None, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "label"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "set"}]}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:1", "add": 1}, None),
+    ("UNREAD", False),
+    ("POST", "/api/state/queue/remove", {"keys": ["location:BOX-1"]}, None),
+    ("GET", "/api/state/queue/sets", None, None),
+]
+
+
+def test_location_sets_are_answered_as_fccs_own_routes_answer_them(client, store, monkeypatch):
+    """Group 70c: a location's presses (its own label, then its set), the − and + on one label
+    of its set (its own, a slot, one of the places above it), the refusals, an older page's
+    location (no mode) stepped, and the locations file unread, step by step against the real
+    routes: status, body (the queue's `sets` included) and revision."""
+    import label_sets
+    unread = {"on": False}
+
+    def fake_read():
+        if unread["on"]:
+            raise label_sets.Unread(label_sets.UNREAD_WORDS)
+        return label_sets.Tree(SET_ROWS), (frozenset({"Wall Shelf"}), False)
+
+    monkeypatch.setattr(label_sets, "read", fake_read)
+    page = _Page()
+    conftest.own_the_queue(page)
+    for i, step in enumerate(SET_STEPS):
+        if step[0] == "UNREAD":
+            unread["on"] = step[1]
+            continue
+        method, path, body, raw = step
+        real = _real(client, method, path, body, raw)
+        mine = page.send(method, path, body, raw)
+        assert mine is not None, (i, path)
+        _same(real, mine, (i, method, path))
+    # The steps did what they say: BOX-1's set left the queue, SHELF-1's and ROOM-1's are in it.
+    status, body, _h = page.send("GET", "/api/state/queue/sets")
+    assert status == 200 and sorted(body["sets"]) == ["ROOM-1", "SHELF-1"]
+    shelf = {m["key"]: m["count"] for m in body["sets"]["SHELF-1"]["members"]}
+    assert shelf["location:SHELF-1"] == 0          # a Wall Shelf is left out of a set
+    assert shelf["location:SHELF-1-S1"] == shelf["location:SHELF-1-S2"] == 1
+    assert shelf["location:BOX-1"] == shelf["slot:BOX-1:1"] == shelf["slot:BOX-1:2"] == 1
+    assert shelf["location:ROOM-1"] == 0           # the place it sits in starts at ×0
+    room = {m["key"]: m["count"] for m in body["sets"]["ROOM-1"]["members"]}
+    assert room["location:ROOM-1"] == 3            # an older page's label, its copies 2, then +1
+
+
 def test_a_queue_can_start_with_labels_in_it(client, store):
     page = _Page()
     held = conftest.own_the_queue(page, [{"id": 57, "type": "spool", "display": "#57"},

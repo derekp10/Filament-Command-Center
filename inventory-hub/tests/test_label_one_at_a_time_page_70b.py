@@ -824,10 +824,16 @@ def test_the_keyboard_on_a_label_taken_off_elsewhere_stays_in_the_list(isolated_
 
 def test_a_label_taken_off_here_leaves_at_once_and_no_other_row_takes_the_keyboard(isolated_page):
     """❌ is the person's own: its row never stays as ✓ printed, and the next row's ❌ doesn't
-    take the keyboard (a second Enter would take that label off too)."""
+    take the keyboard (a second Enter would take that label off too). Since Group 70c ❌ asks
+    first, opening on Cancel."""
     page = _board(isolated_page, [dict(S57, copies=2), dict(S58)])
     _jobs(page, [_fjob(labels=[dict(S57, copies=2)], done=[_dc("spool:57", 2, printed=1)], flight=_fl(copy=2))])
     page.locator(_row("spool:57") + " [data-queue-remove]").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#fcc-queue-remove-confirm [data-dc='yes']")
+    assert page.evaluate("document.activeElement.dataset.dc || null") == "no"
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.dataset.dc || null") == "yes"
     page.keyboard.press("Enter")
     page.wait_for_function("() => window.__serverQueue.length === 1 && window.labelQueue.length === 1")
     assert page.locator(_row("spool:57")).count() == 0

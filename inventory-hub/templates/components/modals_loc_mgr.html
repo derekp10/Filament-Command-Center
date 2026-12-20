@@ -100,6 +100,29 @@
                     <label class="form-label">Max Spools (Capacity)</label>
                     <input type="number" class="form-control" id="edit-max" value="1">
                 </div>
+                <!-- Group 70c (Derek's L1): this location's own choice in a queued label set,
+                     which wins over its kind's (Settings' 📍 Location Label Sets). Filled and
+                     read by inv_label_sets.js (fillLabelSetEditor, labelSetEditorValues). -->
+                <div class="mb-3 border-top border-secondary pt-3" id="edit-label-set">
+                    <div class="fw-bold text-info mb-1">📍 In a label set</div>
+                    <div class="fcc-ls-ed-note mb-2">What this location's label starts at when a queued label set holds it.</div>
+                    <label class="form-label mb-1" for="edit-label-set-own">Its own label</label>
+                    <select class="form-select" id="edit-label-set-own">
+                        <option value="">Follow its kind</option>
+                        <option value="print">Print this one (×1)</option>
+                        <option value="leave">Leave this one out (×0)</option>
+                    </select>
+                    <div id="edit-label-set-slots-wrap" class="mt-2" hidden>
+                        <label class="form-label mb-1" for="edit-label-set-slots" id="edit-label-set-slots-label">Its slots</label>
+                        <select class="form-select" id="edit-label-set-slots">
+                            <option value="">Follow its kind</option>
+                            <option value="print">Print them (×1)</option>
+                            <option value="leave">Leave them out (×0)</option>
+                        </select>
+                    </div>
+                    <div class="fcc-ls-ed-note mt-2" id="edit-label-set-kind-line"></div>
+                    <button type="button" class="btn btn-sm btn-outline-info mt-2" id="edit-label-set-kinds">📍 Every kind's setting…</button>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" onclick="closeEdit()">Cancel</button>
@@ -117,8 +140,16 @@
                 <div id="manage-loc-qr-wrap" class="bg-white rounded me-3 cursor-pointer shadow-sm" style="width: 58px; height: 58px; display:flex; justify-content:center; align-items:center; padding: 6px;" onclick="showGlobalQrModal(document.getElementById('manage-loc-id').value)" title="Enlarge Location QR">
                      <div id="manage-loc-qr-mini"></div>
                 </div>
-                <button class="btn btn-sm btn-outline-warning fw-bold me-2"
-                    onclick="window.printCurrentLocationLabel()">🖨️ Print Location Label</button>
+                <!-- Group 70c: the two prints one above the other, each on one line, so the place's id
+                     keeps its line (side by side they squeezed it to "LR-MDB-" over "1"). -->
+                <div class="d-flex flex-column gap-1 me-2" id="manage-prints">
+                    <button class="btn btn-sm btn-outline-warning fw-bold text-nowrap"
+                        onclick="window.printCurrentLocationLabel()">🖨️ Print Location Label</button>
+                    <!-- The location with what is inside it, shown only when something is
+                         (inv_label_sets.js's refreshLocationSetButton gives its count). -->
+                    <button class="btn btn-sm btn-outline-warning fw-bold text-nowrap" id="manage-print-set" hidden
+                        onclick="window.printCurrentLocationSet()">🖨️ Print its label set</button>
+                </div>
                 <!-- Group 55.3: this window's help (help_texts.js, "location-window"). -->
                 <button type="button" class="fcc-help-btn" data-fcc-help="location-window"
                     title="How this window works (?)" aria-label="Help: how this window works">?</button>

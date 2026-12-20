@@ -118,7 +118,8 @@ window.updateManageTitle = (loc, itemArray = null) => {
             🔀 Move all →
         </button>`);
 
-    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center">📍 ${loc.LocationID} ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
+    // The place's id stays on one line (Group 70c's picture walk: "LR-MDB-" over "1").
+    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center"><span class="text-nowrap">📍 ${loc.LocationID}</span> ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
 };
 
 // Group 38.1 — two SEPARATE generation counters for in-flight `openManage`
@@ -246,6 +247,8 @@ window.openManage = (id) => {
     }
     window.updateManageTitle(loc);
     document.getElementById('manage-loc-id').value = id;
+    // Group 70c: its 🖨️ Print its label set (N), shown only when something sits inside it.
+    if (window.refreshLocationSetButton) window.refreshLocationSetButton(id);
     const input = document.getElementById('manual-spool-id');
     if (input) input.value = "";
 
@@ -2309,7 +2312,16 @@ window.printCurrentLocationLabel = () => {
     const locId = document.getElementById('manage-loc-id').value;
     if (!locId) return;
     // Group 70b.6: queued, or printed at once (Settings → 🖥️ This Browser → Label print buttons).
-    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}` });
+    // Group 70c: its own label (mode 'label'); everything inside it is in its set at ×0, which
+    // 🛒 Queue can raise.
+    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}`, mode: 'label' });
+};
+// Group 70c: 🖨️ Print its label set (N): the location with what is inside it, each label at
+// its kind's count or the location's own choice. Always to the print queue.
+window.printCurrentLocationSet = () => {
+    const locId = document.getElementById('manage-loc-id').value;
+    if (!locId) return;
+    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}`, mode: 'set' });
 };
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be
@@ -2561,6 +2573,8 @@ window.openEdit = (id) => {
         document.getElementById('edit-max').value = i['Max Spools'];
         // L271 Phase 5 — populate the explicit Parent selector + breadcrumb.
         _populateParentSelect(_locUC(id), ('parent_id' in i) ? i.parent_id : undefined);
+        // Group 70c: its own choice in a label set (inv_label_sets.js).
+        if (window.fillLabelSetEditor) window.fillLabelSetEditor(i);
         modals.locModal.show();
         // 8.1 — auto-focus the Friendly Name field (the ID is rarely
         // edited; matches vendorEditModal pattern). Select-all so the
@@ -2609,6 +2623,8 @@ window.saveLocation = () => {
         Type: _typeVal,
         "Max Spools": document.getElementById('edit-max').value
     };
+    // Group 70c: its own choice in a label set ('' follows its kind).
+    if (window.labelSetEditorValues) Object.assign(new_data, window.labelSetEditorValues());
     // L271 Phase 5 parent contract: Auto → omit parent_id (backend derives /
     // preserves); Top level → explicit null; otherwise the chosen LocationID.
     const pv = (document.getElementById('edit-parent') || {}).value;
@@ -2734,8 +2750,9 @@ const _installLocEditorEnterToSave = () => {
     // person's jump to an option, else at the first of them.
     const scanFrom = (sel, keys) => S().scanFrom(sel, keys);
     // Its `change` updates the breadcrumb and a suggested id.
-    const putSelectBack = (sel, value) => S().putBack(sel, value,
-        sel.id === 'edit-parent' ? 'Parent' : (sel.id === 'edit-type' ? 'Type' : 'The dropdown'));
+    const SELECT_NAMES = { 'edit-parent': 'Parent', 'edit-type': 'Type',
+        'edit-label-set-own': 'Its own label', 'edit-label-set-slots': 'Its slots' };
+    const putSelectBack = (sel, value) => S().putBack(sel, value, SELECT_NAMES[sel.id] || 'The dropdown');
     // The scan the accumulator sends at this Enter is the control's own keys
     // from `from`: keys typed on another control first, or a person's jump
     // just before the scan, are no part of it.
@@ -2894,6 +2911,8 @@ const _openLocModalForCreate = ({ parentId, type, max, suggestId }) => {
     document.getElementById('edit-max').value = max;
     _populateTypeSelect(type);
     _populateParentSelect('', parentId);   // undefined → Auto; a LocationID → pre-selected
+    // Group 70c: a new location follows its kind in a label set (inv_label_sets.js).
+    if (window.fillLabelSetEditor) window.fillLabelSetEditor(null);
 
     // Regenerate the suggested id when the Type changes — but ONLY in Add-child
     // mode with an untouched autogen id (never clobber a hand-typed id or an
