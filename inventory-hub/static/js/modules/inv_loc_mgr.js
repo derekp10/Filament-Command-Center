@@ -118,7 +118,8 @@ window.updateManageTitle = (loc, itemArray = null) => {
             🔀 Move all →
         </button>`);
 
-    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center">📍 ${loc.LocationID} ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
+    // The place's id stays on one line (Group 70c's picture walk: "LR-MDB-" over "1").
+    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center"><span class="text-nowrap">📍 ${loc.LocationID}</span> ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
 };
 
 // Group 38.1 — two SEPARATE generation counters for in-flight `openManage`
