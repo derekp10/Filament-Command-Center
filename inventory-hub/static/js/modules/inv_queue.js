@@ -119,7 +119,8 @@ window.addToQueue = (item, opts) => _addLabel(item, !!(opts && opts.say)).added;
 // and sometimes I just want a quick one and just do a single and not have to mess with
 // the queue"). Every 🖨️ that stands for one label calls labelPrintPress: a spool or
 // filament card's, the spool and filament windows' ➕ Queue Label, the location window's
-// 🖨️ Print Location Label, and the QR under a location list's 🖨️ LABEL. With Settings →
+// 🖨️ Print Location Label (which goes to the queue whatever the setting: Group 70c), and
+// the QR under a location list's 🖨️ LABEL. With Settings →
 // 🖥️ This Browser's Label print buttons on "Print the label at once"
 // (inv_label_print.js's labelPrintsAtOnce) it prints the label straight away
 // (labelPrintNow); otherwise, and wherever inv_label_print.js isn't loaded, it is
@@ -180,10 +181,10 @@ window.labelPrintPress = (item, opts) => {
 // label set (mode 'set': each label at its kind's count, or the location's own choice),
 // queue one entry, its set. FCC counts a press of a location queued already
 // (label_sets.press): Print Location Label adds one to its own label, Print its label set
-// raises each of its labels at ×0 to its count. With Print the label at once, Print
-// Location Label prints at once while the queue holds no entry of the location; with one
-// queued, the press counts there and says so (printing the entry would print all of its
-// set). Print its label set always goes to the queue.
+// raises each of its labels at ×0 to its count. Neither prints at once, whatever This
+// Browser's Label print buttons says (Derek at the picture walk: a place's labels are often
+// many, and wait in the queue to be checked before they print); with that setting on, the
+// toast says so.
 const _labelsWord = (n) => (n === 1 ? '1 label' : `${n} labels`);
 const _pressLocation = (item, scan) => {
     const mode = item.mode === 'set' ? 'set' : 'label';
@@ -191,11 +192,6 @@ const _pressLocation = (item, scan) => {
     const name = String(item.id);
     const display = item.display == null ? '' : String(item.display);
     const held = labelQueue.some((s) => _queueKey(s) === key);
-    if (mode === 'label' && !held && typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce()
-            && typeof window.labelPrintNow === 'function') {
-        window.labelPrintNow({ id: item.id, type: 'location', display, mode });
-        return;
-    }
     if (!held) {
         labelQueue.push({ id: item.id, type: 'location', display, mode });
         window.updateQueueUI();
@@ -211,8 +207,12 @@ const _pressLocation = (item, scan) => {
             }
             const got = (Array.isArray(data.pressed) ? data.pressed : []).find((p) => p && p.key === key) || null;
             const said = _pressWords(name, mode, got, data);
-            showToast(said.text, said.tone, said.ms);
-            if (scan) _saidFromQr(`🏷️ ${said.text}`);
+            const atOnce = typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce();
+            const text = atOnce && said.tone !== 'warning'
+                ? `${said.text} A place's labels always wait in the print queue, so you can check them first.`
+                : said.text;
+            showToast(text, said.tone, said.ms);
+            if (scan) _saidFromQr(`🏷️ ${text}`);
         });
 };
 
@@ -473,16 +473,18 @@ const _setRowsHtml = (item, index, view, done) => {
         : `<span class="fcc-q-sum fcc-q-sum-text">${_queueEsc(summary)}</span>`;
     const unread = _setsUnread ? `<span class="fcc-q-unread" role="status">⚠️ ${_queueEsc(_setsUnread)}</span>` : '';
     const hide = done ? ' style="visibility:hidden" aria-hidden="true"' : '';
-    // Folded, a set's row has no − ×N +: a note says to open it (Derek's (b) at the picture
-    // walk: a ×0 there, its own label's, read as the whole set's count, and its + as one more
-    // of the whole set). Open, its own label's − ×N + comes back, captioned. A set holding its
-    // own label alone keeps it, as a place's label did. Folded, its row is dimmed only when the
-    // set prints nothing.
+    // Folded, a set's row has no − ×N + (Derek's (b) at the picture walk: a ×0 there, its own
+    // label's, read as the whole set's count, and its + as one more of the whole set): its
+    // ✏️ Change counts opens it, as its blue line does (his (c)). Open, its own label's
+    // − ×N + comes back, captioned. A set holding its own label alone keeps it, as a place's
+    // label did. Folded, its row is dimmed only when the set prints nothing.
     const showOwn = !many || open;
     const off = (showOwn ? !!own && own.count === 0 : view.prints === 0) ? ' fcc-queue-off' : '';
     const qty = !own ? '' : (showOwn
         ? `${many ? '<span class="fcc-q-own">Its own label</span>' : ''}${_setQtyHtml(own.count, `${id}'s own label`)}`
-        : '<span class="fcc-q-hint">Click or tap the blue line to see each label and change its count.</span>');
+        : `<button type="button" class="btn btn-sm btn-outline-info fcc-q-change" data-set-change
+                onclick="queueSetToggle(this, event)"
+                title="${_queueEsc(`See each of ${id}'s labels and change how many of each print`)}">✏️ Change counts</button>`);
     let html = `
         <li class="list-group-item bg-dark text-white border-secondary fcc-queue-row fcc-queue-set${off}"
             data-queue-key="${_queueEsc(key)}" data-set-member="${_queueEsc(own ? own.key : '')}"${done ? ' data-queue-done="1"' : ''}>
@@ -651,12 +653,14 @@ const _renderQueueList = () => {
     // A label inside a set (Group 70c) is found again by its set and its label.
     const inSet = !!aRow && aRow.hasAttribute('data-set-of');
     const keep = aRow && (onRow || (a.dataset && (a.dataset.queueCopies || a.dataset.queueRemove || a.dataset.setStep
-                                                  || a.hasAttribute('data-set-toggle'))))
+                                                  || a.hasAttribute('data-set-toggle') || a.hasAttribute('data-set-change'))))
         ? { key: aRow.getAttribute(inSet ? 'data-set-of' : 'data-queue-key'),
             member: inSet ? aRow.getAttribute('data-set-member') : null,
             step: (!onRow && (a.dataset.queueCopies || a.dataset.setStep)) || null,
             stepAttr: a.dataset.setStep ? 'data-set-step' : 'data-queue-copies',
-            toggle: !onRow && a.hasAttribute('data-set-toggle'), row: onRow } : null;
+            // ✏️ Change counts gives way to the set's labels: the keyboard goes to its blue line.
+            toggle: !onRow && (a.hasAttribute('data-set-toggle') || a.hasAttribute('data-set-change')),
+            row: onRow } : null;
     _queueDrawn = rows.map(({ key, item }) => ({ key, item }));
     if (!rows.length) {
         list.innerHTML = "";
@@ -957,6 +961,11 @@ window.queueSetToggle = (btn, e) => {
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
     const key = row ? row.getAttribute('data-queue-key') : null;
     if (!key) return;
+    // ✏️ Change counts gives way to the set's own − ×N +, so the second press of a double
+    // click on it reaches nothing (the blue line stays under the pointer: its second press
+    // is the `detail` check above, and a quick click there after it still folds the set).
+    if (e && e.detail >= 1 && btn.hasAttribute('data-set-change')
+            && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
     if (_setOpen.has(key)) _setOpen.delete(key); else _setOpen.add(key);
     _renderQueueList();
 };

@@ -323,7 +323,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     font-size:var(--fcc-fs-small); }
 #queueModal .fcc-q-btnrow { display:flex; align-items:center; justify-content:flex-end; margin-top:.35rem; }
 #queueModal .fcc-q-rm-gap { display:inline-block; width:2.35rem; margin-left:.5rem; flex-shrink:0; }
-#queueModal .fcc-q-hint { min-width:0; margin:0 auto 0 var(--fcc-q-step); color:#ced4da; font-size:var(--fcc-fs-small); }
+#queueModal .fcc-q-change { margin:0 auto 0 var(--fcc-q-step); white-space:nowrap; }
 #queueModal .fcc-q-own { margin-right:.5rem; color:#ced4da; font-size:var(--fcc-fs-small); }
 #queueModal .fcc-queue-member { padding-left:calc(1rem + (var(--fcc-q-level, 1) - 1) * var(--fcc-q-step)); }
 #queueModal .fcc-q-caption { color:#ced4da; font-size:var(--fcc-fs-small); font-weight:700; }
@@ -1892,7 +1892,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     // anything that doesn't instant print or gets refused by the printer or the helper
     // immediately goes into the queue." With Settings → 🖥️ This Browser → Label print buttons
     // on "Print the label at once", a 🖨️ that stands for one label (inv_queue.js's
-    // labelPrintPress) prints it straight away: the label joins the print queue first, as it
+    // labelPrintPress; never a place's, Group 70c) prints it straight away: the label joins the print queue first, as it
     // always did (and the 🏷️ Label Backlog), then FCC makes a print job of it alone on this
     // browser's label printer (the one it last printed on from the print window, else FCC's
     // only one: _startPrinter), in the Label look setting's look. So a label that doesn't

@@ -76,8 +76,8 @@
         }, {
             title: '🖨️ Labels',
             lines: [
-                'Each 🖨️ here (a spool\'s, the QR under its 🖨️ LABEL, and 🖨️ Print Location Label) adds the label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
-                'A place in the print queue already isn\'t printed at once: its 🖨️ Print Location Label adds a copy of its own label there.',
+                'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
+                'This place\'s labels always go to the print queue, whatever that setting says, so you can check them there first. Pressed again, 🖨️ Print Location Label adds a copy of its own label.',
                 '🖨️ Print Location Label queues this place\'s own label: the labels inside it wait in its label set at ×0, which 🛒 Queue can raise.',
                 '🖨️ Print its label set (shown when something sits inside this place, with how many labels it prints) queues it with every label under it: its slots, and the places inside it with theirs.',
                 'Each starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or this place\'s own choice in Edit Location.',
@@ -295,7 +295,7 @@
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
             '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each copy leaves the queue as its printer prints it (through Windows, once the whole job has).',
-            'A 🖨️ on a spool, filament or place adds its label here, or prints it straight away when the switch at the top says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
+            'A 🖨️ on a spool or filament adds its label here, or prints it at once when the switch at the top says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print. A place\'s 🖨️ always adds it here.',
             '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
             'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
             '❌ takes one label (or a place\'s whole label set) off after asking, and 🗑️ Clear Queue takes them all off after asking (a copy being printed still finishes). 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
@@ -318,7 +318,7 @@
             when: '#queue-list-items .fcc-queue-set',
             lines: [
                 'A place you queued is its label set: its own label, its slots, the places inside it with theirs, and the places it sits in. The line under its name says what prints: press it to open the set, and again to fold it.',
-                'Folded, its row has no − ×N +: click or tap its blue line to see each label and change its count. Open, each label has its own − ×N +, from ×0 (left out) to 10, the place\'s own under its name (Its own label).',
+                'Folded, its row has no − ×N +: ✏️ Change counts (or its blue line) shows each label to change its count. Open, each label has its own − ×N +, from ×0 (left out) to 10, the place\'s own under its name (Its own label).',
                 'Each label starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or the place\'s own choice in Edit Location.',
                 'The set follows the locations file: a place added inside it later joins it.',
                 'A label counted in two places\' sets says so (also ×1 in SHELF-1\'s entry), and prints for each.',

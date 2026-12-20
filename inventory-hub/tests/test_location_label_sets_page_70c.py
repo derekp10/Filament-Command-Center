@@ -199,10 +199,10 @@ def test_a_queued_set_is_one_row_whose_summary_line_opens_it(board):
     assert toggle.get_attribute("aria-expanded") == "false"
     assert page.locator(f"{LIST} [data-set-of]").count() == 0
     assert _drawn_toasts(page, 1) == [f"Added SHELF-1's label set to the print queue: it prints {view['prints']} labels now."]
-    # Folded, its row has no − ×N +: a note says to open it (Derek's (b) at the picture walk:
-    # its own label's ×0 there read as the whole set's count), and it isn't dimmed: it prints.
+    # Folded, its row has no − ×N + (Derek's (b) at the picture walk: its own label's ×0 there
+    # read as the whole set's count) but ✏️ Change counts (his (c)), and it isn't dimmed: it prints.
     assert page.locator(SET + " .fcc-queue-copy-n").count() == 0
-    assert page.locator(SET + " .fcc-q-hint").inner_text() == "Click or tap the blue line to see each label and change its count."
+    assert page.locator(SET + " [data-set-change]").inner_text() == "✏️ Change counts"
     assert "fcc-queue-off" not in page.locator(SET).get_attribute("class")
     toggle.click()
     page.wait_for_selector(_member("location:ROOM-1"))
@@ -211,7 +211,7 @@ def test_a_queued_set_is_one_row_whose_summary_line_opens_it(board):
     assert page.locator(SET + " .fcc-q-own").inner_text() == "Its own label"
     assert page.locator(SET + " .fcc-queue-copy-n").inner_text() == "×0"
     assert "fcc-queue-off" in page.locator(SET).get_attribute("class")
-    assert page.locator(SET + " .fcc-q-hint").count() == 0
+    assert page.locator(SET + " [data-set-change]").count() == 0
     drawn = page.evaluate("""() => Array.from(document.querySelectorAll('#queue-list-items [data-set-of]')).map((r) => [
         r.getAttribute('data-set-member') || 'caption', r.style.getPropertyValue('--fcc-q-level'),
         r.querySelector('.fcc-q-guide') ? r.querySelector('.fcc-q-guide').textContent : '',
@@ -296,8 +296,47 @@ def test_a_folded_set_is_dimmed_only_when_it_prints_nothing(board):
     page.wait_for_function("() => window.labelSets['BOX-1'] && window.labelSets['BOX-1'].prints === 0")
     page.wait_for_function("(s) => document.querySelector(s).classList.contains('fcc-queue-off')", arg=box)
     page.locator(box + " [data-set-toggle]").click()
-    page.wait_for_selector(box + " .fcc-q-hint")
+    page.wait_for_selector(box + " [data-set-change]")
     assert "fcc-queue-off" in page.locator(box).get_attribute("class")
+    _no_errors(page)
+
+
+def test_change_counts_opens_the_set_and_hands_the_keyboard_to_its_blue_line(board):
+    """Derek's (c) at the picture walk: a folded set's ✏️ Change counts opens it, as its blue
+    line does. The button gives way to the set's own − ×N +, so the keyboard goes to the blue
+    line, and a double click opens the set once, its second press reaching nothing."""
+    page = board.page
+    _open_queue(page)
+    _press(page, "SHELF-1", "set")
+    change = SET + " [data-set-change]"
+    page.wait_for_selector(change)
+    page.locator(change).focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector(_member("location:ROOM-1"))
+    assert page.evaluate("() => { const a = document.activeElement; return !!a && a.hasAttribute('data-set-toggle')"
+                         " && a.getAttribute('aria-expanded'); }") == "true"
+    page.keyboard.press("Enter")                    # the blue line folds it again
+    page.wait_for_selector(change)
+    page.locator(change).dblclick()
+    page.wait_for_selector(_member("location:ROOM-1"))
+    page.wait_for_timeout(300)
+    assert page.locator(SET + " [data-set-toggle]").get_attribute("aria-expanded") == "true"
+    assert _reqs(page, "POST", "/api/state/queue/copies") == []
+    _no_errors(page)
+
+
+def test_with_print_the_label_at_once_a_places_label_still_waits_in_the_queue(board):
+    """Derek at the picture walk: a place's labels are often many and are checked before they
+    print, so its 🖨️ goes to the print queue whatever This Browser's Label print buttons says,
+    and its toast says so. (It printed at once while the place wasn't queued.)"""
+    page = board.page
+    page.evaluate("() => localStorage.setItem('fcc.labels.printButton', 'Print the label at once')")
+    assert page.evaluate("() => window.labelPrintsAtOnce()") is True
+    _press(page, "SHELF-1", "label")
+    assert _drawn_toasts(page, 1) == ["Added SHELF-1's label to the print queue. A place's labels always wait in the "
+                                      "print queue, so you can check them first."]
+    assert print_queue_store.location("location:SHELF-1")["mode"] == "label"
+    assert _reqs(page, "POST", "/api/label_jobs") == []
     _no_errors(page)
 
 
@@ -536,7 +575,7 @@ def test_the_new_surfaces_are_readable(board):
     page = board.page
     _open_queue(page)
     _press(page, "SHELF-1", "set")
-    page.wait_for_selector(SET + " .fcc-q-hint")
+    page.wait_for_selector(SET + " [data-set-change]")
     assert contrast_offenders(page.locator(LIST)) == []
     page.locator(SET + " [data-set-toggle]").click()
     page.wait_for_selector(_member("location:ROOM-1"))
