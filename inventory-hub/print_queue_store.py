@@ -31,6 +31,16 @@ up multiple"), and the queue window's − and + step it down or up by one (add_c
 copies off one by one as they print lowers what is left to print; never below 1, ❌ takes
 the label off). An older page sets the count outright (set_copies).
 
+Group 70c: a queued location is an entry with a label set (label_sets.py): its `mode`
+('label' for 🖨️ Print Location Label, 'set' for 🖨️ Print its label set; none for an entry
+an older page queued, which prints its own label and its slots at its `copies`, as before)
+and `counts`, the count the person gave each label of it ({member key: 0 to MAX_COPIES}).
+What a location's labels are is read from the locations file by label_sets, never kept
+here; this store only keeps an entry's mode and counts, and changes them under its lock
+(change_location). In a print job each label of an entry is a part, {type: 'part', id:
+'<entry>|<member>'}, an item this store cleans for label_jobs (_clean with part=True) and
+never holds in the queue itself.
+
 A file FCC can't read is never read as an empty queue and written over (weigh_stamps'
 rule): the queue reads as empty while it stays unreadable, said once in the Activity
 Log, and the first change sets the file aside (renamed .unreadable-<time>) and starts
@@ -66,10 +76,14 @@ _UNREADABLE = None               # why the file couldn't be read, while it can't
 _SAID = set()                    # (path, why) said in the Activity Log, once per process
 
 TYPES = ("spool", "filament", "location")
+PART = "part"                    # a label of a queued location's set, in a print job (Group 70c)
+LOCATION_MODES = ("label", "set")
 MAX_ITEMS = 2000                 # a malformed or runaway page can't grow it past this
 MAX_COPIES = 10                  # copies of one label in one print (Group 70b.6)
 MAX_DISPLAY = 300
 MAX_ID = 120
+MAX_PART_ID = 3 * MAX_ID + 20    # '<entry>|<member>': two ids, escaped, and a slot's number
+MAX_COUNTS = 3000                # labels one entry keeps a count of
 
 
 class StoreUnreadable(Exception):
@@ -90,13 +104,42 @@ def copies_of(item):
     return 1
 
 
-def _clean(item):
+def _clean_counts(raw):
+    """An entry's counts as FCC keeps them: {member key: whole number 0 to MAX_COPIES}."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k or len(k) > MAX_PART_ID or isinstance(v, bool):
+            continue
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        if isinstance(v, int) and 0 <= v <= MAX_COPIES:
+            out[k] = v
+            if len(out) >= MAX_COUNTS:
+                break
+    return out
+
+
+def _clean(item, part=False):
     """A queue item as FCC keeps it: {id, type, display}, and `copies` when more than
     one, or None for one that isn't a label (no id, an id that is neither a number nor
-    a short text, a type FCC doesn't print). A bool is no id (True == 1 in Python)."""
+    a short text, a type FCC doesn't print). A bool is no id (True == 1 in Python). A
+    location also keeps its `mode` and `counts` (Group 70c); with `part` (a print job's
+    labels) a part of a location's set is a label too."""
     if not isinstance(item, dict):
         return None
     kind = item.get("type") or "spool"
+    if kind == PART and part:
+        rid = item.get("id")
+        if not isinstance(rid, str) or "|" not in rid or not rid.strip() or len(rid) > MAX_PART_ID:
+            return None
+        display = item.get("display")
+        clean = {"id": rid, "type": PART, "display": ("" if display is None else str(display))[:MAX_DISPLAY]}
+        n = copies_of(item)
+        if n > 1:
+            clean["copies"] = n
+        return clean
     if kind not in TYPES:
         return None
     rid = item.get("id")
@@ -125,6 +168,12 @@ def _clean(item):
     n = copies_of(item)
     if n > 1:
         clean["copies"] = n
+    if kind == "location":
+        if item.get("mode") in LOCATION_MODES:
+            clean["mode"] = item["mode"]
+        counts = _clean_counts(item.get("counts"))
+        if counts:
+            clean["counts"] = counts
     return clean
 
 
@@ -282,6 +331,9 @@ def add(items):
             if len(queue) >= MAX_ITEMS:
                 refused += 1
                 continue
+            # A page names how a location joins (its mode); the counts are the queue's own
+            # (Group 70c: label_sets.step), never a page's.
+            clean.pop("counts", None)
             have.add(key)
             queue.append(clean)
             added.append(key)
@@ -418,6 +470,56 @@ def add_copies(key, more=1):
                 _changed()
             return before, now
     return None
+
+
+def location(key):
+    """The queued location entry `key` names, as a copy, or None (Group 70c)."""
+    with _LOCK:
+        for item in state.GLOBAL_QUEUE:
+            if isinstance(item, dict) and (item.get("type") or "spool") == "location" \
+                    and f"location:{item.get('id')}" == str(key):
+                return dict(item)
+    return None
+
+
+def change_location(key, change):
+    """Change the queued location entry `key` names under the queue's lock (Group 70c):
+    `change(entry or None)` answers (new entry or None, what). A new entry joins the end
+    of the queue (none past MAX_ITEMS: what is then None); None for an entry there takes it
+    off; one that changed replaces it in place. One revision when anything changed. A raise
+    in `change` changes nothing. Answers (what, the entry as kept now or None)."""
+    with _LOCK:
+        queue, what, entry = apply_location_change(state.GLOBAL_QUEUE, key, change)
+        if queue is not None:
+            state.GLOBAL_QUEUE = queue
+            _changed()
+        return what, entry
+
+
+def apply_location_change(queue, key, change):
+    """change_location's work on a queue list, FCC's or a test's own (conftest.own_the_queue
+    runs it on a browser test's queue): answers (the new list, or None when nothing changed;
+    what; the entry as kept now or None)."""
+    queue = list(queue)
+    at = next((i for i, item in enumerate(queue)
+               if isinstance(item, dict) and (item.get("type") or "spool") == "location"
+               and f"location:{item.get('id')}" == str(key)), None)
+    before = _clean(queue[at]) if at is not None else None
+    new, what = change(dict(before) if before is not None else None)
+    clean = _clean(new) if new is not None else None
+    if new is not None and (clean is None or clean["type"] != "location"):
+        return None, None, before
+    if clean is not None and before is None:
+        if len(queue) >= MAX_ITEMS:
+            return None, None, None
+        queue.append(clean)
+    elif clean is None and before is not None:
+        del queue[at]
+    elif clean is not None and clean != before:
+        queue[at] = clean
+    else:
+        return None, what, before
+    return queue, what, clean
 
 
 def clear():

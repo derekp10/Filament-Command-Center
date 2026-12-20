@@ -28,6 +28,7 @@ import base64
 import label_jobs  # type: ignore
 import label_raster  # type: ignore
 import label_render  # type: ignore
+import label_sets  # type: ignore
 import label_sources  # type: ignore
 import print_queue_store  # type: ignore
 import state  # type: ignore
@@ -458,6 +459,71 @@ def _preview_request():
     return items, look, scale
 
 
+def _expand_sets(items):
+    """The preview's items with each location the print queue holds as a set (Group 70c) as
+    the labels it prints: part items with their counts, each naming its `entry`. Any other
+    item stays as it is (a location from an older page prints its own label and its slots'
+    labels). Answers (items, sets: {entry key: label_sets.view}). Raises label_sets.Unread."""
+    out, sets, tree_setting, elsewhere = [], {}, None, None
+    for item in items:
+        key = label_sources.key_of(item)
+        entry = print_queue_store.location(key) if item["type"] == "location" else None
+        if not entry or not label_sets.mode_of(entry):
+            out.append(item)
+            continue
+        if tree_setting is None:
+            tree_setting = label_sets.read()
+            views = label_sets.views(print_queue_store.snapshot()[0])
+            if "unread" in views:
+                raise label_sets.Unread(views["unread"])
+        tree, sett = tree_setting
+        sets[key] = views.get(str(entry.get("id"))) or label_sets.view(entry, tree, sett, {})
+        for part in label_sets.part_items(entry, tree, sett):
+            out.append(dict(part, entry=key))
+    return out, sets
+
+
+@app.route('/api/label_sets/kinds', methods=['GET'])
+def api_label_set_kinds():
+    """⚙️ Settings' 📍 Location Label Sets (Group 70c): the kinds of location as a small
+    tree (each kind under the kind most of its locations sit in), each with how many there
+    are, what they sit in, a few of their IDs and whether a set prints them; the slots on a
+    line of their own. 503 in words while the locations file can't be read."""
+    try:
+        tree, sett = label_sets.read()
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    return _answer(kinds=label_sets.kinds_tree(tree, sett))
+
+
+@app.route('/api/label_sets/kinds', methods=['POST'])
+def api_label_set_kind_set():
+    """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): whether a location's
+    label set starts that kind's labels at ×1 or leaves them out at ×0. A location's own
+    choice in Edit Location still wins. Answers the kinds as they are now."""
+    body = _body()
+    slots = body.get('slots') is True
+    try:
+        ok, err, _sett = label_sets.set_kind(body.get('kind'), body.get('choice'), slots=slots)
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_kind",
+                        "msg": "Name a kind of location and Print or Leave out."}), 400
+    what = "Slots" if slots else str(body.get('kind')).strip()
+    if not ok:
+        state.add_log_entry(f"⚠️ Couldn't save how label sets print {state.esc(what)}: {state.esc(err or '')}",
+                            "WARNING", "ffaa00")
+        return jsonify({"success": False, "error": "not_saved",
+                        "msg": f"Couldn't save the setting for {what}: FCC couldn't write its settings file. "
+                               f"Try again in a moment."}), 500
+    how = "print ×1" if body.get('choice') == 'print' else "leave out (×0)"
+    state.add_log_entry(f"🏷️ Location label sets now {how} {state.esc(what)}.")
+    try:
+        tree, sett = label_sets.read()
+    except label_sets.Unread as e:
+        return _answer(kinds=None, msg=e.words)
+    return _answer(kinds=label_sets.kinds_tree(tree, sett))
+
+
 def _draw_refused(e):
     if isinstance(e, label_render.Unavailable):
         return jsonify({"success": False, "error": "labels_unavailable", "msg": e.words}), 503
@@ -472,15 +538,26 @@ def api_labels_preview():
     A record no longer there is listed in `gone`."""
     try:
         items, look, scale = _preview_request()
+        items, sets = _expand_sets(items)
         drawn, gone = label_sources.draw(items, look)
     except label_jobs.Refused as e:
         return _refused(e)
-    except (label_render.Unavailable, label_sources.Unread) as e:
+    except (label_render.Unavailable, label_sources.Unread, label_sets.Unread) as e:
         return _draw_refused(e)
-    labels = [dict(label_sources.describe(lab, label_render.preview_png(lab, scale)),
-                   key=label_sources.key_of(item))
-              for item, labs in drawn for lab in labs]
-    return _answer(look=look, labels=labels, gone=[{"key": k, "why": w} for k, w in gone])
+    # A label of a location's set says which entry it is (`entry`), which of its labels
+    # (`member`) and how many copies print (`copies`), so the print window draws a set under
+    # one tick (Group 70c).
+    labels = []
+    for item, labs in drawn:
+        extra = {}
+        if item.get("type") == "part":
+            got = label_sets.split_part(str(item.get("id")))
+            extra = {"entry": item.get("entry"), "member": got[1] if got else "",
+                     "copies": print_queue_store.copies_of(item)}
+        for lab in labs:
+            labels.append(dict(label_sources.describe(lab, label_render.preview_png(lab, scale)),
+                               key=label_sources.key_of(item), **extra))
+    return _answer(look=look, labels=labels, gone=[{"key": k, "why": w} for k, w in gone], sets=sets)
 
 
 @app.route('/api/labels/preview.png', methods=['GET'])

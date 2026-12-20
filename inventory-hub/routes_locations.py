@@ -32,6 +32,7 @@ import requests  # type: ignore
 
 import state  # type: ignore
 import config_loader  # type: ignore
+import label_sets  # type: ignore
 import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import logic  # type: ignore
@@ -504,6 +505,20 @@ def _api_save_location_locked(old_id, new_entry):
         else:
             new_entry['parent_id'] = locations_db.immediate_parent_for(
                 new_entry.get('LocationID'), current_list)
+    # Group 70c (Derek, 2026-12-19, L1): Edit Location's own choice for label sets, sent as
+    # `label_set` (this location's own label) and `label_set_slots` (its slots' labels):
+    # '' follows its kind, 'print' or 'leave' wins over the kind. Kept in the row's extra.
+    _own_sets = {}
+    if isinstance(new_entry, dict):
+        for _k in (label_sets.OWN, label_sets.OWN_SLOTS):
+            if _k in new_entry:
+                _v = new_entry.pop(_k)
+                _v = '' if _v is None else _v
+                if _v not in ('',) + label_sets.CHOICES:
+                    return jsonify({"success": False,
+                                    "error": "A location's label set choice is Follow its kind, Print this "
+                                             "one or Leave this one out."}), 400
+                _own_sets[_k] = _v
     # Carry forward every field the edit modal doesn't own. The modal posts only
     # LocationID/Name/Type/Max Spools (+ parent_id, handled above) and this POST
     # replaces the whole row, so anything else on the old row was silently
@@ -538,6 +553,15 @@ def _api_save_location_locked(old_id, new_entry):
                     _ex['slot_targets'] = {k: v for k, v in _ex['slot_targets'].items()
                                            if not (str(k).strip().isdigit() and int(str(k).strip()) > _max_slots)}
             new_entry['extra'] = _ex
+    if _own_sets:
+        _ex = new_entry.get('extra')
+        _ex = dict(_ex) if isinstance(_ex, dict) else {}
+        for _k, _v in _own_sets.items():
+            if _v:
+                _ex[_k] = _v
+            else:
+                _ex.pop(_k, None)
+        new_entry['extra'] = _ex
     # Hotfix 2026-09-29: a toolhead that is new here, or newly a toolhead under
     # this Printer (re-typed / re-parented), joins that printer's toolheads[]
     # when its tool number is unambiguous, so the printer status, bindings and

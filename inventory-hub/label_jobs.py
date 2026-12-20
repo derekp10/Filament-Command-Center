@@ -83,6 +83,7 @@ import threading
 import time
 
 import atomic_store
+import label_sets  # type: ignore
 import print_queue_store
 import state  # type: ignore
 
@@ -144,7 +145,8 @@ STATES = ("waiting", "taken", "printed", "failed", "cancelled", "unsure")
 OPEN_STATES = ("waiting", "taken", "unsure")
 # The label sizes: spool and filament (swatch) labels are 48.5 mm; location labels
 # (a slot's too) are 60.4 mm. One job holds one size.
-_KIND_OF_TYPE = {"spool": "spool", "filament": "spool", "location": "location"}
+_KIND_OF_TYPE = {"spool": "spool", "filament": "spool", "location": "location",
+                 "part": "location"}   # a part of a location's set prints on a location's tape (Group 70c)
 KINDS = ("spool", "location")
 JOB_KINDS = KINDS + ("mixed",)   # a job of both sizes is "mixed" (Derek's D5, 2026-12-18)
 LOOKS = ("r", "copy")    # label_render's looks: the job prints in the one its preview showed
@@ -215,7 +217,7 @@ def _clean_job(raw):
         return None
     labels, seen = [], set()
     for item in raw.get("labels") or []:
-        clean = print_queue_store._clean(item)
+        clean = print_queue_store._clean(item, part=True)
         if clean is None or _key(clean) in seen:
             continue
         seen.add(_key(clean))
@@ -455,6 +457,10 @@ def _label_word(item):
         word = f"#{item.get('id')}"
     elif kind == "filament":
         word = f"filament #{item.get('id')}"
+    elif kind == print_queue_store.PART:
+        # A label of a location's set (Group 70c): "SHELF-1", "BOX-1 slot 3".
+        got = label_sets.split_part(str(item.get("id")))
+        word = label_sets.member_word(got[1]) if got else str(item.get("id"))
     else:
         word = str(item.get("id"))
     n = print_queue_store.copies_of(item)
@@ -730,12 +736,16 @@ def public(job):
 
 
 def _busy_keys(but=None):
-    """The labels some open job holds: key -> job."""
+    """The labels some open job holds: key -> job. The entry of a part an open job holds is
+    that job's too (Group 70c): a location's set is printed by one job at a time."""
     busy = {}
     for j in _JOBS:
         if j["id"] != but and j["state"] in OPEN_STATES:
             for item in j["labels"]:
                 busy[_key(item)] = j
+                entry = label_sets.entry_of(_key(item))
+                if entry:
+                    busy[entry] = j
     return busy
 
 
@@ -858,21 +868,61 @@ def _key_name(key):
     return _label_word(_item_of(key))
 
 
+class _Counts(dict):
+    """_queue_counts' answer: a dict, and `parts_read` False while the locations file can't be
+    read (a set's parts are left out of it then, and _queued_n keeps a job's own)."""
+    parts_read = True
+
+
 def _queue_counts():
-    """{key: copies} of every label the print queue holds now."""
-    counts = {}
-    for item in print_queue_store.snapshot()[0]:
+    """{key: copies} of every label the print queue holds now: each spool's and swatch's, each
+    location entry's own copies (a job made before Group 70c holds a place that way), and
+    since Group 70c each label of a location's set, its count (0 included)."""
+    counts = _Counts()
+    items = print_queue_store.snapshot()[0]
+    for item in items:
         key = print_queue_store.key_of(item)
         if key is not None:
             counts[key] = print_queue_store.copies_of(item)
+    try:
+        counts.update(label_sets.queue_part_counts(items))
+    except label_sets.Unread:
+        counts.parts_read = False
     return counts
+
+
+def _queued_n(counts, key, fallback):
+    """How many copies of `key` the print queue wants (counts from _queue_counts): a part of a
+    set answers `fallback` while the locations file couldn't be read (a job keeps its own)."""
+    if not getattr(counts, "parts_read", True) and label_sets.entry_of(key):
+        return fallback
+    return counts.get(key, 0)
+
+
+def _still_queued(item, counts):
+    """Whether a job's label is still the print queue's to print (counts from _queue_counts):
+    its key queued and no 📄 Send writing it; a part of a set, while its entry is queued, no
+    📄 Send writes the entry, and its count is above 0 (Group 70c)."""
+    k = _key(item)
+    entry = label_sets.entry_of(k)
+    if entry:
+        return entry in counts and entry not in _SENDING and _queued_n(counts, k, 1) > 0
+    return k in counts and k not in _SENDING
 
 
 def _take_counts(counts):
     """Take {key: copies} off the print queue as printed. Answers (gone, left) as
-    take_printed does."""
-    items = [_item_of(k, n) for k, n in counts.items() if n > 0]
-    return print_queue_store.take_printed(items) if items else ([], {})
+    take_printed does. A part of a location's set lowers its label's count in the set
+    (label_sets.take_parts), and a set with nothing left to print leaves the queue."""
+    parts = {k: n for k, n in counts.items() if n > 0 and label_sets.entry_of(k)}
+    items = [_item_of(k, n) for k, n in counts.items() if n > 0 and k not in parts]
+    gone, left = print_queue_store.take_printed(items) if items else ([], {})
+    if parts:
+        more_gone, more_left = label_sets.take_parts(parts)
+        gone = list(gone) + list(more_gone)
+        left = dict(left)
+        left.update(more_left)
+    return gone, left
 
 
 def _busy(job, handed=True):
@@ -1075,7 +1125,15 @@ def _clear_out(job, strict=False):
     report again and the person presses again, never a job ended with a printed copy still
     in the queue (the review of Group 70b.7). Answers (gone, left, cleared): gone and left
     as take_printed answers them, cleared the copies cleared now as (key, copy)."""
-    newly = [r for r in _rows(job) if r["done"] and not r["cleared"]]
+    rows = _rows(job)
+    newly = [r for r in rows if r["done"] and not r["cleared"]]
+    # Group 70c (Derek's answer 5): a location's set leaves the print queue only once all of
+    # it this try holds has printed, been left out or been taken off. A stop inside it keeps
+    # the whole set queued as it was, so its labels printed before the stop are held here,
+    # never cleared one by one (one a person took off at a cancel clears as before).
+    unfinished = {label_sets.entry_of(r["key"]) for r in rows
+                  if label_sets.entry_of(r["key"]) and not (r["done"] or r["skipped"] or r["taken"])}
+    newly = [r for r in newly if r["taken"] or label_sets.entry_of(r["key"]) not in unfinished]
     if not newly:
         return [], {}, []
     before = ([list(c) for c in job["cleared"]], [list(c) for c in job["taken_off"]])
@@ -1117,14 +1175,14 @@ def _follow_queue(job, before=None):
     skipped = set(job["skipped"])
     changed = False
     for key, rows in by_key.items():
-        q = counts.get(key, 0)
+        q = _queued_n(counts, key, len(rows))
         pending = sum(1 for r in rows if r["started"])
         uncleared = sum(1 for r in rows if r["done"] and not r["cleared"] and not r["taken"])
         want = max(0, q - pending - uncleared)
         fresh = [r for r in rows if not (r["done"] or r["started"] or r["skipped"] or r["taken"])]
         for r in fresh[want:]:
             skipped.update(range(r["first"], r["first"] + r["parts"]))
-            job["skip_why"].setdefault(key, "lowered" if held.get(key, 0) > 0 else "removed")
+            job["skip_why"].setdefault(key, "lowered" if key in held else "removed")
             changed = True
     if changed:
         job["skipped"] = sorted(skipped)
@@ -1135,25 +1193,36 @@ def _take_off_rest(job, handed=True):
     """A person cancelled a printing job and took the labels it doesn't print off the print
     queue: each copy of the try neither printed, under way (with `handed`, the one its helper
     was handed next counts as under way: it has it), left out nor taken off already is left
-    out and leaves the queue. The job's file is saved first. Answers ({key: copies taken
-    off}, gone)."""
-    fresh = [r for r in _rows(job, handed)
-             if not (r["done"] or r["started"] or r["skipped"] or r["taken"] or r["cleared"])]
+    out and leaves the queue. The job's file is saved first. A location's set any of those
+    copies belong to leaves the queue whole (Group 70c), every copy of it in the try taken
+    with it, so none clears again. Answers ({key: copies taken off}, gone)."""
+    rows = _rows(job, handed)
+    fresh = [r for r in rows if not (r["done"] or r["started"] or r["skipped"] or r["taken"] or r["cleared"])]
     if not fresh:
         return {}, []
+    entries = {label_sets.entry_of(r["key"]) for r in fresh} - {None}
     before = (list(job["skipped"]), [list(c) for c in job["taken_off"]])
     skipped = set(job["skipped"])
     taken = [list(c) for c in job["taken_off"]]
-    take = {}
+    take, take_q = {}, {}
     for r in fresh:
         skipped.update(range(r["first"], r["first"] + r["parts"]))
         taken.append([r["key"], r["copy"]])
         take[r["key"]] = take.get(r["key"], 0) + 1
+        if not label_sets.entry_of(r["key"]):
+            take_q[r["key"]] = take_q.get(r["key"], 0) + 1
+    fresh_ids = {(r["key"], r["copy"]) for r in fresh}
+    for r in rows:
+        if label_sets.entry_of(r["key"]) in entries and not (r["cleared"] or r["taken"]) \
+                and (r["key"], r["copy"]) not in fresh_ids:
+            taken.append([r["key"], r["copy"]])
     job["skipped"], job["taken_off"] = sorted(skipped), taken
     if not _save_jobs():
         job["skipped"], job["taken_off"] = before
         return {}, []
-    gone, _left = _take_counts(take)
+    gone, _left = _take_counts(take_q)
+    if entries:
+        gone = list(gone) + print_queue_store.remove(sorted(entries))
     return take, gone
 
 
@@ -1163,7 +1232,10 @@ def _take_rest(job):
     took off. A job without a plan (taken before Group 70b.7) takes off its labels as it holds
     them. Answers (gone, left) as take_printed does."""
     if not job.get("plan"):
-        return print_queue_store.take_printed(job["labels"])
+        take = {}
+        for i in job["labels"]:
+            take[_key(i)] = take.get(_key(i), 0) + print_queue_store.copies_of(i)
+        return _take_counts(take)
     take = {}
     for r in _rows(job):
         if r["cleared"] or r["skipped"] or r["taken"]:
@@ -1285,6 +1357,10 @@ def _not_printed(job, tally, stays=True):
     staying = [t for t in tally if t["stays"]]
     if stays and staying:
         parts.append(f"{_stays_names(tally)} {'stays' if len(staying) == 1 else 'stay'} in the print queue")
+    if stays:
+        for entry, n in _held_sets(job):
+            parts.append(f"{_key_name(entry)}'s label set stays in the print queue as it was, the "
+                         f"{'1 label' if n == 1 else f'{n} labels'} of it that came out included")
     for t in tally:
         if t["taken_off"]:
             parts.append(f"you took {_whose(t['key'], t['printed'], t['taken_off'], t['copies'])} off the print "
@@ -1533,34 +1609,50 @@ def printing_info(key):
             if j["state"] not in OPEN_STATES:
                 continue
             item = next((i for i in j["labels"] if _key(i) == key), None)
-            if item is None:
-                continue
-            mine = print_queue_store.copies_of(item)
-            if j["state"] == "waiting":
-                if print_queue_store.readable():
-                    mine = min(mine, _queue_counts().get(key, 0))
-                return {"printing": mine, "way": "", "follows": False, "state": "waiting", "helper": 0}
-            way = j.get("way") or ""
-            helper = j.get("helper") or 0
-            if j["state"] == "unsure":
-                return {"printing": 0, "way": way, "follows": _follows(j), "state": "unsure", "helper": helper}
-            if not j.get("plan"):
-                return {"printing": mine, "way": way, "follows": False, "state": j["state"], "helper": helper}
-            rows = [r for r in _rows(j) if r["key"] == key]
-            if _follows(j):
-                pending = sum(1 for r in rows if r["started"])
-                n = pending
-                if j["state"] == "taken" and not j.get("cancel_asked"):
-                    fresh = [r for r in rows if not (r["done"] or r["started"] or r["skipped"] or r["taken"])]
-                    want = len(fresh)
-                    if print_queue_store.readable():
-                        uncleared = sum(1 for r in rows if r["done"] and not r["cleared"] and not r["taken"])
-                        want = max(0, _queue_counts().get(key, 0) - pending - uncleared)
-                    n += min(len(fresh), want)
-                return {"printing": n, "way": way, "follows": True, "state": j["state"], "helper": helper}
-            n = sum(1 for r in rows if not (r["cleared"] or r["skipped"] or r["taken"]))
-            return {"printing": n, "way": way, "follows": False, "state": j["state"], "helper": helper}
+            if item is not None:
+                return _printing_in(j, key, item)
+            # A location's set (Group 70c): the job prints its labels as parts, and says
+            # how many of them it will still print.
+            parts = [i for i in j["labels"] if label_sets.entry_of(_key(i)) == key]
+            if parts:
+                counts = _queue_counts() if print_queue_store.readable() else None
+                infos = [_printing_in(j, _key(i), i, counts) for i in parts]
+                return dict(infos[0], printing=sum(x["printing"] for x in infos))
     return {"printing": 0, "way": "", "follows": False, "state": None, "helper": 0}
+
+
+def _printing_in(j, key, item, counts=None):
+    """printing_info's answer for the open job `j`, which holds `item` (key `key`); `counts`
+    the queue's counts when the caller read them already."""
+    with _LOCK:
+        if counts is None and print_queue_store.readable():
+            counts = _queue_counts()
+        mine = print_queue_store.copies_of(item)
+        if j["state"] == "waiting":
+            if counts is not None:
+                mine = min(mine, _queued_n(counts, key, mine))
+            return {"printing": mine, "way": "", "follows": False, "state": "waiting", "helper": 0}
+        way = j.get("way") or ""
+        helper = j.get("helper") or 0
+        if j["state"] == "unsure":
+            return {"printing": 0, "way": way, "follows": _follows(j), "state": "unsure", "helper": helper}
+        if not j.get("plan"):
+            return {"printing": mine, "way": way, "follows": False, "state": j["state"], "helper": helper}
+        rows = [r for r in _rows(j) if r["key"] == key]
+        if _follows(j):
+            pending = sum(1 for r in rows if r["started"])
+            n = pending
+            if j["state"] == "taken" and not j.get("cancel_asked"):
+                fresh = [r for r in rows if not (r["done"] or r["started"] or r["skipped"] or r["taken"])]
+                want = len(fresh)
+                if counts is not None:
+                    uncleared = sum(1 for r in rows if r["done"] and not r["cleared"] and not r["taken"])
+                    want = max(0, _queued_n(counts, key, pending + uncleared + len(fresh))
+                               - pending - uncleared)
+                n += min(len(fresh), want)
+            return {"printing": n, "way": way, "follows": True, "state": j["state"], "helper": helper}
+        n = sum(1 for r in rows if not (r["cleared"] or r["skipped"] or r["taken"]))
+        return {"printing": n, "way": way, "follows": False, "state": j["state"], "helper": helper}
 
 
 # --- jobs, as each step changes them ---------------------------------------------
@@ -1648,7 +1740,8 @@ def make_jobs(printer_id, keys, look="r"):
             if clean is not None:
                 queued[_key(clean)] = clean
         busy = _busy_keys()
-        wanted, not_queued, in_job, seen = [], [], [], set()
+        units, not_queued, in_job, empty, seen = [], [], [], [], set()
+        sets = None
         for k in keys:
             if isinstance(k, bool) or not isinstance(k, (str, int)):
                 continue
@@ -1660,19 +1753,58 @@ def make_jobs(printer_id, keys, look="r"):
                 not_queued.append(k)
             elif k in busy:
                 in_job.append(k)
+            elif queued[k]["type"] == "location" and label_sets.mode_of(queued[k]):
+                # Group 70c: a queued location prints its set, each label at its count (one
+                # from an older page, with no mode, prints its own label and its slots'
+                # labels at its copies, as before).
+                if sets is None:
+                    try:
+                        sets = label_sets.read()
+                    except label_sets.Unread as e:
+                        raise Refused("locations_unread", e.words, 503)
+                parts = label_sets.part_items(queued[k], *sets)
+                if parts:
+                    units.append(parts)
+                else:
+                    empty.append(k)
             else:
-                wanted.append(queued[k])
+                units.append([queued[k]])
+        if not units and empty and not not_queued and not in_job:
+            names = _join([str(k).partition(":")[2] for k in empty])
+            raise Refused("nothing_to_print", f"Nothing to print: every label of {names} is at ×0. Raise "
+                                              f"one in 🛒 Queue to print it.", 409)
         made = []
         now = _now()
         ids = {j["id"] for j in _JOBS}
-        labels = list(wanted)
-        while labels:
+        while units:
             # A job prints MAX_LABELS_PER_JOB labels at most, each label's copies counted
-            # (Group 70b.6), whatever their sizes (Derek's D5, 2026-12-18).
+            # (Group 70b.6), whatever their sizes (Derek's D5, 2026-12-18). A location's set
+            # stays in one job when it fits one (Group 70c: a stop inside it keeps it whole);
+            # one bigger than a job fills what is left of this job, the rest going on.
             chunk, total = [], 0
-            while labels and (not chunk or total + print_queue_store.copies_of(labels[0]) <= MAX_LABELS_PER_JOB):
-                total += print_queue_store.copies_of(labels[0])
-                chunk.append(labels.pop(0))
+            while units:
+                unit = units[0]
+                size = sum(print_queue_store.copies_of(i) for i in unit)
+                if total + size <= MAX_LABELS_PER_JOB:
+                    chunk.extend(unit)
+                    total += size
+                    units.pop(0)
+                    continue
+                if chunk and size <= MAX_LABELS_PER_JOB:
+                    break
+                head, used = [], 0
+                for i in unit:
+                    n = print_queue_store.copies_of(i)
+                    if used + n > MAX_LABELS_PER_JOB - total:
+                        break
+                    head.append(i)
+                    used += n
+                if not head:
+                    break
+                chunk.extend(head)
+                total += used
+                units[0] = unit[len(head):]
+                break
             jid = "lj-" + secrets.token_hex(5)
             while jid in ids:
                 jid = "lj-" + secrets.token_hex(5)
@@ -1722,10 +1854,11 @@ def take_next(printer, flags=None):
                 _say_once("print_queue", "unreadable", QUEUE_UNREAD_TAKE_WORDS)
                 return None
             job = min(waiting, key=lambda j: j["made_at"] or 0)
-            queued = print_queue_store.keys()
+            counts = _queue_counts()
             # A label a 📄 Send is writing now is the send's (it takes it off the queue
-            # once its file is written), as a label sent before the take always was.
-            kept = [i for i in job["labels"] if _key(i) in queued and _key(i) not in _SENDING]
+            # once its file is written), as a label sent before the take always was. A part of
+            # a location's set is the queue's while its entry is and its count is above 0.
+            kept = [i for i in job["labels"] if _still_queued(i, counts)]
             if not kept:
                 job.update(state="cancelled", done_at=now,
                            words="None of its labels were in the print queue any more when its printer "
@@ -1733,8 +1866,8 @@ def take_next(printer, flags=None):
                 _save_jobs()
                 continue
             if print_queue_store.readable():
-                counts = _queue_counts()
-                kept = [_with_copies(i, min(print_queue_store.copies_of(i), counts.get(_key(i), 1)))
+                kept = [_with_copies(i, min(print_queue_store.copies_of(i),
+                                            _queued_n(counts, _key(i), print_queue_store.copies_of(i)) or 1))
                         for i in kept]
             job["labels"] = kept
             job.update(state="taken", attempt=job["attempt"] + 1, taken_at=now, heard_at=None,
@@ -1795,7 +1928,9 @@ def drop_gone(printer, jid, gone):
         if not out:
             return public(job)
         job["labels"] = [i for i in job["labels"] if _key(i) not in keys]
-        print_queue_store.remove([_key(i) for i in out])
+        # A label of a location's set isn't a queue item of its own: the set follows the
+        # locations file, so one whose location is gone has left the set already.
+        print_queue_store.remove([_key(i) for i in out if not label_sets.entry_of(_key(i))])
         whys = sorted({why for _k, why in gone})
         if not job["labels"]:
             job.update(state="cancelled", done_at=_now(),
@@ -2186,9 +2321,10 @@ def again(jid):
         # isn't printed again (the check of the review of Group 70b.7: a word whose save the
         # disk refused left it queued). A save the disk refuses changes nothing (503).
         _clear_out(job, strict=True)
-        queued = print_queue_store.keys()
+        counts = _queue_counts()
         busy = _busy_keys(but=job["id"])
-        kept = [i for i in job["labels"] if _key(i) in queued and _key(i) not in busy and _key(i) not in _SENDING]
+        kept = [i for i in job["labels"] if _still_queued(i, counts) and _key(i) not in busy
+                and (label_sets.entry_of(_key(i)) or _key(i)) not in busy]
         if not kept:
             raise Refused("nothing_left", "None of its labels are in the print queue now, or another print "
                           "job has them, so there is nothing to print again.", 409)
@@ -2198,6 +2334,18 @@ def again(jid):
         _log(f"🖨️ Printing {_count_labels(kept)} again on “{state.esc(job['printer_name'])}”: "
              f"{state.esc(_names(kept))}.")
         return public(job)
+
+
+def _held_sets(job):
+    """[(entry key, copies)] of the location sets this try printed part of and keeps whole in
+    the print queue (Group 70c, Derek's answer 5: a stop inside a set keeps all of it, so its
+    labels that came out are held, never cleared), in the order they print."""
+    held = {}
+    for r in _rows(job):
+        entry = label_sets.entry_of(r["key"])
+        if entry and r["done"] and not (r["cleared"] or r["taken"]):
+            held[entry] = held.get(entry, 0) + 1
+    return list(held.items())
 
 
 def _left_words(left):
@@ -2233,7 +2381,14 @@ def reserve_for_send(keys):
     with _LOCK:
         _ready("jobs")
         _sweep()
-        held = {_key(i) for j in _JOBS if j["state"] in ("taken", "unsure") for i in j["labels"]}
+        held = set()
+        for j in _JOBS:
+            if j["state"] in ("taken", "unsure"):
+                for i in j["labels"]:
+                    held.add(_key(i))
+                    entry = label_sets.entry_of(_key(i))
+                    if entry:
+                        held.add(entry)      # a location's set a job prints part of is the job's
         mine, theirs = [], []
         for k in keys:
             k = str(k)

@@ -27,6 +27,7 @@ import locations_db  # type: ignore
 import spoolman_api  # type: ignore
 import print_queue_store  # type: ignore
 import label_jobs  # type: ignore
+import label_sets  # type: ignore
 
 from app_core import app
 
@@ -535,6 +536,7 @@ def _print_batch(data, reserved=None):
     not_queued = []     # folded keys of labels that had left FCC's queue (from_queue)
     in_print_job = []   # folded keys of labels a label job is printing now (from_queue)
     held_how = {}       # folded key -> how its job clears it: 'copy', 'whole' or 'ask' (_in_job_words)
+    empty_sets = []     # LocationIDs of queued sets whose every label is at ×0 (Group 70c)
 
     def _answer(success, msg, **more):
         written = list(more.pop('written', []))
@@ -545,6 +547,12 @@ def _print_batch(data, reserved=None):
                 msg = (str(msg or '') + " " + _left_words(mode, not_queued)).strip()
             if in_print_job:
                 msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job, held_how)).strip()
+            if empty_sets:
+                n = len(empty_sets)
+                msg = (str(msg or '') + " " + (f"{_join(empty_sets)}'s label set prints nothing (every label of "
+                                                f"it is at ×0), so it stays in the print queue." if n == 1 else
+                                                f"The label sets of {_join(empty_sets)} print nothing (every label "
+                                                f"of them is at ×0), so they stay in the print queue.")).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -633,6 +641,7 @@ def _print_batch(data, reserved=None):
                     loc_lookup[rid] = row
 
         # --- 4. BUILD ROWS ---
+        set_tree = None     # (label_sets.Tree, its setting), once a queued set needs it
         for key in order:
             kind, item_id = key
             raw_ids = sent_as[key]
@@ -661,6 +670,26 @@ def _print_batch(data, reserved=None):
 
             # === LOCATION MODE (HYBRID LOOKUP) ===
             elif mode == 'location':
+                entry = print_queue_store.location(f"location:{item_id}") if from_queue else None
+                if entry is not None and label_sets.mode_of(entry):
+                    # Group 70c: a location queued as a set writes each of its labels at its
+                    # count (its own label, its slots', the locations in it and theirs), as a
+                    # print job prints them.
+                    if set_tree is None:
+                        set_tree = (label_sets.Tree(loc_list), label_sets.setting(cfg))
+                    printing = label_sets.parts(entry, *set_tree)
+                    if not printing:
+                        empty_sets.append(str(item_id))
+                        continue
+                    for m, n in printing:
+                        m_loc = loc_lookup.get(str(m["id"]))
+                        m_row, m_slots = location_label_rows(str(m["id"]), location_label_name(m["id"], m_loc), m_loc)
+                        if m["kind"] == "location":
+                            items_to_print.extend([m_row] * n)
+                        elif isinstance(m.get("slot"), int) and 1 <= m["slot"] <= len(m_slots):
+                            slots_to_print.extend([m_slots[m["slot"] - 1]] * n)
+                    written_ids.extend(raw_ids)
+                    continue
                 # 1. Try Local CSV, 2. Spoolman's location of that id, 3. the id itself
                 loc_data = loc_lookup.get(str(item_id))
                 name = location_label_name(item_id, loc_data)
@@ -713,7 +742,9 @@ def _print_batch(data, reserved=None):
                 msg += " " + gone_words
             return _answer(False, msg)
 
-        if not items_to_print:
+        if not items_to_print and not slots_to_print:
+            if empty_sets and not gone:
+                return _answer(True, "No location labels were written.")
             # Every label of the send is gone: nothing is left to write, and they leave
             # the queue.
             return _answer(True, f"{gone_words} No {noun} labels were written.")

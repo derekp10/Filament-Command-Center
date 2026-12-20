@@ -1286,9 +1286,15 @@ def own_the_queue(page, initial=()):
     calls this itself for a queue that starts with labels in it, before page.goto.
     Returns the held dict ({"queue": [...], "rev": n}). Not covered: 📄 Send
     (/api/print_batch_csv) still goes to dev, whose queue doesn't hold this page's labels,
-    so a send writes them as not queued; a test that sends answers the send in the page."""
+    so a send writes them as not queued; a test that sends answers the send in the page.
+    Group 70c: a location's 🖨️ press (an add with `mode`), the − and + on one label of its set
+    (copies with `member`), GET /api/state/queue/sets and the `sets` every answer carries are
+    answered by FCC's own logic too (label_sets.press_change, step_change and views, and
+    print_queue_store.apply_location_change), run on this queue, the sets read from the run's
+    copy of dev's locations file."""
     import json as _json
     import uuid as _uuid
+    import label_sets as _ls
     import print_queue_store as _pqs
 
     held = {"queue": [], "rev": 0}
@@ -1312,6 +1318,7 @@ def own_the_queue(page, initial=()):
             if len(held["queue"]) >= _pqs.MAX_ITEMS:
                 refused += 1
                 continue
+            clean.pop("counts", None)          # a set's counts are the queue's own (Group 70c)
             have.add(k)
             held["queue"].append(clean)
             added.append(k)
@@ -1329,10 +1336,83 @@ def own_the_queue(page, initial=()):
         route.fulfill(status=status, content_type="application/json", body=_json.dumps(body),
                       headers=headers)
 
+    def sets_of(queue):
+        views = _ls.views(queue)
+        if isinstance(views.get("unread"), str):
+            return {}, views["unread"]
+        return views, None
+
     def answer(route, **more):
         body = {"success": True, "queue": list(held["queue"]), "rev": rev()}
+        body["sets"], unread = sets_of(held["queue"])
+        if unread:
+            body["sets_unread"] = unread
         body.update(more)
         reply(route, body)
+
+    def change_location(k, change):
+        queue, what, entry = _pqs.apply_location_change(held["queue"], k, change)
+        if queue is not None:
+            held["queue"] = queue
+            held["rev"] += 1
+        return what, entry
+
+    def press_refusal(item):
+        lid = item.get("id")
+        if item.get("mode") not in _ls.MODES:
+            return "A location's print button says mode 'label' or 'set'."
+        if not isinstance(lid, str) or not lid.strip() or len(lid) > _pqs.MAX_ID:
+            return "Name the location to print."
+        return None
+
+    def set_step(route, k, entry, member, more, n):
+        # routes_state_pulse._set_step, on this queue.
+        most = _pqs.MAX_COPIES
+        if n is not None:
+            if member is None:
+                reply(route, {"success": False, "error": "stale_page",
+                              "msg": "This page is older than FCC: reload it (Ctrl+F5) to change how many of a "
+                                     "location's labels print.", "queue": list(held["queue"]), "rev": rev()},
+                      status=409)
+                return
+            reply(route, {"success": False, "error": "bad_copies",
+                          "msg": "Send add (how many more) for one label of a location's set."}, status=400)
+            return
+        if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
+            reply(route, {"success": False, "error": "bad_copies",
+                          "msg": f"Add is a whole number from -{most} to {most}, never 0."}, status=400)
+            return
+        lid = k.partition(":")[2]
+        if member is None:
+            member = _ls.loc_member(lid)
+        if not isinstance(member, str) or _ls.parse_member(member) is None:
+            reply(route, {"success": False, "error": "bad_member",
+                          "msg": "Name the label of the set to change: location:SHELF-1 or slot:BOX-1:2."},
+                  status=400)
+            return
+        if entry is None:
+            reply(route, {"success": False, "error": "not_queued",
+                          "msg": "That location isn't in the print queue any more.",
+                          "queue": list(held["queue"]), "rev": rev()}, status=404)
+            return
+        try:
+            tree, sett = _ls.read()
+        except _ls.Unread as e:
+            reply(route, {"success": False, "error": "locations_unread", "msg": e.words}, status=503)
+            return
+        built = _ls.step_change(lid, member, more, tree, sett)
+        what = None
+        if built is not None:
+            change, got = built
+            what, _entry = change_location(k, change)
+        if what is None:
+            reply(route, {"success": False, "error": "not_queued",
+                          "msg": f"{_ls.member_word(member)} isn't in {lid}'s label set any more.",
+                          "queue": list(held["queue"]), "rev": rev()}, status=404)
+            return
+        before, now = got["v"]
+        answer(route, member=member, count=now, at_most=more > 0 and before >= most,
+               at_least=more < 0 and before + more < 0, **_NO_JOB)
 
     def body_of(route):
         try:
@@ -1360,6 +1440,14 @@ def own_the_queue(page, initial=()):
             else:
                 route.fallback()
             return
+        if path.endswith("/api/state/queue/sets") and method == "GET":
+            views, unread = sets_of(held["queue"])
+            if unread:
+                reply(route, {"success": False, "error": "locations_unread", "msg": unread, "rev": rev()},
+                      status=503)
+            else:
+                reply(route, {"success": True, "sets": views, "rev": rev()})
+            return
         if method != "POST":
             route.fallback()
             return
@@ -1369,8 +1457,37 @@ def own_the_queue(page, initial=()):
             if not isinstance(items, list):
                 reply(route, {"success": False, "error": "items must be a list"}, status=400)
                 return
-            added, already, refused = add(items)
-            answer(route, added=added, already=already, refused=refused)
+            # routes_state_pulse.api_state_queue_add, on this queue (Group 70c's presses).
+            presses = [i for i in items if isinstance(i, dict) and (i.get("type") or "spool") == "location"
+                       and i.get("mode") is not None]
+            plain = [i for i in items if not any(i is p for p in presses)]
+            for p in presses:
+                why = press_refusal(p)
+                if why:
+                    reply(route, {"success": False, "error": "bad_mode", "msg": why}, status=400)
+                    return
+            added, already, refused = add(plain) if plain else ([], [], 0)
+            pressed = []
+            for p in presses:
+                try:
+                    tree_setting = _ls.read()
+                except _ls.Unread:
+                    tree_setting = None
+                change, result = _ls.press_change(p["id"], str(p.get("display") or ""), p["mode"], tree_setting)
+                try:
+                    what, entry = change_location(f"location:{p['id']}", change)
+                except _ls.Unread as e:
+                    reply(route, {"success": False, "error": "locations_unread", "msg": e.words,
+                                  "added": added, "pressed": pressed}, status=503)
+                    return
+                got = _ls.press_answer(what, entry, p["id"], tree_setting, result)
+                k = f"location:{p['id']}"
+                if got["what"] is None:
+                    refused += 1
+                    continue
+                (added if got["what"] == "added" else already).append(k)
+                pressed.append({"key": k, "what": got["what"], "prints": got["prints"], "added": got["added"]})
+            answer(route, added=added, already=already, refused=refused, pressed=pressed)
         elif path.endswith("/api/state/queue/remove"):
             keys = data.get("keys") if data is not None else None
             if not isinstance(keys, list):
@@ -1396,6 +1513,13 @@ def own_the_queue(page, initial=()):
             if not isinstance(k, str) or not k.strip():
                 reply(route, {"success": False, "error": "bad_key", "msg": "Name the queued label to change."},
                       status=400)
+                return
+            member = data.get("member")
+            entry = next((dict(i) for i in held["queue"]
+                          if isinstance(i, dict) and (i.get("type") or "spool") == "location"
+                          and f"location:{i.get('id')}" == k), None) if k.startswith("location:") else None
+            if member is not None or (entry is not None and _ls.mode_of(entry)):
+                set_step(route, k, entry, member, more, n)
                 return
             if more is not None:
                 # A card's 🖨️ pressed again adds one to what is held, at most `most` (Group
