@@ -493,17 +493,20 @@ def test_a_jobs_row_says_how_far_it_has_got_copy_by_copy(isolated_page):
     ])
     rows = page.locator(JOBS + " .fcc-lj-row")
     assert look_printing("Computer room", "3 labels (#57 ×3)", "1 printed, printing the 2nd", nth="2nd", of=3) in rows.nth(0).inner_text()
-    assert "2 labels (SHELF-1 ×2) · printing the 1st (slot label 3 of 5)" in rows.nth(1).inner_text()
+    first = look_printing("Computer room", "2 labels (SHELF-1 ×2)", "printing the 1st", nth="1st", of=2)
+    assert first + " (slot label 3 of 5)" in rows.nth(1).inner_text()
     # Copies FCC left out, and why.
     _jobs(page, [_fjob("j1", done=[_dc("spool:57", 3, printed=1, left_out=2, why="lowered")])])
-    assert "3 labels (#57 ×3) · 1 printed; #57's other 2 left out (its count was lowered)" in rows.nth(0).inner_text()
+    left_out = "1 printed; #57's other 2 left out (its count was lowered)"
+    assert look_printing("Computer room", "3 labels (#57 ×3)", left_out) in rows.nth(0).inner_text()
     # A cancel asked: how each way stops.
     _jobs(page, [_fjob("j1", flight=_fl(), cancel_asked=1000), _djob("j2", cancel_asked=1000)])
     assert rows.nth(0).inner_text().startswith(STOPPING)
     assert rows.nth(1).inner_text().startswith("🚫 Cancelling in Windows")
     # After its second word: the 3rd copy is the one it is on, and the two before it printed.
     _jobs(page, [_t2("j1")])
-    assert "3 labels (#57 ×3) · 2 printed, printing the 3rd" in rows.nth(0).inner_text()
+    third = look_printing("Computer room", "3 labels (#57 ×3)", "2 printed, printing the 3rd", nth="3rd", of=3)
+    assert third in rows.nth(0).inner_text()
     assert _mark(page, "spool:57") == "🖨️ printing: 3 of 3"
     assert contrast_offenders(page.locator(JOBS)) == []
     no_errors(page)

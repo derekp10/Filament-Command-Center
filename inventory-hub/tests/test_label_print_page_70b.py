@@ -550,7 +550,7 @@ def test_a_job_being_printed_says_how_far_its_helper_has_got(board):
     assert "printed so far" not in text(0), "only a job being printed says it"
     assert look_printing("Computer room", "2 labels (#57, #58)", "1 of 2 printed so far") in text(1)
     assert "printed so far" not in text(2), "no word yet: nothing said"
-    assert "1 label (#57) · 0 printed so far" in text(3)
+    assert look_printing("Computer room", "1 label (#57)", "0 printed so far") in text(3)
     assert contrast_offenders(page.locator(JOBS)) == []
     no_errors(page)
 
