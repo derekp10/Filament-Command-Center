@@ -232,6 +232,26 @@ def test_a_step_button_keeps_the_keyboard_to_the_end_of_the_labels(isolated_page
     no_errors(page)
 
 
+def test_a_long_place_id_breaks_in_its_line_and_is_measured_again_when_the_window_turns(isolated_page):
+    """A place's id is kept whole, and one longer than its line breaks in it: in the list and under
+    the label, and, left out before, in the preview's heading (a tablet held upright). Turned with
+    the window open, the preview's lines are measured again."""
+    lid = "WORKSHOP-UPSTAIRS-WALL-NORTH-SHELF-NUMBER-12"
+    page = queue_page(isolated_page, [{"id": lid, "type": "location", "display": lid, "mode": "set", "counts": {}}],
+                      labels=[_lab(f"part:{lid}|location:{lid}", kind="location", mm=60.4, qr="LOC:" + lid,
+                                   entry="location:" + lid, member="location:" + lid, copies=1)],
+                      sets={lid: _view(1, "its own label", members=[_member(lid, 1)])}, size=(820, 1180))
+    lines = """() => Object.fromEntries([['row', '.fcc-q-words'], ['caption', '.fcc-pq-cap'], ['heading', '.fcc-pq-pv-head, [data-pq-pvhead]']]
+        .map(([k, s]) => { const e = document.querySelector(s.split(', ').map((x) => '#queueModal ' + x).join(', '));
+            return [k, e.scrollWidth > e.clientWidth + 1 ? 'runs off' : (e.classList.contains('fcc-keep-whole-off') ? 'broken' : 'whole')]; }))"""
+    assert page.evaluate(lines) == {"row": "broken", "caption": "broken", "heading": "broken"}
+    page.set_viewport_size({"width": 1600, "height": 1180})         # turned: whole again where it fits
+    page.wait_for_function(f"() => {{ const l = ({lines})(); return l.caption === 'whole' && l.heading === 'whole'; }}")
+    page.set_viewport_size({"width": 820, "height": 1180})
+    page.wait_for_function(f"() => {{ const l = ({lines})(); return l.caption === 'broken' && l.heading === 'broken'; }}")
+    no_errors(page)
+
+
 def test_up_and_down_pick_the_row_above_and_below(isolated_page):
     page = queue_page(isolated_page, [S57, S58, SHELF])
     page.locator(pick("spool:57")).focus()

@@ -479,7 +479,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     // as Group 70c's rows did, so nothing runs off its row.
     function fitWords(root) {
         if (!root || typeof root.querySelectorAll !== 'function') return;
-        root.querySelectorAll('.fcc-q-words, .fcc-pq-cap').forEach((el) => {
+        root.querySelectorAll('.fcc-q-words, .fcc-pq-cap, .fcc-pq-pv-head').forEach((el) => {
             if (!el.classList) return;
             el.classList.remove('fcc-keep-whole-off');
             if (el.querySelector('.fcc-keep-whole') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
@@ -925,7 +925,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (narrow()) { pane.hidden = true; return; }
         pane.hidden = false;
         const html = previewHtml(S.picked, false);
-        if (pane._pqHtml === html) return;
+        if (pane._pqHtml === html) { fitWords(pane); return; }      // the window may have turned
         const a = document.activeElement;
         const step = a && pane.contains(a) && a.getAttribute ? a.getAttribute('data-pq-step') : null;
         pane.innerHTML = html;
@@ -1431,7 +1431,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-preview { min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:.45rem;
     border:1px solid #495057; border-radius:6px; padding:.75rem; background:#1b1e21; }
 #queueModal .fcc-pq-preview[hidden] { display:none; }
-#queueModal .fcc-pq-pv-head { color:#fff; font-size:var(--fcc-fs-row); }
+#queueModal .fcc-pq-pv-head { color:#fff; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
 #queueModal .fcc-pq-pic { margin:0; padding:.6rem; background:#fff; border-radius:6px; display:flex; justify-content:center; }
 #queueModal .fcc-pq-pic img { display:block; max-width:100%; height:auto; }
 #queueModal .fcc-pq-pic-zero img { opacity:.35; }
