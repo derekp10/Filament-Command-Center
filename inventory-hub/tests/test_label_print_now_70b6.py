@@ -346,5 +346,7 @@ def test_the_location_list_label_qr_prints_at_once_with_the_setting_on(isolated_
 def test_the_help_says_the_setting(isolated_page):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser)" in js
-    assert "Each label has a tick, all ticked when the window opens" in js
+    # The ticks (Group 70d.1: each queued row's own, in the window that prints them).
+    assert ("Each row has a tick: 🖨️ Print sends the ticked ones to the label printer chosen above (set one up in "
+            "⚙️ Settings, under 🏷️ Label Printers), and the rest stay for later.") in js
     assert json.dumps("CMD:") not in js

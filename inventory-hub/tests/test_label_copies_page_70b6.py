@@ -4,29 +4,28 @@ print queue window.
 Copies (Derek, 2026-12-16: "Being able to queue up multiple of the same label from
 within the print queue would be useful"): each row of 🛒 Queue's list has − ×N + beside
 its ❌, which set how many of that label print (POST /api/state/queue/copies, FCC's
-count; at most 10). The print window shows a label's copies ("×2: prints 2 copies") and
-counts them in its Print button and its line of tape; a 🖨️ that prints at once says
-how many copies it prints, from the job FCC made.
+count; at most 10). The window (Group 70d.1: one window lists, previews and prints the
+queue) says a label's copies under its picture too, and counts them in its Print button
+and its line of tape; a 🖨️ that prints at once says how many copies it prints, from the
+job FCC made.
 
 The switch (Derek's (b), 2026-12-16): the print queue window shows This Browser's Label
 print buttons too, one setting in two places, so the two never disagree.
 
-Hermetic: the REAL overlay_mount.js, inv_core.js, inv_config.js, inv_queue.js,
-inv_label_print.js and the help registry, in `isolated_page` (test_label_print_now_70b6's
-page), so it runs under --offline.
+Hermetic: the REAL modules and the window's own markup, in `isolated_page`
+(print_queue_page_harness.py's page), so it runs under --offline.
 """
 from __future__ import annotations
 
 from conftest import contrast_offenders
-from print_queue_page_harness import (AT_ONCE, GO, PRINTERS, QUEUE_IT, ROWS, S57, S58, SHELF, SUB, WINDOW, _at_once,
-                                      _drawn_toasts, _job, _made, _press, _toasts, _wait_toasts, no_errors, queue_page,
-                                      reqs, row as _row)
+from print_queue_page_harness import (AT_ONCE, GO, LIST, PREVIEW, PRINTERS, QUEUE_IT, ROWS, S57, S58, SHELF, SUB, WINDOW,
+                                      _at_once, _drawn_toasts, _job, _made, _press, _toasts, _wait_toasts, close_queue,
+                                      look_tape, no_errors, open_queue, pick as _pick, queue_page, reqs, row as _row,
+                                      tick as _tick)
 
-LABEL = WINDOW + " .fcc-lp-label"        # the old print window's figures (Group 70d.1 took that window away)
 
-
-def _page(isolated_page, queue, printers=(PRINTERS[0],), window_open=True):
-    return queue_page(isolated_page, queue, printers, open_=window_open)
+def _page(isolated_page, queue, printers=(PRINTERS[0],), window_open=True, jobs=None):
+    return queue_page(isolated_page, queue, printers, jobs=jobs, open_=window_open)
 
 
 def _shown(page, key):
@@ -126,28 +125,32 @@ def test_a_label_another_page_took_off_says_so(isolated_page):
     assert page.locator(ROWS).count() == 1
 
 
-# --- copies in the print window ------------------------------------------------------
+# --- copies in what the window prints --------------------------------------------------
 
-def test_the_print_window_shows_each_labels_copies_and_counts_them(isolated_page):
+def test_the_window_shows_each_labels_copies_and_counts_them(isolated_page):
+    """Group 70d.1: the print window's "×2: prints 2 copies" under a label is the row's ×2, and
+    the ×2 under the label's picture in the preview. A place an older page queued with no mode
+    prints its own label and its slots' as one, at its copies."""
     page = _page(isolated_page, [dict(S57, copies=2), dict(S58), dict(SHELF, copies=3)])
-    page.evaluate("() => window.openLabelPrint({})")
-    page.wait_for_selector(LABEL)
-    badges = page.locator(WINDOW + " .fcc-lp-copies").all_inner_texts()
-    assert badges == ["×2: prints 2 copies", "×3: its label and its slots' labels print 3 times"]
-    page.locator(WINDOW + " [data-lp-printer]").select_option("p1")
+    assert [_shown(page, k) for k in ("spool:57", "spool:58", "location:SHELF-1")] == ["×2", "×1", "×3"]
+    count = page.locator(PREVIEW + " .fcc-pq-cap-n")
+    assert count.inner_text() == "×2", "the first row's label is in the preview from the start"
+    page.locator(_pick("spool:58")).click()
+    assert count.inner_text() == "×1"
+    page.locator(_pick("location:SHELF-1")).click()
+    assert page.locator(PREVIEW + " .fcc-pq-cap-id").inner_text() == "SHELF-1" and count.inner_text() == "×3"
+    page.locator(PREVIEW + ' [data-pq-step="1"]').click()
+    assert page.locator(PREVIEW + " .fcc-pq-cap-id").inner_text() == "SHELF-1 slot 1"
+    assert count.inner_text() == "×3", "its slots' labels print as many times"
     # 57 twice, 58 once, SHELF-1 and its slot three times each.
     assert page.locator(GO).inner_text() == "🖨️ Print 9 labels"
-    sub = page.locator(SUB).inner_text()
-    assert sub.startswith("9 labels, about 50.8 cm of tape"), sub
     # Every size prints in one job (Derek's D5, 2026-12-18): one blank lead-in, but one a
     # size through Windows' driver, which prints each size as a Windows job of its own.
-    assert ("about 50.8 cm of tape plus the printer's blank lead-in (one for each label size when "
-            "its helper prints through Windows)") in sub, sub
-    page.locator(WINDOW + ' [data-lp-tick="location:SHELF-1"]').uncheck()
+    assert page.locator(SUB).inner_text() == look_tape(9, 9, 50.8, sizes=2)
+    page.locator(_tick("location:SHELF-1")).uncheck()
     assert page.locator(GO).inner_text() == "🖨️ Print 3 labels"
-    sub = page.locator(SUB).inner_text()
-    assert sub.startswith("3 of 9 labels ticked, about 14.6 cm of tape plus the printer's blank lead-in. "), \
-        "labels of one size: one lead-in either way"
+    # Labels of one size: one lead-in either way.
+    assert page.locator(SUB).inner_text() == look_tape(3, 9, 14.6, sizes=1)
     no_errors(page)
 
 
@@ -167,10 +170,8 @@ def test_print_at_once_says_how_many_copies_it_prints(isolated_page):
 
 
 def test_the_job_list_counts_and_names_copies(isolated_page):
-    page = _page(isolated_page, [dict(S57, copies=2)])
-    page.evaluate("(jobs) => { window.__ans.jobs.body.jobs = jobs; }",
-                  [_job("j1", "waiting", labels=[dict(S57, copies=2), dict(S58)])])
-    page.evaluate("() => document.getElementById('queueModal').dispatchEvent(new Event('show.bs.modal', { bubbles: true }))")
+    page = _page(isolated_page, [dict(S57, copies=2)],
+                 jobs=[_job("j1", "waiting", labels=[dict(S57, copies=2), dict(S58)])])
     page.wait_for_function("() => !document.getElementById('queue-label-jobs').hidden")
     text = page.locator("#queue-label-jobs .fcc-lj-main").inner_text()
     assert "3 labels (#57 ×2, #58)" in text, text
@@ -178,15 +179,13 @@ def test_the_job_list_counts_and_names_copies(isolated_page):
 
 def test_the_copies_are_readable(isolated_page):
     page = _page(isolated_page, [dict(S57, copies=2), dict(S58)])
-    rows = page.locator("#queue-list-items")
+    rows = page.locator(LIST)
     scored = {o.get("text", "")[:6] for o in contrast_offenders(rows, min_ratio=100)}
     assert "×2" in scored and "+" in scored, scored
+    preview = page.locator(PREVIEW)
+    assert any(o.get("text", "") == "×2" for o in contrast_offenders(preview, min_ratio=100))
+    assert contrast_offenders(preview) == []
     assert contrast_offenders(rows) == []
-    page.evaluate("() => window.openLabelPrint({})")
-    page.wait_for_selector(LABEL)
-    panel = page.locator(WINDOW + " .fcc-lp-panel")
-    assert any(o.get("text", "").startswith("×2") for o in contrast_offenders(panel, min_ratio=100))
-    assert contrast_offenders(panel) == []
 
 
 # --- the switch in the print queue window (Derek's (b)) -------------------------------
@@ -207,7 +206,9 @@ def test_the_queue_windows_switch_is_this_browsers_setting_kept_in_step_with_set
     assert page.evaluate("localStorage.getItem('fcc.labels.printButton')") == QUEUE_IT
     # Another tab of this browser changed it: the window shows it as it is now when it opens.
     page.evaluate("(v) => localStorage.setItem('fcc.labels.printButton', v)", AT_ONCE)
-    page.evaluate("() => document.getElementById('queueModal').dispatchEvent(new Event('show.bs.modal', { bubbles: true }))")
+    close_queue(page)
+    assert page.locator(PREF).input_value() == QUEUE_IT
+    open_queue(page, 1)
     assert page.locator(PREF).input_value() == AT_ONCE
     no_errors(page)
 
@@ -222,7 +223,10 @@ def test_a_scans_letters_never_move_the_queue_windows_switch(isolated_page):
 
 def test_the_queue_windows_switch_is_readable(isolated_page):
     page = _page(isolated_page, [dict(S57)])
-    box = page.locator("#queueModal .fcc-queue-printpref")
-    scored = {o.get("text", "")[:12] for o in contrast_offenders(box, min_ratio=100)}
-    assert any(t.startswith("🖨️ on spool") for t in scored) and any(t.startswith("For this bro") for t in scored), scored
+    box = page.locator(WINDOW + " .fcc-pq-controls")
+    scored = {o.get("text", "").strip()[:12] for o in contrast_offenders(box, min_ratio=100)}
+    assert any(t.startswith("🖨️ on spool") for t in scored) and any(t.startswith("Add the labe") for t in scored), scored
     assert contrast_offenders(box) == []
+    # Whose setting it is: a line under it once, its tooltip since Group 70d.1.
+    assert page.locator(PREF).get_attribute("title") == (
+        "For this browser, as in ⚙️ Settings, under 🖥️ This Browser.")
