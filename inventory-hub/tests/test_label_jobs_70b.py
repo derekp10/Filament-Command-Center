@@ -626,7 +626,9 @@ def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_sh
     assert made.status_code == 200, made.get_json()
     assert {j["look"] for j in made.get_json()["jobs"]} == {"copy"}
     assert len(made.get_json()["jobs"]) == 1, "every label size in one job (Derek's D5)"
-    first = _next_answer(client, printer).get_json()
+    # The printer's own commands keep every size in one job (D5); through Windows' driver each
+    # size is a job of its own (the review of the 70 series).
+    first = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
     assert [(lab["key"], lab["kind"]) for lab in first["labels"]] == [
         ("spool:57", "spool"), ("filament:12", "filament"),
         ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")], \
@@ -753,15 +755,21 @@ def test_a_job_whose_every_record_is_gone_is_cancelled_and_the_next_is_taken(cli
     assert states == ["cancelled", "taken"]
 
 
-def test_a_record_gone_from_a_job_of_both_sizes_leaves_the_other_size_to_print(client, records):
+@pytest.mark.parametrize("way", ["commands", "driver"])
+def test_a_record_gone_from_a_job_of_both_sizes_leaves_the_other_size_to_print(client, records, way):
+    """The printer's own commands keep every size in one job (D5). Through Windows' driver
+    each size is a job of its own (the review of the 70 series), so the spool's job, its
+    one label gone, is cancelled, and the place's is taken in its place."""
     printer = _add(client, "Computer room")
     _queue(("spool", 57), ("location", "SHELF-1"))
     _make(client, printer, "spool:57", "location:SHELF-1")
     records["gone"].add(57)
-    r = _next_answer(client, printer).get_json()
+    r = client.post("/api/label_jobs/next", json={"commands": way == "commands"},
+                    headers=_auth(printer)).get_json()
     assert [lab["key"] for lab in r["labels"]] == ["location:SHELF-1"]
     assert r["job"]["kind"] == "location", "a job's size is its labels' as they stand now"
-    assert [j["state"] for j in _jobs(client).values()] == ["taken"]
+    assert sorted(j["state"] for j in _jobs(client).values()) == (
+        ["taken"] if way == "commands" else ["cancelled", "taken"])
 
 
 def test_a_helper_hears_in_words_when_this_fcc_cant_draw_labels(client, monkeypatch):

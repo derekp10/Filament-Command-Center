@@ -242,8 +242,12 @@
             // Newer than any read still on its way, which would draw the choice from before it.
             _readSeq += 1;
             if (Array.isArray(data.kinds)) { _kinds = data.kinds; _readFailed = null; }
+            // Saved, with the list FCC couldn't read back: the row shows the choice it saved,
+            // so choosing the other one sends it (the review of the 70 series: the old choice
+            // was drawn, and choosing it sent nothing).
+            else if (k && Array.isArray(_kinds) && _kinds.includes(k)) k.choice = choice;
             const text = pickedWords(k, choice) + (typeof data.msg === 'string' && data.msg ? ` ${data.msg}` : '');
-            _paint({ kind, slots, text, tone: '' });
+            _paint({ kind, slots, text, tone: Array.isArray(data.kinds) ? '' : 'warn' });
             _editorWords();
             document.dispatchEvent(new CustomEvent('fcc:label-sets-changed', { detail: { kind, slots, choice } }));
         } else if (data && typeof data.msg === 'string') {

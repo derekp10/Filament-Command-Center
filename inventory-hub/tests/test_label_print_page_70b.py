@@ -224,8 +224,11 @@ def test_print_sends_the_keys_it_drew_to_this_browsers_printer(board):
     page.locator(GO).click()
     page.wait_for_selector(WINDOW, state="detached")
     posts = reqs(page, "POST", "/api/label_jobs")
+    # `shown`: what the window showed of each, so FCC prints nothing it didn't show (the
+    # review of the 70 series).
     assert [p["body"] for p in posts] == [
-        {"printer": "p2", "keys": ["spool:57", "spool:58", "location:SHELF-1"], "look": "r"}]
+        {"printer": "p2", "keys": ["spool:57", "spool:58", "location:SHELF-1"],
+         "shown": {"spool:57": 1, "spool:58": 1, "location:SHELF-1": 1}, "look": "r"}]
     assert page.evaluate("localStorage.getItem('fcc.labels.printer')") == "p2"
     assert page.evaluate("window.__toasts") == [{"msg": "4 labels sent to “Computer room”.", "type": "success", "ms": 4000}]
     no_errors(page)
@@ -439,7 +442,7 @@ def test_each_label_has_a_tick_and_print_sends_only_the_ticked_ones(board):
     page.locator(GO).click()
     page.wait_for_selector(WINDOW, state="detached")
     assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [
-        {"printer": "p1", "keys": ["spool:57"], "look": "r"}]
+        {"printer": "p1", "keys": ["spool:57"], "shown": {"spool:57": 1}, "look": "r"}]
     # The rest stay in the print queue: the window takes nothing off it.
     assert [i["id"] for i in page.evaluate("window.labelQueue")] == [57, 58, "SHELF-1"]
     no_errors(page)

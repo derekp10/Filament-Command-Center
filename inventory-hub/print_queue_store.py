@@ -174,6 +174,10 @@ def _clean(item, part=False):
         counts = _clean_counts(item.get("counts"))
         if counts:
             clean["counts"] = counts
+        if item.get("settle") is True:
+            # A print job took labels off it while the locations file couldn't be read
+            # (label_sets.take_parts): the next read settles it (label_sets.settle_marked).
+            clean["settle"] = True
     return clean
 
 

@@ -40,6 +40,7 @@ Python 3.9 runtime (the container image): keep syntax 3.9-safe.
 from __future__ import annotations
 
 import re
+import threading
 
 import config_loader  # type: ignore
 import locations_db  # type: ignore
@@ -315,6 +316,12 @@ def mode_of(entry):
     return m if m in MODES else ""
 
 
+def place_gone(entry, tree):
+    """Whether a queued set's place has left the locations file (deleted, or its LocationID
+    changed): a set follows the file (Derek's answer 7), so it has no label to print."""
+    return bool(mode_of(entry)) and tree.row(entry.get("id")) is None
+
+
 def defaults(entry, tree, ms, setting_=None):
     """What each member starts at under the entry's mode: {member key: count}."""
     mode = mode_of(entry)
@@ -539,6 +546,10 @@ def press_change(lid, display, mode, tree_setting):
 
     def change(item):
         if item is None:
+            # A place the locations file doesn't hold has no set to print (the review of the
+            # 70 series: it was added, said as added, and printed nothing).
+            if tree_setting is not None and tree_setting[0].row(lid) is None:
+                return None, "gone"
             return {"id": lid, "type": "location", "display": display, "mode": mode}, "added"
         if tree_setting is None:
             if mode == "label" and mode_of(item) != "set":
@@ -807,12 +818,57 @@ def take_parts(printed):
             for k, n in wanted.items():
                 if n:
                     left[part_key(lid, k)] = n
-            return dict(item, counts=dict(overrides(item), **wanted)), "taken"
+            # Marked, so the next read of the file settles it (settle_marked): one with nothing
+            # left to print then leaves the queue (the review of the 70 series: it stayed with
+            # every label at ×0, though all of it printed).
+            return dict(item, counts=dict(overrides(item), **wanted), settle=True), "taken"
 
         what, _e = print_queue_store.change_location(key, change)
         if what == "gone":
             gone.append(key)
     return gone, left
+
+
+def settle_marked():
+    """Sets a print job took labels off while the locations file couldn't be read
+    (take_parts marks them): once it reads, one with nothing left to print leaves the queue,
+    as take_parts would have taken it off, and the rest lose the mark. A set the person left
+    at ×0 carries no mark, and stays (Group 70c). Answers the entry keys that left; nothing
+    while the file still can't be read."""
+    marked = [i for i in print_queue_store.snapshot()[0] if isinstance(i, dict)
+              and (i.get("type") or "spool") == "location" and i.get("settle") is True]
+    if not marked:
+        return []
+    try:
+        tree, sett = read()
+    except Unread:
+        return []
+    gone = []
+    for e in marked:
+        lid = e.get("id")
+
+        def change(item, lid=lid):
+            if item is None or item.get("settle") is not True:
+                return item, "same"
+            ms = members(tree, lid)
+            if not any(counts(item, tree, ms, sett).values()):
+                return None, "gone"
+            kept = dict(item)
+            kept.pop("settle", None)
+            return kept, "kept"
+
+        what, _e = print_queue_store.change_location(entry_key(lid), change)
+        if what == "gone":
+            gone.append(entry_key(lid))
+    if gone:
+        names = _join([k.partition(":")[2] for k in gone])
+        try:
+            state.add_log_entry(f"🏷️ {state.esc(names)}: printed while FCC couldn't read the locations file, with "
+                                f"nothing left to print, so {'it' if len(gone) == 1 else 'they'} left the print "
+                                f"queue.", "INFO", "0dcaf0")
+        except Exception:
+            pass
+    return gone
 
 
 # --- the kinds list (⚙️ Settings, 📍 Location Label Sets) --------------------------
@@ -899,6 +955,7 @@ def kinds_tree(tree, setting_=None):
 
 
 MAX_KINDS = 200
+_KIND_LOCK = threading.Lock()
 MAX_KIND_LEN = 80
 
 
@@ -909,6 +966,13 @@ def set_kind(kind, choice, slots=False):
     error, setting now)."""
     if choice not in CHOICES:
         raise ValueError("choice")
+    # One change at a time: each reads the list, changes one kind and writes the whole list,
+    # so two kinds changed at once lost one (the review of the 70 series).
+    with _KIND_LOCK:
+        return _set_kind(kind, choice, slots)
+
+
+def _set_kind(kind, choice, slots):
     cfg = config_loader.load_config() or {}
     leave, _leave_slots = setting(cfg)
     if slots:

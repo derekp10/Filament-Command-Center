@@ -264,6 +264,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 /* A queued label's copies, its − and + in the print queue's list (Group 70b.6). */
 #queueModal .fcc-queue-copies { gap:4px; }
 #queueModal .fcc-queue-copy { min-width:2.2rem; font-weight:700; line-height:1.1; }
+#queueModal .fcc-queue-copy[aria-disabled="true"] { opacity:.65; cursor:default; }
+#queueModal .fcc-queue-copy[aria-disabled="true"]:hover { background:transparent; color:#f8f9fa; }
 #queueModal .fcc-queue-copy-n { min-width:2.4rem; text-align:center; color:#fff; font-weight:700;
     font-size:var(--fcc-fs-row); }
 @media (pointer: coarse) {
@@ -531,6 +533,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     function _leftOutWhy(j, d) {
         if (d.why === 'lowered') return 'its count was lowered';
         if (d.why === 'removed') return 'it was taken off the print queue';
+        if (d.why === 'changed') return 'its place changed in the locations file';
         const memo = `${j.id}\u0001${d.key}`;
         if (!_whyKept.has(memo)) {
             if (!Array.isArray(window.labelQueue)) return '';
@@ -1435,11 +1438,23 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             ? `<div class="fcc-lp-gone">⚠️ ${esc(gone.map((g) => `${nameOfKey(g.key)}: ${g.why}`).join('; '))}. `
               + `${gone.length === 1 ? "It won't print, and leaves" : "They won't print, and leave"} the print queue when the printer takes this job.</div>`
             : '';
+        // A queued set it draws as nothing (every label at ×0, or its place left the
+        // locations file) is said (the review of the 70 series: it went unsaid).
+        const drawnSets = new Set(labels.filter((l) => l && l.entry).map((l) => l.entry));
+        const silent = Object.keys(handle._lpSets || {}).filter((k) => !drawnSets.has(k) && handle._lpKeys.includes(k));
+        const silentHtml = silent.length
+            ? `<div class="fcc-lp-gone" data-lp-silent>⚠️ ${esc(silent.map((k) => {
+                const id = k.replace(/^location:/, '');
+                return (handle._lpSets[k] || {}).gone
+                    ? `${id} isn't in your locations file any more: Print takes its label set off the print queue`
+                    : `${id}'s label set prints nothing (every label of it is at ×0), so it stays in the print queue`;
+            }).join('; '))}.</div>`
+            : '';
         const off = _offOf(handle);
         const seen = new Set();
         const pictures = new Map();
         labels.forEach((lab) => pictures.set(tickKey(lab), (pictures.get(tickKey(lab)) || 0) + 1));
-        body.innerHTML = goneHtml + labels.map((lab) => {
+        body.innerHTML = goneHtml + silentHtml + labels.map((lab) => {
             const first = !seen.has(tickKey(lab));
             seen.add(tickKey(lab));
             return _labelHtml(lab, first, !off.has(tickKey(lab)), pictures.get(tickKey(lab)), handle);
@@ -1610,6 +1625,28 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         _focusPrint(handle);
     }
 
+    // What the window shows of the keys a press prints (the review of the 70 series: a set's
+    // label raised elsewhere while it was up printed with no picture): each set's labels drawn,
+    // {member: count} (only those above 0; a set drawn as nothing, {}), each other label its
+    // copies. FCC refuses the print when the queue holds anything else (make_jobs' `shown`).
+    function _shownOf(handle, keys) {
+        const shown = {};
+        const want = new Set(keys);
+        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => {
+            const k = tickKey(l);
+            if (!want.has(k)) return;
+            if (l.entry) {
+                const n = copiesOfLabel(l);
+                shown[k] = shown[k] || {};
+                if (n > 0 && l.member) shown[k][l.member] = n;
+            } else if (!(k in shown)) {
+                shown[k] = copiesOfLabel(l);
+            }
+        });
+        Object.keys(handle._lpSets || {}).forEach((k) => { if (want.has(k) && !(k in shown)) shown[k] = {}; });
+        return shown;
+    }
+
     async function _print(handle) {
         if (!handle || handle.busy || handle._lpDrawing || !Array.isArray(handle._lpLabels)
             || !handle._lpLabels.length || !handle._lpPrinter) return;
@@ -1623,6 +1660,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const off = _offOf(handle);
         const held = _heldKeys(handle);
         const keys = handle._lpKeys.filter((k) => !off.has(k) && !held.has(k));
+        const shown = _shownOf(handle, keys);
         handle.busy = true;
         _sync(handle);
         _paintPrinter(handle);
@@ -1631,7 +1669,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         let data = null;
         let answered = false;
         try {
-            const res = await post('/api/label_jobs', { printer, keys, look: handle._lpLook || undefined }, PRINT_TIMEOUT_MS);
+            const res = await post('/api/label_jobs', { printer, keys, shown, look: handle._lpLook || undefined },
+                PRINT_TIMEOUT_MS);
             answered = true;
             data = await res.json().catch(() => null);
         } catch (_) {
@@ -1660,6 +1699,16 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         }
         if (data && typeof data.msg === 'string') {
             toast(data.msg, 'warning', 7000);
+            if (open && data.error === 'changed') {
+                // The labels moved in the print queue while the window was up: it reads the
+                // sets' counts and draws them again, and says why, before anything prints.
+                const sets = typeof window.readLabelSets === 'function' ? window.readLabelSets() : null;
+                if (sets && typeof sets.then === 'function') await sets.catch(() => {});
+                if (handle._lpClosed) return;
+                await _draw(handle);
+                if (!handle._lpClosed) _say(handle, data.msg, 'warn');
+                return;
+            }
             if (open) {
                 _say(handle, data.msg, 'warn');
                 _paintPrinter(handle);

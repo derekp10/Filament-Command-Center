@@ -82,7 +82,23 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   the location window's help and the queue's "adds it again" words name the new button. The
   press path for a place (`labelPrintPress` with a mode, the server's press) stays for an older
   page; nothing on today's page calls it.
-- **Next:** 70d.1 (the one print window), 70d.4 (the words), 70d.5.
+- **The 70-series review's findings: fixed** (2026-12-22, before 70d.1, which rewrites the same
+  files). 26 findings, 25 confirmed, 1 refuted (page-settings-5); results in the git-ignored
+  `.captures/g70-review-2026-12-22/results.json`. Every confirmed one has a fix and a test proven
+  red on the code before it (`tests/test_review_70_series.py`, `tests/test_review_70_series_page.py`;
+  CLAUDE.md's label_jobs, label_sets, labels_csv, routes rows and the label-set bullet say what
+  changed). The one red, server-print-6 (a place queued with no mode prints whole, and a member
+  change made it a set, so its print took the set off with its copies), is fixed narrowly, the
+  reviewers' own offer: the change waits while a job holds the place whole (409 `printing_whole`).
+  A root fix (every reader taking such a place as parts) broke 12 tests of 70b.6 / 70b.7's whole
+  place copies, and 70d.1's window may settle it. server-print-1 (a Windows-driver helper's job of
+  two sizes, one printed and one failed, answered all or nothing) is fixed on FCC's side: such a
+  helper takes one size at a time, the commands way keeping D5's one job. page-settings-1 to 3
+  went with 70c's set button (70d.3); a place the file doesn't hold is refused in words instead.
+  **Claude's calls from the fixes, for the picture walk:** a set whose place left the file leaves
+  the queue at Send and Print, in words; Stop: take them off keeps a label raised after the job was
+  made; the narrow guard above; the driver's one size at a time.
+- **Next:** 70d.1 (the one print window, carrying `shown`), 70d.4 (the words), 70d.5.
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) runs from 2026-12-22 19:05: 4 reviewers by area, 4 verifiers. Each writes
   its notes as it goes in the git-ignored `.captures/g70-review-2026-12-22/<area>/`

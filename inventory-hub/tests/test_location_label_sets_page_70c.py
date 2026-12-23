@@ -254,7 +254,8 @@ def test_each_label_of_a_set_steps_its_own_count_through_fcc_and_keeps_the_keybo
     page.locator(SET + " [data-set-toggle]").click()
     room = _member("location:ROOM-1")
     page.wait_for_selector(room)
-    assert page.locator(room + ' [data-set-step="-1"]').is_disabled()
+    # At ×0 its − is off, but stays a stop for the keyboard (the review of the 70 series).
+    assert page.locator(room + ' [data-set-step="-1"]').get_attribute("aria-disabled") == "true"
     page.locator(room + ' [data-set-step="1"]').click()
     page.wait_for_function("() => document.querySelector('#queue-list-items [data-set-member=\"location:ROOM-1\"]"
                            "[data-set-of] .fcc-queue-copy-n').textContent === '×1'")
@@ -264,16 +265,21 @@ def test_each_label_of_a_set_steps_its_own_count_through_fcc_and_keeps_the_keybo
     assert _counts("SHELF-1")["location:ROOM-1"] == 1
     assert page.evaluate("""() => { const a = document.activeElement; const r = a && a.closest('[data-set-member]');
         return [a.dataset.setStep, r && r.getAttribute('data-set-member')]; }""") == ["1", "location:ROOM-1"]
-    # A section down to ×0: dimmed, its − off, the keyboard on its +.
+    # A section down to ×0: dimmed, its − off, the keyboard still on it, so a second Enter
+    # does nothing (the review of the 70 series: the keyboard went to its +, and the next
+    # Enter raised it back to ×1).
     s1 = _member("location:SHELF-1-S1")
     page.locator(s1 + ' [data-set-step="-1"]').click()
     page.wait_for_function("() => document.querySelector('#queue-list-items [data-set-member=\"location:SHELF-1-S1\"]"
                            "[data-set-of] .fcc-queue-copy-n').textContent === '×0'")
     assert "fcc-queue-off" in page.locator(s1).get_attribute("class")
-    assert page.locator(s1 + ' [data-set-step="-1"]').is_disabled()
-    page.wait_for_function("() => document.activeElement && document.activeElement.dataset.setStep === '1'")
+    assert page.locator(s1 + ' [data-set-step="-1"]').get_attribute("aria-disabled") == "true"
+    page.wait_for_function("() => document.activeElement && document.activeElement.dataset.setStep === '-1'")
     page.wait_for_function("() => window.labelSets['SHELF-1'].prints === 5")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
     assert _counts("SHELF-1")["location:SHELF-1-S1"] == 0
+    assert page.locator(s1 + " .fcc-queue-copy-n").text_content() == "×0"
     # The folded line says what prints now, in FCC's words.
     page.locator(SET + " [data-set-toggle]").click()
     page.wait_for_function("(s) => document.querySelector('#queue-list-items [data-queue-key=\"location:SHELF-1\"] "
@@ -315,6 +321,12 @@ def test_change_counts_opens_the_set_and_hands_the_keyboard_to_its_blue_line(boa
     page.wait_for_selector(_member("location:ROOM-1"))
     assert page.evaluate("() => { const a = document.activeElement; return !!a && a.hasAttribute('data-set-toggle')"
                          " && a.getAttribute('aria-expanded'); }") == "true"
+    # A double Enter's second press, on the blue line it was just handed, folds nothing (the
+    # review of the 70 series); a press after 700 ms does.
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    assert page.locator(SET + " [data-set-toggle]").get_attribute("aria-expanded") == "true"
+    page.wait_for_timeout(700)
     page.keyboard.press("Enter")                    # the blue line folds it again
     page.wait_for_selector(change)
     page.locator(change).dblclick()

@@ -233,6 +233,8 @@ const _pressWords = (name, mode, got, data) => {
     }
     if (got.what === 'more') {
         const n = window.queueSetCount(`location:${name}`, `location:${name}`);
+        // From ×0 it had no copy to add another to (the review of the 70 series).
+        if (n === 1) return ok(`Added ${name}'s own label to its label set in the print queue: it prints 1 now.`);
         return ok(`Added another copy of ${name}'s label${Number.isInteger(n) ? `: it prints ${n} now` : ''}.`);
     }
     if (got.what === 'at_most') {
@@ -449,11 +451,11 @@ const _setQtyHtml = (n, what) => {
                 aria-label="${_queueEsc(`How many of ${what} print`)}">
                 <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-set-step="-1"
                     onclick="queueSetStep(this, -1)" title="One fewer"
-                    aria-label="${_queueEsc(`One fewer of ${what}`)}"${!known || n <= 0 ? ' disabled' : ''}>−</button>
+                    aria-label="${_queueEsc(`One fewer of ${what}`)}"${!known ? ' disabled' : (n <= 0 ? ' aria-disabled="true"' : '')}>−</button>
                 <span class="fcc-queue-copy-n" title="${_queueEsc(known ? `${n === 1 ? '1 copy' : `${n} copies`} of ${what} print` : 'Not read yet')}">×${known ? n : '–'}</span>
                 <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-set-step="1"
                     onclick="queueSetStep(this, 1)" title="One more"
-                    aria-label="${_queueEsc(`One more of ${what}`)}"${!known || n >= QUEUE_MAX_COPIES ? ' disabled' : ''}>+</button>
+                    aria-label="${_queueEsc(`One more of ${what}`)}"${!known ? ' disabled' : (n >= QUEUE_MAX_COPIES ? ' aria-disabled="true"' : '')}>+</button>
             </span>`;
 };
 const _memberWhat = (m) => (m.kind === 'slot' ? `${m.id} slot ${m.slot}'s label` : `${m.id}'s label`);
@@ -477,6 +479,11 @@ const _setRowsHtml = (item, index, view, done) => {
                 onclick="queueSetToggle(this, event)" title="${_queueEsc(`${open ? 'Fold' : 'Open'} ${id}'s label set`)}">${open ? '▾' : '▸'} ${_queueEsc(summary)}</button>`
         : `<span class="fcc-q-sum fcc-q-sum-text">${_queueEsc(summary)}</span>`;
     const unread = _setsUnread ? `<span class="fcc-q-unread" role="status">⚠️ ${_queueEsc(_setsUnread)}</span>` : '';
+    // Its own label counted in another entry too says so, as each of its other labels does
+    // (Derek's answer 12; the review of the 70 series: only this row didn't).
+    const ownAlso = own && Array.isArray(own.also) ? own.also.filter((a) => a && Number(a.count) > 0) : [];
+    const ownAlsoHtml = ownAlso.length
+        ? `<span class="fcc-q-also">${_keepWhole(_queueEsc(`its own label: ${ownAlso.map((a) => `also ×${a.count} in ${a.id}'s entry`).join('; ')}`))}</span>` : '';
     const hide = done ? ' style="visibility:hidden" aria-hidden="true"' : '';
     // Folded, a set's row has no − ×N + (Derek's (b) at the picture walk: a ×0 there, its own
     // label's, read as the whole set's count, and its + as one more of the whole set): its
@@ -484,7 +491,7 @@ const _setRowsHtml = (item, index, view, done) => {
     // − ×N + comes back, captioned. A set holding its own label alone keeps it, as a place's
     // label did. Folded, its row is dimmed only when the set prints nothing.
     const showOwn = !many || open;
-    const off = (showOwn ? !!own && own.count === 0 : view.prints === 0) ? ' fcc-queue-off' : '';
+    const off = (view.prints === 0 || (showOwn && !!own && own.count === 0)) ? ' fcc-queue-off' : '';
     const qty = !own ? '' : (showOwn
         ? `${many ? '<span class="fcc-q-own">Its own label</span>' : ''}${_setQtyHtml(own.count, `${id}'s own label`)}`
         : `<button type="button" class="btn btn-sm btn-outline-info fcc-q-change" data-set-change
@@ -494,7 +501,7 @@ const _setRowsHtml = (item, index, view, done) => {
         <li class="list-group-item bg-dark text-white border-secondary fcc-queue-row fcc-queue-set${off}"
             data-queue-key="${_queueEsc(key)}" data-set-member="${_queueEsc(own ? own.key : '')}"${done ? ' data-queue-done="1"' : ''}>
             <div class="fcc-q-words"><span class="fcc-q-pin" aria-hidden="true">📍</span><span class="fcc-queue-text">${_namesHtml(id, _locName(id, own ? own.name : null))}</span></div>
-            ${toggle}${unread}${_markHtml(mark)}
+            ${toggle}${ownAlsoHtml}${unread}${_markHtml(mark)}
             <div class="fcc-q-btnrow fcc-queue-hold"${hide}>${qty}${_removeHtml(index, done, `${id}'s label set`)}</div>
         </li>`;
     if (!open) return html;
@@ -576,11 +583,11 @@ const _queueRowHtml = (item, index, done) => {
                 aria-label="${_queueEsc(`Copies of ${name}'s label`)}">
                 <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-queue-copies="-1"
                     onclick="queueCopiesStep(this, -1)" title="One copy fewer"
-                    aria-label="${_queueEsc(`One copy fewer of ${name}'s label`)}"${n <= 1 ? ' disabled' : ''}>−</button>
+                    aria-label="${_queueEsc(`One copy fewer of ${name}'s label`)}"${n <= 1 ? ' aria-disabled="true"' : ''}>−</button>
                 <span class="fcc-queue-copy-n" title="${_queueEsc(`${n === 1 ? '1 copy' : `${n} copies`} of this label`)}">×${n}</span>
                 <button type="button" class="btn btn-sm btn-outline-light fcc-queue-copy" data-queue-copies="1"
                     onclick="queueCopiesStep(this, 1)" title="One more copy"
-                    aria-label="${_queueEsc(`One more copy of ${name}'s label`)}"${n >= QUEUE_MAX_COPIES ? ' disabled' : ''}>+</button>
+                    aria-label="${_queueEsc(`One more copy of ${name}'s label`)}"${n >= QUEUE_MAX_COPIES ? ' aria-disabled="true"' : ''}>+</button>
             </span>`;
     const waitHtml = pending
         ? `<span class="fcc-q-sum fcc-q-sum-text">${_queueEsc(_setsUnread || 'Reading what its label set prints…')}</span>` : '';
@@ -758,7 +765,12 @@ document.addEventListener('show.bs.modal', (e) => {
 // copy takes each copy off as it prints, and a count this page drew a moment ago may
 // already be one less. An older FCC refuses a step down (400 bad_copies): the count the
 // page shows is sent once instead, as before.
+// A − or + at the end of its range does nothing, and keeps the keyboard (the review of the
+// 70 series: disabled, it handed the keyboard to the row's other button, and the next Enter
+// pressed that, undoing the person's last step).
+const _atEnd = (btn) => !!(btn && btn.getAttribute && btn.getAttribute('aria-disabled') === 'true');
 window.queueCopiesStep = (btn, step) => {
+    if (_atEnd(btn)) return;
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
     const key = row ? row.getAttribute('data-queue-key') : null;
     const item = key == null ? null : labelQueue.find(i => _queueKey(i) === key);
@@ -933,11 +945,24 @@ window.askRemoveFromQueue = async (index, btn) => {
     const place = (item.type || 'spool') === 'location';
     const view = place ? (window.labelSets || {})[String(item.id)] : null;
     const n = _queueCopies(item);
-    const lines = view && Number.isInteger(view.prints)
+    const lines = view && view.gone
+        ? [`${name} isn't in your locations file any more, so its label set prints nothing.`]
+        : view && Number.isInteger(view.prints)
         ? [view.prints ? `None of its labels will print (${view.summary}).` : 'It prints nothing now.',
            `🖨️ Print labels… in ${name}'s window adds it again.`]
         : [n > 1 ? `None of its ${n} copies will print.` : 'Its label won\'t print.',
            place ? `🖨️ Print labels… in ${name}'s window adds it again.` : 'Its card\'s 🖨️ adds it again.'];
+    // A print job holding it prints what its printer has whatever the queue says (the review
+    // of the 70 series: the question said none of it would print).
+    const job = typeof window.labelJobFor === 'function' ? window.labelJobFor(key) : null;
+    if (job && job.state === 'taken' && job.way === 'driver') {
+        lines[0] = 'A print job is printing it through Windows, which has its labels already, so they print anyway: '
+            + 'Cancel that job under Print jobs to stop it.';
+    } else if (job && job.state === 'taken' && job.follows && Number(job.finishing) > 0) {
+        const f = Number(job.finishing);
+        lines[0] = `A print job is printing it now: the ${f === 1 ? 'label' : `${f} labels`} its printer has already `
+            + 'still print, and the rest won\'t.';
+    }
     _askingRemove = true;
     let yes = false;
     try {
@@ -960,9 +985,16 @@ window.askRemoveFromQueue = async (index, btn) => {
     window.removeFromQueue(index, btn && btn.isConnected ? btn : null, key);
 };
 
+let _changeKeyAt = -Infinity;
 window.queueSetToggle = (btn, e) => {
     // The second click of a double click opened it and folded it again at once.
     if (e && e.detail > 1) return;
+    // So did a key's double press: ✏️ Change counts hands the keyboard to the blue line, so
+    // for 700 ms a key's press there does nothing (the review of the 70 series).
+    const byKey = !!e && e.detail === 0;
+    const now = (window.performance && performance.now) ? performance.now() : Date.now();
+    if (byKey && btn && btn.hasAttribute && btn.hasAttribute('data-set-toggle') && now - _changeKeyAt < 700) return;
+    if (byKey && btn && btn.hasAttribute && btn.hasAttribute('data-set-change')) _changeKeyAt = now;
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
     const key = row ? row.getAttribute('data-queue-key') : null;
     if (!key) return;
@@ -978,6 +1010,7 @@ window.queueSetToggle = (btn, e) => {
 // One label of a set one more or one fewer (its − and +), as FCC keeps it: the page shows
 // the new count at once, and FCC's answer is its queue and the set's view.
 window.queueSetStep = (btn, step) => {
+    if (_atEnd(btn)) return;
     const row = btn && btn.closest ? btn.closest('[data-set-member]') : null;
     if (!row) return;
     const key = row.getAttribute('data-set-of') || row.getAttribute('data-queue-key');
@@ -1329,6 +1362,11 @@ let _setsUnread = '';
 let _setsRev = null;
 const _adoptSets = (data) => {
     if (!data || typeof data !== 'object') return false;
+    // Only an answer that carries the sets, or says they couldn't be read, says anything of
+    // them: a refusal's queue and revision alone wiped every set's view (the review of the 70
+    // series).
+    const hasSets = !!(data.sets && typeof data.sets === 'object' && !Array.isArray(data.sets));
+    if (!hasSets && typeof data.sets_unread !== 'string' && data.error !== 'locations_unread') return false;
     const rev = _parseQueueRev(data.rev);
     if (rev && _setsRev && rev.boot === _setsRev.boot && rev.n < _setsRev.n) return false;
     if (rev) _setsRev = rev;

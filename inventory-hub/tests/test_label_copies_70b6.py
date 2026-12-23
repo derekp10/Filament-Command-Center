@@ -184,7 +184,9 @@ def test_a_job_prints_each_label_as_many_times_as_it_was_queued(client, logs):
     (job,) = made["jobs"]
     assert [(lab["id"], lab.get("copies")) for lab in job["labels"]] == [(57, 2), (12, None), ("DRYBOX-1", 2)], \
         "every label size in one job (Derek's D5, 2026-12-18)"
-    first = _next_answer(client, printer).get_json()
+    # The printer's own commands keep every size in one job (D5); through Windows' driver each
+    # size is a job of its own (the review of the 70 series).
+    first = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
     assert [(lab["key"], lab["kind"]) for lab in first["labels"]] == [
         ("spool:57", "spool"), ("spool:57", "spool"), ("filament:12", "filament")] + [
         ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")] * 2, \

@@ -191,14 +191,20 @@ def api_label_jobs_make():
     if look is None:
         look = label_sources.look()
     try:
-        made, not_queued, in_job = label_jobs.make_jobs(body.get('printer'), body.get('keys'), look)
+        made, not_queued, in_job, sets_out = label_jobs.make_jobs(body.get('printer'), body.get('keys'), look,
+                                                                  shown=body.get('shown'))
     except label_jobs.Refused as e:
         return _refused(e)
     msg = _made_words(made, not_queued, in_job)
+    # The queued sets it left out, said (the review of the 70 series: a set at ×0, or whose
+    # place left the locations file, was dropped without a word).
+    skipped = label_jobs.set_skip_words(sets_out["empty"], sets_out["gone"])
+    if skipped:
+        msg = f"{msg} {skipped}".strip()
     if not made:
         return jsonify({"success": False, "error": "nothing_to_print", "msg": msg,
-                        "not_queued": not_queued, "in_job": in_job}), 409
-    return _answer(jobs=made, not_queued=not_queued, in_job=in_job, msg=msg)
+                        "not_queued": not_queued, "in_job": in_job, "sets_left_out": sets_out}), 409
+    return _answer(jobs=made, not_queued=not_queued, in_job=in_job, sets_left_out=sets_out, msg=msg)
 
 
 @app.route('/api/label_jobs/<jid>/cancel', methods=['POST'])

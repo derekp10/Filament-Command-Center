@@ -528,7 +528,11 @@
             }
             if (_w !== w) return;
             if (!data || !Array.isArray(data.members) || !data.members.length) {
-                w.error = (data && data.msg) || `FCC didn't answer, so ${w.id}'s labels couldn't be read. Close this and try again in a moment.`;
+                // A place the locations file doesn't hold (Unknown, Unassigned, a room FCC made up
+                // from Spoolman's locations) has no labels to draw, and nothing is queued.
+                w.error = data && data.error === 'not_found'
+                    ? `${w.id} isn't in your locations file, so FCC has no labels to draw for it.`
+                    : (data && data.msg) || `FCC didn't answer, so ${w.id}'s labels couldn't be read. Close this and try again in a moment.`;
                 render();
                 return;
             }
