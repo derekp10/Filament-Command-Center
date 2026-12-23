@@ -191,6 +191,22 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   phone's empty space at a printed row; the script that draws them is beside them), and `8_…png`, the
   rows that won't print. Claude's suggestion is B for all seven; his picks then go in
   `print_queue_page_harness.py`'s `LOOK_...` constants with the window.
+- **Both windows held to every screen** (`530cc150`, 2026-12-23): laid out at nine window sizes and three
+  text sizes, they broke where nobody had looked. On a phone "It didn't print" was cut off at the right
+  edge, and a place's long name in its line; held sideways, the print queue's list had no room and
+  nothing scrolled, and a place's foot filled 60 to 83% of the screen; at Extra Large on a phone the
+  card setting's dropdown was cut. Fixed, nothing moved at normal sizes (25 pictures the same to the
+  pixel), and a place's − and + are 44 px under a finger. Held by
+  `tests/test_label_windows_fit_70d_e2e.py`. **To show Derek with the rest.**
+- **B is written as real code, not on the branch:** `.captures/g70d1-walk-2026-12-23/picks.py <checkout>
+  <1..8>`, one function a question (8: small extras, an empty queue with no empty boxes among them);
+  `option-b.patch` is all eight on `530cc150`. All 256 mixes apply, each alone and all together pass
+  the same 267 page tests the built look passes (the tests read each wording from the shared page's
+  `look_...` helpers), and B fits every screen too. The pictures are retaken from both real versions,
+  with `9_whole_window_desktop.png`, `9_whole_window_phone.png` and `8b_empty_queue.png` beside the seven.
+- **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
+  a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
+  Location's 📍 Label default are as W2, with his words since.
 - **Then:** the 70d agent review (ask his meter first; 70d.1's window, 70d.2's place window and their
   server halves), the look's picks, the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
