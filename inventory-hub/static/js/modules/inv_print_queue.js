@@ -427,6 +427,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             S.picked = null;
         }
         if (empty) empty.style.display = rows.some((r) => !r.done) ? 'none' : 'block';
+        // Nothing in it at all: its words alone, no empty boxes.
+        const panes = q('.fcc-pq-panes');
+        if (panes) panes.toggleAttribute('data-empty', !rows.length);
         // The keyboard stays on the same row's same control through a redraw.
         const a = document.activeElement;
         const aRow = a && list.contains(a) && a.closest ? a.closest('[data-queue-key]') : null;
@@ -466,7 +469,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
                 // Its row printed, or went (another window took it off): the keyboard stays on
                 // that row, else the list, where an Enter or a Space presses nothing, never on
                 // another row's button (the review of Group 70b.7).
-                el = row || list;
+                el = row || (rows.length ? list : modal());
                 if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
             }
             focus(el);
@@ -479,7 +482,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     // as Group 70c's rows did, so nothing runs off its row.
     function fitWords(root) {
         if (!root || typeof root.querySelectorAll !== 'function') return;
-        root.querySelectorAll('.fcc-q-words, .fcc-pq-cap, .fcc-pq-pv-head').forEach((el) => {
+        root.querySelectorAll('.fcc-q-words, .fcc-pq-cap, [data-pq-pvhead]').forEach((el) => {
             if (!el.classList) return;
             el.classList.remove('fcc-keep-whole-off');
             if (el.querySelector('.fcc-keep-whole') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
@@ -518,6 +521,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const sub = q('[data-pq-sub]');
         if (!sub) return;
         const keys = drawnKeys();
+        let tip = '';
         const over = queuedKeys().length > MAX_PREVIEW
             ? ` The print queue holds ${queuedKeys().length}: FCC draws ${MAX_PREVIEW} at a time, so Print prints the first ${MAX_PREVIEW}; print again for the rest.`
             : '';
@@ -536,17 +540,27 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             // the printer's own commands, one for each label size when its helper prints through
             // Windows' driver (it groups a job's labels by length).
             const sizes = new Set(onLabels.map((l) => Number(l.length_mm) || 0)).size;
-            const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`
-                + (sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : '');
+            const tape = cm >= 100 ? `about ${(cm / 100).toFixed(1)} m of tape` : `about ${Math.max(1, Math.round(cm))} cm of tape`;
+            const lead = `Plus the printer's blank lead-in${sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : ''}.`;
             const heldN = printCount(keys.filter((k) => held.has(k)).flatMap(labelsOf));
             if (!allN && S.drawError && keys.some((k) => !S.cache.has(k))) words = "The labels couldn't be drawn, so none can be printed yet.";
             else if (!allN) words = 'Nothing to print.';
             else if (heldN === allN) words = allN === 1 ? 'The one label here is in a print job now.' : `All ${countWords(allN)} are in a print job now.`;
-            else if (onN === allN) words = `${countWords(allN)}, ${tape}.`;
-            else if (onN) words = `${onN} of ${countWords(allN)} ticked, ${tape}. The others stay in the print queue.`;
+            else if (onN === allN) { words = `${countWords(allN)}, ${tape}`; tip = lead; }
+            else if (onN) { words = `${onN} of ${countWords(allN)} ticked, ${tape}`; tip = `${lead} The others stay in the print queue.`; }
             else words = `None of the ${countWords(allN)} ticked: tick the ones to print.`;
         }
-        if (sub.textContent !== words + over) sub.textContent = words + over;
+        if (tip && over) words += '.';
+        if (sub.title !== tip) sub.title = tip;
+        if (sub.textContent === words + over) return;
+        // The count stands out, the rest reads as the words beside it (only FCC's own numbers here).
+        const m = /^((?:\d+ of )?\d+ labels?)(.*)$/.exec(words + over);
+        sub.textContent = '';
+        if (m && tip) {
+            const b = document.createElement('b');
+            b.textContent = m[1];
+            sub.append(b, m[2]);
+        } else sub.textContent = words + over;
     }
 
     function sync() {
@@ -860,22 +874,27 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return l ? (Number(l.copies) > 1 ? Number(l.copies) : 1) : null;
     }
 
+    // The heading over the preview's box: whose labels it shows.
+    function previewHead(key) {
+        if (!key) return '<span>Preview</span>';
+        const whose = key.startsWith('location:') ? `${key.slice(9)}'s labels` : `${K().nameOfKey(key)}'s label`;
+        return `<span>Preview: ${keepWhole(esc(whose))}</span>`;
+    }
+
     function previewHtml(key, inline) {
         if (!key) {
             return `<div class="fcc-pq-pv-empty">${esc(items().length ? 'Pick a row to see its labels as they print.' : 'Nothing to show: the print queue is empty.')}</div>`;
         }
         const type = key.slice(0, key.indexOf(':'));
-        const title = type === 'location' ? `${key.slice(9)}'s labels` : `${K().nameOfKey(key)}'s label`;
-        const head = inline ? '' : `<div class="fcc-pq-pv-head">Preview: <b>${keepWhole(esc(title))}</b></div>`;
         const c = S.cache.get(key);
         if (!c) {
             const words = S.drawing.has(key) ? 'Drawing its labels…'
                 : (S.done.has(key) ? "This window didn't draw it before it printed."
                     : (S.drawError || 'Drawing its labels…'));
-            return `${head}<div class="fcc-pq-pv-wait">${esc(words)}</div>`;
+            return `<div class="fcc-pq-pv-wait">${esc(words)}</div>`;
         }
         if (c.gone) {
-            return `${head}<div class="fcc-pq-pv-gone">⚠️ ${esc(`${K().nameOfKey(key)}: ${c.gone}. It won't print, and leaves the print queue when the printer takes the job.`)}</div>`;
+            return `<div class="fcc-pq-pv-gone">⚠️ ${esc(`${K().nameOfKey(key)}: ${c.gone}. It won't print, and leaves the print queue when the printer takes the job.`)}</div>`;
         }
         const labels = c.labels;
         if (!labels.length) {
@@ -883,7 +902,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const why = c.set && c.set.gone
                 ? `${id} isn't in your locations file any more: Print takes it off the print queue.`
                 : `${id} prints nothing now (every label of it is at ×0), so it stays in the print queue.`;
-            return `${head}<div class="fcc-pq-pv-gone" data-pq-silent>⚠️ ${esc(why)}</div>`;
+            return `<div class="fcc-pq-pv-gone" data-pq-silent>⚠️ ${esc(why)}</div>`;
         }
         const i = S.picked === key ? Math.max(0, Math.min(S.step, labels.length - 1)) : 0;
         const lab = labels[i];
@@ -906,6 +925,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             + `${Number.isFinite(mm) ? `<span class="fcc-pq-cap-mm">${esc(String(Math.round(mm)))} mm</span>` : ''}`
             + `${n == null ? '' : `<span class="fcc-pq-cap-n"${n === 0 ? ' data-zero="1"' : ''}>×${n}</span>`}</div>`
             + `${cap.name ? `<div class="fcc-pq-cap-name">${esc(cap.name)}</div>` : ''}`;
+        // Under its own row on a phone, one line: the row over it names the label (Derek, 2026-12-23).
+        const size = [Number.isFinite(mm) ? `${Math.round(mm)} mm` : '', n == null ? '' : `×${n}`].filter(Boolean).join(', ');
+        const oneLine = `<div class="fcc-pq-cap"><span class="fcc-pq-cap-one">${esc(`${done ? 'As it printed' : 'As it prints'}${size ? `: ${size}` : ''}${png ? '' : ` (${cap.id})`}`)}</span></div>`;
         const steps = labels.length > 1
             ? `<div class="fcc-pq-steps"><button type="button" class="btn btn-sm btn-outline-light" data-pq-step="-1" aria-label="The label before"${i === 0 ? ' aria-disabled="true"' : ''}>‹</button>`
               + `<span class="fcc-pq-step-n">${i + 1} of ${labels.length}</span>`
@@ -914,17 +936,23 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const lookHint = type === 'location' && (S.look || S.lookSeen) === 'r'
             ? "<div class=\"fcc-pq-pv-hint\">Places and their slots print in today's look either way.</div>" : '';
         const hint = inline ? '' : `<div class="fcc-pq-pv-hint">${esc(done ? 'As it printed.' : 'Exactly as it prints. Pick any row to see its labels.')}</div>`;
-        return `${head}<figure class="fcc-pq-pic${n === 0 ? ' fcc-pq-pic-zero' : ''}">${img}</figure>${capHtml}`
+        return `<figure class="fcc-pq-pic${n === 0 ? ' fcc-pq-pic-zero' : ''}">${img}</figure>${inline ? oneLine : capHtml}`
             + notes.map((t) => `<div class="fcc-pq-pv-note">⚠️ ${esc(t)}</div>`).join('')
-            + `${steps}${inline && done ? '<div class="fcc-pq-pv-hint">As it printed.</div>' : ''}${lookHint}${hint}`;
+            + `${steps}${inline ? '' : lookHint}${hint}`;
     }
 
     function paintPreview() {
         const pane = q('[data-pq-preview]');
         if (!pane) return;
+        const head = q('[data-pq-pvhead]');
+        const box = pane.closest('.fcc-pq-pvpane');
+        if (box) box.hidden = narrow();
         if (narrow()) { pane.hidden = true; return; }
         pane.hidden = false;
         const html = previewHtml(S.picked, false);
+        const headHtml = previewHead(S.picked);
+        if (head && head._pqHtml !== headHtml) { head._pqHtml = headHtml; head.innerHTML = headHtml; }
+        if (box) fitWords(box);
         if (pane._pqHtml === html) { fitWords(pane); return; }      // the window may have turned
         const a = document.activeElement;
         const step = a && pane.contains(a) && a.getAttribute ? a.getAttribute('data-pq-step') : null;
@@ -1180,21 +1208,24 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
     }
 
-    // The print jobs are above the list, and their lines come and go as they print: the rows
+    // What is above the list changes by itself: the print jobs' lines come and go as they print,
+    // the printer's line grows when its helper goes silent, a notice shows. Each time the rows
     // slide under the pointer. A press on the list that starts under SLID_MS after such a slide
     // (`window.fccSlidMs` when a number: the tests') does nothing, or a − or a tick meant for one
     // label landed on the label that took its place.
     function watchSlides(m) {
-        const box = document.getElementById('queue-label-jobs');
-        if (!box || typeof ResizeObserver !== 'function') return;
+        const above = [document.getElementById('queue-label-jobs'), m.querySelector('.fcc-pq-controls'),
+            m.querySelector('[data-pq-notice]')].filter(Boolean);
+        if (!above.length || typeof ResizeObserver !== 'function') return;
         let height = null;
         let slidAt = -Infinity;
         let deaf = false;
-        new ResizeObserver(() => {
-            const now = box.getBoundingClientRect().height;
+        const seen = new ResizeObserver(() => {
+            const now = above.reduce((n, el) => n + el.getBoundingClientRect().height, 0);
             if (S.open && height !== null && Math.abs(now - height) > 4) slidAt = Date.now();
             height = now;
-        }).observe(box);
+        });
+        above.forEach((el) => seen.observe(el));
         m.addEventListener('pointerdown', (e) => {
             const ms = typeof window.fccSlidMs === 'number' ? window.fccSlidMs : SLID_MS;
             deaf = Date.now() - slidAt < ms && !!(e.target && e.target.closest && e.target.closest('#queue-list-items'));
@@ -1250,6 +1281,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         S.wasNarrow = narrow();
         const pane = q('[data-pq-preview]');
         if (pane) { pane.innerHTML = ''; pane._pqHtml = ''; }
+        const pvHead = q('[data-pq-pvhead]');
+        if (pvHead) { pvHead.innerHTML = ''; pvHead._pqHtml = ''; }
         const look = q('[data-pq-look]');
         if (look) look.value = S.lookSeen || 'r';
         say('');
@@ -1338,13 +1371,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .modal-body { display:flex; flex-direction:column; gap:.55rem; min-height:0; overflow-x:hidden; overflow-y:auto;
     padding:.85rem 1rem; }
 #queueModal #queue-label-jobs { flex:0 0 auto; max-height:min(32vh, 16rem); overflow-y:auto; margin:0; }
-#queueModal .fcc-pq-controls { flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1.1rem; }
-#queueModal .fcc-pq-sub { color:#fff; font-size:var(--fcc-fs-row); font-weight:600; flex:1 1 100%; min-width:0; }
-#queueModal .fcc-pq-opt { display:flex; align-items:center; gap:.4rem; margin:0; color:#fff; font-weight:600;
+#queueModal .fcc-pq-controls { flex:0 0 auto; display:flex; flex-direction:column; gap:.4rem; }
+#queueModal .fcc-pq-line { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1.1rem; }
+#queueModal .fcc-pq-sub { color:#fff; font-size:var(--fcc-fs-row); flex:0 1 auto; min-width:0; }
+#queueModal .fcc-pq-opt { display:flex; align-items:center; gap:.4rem; margin:0; color:#fff;
     font-size:var(--fcc-fs-row); }
 #queueModal .fcc-pq-opt select { width:auto; min-width:9rem; max-width:16rem; background-color:#2b2b2b; color:#fff;
     border-color:#666; }
-#queueModal .fcc-pq-state { flex:0 0 auto; font-size:var(--fcc-fs-small); color:#ddd; }
+/* The printer's line, always there (Derek, 2026-12-23: "knowing if its available is useful"), beside
+   the last setting while it fits. */
+#queueModal .fcc-pq-state { flex:0 1 auto; min-width:0; font-size:var(--fcc-fs-small); color:#ddd; }
 #queueModal .fcc-pq-state[hidden], #queueModal .fcc-pq-notice[hidden] { display:none; }
 #queueModal .fcc-pq-state[data-tone="ok"] { color:#75b798; }
 #queueModal .fcc-pq-state[data-tone="warn"] { color:#ffda6a; }
@@ -1357,13 +1393,15 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-panes { flex:1 1 auto; min-height:10.5rem; display:grid; gap:1rem;
     grid-template-columns:minmax(0, 1.05fr) minmax(0, 1fr); }
 #queueModal .fcc-pq-listpane { display:flex; flex-direction:column; min-height:0; }
+#queueModal .fcc-pq-panes[data-empty] { grid-template-columns:minmax(0, 1fr); }
+#queueModal .fcc-pq-panes[data-empty] > :last-child, #queueModal .fcc-pq-panes[data-empty] #queue-list-items { display:none; }
 #queueModal .fcc-pq-listhead { display:flex; align-items:center; justify-content:space-between; gap:.5rem;
     color:#fff; font-weight:700; font-size:var(--fcc-fs-row); margin:0 0 .35rem; }
 #queueModal .fcc-pq-all { display:inline-flex; align-items:center; gap:.4rem; margin:0; font-weight:600; cursor:pointer; }
 #queueModal .fcc-pq-all[hidden] { display:none; }
 #queueModal .fcc-pq-all .form-check-input { margin:0; float:none; width:1.15em; height:1.15em; }
 #queueModal #queue-empty-msg { color:#9eeaf9; font-size:var(--fcc-fs-row); }
-#queueModal #queue-list-items { flex:1 1 auto; min-height:0; overflow-y:auto; margin:0; }
+#queueModal #queue-list-items { flex:0 1 auto; min-height:0; overflow-y:auto; margin:0; }
 #queueModal .fcc-pq-group { list-style:none; padding:.3rem .75rem; background:#2b3035; color:#e9ecef; font-weight:700;
     font-size:var(--fcc-fs-small); border-bottom:1px solid #495057; }
 #queueModal .fcc-queue-row { display:block; background:#212529; color:#fff; border-color:#495057; padding:.5rem .6rem;
@@ -1428,16 +1466,19 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     #queueModal .fcc-q-w { display:inline; }
 }
 /* The preview: one whole label at a time, exactly as it prints (Derek's answer 1). */
-#queueModal .fcc-pq-preview { min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:.45rem;
+#queueModal .fcc-pq-preview { flex:0 1 auto; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:.45rem;
     border:1px solid #495057; border-radius:6px; padding:.75rem; background:#1b1e21; }
 #queueModal .fcc-pq-preview[hidden] { display:none; }
-#queueModal .fcc-pq-pv-head { color:#fff; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
+#queueModal .fcc-pq-pvpane > .fcc-pq-listhead > span { min-width:0; overflow-wrap:anywhere; }
+#queueModal .fcc-pq-pvpane { display:flex; flex-direction:column; min-height:0; }
+#queueModal .fcc-pq-pvpane[hidden] { display:none; }
 #queueModal .fcc-pq-pic { margin:0; padding:.6rem; background:#fff; border-radius:6px; display:flex; justify-content:center; }
 #queueModal .fcc-pq-pic img { display:block; max-width:100%; height:auto; }
 #queueModal .fcc-pq-pic-zero img { opacity:.35; }
 #queueModal .fcc-pq-cap { display:flex; flex-wrap:wrap; align-items:baseline; gap:.15rem .9rem; color:#fff; }
 #queueModal .fcc-pq-cap-id { font-weight:700; font-size:var(--fcc-fs-row); }
 #queueModal .fcc-pq-cap-mm, #queueModal .fcc-pq-cap-n { color:#ced4da; font-size:var(--fcc-fs-small); font-weight:700; }
+#queueModal .fcc-pq-cap-one { color:#dee2e6; font-size:var(--fcc-fs-small); }
 #queueModal .fcc-pq-cap-name { color:#ced4da; font-size:var(--fcc-fs-small); text-wrap:balance; }
 #queueModal .fcc-pq-steps { display:flex; align-items:center; justify-content:center; gap:.75rem; }
 #queueModal .fcc-pq-steps .btn { min-width:2.4rem; font-weight:700; }
@@ -1462,11 +1503,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 @media (max-width: 767.98px) {
     #queueModal .modal-content { height:auto; }
     #queueModal .fcc-pq-panes { display:block; flex:0 0 auto; min-height:0; }
+    #queueModal .fcc-pq-sub { flex:1 1 100%; }
     #queueModal #queue-list-items, #queueModal #queue-label-jobs { max-height:none; overflow:visible; }
     #queueModal .fcc-pq-grow { display:none; }
-    /* Each dropdown a row of its own, the dropdown taking what its words leave. */
-    #queueModal .fcc-pq-opt { flex:1 1 100%; min-width:0; }
+    /* Each dropdown a row of its own, taking what its name leaves, or a line of its own under a
+       name that leaves too little: "Add the label to this queue" was cut (Derek, 2026-12-23). */
+    #queueModal .fcc-pq-opt { flex:1 1 100%; min-width:0; flex-wrap:wrap; }
     #queueModal .fcc-pq-opt select { flex:1 1 auto; min-width:0; max-width:none; }
+    /* A printed row has no tick: its colour dot takes the edge, ↻ Print again a line of its own. */
+    #queueModal .fcc-pq-tick-gap { display:none; }
+    #queueModal .fcc-queue-row[data-queue-done] .fcc-pq-col { flex-basis:100%; }
     /* The foot's rows use the whole width: Clear at the left edge, then Export beside a wide
        Print (never laid out around the floating 🔎, which moves: Derek, 2026-12-23). */
     #queueModal .fcc-pq-foot { justify-content:space-between; }

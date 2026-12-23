@@ -22,7 +22,7 @@ import pytest
 
 import conftest
 from print_queue_page_harness import (JOBS, LIST, PLACE_WINDOW, WINDOW, _job, big_room, real_place_page,
-                                      real_queue_page)
+                                      real_queue_page, tick)
 
 pytestmark = pytest.mark.usefixtures("require_server")
 
@@ -56,6 +56,12 @@ OUT_JS = r"""([root, scroller]) => {
         .slice(0, 3).forEach((e) => out.push(`${name(e)} sticks out`));
     all.forEach((e) => { const c = getComputedStyle(e), clips = (v) => v === 'hidden' || v === 'clip';
         if (clips(c.overflowX) && e.scrollWidth > e.clientWidth + 1 && (e.innerText || '').trim() && !e.closest('[title]')) out.push(`${name(e)} cuts its words`);
+        // A closed dropdown cuts its words without a word: "Add the label to this" (Derek saw it).
+        if (e.tagName === 'SELECT' && e.selectedOptions.length) {
+            const x = document.createElement('canvas').getContext('2d'); x.font = c.font;
+            const room = e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+            if (x.measureText(e.selectedOptions[0].text).width > room + 0.5) out.push(`the dropdown cuts "${e.selectedOptions[0].text}"`);
+        }
         if (clips(c.overflowY) && e.scrollHeight > e.clientHeight + 2 && e.querySelector('button')) out.push(`${name(e)} hides what is below, and doesn't scroll`); });
     // The part that scrolls, brought to its end: how much of it, and of the list in it, is seen.
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -172,6 +178,33 @@ def test_a_place_id_longer_than_its_line_wraps_in_it_and_any_other_stays_whole(p
     assert set(lines.values()) == {1}, lines
     wrong = page.evaluate(OUT_JS, [PLACE_WINDOW + " .fcc-pl-panel", PLACE_WINDOW + " .fcc-pl-body"])
     assert not wrong, "; ".join(wrong)
+
+
+def test_the_printers_line_sits_beside_the_card_setting_where_there_is_room(page, base_url):
+    """The line that says whether the printer's helper is there is always shown (Derek,
+    2026-12-23), so on a desktop it takes no line of its own, its warning included. And a tick
+    moves none of it, nor the list: with a short tape line the setting went up beside Look, and
+    down again at the first label unticked."""
+    real_queue_page(page, base_url, size=(1300, 900))
+    where = """() => { const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const a = box('#queue-print-pref'), b = box('#queueModal [data-pq-state]'), mid = (b.top + b.bottom) / 2;
+        return { beside: b.left > a.right && a.top < mid && mid < a.bottom, under: b.top >= a.bottom }; }"""
+    for width in (1300, 1366, 1600):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(200)
+        assert page.evaluate(where) == {"beside": True, "under": False}, width
+        tops = "() => ['#queue-print-pref', '#queue-look', '#queue-list-items'].map((s) => document.querySelector(s).getBoundingClientRect().top)"
+        before, said = page.evaluate(tops), page.locator(WINDOW + " [data-pq-sub]").inner_text()
+        page.locator(tick("spool:58")).click()
+        assert page.locator(WINDOW + " [data-pq-sub]").inner_text() != said
+        assert page.evaluate(tops) == before, width
+        page.locator(tick("spool:58")).click()
+    page.evaluate("""() => { const s = document.querySelector('#queueModal [data-pq-state]');
+        s.textContent = 'Its helper last asked FCC for work 12 min ago, so it may not be running. The labels wait for it.'; }""")
+    assert page.evaluate(where)["beside"], "its warning too"
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(250)
+    assert page.evaluate(where) == {"beside": False, "under": True}
 
 
 def test_the_card_setting_and_a_jobs_answers_stay_inside_a_small_phone(page, base_url):

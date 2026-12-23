@@ -207,7 +207,6 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #fcc-label-stop-question .fcc-ls-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:10px; }
 /* The print jobs, in the print queue window (#queue-label-jobs). */
 #queue-label-jobs[hidden] { display:none; }
-#queue-label-jobs .fcc-lj-head { color:#ddd; font-size:var(--fcc-fs-small); font-weight:700; margin:0 0 4px; }
 #queue-label-jobs .fcc-lj-row { display:flex; gap:8px; align-items:flex-start; justify-content:space-between;
     flex-wrap:wrap; padding:6px 8px; margin:0 0 6px; border:1px solid #555; border-radius:6px; background:#1b1e21; }
 #queue-label-jobs .fcc-lj-main { flex:1 1 14rem; min-width:0; font-size:var(--fcc-fs-row); color:#fff;
@@ -215,6 +214,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #queue-label-jobs .fcc-lj-state { font-weight:700; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="waiting"] .fcc-lj-state,
 #queue-label-jobs .fcc-lj-row[data-lj-state="taken"] .fcc-lj-state { color:#6edff6; }
+/* The job being printed: a yellow frame, as the window's own (Derek's B5 (ii), 2026-12-20), where it
+   prints in blue (Derek, 2026-12-23: "I do like the blue on a though. for where it's printing at"). */
+#queue-label-jobs .fcc-lj-row[data-lj-state="taken"] { border-color:#ffc107; align-items:center; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="unsure"],
 #queue-label-jobs .fcc-lj-row[data-lj-held="1"] { border-color:#ffb74d; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="unsure"] .fcc-lj-state,
@@ -257,6 +259,11 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     border:2px dashed #ff6b6b; border-radius:6px; padding:3px; }
 #queue-label-jobs .fcc-lj-stopat-name { border:2px dashed #ff6b6b; border-radius:6px; padding:2px 8px; color:#fff;
     font-size:var(--fcc-fs-small); font-weight:700; }
+/* On a phone the label a stop starts at keeps the left edge, its Stop… the right. */
+@media (max-width: 767.98px) {
+    #queue-label-jobs .fcc-lj-stopat ~ .btn { margin-left:auto; }
+    #queue-label-jobs .fcc-lj-acts:has(.fcc-lj-stopat) { flex:1 1 100%; }
+}
 `;
 
     function _ensureStyle() {
@@ -452,8 +459,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return words ? ` · ${words}` : '';
     }
 
+    // (The printer's name stands in bold in the line's head, so it wears no quotes there.)
     function _jobHead(j) {
-        const on = `“${j.printer_name || 'a label printer'}”`;
+        const on = j.printer_name || 'a label printer';
         switch (j.state) {
         case 'waiting': return `🖨️ Waiting for ${on}`;
         case 'taken':
@@ -462,7 +470,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 if (_way(j) === 'driver') return '🚫 Cancelling in Windows';
                 return `🚫 Cancelling on ${on}`;
             }
-            return j.held ? `⏸️ Held by Windows for ${on}` : `⏳ Printing on ${on}`;
+            return j.held ? `⏸️ Held by Windows for ${on}` : `🖨️ Printing on ${on}`;
         case 'unsure': return `❓ May have printed on ${on}`;
         case 'failed': return `❌ Didn't print on ${on}`;
         case 'printed': return `✅ Printed on ${on}`;
@@ -585,6 +593,24 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         };
     }
 
+    // The job being printed, in the fewest words (Derek's B5 (ii)): "the 6th of 13", which label
+    // of the ones it prints it is on; its labels' names are the line's tooltip. A job whose
+    // helper doesn't say which: how many labels, and how many are out.
+    function _printingWords(j) {
+        const labels = Array.isArray(j.labels) ? j.labels : [];
+        const dc = _doneCopies(j);
+        const f = _flight(j);
+        const copyWords = _copyProgress(j);
+        if (!f || !dc || copyWords == null) return `${countWords(countOf(labels))}${copyWords == null ? _progressWords(j) : copyWords}`;
+        const n = dc.reduce((s, d) => s + _num(d.copies) - _num(d.left_out), 0);
+        const cut = dc.reduce((s, d) => s + _num(d.printed), 0);
+        const parts = _num(f.parts);
+        const part = _num(f.part);
+        const where = parts > 1 ? (part === 0 ? ' (its own label)' : ` (slot label ${part} of ${parts - 1})`) : '';
+        const out = copyWords.indexOf('left out') >= 0 ? copyWords.replace(/^ · (?:[^;]*; )?/, '; ') : '';
+        return `the ${_ordinal(_num(f.nth) || cut + 1)} of ${n}${where}${out}`;
+    }
+
     function _jobHtml(j) {
         const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
         const when = (j.state === 'printed' || j.state === 'cancelled') && age != null ? ` · ${_agoWords(age)}` : '';
@@ -598,9 +624,13 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const progress = copyWords == null ? _progressWords(j) : copyWords;
         const stop = _stopLine(j);
         const stopWords = stop ? `<div class="fcc-lj-words fcc-lj-stopwords">${esc(stop.words)}</div>` : '';
+        const printing = j.state === 'taken' && !j.cancel_asked && !_held(j);
+        const what = printing ? _printingWords(j)
+            : `${countWords(countOf(labels))} (${namesOf(labels)})${when}${progress}`;
+        const title = printing ? ` title="${esc(`${countWords(countOf(labels))}: ${namesOf(labels)}`)}"` : '';
         return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}"${_held(j) ? ' data-lj-held="1"' : ''}>
-            <div class="fcc-lj-main"><span class="fcc-lj-state">${esc(_jobHead(j))}</span>:
-                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(progress)}${words}${stopWords}</div>
+            <div class="fcc-lj-main"${title}><span class="fcc-lj-state">${esc(_jobHead(j))}:</span>
+                ${esc(what)}${words}${stopWords}</div>
             ${acts || stop ? `<div class="fcc-lj-acts">${stop ? stop.fig : ''}${acts}</div>` : ''}
         </div>`;
     }
@@ -638,7 +668,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             ? `<div class="fcc-lj-more">and ${shown.length - MOST_JOBS_SHOWN} older ${shown.length - MOST_JOBS_SHOWN === 1 ? 'job' : 'jobs'}</div>` : '';
         const stale = _readFailed
             ? `<div class="fcc-lj-stale">FCC didn't answer just now, so this list may be out of date.</div>` : '';
-        const html = `<div class="fcc-lj-head">Print jobs</div>${rows}${more}${stale}`;
+        const html = `${rows}${more}${stale}`;
         if (_jobsHtml === html && box.innerHTML) { box.hidden = false; return; }
         _jobsHtml = html;
         box.innerHTML = html;

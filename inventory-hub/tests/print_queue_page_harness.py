@@ -90,22 +90,25 @@ def again(key):
     return f'{LIST} [data-pq-again="{key}"]'
 
 
-# --- the words Derek may still change (his six points, 2026-12-23) ---------------------------
+# --- the words Derek picked, A beside B (2026-12-23), each in this one place ------------------
 
-LOOK_LIST_HEAD = "In the print queue"                                          # point 3
+LOOK_LIST_HEAD = "Print queue"                                                 # point 3
 LOOK_HELPER_OK = "Its helper is running: it asked FCC for work just now."      # point 4
 
 
 def look_printer(name):
-    """A label printer's name in a print job's line (point 1)."""
-    return f"“{name}”"
+    """A label printer's name in a print job's line (point 1): bold there, with no quotes."""
+    return name
 
 
 def look_printing(printer, labels="", rest="", nth=None, of=None):
     """A job being printed, on the print jobs' first line (point 1): `labels` as the line names
     them ("13 labels (…)"), `rest` what follows ("1 printed, printing the 2nd"), and `nth` `of`
     the label it is on ("2nd", 3) where its helper says so. With no `labels`: the line's start."""
-    return f"⏳ Printing on {look_printer(printer)}" + (f": {labels}" if labels else "") + (f" · {rest}" if rest else "")
+    if nth:
+        return f"🖨️ Printing on {look_printer(printer)}: the {nth} of {of}"
+    labels = re.sub(r" \(.*\)$", "", labels)      # its labels' names are the line's tooltip
+    return f"🖨️ Printing on {look_printer(printer)}" + (f": {labels}" if labels else "") + (f" · {rest}" if rest else "")
 
 
 def look_tape(on, total, cm, sizes=1):
@@ -113,11 +116,15 @@ def look_tape(on, total, cm, sizes=1):
     `sizes` the label lengths among them."""
     def labels(n):
         return f"{n} label" + ("" if n == 1 else "s")
-    tape = f"about {cm:.1f} cm of tape plus the printer's blank lead-in" + (
-        " (one for each label size when its helper prints through Windows)" if sizes > 1 else "")
-    if on == total:
-        return f"{labels(total)}, {tape}."
-    return f"{on} of {labels(total)} ticked, {tape}. The others stay in the print queue."
+    tape = f"about {cm / 100:.1f} m of tape" if cm >= 100 else f"about {max(1, int(cm + 0.5))} cm of tape"
+    return f"{labels(total)}, {tape}" if on == total else f"{on} of {labels(total)} ticked, {tape}"
+
+
+def look_tape_tip(on, total, sizes=1):
+    """The tape line's tooltip: the blank lead-in, and what stays."""
+    return ("Plus the printer's blank lead-in"
+            + (" (one for each label size when its helper prints through Windows)" if sizes > 1 else "") + "."
+            + ("" if on == total else " The others stay in the print queue."))
 
 
 # --- made-up labels, printers and jobs, in FCC's shapes ---------------------------------------
@@ -677,7 +684,7 @@ def real_queue_page(page, base_url, size=None, jobs=()):
     page.goto(base_url)
     page.wait_for_function("() => typeof window.openQueueModal === 'function' && window.fccPrintQueue"
                            " && typeof bootstrap !== 'undefined' && window.labelQueue.length === 5", timeout=30_000)
-    page.evaluate("() => window.openQueueModal()")
+    page.evaluate("() => { window.fccSlidMs = 0; window.openQueueModal(); }")   # see queue_page
     conftest.wait_modal_settled(page, "queueModal")
     page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, 5])
     drawn(page)

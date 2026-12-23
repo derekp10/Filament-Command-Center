@@ -215,6 +215,12 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   4. **The helper line: A**, always shown, green when the helper is there and yellow when something is wrong ("A and both, We haven't figured out how to make sure the helper is on or loaded yet so knowing if its available is useful."): option B's change 4 isn't used.
   5. **The card setting on a phone: A**, above the list ("A, this should probably be more handy, than at the bottom of a n+ long list."), its dropdown on a line of its own so "Add the label to this queue" is no longer cut.
   6. **The words under an open label on a phone: B**, one line ("B").
+  7. **A printed row's empty space on a phone: B**, it closes up ("B").
+  All in the window since 2026-12-23, with four small things drawn beside B: the two boxes end where their rows end,
+  the settings' names in the regular weight, an empty queue with no empty boxes, and the settings on two fixed lines
+  (the helper line beside the card setting), so a tick moves nothing. A press that lands just as the rows slide is
+  ignored whatever moved them, not only a print job. Pinned by nine tests in `test_print_queue_window_70d1.py` (eight
+  red on the window before) and two rules in `test_label_windows_fit_70d_e2e.py`. `11_your_picks_*.png` shows it.
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
   a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
   Location's 📍 Label default are as W2, with his words since.

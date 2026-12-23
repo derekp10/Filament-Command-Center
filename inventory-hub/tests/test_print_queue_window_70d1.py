@@ -11,10 +11,10 @@ import json
 
 from conftest import contrast_offenders
 from print_queue_page_harness import (ALL, CLEAR, CLEAR_CONFIRM, F12, GO, INLINE, JOBS, LABELS, LIST, LOOK,
-                                      LOOK_HELPER_OK, NOTICE, PREVIEW, PRINTER, PRINTERS, QUEUE, REMOVE_CONFIRM, ROWS,
+                                      LOOK_HELPER_OK, LOOK_LIST_HEAD, NOTICE, PREVIEW, PRINTER, PRINTERS, QUEUE, REMOVE_CONFIRM, ROWS,
                                       S57, S58, SHELF, STATE, SUB, WINDOW, _job, _lab, _toasts, _view, _wait_toasts,
-                                      again, choose, close_queue, drawn, groups_drawn, keys_drawn, look_tape, no_errors,
-                                      open_queue, pick, queue_page, reqs, row, tick)
+                                      again, choose, close_queue, drawn, groups_drawn, keys_drawn, look_printing, look_tape,
+                                      look_tape_tip, no_errors, open_queue, pick, queue_page, reqs, row, tick)
 
 
 def test_the_window_lists_the_queue_by_kind_and_draws_every_label_once(isolated_page):
@@ -1120,6 +1120,26 @@ def test_a_press_that_lands_as_the_rows_slide_presses_nothing(isolated_page):
     no_errors(page)
 
 
+def test_a_press_that_lands_as_the_printers_line_grows_presses_nothing(isolated_page):
+    """The printer's line is always there (Derek, 2026-12-23), and FCC changes it by itself: on a
+    phone its warning takes more lines, and the rows move down under the finger."""
+    page = queue_page(isolated_page, [dict(S57, copies=3), dict(S58, copies=3)], labels=LABELS[:2], size=PHONE)
+    page.evaluate("() => { delete window.fccSlidMs; }")
+    page.wait_for_timeout(500)
+    minus = row("spool:57") + ' [data-queue-copies="-1"]'
+    was = _centre(page, minus)
+    page.evaluate("() => { window.__ans.jobs.body.printers[0].seen_at = null; return window.readLabelJobs(); }")
+    page.wait_for_function("([s, y]) => document.querySelector(s).getBoundingClientRect().top > y", arg=[minus, was[1]])
+    page.mouse.click(*_centre(page, minus))
+    page.wait_for_timeout(100)
+    assert reqs(page, "POST", "/api/state/queue/copies") == [], "a press as the rows slid landed on a row"
+    page.wait_for_timeout(450)
+    page.mouse.click(*_centre(page, minus))
+    page.wait_for_function("() => window.__req.some((r) => r.u === '/api/state/queue/copies')")
+    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")] == [{"key": "spool:57", "add": -1}]
+    no_errors(page)
+
+
 def test_clears_question_is_readable_and_keeps_tab(isolated_page):
     """It was a second Bootstrap window (#clearQueueConfirmModal), held to both by the contrast guard
     and test_modal_focus_trap.py; FCC's danger question (settingsDangerConfirm) since Group 70d.1."""
@@ -1136,4 +1156,146 @@ def test_clears_question_is_readable_and_keeps_tab(isolated_page):
     page.keyboard.press("Escape")
     page.wait_for_selector(CLEAR_CONFIRM, state="detached")
     assert keys_drawn(page) == ["spool:57"]
+    no_errors(page)
+
+
+# --- the look Derek picked, A beside B, one part at a time (2026-12-23) -----------------------
+
+BLUE, YELLOW = "rgb(110, 223, 246)", "rgb(255, 193, 7)"
+EMPTY = WINDOW + " #queue-empty-msg"
+BOX = """(sels) => sels.map((s) => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null;
+    const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, right: r.right, bottom: r.bottom }; })"""
+
+
+def _css(page, selector, prop):
+    return page.locator(selector).first.evaluate("(e, p) => getComputedStyle(e)[p]", prop)
+
+
+def test_the_job_being_printed_is_one_short_line_its_labels_in_its_tooltip(isolated_page):
+    """1: "I guess b. I do like the blue on a though. for where it's printing at"."""
+    job = _follows("j1", [S57, S58, S59], [{"key": "spool:57", "printed": 1}, {"key": "spool:58", "stays": 1, "finishing": 1},
+                                           {"key": "spool:59", "stays": 1}],
+                   in_flight={"key": "spool:58", "copy": 1, "part": 0, "parts": 1, "nth": 2})
+    page = queue_page(isolated_page, [S58, S59], labels=[LABELS[1], _lab("spool:59", qr="ID:59")], jobs=[job])
+    line = JOBS + " .fcc-lj-main"
+    page.wait_for_selector(line)
+    words = " ".join(page.locator(line).inner_text().split())
+    assert words.startswith(look_printing("Computer room", nth="2nd", of=3)), words
+    assert "#57" not in words.split("A stop")[0]
+    assert page.locator(line).get_attribute("title") == "3 labels: #57, #58, #59"
+    assert _css(page, JOBS + " .fcc-lj-state", "color") == BLUE
+    assert _css(page, JOBS + " .fcc-lj-row", "borderTopColor") == YELLOW
+    # No heading over it: the region is named for a screen reader instead.
+    assert "Print jobs" not in page.locator(JOBS).inner_text()
+    assert page.locator(JOBS).get_attribute("aria-label") == "Print jobs"
+    no_errors(page)
+
+
+def test_the_tape_line_is_short_and_keeps_the_rest_in_its_tooltip(isolated_page):
+    """2: "go with the short one-line version, a while nice, is a bit wordy"."""
+    page = queue_page(isolated_page, QUEUE)
+    assert page.locator(SUB).inner_text() == look_tape(4, 4, 21.8)
+    assert page.locator(SUB).get_attribute("title") == look_tape_tip(4, 4, sizes=2)
+    page.locator(tick("location:SHELF-1")).click()
+    assert page.locator(SUB).inner_text() == look_tape(2, 4, 9.7)
+    assert page.locator(SUB).get_attribute("title") == look_tape_tip(2, 4)
+    assert page.locator(SUB + " b").inner_text() == "2 of 4 labels"       # the count stands out
+    page.locator(tick("spool:57")).click()
+    page.locator(tick("spool:58")).click()                                # nothing ticked: no tape, so no tooltip
+    assert "tape" not in page.locator(SUB).inner_text() and not page.locator(SUB).get_attribute("title")
+    no_errors(page)
+
+
+def test_a_metre_of_tape_or_more_reads_in_metres(isolated_page):
+    page = queue_page(isolated_page, [dict(S57, copies=10), dict(S58, copies=10), dict(S59, copies=2)],
+                      labels=LABELS[:2] + [_lab("spool:59", qr="ID:59")])
+    assert page.locator(SUB).inner_text() == look_tape(22, 22, 106.8) == "22 labels, about 1.1 m of tape"
+    no_errors(page)
+
+
+def test_both_boxes_start_level_under_their_headings(isolated_page):
+    """3: "go with the lined up boxes": the list wears a name that stays true while its rows go
+    from waiting to printing to printed."""
+    page = queue_page(isolated_page, QUEUE, size=(1300, 900))
+    heads = page.locator(WINDOW + " .fcc-pq-listhead")
+    assert [t.split("\n")[0].strip() for t in heads.all_inner_texts()] == [LOOK_LIST_HEAD, "Preview: #57's label"]
+    list_, pane, h1, h2 = page.evaluate(BOX, [LIST, PREVIEW, WINDOW + " .fcc-pq-listpane .fcc-pq-listhead > span",
+                                              WINDOW + " .fcc-pq-pvpane .fcc-pq-listhead > span"])
+    assert abs(list_["y"] - pane["y"]) < 1.5, (list_, pane)
+    assert abs(h1["y"] - h2["y"]) < 3 and h2["x"] >= list_["right"], (h1, h2)
+    page.locator(pick("location:SHELF-1")).click()
+    assert heads.nth(1).inner_text().replace("\u2011", "-") == "Preview: SHELF-1's labels"
+    no_errors(page)
+
+
+def test_the_printers_line_is_there_whether_its_helper_runs_or_not(isolated_page):
+    """4: "A and both ... knowing if its available is useful" (where it sits on a desktop:
+    test_label_windows_fit_70d_e2e.py)."""
+    page = queue_page(isolated_page, QUEUE, size=(1300, 900))
+    assert page.locator(STATE).inner_text() == LOOK_HELPER_OK and page.locator(STATE).get_attribute("data-tone") == "ok"
+    page.evaluate("() => { window.__ans.jobs.body.printers[0].seen_at = 280; return window.readLabelJobs(); }")
+    page.wait_for_selector(STATE + '[data-tone="warn"]')
+    assert "may not be running" in page.locator(STATE).inner_text()
+    assert contrast_offenders(page.locator(WINDOW + " .fcc-pq-controls")) == []
+    page.set_viewport_size({"width": PHONE[0], "height": PHONE[1]})
+    pref, state = page.evaluate(BOX, ["#queue-print-pref", STATE])
+    assert state["y"] >= pref["bottom"], "on a phone it has a line of its own"
+    no_errors(page)
+
+
+def test_on_a_phone_the_card_setting_stays_above_the_list_with_its_words_whole(isolated_page):
+    """5: "A, this should probably be more handy, than at the bottom of a n+ long list"."""
+    page = queue_page(isolated_page, QUEUE, size=PHONE)
+    pref, list_ = page.evaluate(BOX, ["#queue-print-pref", LIST])
+    assert pref["bottom"] < list_["y"], (pref, list_)
+    room = page.evaluate("""() => { const s = document.getElementById('queue-print-pref'), c = getComputedStyle(s);
+        const x = document.createElement('canvas').getContext('2d'); x.font = c.font;
+        return s.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)
+            - Math.max(...Array.from(s.options).map((o) => x.measureText(o.text).width)); }""")
+    assert room >= 0, f"its longest choice is cut by {-room:.0f} px"
+    no_errors(page)
+
+
+def test_on_a_phone_one_line_under_an_open_label_says_how_it_prints(isolated_page):
+    """6: "B"."""
+    page = _printed_page(isolated_page, S57, LABELS[:2], [_lab_of(S57)], more=[S58])
+    page.set_viewport_size({"width": PHONE[0], "height": PHONE[1]})
+    page.wait_for_function("(s) => !document.querySelector(s).getClientRects().length", arg=PREVIEW)
+    for key, said in (("spool:58", "As it prints: 49 mm, ×1"), ("spool:57", "As it printed: 49 mm, ×1")):
+        page.locator(pick(key)).click()
+        page.wait_for_selector(row(key) + " [data-pq-inline] img")
+        words = [w for w in page.locator(INLINE).inner_text().split("\n") if w.strip()]
+        # #58 holds a character its font lacks: that note stays, under the line.
+        assert words[0] == said and all(w.startswith("⚠️") for w in words[1:]), words
+    no_errors(page)
+
+
+def test_on_a_phone_a_printed_row_closes_the_space_its_tick_had(isolated_page):
+    """7: "B" (and 2026-12-22: "Theres a sizable gap on the check mark on phone though")."""
+    page = _printed_page(isolated_page, S57, LABELS[:2], [_lab_of(S57)], more=[S58])
+    left = [row(k) + " .fcc-q-words" for k in ("spool:57", "spool:58")]
+    printed, waiting = page.evaluate(BOX, left)
+    assert abs(printed["x"] - waiting["x"]) < 5, "on a desktop the names stay in one line"
+    page.set_viewport_size({"width": PHONE[0], "height": PHONE[1]})
+    page.wait_for_function("(s) => !document.querySelector(s).getClientRects().length", arg=PREVIEW)
+    printed, waiting = page.evaluate(BOX, left)
+    edge = page.evaluate(BOX, [row("spool:57")])[0]["x"]
+    assert printed["x"] < waiting["x"] - 20 and printed["x"] - edge < 60, (edge, printed, waiting)
+    no_errors(page)
+
+
+def test_an_empty_queue_draws_its_words_and_no_empty_boxes(isolated_page):
+    page = queue_page(isolated_page, [S57], size=(1300, 900))
+    assert page.locator(LIST).is_visible() and page.locator(PREVIEW).is_visible()
+    page.locator(pick("spool:57")).focus()
+    _fcc_queue(page, [])
+    page.wait_for_selector(EMPTY)
+    assert not page.locator(LIST).is_visible() and not page.locator(PREVIEW).is_visible()
+    # The keyboard stays in the window, where an Enter presses nothing.
+    assert page.evaluate("(s) => document.querySelector(s).contains(document.activeElement)", WINDOW)
+    page.keyboard.press("Enter")
+    assert page.locator(WINDOW).is_visible() and not _prints(page)
+    _fcc_queue(page, [S58])                                       # one comes back: so do both boxes
+    page.wait_for_selector(row("spool:58"))
+    assert page.locator(LIST).is_visible() and page.locator(PREVIEW).is_visible()
     no_errors(page)

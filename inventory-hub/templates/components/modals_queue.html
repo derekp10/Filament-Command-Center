@@ -18,9 +18,11 @@
 
                 <!-- What is printing, at the top (Derek, B4: "put the printing status on top, so
                      the user doesn't have to scroll on mobile"; inv_label_print.js paints it). -->
-                <div id="queue-label-jobs" aria-live="polite" hidden></div>
+                <div id="queue-label-jobs" role="region" aria-label="Print jobs" aria-live="polite" hidden></div>
 
-                <div class="fcc-pq-controls">
+                <!-- Two lines of their own: a tick changes how long the first one's words are, and
+                     nothing under them moves for it. -->
+                <div class="fcc-pq-controls"><div class="fcc-pq-line">
                     <span class="fcc-pq-sub" data-pq-sub aria-live="polite"></span>
                     <label class="fcc-pq-opt" for="queue-printer">Printer
                         <select class="form-select form-select-sm" id="queue-printer" data-pq-printer></select></label>
@@ -30,6 +32,7 @@
                             <option value="r">New look</option>
                             <option value="copy">Today's templates</option>
                         </select></label>
+                </div><div class="fcc-pq-line">
                     <!-- Group 70b.6 (Derek, 2026-12-16, (b)): Settings → 🖥️ This Browser → Label
                          print buttons, here too, one click from the title bar: one setting, so
                          the two can't disagree (inv_label_print.js keeps them in step). -->
@@ -39,14 +42,14 @@
                             <option value="Add the label to the print queue">Add the label to this queue</option>
                             <option value="Print the label at once">Print the label at once</option>
                         </select></label>
-                </div>
-                <div class="fcc-pq-state" data-pq-state aria-live="polite" hidden></div>
+                    <div class="fcc-pq-state" data-pq-state aria-live="polite" hidden></div>
+                </div></div>
                 <div class="fcc-pq-notice" data-pq-notice role="status" aria-live="polite" hidden></div>
 
                 <div class="fcc-pq-panes">
                     <div class="fcc-pq-listpane">
                         <div class="fcc-pq-listhead">
-                            <span>In the print queue</span>
+                            <span>Print queue</span>
                             <label class="fcc-pq-all" hidden><input type="checkbox" class="form-check-input" data-pq-all> All</label>
                         </div>
                         <div id="queue-empty-msg" class="text-center py-4" style="display:none;">
@@ -54,7 +57,10 @@
                         </div>
                         <ul id="queue-list-items" class="list-group list-group-flush rounded border border-secondary"></ul>
                     </div>
-                    <div class="fcc-pq-preview" data-pq-preview aria-live="polite"></div>
+                    <div class="fcc-pq-pvpane">
+                        <div class="fcc-pq-listhead" data-pq-pvhead></div>
+                        <div class="fcc-pq-preview" data-pq-preview aria-live="polite"></div>
+                    </div>
                 </div>
             </div>
 
