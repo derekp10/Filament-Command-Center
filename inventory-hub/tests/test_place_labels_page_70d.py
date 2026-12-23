@@ -1,0 +1,486 @@
+"""Group 70d.2, the page half: a place's window, 📍 <ID>'s labels (Derek, 2026-12-20,
+answers 5 to 8 of the print queue's redesign; inv_place_labels.js).
+
+- Every label the place can print, drawn as it prints, with − ×N + under it: its own, its
+  slots', and those of the places attached to it, a parent's labels side by side under its line.
+- It opens on what prints: a line says how many of its labels print and keeps the rest behind
+  Show the other N / Show all N (Hide the rest folds them again, Show every label opens them
+  all); a place's own label left out folds into its line with ＋ Add it.
+- Only its own label, Leave these out and Back to the defaults (N) are its quick changes; What
+  <ID> is part of lists the places above it; <ID>'s spools, folded at the end, offers each
+  spool's own label at ×0 until added (🏷️ Print the N that need a new label).
+- From the location window (a place the queue doesn't hold) it is a plan: nothing is queued until
+  🖨️ Add N labels to the queue, or 🖨️ Print N labels now with a label printer, the main one
+  following This Browser's Label print buttons; spool labels go after the place, in its order. A
+  place queued meanwhile from another window is refused in words, and the window stays.
+- From the queue (a place it holds) each change goes to FCC at once, and Done closes it.
+- A scan closes it and goes on.
+
+Hermetic, the page and the server together, as test_location_label_sets_page_70c.py: the REAL
+page modules in `isolated_page`, whose fetch reaches FCC's REAL routes (the queue, the label
+sets, a place's contents) through Flask's test client, on the made-up places of
+test_location_label_sets_70c.py. The label printers' list and a print job's answer are answered
+in the page, as test_label_print_page_70b.py does. So it runs under --offline.
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+import config_loader
+import print_queue_store
+import routes_locations
+from conftest import contrast_offenders
+from test_label_print_page_70b import GLOBAL_CSS, MODULES, PRINTERS, _job
+from test_location_label_sets_70c import client, places, queue  # noqa: F401  (fixtures)
+from test_location_label_sets_page_70c import MODULE_NAMES, SERVER_FETCH, _counts, _page_html
+
+W = "#fcc-place-labels"
+NAMES = tuple(n for name in MODULE_NAMES for n in ((name, "inv_place_labels.js") if name == "inv_label_sets.js"
+                                                  else (name,)))
+
+# The page's fetch as test_location_label_sets_page_70c.py's, a place's contents forwarded too,
+# and the label printers' list and a print job answered in the page.
+FETCH = SERVER_FETCH.replace(r"label_jobs(\?|$)|log_event)/", r"log_event|get_contents)/").replace(
+    "        if (!FORWARD.test(u))",
+    "        if (/^\\/api\\/label_jobs(\\?|$)/.test(u)) return Promise.resolve(window.__labelJobs(u, method, body));\n"
+    "        if (!FORWARD.test(u))")
+assert FETCH != SERVER_FETCH and "get_contents" in FETCH and "__labelJobs" in FETCH
+
+LABEL_JOBS = r"""(made) => {
+    window.__printers = [];
+    window.__jobPosts = [];
+    window.__labelJobs = (u, method, body) => {
+        let ans;
+        if (method === 'POST' && u === '/api/label_jobs') {
+            window.__jobPosts.push(body ? JSON.parse(body) : null);
+            ans = { success: true, jobs: [made] };
+        } else {
+            ans = { success: true, jobs: [], printers: window.__printers, server_now: 1000 };
+        }
+        return { ok: true, status: 200, headers: { get: () => null }, json: () => Promise.resolve(ans) };
+    };
+}"""
+
+# Spools filed in SHELF-1's places, as /api/get_contents?ids=… answers them: a ghost (deployed
+# from BOX-1) and an archived spool are never offered.
+SPOOLS = {
+    "SHELF-1-S1": [{"id": 57, "display": "#57 Example PLA (Blue)", "is_ghost": False, "archived": False,
+                    "details": {"needs_label_print": True}},
+                   {"id": 58, "display": "#58 Example PETG (Red)", "is_ghost": False, "archived": False,
+                    "details": {"needs_label_print": False}}],
+    "SHELF-1-S2": [{"id": 60, "display": "#60 Example PLA (Green)", "is_ghost": False, "archived": False,
+                    "details": {}},
+                   {"id": 62, "display": "#62 Example PLA (Grey)", "is_ghost": False, "archived": True,
+                    "details": {"needs_label_print": True}}],
+    "BOX-1": [{"id": 61, "display": "#61 Example ABS (Black)", "is_ghost": True, "archived": False,
+               "details": {"needs_label_print": True}}],
+}
+
+
+@pytest.fixture
+def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
+    rows, cfg = places
+    contents = {}
+
+    def batch(ids, spools=None):
+        return {"read_ok": True, "read_error": None,
+                "contents": {i: [dict(s) for s in contents.get(i, [])] for i in ids}}
+
+    monkeypatch.setattr(routes_locations, "contents_batch", batch)
+    monkeypatch.setattr(config_loader, "_write_merged_config", lambda changes: (True, None))
+
+    def server(u, method, body):
+        kw = {"method": method}
+        if body is not None:
+            kw.update(data=body, content_type="application/json")
+        r = client.open(u, **kw)
+        try:
+            data = json.loads(r.get_data(as_text=True))
+        except ValueError:
+            data = None
+        return {"status": r.status_code, "body": data, "headers": {k.lower(): v for k, v in r.headers.items()}}
+
+    page = isolated_page
+    page.expose_function("__fccServer", server)
+    page.set_content(_page_html())
+    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
+    page.evaluate(FETCH)
+    page.evaluate(LABEL_JOBS, _job("j1", "waiting", labels=[{"id": "SHELF-1", "type": "location", "display": "Shelf"}]))
+    for name in NAMES:
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); }")
+    return SimpleNamespace(page=page, rows=rows, cfg=cfg, contents=contents)
+
+
+def _open(page, lid="SHELF-1"):
+    assert page.evaluate("(l) => window.openPlaceLabels({ id: l })", lid) is True
+    page.wait_for_function("() => !!document.querySelector('#fcc-place-labels [data-pl-main]')")
+
+
+def _closed(page):
+    page.wait_for_function("() => !document.querySelector('#fcc-place-labels')")
+
+
+def _n(page, key):
+    """The count under a label's picture, or None while its picture isn't drawn."""
+    return page.evaluate("""(k) => {
+        const b = Array.from(document.querySelectorAll('#fcc-place-labels [data-pl-step="1"]'))
+            .find((x) => x.getAttribute('data-pl-key') === k);
+        const f = b && b.closest('figure');
+        return f ? f.querySelector('.fcc-pl-n').textContent : null; }""", key)
+
+
+def _press(page, sel):
+    page.click(f"{W} {sel}")
+
+
+def _step(page, key, step=1):
+    _press(page, f'[data-pl-step="{step}"][data-pl-key="{key}"]')
+
+
+def _foot(page):
+    return page.inner_text(f"{W} .fcc-pl-total")
+
+
+def _gown(page, key):
+    return page.inner_text(f'{W} [data-pl-group="{key}"] > .fcc-pl-ghead .fcc-pl-gown')
+
+
+def _posts(page, url):
+    return [r["body"] for r in page.evaluate("window.__req") if r["method"] == "POST" and r["u"] == url]
+
+
+def _all_posts(page):
+    return [r["u"] for r in page.evaluate("window.__req") if r["method"] == "POST"]
+
+
+def _queued(page_or_none=None):
+    return [(i.get("type"), i.get("id")) for i in print_queue_store.snapshot()[0]]
+
+
+def _no_errors(page):
+    assert page.evaluate("window.__errors") == []
+
+
+def _queue_shelf(client):  # noqa: F811
+    r = client.post("/api/state/queue/add", json={"items": [{"id": "SHELF-1", "type": "location",
+                                                             "display": "Shelf", "mode": "set"}]})
+    assert r.status_code == 200, r.get_json()
+
+
+def _read_queue(page):
+    """The page reads FCC's queue (its poll's read), then the queued places' labels."""
+    page.evaluate("() => loadQueue()")
+    page.wait_for_function("() => window.labelQueue.length === 1")
+    page.evaluate("() => window.readLabelSets()")
+    page.wait_for_function("() => window.labelSets && window.labelSets['SHELF-1']")
+
+
+# --- a plan ---------------------------------------------------------------------------------
+
+
+def test_a_place_opens_as_a_plan_on_what_prints_by_default(board):
+    """SHELF-1 (a Wall Shelf, which the kinds leave out) with its Sections, a Dryer Box of two
+    slots in one of them and the Room above it: its five default labels show, each a picture with
+    − ×N +; its own label isn't drawn (it doesn't print), and nothing is queued."""
+    page = board.page
+    _open(page)
+    assert page.inner_text(f"{W} #fcc-pl-title") == "📍 SHELF-1's labels"
+    intro = page.inner_text(f"{W} .fcc-pl-intro")
+    assert "SHELF-1 (Shelf) with its 2 Sections, 1 Dryer Box and 2 Slots." in intro
+    assert "Showing what prints: 5 labels." in intro
+    # SHELF-1's line: its own label and the one Section with nothing attached to it.
+    assert _gown(page, "location:SHELF-1") == "· 1 of 2 print"
+    assert _n(page, "location:SHELF-1-S2") == "×1" and _n(page, "location:SHELF-1") is None
+    assert page.inner_text(f'{W} [data-pl-open="location:SHELF-1"]') == "Show the other 1"
+    # SHELF-1-S1 holds BOX-1, which has a line of its own: S1's line is its own label.
+    assert _gown(page, "location:SHELF-1-S1") == "· its own label" and _n(page, "location:SHELF-1-S1") == "×1"
+    assert page.inner_text(f'{W} [data-pl-group="location:SHELF-1-S1"] .fcc-pl-sub') == "Top"
+    assert _gown(page, "location:BOX-1") == "· all 3 print"
+    assert [_n(page, k) for k in ("location:BOX-1", "slot:BOX-1:1", "slot:BOX-1:2")] == ["×1"] * 3
+    assert page.locator(f'{W} [data-pl-group="location:BOX-1"] [data-pl-open]').count() == 0
+    assert page.inner_text(f'{W} [data-pl-group="location:BOX-1"] .fcc-pl-tcap') == "its own label"
+    # A slot's picture is its place's label n (label_sources' order: its own, then its slots).
+    src = page.get_attribute(f'{W} [data-pl-pic="location:BOX-1|1"] img', "src")
+    assert src.startswith("/api/labels/preview.png?scale=2&key=") and src.endswith("key=location%3ABOX-1&n=1")
+    assert page.inner_text(f"{W} [data-pl-ups] summary") == "What SHELF-1 is part of (1)"
+    assert page.evaluate("document.querySelector('#fcc-place-labels [data-pl-ups]').open") is False
+    assert _foot(page) == "Prints 5 labels: 2 Sections, 1 Dryer Box and 2 Slots"
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Add 5 labels to the queue"
+    assert page.locator(f"{W} [data-pl-now]").count() == 0          # no label printer
+    assert page.locator(f"{W} [data-pl-cancel]").count() == 1
+    assert page.locator(f'{W} [data-fcc-help="place-labels"]').count() == 1
+    assert page.locator(f"{W} .fcc-pl-spools").count() == 0         # nothing filed there
+    assert _queued() == [] and _all_posts(page) == []
+    _no_errors(page)
+
+
+def test_its_quick_changes_change_only_the_plan_and_back_to_the_defaults_undoes_them(board):
+    page = board.page
+    _open(page)
+    _step(page, "location:SHELF-1-S2")
+    assert _n(page, "location:SHELF-1-S2") == "×2"
+    # The keyboard stays on the + it pressed, through the redraw.
+    assert page.evaluate("[document.activeElement.dataset.plStep, document.activeElement.dataset.plKey]") == [
+        "1", "location:SHELF-1-S2"]
+    assert _foot(page) == "Prints 6 labels: 3 Sections, 1 Dryer Box and 2 Slots"
+    assert page.inner_text(f"{W} [data-pl-defaults]") == "Back to the defaults (5)"
+    _press(page, '[data-pl-leave="location:BOX-1"]')
+    assert _gown(page, "location:BOX-1") == "· none print"
+    assert page.inner_text(f'{W} [data-pl-open="location:BOX-1"]') == "Show all 3"
+    assert _n(page, "location:BOX-1") is None
+    assert _foot(page) == "Prints 3 labels: 3 Sections"
+    _press(page, "[data-pl-defaults]")
+    assert _foot(page) == "Prints 5 labels: 2 Sections, 1 Dryer Box and 2 Slots"
+    assert page.locator(f"{W} [data-pl-defaults]").count() == 0
+    _press(page, "[data-pl-only]")
+    assert _foot(page) == "Prints 1 label: its own label"
+    assert _n(page, "location:SHELF-1") == "×1"
+    assert page.inner_text(f'{W} [data-pl-group="location:SHELF-1"] .fcc-pl-tcap') == "its own label"
+    assert _gown(page, "location:SHELF-1-S1") == "· its own label isn't printed"
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Add 1 label to the queue"
+    # Every label at ×0: nothing to add.
+    _step(page, "location:SHELF-1", -1)
+    assert _foot(page) == "Nothing to print yet: every label is at ×0"
+    assert page.locator(f"{W} [data-pl-main]").is_disabled()
+    assert _all_posts(page) == [] and _queued() == []
+    _no_errors(page)
+
+
+def test_show_the_other_one_unfolds_a_places_own_label_and_add_it_prints_it(board):
+    page = board.page
+    _open(page)
+    _press(page, '[data-pl-open="location:SHELF-1"]')
+    assert "Its own label isn't printed" in page.inner_text(f'{W} [data-pl-group="location:SHELF-1"] .fcc-pl-gsub')
+    assert page.inner_text(f'{W} [data-pl-open="location:SHELF-1"]') == "Hide the rest"
+    _press(page, '[data-pl-group="location:SHELF-1"] .fcc-pl-gsub [data-pl-set="1"]')
+    assert _n(page, "location:SHELF-1") == "×1"
+    assert _gown(page, "location:SHELF-1") == "· all 2 print"
+    assert page.locator(f'{W} [data-pl-open="location:SHELF-1"]').count() == 0
+    # Show every label opens every line: a label at ×0 drawn dimmed, a place's own label at ×0
+    # still folded into its line (answer 5).
+    _press(page, '[data-pl-leave="location:BOX-1"]')
+    assert page.inner_text(f"{W} [data-pl-every]") == "Show every label (6)"
+    _press(page, "[data-pl-every]")
+    assert _n(page, "slot:BOX-1:1") == "×0" and _n(page, "location:BOX-1") is None
+    assert "fcc-pl-off" in page.evaluate(
+        "document.querySelector('#fcc-place-labels [data-pl-pic=\"location:BOX-1|1\"]').closest('figure').className")
+    assert "Its own label isn't printed" in page.inner_text(f'{W} [data-pl-group="location:BOX-1"] .fcc-pl-gsub')
+    assert page.inner_text(f"{W} [data-pl-every]") == "Show only what prints"
+    assert "Showing every label (6): 3 labels print." in page.inner_text(f"{W} .fcc-pl-intro")
+    # What SHELF-1 is part of: the Room above it, its label added there.
+    page.click(f"{W} [data-pl-ups] summary")
+    _press(page, '[data-pl-group="location:ROOM-1"] [data-pl-set="1"]')
+    assert _n(page, "location:ROOM-1") == "×1"
+    assert page.evaluate("document.querySelector('#fcc-place-labels [data-pl-ups]').open") is True
+    assert _foot(page).startswith("Prints 4 labels: its own label, ")
+    _no_errors(page)
+
+
+def test_add_queues_the_plan_whole_with_its_counts_and_closes(board):
+    page = board.page
+    _open(page)
+    _step(page, "location:SHELF-1-S2")
+    _press(page, '[data-pl-leave="location:BOX-1"]')
+    _press(page, "[data-pl-main]")
+    _closed(page)
+    sent = {"location:ROOM-1": 0, "location:SHELF-1": 0, "location:SHELF-1-S1": 1, "location:BOX-1": 0,
+            "slot:BOX-1:1": 0, "slot:BOX-1:2": 0, "location:SHELF-1-S2": 2}
+    assert _posts(page, "/api/state/queue/add") == [{"items": [{"id": "SHELF-1", "type": "location", "display": "Shelf",
+                                                                "mode": "set", "counts": sent}]}]
+    assert _counts("SHELF-1") == sent                       # FCC holds what the window showed
+    assert page.evaluate("window.labelSets['SHELF-1'].prints") == 3
+    assert page.evaluate("window.labelQueue.map((i) => i.id)") == ["SHELF-1"]
+    assert {"msg": "Added SHELF-1's 3 labels to the print queue.", "type": "success", "ms": 4000} in \
+        page.evaluate("window.__toasts")
+    _no_errors(page)
+
+
+def test_cancel_queues_nothing(board):
+    page = board.page
+    _open(page)
+    _step(page, "location:SHELF-1-S2")
+    _press(page, "[data-pl-cancel]")
+    _closed(page)
+    assert _all_posts(page) == [] and _queued() == []
+
+
+def test_spools_filed_there_are_offered_folded_and_follow_the_place_into_the_queue(board):
+    page = board.page
+    board.contents.update(SPOOLS)
+    _open(page)
+    page.wait_for_selector(f"{W} .fcc-pl-spools")
+    head = page.inner_text(f"{W} .fcc-pl-spools > .fcc-pl-ghead")
+    assert "SHELF-1's spools (3)" in head and "none print · 1 needs a new label" in head
+    assert [_n(page, f"spool:{i}") for i in (57, 58, 60, 61, 62)] == [None] * 5     # folded
+    _press(page, "[data-pl-flagged]")
+    assert _n(page, "spool:57") == "×1" and _n(page, "spool:58") is None
+    assert "🏷️ needs a new label" in page.inner_text(f'{W} .fcc-pl-spools figure:has([data-pl-key="spool:57"])')
+    assert page.locator(f"{W} [data-pl-flagged]").count() == 0
+    assert _foot(page) == "Prints 6 labels: 2 Sections, 1 Dryer Box, 2 Slots and 1 spool label"
+    _press(page, "[data-pl-spools]")
+    lines = page.locator(f"{W} .fcc-pl-spgroup > .fcc-pl-ghead").all_inner_texts()
+    assert len(lines) == 2 and "1 of 2 print" in lines[0] and "· 1 spool" in lines[1]
+    _press(page, '[data-pl-spadd="SHELF-1-S2"]')
+    assert _n(page, "spool:60") == "×1"
+    _press(page, "[data-pl-main]")
+    _closed(page)
+    items = _posts(page, "/api/state/queue/add")[0]["items"]
+    assert [(i["type"], i["id"]) for i in items] == [("location", "SHELF-1"), ("spool", 57), ("spool", 60)]
+    assert items[1] == {"id": 57, "type": "spool", "display": "#57 Example PLA (Blue)"}
+    assert _queued() == [("location", "SHELF-1"), ("spool", 57), ("spool", 60)]
+    # Its spool labels are flagged for the 🏷️ Label Backlog, as every door that queues one does.
+    assert _posts(page, "/api/print_queue/set_flags") == [{"items": [{"id": 57, "type": "spool"},
+                                                                     {"id": 60, "type": "spool"}]}]
+    assert any(t["msg"] == "Added SHELF-1's 7 labels to the print queue." for t in page.evaluate("window.__toasts"))
+
+
+def test_spools_that_couldnt_be_read_say_so_and_offer_another_try(board, monkeypatch):
+    page = board.page
+    monkeypatch.setattr(routes_locations, "contents_batch",
+                        lambda ids, spools=None: {"read_ok": False, "read_error": "timeout", "contents": {}})
+    _open(page)
+    page.wait_for_selector(f"{W} [data-pl-spools-again]")
+    assert "FCC couldn't read the spools filed here" in page.inner_text(f"{W} .fcc-pl-spools")
+    board_contents = {"SHELF-1-S2": SPOOLS["SHELF-1-S2"]}
+    monkeypatch.setattr(routes_locations, "contents_batch", lambda ids, spools=None: {
+        "read_ok": True, "read_error": None, "contents": {i: board_contents.get(i, []) for i in ids}})
+    _press(page, "[data-pl-spools-again]")
+    page.wait_for_function("() => (document.querySelector('#fcc-place-labels .fcc-pl-spools') || {}).innerText"
+                           " && document.querySelector('#fcc-place-labels .fcc-pl-spools').innerText.includes('(1)')")
+    _no_errors(page)
+
+
+def test_print_now_shows_only_with_a_label_printer_and_follows_the_label_print_setting(board):
+    page = board.page
+    page.evaluate("(p) => { window.__printers = p; }", PRINTERS[:1])
+    _open(page)
+    # Queue first (the setting's default): Add is the main button, Print now beside it.
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Add 5 labels to the queue"
+    assert page.inner_text(f"{W} [data-pl-now]") == "🖨️ Print 5 labels now"
+    assert "btn-outline-warning" in page.get_attribute(f"{W} [data-pl-now]", "class")
+    _press(page, "[data-pl-cancel]")
+    _closed(page)
+    page.evaluate("() => localStorage.setItem('fcc.labels.printButton', 'Print the label at once')")
+    _open(page)
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Print 5 labels now"
+    assert page.inner_text(f"{W} [data-pl-add]") == "Add to the queue"
+    _press(page, "[data-pl-main]")
+    _closed(page)
+    page.wait_for_function("() => window.__jobPosts.length === 1")
+    assert page.evaluate("window.__jobPosts") == [{"printer": "p1", "keys": ["location:SHELF-1"]}]
+    assert _queued() == [("location", "SHELF-1")]
+    page.wait_for_function("() => window.__toasts.some((t) => t.msg === "
+                           "\"Printing SHELF-1's 5 labels on “Computer room”.\")")
+    _no_errors(page)
+
+
+def test_a_place_queued_meanwhile_is_refused_in_words_and_the_window_stays(board, client):  # noqa: F811
+    page = board.page
+    _open(page)
+    _step(page, "location:SHELF-1-S2")
+    _queue_shelf(client)                           # another window queues SHELF-1 meanwhile
+    _press(page, "[data-pl-main]")
+    page.wait_for_function("() => !document.querySelector('#fcc-place-labels [data-pl-notice]').hidden")
+    words = ("SHELF-1 is in the print queue already (added from another window), so nothing was added. "
+             "Open it from 🛒 Queue to change its labels.")
+    assert page.inner_text(f"{W} [data-pl-notice]") == words
+    assert page.locator(W).count() == 1 and _n(page, "location:SHELF-1-S2") == "×2"
+    assert {"msg": words, "type": "warning", "ms": 7000} in page.evaluate("window.__toasts")
+    assert _queued() == [("location", "SHELF-1")]
+    assert not print_queue_store.location("location:SHELF-1").get("counts")     # the other window's, at its defaults
+    _no_errors(page)
+
+
+# --- a place the queue holds -------------------------------------------------------------------
+
+
+def test_a_queued_place_opens_live_each_change_goes_to_fcc_at_once_and_done_closes_it(board, client):  # noqa: F811
+    page = board.page
+    _queue_shelf(client)
+    _read_queue(page)
+    _open(page)
+    assert page.inner_text(f"{W} [data-pl-main]") == "Done"
+    assert page.locator(f"{W} [data-pl-add]").count() == 0 and page.locator(f"{W} [data-pl-cancel]").count() == 0
+    _step(page, "location:SHELF-1-S2")
+    page.wait_for_function("() => window.labelSets['SHELF-1'].prints === 6")
+    assert _posts(page, "/api/state/queue/counts") == [{"key": "location:SHELF-1",
+                                                       "counts": {"location:SHELF-1-S2": 2}}]
+    assert _counts("SHELF-1")["location:SHELF-1-S2"] == 2
+    assert _n(page, "location:SHELF-1-S2") == "×2"
+    _press(page, "[data-pl-defaults]")
+    page.wait_for_function("() => window.labelSets['SHELF-1'].prints === 5")
+    assert not print_queue_store.location("location:SHELF-1").get("counts")
+    _press(page, "[data-pl-main]")
+    _closed(page)
+    assert _posts(page, "/api/state/queue/add") == []
+    _no_errors(page)
+
+
+def test_a_queued_place_taken_off_the_queue_elsewhere_says_so_and_changes_nothing(board, client):  # noqa: F811
+    page = board.page
+    _queue_shelf(client)
+    _read_queue(page)
+    _open(page)
+    assert client.post("/api/state/queue/remove", json={"keys": ["location:SHELF-1"]}).status_code == 200
+    page.evaluate("() => loadQueue()")
+    page.wait_for_function("() => !document.querySelector('#fcc-place-labels [data-pl-notice]').hidden")
+    assert page.inner_text(f"{W} [data-pl-notice]") == \
+        "SHELF-1 isn't in the print queue any more, so this window changes nothing."
+    assert page.locator(f'{W} [data-pl-step="1"][data-pl-key="location:SHELF-1-S2"]').is_disabled()
+    _no_errors(page)
+
+
+# --- around it --------------------------------------------------------------------------------
+
+
+def test_a_scan_closes_it_and_goes_on(board):
+    page = board.page
+    _open(page)
+    page.evaluate("() => window.closePlaceLabelsForScan()")
+    _closed(page)
+    src = (MODULES / "inv_cmd.js").read_text(encoding="utf-8")
+    at = src.index("window.closePlaceLabelsForScan()")
+    assert src.index("window.closeLabelPrintForScan()") < at < src.index("const auditRefusal = state.auditActive")
+
+
+def test_escape_closes_it_and_a_second_window_doesnt_open_over_it(board):
+    page = board.page
+    _open(page)
+    assert page.evaluate("() => window.openPlaceLabels({ id: 'CART-1' })") is False
+    page.keyboard.press("Escape")
+    _closed(page)
+    _open(page, "CART-1")
+    assert page.inner_text(f"{W} #fcc-pl-title") == "📍 CART-1's labels"
+
+
+def test_it_is_readable(board):
+    page = board.page
+    board.contents.update(SPOOLS)
+    _open(page)
+    page.wait_for_selector(f"{W} .fcc-pl-spools")
+    _press(page, "[data-pl-every]")
+    _press(page, "[data-pl-spools]")
+    _press(page, '[data-pl-spopen="SHELF-1-S1"]')
+    page.click(f"{W} [data-pl-ups] summary")
+    assert contrast_offenders(page.locator(f"{W} .fcc-pl-panel")) == []
+
+
+def test_on_a_phone_two_labels_to_a_line_and_the_main_button_under_the_others(board):
+    page = board.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    _open(page)
+    cols = page.evaluate("getComputedStyle(document.querySelector('#fcc-place-labels "
+                         "[data-pl-group=\"location:BOX-1\"] .fcc-pl-tiles')).gridTemplateColumns.split(' ').length")
+    assert cols == 2
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Add 5 to the queue"
+    main = page.locator(f"{W} [data-pl-main]").bounding_box()
+    cancel = page.locator(f"{W} [data-pl-cancel]").bounding_box()
+    foot = page.locator(f"{W} [data-pl-foot]").bounding_box()
+    assert main["y"] > cancel["y"] + cancel["height"] - 1          # under the others
+    assert main["width"] > foot["width"] * 0.85                     # the whole line
+    panel = page.locator(f"{W} .fcc-pl-panel").bounding_box()
+    assert panel["x"] >= 0 and panel["x"] + panel["width"] <= 390

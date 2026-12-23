@@ -372,6 +372,14 @@
         return { n, words: n ? `Prints <b>${labels(n)}</b>: ${esc(join(words))}` : 'Nothing to print yet: every label is at ×0' };
     }
 
+    // "Showing what prints: 5 labels.", "Showing every label (6): 3 labels print."
+    function showing(every) {
+        const n = memberTotal();
+        if (!n) return _w.every ? `Showing every label (${every}): nothing prints yet.` : 'Nothing prints yet.';
+        return _w.every ? `Showing every label (${every}): <b>${labels(n)}</b> ${n === 1 ? 'prints' : 'print'}.`
+            : `Showing what prints: <b>${labels(n)}</b>.`;
+    }
+
     function introHtml() {
         const ms = _w.ms;
         const root = ms[_w.shape.root];
@@ -385,7 +393,7 @@
                 ? btn('data-pl-every', _w.every ? 'Show only what prints' : `Show every label (${every})`,
                     _w.every ? 'What prints' : `Every label (${every})`) : '');
         return `<div class="fcc-pl-introline"><p class="fcc-pl-intro">${esc(root.id)}${root.name && root.name !== root.id ? ` (${esc(root.name)})` : ''}${what}. `
-            + `${_w.every ? 'Showing every label' : 'Showing what prints'}: <b>${labels(memberTotal())}</b>.</p>`
+            + `${showing(every)}</p>`
             + `<div class="fcc-pl-topbtns">${tops}</div></div>`;
     }
 
@@ -739,6 +747,13 @@
     font-weight:700; font-size:1.25rem; border-radius:.5rem .5rem 0 0; }
 .fcc-pl-title { flex:1; min-width:0; overflow-wrap:anywhere; }
 .fcc-pl-head .fcc-help-corner { position:static; }
+/* On the yellow head, the ? reads dark, as on Bootstrap's yellow headers (global.css). */
+.fcc-pl-head .fcc-help-btn { color:#212529; }
+.fcc-pl-head .fcc-help-btn:hover { background:rgba(0, 0, 0, .12); }
+/* Leave these out in FCC's readable red on dark (#ff6b6b, Printer Status's ATTENTION): the
+   app-wide outline red is 3.9:1 on a line's #2b3035. */
+.fcc-pl-panel .btn-outline-danger { color:#ff6b6b; border-color:#ff6b6b; }
+.fcc-pl-panel .btn-outline-danger:hover { color:#212529; background:#ff6b6b; border-color:#ff6b6b; }
 .fcc-pl-body { padding:.75rem 1rem; overflow-y:auto; min-height:0; }
 .fcc-pl-notice { margin:0 1rem .5rem; padding:.4rem .6rem; border:1px solid #ffc107; border-radius:.4rem; color:#ffda6a;
     font-size:var(--fcc-fs-small); }
