@@ -162,11 +162,19 @@ def test_copies_stop_at_ten_and_the_keyboard_stays_on_the_row(isolated_page):
     page.keyboard.press("Enter")
     page.wait_for_function("() => window.__serverQueue[0].copies === 10")
     assert _shown(page, "spool:57") == "×10"
-    assert page.locator(_row("spool:57") + ' [data-queue-copies="1"]').is_disabled()
-    # + is off at ten: the keyboard went to the same row's −, never the page.
+    plus = page.locator(_row("spool:57") + ' [data-queue-copies="1"]')
+    assert plus.get_attribute("aria-disabled") == "true"
+    # + is off at ten, and keeps the keyboard (the review of the 70 series: a disabled button
+    # dropped it, and the keyboard jumped to −), so pressed again it changes nothing.
     assert page.evaluate("""() => { const a = document.activeElement;
         return [a.dataset.queueCopies, a.closest('[data-queue-key]').getAttribute('data-queue-key')]; }""") == [
-        "-1", "spool:57"]
+        "1", "spool:57"]
+    sent = len(reqs(page, "POST", "/api/state/queue/copies"))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert len(reqs(page, "POST", "/api/state/queue/copies")) == sent
+    assert _shown(page, "spool:57") == "×10"
+    page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').focus()
     page.keyboard.press("Enter")
     page.wait_for_function("() => window.__serverQueue[0].copies === 9")
     assert page.evaluate("document.activeElement.dataset.queueCopies") == "-1"
