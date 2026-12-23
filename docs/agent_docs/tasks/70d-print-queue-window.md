@@ -160,7 +160,11 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   words the six may change are pinned through one constant each (`LOOK_...`), so a tweak is a line.
   Its last agent checks every test retired or weakened. Every migrated file builds its page from one
   shared harness, `tests/print_queue_page_harness.py` (as conftest: only the main chat edits it), so
-  no test file imports another's helpers.
+  no test file imports another's helpers. The harness alone turned about 50 of the red tests green
+  (`d52aa458`), so the run is five agents, not eight: print-window, places, jobs-and-small, new-window (the
+  window's own tests in `tests/test_print_queue_window_70d1.py`), then check. Launched 2026-12-23, run
+  `wf_e7cf8d3e-189`. The tests that need the dev container (contrast, text size, in-app help, double-click
+  questions) are the main chat's, after it.
 - **Three gaps found while the harness was written (2026-12-23), fixed, tests red first; to show
   Derek with the six:** (a) in a place's window a label taken to ×0 vanished from its line and the
   keyboard fell to the main button, so one press of − too many added the labels to the queue (with a
