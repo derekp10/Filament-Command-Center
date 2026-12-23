@@ -25,6 +25,7 @@
     const STYLE_ID = 'fcc-place-labels-style';
     const MAX = 10;                     // FCC's most copies of one label (print_queue_store.MAX_COPIES)
     const PIC = '/api/labels/preview.png?scale=2&key=';
+    const OFF = ' aria-disabled="true"';  // a button that does nothing now, and keeps the keyboard
 
     let _w = null;                      // the window open now
 
@@ -128,6 +129,11 @@
         return Number.isFinite(c) && c > 1 ? c : 1;
     }
 
+    // A label whose tile is drawn: it prints, or it was taken to ×0 in this window with its −.
+    // That one stays in its place, dimmed: folded away, it would hand the next press of − to
+    // whatever came there (the next label's −, or the main button the keyboard went to).
+    const drawn = (key) => count(key) > 0 || _w.kept.has(key);
+
     const memberTotal = () => _w.ms.reduce((s, m) => s + count(m.key), 0);
     const spoolList = () => (_w.spools && _w.spools.groups ? _w.spools.groups.flatMap((g) => g.items) : []);
     const spoolTotal = () => spoolList().reduce((s, it) => s + count(`spool:${it.id}`), 0);
@@ -224,30 +230,41 @@
     function qty(key, what) {
         const n = count(key);
         const off = _w.busy || _w.gone;
+        // aria-disabled at ×0 and ×10, never disabled: the keyboard stays on it, a press there
+        // changing nothing (the review of the 70 series, for the queue's own − and +).
         return `<span class="fcc-pl-qty"><button type="button" class="btn btn-sm btn-outline-light" data-pl-step="-1" `
-            + `data-pl-key="${esc(key)}" aria-label="One fewer of ${esc(what)}'s label"${n <= 0 || off ? ' disabled' : ''}>−</button>`
+            + `data-pl-key="${esc(key)}" aria-label="One fewer of ${esc(what)}'s label"${n <= 0 || off ? OFF : ''}>−</button>`
             + `<span class="fcc-pl-n" aria-label="${esc(what)}: ×${n}">×${n}</span>`
             + `<button type="button" class="btn btn-sm btn-outline-light" data-pl-step="1" data-pl-key="${esc(key)}" `
-            + `aria-label="One more of ${esc(what)}'s label"${n >= MAX || off ? ' disabled' : ''}>+</button></span>`;
+            + `aria-label="One more of ${esc(what)}'s label"${n >= MAX || off ? OFF : ''}>+</button></span>`;
     }
 
-    function tile(key, picKey, what, title, cap) {
+    // The other queued places that print this label too (FCC's `also`): it prints with each.
+    function alsoHtml(m) {
+        const also = (_w.also[m.key] || []).filter((x) => x && (x.count | 0) > 0);
+        if (!also.length) return '';
+        const words = `also ${join(also.map((x) => `×${x.count | 0} with ${x.id}'s labels`))}`;
+        const who = join(also.map((x) => String(x.id)));
+        return `<div class="fcc-pl-also" title="${esc(`${who} ${also.length === 1 ? 'is' : 'are'} in the print queue too, and ${also.length === 1 ? 'prints' : 'print'} this label as well.`)}">${esc(words)}</div>`;
+    }
+
+    function tile(key, picKey, what, title, cap, note) {
         const n = count(key);
         // The picture first and the counts at the foot, so both line up across a row; a caption
         // ("its own label") sits between them.
         return `<figure class="fcc-pl-tile${n ? '' : ' fcc-pl-off'}" title="${esc(title)}">`
             + `<span class="fcc-pl-pic" data-pl-pic="${esc(picKey)}" data-pl-alt="${esc(what)}"></span>`
-            + (cap ? `<div class="fcc-pl-tcap">${cap}</div>` : '')
+            + (cap ? `<div class="fcc-pl-tcap">${cap}</div>` : '') + (note || '')
             + `<figcaption>${qty(key, what)}</figcaption></figure>`;
     }
 
     const memberTile = (i, cap) => {
         const m = _w.ms[i];
-        return tile(m.key, picKeyOf(m), nameOf(m), `${nameOf(m)}: ${m.name || ''}`, cap);
+        return tile(m.key, picKeyOf(m), nameOf(m), `${nameOf(m)}: ${m.name || ''}`, cap, alsoHtml(m));
     };
 
     const btn = (attrs, words, narrow, tone) => {
-        const off = _w.busy || _w.gone ? ' disabled' : '';
+        const off = _w.busy || _w.gone ? OFF : '';
         const inner = narrow == null ? words
             : `<span class="fcc-pl-wide">${words}</span><span class="fcc-pl-narrow">${narrow}</span>`;
         return `<button type="button" class="btn btn-sm ${tone || 'btn-outline-info'}" ${attrs}${off}>${inner}</button>`;
@@ -262,8 +279,8 @@
         const isRoot = own === _w.shape.root;
         const head = `<span class="fcc-pl-gname">📍 <b class="fcc-pl-gid">${esc(m.id)}</b> `
             + `<span class="fcc-pl-sub">${esc(isRoot ? (m.name || '') : shortName(own))}</span></span>`;
-        const style = ` style="--pl-depth:${Math.max(0, g.depth - 1)}"`;
-        const ownOn = count(m.key) > 0;
+        const style = ` style="--pl-depth:${Math.max(0, g.depth - 1)}" tabindex="-1"`;
+        const ownOn = drawn(m.key);
         if (g.items.length === 1) {          // nothing but its own label
             if (!ownOn) {
                 return `<div class="fcc-pl-group"${style} data-pl-group="${esc(m.key)}"><div class="fcc-pl-ghead">${head}`
@@ -275,13 +292,14 @@
                 + `<div class="fcc-pl-tiles">${memberTile(own)}</div></div>`;
         }
         const on = g.items.filter((i) => count(ms[i].key) > 0);
+        const shown = g.items.filter((i) => drawn(ms[i].key));
         const all = g.items.length;
         const opened = _w.every || _w.open.has(m.key);
         const status = !on.length ? 'none print' : (on.length === all ? `all ${all} print` : `${on.length} of ${all} print`);
         let show = '';
-        if (on.length < all && !_w.every) {
+        if ((opened ? on.length : shown.length) < all && !_w.every) {
             show = opened ? btn(`data-pl-open="${esc(m.key)}"`, 'Hide the rest')
-                : (on.length ? btn(`data-pl-open="${esc(m.key)}"`, `Show the other ${all - on.length}`, `+${all - on.length} more`)
+                : (shown.length ? btn(`data-pl-open="${esc(m.key)}"`, `Show the other ${all - shown.length}`, `+${all - shown.length} more`)
                     : btn(`data-pl-open="${esc(m.key)}"`, `Show all ${all}`, `All ${all}`));
         }
         const leave = on.length ? btn(`data-pl-leave="${esc(m.key)}"`, 'Leave these out', 'Leave out', 'btn-outline-danger') : '';
@@ -291,8 +309,8 @@
             const sub = ownOn ? '' : `<div class="fcc-pl-gsub"><span class="fcc-pl-gown">Its own label isn't printed</span>${addIt(m.key)}</div>`;
             const tiles = (ownOn ? [memberTile(own, cap)] : []).concat(g.items.slice(1).map((i) => memberTile(i)));
             body = sub + `<div class="fcc-pl-tiles">${tiles.join('')}</div>`;
-        } else if (on.length) {
-            body = `<div class="fcc-pl-tiles">${on.map((i) => memberTile(i, i === own ? cap : '')).join('')}</div>`;
+        } else if (shown.length) {
+            body = `<div class="fcc-pl-tiles">${shown.map((i) => memberTile(i, i === own ? cap : '')).join('')}</div>`;
         }
         return `<div class="fcc-pl-group"${style} data-pl-group="${esc(m.key)}"><div class="fcc-pl-ghead">${head}`
             + `<span class="fcc-pl-gown">· ${status}</span><span class="fcc-pl-gbtns">${leave}${show}</span></div>${body}</div>`;
@@ -303,13 +321,13 @@
         if (!ups.length) return '';
         const rows = ups.map((i) => {
             const m = _w.ms[i];
-            const on = count(m.key) > 0;
-            return `<div class="fcc-pl-group" data-pl-group="${esc(m.key)}"><div class="fcc-pl-ghead">`
+            const on = drawn(m.key);
+            return `<div class="fcc-pl-group" tabindex="-1" data-pl-group="${esc(m.key)}"><div class="fcc-pl-ghead">`
                 + `<span class="fcc-pl-gname">📍 <b class="fcc-pl-gid">${esc(m.id)}</b> <span class="fcc-pl-sub">${esc(m.name || '')}</span></span>`
                 + (on ? '' : `<span class="fcc-pl-gown">· its label isn't printed</span><span class="fcc-pl-gbtns">${addIt(m.key)}</span>`)
                 + '</div>' + (on ? `<div class="fcc-pl-tiles">${memberTile(i)}</div>` : '') + '</div>';
         }).join('');
-        const printing = ups.filter((i) => count(_w.ms[i].key) > 0).length;
+        const printing = ups.filter((i) => drawn(_w.ms[i].key)).length;
         return `<details class="fcc-pl-ups" data-pl-ups${_w.upsOpen || printing ? ' open' : ''}>`
             + `<summary>What ${esc(_w.id)} is part of (${ups.length})</summary>${rows}</details>`;
     }
@@ -318,7 +336,7 @@
         const s = _w.spools;
         if (!s) return `<p class="fcc-pl-sub fcc-pl-spnote">🧵 Reading ${esc(_w.id)}'s spools…</p>`;
         if (s.unread) {
-            return `<div class="fcc-pl-group fcc-pl-spools"><div class="fcc-pl-ghead"><span class="fcc-pl-gname">🧵 `
+            return `<div class="fcc-pl-group fcc-pl-spools" tabindex="-1" data-pl-group="spools"><div class="fcc-pl-ghead"><span class="fcc-pl-gname">🧵 `
                 + `<b>${esc(_w.id)}'s spools</b></span><span class="fcc-pl-gown">· ${esc(s.unread)}</span>`
                 + `<span class="fcc-pl-gbtns">${btn('data-pl-spools-again', '↻ Try again')}</span></div></div>`;
         }
@@ -333,22 +351,23 @@
         const open = _w.spoolsOpen;
         const groups = s.groups.map((g) => {
             const gOn = g.items.filter((it) => count(`spool:${it.id}`) > 0);
+            const gDrawn = g.items.filter((it) => drawn(`spool:${it.id}`));
             const gOpen = _w.spoolOpen.has(g.loc);
-            if (!open && !gOn.length) return '';
+            if (!open && !gDrawn.length) return '';
             const many = g.items.length !== 1;
             const status = gOn.length ? `${gOn.length} of ${g.items.length} print` : `${g.items.length} spool${many ? 's' : ''}`;
             const act = gOn.length ? btn(`data-pl-spleave="${esc(g.loc)}"`, 'Leave these out', 'Leave out', 'btn-outline-danger')
                 : btn(`data-pl-spadd="${esc(g.loc)}"`, many ? `Print these ${g.items.length}` : 'Print it',
                     many ? `Print ${g.items.length}` : 'Print it', 'btn-outline-warning');
             const tog = gOn.length === g.items.length ? '' : btn(`data-pl-spopen="${esc(g.loc)}"`, gOpen ? 'Hide' : 'Show');
-            const shown = gOpen ? g.items : gOn;
+            const shown = gOpen ? g.items : gDrawn;
             const tiles = shown.length ? `<div class="fcc-pl-tiles">${shown.map((it) => tile(`spool:${it.id}`, `spool:${it.id}|0`,
                 `#${it.id}`, it.display || `#${it.id}`, it.flagged ? '<span class="fcc-pl-flag">🏷️ needs a new label</span>' : '')).join('')}</div>` : '';
-            return `<div class="fcc-pl-spgroup"><div class="fcc-pl-ghead fcc-pl-ghead2"><span class="fcc-pl-gname">📍 `
+            return `<div class="fcc-pl-spgroup" tabindex="-1" data-pl-group="${esc(`spools:${g.loc}`)}"><div class="fcc-pl-ghead fcc-pl-ghead2"><span class="fcc-pl-gname">📍 `
                 + `<b class="fcc-pl-gid">${esc(g.loc)}</b> <span class="fcc-pl-sub">${esc(g.name)}</span></span>`
                 + `<span class="fcc-pl-gown">· ${status}</span><span class="fcc-pl-gbtns">${act}${tog}</span></div>${tiles}</div>`;
         }).join('');
-        return `<div class="fcc-pl-group fcc-pl-spools"><div class="fcc-pl-ghead"><span class="fcc-pl-gname">🧵 `
+        return `<div class="fcc-pl-group fcc-pl-spools" tabindex="-1" data-pl-group="spools"><div class="fcc-pl-ghead"><span class="fcc-pl-gname">🧵 `
             + `<b>${esc(_w.id)}'s spools</b> <span class="fcc-pl-sub">(${list.length})</span></span>`
             + `<span class="fcc-pl-gown">· ${on ? `${on} print` : 'none print'}${flagWords}</span>`
             + `<span class="fcc-pl-gbtns">${flagBtn}${btn('data-pl-spools', open ? 'Hide' : `Show all ${list.length}`, open ? 'Hide' : `All ${list.length}`)}</span></div>`
@@ -394,7 +413,7 @@
             + (_w.shape.groups.some((g) => g.items.length > 1)
                 ? btn('data-pl-every', _w.every ? 'Show only what prints' : `Show every label (${every})`,
                     _w.every ? 'What prints' : `Every label (${every})`) : '');
-        return `<div class="fcc-pl-introline"><p class="fcc-pl-intro">${esc(root.id)}${root.name && root.name !== root.id ? ` (${esc(root.name)})` : ''}${what}. `
+        return `<div class="fcc-pl-introline" tabindex="-1" data-pl-group="top"><p class="fcc-pl-intro">${esc(root.id)}${root.name && root.name !== root.id ? ` (${esc(root.name)})` : ''}${what}. `
             + `${showing(every)}</p>`
             + `<div class="fcc-pl-topbtns">${tops}</div></div>`;
     }
@@ -406,7 +425,7 @@
             return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-grow"></span>`
                 + '<button type="button" class="btn btn-primary" data-pl-done data-pl-main>Done</button>';
         }
-        const dis = off || !t.n ? ' disabled' : '';
+        const dis = off || !t.n ? OFF : '';
         const add = (main) => `<button type="button" class="btn ${main ? 'btn-warning fw-bold' : 'btn-outline-warning'}" data-pl-add${main ? ' data-pl-main' : ''}${dis}>`
             + (main ? `🖨️ Add <span class="fcc-pl-wide">${labels(t.n)}</span><span class="fcc-pl-narrow">${t.n}</span> to the queue` : 'Add to the queue') + '</button>';
         const now = (main) => `<button type="button" class="btn ${main ? 'btn-warning fw-bold' : 'btn-outline-warning'}" data-pl-now${main ? ' data-pl-main' : ''}${dis}>`
@@ -414,7 +433,7 @@
         const atOnce = !!_w.printer && typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce();
         const acts = !_w.printer ? add(true) : (atOnce ? add(false) + now(true) : now(false) + add(true));
         return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-grow"></span>`
-            + `<button type="button" class="btn btn-secondary" data-pl-cancel${_w.busy ? ' disabled' : ''}>Cancel</button>${acts}`;
+            + `<button type="button" class="btn btn-secondary" data-pl-cancel${_w.busy ? OFF : ''}>Cancel</button>${acts}`;
     }
 
     function render() {
@@ -424,11 +443,17 @@
         const foot = panel.querySelector('[data-pl-foot]');
         const notice = panel.querySelector('[data-pl-notice]');
         if (!body || !foot) return;
-        // The keyboard stays on the control it was on, found again by what it does.
+        // The keyboard stays on the control it was on, found again by what it does; one its own
+        // press took away (Leave these out, Back to the defaults, ＋ Add it) leaves it on the line
+        // it was in, where an Enter presses nothing and Tab goes on, never on the main button: a
+        // double press's second Enter added the labels to the queue, or printed them.
         const a = document.activeElement;
-        const keep = a && panel.contains(a) && a.matches && a.matches('button')
-            ? Array.from(a.attributes).filter((x) => x.name.startsWith('data-pl-')).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('')
-            : '';
+        const held = a && a !== panel && panel.contains(a) && a.closest ? a : null;
+        const keep = held && held.matches('button')
+            ? `button${Array.from(held.attributes).filter((x) => x.name.startsWith('data-pl-')).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('')}`
+            : (held && held.matches('summary') ? '[data-pl-ups] summary' : '');
+        const line = held ? held.closest('[data-pl-group]') : null;
+        const lineKey = line ? line.getAttribute('data-pl-group') : null;
         const top = body.scrollTop;
         if (_w.error) {
             body.innerHTML = `<p class="fcc-pl-intro">${esc(_w.error)}</p>`;
@@ -446,10 +471,10 @@
             notice.hidden = !_w.notice;
         }
         body.scrollTop = top;
-        if (keep) {
-            const again = panel.querySelector(`button${keep}`);
-            if (again && !again.disabled) { try { again.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
-            else if (a && !a.isConnected) { try { (panel.querySelector('[data-pl-main]') || panel).focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        if (held && !held.isConnected) {
+            const to = (keep && panel.querySelector(keep))
+                || (lineKey !== null && panel.querySelector(`[data-pl-group="${CSS.escape(lineKey)}"]`)) || panel;
+            try { to.focus({ preventScroll: true }); } catch (_) { /* noop */ }
         }
     }
 
@@ -468,6 +493,7 @@
     function takeMembers(ms) {
         _w.ms = ms;
         _w.shape = shape(ms);
+        ms.forEach((m) => { _w.also[m.key] = Array.isArray(m.also) ? m.also : []; });
         _w.counts = {};
         ms.forEach((m) => { _w.counts[m.key] = m.count | 0; });
     }
@@ -558,7 +584,10 @@
                 _w.notice = `${_w.id} isn't in the print queue any more, so this window changes nothing.`;
             }
         } else if (Array.isArray(v.members)) {
-            v.members.forEach((m) => { _w.counts[m.key] = m.count | 0; });
+            v.members.forEach((m) => {
+                _w.counts[m.key] = m.count | 0;
+                _w.also[m.key] = Array.isArray(m.also) ? m.also : [];
+            });
         }
         render();
     });
@@ -619,7 +648,7 @@
     function onClick(e) {
         if (!_w || !_w.handle) return;
         const b = e.target && e.target.closest ? e.target.closest('button') : null;
-        if (!b || b.disabled || !_w.handle.panel.contains(b)) return;
+        if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true' || !_w.handle.panel.contains(b)) return;
         const shield = () => { if (e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
         const key = b.getAttribute('data-pl-key');
         if (b.hasAttribute('data-pl-close') || b.hasAttribute('data-pl-cancel') || b.hasAttribute('data-pl-done')) {
@@ -630,17 +659,21 @@
         if (b.hasAttribute('data-pl-add')) { shield(); addPlan(false); return; }
         if (b.hasAttribute('data-pl-now')) { shield(); addPlan(true); return; }
         if (b.hasAttribute('data-pl-step')) {
-            setCounts({ [key]: count(key) + Number(b.getAttribute('data-pl-step')) });
+            const n = count(key) + Number(b.getAttribute('data-pl-step'));
+            if (n <= 0) _w.kept.add(key);
+            setCounts({ [key]: n });
             return;
         }
         if (b.hasAttribute('data-pl-set')) { setCounts({ [key]: Number(b.getAttribute('data-pl-set')) }); return; }
         if (b.hasAttribute('data-pl-only')) {
+            _w.kept.clear();
             const ch = {};
             _w.ms.forEach((m, i) => { ch[m.key] = i === _w.shape.root ? 1 : 0; });
             setCounts(ch);
             return;
         }
         if (b.hasAttribute('data-pl-defaults')) {
+            _w.kept.clear();
             const ch = {};
             _w.ms.forEach((m) => { ch[m.key] = m.default | 0; });
             setCounts(ch);
@@ -650,24 +683,37 @@
             const g = groupOf(b.getAttribute('data-pl-leave'));
             if (g) {
                 const ch = {};
-                g.items.forEach((i) => { ch[_w.ms[i].key] = 0; });
+                g.items.forEach((i) => { ch[_w.ms[i].key] = 0; _w.kept.delete(_w.ms[i].key); });
                 setCounts(ch);
             }
             return;
         }
         if (b.hasAttribute('data-pl-open')) {
             const k = b.getAttribute('data-pl-open');
-            if (_w.open.has(k)) _w.open.delete(k); else _w.open.add(k);
+            if (_w.open.has(k)) {
+                _w.open.delete(k);
+                const g = groupOf(k);
+                if (g) g.items.forEach((i) => _w.kept.delete(_w.ms[i].key));
+            } else _w.open.add(k);
             render();
             return;
         }
-        if (b.hasAttribute('data-pl-every')) { _w.every = !_w.every; render(); return; }
+        if (b.hasAttribute('data-pl-every')) {
+            _w.every = !_w.every;
+            if (!_w.every) _w.kept.clear();
+            render();
+            return;
+        }
         if (b.hasAttribute('data-pl-spools')) { _w.spoolsOpen = !_w.spoolsOpen; render(); return; }
         if (b.hasAttribute('data-pl-spools-again')) { _w.spools = null; render(); readSpools(_w); return; }
         const spGroup = (attr) => (_w.spools && _w.spools.groups || []).find((g) => g.loc === b.getAttribute(attr));
         if (b.hasAttribute('data-pl-spopen')) {
             const k = b.getAttribute('data-pl-spopen');
-            if (_w.spoolOpen.has(k)) _w.spoolOpen.delete(k); else _w.spoolOpen.add(k);
+            if (_w.spoolOpen.has(k)) {
+                _w.spoolOpen.delete(k);
+                const g = spGroup('data-pl-spopen');
+                if (g) g.items.forEach((it) => _w.kept.delete(`spool:${it.id}`));
+            } else _w.spoolOpen.add(k);
             render();
             return;
         }
@@ -676,7 +722,11 @@
             if (!g) return;
             const ch = {};
             const add = b.hasAttribute('data-pl-spadd');
-            g.items.forEach((it) => { const k = `spool:${it.id}`; if (add ? !count(k) : count(k)) ch[k] = add ? 1 : 0; });
+            g.items.forEach((it) => {
+                const k = `spool:${it.id}`;
+                if (!add) _w.kept.delete(k);
+                if (add ? !count(k) : count(k)) ch[k] = add ? 1 : 0;
+            });
             setCounts(ch);
             return;
         }
@@ -726,6 +776,7 @@
         _w = { id, live, host, from: (opts && opts.from) || document.activeElement,
             back: opts && typeof opts.back === 'function' ? opts.back : null, ms: null, shape: null, counts: {},
             spoolCounts: {}, pending: {}, seq: 0, chain: Promise.resolve(), open: new Set(), every: false,
+            kept: new Set(), also: {},      // labels taken to ×0 here with −; FCC's other places counting each
             upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, printer: '', busy: false,
             gone: false, notice: '', error: '', pics: new Map(), handle: null };
         const w = _w;
@@ -801,7 +852,11 @@
 .fcc-pl-pic img { display:block; width:100%; background:#fff; border-radius:.2rem; }
 .fcc-pl-off .fcc-pl-pic img { opacity:.35; }
 .fcc-pl-tcap { font-size:var(--fcc-fs-small); font-weight:700; color:#dee2e6; }
+.fcc-pl-also { font-size:var(--fcc-fs-small); color:#ffda6a; text-align:center; }
 .fcc-pl-tile figcaption { margin-top:auto; }
+.fcc-pl-panel .btn[aria-disabled="true"] { opacity:.5; cursor:default; }
+.fcc-pl-group:focus, .fcc-pl-introline:focus, .fcc-pl-spgroup:focus { outline:none; }
+.fcc-pl-group:focus-visible, .fcc-pl-introline:focus-visible, .fcc-pl-spgroup:focus-visible { outline:2px solid #6edff6; outline-offset:-2px; }
 .fcc-pl-qty { display:inline-flex; align-items:center; gap:.35rem; }
 .fcc-pl-n { min-width:2rem; text-align:center; font-weight:700; }
 .fcc-pl-off .fcc-pl-n { color:#adb5bd; }

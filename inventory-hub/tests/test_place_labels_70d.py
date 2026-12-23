@@ -121,6 +121,21 @@ def test_preview_lists_every_label_at_its_default():
     assert sum(m["count"] for m in ms.values()) == got["prints"] == 5
 
 
+def test_a_plan_names_the_queued_places_that_print_each_label_too(client):
+    """A label two queued places count prints with each of them. The queue's rows said so (Group
+    70c); the place's own window says it now, before the place is queued too."""
+    r = client.post("/api/state/queue/add", json={"items": [
+        {"id": "BOX-1", "type": "location", "mode": "set"}, {"id": "CART-1", "type": "location", "mode": "set"}]})
+    assert r.status_code == 200, r.get_json()
+    ms = _members(label_sets.preview("SHELF-1"))
+    assert {k: m["also"] for k, m in ms.items() if m["also"]} == {
+        k: [{"id": "BOX-1", "count": 1}] for k in ("location:BOX-1", "slot:BOX-1:1", "slot:BOX-1:2")}
+    # Its own entry, once it is in the queue, is never named beside its own labels.
+    client.post("/api/state/queue/add", json={"items": [{"id": "SHELF-1", "type": "location", "mode": "set"}]})
+    ms = _members(label_sets.preview("SHELF-1"))
+    assert ms["location:SHELF-1-S1"]["also"] == [] and ms["slot:BOX-1:1"]["also"] == [{"id": "BOX-1", "count": 1}]
+
+
 # --- a plan added whole ----------------------------------------------------------------------
 
 def test_a_places_plan_joins_the_queue_whole_at_its_counts(client):

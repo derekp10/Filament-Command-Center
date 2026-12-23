@@ -515,16 +515,20 @@ def views(items):
         tree, sett = read()
     except Unread as e:
         return {"unread": e.words}
-    counted = {}
-    elsewhere = {}
+    elsewhere = _counted_by(entries, tree, sett)
+    return {str(e.get("id")): view(e, tree, sett, elsewhere) for e in entries}
+
+
+def _counted_by(entries, tree, sett):
+    """{member key, upper case: [(entry id, count)]}: which queued places print each label."""
+    out = {}
     for e in entries:
         ms = members(tree, e.get("id"))
         c = counts(e, tree, ms, sett)
-        counted[str(e.get("id"))] = (ms, c)
         for m in ms:
             if c[m["key"]] > 0:
-                elsewhere.setdefault(_uc(m["key"]), []).append((str(e.get("id")), c[m["key"]]))
-    return {str(e.get("id")): view(e, tree, sett, elsewhere) for e in entries}
+                out.setdefault(_uc(m["key"]), []).append((str(e.get("id")), c[m["key"]]))
+    return out
 
 
 # --- changes ------------------------------------------------------------------------
@@ -608,8 +612,8 @@ def press_change(lid, display, mode, tree_setting):
 
 
 def preview(lid):
-    """What a location's set holds before it is queued, for its window's 🖨️ Print its label
-    set (N): {id, kind, inside, prints, summary, own, own_slots, kind_choice, slots,
+    """What a location's labels are before it is queued, for its own window opened as a plan
+    (Group 70d.2): {id, kind, inside, prints, summary, own, own_slots, kind_choice, slots,
     slots_choice}. `inside` is how many labels sit under it (its slots, and the locations
     inside it with theirs), `prints` how many its set starts at (its own label included),
     `own` / `own_slots` its own choices ('' to follow its kind), `kind_choice` /
@@ -629,8 +633,11 @@ def preview(lid):
             "own": own_choice(row) or "", "own_slots": own_choice(row, slots=True) or "",
             "kind_choice": "leave" if kind in leave else "print", "slots": slots_of(row),
             "slots_choice": "leave" if leave_slots else "print",
-            # Group 70d: every label, at its default, for a place's window opened as a plan.
-            "members": view(entry, tree, sett, {})["members"]}
+            # Group 70d: every label, at its default, for a place's window opened as a plan, each
+            # with the queued places that print it too (`also`).
+            "members": view(entry, tree, sett, _counted_by(
+                [i for i in print_queue_store.snapshot()[0]
+                 if isinstance(i, dict) and (i.get("type") or "spool") == "location"], tree, sett))["members"]}
 
 
 def press_answer(what, entry, lid, tree_setting, result):

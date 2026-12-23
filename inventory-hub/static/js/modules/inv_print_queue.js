@@ -259,6 +259,14 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return `<span class="fcc-pq-line2 fcc-pq-sum">${esc(slots ? `Its label and its ${slots} slots' labels` : 'Its own label')}</span>`;
     }
 
+    // A queued place that prints nothing: every label of it at ×0, or a place no longer in the
+    // locations file. Its row reads dimmed, and no other does (Derek at 70c's picture walk, (b)).
+    function printsNothing(item) {
+        if (typeOf(item) !== 'location' || (item.mode !== 'label' && item.mode !== 'set')) return false;
+        const view = (window.labelSets || {})[String(item.id)];
+        return !!view && typeof view === 'object' && (!!view.gone || view.prints === 0);
+    }
+
     function wordsHtml(item, key, done) {
         const type = typeOf(item);
         if (type === 'location') {
@@ -337,7 +345,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const pick = `<button type="button" class="fcc-pq-pick" data-pq-pick="${esc(key)}" aria-pressed="${picked ? 'true' : 'false'}"
             title="${esc(type === 'location' ? `Show ${name}'s labels` : `Show ${name}'s label`)}">${wordsHtml(item, key, done)}</button>`;
         const inline = picked && narrow() ? `<div class="fcc-pq-inline" data-pq-inline>${previewHtml(key, true)}</div>` : '';
-        return `<li class="list-group-item fcc-queue-row" data-queue-key="${esc(key)}" data-pq-type="${esc(type)}"${done ? ' data-queue-done="1"' : ''}${picked ? ' data-pq-picked="1"' : ''}${held ? ' data-pq-held="1"' : ''}>
+        return `<li class="list-group-item fcc-queue-row" data-queue-key="${esc(key)}" data-pq-type="${esc(type)}"${done ? ' data-queue-done="1"' : ''}${picked ? ' data-pq-picked="1"' : ''}${held ? ' data-pq-held="1"' : ''}${!done && printsNothing(item) ? ' data-pq-nothing="1"' : ''}>
             <div class="fcc-pq-row-main">${tick}<div class="fcc-pq-col">${pick}${markHtml(key, done)}</div>
                 <div class="fcc-q-btnrow fcc-queue-hold">${buttonsHtml(r, name, type)}</div></div>${inline}
         </li>`;
@@ -1230,6 +1238,10 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-sum { color:#6edff6; font-weight:700; }
 #queueModal .fcc-pq-wait { color:#ced4da; }
 #queueModal .fcc-pq-warn { color:#ffda6a; }
+/* A place that prints nothing: its ID and name dimmed, its line saying why. */
+#queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-id,
+#queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-w,
+#queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-sub { color:#adb5bd; }
 #queueModal .fcc-queue-swatch { display:inline-flex; flex-shrink:0; width:var(--fcc-q-step); }
 #queueModal .fcc-q-btnrow { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.4rem;
     margin:0 0 0 auto; flex:0 0 auto; }

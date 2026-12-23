@@ -434,6 +434,128 @@ def test_a_queued_place_taken_off_the_queue_elsewhere_says_so_and_changes_nothin
     _no_errors(page)
 
 
+# --- a label taken to ×0, and a button its own press takes away -----------------------------------
+
+def _focus(page):
+    """What has the keyboard: a − or + with its label, a line of the window, the main button."""
+    return page.evaluate("""() => { const a = document.activeElement;
+        if (!a || a === document.body) return 'the page';
+        if (a.dataset.plStep) return [a.dataset.plStep, a.dataset.plKey];
+        if (a.hasAttribute('data-pl-main')) return 'the main button';
+        if (a.dataset.plGroup) return ['line', a.dataset.plGroup];
+        return a.outerHTML.slice(0, 120); }""")
+
+
+def _minus(key):
+    return f'{W} [data-pl-step="-1"][data-pl-key="{key}"]'
+
+
+def test_a_label_taken_to_0_stays_in_its_place_with_the_keyboard_on_its_minus(board):
+    """A line shows what prints: a label stepped down to ×0 vanished from it, and the keyboard
+    went to the main button, so one press too many on − added the labels to the queue (or, with
+    a label printer, printed them)."""
+    page = board.page
+    _open(page)
+    page.locator(_minus("location:SHELF-1-S2")).focus()
+    page.keyboard.press("Enter")
+    assert _n(page, "location:SHELF-1-S2") == "×0"
+    assert _focus(page) == ["-1", "location:SHELF-1-S2"]
+    page.keyboard.press("Enter")
+    page.keyboard.press("Space")
+    assert _n(page, "location:SHELF-1-S2") == "×0" and _focus(page) == ["-1", "location:SHELF-1-S2"]
+    assert _foot(page) == "Prints 4 labels: 1 Section, 1 Dryer Box and 2 Slots"
+    assert _all_posts(page) == [] and _queued() == []
+    # + beside it puts it straight back; the line folds it again only when asked to.
+    _step(page, "location:SHELF-1-S2")
+    assert _n(page, "location:SHELF-1-S2") == "×1"
+    _no_errors(page)
+
+
+def test_a_double_click_on_minus_lowers_only_its_own_label(board):
+    page = board.page
+    _open(page)
+    page.locator(_minus("location:BOX-1")).dblclick()
+    assert [_n(page, k) for k in ("location:BOX-1", "slot:BOX-1:1", "slot:BOX-1:2")] == ["×0", "×1", "×1"]
+    _no_errors(page)
+
+
+def test_plus_at_10_keeps_the_keyboard_and_changes_nothing_more(board):
+    page = board.page
+    _open(page)
+    page.locator(f'{W} [data-pl-step="1"][data-pl-key="slot:BOX-1:1"]').focus()
+    for _ in range(12):
+        page.keyboard.press("Enter")
+    assert _n(page, "slot:BOX-1:1") == "×10" and _focus(page) == ["1", "slot:BOX-1:1"]
+    assert _all_posts(page) == []
+    _no_errors(page)
+
+
+def test_a_button_its_press_takes_away_leaves_the_keyboard_on_its_line(board):
+    """Leave these out and Back to the defaults go once pressed: the keyboard went to the main
+    button, where a double press's second Enter added the labels to the queue."""
+    page = board.page
+    _open(page)
+    page.locator(f'{W} [data-pl-leave="location:BOX-1"]').focus()
+    page.keyboard.press("Enter")
+    assert _gown(page, "location:BOX-1") == "· none print" and _n(page, "location:BOX-1") is None
+    assert _focus(page) == ["line", "location:BOX-1"]
+    page.keyboard.press("Enter")
+    page.keyboard.press("Space")
+    assert page.locator(W).count() == 1 and _all_posts(page) == []
+    page.keyboard.press("Tab")                      # Tab goes on from there
+    assert page.evaluate("document.activeElement.getAttribute('data-pl-open')") == "location:BOX-1"
+    page.locator(f"{W} [data-pl-defaults]").focus()
+    page.keyboard.press("Enter")
+    assert _foot(page) == "Prints 5 labels: 2 Sections, 1 Dryer Box and 2 Slots"
+    assert _focus(page) == ["line", "top"]
+    page.keyboard.press("Enter")
+    assert page.locator(W).count() == 1 and _all_posts(page) == [] and _queued() == []
+    # ＋ Add it turns into the label's own − ×1 +: the keyboard stays with it.
+    page.locator(f'{W} [data-pl-open="location:SHELF-1"]').click()
+    page.locator(f'{W} [data-pl-group="location:SHELF-1"] .fcc-pl-gsub [data-pl-set="1"]').focus()
+    page.keyboard.press("Enter")
+    assert _n(page, "location:SHELF-1") == "×1" and _focus(page) == ["line", "location:SHELF-1"]
+    _no_errors(page)
+
+
+def test_a_label_another_queued_place_prints_too_says_so(board, client):  # noqa: F811
+    """70c's queue rows said it, and 70d.1 took them away: a label two queued places count prints
+    with each of them. Said live, and in a plan for a place not queued yet."""
+    page = board.page
+    r = client.post("/api/state/queue/add", json={"items": [{"id": "BOX-1", "type": "location", "display": "Box",
+                                                             "mode": "set"}]})
+    assert r.status_code == 200, r.get_json()
+
+    def also():
+        return page.evaluate("""() => Array.from(document.querySelectorAll('#fcc-place-labels figure')).map((f) => {
+            const a = f.querySelector('.fcc-pl-also');
+            return [f.querySelector('[data-pl-step="1"]').dataset.plKey, a ? a.textContent : '']; })""")
+
+    page.evaluate("() => loadQueue()")
+    page.wait_for_function("() => window.labelQueue.length === 1")
+    _open(page)                                      # a plan: SHELF-1 isn't queued
+    want = "also ×1 with BOX-1's labels"
+    assert also() == [["location:SHELF-1-S2", ""], ["location:SHELF-1-S1", ""], ["location:BOX-1", want],
+                      ["slot:BOX-1:1", want], ["slot:BOX-1:2", want]]
+    _press(page, "[data-pl-cancel]")
+    _closed(page)
+    _queue_shelf(client)
+    page.evaluate("() => loadQueue()")
+    page.wait_for_function("() => window.labelQueue.length === 2")
+    page.evaluate("() => window.readLabelSets()")
+    page.wait_for_function("() => window.labelSets && window.labelSets['SHELF-1'] && window.labelSets['BOX-1']")
+    _open(page)                                      # live
+    assert also() == [["location:SHELF-1-S2", ""], ["location:SHELF-1-S1", ""], ["location:BOX-1", want],
+                      ["slot:BOX-1:1", want], ["slot:BOX-1:2", want]]
+    # BOX-1's own count changed meanwhile: the note follows it.
+    r = client.post("/api/state/queue/counts", json={"key": "location:BOX-1", "counts": {"location:BOX-1": 3}})
+    assert r.status_code == 200, r.get_json()
+    page.evaluate("() => loadQueue()")
+    page.evaluate("() => window.readLabelSets()")
+    page.wait_for_function("() => document.querySelector('#fcc-place-labels').textContent.includes('also ×3 with')")
+    _no_errors(page)
+
+
 # --- the location window's door (70d.3) ---------------------------------------------------------
 
 

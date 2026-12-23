@@ -158,7 +158,19 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
 - **The tests' migration:** agents, their notes in `.captures/g70d1-migrate-2026-12-22/<batch>/notes.md`
   (a relaunch reads them and goes on), launched the night of 2026-12-23 against what is built: the
   words the six may change are pinned through one constant each (`LOOK_...`), so a tweak is a line.
-  Its last agent checks every test retired or weakened.
+  Its last agent checks every test retired or weakened. Every migrated file builds its page from one
+  shared harness, `tests/print_queue_page_harness.py` (as conftest: only the main chat edits it), so
+  no test file imports another's helpers.
+- **Three gaps found while the harness was written (2026-12-23), fixed, tests red first; to show
+  Derek with the six:** (a) in a place's window a label taken to ×0 vanished from its line and the
+  keyboard fell to the main button, so one press of − too many added the labels to the queue (with a
+  label printer: printed them), and a double click on − lowered the label that slid under it. It
+  stays in its place now, dimmed at ×0, until the line is folded; a button its own press takes away
+  (Leave these out, ＋ Add it, Back to the defaults) leaves the keyboard on its line, where an Enter
+  presses nothing and Tab goes on. (b) 70c's "also ×1 in X's entry" had gone with the queue's old
+  rows: each label in a place's window says "also ×1 with BOX-1's labels" while BOX-1 is queued too,
+  before the place is queued as well as after (`label_sets.preview` fills `also`). (c) A queued place
+  that prints nothing, or that left the locations file, reads dimmed again (Derek at 70c's walk, (b)).
 - **Then:** the 70d.1 agent review (ask his meter first), CLAUDE.md's rows, 70d.5, the picture walk,
   the dev runs, the merge.
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,

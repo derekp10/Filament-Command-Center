@@ -1,0 +1,602 @@
+"""The 🛒 Queue window's page, for every hermetic test that drives it (Group 70d.1).
+
+Since 70d.1 one window (#queueModal) lists the print queue, previews its labels and prints
+them: inv_print_queue.js draws it over inv_queue.js (the queue itself) and inv_label_print.js
+(the print jobs, at its top). The tests of Group 70's label pages each built their page from
+the one before; they build it here, so a change of the window's markup, or of what a page
+needs, is made once.
+
+- `queue_page(isolated_page, queue, ...)`: the REAL modules, global.css and the window's real
+  markup in `isolated_page` (no network, so it runs under --offline). `fetch` answers each
+  route in its real shape: FCC's print queue is a stand-in the page keeps (window.__serverQueue;
+  routes_state_pulse.py's add, remove, clear, copies and sets), and the print jobs, previews
+  and label printers answer from window.__ans (routes_label_jobs.py).
+- `open_queue(page)` opens the window as the title bar's 🛒 does, and `close_queue(page)`
+  closes it, through a stand-in for Bootstrap's modal that fires its events in Bootstrap's
+  order: show, `.show` on, then shown a task later; hide, `.show` off, then hidden a task
+  later. It takes the focus as it opens, and Escape, its ✕ and data-bs-dismiss close it.
+- `server_page_html()`, `SERVER_FETCH`, `flask_server(client)`: a page whose fetch reaches
+  FCC's REAL routes through Flask's test client (Playwright's expose_function: no network),
+  for the tests that hold the page and the server together.
+
+**The LOOK_ names and look_ functions are words Derek may still change** (2026-12-23: six
+points of the window's look he goes over before they are settled). A test that must read one
+of them reads it from here, so a change of one is one line in this file.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import struct
+import zlib
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parent.parent
+MODULES = HUB / "static" / "js" / "modules"
+GLOBAL_CSS = HUB / "static" / "css" / "global.css"
+COMPONENTS = HUB / "templates" / "components"
+QUEUE_TEMPLATE = COMPONENTS / "modals_queue.html"
+LOC_TEMPLATE = COMPONENTS / "modals_loc_mgr.html"
+CONFIG_TEMPLATE = COMPONENTS / "modals_config.html"
+
+# The page's scripts, in the order scripts.html loads them.
+QUEUE_MODULES = ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_queue.js", "inv_label_print.js",
+                 "inv_label_sets.js", "inv_place_labels.js", "inv_print_queue.js", "shortcuts_registry.js",
+                 "help_texts.js")
+
+# --- the window's selectors ---------------------------------------------------------------
+
+WINDOW = "#queueModal"
+LIST = "#queue-list-items"
+ROWS = LIST + " [data-queue-key]"
+GROUPS = LIST + " .fcc-pq-group"
+GO = "#btn-queue-print"
+EXPORT = "#btn-queue-send"
+CLEAR = WINDOW + " [data-pq-clear]"
+CLEAR_CONFIRM = "#fcc-queue-clear-confirm"
+REMOVE_CONFIRM = "#fcc-queue-remove-confirm"
+PRINTER = WINDOW + " [data-pq-printer]"
+LOOK = WINDOW + " [data-pq-look]"
+SUB = WINDOW + " [data-pq-sub]"
+STATE = WINDOW + " [data-pq-state]"
+NOTICE = WINDOW + " [data-pq-notice]"
+ALL = WINDOW + " [data-pq-all]"
+PREVIEW = WINDOW + " [data-pq-preview]"        # a desktop's preview pane
+INLINE = WINDOW + " [data-pq-inline]"          # a phone's, under the picked row
+JOBS = "#queue-label-jobs"
+LPS = "#config-label-printers"
+PLACE_WINDOW = "#fcc-place-labels"
+
+
+def row(key):
+    return f'{LIST} [data-queue-key="{key}"]'
+
+
+def tick(key):
+    return f'{LIST} [data-pq-tick="{key}"]'
+
+
+def pick(key):
+    """The button that shows a row's labels: its words."""
+    return f'{LIST} [data-pq-pick="{key}"]'
+
+
+def choose(key):
+    return f'{LIST} [data-pq-choose="{key}"]'
+
+
+def again(key):
+    return f'{LIST} [data-pq-again="{key}"]'
+
+
+# --- the words Derek may still change (his six points, 2026-12-23) ---------------------------
+
+LOOK_LIST_HEAD = "In the print queue"                                          # point 3
+LOOK_HELPER_OK = "Its helper is running: it asked FCC for work just now."      # point 4
+
+
+def look_printing(printer, labels, rest=""):
+    """A job being printed, on the print jobs' first line (point 1): `labels` as the line
+    names them ("#57 ×3", "13 labels (…)"), `rest` what follows ("1 printed, printing the 2nd")."""
+    return f"⏳ Printing on “{printer}”: {labels}" + (f" · {rest}" if rest else "")
+
+
+def look_tape(on, total, cm, sizes=1):
+    """The tape line (point 2): `on` of `total` labels ticked (copies counted), `cm` of tape,
+    `sizes` the label lengths among them."""
+    def labels(n):
+        return f"{n} label" + ("" if n == 1 else "s")
+    tape = f"about {cm:.1f} cm of tape plus the printer's blank lead-in" + (
+        " (one for each label size when its helper prints through Windows)" if sizes > 1 else "")
+    if on == total:
+        return f"{labels(total)}, {tape}."
+    return f"{on} of {labels(total)} ticked, {tape}. The others stay in the print queue."
+
+
+# --- made-up labels, printers and jobs, in FCC's shapes ---------------------------------------
+
+def _png():
+    """A real 1 x 1 white PNG, as the preview's picture."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"\x00\xff")) + chunk(b"IEND", b""))
+    return base64.b64encode(png).decode("ascii")
+
+
+PNG = _png()
+
+
+def _lab(key, kind="spool", mm=48.54, qr="ID:57", cramped="", missing=(), entry=None, member=None, copies=None):
+    """A label of the preview's answer (label_sources.describe, plus its key). A label of a
+    place's own plan carries `entry` ("location:SHELF-1"), `member` and `copies` too."""
+    lab = {"key": key, "kind": kind, "look": "r", "length_dots": 688, "margin_dots": 28, "width_dots": 632,
+           "height_dots": 128, "dpi_along": 360, "dpi_across": 180, "length_mm": mm, "qr_text": qr,
+           "missing": list(missing), "cramped": cramped, "png": PNG}
+    if entry:
+        lab.update(entry=entry, member=member, copies=copies if copies is not None else 1)
+    return lab
+
+
+S57 = {"id": 57, "type": "spool", "display": "#57"}
+S58 = {"id": 58, "type": "spool", "display": "#58"}
+F12 = {"id": 12, "type": "filament", "display": "#12"}
+SHELF = {"id": "SHELF-1", "type": "location", "display": "SHELF-1"}
+QUEUE = [S57, S58, SHELF]
+LABELS = [_lab("spool:57"), _lab("spool:58", qr="ID:58", missing=["é"]),
+          _lab("location:SHELF-1", kind="location", mm=60.4, qr="LOC:SHELF-1"),
+          _lab("location:SHELF-1", kind="slot", mm=60.4, qr="LOC:SHELF-1:SLOT:1")]
+PRINTERS = [{"id": "p1", "name": "Computer room", "made_at": 900, "seen_at": 998, "helper_says": ""},
+            {"id": "p2", "name": "Living room", "made_at": 901, "seen_at": None, "helper_says": ""}]
+
+
+def _job(jid, st, labels=None, printer="p1", name="Computer room", words="", done_at=None, made_at=990):
+    return {"id": jid, "printer": printer, "printer_name": name, "kind": "spool", "look": "r", "state": st,
+            "attempt": 1, "made_at": made_at, "taken_at": None, "done_at": done_at, "words": words,
+            "labels": labels or [{"id": 57, "type": "spool", "display": "#57"}]}
+
+
+# --- the page ---------------------------------------------------------------------------------
+
+# Bootstrap's CSS comes from its CDN on the page, which an isolated page can't reach: a
+# stand-in for the rules these windows use, so the contrast check reads them as the page
+# draws them (global.css, loaded after it, sets FCC's own outline colours over it).
+BOOTSTRAP_STAND_IN = """
+.modal{display:none}.modal.show{display:block} body{background:#111;color:#fff;font-family:sans-serif}
+.btn{display:inline-block;background-color:transparent;border:1px solid transparent;color:#fff;padding:.25rem .5rem;
+    border-radius:.25rem;font:inherit;cursor:pointer}
+.btn-primary{background-color:#0d6efd;border-color:#0d6efd;color:#fff}
+.btn-secondary{background-color:#6c757d;border-color:#6c757d;color:#fff}
+.btn-success{background-color:#198754;border-color:#198754;color:#fff}
+.btn-info{background-color:#0dcaf0;border-color:#0dcaf0;color:#000}
+.btn-danger{background-color:#dc3545;border-color:#dc3545;color:#fff}
+.btn-outline-light{color:#f8f9fa;border-color:#f8f9fa}
+.btn:disabled{opacity:.65}
+"""
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<style>""" + BOOTSTRAP_STAND_IN + """</style></head><body>
+<div id="toast-container"></div>
+%s
+<div id="configModal" class="modal show"><div class="modal-body" style="background:#000;color:#fff">
+  <div id="config-label-printers"></div></div></div>
+</body></html>"""
+
+AT_ONCE = "Print the label at once"
+QUEUE_IT = "Add the label to the print queue"
+# The spool and filament windows' ➕ Queue Label, and Settings' own Label print buttons.
+EXTRA = ('<button id="btn-print-action">➕ Queue Label</button>'
+         '<button id="btn-fil-print-action">➕ Queue\n    Label</button>'
+         '<select class="form-select cfgset-input" id="pref" data-key="fcc.labels.printButton" '
+         f'data-initial="{QUEUE_IT}"><option value="{QUEUE_IT}">{QUEUE_IT}</option>'
+         f'<option value="{AT_ONCE}">{AT_ONCE}</option></select>')
+
+STUBS = r"""() => {
+    // A page from set_content may not use the browser's own storage: a store of its own.
+    const store = {};
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+        getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+        removeItem: (k) => { delete store[k]; },
+        clear: () => { Object.keys(store).forEach((k) => { delete store[k]; }); },
+    } });
+    window.__errors = [];
+    window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+    window.addEventListener('unhandledrejection', (e) => window.__errors.push('unhandled: ' + String(e.reason && e.reason.message || e.reason)));
+    window.__req = [];
+    window.__toasts = [];
+    window.__scans = [];
+    window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms });
+    window.processScan = (text, source) => window.__scans.push({ text, source });
+    window.labelQueue = JSON.parse(JSON.stringify(window.__QUEUE));
+    window.__ans = {
+        jobs: { status: 200, body: { success: true, jobs: [], printers: window.__PRINTERS, server_now: 1000 } },
+        preview: { status: 200, body: { success: true, look: 'r', labels: window.__LABELS, gone: [], server_now: 1000 } },
+        make: { status: 200, body: { success: true, jobs: [], not_queued: [], in_job: [], msg: '4 labels sent to “Computer room”.', server_now: 1000 } },
+        act: { status: 200, body: { success: true, job: null, server_now: 1000 } },
+        printers: { status: 200, body: { success: true, printers: [], server_now: 1000 } },
+        printerChange: { status: 200, body: { success: true, printer: null, warning: null, server_now: 1000 } },
+    };
+    const answer = (a) => ({ ok: a.status < 400, status: a.status,
+        json: () => (a.badJson ? Promise.reject(new SyntaxError('Unexpected token <'))
+                               : Promise.resolve(JSON.parse(JSON.stringify(a.body)))) });
+    window.fetch = function (url, opts) {
+        const u = String(url);
+        const method = (opts && opts.method) || 'GET';
+        const body = opts && opts.body ? JSON.parse(opts.body) : null;
+        window.__req.push({ u, method, body });
+        let a = null;
+        if (u.indexOf('/api/log_event') === 0) a = { status: 200, body: { success: true } };
+        else if (u === '/api/label_jobs' && method === 'GET') a = window.__ans.jobs;
+        else if (u === '/api/label_jobs' && method === 'POST') a = window.__ans.make;
+        else if (/^\/api\/label_jobs\/[^/]+\/\w+$/.test(u)) a = window.__ans.act;
+        else if (u.indexOf('/api/labels/preview') === 0) {
+            // FCC draws the labels asked for (`key=`), in the look the request names, else its
+            // setting's ('r' here).
+            const m = /[?&]look=(\w+)/.exec(u);
+            const keys = Array.from(u.matchAll(/[?&]key=([^&]+)/g), (x) => decodeURIComponent(x[1]));
+            a = JSON.parse(JSON.stringify(window.__ans.preview));
+            if (m && a.body && a.body.success) a.body.look = m[1];
+            if (keys.length && a.body && Array.isArray(a.body.labels)) {
+                a.body.labels = a.body.labels.filter((l) => keys.includes(l.entry || l.key));
+            }
+        }
+        else if (u === '/api/label_printers' && method === 'GET') a = window.__ans.printers;
+        else if (u.indexOf('/api/label_printers') === 0) a = window.__ans.printerChange;
+        if (!a) return Promise.reject(new TypeError('no stub for ' + method + ' ' + u));
+        if (a.network) return Promise.reject(new TypeError('Failed to fetch'));
+        if (a.hold) return new Promise((r) => { window.__release = () => r(answer(a)); });
+        return Promise.resolve(answer(a));
+    };
+}"""
+
+# FCC's print queue, kept by the page's stand-in: GET /api/state/queue answers the list,
+# POST /api/state/queue/add adds each new label and answers {success, queue, rev}.
+SERVER_QUEUE = r"""() => {
+    window.__serverQueue = [];
+    window.__queueAddFails = false;
+    window.__rev = 0;
+    const before = window.fetch;
+    const answer = (body) => Promise.resolve({ ok: true, status: 200, headers: { get: () => null },
+        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+    window.fetch = function (url, opts) {
+        const u = String(url);
+        const method = (opts && opts.method) || 'GET';
+        if (u === '/api/state/queue' && method === 'GET') return answer(window.__serverQueue);
+        if (u === '/api/state/queue/add') {
+            const body = JSON.parse(opts.body);
+            window.__req.push({ u, method, body });
+            if (window.__queueAddFails) return Promise.reject(new TypeError('Failed to fetch'));
+            body.items.forEach((it) => {
+                const k = `${it.type}:${it.id}`;
+                if (!window.__serverQueue.some((q) => `${q.type}:${q.id}` === k)) window.__serverQueue.push(it);
+            });
+            window.__rev += 1;
+            return answer({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev });
+        }
+        if (u === '/api/print_queue/set_flag') {
+            window.__req.push({ u, method, body: JSON.parse(opts.body) });
+            return answer({ success: true });
+        }
+        return before.apply(this, arguments);
+    };
+}"""
+
+# FCC's copies route, kept by the page's stand-in queue (routes_state_pulse.py's shapes).
+COPIES_ROUTE = r"""() => {
+    const before = window.fetch;
+    window.__copiesFails = false;
+    const answer = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null },
+        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+    window.fetch = function (url, opts) {
+        const u = String(url);
+        if (u === '/api/state/queue/copies') {
+            const body = JSON.parse(opts.body);
+            window.__req.push({ u, method: 'POST', body });
+            if (window.__copiesFails) return Promise.reject(new TypeError('Failed to fetch'));
+            const it = window.__serverQueue.find((q) => `${q.type}:${q.id}` === body.key);
+            if (!it) return answer(404, { success: false, error: 'not_queued',
+                msg: "That label isn't in the print queue any more.", queue: window.__serverQueue, rev: 'boot:' + window.__rev });
+            if (body.add != null) {
+                // A card's 🖨️ pressed again, and (Group 70b.7) a row's − and +: FCC moves what it
+                // holds, from 1 to 10; a step down that stopped at 1 says `at_least`. An older FCC
+                // took only 1 to 10 (`__oldCopies`: 400 bad_copies, no queue). `__printing(key, now)`
+                // adds the answer's print-job fields (routes_state_pulse.py's printing,
+                // printing_way, printing_follows).
+                if (window.__oldCopies && body.add < 1) return answer(400, { success: false, error: 'bad_copies',
+                    msg: 'Add is a whole number from 1 to 10.' });
+                const before = it.copies || 1;
+                const now = Math.max(1, Math.min(before + body.add, 10));
+                if (now !== before) { if (now > 1) it.copies = now; else delete it.copies; window.__rev += 1; }
+                return answer(200, Object.assign({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev,
+                    copies: now, at_most: body.add > 0 && before >= 10 },
+                    (body.add < 0 && before + body.add < 1) ? { at_least: true } : {},
+                    window.__printing ? window.__printing(body.key, now) : {}));
+            }
+            if (body.copies > 1) it.copies = body.copies; else delete it.copies;
+            window.__rev += 1;
+            return answer(200, { success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev, copies: body.copies });
+        }
+        return before.apply(this, arguments);
+    };
+}"""
+
+# The rest of what the window asks of FCC's print queue: a label taken off, the queue cleared,
+# the places' views (window.__sets), and each row's live words (window.__spools[id] as
+# /api/spools/refresh answers it, window.__filaments[id] as /api/filament_details; one FCC
+# can't read answers as such, and its row names its number).
+QUEUE_ROUTES = r"""() => {
+    const before = window.fetch;
+    window.__sets = window.__sets || {};
+    window.__spools = window.__spools || {};
+    window.__filaments = window.__filaments || {};
+    window.__queueRemoveFails = false;
+    const answer = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null },
+        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+    const now = () => ({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev });
+    window.fetch = function (url, opts) {
+        const u = String(url);
+        const method = (opts && opts.method) || 'GET';
+        const body = opts && opts.body ? JSON.parse(opts.body) : null;
+        const note = () => window.__req.push({ u, method, body });
+        if (u === '/api/state/queue/sets') {
+            note();
+            return answer(200, { success: true, sets: window.__sets, rev: 'boot:' + window.__rev });
+        }
+        if (u === '/api/state/queue/remove') {
+            note();
+            if (window.__queueRemoveFails) return Promise.reject(new TypeError('Failed to fetch'));
+            const keys = Array.isArray(body.keys) ? body.keys : [body.key];
+            const left = window.__serverQueue.filter((q) => !keys.includes(`${q.type}:${q.id}`));
+            if (left.length !== window.__serverQueue.length) { window.__serverQueue = left; window.__rev += 1; }
+            return answer(200, now());
+        }
+        if (u === '/api/state/queue/clear') {
+            note();
+            if (window.__serverQueue.length) { window.__serverQueue = []; window.__rev += 1; }
+            return answer(200, now());
+        }
+        if (u === '/api/spools/refresh') {
+            note();
+            const out = {};
+            (body.spools || []).forEach((id) => { if (window.__spools[id]) out[String(id)] = window.__spools[id]; });
+            return answer(200, out);
+        }
+        if (u.indexOf('/api/filament_details?id=') === 0) {
+            note();
+            const f = window.__filaments[decodeURIComponent(u.split('=')[1])];
+            return f ? answer(200, f) : answer(404, { error: 'not found' });
+        }
+        return before.apply(this, arguments);
+    };
+}"""
+
+# A stand-in for Bootstrap 5.3's Modal on #queueModal (its script comes from the CDN): its
+# events in its order, `.show` on after `show.bs.modal`, `shown` and `hidden` a task later, the
+# window's element focused as it opens; Escape, the ✕ and any data-bs-dismiss close it.
+MODAL_STAND_IN = r"""() => {
+    window.__bsModal = (id) => {
+        const el = document.getElementById(id);
+        const fire = (type) => { const e = new Event(type, { bubbles: true, cancelable: true }); el.dispatchEvent(e); return !e.defaultPrevented; };
+        const api = {
+            show() {
+                if (el.classList.contains('show') || !fire('show.bs.modal')) return;
+                el.classList.add('show');
+                el.focus({ preventScroll: true });
+                setTimeout(() => fire('shown.bs.modal'), 0);
+            },
+            hide() {
+                if (!el.classList.contains('show') || !fire('hide.bs.modal')) return;
+                el.classList.remove('show');
+                setTimeout(() => fire('hidden.bs.modal'), 0);
+            },
+        };
+        el.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.hide(); });
+        el.addEventListener('click', (e) => { if (e.target.closest('[data-bs-dismiss="modal"]')) api.hide(); });
+        return api;
+    };
+    modals.queueModal = window.__bsModal('queueModal');
+}"""
+
+
+def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jobs=None, sets=None, live=None,
+               open_=True, size=None, html=""):
+    """A page with the 🛒 Queue window and FCC's print queue holding `queue`; the page.
+
+    `jobs`: the print jobs FCC lists from the start. `sets`: the queued places' views
+    (label_sets.views). `live`: {"spool:57": {...}, "filament:12": {...}}, each row's record in
+    /api/spools/refresh's and /api/filament_details' shapes. `open_=False` leaves the window
+    closed. `size`: (width, height). `html`: more markup for the page's body."""
+    page = isolated_page
+    if size:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.set_content(PAGE % (QUEUE_TEMPLATE.read_text(encoding="utf-8") + EXTRA + html))
+    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
+    page.evaluate("([q, p, l]) => { window.__QUEUE = q; window.__PRINTERS = p; window.__LABELS = l; }",
+                  [[], list(printers), LABELS if labels is None else labels])
+    page.evaluate(STUBS)
+    page.evaluate(SERVER_QUEUE)
+    page.evaluate(COPIES_ROUTE)
+    page.evaluate(QUEUE_ROUTES)
+    live = live or {}
+    page.evaluate("""([q, jobs, sets, spools, filaments]) => {
+        window.__serverQueue = q; window.__sets = sets; window.__spools = spools; window.__filaments = filaments;
+        if (jobs) window.__ans.jobs.body.jobs = jobs; }""",
+                  [[dict(i) for i in queue], jobs, sets or {},
+                   {k.split(":", 1)[1]: v for k, v in live.items() if k.startswith("spool:")},
+                   {k.split(":", 1)[1]: v for k, v in live.items() if k.startswith("filament:")}])
+    for name in QUEUE_MODULES:
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
+    # every 40 ms here (2.5 s on a real page).
+    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
+                  "window.fccLabelFollowMs = 40; }")
+    page.evaluate(MODAL_STAND_IN)
+    page.wait_for_function("(n) => window.labelQueue.length === n", arg=len(queue))
+    if open_:
+        open_queue(page, len(queue))
+    return page
+
+
+def open_queue(page, rows=None):
+    """🛒 Queue pressed: the window up, `rows` rows drawn (when given), its labels drawn."""
+    page.evaluate("() => window.openQueueModal()")
+    page.wait_for_selector(WINDOW + ".show")
+    if rows is not None:
+        page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, rows])
+    drawn(page)
+
+
+def drawn(page):
+    """Every label asked for has its answer (the tape line no longer says it is drawing)."""
+    page.wait_for_function("(s) => { const t = document.querySelector(s).textContent; "
+                           "return t && !t.startsWith('Drawing'); }", arg=SUB)
+
+
+def close_queue(page):
+    """The window closed, and Bootstrap's `hidden` fired."""
+    page.evaluate("""() => new Promise((done) => {
+        document.getElementById('queueModal').addEventListener('hidden.bs.modal', () => done(), { once: true });
+        modals.queueModal.hide(); })""")
+
+
+def keys_drawn(page):
+    """The rows' keys, in the order drawn."""
+    return page.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((r) => r.dataset.queueKey)", ROWS)
+
+
+def groups_drawn(page):
+    """[[group heading, [its rows' keys]]], as drawn."""
+    return page.evaluate("""(s) => { const out = [];
+        Array.from(document.querySelector(s).children).forEach((li) => {
+            if (li.classList.contains('fcc-pq-group')) out.push([li.textContent.trim(), []]);
+            else if (li.dataset.queueKey) (out.length ? out : (out.push(['', []]), out))[out.length - 1][1].push(li.dataset.queueKey);
+        });
+        return out; }""", LIST)
+
+
+# --- what the page did ------------------------------------------------------------------------
+
+def reqs(page, method=None, start=""):
+    return [r for r in page.evaluate("window.__req")
+            if (method is None or r["method"] == method) and r["u"].startswith(start)]
+
+
+def no_errors(page):
+    assert page.evaluate("window.__errors") == []
+
+
+def _toasts(page):
+    """The toasts asked for through window.showToast (inv_label_print.js, inv_print_queue.js)."""
+    return [(t["msg"], t["type"], t["ms"]) for t in page.evaluate("window.__toasts")]
+
+
+def _wait_toasts(page, n):
+    page.wait_for_function(f"() => window.__toasts.length >= {n}")
+
+
+def _drawn_toasts(page):
+    """The toasts inv_core.js draws itself (inv_queue.js calls its top-level showToast)."""
+    return page.evaluate("""() => Array.from(document.querySelectorAll('#toast-container .toast-msg'))
+        .map((t) => [t.innerText, t.className])""")
+
+
+def _at_once(page, printer=None):
+    """This Browser's Label print buttons on Print the label at once."""
+    page.evaluate("(v) => localStorage.setItem('fcc.labels.printButton', v)", AT_ONCE)
+    if printer:
+        page.evaluate("(p) => localStorage.setItem('fcc.labels.printer', p)", printer)
+
+
+def _made(page, job):
+    """The next print makes `job`."""
+    page.evaluate("""(job) => { window.__ans.make = { status: 200, body: { success: true, jobs: [job],
+        not_queued: [], in_job: [], msg: '1 label sent to “Computer room”.', server_now: 1000 } }; }""", job)
+
+
+def _press(page, item=S57):
+    page.evaluate("(item) => window.labelPrintPress(item)", item)
+
+
+# --- a page answered by FCC's real routes -------------------------------------------------------
+
+def _div_block(html, marker):
+    """The whole <div> whose opening tag holds `marker`, from a template."""
+    i = html.index(marker)
+    start = html.rindex("<div", 0, i)
+    depth = 0
+    for m in re.finditer(r"<div\b|</div>", html[start:]):
+        depth += 1 if m.group(0) == "<div" else -1
+        if depth == 0:
+            return html[start:start + m.end()]
+    raise AssertionError(marker)
+
+
+def server_page_html():
+    """The queue window, Settings' 📍 Location label defaults, the location window's 🖨️ Print
+    labels… and Edit Location's 📍 Label default, from the real templates."""
+    loc = LOC_TEMPLATE.read_text(encoding="utf-8")
+    section = _div_block(loc, 'id="edit-label-set"')
+    button = re.search(r'<button[^>]*id="manage-print-labels".*?</button>', loc, re.S).group(0)
+    card = _div_block(CONFIG_TEMPLATE.read_text(encoding="utf-8"), 'id="config-label-sets"')
+    return ("<!doctype html><html><head><meta charset='utf-8'><style>" + BOOTSTRAP_STAND_IN
+            + "[hidden]{display:none!important}</style></head><body>"
+            + '<div id="toast-container"></div>'
+            + QUEUE_TEMPLATE.read_text(encoding="utf-8")
+            + '<div id="configModal" class="modal show"><div class="modal-body" style="background:#000;color:#fff">'
+            + card + "</div></div>"
+            + '<div id="manageModal" class="modal show"><div class="modal-header" style="background:#212529">'
+            + '<input type="hidden" id="manage-loc-id">' + button + "</div></div>"
+            + '<div id="locModal" class="modal show"><div class="modal-content modal-body" '
+            + 'style="background:#212529;color:#fff">'
+            + '<select id="edit-type"><option>Dryer Box</option><option>Wall Shelf</option><option>Section</option></select>'
+            + '<input type="text" id="edit-type-custom"><input type="number" id="edit-max" value="1">'
+            + section + "</div></div></body></html>")
+
+
+# The page's fetch, answered by FCC's real routes (the queue, the label defaults, the print
+# jobs and preview, the log): anything else is refused, as the network is.
+SERVER_FETCH = r"""() => {
+    const store = {};
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+        getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+        removeItem: (k) => { delete store[k]; },
+        clear: () => { Object.keys(store).forEach((k) => { delete store[k]; }); },
+    } });
+    window.__errors = [];
+    window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+    window.__req = [];
+    window.__toasts = [];
+    window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms });
+    window.processScan = () => {};
+    const FORWARD = /^\/api\/(state\/queue|label_sets\/|labels\/preview|label_jobs(\?|$)|log_event)/;
+    window.fetch = function (url, opts) {
+        const u = String(url);
+        const method = (opts && opts.method) || 'GET';
+        const body = opts && typeof opts.body === 'string' ? opts.body : null;
+        window.__req.push({ u, method, body: body ? JSON.parse(body) : null });
+        if (!FORWARD.test(u)) return Promise.reject(new TypeError('not forwarded: ' + method + ' ' + u));
+        return window.__fccServer(u, method, body).then((r) => ({
+            ok: r.status < 400, status: r.status,
+            headers: { get: (h) => { const v = r.headers[String(h).toLowerCase()]; return v == null ? null : v; } },
+            json: () => (r.body === null ? Promise.reject(new SyntaxError('not JSON')) : Promise.resolve(r.body)),
+        }));
+    };
+}"""
+
+
+def flask_server(client):
+    """What the page's window.__fccServer calls: FCC's real route, through Flask's test client."""
+    def server(u, method, body):
+        kw = {"method": method}
+        if body is not None:
+            kw.update(data=body, content_type="application/json")
+        r = client.open(u, **kw)
+        try:
+            data = json.loads(r.get_data(as_text=True))
+        except ValueError:
+            data = None
+        return {"status": r.status_code, "body": data, "headers": {k.lower(): v for k, v in r.headers.items()}}
+    return server
