@@ -337,29 +337,34 @@ window.addManyToQueue = (items) => {
         _queueOp('/api/state/queue/add', { items: fresh },
             `FCC didn't answer, so the ${added} label${added === 1 ? '' : 's'} just queued may not be in the print queue. Check the 🛒 Queue.`);
     }
-    if (flag.length) {
-        const unsure = "FCC didn't answer, so it can't tell whether those labels were flagged for the "
-            + "🏷️ Label Backlog. Their labels are in the print queue all the same.";
-        const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                       body: JSON.stringify({ items: flag }) };
-        let sent;
-        try {
-            sent = window.fetchT ? window.fetchT('/api/print_queue/set_flags', opts, 60000)
-                : fetch('/api/print_queue/set_flags', opts);
-        } catch (e) {
-            sent = Promise.reject(e);     // never thrown into the door: its labels are queued
-        }
-        sent.then(r => r.json())
-            .then((data) => {
-                if (data && data.success) return;
-                showToast(`⚠️ ${(data && data.msg) || unsure}`, 'warning', 7000);
-            })
-            .catch((e) => {
-                console.error('Could not flag the labels:', e);
-                showToast(`⚠️ ${unsure}`, 'warning', 7000);
-            });
-    }
+    _flagLabels(flag);
     return { added, already };
+};
+
+// The spools and filaments among labels just queued are flagged for the 🏷️ Label Backlog in
+// one request (Group 70.4 (f)); a failure is said, and their labels stay queued.
+const _flagLabels = (flag) => {
+    if (!flag.length) return;
+    const unsure = "FCC didn't answer, so it can't tell whether those labels were flagged for the "
+        + "🏷️ Label Backlog. Their labels are in the print queue all the same.";
+    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                   body: JSON.stringify({ items: flag }) };
+    let sent;
+    try {
+        sent = window.fetchT ? window.fetchT('/api/print_queue/set_flags', opts, 60000)
+            : fetch('/api/print_queue/set_flags', opts);
+    } catch (e) {
+        sent = Promise.reject(e);     // never thrown into the door: its labels are queued
+    }
+    sent.then(r => r.json())
+        .then((data) => {
+            if (data && data.success) return;
+            showToast(`⚠️ ${(data && data.msg) || unsure}`, 'warning', 7000);
+        })
+        .catch((e) => {
+            console.error('Could not flag the labels:', e);
+            showToast(`⚠️ ${unsure}`, 'warning', 7000);
+        });
 };
 
 // One summary for a door that queued several labels (Group 70.4 a / f): `noun` names
@@ -1393,6 +1398,15 @@ const _queueOp = (path, body, failWords, how) => {
         })
         .finally(() => { _queueOpsOut = Math.max(0, _queueOpsOut - 1); });
 };
+
+// Group 70d.2: a place's window (inv_place_labels.js) changes the queue through these.
+// queueSend posts one change and takes FCC's queue from its answer: it answers FCC's answer,
+// a refusal included, or null when FCC didn't answer (failWords said in a toast).
+// flagQueuedLabels flags the spools and filaments among items just queued, as addManyToQueue does.
+window.queueSend = (path, body, failWords) => _queueOp(path, body, failWords, { refusals: true });
+window.flagQueuedLabels = (items) => _flagLabels((Array.isArray(items) ? items : [])
+    .filter(i => i && i.id != null && (i.type === 'spool' || i.type === 'filament'))
+    .map(i => ({ id: i.id, type: i.type })));
 
 // The copy this browser saved before FCC kept the queue: given to FCC once, while FCC
 // has no queue file yet, and forgotten either way.

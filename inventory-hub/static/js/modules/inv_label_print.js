@@ -1925,6 +1925,71 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     const _followEvery = () => (typeof window.fccLabelFollowMs === 'number' ? window.fccLabelFollowMs : FOLLOW_EVERY_MS);
     const _followFor = () => (typeof window.fccLabelFollowForMs === 'number' ? window.fccLabelFollowForMs : FOLLOW_MS);
 
+    // Group 70d.2: the label printer this browser prints on (its last, else FCC's only one),
+    // '' when there is none or FCC didn't answer: a place's window offers Print now only with one.
+    window.labelPrinterFor = async function () {
+        await _pollJobs();
+        const printers = Array.isArray(_printers) && !_readFailed ? _printers : null;
+        return printers ? _startPrinter(printers) : '';
+    };
+
+    // Group 70d.2: print labels the queue holds now, in their order, as one job on this
+    // browser's printer, and follow it to a toast. `what` names them ("SHELF-1's 12 labels").
+    // Answers true when the job was made; a label that doesn't print stays in the queue.
+    window.labelPrintKeys = async function (keys, what) {
+        const list = (Array.isArray(keys) ? keys : []).map(String).filter(Boolean);
+        if (!list.length) return false;
+        await _pollJobs();
+        const printers = Array.isArray(_printers) && !_readFailed ? _printers : null;
+        const printer = printers ? _startPrinter(printers) : '';
+        if (!printer) {
+            toast(`${_cap(what)} ${list.length > 1 ? 'are' : 'is'} in the print queue, but `
+                + (!printers ? "FCC didn't answer, so nothing was printed." : 'this browser has no label printer: '
+                    + "print from 🛒 Queue → 🖨️ Print labels… to choose one."), 'warning', 7000);
+            return false;
+        }
+        const pname = (printers.find((p) => p.id === printer) || {}).name || 'the label printer';
+        let data = null, answered = false;
+        try {
+            const res = await post('/api/label_jobs', { printer, keys: list }, PRINT_TIMEOUT_MS);
+            answered = true;
+            data = await res.json().catch(() => null);
+        } catch (_) {
+            data = null;
+        }
+        if (data && data.success === true && Array.isArray(data.jobs) && data.jobs.length) {
+            _remember(printer);
+            _painted = ++_seq;
+            const made = new Set(data.jobs.map((j) => j && j.id));
+            _jobs = data.jobs.concat((Array.isArray(_jobs) ? _jobs : []).filter((j) => j && !made.has(j.id)));
+            _paintJobs();
+            const many = list.length > 1;
+            toast(`Printing ${what} on “${pname}”.`, 'info', 4000);
+            _follow(data.jobs[0], what, pname, many ? list.length : 1, { what, ends: {
+                printed: (f, j) => {
+                    const d = _doneSum(j);
+                    if (d && d.left_out > 0) {
+                        return [`${d.printed ? `${d.printed} of ${f.what} printed` : `${_cap(f.what)} didn't print`} on `
+                            + `“${f.pname}”: FCC left ${d.printed ? 'the rest' : 'them'} out (their count was lowered, or `
+                            + 'they were taken off the print queue, while they waited).', 'info', 4000];
+                    }
+                    return [`${_cap(f.what)} printed on “${f.pname}”.`, 'success', 4000];
+                },
+                cancelled: (f) => [`The print of ${f.what} on “${f.pname}” was stopped: the labels that didn't print `
+                    + 'stay in the print queue.', 'info', 4000],
+            } });
+            return true;
+        }
+        const words = data && typeof data.msg === 'string'
+            ? `${data.msg} ${_cap(what)} stay in the print queue.`
+            : (answered ? "FCC's answer couldn't be read" : "FCC didn't answer")
+                + `, so the page can't tell whether ${what} went to print. They are in the print queue: 🛒 Queue's job list says.`;
+        toast(words, 'warning', 7000);
+        logLine(`⚠️ Print labels: ${esc(words)}`, 'WARNING');
+        _pollJobs();
+        return false;
+    };
+
     window.labelPrintNow = async function (item) {
         if (!item || item.id == null) return;
         if (!item.type) item.type = 'spool';
@@ -2066,10 +2131,14 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         },
     };
 
-    function _follow(job, name, pname, copies) {
+    // `words` (Group 70d.2): a job of several labels names itself ({what, ends}): `what` its
+    // labels ("SHELF-1's 12 labels"), `ends` its own words for an end state the default's
+    // one-label words don't fit.
+    function _follow(job, name, pname, copies, words) {
         if (!job || !job.id) return;
         const n = copies > 1 ? copies : 1;
-        _followed.set(job.id, { name, pname, copies: n, what: _labelWhat(name, n), since: clock() });
+        _followed.set(job.id, { name, pname, copies: n, what: (words && words.what) || _labelWhat(name, n),
+            ends: (words && words.ends) || null, since: clock() });
         if (!_followTimer) _followTimer = setInterval(_followTick, _followEvery());
     }
 
@@ -2081,9 +2150,10 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const jobs = Array.isArray(_jobs) ? _jobs : [];
         _followed.forEach((f, jid) => {
             const j = jobs.find((x) => x && x.id === jid);
-            if (j && _ENDS[j.state]) {
+            const end = j && ((f.ends && f.ends[j.state]) || _ENDS[j.state]);
+            if (end) {
                 _followed.delete(jid);
-                const [msg, type, ms] = _ENDS[j.state](f, j);
+                const [msg, type, ms] = end(f, j);
                 toast(msg, type, ms);
                 return;
             }

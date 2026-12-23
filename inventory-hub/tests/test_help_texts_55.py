@@ -296,6 +296,8 @@ SCRIPT_DRAWN = {
     "label-stop": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-stop-question'"),
     # Group 70c: the kinds list opened over Edit Location, the same way.
     "label-set-kinds": ("inv_label_sets.js", "fccCornerHelpHtml('fcc-label-set-kinds'"),
+    # Group 70d.2: a place's window, the same way.
+    "place-labels": ("inv_place_labels.js", "fccCornerHelpHtml('fcc-place-labels'"),
 }
 
 

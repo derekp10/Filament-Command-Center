@@ -377,6 +377,21 @@
         scopes: ['Location Label Sets'],
     });
 
+    // Group 70d.2: a place's window, 📍 <ID>'s labels (inv_place_labels.js).
+    help({
+        key: 'place-labels',
+        title: "A place's labels",
+        match: { overlay: 'fcc-place-labels' },
+        lines: [
+            "Every label a place can print, each drawn as it prints, with − ×N + under it: the place's own, its slots', and those of the places attached to it, a place's labels side by side under its line.",
+            "It opens on what prints. Show the other N or Show all N opens a line, Hide the rest folds it again, and Show every label opens them all. ＋ Add it prints a label that is left out.",
+            "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
+            "What it is part of lists the places above it, to add their labels too. Its spools, at the end, lists the spools filed there, each spool's own label at ×0 until you add it.",
+            "Opened from 🛒 Queue, each change is made at once, and Done closes it. Opened from a place's window, nothing is queued until 🖨️ Add to the queue, or 🖨️ Print now on this browser's label printer.",
+            'A scan closes it, and the scan goes on as usual.',
+        ],
+    });
+
     // Group 70b.7: the question Cancel asks on a print job being printed (inv_label_print.js).
     help({
         key: 'label-stop',
