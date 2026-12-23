@@ -2,8 +2,7 @@
  *
  * A queued location is a label set (label_sets.py): its own label, its slots, the locations
  * inside it with theirs, and the places it sits in, each with its own count, which 🛒 Queue
- * changes (inv_queue.js). This module draws where a person decides what a set starts at, and
- * the location window's second print button:
+ * changes (inv_queue.js). This module draws where a person decides what a set starts at:
  *
  * 1. ⚙️ Settings → 📍 Location Label Sets (#config-label-sets; window.renderLabelSetKinds,
  *    which openConfigModal calls): the kinds of the person's locations as a small tree, each
@@ -21,9 +20,8 @@
  *    (window.labelSetEditorValues, read by saveLocation: `label_set` and `label_set_slots`,
  *    kept in the row's extra). Its dropdowns are the location editor's, judged by that
  *    editor's key guard (inv_loc_mgr.js): a scan's letters are put back at its Enter.
- * 4. The location window's 🖨️ Print its label set (N) (window.refreshLocationSetButton,
- *    which openManage calls): shown only when something sits inside the location, N how many
- *    labels its set starts at (GET /api/label_sets/preview, the server's one rule).
+ * (The location window's 🖨️ Print its label set (N) went in Group 70d.3: its one 🖨️ Print
+ * labels… opens the place's window, inv_place_labels.js.)
  *
  * Every name it reads of another module (fetchT, mountOverlay, fccKeepWhole, showToast) is
  * read when the code runs, never while this file loads.
@@ -410,49 +408,6 @@
         window.openLabelSetKinds({ host: $('locModal'), from: btn });
     });
 
-    // --- the location window's 🖨️ Print its label set (N) -----------------------------------
-
-    let _btnSeq = 0;
-    window.refreshLocationSetButton = async (id) => {
-        const btn = $('manage-print-set');
-        if (!btn || id == null || id === '') return;
-        const seq = ++_btnSeq;
-        btn.hidden = true;
-        let data = null;
-        let answered = false;
-        try {
-            const res = await window.fetchT(`/api/label_sets/preview?id=${encodeURIComponent(id)}`, {}, 15000);
-            answered = true;
-            data = await res.json().catch(() => null);
-        } catch (_) {
-            data = null;
-        }
-        const shown = $('manage-loc-id');
-        if (seq !== _btnSeq || !shown || String(shown.value) !== String(id)) return;
-        if (data && data.success === true) {
-            const n = Number(data.prints);
-            btn.hidden = !(Number(data.inside) > 0);
-            btn.textContent = `🖨️ Print its label set (${Number.isInteger(n) ? n : '?'})`;
-            btn.title = `Adds ${id} to the print queue with everything inside it: ${data.summary || ''}. `
-                + '🛒 Queue can change any count before you print.';
-            return;
-        }
-        // FCC can't say what sits inside it just now: the button stays, with no count, so a
-        // set can still be queued (its counts are FCC's to work out).
-        btn.hidden = false;
-        btn.textContent = '🖨️ Print its label set';
-        btn.title = (data && typeof data.msg === 'string' ? data.msg
-            : (answered ? "FCC's answer couldn't be read" : "FCC didn't answer") + ", so the page can't tell what sits inside it.")
-            + ' A press still adds its set to the print queue.';
-    };
-    const _manageId = () => {
-        const m = $('manageModal');
-        const v = $('manage-loc-id');
-        return m && m.classList.contains('show') && v && v.value ? v.value : null;
-    };
-    const _again = () => { const id = _manageId(); if (id) window.refreshLocationSetButton(id); };
-    document.addEventListener('fcc:label-sets-changed', _again);
-    document.addEventListener('inventory:locations-changed', _again);
 
     // --- the look ---------------------------------------------------------------------------
 

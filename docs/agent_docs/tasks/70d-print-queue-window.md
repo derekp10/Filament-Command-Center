@@ -70,14 +70,19 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   gone, adding nothing else of that request; `POST /api/state/queue/counts` sets many labels of a
   queued place at once; conftest's stand-in queue answers both as FCC does
   (`tests/test_place_labels_70d.py`, `tests/test_own_the_queue_70.py`).
-- **70d.2 page half: committed, its page test next**, `651b66c0`. `inv_place_labels.js`
+- **70d.2 page half: done**, `651b66c0`, its page test `17df3762`. `inv_place_labels.js`
   (`window.openPlaceLabels({id, host, from})`, live from the queue, a plan otherwise),
   `inv_queue.js`'s `queueSend` / `flagQueuedLabels`, `inv_label_print.js`'s `labelPrinterFor` /
-  `labelPrintKeys`, the scan hook in processScan, the `place-labels` help. Not yet opened from
-  anywhere a person can press (70d.3 and 70d.1 wire it).
-- **Next:** `tests/test_place_labels_page_70d.py` (hermetic, the 70c page test's pattern: real
-  modules in `isolated_page`, FCC's real routes through Flask's test client), then 70d.3, 70d.1,
-  70d.4, 70d.5.
+  `labelPrintKeys`, the scan hook in processScan, the `place-labels` help;
+  `tests/test_place_labels_page_70d.py` (hermetic, the 70c page test's pattern). Its Leave these
+  out uses FCC's readable red on dark (#ff6b6b), and its ? reads dark on the yellow head.
+- **70d.3: done.** The location window's one 🖨️ Print labels… (`#manage-print-labels`,
+  `window.printCurrentLocationLabels` in inv_place_labels.js) opens the place's window over it,
+  live when the queue holds the place; 70c's two buttons and `refreshLocationSetButton` are gone,
+  the location window's help and the queue's "adds it again" words name the new button. The
+  press path for a place (`labelPrintPress` with a mode, the server's press) stays for an older
+  page; nothing on today's page calls it.
+- **Next:** 70d.1 (the one print window), 70d.4 (the words), 70d.5.
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) runs from 2026-12-22 19:05: 4 reviewers by area, 4 verifiers. Each writes
   its notes as it goes in the git-ignored `.captures/g70-review-2026-12-22/<area>/`

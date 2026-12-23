@@ -434,6 +434,32 @@ def test_a_queued_place_taken_off_the_queue_elsewhere_says_so_and_changes_nothin
     _no_errors(page)
 
 
+# --- the location window's door (70d.3) ---------------------------------------------------------
+
+
+def test_the_location_windows_print_labels_opens_its_window_as_a_plan_or_as_queued(board, client):  # noqa: F811
+    """The location window's one 🖨️ Print labels… (answer 6) opens the window for the place it
+    shows: a plan at its defaults, or the queue's own entry, with Done, when the queue holds it;
+    closed, the keyboard is back on the button."""
+    page = board.page
+    page.evaluate("() => { document.getElementById('manage-loc-id').value = 'SHELF-1'; }")
+    btn = page.locator("#manage-print-labels")
+    assert btn.inner_text() == "🖨️ Print labels…"
+    btn.click()
+    page.wait_for_function("() => !!document.querySelector('#fcc-place-labels [data-pl-main]')")
+    assert page.inner_text(f"{W} [data-pl-main]") == "🖨️ Add 5 labels to the queue"
+    page.keyboard.press("Escape")
+    _closed(page)
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "manage-print-labels"
+    _queue_shelf(client)
+    _read_queue(page)
+    btn.click()
+    page.wait_for_function("() => !!document.querySelector('#fcc-place-labels [data-pl-main]')")
+    assert page.inner_text(f"{W} [data-pl-main]") == "Done"
+    assert _all_posts(page) == []
+    _no_errors(page)
+
+
 # --- around it --------------------------------------------------------------------------------
 
 

@@ -732,6 +732,16 @@
     };
 
     window.placeLabelsOpen = () => !!_w;
+
+    // Group 70d.3 (Derek, 2026-12-20, answer 6): the location window's one 🖨️ Print labels…
+    // opens the window for the place it shows, over it (closed with it), the keyboard coming
+    // back to the button.
+    window.printCurrentLocationLabels = (btn) => {
+        const v = document.getElementById('manage-loc-id');
+        const id = v && v.value ? String(v.value) : '';
+        if (!id) return;
+        window.openPlaceLabels({ id, host: document.getElementById('manageModal'), from: btn || document.activeElement });
+    };
     window.closePlaceLabelsForScan = () => { if (_w) close(); };
 
     // --- its look ------------------------------------------------------------------------------------

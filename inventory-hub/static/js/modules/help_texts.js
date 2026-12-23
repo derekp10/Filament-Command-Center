@@ -77,10 +77,9 @@
             title: '🖨️ Labels',
             lines: [
                 'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
-                'This place\'s labels always go to the print queue, whatever that setting says, so you can check them there first. Pressed again, 🖨️ Print Location Label adds a copy of its own label.',
-                '🖨️ Print Location Label queues this place\'s own label: the labels inside it wait in its label set at ×0, which 🛒 Queue can raise.',
-                '🖨️ Print its label set (shown when something sits inside this place, with how many labels it prints) queues it with every label under it: its slots, and the places inside it with theirs.',
-                'Each starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or this place\'s own choice in Edit Location.',
+                '🖨️ Print labels… opens this place\'s labels: its own, its slots\', and those of the places attached to it, each drawn as it prints, at its default. Choose what prints, then add them to the print queue, or print them now on this browser\'s label printer.',
+                'If the print queue holds this place already, the same button opens it as queued, and each change is made at once.',
+                'Each label\'s default comes from its kind (⚙️ Settings, under 📍 Location Label Sets), or this place\'s own choice in Edit Location.',
             ],
         }],
     });

@@ -65,7 +65,7 @@ def _div_block(html, marker):
 def _page_html():
     loc = LOC_TEMPLATE.read_text(encoding="utf-8")
     section = _div_block(loc, 'id="edit-label-set"')
-    button = re.search(r'<button[^>]*id="manage-print-set".*?</button>', loc, re.S).group(0)
+    button = re.search(r'<button[^>]*id="manage-print-labels".*?</button>', loc, re.S).group(0)
     card = _div_block(CONFIG_TEMPLATE.read_text(encoding="utf-8"), 'id="config-label-sets"')
     return ("<!doctype html><html><head><meta charset='utf-8'><style>" + BOOTSTRAP_STAND_IN
             + "[hidden]{display:none!important}</style></head><body>"
@@ -406,30 +406,8 @@ def test_a_location_reads_as_its_id_and_name_on_a_desktop_and_id_dash_name_on_a_
     _no_errors(page)
 
 
-# --- the location window's two print buttons ----------------------------------------------
-
-def _set_button(page, lid):
-    page.evaluate("(id) => { document.getElementById('manage-loc-id').value = id; "
-                  "return window.refreshLocationSetButton(id); }", lid)
-    btn = page.locator("#manage-print-set")
-    return (None if btn.get_attribute("hidden") is not None else btn.inner_text()), btn.get_attribute("title")
-
-
-def test_print_its_label_set_shows_what_its_set_prints_and_only_when_something_is_inside(board, monkeypatch):
-    page = board.page
-    text, title = _set_button(page, "BOX-1")
-    assert text == f"🖨️ Print its label set ({label_sets.preview('BOX-1')['prints']})" == "🖨️ Print its label set (3)"
-    assert label_sets.preview("BOX-1")["summary"] in title
-    text, _title = _set_button(page, "SHELF-1")
-    assert text == "🖨️ Print its label set (5)"
-    assert _set_button(page, "CART-1-R1")[0] is None           # nothing sits inside it
-    # FCC can't read the locations file: the button stays, with no count, saying why.
-    monkeypatch.setattr(locations_db, "last_read_failed", lambda: True)
-    text, title = _set_button(page, "SHELF-1")
-    assert text == "🖨️ Print its label set" and title.startswith(label_sets.UNREAD_WORDS)
-    assert print_queue_store.snapshot()[0] == []
-    _no_errors(page)
-
+# --- a location's press (its 🖨️ in the location window until Group 70d.3, which opens the
+# place's window instead: tests/test_place_labels_page_70d.py) ------------------------------
 
 def test_print_location_label_queues_its_own_label_and_pressed_again_adds_one(board):
     page = board.page

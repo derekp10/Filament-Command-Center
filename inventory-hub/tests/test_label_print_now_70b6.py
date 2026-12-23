@@ -372,16 +372,21 @@ def test_the_setting_is_kept_as_it_is_picked_and_the_windows_buttons_follow_it(i
 def test_every_one_label_print_button_goes_through_the_press_and_the_queue_words_still_queue():
     """The 🖨️s that stand for one label call labelPrintPress, so the setting reaches every
     one: a card's (every card mode), the spool window's and the filament window's (and its
-    spool rows'), Print Location Label and the location list's 🖨️ LABEL QR. A button whose
-    words say it adds to the print queue keeps queueing: the audit strip's, the wizard's,
-    the reprint question's, the legacy picker's and the Prusament window's."""
+    spool rows'), and the QR under a card's 🖨️ LABEL. A button whose words say it adds to the
+    print queue keeps queueing: the audit strip's, the wizard's, the reprint question's, the
+    legacy picker's and the Prusament window's. The location window's 🖨️ Print labels… opens
+    the place's window instead (Group 70d.3), whose own buttons follow the setting (answer 8:
+    tests/test_place_labels_page_70d.py)."""
     js = HUB / "static" / "js" / "modules"
     builder = (js / "ui_builder.js").read_text(encoding="utf-8")
     assert builder.count("window.labelPrintPress({") == 5
     assert "addToQueue(" not in builder
     loc = (js / "inv_loc_mgr.js").read_text(encoding="utf-8")
     assert "window.labelPrintPress({ id: ${curItem.id}, type: 'spool'" in loc
-    assert "window.labelPrintPress({ id: locId, type: 'location'" in loc
+    assert "type: 'location'" not in loc
+    place = (js / "inv_place_labels.js").read_text(encoding="utf-8")
+    assert "window.openPlaceLabels({ id, host: document.getElementById('manageModal')" in place
+    assert "window.labelPrintsAtOnce()" in place
     details = (js / "inv_details.js").read_text(encoding="utf-8")
     assert "window.labelPrintPress({ id: d.id, type: 'filament', display: d.name });" in details
     assert "window.labelPrintPress({ id: ${s.id}, type: 'spool'" in details

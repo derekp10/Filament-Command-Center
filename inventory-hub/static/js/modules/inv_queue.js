@@ -935,9 +935,9 @@ window.askRemoveFromQueue = async (index, btn) => {
     const n = _queueCopies(item);
     const lines = view && Number.isInteger(view.prints)
         ? [view.prints ? `None of its labels will print (${view.summary}).` : 'It prints nothing now.',
-           `Print Location Label or Print its label set in ${name}'s window adds it again.`]
+           `🖨️ Print labels… in ${name}'s window adds it again.`]
         : [n > 1 ? `None of its ${n} copies will print.` : 'Its label won\'t print.',
-           place ? `Print Location Label in ${name}'s window adds it again.` : 'Its card\'s 🖨️ adds it again.'];
+           place ? `🖨️ Print labels… in ${name}'s window adds it again.` : 'Its card\'s 🖨️ adds it again.'];
     _askingRemove = true;
     let yes = false;
     try {
