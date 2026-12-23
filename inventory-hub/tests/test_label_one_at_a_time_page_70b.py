@@ -38,8 +38,8 @@ import pytest
 
 from conftest import contrast_offenders
 from print_queue_page_harness import (GO, JOBS, LIST, MODULES, S57, S58, SHELF, _at_once, _drawn_toasts, _job, _made,
-                                      _press, _toasts, _wait_toasts, again as _again, close_queue, no_errors, open_queue,
-                                      queue_page, reqs, row as _row, tick as _tick)
+                                      _press, _toasts, _wait_toasts, again as _again, close_queue, look_printing, no_errors,
+                                      open_queue, queue_page, reqs, row as _row, tick as _tick)
 
 
 def _page(isolated_page, queue, window_open=True):
@@ -210,7 +210,7 @@ def test_cancel_on_a_job_being_printed_asks_first_and_keep_keeps_the_rest_queued
     job = _fjob(flight=_fl())
     _jobs(page, [job])
     row = page.locator(JOBS + " .fcc-lj-row")
-    assert row.inner_text().startswith("⏳ Printing on “Computer room”: 3 labels (#57 ×3) · printing the 1st")
+    assert row.inner_text().startswith(look_printing("Computer room", "3 labels (#57 ×3)", "printing the 1st", nth="1st", of=3))
     _ask(page)
     assert page.locator(Q + " .fcc-ls-title").inner_text() == "Stop this print job?"
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
@@ -381,7 +381,7 @@ def test_a_job_printing_through_windows_asks_whether_to_cancel_it_in_windows(iso
     page = _board(isolated_page, [dict(S57, copies=3)])
     job = _djob()
     _jobs(page, [job])
-    assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith("⏳ Printing on “Computer room”")
+    assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith(look_printing("Computer room"))
     _ask(page)
     assert page.locator(Q + " .fcc-ls-title").inner_text() == "Stop this print job?"
     assert page.locator(Q + " [data-ls-words]").inner_text() == WINDOWS_WORDS
@@ -492,7 +492,7 @@ def test_a_jobs_row_says_how_far_it_has_got_copy_by_copy(isolated_page):
               flight=_fl("location:SHELF-1", copy=1, part=3, parts=6)),
     ])
     rows = page.locator(JOBS + " .fcc-lj-row")
-    assert "⏳ Printing on “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd" in rows.nth(0).inner_text()
+    assert look_printing("Computer room", "3 labels (#57 ×3)", "1 printed, printing the 2nd", nth="2nd", of=3) in rows.nth(0).inner_text()
     assert "2 labels (SHELF-1 ×2) · printing the 1st (slot label 3 of 5)" in rows.nth(1).inner_text()
     # Copies FCC left out, and why.
     _jobs(page, [_fjob("j1", done=[_dc("spool:57", 3, printed=1, left_out=2, why="lowered")])])
@@ -975,7 +975,7 @@ def test_after_the_first_word_the_row_the_mark_and_the_question_agree(isolated_p
     page = _board(isolated_page, [dict(S57, copies=3)])
     _jobs(page, [_t1()])
     assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith(
-        "⏳ Printing on “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
+        look_printing("Computer room", "3 labels (#57 ×3)", "1 printed, printing the 2nd", nth="2nd", of=3))
     assert _mark(page, "spool:57") == "🖨️ printing: 2 of 3"
     _ask(page)
     assert page.locator(Q + " [data-ls-words]").inner_text() == (

@@ -931,7 +931,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         pane.innerHTML = html;
         pane._pqHtml = html;
         fitWords(pane);
-        if (step) focus(pane.querySelector(`[data-pq-step="${step}"]`) || pane);
+        if (step) {
+            // Its button went with the label it showed: the preview itself keeps the keyboard.
+            if (!pane.hasAttribute('tabindex')) pane.setAttribute('tabindex', '-1');
+            focus(pane.querySelector(`[data-pq-step="${step}"]`) || pane);
+        }
     }
 
     function pick(key, opts) {

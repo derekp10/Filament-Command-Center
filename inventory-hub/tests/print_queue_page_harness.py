@@ -96,10 +96,16 @@ LOOK_LIST_HEAD = "In the print queue"                                          #
 LOOK_HELPER_OK = "Its helper is running: it asked FCC for work just now."      # point 4
 
 
-def look_printing(printer, labels, rest=""):
-    """A job being printed, on the print jobs' first line (point 1): `labels` as the line
-    names them ("#57 ×3", "13 labels (…)"), `rest` what follows ("1 printed, printing the 2nd")."""
-    return f"⏳ Printing on “{printer}”: {labels}" + (f" · {rest}" if rest else "")
+def look_printer(name):
+    """A label printer's name in a print job's line (point 1)."""
+    return f"“{name}”"
+
+
+def look_printing(printer, labels="", rest="", nth=None, of=None):
+    """A job being printed, on the print jobs' first line (point 1): `labels` as the line names
+    them ("13 labels (…)"), `rest` what follows ("1 printed, printing the 2nd"), and `nth` `of`
+    the label it is on ("2nd", 3) where its helper says so. With no `labels`: the line's start."""
+    return f"⏳ Printing on {look_printer(printer)}" + (f": {labels}" if labels else "") + (f" · {rest}" if rest else "")
 
 
 def look_tape(on, total, cm, sizes=1):

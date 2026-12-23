@@ -24,8 +24,8 @@ import pytest
 from conftest import contrast_offenders
 from print_queue_page_harness import (ALL, GO, JOBS, LABELS, LOOK, LOOK_HELPER_OK, LOOK_LIST_HEAD, LPS, MODULES, NOTICE,
                                       PREVIEW, PRINTER, PRINTERS, QUEUE, S57, STATE, SUB, WINDOW, _job, _lab, _toasts,
-                                      _wait_toasts, close_queue, drawn, keys_drawn, look_printing, look_tape, no_errors,
-                                      open_queue, pick, queue_page, reqs, row, tick)
+                                      _wait_toasts, close_queue, drawn, keys_drawn, look_printer, look_printing, look_tape,
+                                      no_errors, open_queue, pick, queue_page, reqs, row, tick)
 from test_scanner_safe_dialogs_61_js import TYPE_BOX_JS
 
 
@@ -522,7 +522,7 @@ def test_the_print_queue_lists_open_jobs_a_failed_one_and_the_last_few_done(boar
     rows = page.locator(JOBS + " .fcc-lj-row")
     # The job that asks the person comes first (the review of Group 70b), the rest in FCC's order.
     assert [rows.nth(i).get_attribute("data-lj-id") for i in range(rows.count())] == ["j2", "j1", "j3", "j4"]
-    assert rows.nth(1).inner_text().startswith("🖨️ Waiting for “Computer <b>room</b>”: 1 label (#57)")
+    assert rows.nth(1).inner_text().startswith(f"🖨️ Waiting for {look_printer('Computer <b>room</b>')}: 1 label (#57)")
     acts = lambda i: [b.inner_text() for b in rows.nth(i).locator("[data-lj-act]").all()]  # noqa: E731
     assert acts(1) == ["Cancel"]
     assert acts(0) == ["It printed", "Send the job again", "It didn't print"]
@@ -595,10 +595,10 @@ def test_a_job_windows_holds_says_why_with_a_cancel_and_a_cancelled_one_says_so(
     rows = page.locator(JOBS + " .fcc-lj-row")
     text = lambda i: rows.nth(i).inner_text()  # noqa: E731
     acts = lambda i: [b.inner_text() for b in rows.nth(i).locator("[data-lj-act]").all()]  # noqa: E731
-    assert text(0).startswith("⏸️ Held by Windows for “Computer <b>room</b>”: 1 label (#57) · 0 of 1 printed so far")
+    assert text(0).startswith(f"⏸️ Held by Windows for {look_printer('Computer <b>room</b>')}: 1 label (#57) · 0 of 1 printed so far")
     assert "Windows is holding it: the printer is off or <unplugged>. It prints once the printer is ready." in text(0)
     assert acts(0) == ["Cancel"] and rows.nth(0).get_attribute("data-lj-held") == "1"
-    assert text(1).startswith("🚫 Cancelling on “Computer room”")
+    assert text(1).startswith(f"🚫 Cancelling on {look_printer('Computer room')}")
     assert "You cancelled it: its helper cancels it in Windows' print queue." in text(1)
     assert acts(1) == [] and rows.nth(1).get_attribute("data-lj-held") is None
     assert text(2).startswith(look_printing("Computer room", "1 label (#57)", "1 of 2 printed so far")) and acts(2) == [], "a job its helper is printing has no Cancel"

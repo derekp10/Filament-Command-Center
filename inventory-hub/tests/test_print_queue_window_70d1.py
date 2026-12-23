@@ -90,6 +90,11 @@ def _focus(page):
     return page.evaluate(FOCUS)
 
 
+def _pictured(page, box):
+    """The label whose picture `box` shows ("#58", "SHELF-1-A")."""
+    return page.locator(box + " img").get_attribute("alt").removeprefix("The label for ")
+
+
 def _caption(page):
     return page.locator(PREVIEW + CAP).inner_text()
 
@@ -247,11 +252,11 @@ def test_on_a_phone_a_picked_rows_labels_open_under_it_and_close_again(isolated_
     page = queue_page(isolated_page, [S57, S58], size=PHONE)
     assert page.locator(INLINE).count() == 0 and not page.locator(PREVIEW).is_visible()
     page.locator(pick("spool:58")).click()
-    assert page.locator(row("spool:58") + " [data-pq-inline]" + CAP).inner_text() == "#58"
+    assert _pictured(page, row("spool:58") + " [data-pq-inline]") == "#58"
     assert page.locator(INLINE).count() == 1 and page.locator(INLINE + " img").is_visible()
     page.locator(pick("spool:57")).click()                        # one row's at a time
     assert page.locator(INLINE).count() == 1
-    assert page.locator(row("spool:57") + " [data-pq-inline]" + CAP).inner_text() == "#57"
+    assert _pictured(page, row("spool:57") + " [data-pq-inline]") == "#57"
     page.locator(pick("spool:57")).click()
     assert page.locator(INLINE).count() == 0
     _double_click(page, pick("spool:58"))                         # a double tap opens it, once
@@ -263,10 +268,10 @@ def test_on_a_phone_a_places_labels_step_under_its_row(isolated_page):
     page = queue_page(isolated_page, [S57, PLACE], labels=[LABELS[0]] + PLACE_LABELS, sets=PLACE_SETS, size=PHONE)
     page.locator(pick("location:SHELF-1")).click()
     page.locator(INLINE + ' [data-pq-step="1"]').click()
-    assert page.locator(INLINE + CAP).inner_text() == "SHELF-1-A"
+    assert _pictured(page, INLINE) == "SHELF-1-A"
     assert page.locator(INLINE + " .fcc-pq-step-n").inner_text() == "2 of 3"
     page.locator(INLINE + ' [data-pq-step="1"]').press("Enter")
-    assert (page.locator(INLINE + CAP).inner_text(), _focus(page)) == ("SHELF-1-B", "location:SHELF-1 step 1")
+    assert (_pictured(page, INLINE), _focus(page)) == ("SHELF-1-B", "location:SHELF-1 step 1")
     no_errors(page)
 
 
@@ -286,7 +291,7 @@ def test_the_tape_line_and_print_count_only_the_ticked_labels_copies_included(is
     page = queue_page(isolated_page, [dict(S57, copies=3), S58, SHELF])
     go, sub = page.locator(GO), page.locator(SUB)
     # 3 x 48.54 + 48.54 + 2 x 60.4 mm: SHELF-1's own label and its slot's.
-    assert (go.inner_text(), sub.inner_text()) == ("🖨️ Print 6 labels", look_tape(6, 6, 31.5, sizes=2))
+    assert (go.inner_text(), sub.inner_text()) == ("🖨️ Print 6 labels", look_tape(6, 6, 31.496, sizes=2))
     page.locator(tick("location:SHELF-1")).click()
     assert (go.inner_text(), sub.inner_text()) == ("🖨️ Print 4 labels", look_tape(4, 6, 19.4))
     page.locator(row("spool:57") + ' [data-queue-copies="1"]').click()
@@ -697,8 +702,11 @@ def test_a_drawing_never_takes_the_keyboard_from_where_the_person_put_it(isolate
 
 
 def test_a_step_button_that_goes_away_leaves_the_keyboard_in_the_preview(isolated_page):
-    """Another window took SHELF-1 off and queued #58: › went with SHELF-1's preview."""
+    """Another window took SHELF-1 off and queued #58: › went with SHELF-1's preview. The preview
+    keeps the keyboard whether or not it is long enough to scroll (Chromium lets the keyboard into
+    a box that scrolls: a short preview dropped it on the page)."""
     page = queue_page(isolated_page, [S57, PLACE], labels=LABELS[:2] + PLACE_LABELS, sets=PLACE_SETS)
+    page.add_style_tag(content=PREVIEW + " { overflow:visible !important; }")
     page.locator(pick("location:SHELF-1")).click()
     page.locator(PREVIEW + ' [data-pq-step="1"]').focus()
     _fcc_queue(page, [S57, S58])
