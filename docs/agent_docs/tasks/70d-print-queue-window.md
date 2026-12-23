@@ -57,7 +57,7 @@ Also shown at its picture walk, from 70c's calls not walked: the print window's 
 - **70d.1 One print window (answers 1 to 4).** 🛒 Queue opens one window that lists, previews and prints; the 🖨️ Print labels… window folds into it. On top, the printing line (answer 4: the label a Stop starts at, its words naming what finishes; a job FCC is unsure of, one Windows holds and one on another printer on that line, with their buttons today). Then the printer and the look, the list (Spools, Places) beside the preview of the row picked (one whole label at a time, a place's stepped ‹ 1 of 12 ›; on a phone the row picked opens its label under it). Each row has its tick (all ticked as it opens, Print counting the ticked ones), a spool's − ×N + and ❌ (❌ asking first), a place's ✏️ Choose labels… and ❌, and its mark (✓ printed, dimmed, with ↻ Print again; 🖨️ printing: 4 of 12; ⏳ waiting). The foot: 🗑️ Clear, 📄 Export (P-touch's CSV), 🖨️ Print N labels.
 - **70d.2 A place's window (answers 5 to 8).** `📍 <ID>'s labels`, a `mountOverlay` over the print window or the location window, as answer 5 to 8 say: each label its picture with − ×N +, a parent's labels side by side under its line, opening on what prints (Show the other N / Show all N / Hide the rest, Show every label (N)), a label its kind leaves out by default folded into its line (＋ Add it), What <ID> is part of, Only its own label, Leave these out, Back to the defaults (N), <ID>'s spools folded at the end (by where each is filed: Print these N, Show; each spool's label ×0 until added; 🏷️ Print the N that need a new label), the kinds named, a name shortened by its parent's. From the queue: live, Done. From the location window: a plan, Cancel / 🖨️ Add N labels to the queue / 🖨️ Print N labels now (the main one following This Browser's Label print buttons; Print now only with a label printer). Spool labels it adds join the queue as spool rows, in its order.
 - **70d.3 The location window's one 🖨️ Print labels… (answer 6)**, opening 70d.2 as a plan; a place in the queue opens as queued; the 🖨️ LABEL QR, a scan, keeps queuing the place's own label. The server: the queue's add takes a place's plan whole (its counts), and refuses, in words, a place queued meanwhile from another window.
-- **70d.4 The words (answer 9).** No "set" anywhere a person reads: Settings' 📍 Location label defaults (a pattern for every location of a kind), Edit Location's 📍 Label default (an override for that location only), Back to the defaults (N), every toast and help line, CLAUDE.md.
+- **70d.4 The words (answer 9).** ✅ `2cfb83cf` (CLAUDE.md's rows still to do, with 70d.1's). No "set" anywhere a person reads: Settings' 📍 Location label defaults (a pattern for every location of a kind), Edit Location's 📍 Label default (an override for that location only), Back to the defaults (N), every toast and help line, CLAUDE.md.
 - **70d.5 Help, keys, scans, contrast and tests.** Help for both windows; the arrows between a window's rows and tiles, Enter on the main button, Escape closing only the window on top; the contrast guard on each new surface; the 70c page tests moved to the new windows; the offline and dev runs; then the picture walk of what was built.
 
 Claude's calls, shown at that walk: a tick on each row; what a scan does while a place's window is up (decided at the build, by the scanner rules); a place queued meanwhile refused in words; spool labels added in the window's order.
@@ -138,11 +138,32 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   printed), a spool or filament at ×1; a printed row stays while its job is open and, after,
   for the rest of the window's opening (FCC's finished jobs since it opened); a job's own
   "print again" answer reads "Send the job again", so the two never read alike.
-- **Next:** 70d.1 (the one print window, carrying `shown`), 70d.4 (the words), 70d.5.
+- **70d.1's window is built** (`7255c687`, 2026-12-22; its foot and its "at the top" words `c904cd6b`,
+  2026-12-23), its tests not migrated yet: the old print window's and set rows' tests are red by
+  design until then.
+- **Derek, 2026-12-23, on its look:** nothing is laid out around the floating 🔎 ("it can be moved ...
+  squishing everything to one side ... just to acomidate a movable button, is not something I want to
+  set a president for"); "keep all the new stuff, just don't cram it to the right side"; "I'm ok with
+  some drift in design, Just want to look it over first, there might be some elements from the new
+  that I'd want to keep."; and, before bed: "I'm not seeing a lot that I'd overwride, but mostly just
+  tweak. Don't feel the need to overwrite changes made that differ from the approvied build, as
+  iteration on everything usually makes it better." So the built look stands, and nothing in it
+  changes before he has seen it. **Open, to go over with him:** six differences between what is built (A) and the
+  approved B5 (ii) (B), sent as `compare_desk.png` and `compare_phone.png`
+  (`.captures/g70d1-walk-2026-12-23/`): 1 the printing line's words and frame, 2 the tape line's
+  length, 3 the headings, 4 "Its helper is running…" shown while all is well, 5 the card 🖨️ setting
+  above or below the list on a phone, 6 the words under an open label on a phone. Claude suggested B
+  for all six; every new control stays either way. A seventh, Claude's: on a phone a printed row
+  keeps an empty gap where its tick was; the approved picture had its colour dot at the row's edge.
+- **The tests' migration:** agents, their notes in `.captures/g70d1-migrate-2026-12-22/<batch>/notes.md`
+  (a relaunch reads them and goes on), launched the night of 2026-12-23 against what is built: the
+  words the six may change are pinned through one constant each (`LOOK_...`), so a tweak is a line.
+  Its last agent checks every test retired or weakened.
+- **Then:** the 70d.1 agent review (ask his meter first), CLAUDE.md's rows, 70d.5, the picture walk,
+  the dev runs, the merge.
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
-  `420e6b0e`, `007e5931`) runs from 2026-12-22 19:05: 4 reviewers by area, 4 verifiers. Each writes
-  its notes as it goes in the git-ignored `.captures/g70-review-2026-12-22/<area>/`
-  (`review-notes.md`, `verify-notes.md`); a relaunch reads them and goes on.
+  `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
+  `.captures/g70-review-2026-12-22/`).
 - **Power cuts, 2026-12-20** (15:53, 16:19, 20:49): nothing of the branch lost; dev's
   `data/print_tracker_latch.json` was left as 430 zero bytes (FCC reads it as no latched prints and
   wrote a fresh one at its start). The cause is a buglist item: FCC's stores write a temp file and
