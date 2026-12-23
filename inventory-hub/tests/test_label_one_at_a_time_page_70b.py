@@ -36,15 +36,24 @@ from __future__ import annotations
 import pytest
 
 from conftest import contrast_offenders
-from test_label_copies_page_70b6 import S57, S58, _drawn_toasts, _page, _row, _shown
-from test_label_print_now_70b6 import _at_once, _made, _press, _toasts, _wait_toasts
-from test_label_print_page_70b import GO, JOBS, LABEL, MODULES, WINDOW, _job, no_errors, reqs
+from print_queue_page_harness import (GO, JOBS, MODULES, S57, S58, SHELF, WINDOW, _at_once, _drawn_toasts, _job, _made,
+                                      _press, _toasts, _wait_toasts, no_errors, queue_page, reqs, row as _row)
+
+LABEL = WINDOW + " .fcc-lp-label"        # the old print window's figures (Group 70d.1 took that window away)
+
+
+def _page(isolated_page, queue, window_open=True):
+    return queue_page(isolated_page, queue, open_=window_open)
+
+
+def _shown(page, key):
+    return page.locator(_row(key) + " .fcc-queue-copy-n").inner_text()
+
 
 Q = "#fcc-label-stop-question"
 PANEL = Q + " .fcc-ls-panel"
 S59 = {"id": 59, "type": "spool", "display": "#59"}
 S60 = {"id": 60, "type": "spool", "display": "#60"}
-SHELF = {"id": "SHELF-1", "type": "location", "display": "SHELF-1"}
 
 KEEP_WORDS = ("Stopping once the printer has printed the labels it already has: the labels it doesn't print stay "
               "in the print queue.")

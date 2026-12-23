@@ -16,175 +16,27 @@ its real shape (routes_label_jobs.py; the server half is test_label_jobs_70b.py)
 """
 from __future__ import annotations
 
-import base64
 import json
-import struct
-import zlib
-from pathlib import Path
 
 import pytest
 
 from conftest import contrast_offenders
+from print_queue_page_harness import (GO, JOBS, LOOK, LPS, MODULES, NOTICE, PRINTER, PRINTERS, QUEUE, STATE, SUB, WINDOW,
+                                      _job, no_errors, queue_page, reqs)
 from test_scanner_safe_dialogs_61_js import TYPE_BOX_JS
 
-HUB = Path(__file__).resolve().parent.parent
-MODULES = HUB / "static" / "js" / "modules"
-GLOBAL_CSS = HUB / "static" / "css" / "global.css"
-QUEUE_TEMPLATE = HUB / "templates" / "components" / "modals_queue.html"
-
-WINDOW = "#fcc-label-print"
-GO = WINDOW + " [data-lp-go]"
-PRINTER = WINDOW + " [data-lp-printer]"
-LOOK = WINDOW + " [data-lp-look]"
-STATE = WINDOW + " [data-lp-state]"
-NOTICE = WINDOW + " [data-lp-notice]"
-LABEL = WINDOW + " .fcc-lp-label"
-JOBS = "#queue-label-jobs"
-LPS = "#config-label-printers"
-
-
-def _png():
-    """A real 1 x 1 white PNG, as the preview's picture."""
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(b"\x00\xff")) + chunk(b"IEND", b""))
-    return base64.b64encode(png).decode("ascii")
-
-
-PNG = _png()
-
-
-def _lab(key, kind="spool", mm=48.54, qr="ID:57", cramped="", missing=()):
-    """A label of the preview's answer (label_sources.describe, plus its key)."""
-    return {"key": key, "kind": kind, "look": "r", "length_dots": 688, "margin_dots": 28, "width_dots": 632,
-            "height_dots": 128, "dpi_along": 360, "dpi_across": 180, "length_mm": mm, "qr_text": qr,
-            "missing": list(missing), "cramped": cramped, "png": PNG}
-
-
-QUEUE = [{"id": 57, "type": "spool", "display": "#57"}, {"id": 58, "type": "spool", "display": "#58"},
-         {"id": "SHELF-1", "type": "location", "display": "SHELF-1"}]
-LABELS = [_lab("spool:57"), _lab("spool:58", qr="ID:58", missing=["é"]),
-          _lab("location:SHELF-1", kind="location", mm=60.4, qr="LOC:SHELF-1"),
-          _lab("location:SHELF-1", kind="slot", mm=60.4, qr="LOC:SHELF-1:SLOT:1")]
-PRINTERS = [{"id": "p1", "name": "Computer room", "made_at": 900, "seen_at": 998, "helper_says": ""},
-            {"id": "p2", "name": "Living room", "made_at": 901, "seen_at": None, "helper_says": ""}]
-
-
-def _job(jid, st, labels=None, printer="p1", name="Computer room", words="", done_at=None, made_at=990):
-    return {"id": jid, "printer": printer, "printer_name": name, "kind": "spool", "look": "r", "state": st,
-            "attempt": 1, "made_at": made_at, "taken_at": None, "done_at": done_at, "words": words,
-            "labels": labels or [{"id": 57, "type": "spool", "display": "#57"}]}
-
-
-# Bootstrap's CSS comes from its CDN on the page, which an isolated page can't reach: a
-# stand-in for the button rules these windows use, so the contrast check reads them as the
-# page draws them (global.css, loaded after it, sets FCC's own outline colours over it).
-BOOTSTRAP_STAND_IN = """
-.modal{display:none}.modal.show{display:block} body{background:#111;color:#fff;font-family:sans-serif}
-.btn{display:inline-block;background-color:transparent;border:1px solid transparent;color:#fff;padding:.25rem .5rem;
-    border-radius:.25rem;font:inherit;cursor:pointer}
-.btn-primary{background-color:#0d6efd;border-color:#0d6efd;color:#fff}
-.btn-secondary{background-color:#6c757d;border-color:#6c757d;color:#fff}
-.btn-success{background-color:#198754;border-color:#198754;color:#fff}
-.btn-info{background-color:#0dcaf0;border-color:#0dcaf0;color:#000}
-.btn-danger{background-color:#dc3545;border-color:#dc3545;color:#fff}
-.btn-outline-light{color:#f8f9fa;border-color:#f8f9fa}
-.btn:disabled{opacity:.65}
-"""
-
-PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<style>""" + BOOTSTRAP_STAND_IN + """</style></head><body>
-<div id="toast-container"></div>
-%s
-<div id="configModal" class="modal show"><div class="modal-body" style="background:#000;color:#fff">
-  <div id="config-label-printers"></div></div></div>
-</body></html>"""
-
-STUBS = r"""() => {
-    // A page from set_content may not use the browser's own storage: a store of its own.
-    const store = {};
-    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
-        getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
-        setItem: (k, v) => { store[k] = String(v); },
-        removeItem: (k) => { delete store[k]; },
-        clear: () => { Object.keys(store).forEach((k) => { delete store[k]; }); },
-    } });
-    window.__errors = [];
-    window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
-    window.__req = [];
-    window.__toasts = [];
-    window.__scans = [];
-    window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms });
-    window.processScan = (text, source) => window.__scans.push({ text, source });
-    window.labelQueue = JSON.parse(JSON.stringify(window.__QUEUE));
-    window.__ans = {
-        jobs: { status: 200, body: { success: true, jobs: [], printers: window.__PRINTERS, server_now: 1000 } },
-        preview: { status: 200, body: { success: true, look: 'r', labels: window.__LABELS, gone: [], server_now: 1000 } },
-        make: { status: 200, body: { success: true, jobs: [], not_queued: [], in_job: [], msg: '4 labels sent to “Computer room”.', server_now: 1000 } },
-        act: { status: 200, body: { success: true, job: null, server_now: 1000 } },
-        printers: { status: 200, body: { success: true, printers: [], server_now: 1000 } },
-        printerChange: { status: 200, body: { success: true, printer: null, warning: null, server_now: 1000 } },
-    };
-    const answer = (a) => ({ ok: a.status < 400, status: a.status,
-        json: () => (a.badJson ? Promise.reject(new SyntaxError('Unexpected token <'))
-                               : Promise.resolve(JSON.parse(JSON.stringify(a.body)))) });
-    window.fetch = function (url, opts) {
-        const u = String(url);
-        const method = (opts && opts.method) || 'GET';
-        const body = opts && opts.body ? JSON.parse(opts.body) : null;
-        window.__req.push({ u, method, body });
-        let a = null;
-        if (u.indexOf('/api/log_event') === 0) a = { status: 200, body: { success: true } };
-        else if (u === '/api/label_jobs' && method === 'GET') a = window.__ans.jobs;
-        else if (u === '/api/label_jobs' && method === 'POST') a = window.__ans.make;
-        else if (/^\/api\/label_jobs\/[^/]+\/\w+$/.test(u)) a = window.__ans.act;
-        else if (u.indexOf('/api/labels/preview') === 0) {
-            // FCC draws in the look the request names, else its setting's ('r' here).
-            const m = /[?&]look=(\w+)/.exec(u);
-            a = JSON.parse(JSON.stringify(window.__ans.preview));
-            if (m && a.body && a.body.success) a.body.look = m[1];
-        }
-        else if (u === '/api/label_printers' && method === 'GET') a = window.__ans.printers;
-        else if (u.indexOf('/api/label_printers') === 0) a = window.__ans.printerChange;
-        if (!a) return Promise.reject(new TypeError('no stub for ' + method + ' ' + u));
-        if (a.network) return Promise.reject(new TypeError('Failed to fetch'));
-        if (a.hold) return new Promise((r) => { window.__release = () => r(answer(a)); });
-        return Promise.resolve(answer(a));
-    };
-}"""
+LABEL = WINDOW + " .fcc-lp-label"        # the old print window's figures (Group 70d.1 took that window away)
 
 
 @pytest.fixture
 def board(isolated_page):
-    """The print queue window and Settings' section, with the real modules; the page."""
-    page = isolated_page
-    page.set_content(PAGE % QUEUE_TEMPLATE.read_text(encoding="utf-8"))
-    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    page.evaluate("([q, p, l]) => { window.__QUEUE = q; window.__PRINTERS = p; window.__LABELS = l; }",
-                  [QUEUE, PRINTERS, LABELS])
-    page.evaluate(STUBS)
-    for name in ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_label_print.js",
-                 "shortcuts_registry.js", "help_texts.js"):
-        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
-    # inv_core.js draws toasts itself: each one is noted instead.
-    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); }")
-    page.evaluate("() => { document.getElementById('queueModal').classList.add('show'); }")
-    return page
-
-
-def reqs(page, method=None, start=""):
-    return [r for r in page.evaluate("window.__req")
-            if (method is None or r["method"] == method) and r["u"].startswith(start)]
+    """🛒 Queue open on #57, #58 and SHELF-1, with two label printers, and Settings' section."""
+    return queue_page(isolated_page, QUEUE, PRINTERS)
 
 
 def open_window(page):
     page.evaluate("() => window.openLabelPrint({})")
     page.wait_for_selector(LABEL)
-
-
-def no_errors(page):
-    assert page.evaluate("window.__errors") == []
 
 
 # --- the print window ----------------------------------------------------------------

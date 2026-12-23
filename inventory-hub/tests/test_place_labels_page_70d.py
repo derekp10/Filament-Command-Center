@@ -24,7 +24,6 @@ in the page, as test_label_print_page_70b.py does. So it runs under --offline.
 """
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -33,15 +32,13 @@ import config_loader
 import print_queue_store
 import routes_locations
 from conftest import contrast_offenders
-from test_label_print_page_70b import GLOBAL_CSS, MODULES, PRINTERS, _job
+from print_queue_page_harness import (GLOBAL_CSS, MODULES, PRINTERS, QUEUE_MODULES, SERVER_FETCH, _job,
+                                      counts_of as _counts, flask_server, server_page_html)
 from test_location_label_sets_70c import client, places, queue  # noqa: F401  (fixtures)
-from test_location_label_sets_page_70c import MODULE_NAMES, SERVER_FETCH, _counts, _page_html
 
 W = "#fcc-place-labels"
-NAMES = tuple(n for name in MODULE_NAMES for n in ((name, "inv_place_labels.js") if name == "inv_label_sets.js"
-                                                  else (name,)))
 
-# The page's fetch as test_location_label_sets_page_70c.py's, a place's contents forwarded too,
+# The harness's fetch to FCC's real routes, a place's contents forwarded too,
 # and the label printers' list and a print job answered in the page.
 FETCH = SERVER_FETCH.replace(r"label_jobs(\?|$)|log_event)/", r"log_event|get_contents)/").replace(
     "        if (!FORWARD.test(u))",
@@ -92,24 +89,13 @@ def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
     monkeypatch.setattr(routes_locations, "contents_batch", batch)
     monkeypatch.setattr(config_loader, "_write_merged_config", lambda changes: (True, None))
 
-    def server(u, method, body):
-        kw = {"method": method}
-        if body is not None:
-            kw.update(data=body, content_type="application/json")
-        r = client.open(u, **kw)
-        try:
-            data = json.loads(r.get_data(as_text=True))
-        except ValueError:
-            data = None
-        return {"status": r.status_code, "body": data, "headers": {k.lower(): v for k, v in r.headers.items()}}
-
     page = isolated_page
-    page.expose_function("__fccServer", server)
-    page.set_content(_page_html())
+    page.expose_function("__fccServer", flask_server(client))
+    page.set_content(server_page_html())
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     page.evaluate(FETCH)
     page.evaluate(LABEL_JOBS, _job("j1", "waiting", labels=[{"id": "SHELF-1", "type": "location", "display": "Shelf"}]))
-    for name in NAMES:
+    for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); }")
     return SimpleNamespace(page=page, rows=rows, cfg=cfg, contents=contents)

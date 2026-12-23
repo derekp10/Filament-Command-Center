@@ -22,94 +22,16 @@ stubs do (routes_label_jobs.py).
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-from test_label_print_page_70b import (GLOBAL_CSS, LABELS, MODULES, PAGE, PRINTERS, QUEUE_TEMPLATE, STUBS,
-                                       _job, no_errors, reqs)
+from print_queue_page_harness import (AT_ONCE, HUB, MODULES, PRINTERS, QUEUE_IT, S57, _at_once, _job, _made, _press,
+                                      _toasts, _wait_toasts, no_errors, queue_page, reqs)
 
-HUB = Path(__file__).resolve().parent.parent
-AT_ONCE = "Print the label at once"
-QUEUE_IT = "Add the label to the print queue"
-ITEM = {"id": 57, "type": "spool", "display": "#57"}
-
-# FCC's print queue, kept by the page's stand-in: GET /api/state/queue answers the list,
-# POST /api/state/queue/add adds each new label and answers {success, queue, rev}.
-SERVER_QUEUE = r"""() => {
-    window.__serverQueue = [];
-    window.__queueAddFails = false;
-    window.__rev = 0;
-    const before = window.fetch;
-    const answer = (body) => Promise.resolve({ ok: true, status: 200, headers: { get: () => null },
-        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
-    window.fetch = function (url, opts) {
-        const u = String(url);
-        const method = (opts && opts.method) || 'GET';
-        if (u === '/api/state/queue' && method === 'GET') return answer(window.__serverQueue);
-        if (u === '/api/state/queue/add') {
-            const body = JSON.parse(opts.body);
-            window.__req.push({ u, method, body });
-            if (window.__queueAddFails) return Promise.reject(new TypeError('Failed to fetch'));
-            body.items.forEach((it) => {
-                const k = `${it.type}:${it.id}`;
-                if (!window.__serverQueue.some((q) => `${q.type}:${q.id}` === k)) window.__serverQueue.push(it);
-            });
-            window.__rev += 1;
-            return answer({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev });
-        }
-        if (u === '/api/print_queue/set_flag') {
-            window.__req.push({ u, method, body: JSON.parse(opts.body) });
-            return answer({ success: true });
-        }
-        return before.apply(this, arguments);
-    };
-}"""
-
-EXTRA = ('<button id="btn-print-action">➕ Queue Label</button>'
-         '<button id="btn-fil-print-action">➕ Queue\n    Label</button>'
-         '<select class="form-select cfgset-input" id="pref" data-key="fcc.labels.printButton" '
-         f'data-initial="{QUEUE_IT}"><option value="{QUEUE_IT}">{QUEUE_IT}</option>'
-         f'<option value="{AT_ONCE}">{AT_ONCE}</option></select>')
+ITEM = S57
 
 
 def _page(isolated_page, printers):
-    page = isolated_page
-    page.set_content(PAGE % (QUEUE_TEMPLATE.read_text(encoding="utf-8") + EXTRA))
-    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    page.evaluate("([q, p, l]) => { window.__QUEUE = q; window.__PRINTERS = p; window.__LABELS = l; }",
-                  [[], printers, LABELS])
-    page.evaluate(STUBS)
-    page.evaluate(SERVER_QUEUE)
-    for name in ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_queue.js", "inv_label_print.js",
-                 "shortcuts_registry.js", "help_texts.js"):
-        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
-    # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
-    # every 40 ms here (2.5 s on a real page).
-    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
-                  "window.fccLabelFollowMs = 40; }")
-    return page
-
-
-def _at_once(page, printer=None):
-    page.evaluate("(v) => localStorage.setItem('fcc.labels.printButton', v)", AT_ONCE)
-    if printer:
-        page.evaluate("(p) => localStorage.setItem('fcc.labels.printer', p)", printer)
-
-
-def _made(page, job):
-    page.evaluate("""(job) => { window.__ans.make = { status: 200, body: { success: true, jobs: [job],
-        not_queued: [], in_job: [], msg: '1 label sent to “Computer room”.', server_now: 1000 } }; }""", job)
-
-
-def _press(page, item=ITEM):
-    page.evaluate("(item) => window.labelPrintPress(item)", item)
-
-
-def _toasts(page):
-    return [(t["msg"], t["type"], t["ms"]) for t in page.evaluate("window.__toasts")]
-
-
-def _wait_toasts(page, n):
-    page.wait_for_function(f"() => window.__toasts.length >= {n}")
+    """A page whose print queue is empty, 🛒 Queue closed."""
+    return queue_page(isolated_page, (), printers, open_=False)
 
 
 def _server_keys(page):

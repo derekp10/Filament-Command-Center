@@ -600,3 +600,12 @@ def flask_server(client):
             data = None
         return {"status": r.status_code, "body": data, "headers": {k.lower(): v for k, v in r.headers.items()}}
     return server
+
+
+def counts_of(lid):
+    """The counts FCC holds for a queued place: {member key: count}."""
+    import label_sets
+    import print_queue_store
+    entry = print_queue_store.location("location:" + lid)
+    tree, sett = label_sets.read()
+    return label_sets.counts(entry, tree, label_sets.members(tree, lid), sett)

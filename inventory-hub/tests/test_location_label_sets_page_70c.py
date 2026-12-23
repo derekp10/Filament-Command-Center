@@ -25,93 +25,23 @@ reads that the server doesn't send fails here.
 """
 from __future__ import annotations
 
-import json
-import re
 from types import SimpleNamespace
 
 import pytest
 
 import config_loader
 import label_sets
-import locations_db
 import print_queue_store
 from conftest import contrast_offenders
-from test_label_print_page_70b import BOOTSTRAP_STAND_IN, GLOBAL_CSS, MODULES, QUEUE_TEMPLATE
+from print_queue_page_harness import (GLOBAL_CSS, MODULES, QUEUE_MODULES, SERVER_FETCH, counts_of as _counts, flask_server,
+                                      server_page_html)
 from test_location_label_sets_70c import client, places, queue  # noqa: F401  (fixtures)
 
-LOC_TEMPLATE = QUEUE_TEMPLATE.parent / "modals_loc_mgr.html"
-CONFIG_TEMPLATE = QUEUE_TEMPLATE.parent / "modals_config.html"
 LIST = "#queue-list-items"
 SET = LIST + ' [data-queue-key="location:SHELF-1"]'
 CONFIRM = "#fcc-queue-remove-confirm"
 KINDS = "#config-label-sets"
 OVERLAY = "#fcc-label-set-kinds"
-MODULE_NAMES = ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_queue.js", "inv_label_print.js",
-                "inv_label_sets.js", "shortcuts_registry.js", "help_texts.js")
-
-
-def _div_block(html, marker):
-    """The whole <div> whose opening tag holds `marker`, from a template."""
-    i = html.index(marker)
-    start = html.rindex("<div", 0, i)
-    depth = 0
-    for m in re.finditer(r"<div\b|</div>", html[start:]):
-        depth += 1 if m.group(0) == "<div" else -1
-        if depth == 0:
-            return html[start:start + m.end()]
-    raise AssertionError(marker)
-
-
-def _page_html():
-    loc = LOC_TEMPLATE.read_text(encoding="utf-8")
-    section = _div_block(loc, 'id="edit-label-set"')
-    button = re.search(r'<button[^>]*id="manage-print-labels".*?</button>', loc, re.S).group(0)
-    card = _div_block(CONFIG_TEMPLATE.read_text(encoding="utf-8"), 'id="config-label-sets"')
-    return ("<!doctype html><html><head><meta charset='utf-8'><style>" + BOOTSTRAP_STAND_IN
-            + "[hidden]{display:none!important}</style></head><body>"
-            + '<div id="toast-container"></div>'
-            + QUEUE_TEMPLATE.read_text(encoding="utf-8")
-            + '<div id="configModal" class="modal show"><div class="modal-body" style="background:#000;color:#fff">'
-            + card + "</div></div>"
-            + '<div id="manageModal" class="modal show"><div class="modal-header" style="background:#212529">'
-            + '<input type="hidden" id="manage-loc-id">' + button + "</div></div>"
-            + '<div id="locModal" class="modal show"><div class="modal-content modal-body" '
-            + 'style="background:#212529;color:#fff">'
-            + '<select id="edit-type"><option>Dryer Box</option><option>Wall Shelf</option><option>Section</option></select>'
-            + '<input type="text" id="edit-type-custom"><input type="number" id="edit-max" value="1">'
-            + section + "</div></div></body></html>")
-
-
-# The page's fetch, answered by FCC's real routes (the queue, the sets, the print jobs and
-# preview, the log): anything else is refused, as the network is.
-SERVER_FETCH = r"""() => {
-    const store = {};
-    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
-        getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
-        setItem: (k, v) => { store[k] = String(v); },
-        removeItem: (k) => { delete store[k]; },
-        clear: () => { Object.keys(store).forEach((k) => { delete store[k]; }); },
-    } });
-    window.__errors = [];
-    window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
-    window.__req = [];
-    window.__toasts = [];
-    window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms });
-    window.processScan = () => {};
-    const FORWARD = /^\/api\/(state\/queue|label_sets\/|labels\/preview|label_jobs(\?|$)|log_event)/;
-    window.fetch = function (url, opts) {
-        const u = String(url);
-        const method = (opts && opts.method) || 'GET';
-        const body = opts && typeof opts.body === 'string' ? opts.body : null;
-        window.__req.push({ u, method, body: body ? JSON.parse(body) : null });
-        if (!FORWARD.test(u)) return Promise.reject(new TypeError('not forwarded: ' + method + ' ' + u));
-        return window.__fccServer(u, method, body).then((r) => ({
-            ok: r.status < 400, status: r.status,
-            headers: { get: (h) => { const v = r.headers[String(h).toLowerCase()]; return v == null ? null : v; } },
-            json: () => (r.body === null ? Promise.reject(new SyntaxError('not JSON')) : Promise.resolve(r.body)),
-        }));
-    };
-}"""
 
 
 @pytest.fixture
@@ -126,23 +56,12 @@ def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(config_loader, "_write_merged_config", write)
 
-    def server(u, method, body):
-        kw = {"method": method}
-        if body is not None:
-            kw.update(data=body, content_type="application/json")
-        r = client.open(u, **kw)
-        try:
-            data = json.loads(r.get_data(as_text=True))
-        except ValueError:
-            data = None
-        return {"status": r.status_code, "body": data, "headers": {k.lower(): v for k, v in r.headers.items()}}
-
     page = isolated_page
-    page.expose_function("__fccServer", server)
-    page.set_content(_page_html())
+    page.expose_function("__fccServer", flask_server(client))
+    page.set_content(server_page_html())
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     page.evaluate(SERVER_FETCH)
-    for name in MODULE_NAMES:
+    for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); }")
     return SimpleNamespace(page=page, rows=rows, cfg=cfg, written=written)
@@ -166,12 +85,6 @@ def _drawn_toasts(page, n):
 
 def _reqs(page, method, url):
     return [r["body"] for r in page.evaluate("window.__req") if r["method"] == method and r["u"] == url]
-
-
-def _counts(lid):
-    entry = print_queue_store.location("location:" + lid)
-    tree, sett = label_sets.read()
-    return label_sets.counts(entry, tree, label_sets.members(tree, lid), sett)
 
 
 def _view(lid):

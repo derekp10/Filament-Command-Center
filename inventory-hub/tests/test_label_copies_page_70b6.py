@@ -18,95 +18,19 @@ page), so it runs under --offline.
 from __future__ import annotations
 
 from conftest import contrast_offenders
-from test_label_print_now_70b6 import (AT_ONCE, EXTRA, QUEUE_IT, SERVER_QUEUE, _at_once, _made, _press,
-                                       _toasts, _wait_toasts)
-from test_label_print_page_70b import (GLOBAL_CSS, LABEL, LABELS, MODULES, PAGE, PRINTERS, QUEUE_TEMPLATE,
-                                       STUBS, WINDOW, _job, no_errors, reqs)
+from print_queue_page_harness import (AT_ONCE, GO, PRINTERS, QUEUE_IT, ROWS, S57, S58, SHELF, SUB, WINDOW, _at_once,
+                                      _drawn_toasts, _job, _made, _press, _toasts, _wait_toasts, no_errors, queue_page,
+                                      reqs, row as _row)
 
-GO = WINDOW + " [data-lp-go]"
-SUB = WINDOW + " [data-lp-sub]"
-ROWS = "#queue-list-items .fcc-queue-row"
-
-# FCC's copies route, kept by the page's stand-in queue (routes_state_pulse.py's shapes).
-COPIES_ROUTE = r"""() => {
-    const before = window.fetch;
-    window.__copiesFails = false;
-    const answer = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null },
-        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
-    window.fetch = function (url, opts) {
-        const u = String(url);
-        if (u === '/api/state/queue/copies') {
-            const body = JSON.parse(opts.body);
-            window.__req.push({ u, method: 'POST', body });
-            if (window.__copiesFails) return Promise.reject(new TypeError('Failed to fetch'));
-            const it = window.__serverQueue.find((q) => `${q.type}:${q.id}` === body.key);
-            if (!it) return answer(404, { success: false, error: 'not_queued',
-                msg: "That label isn't in the print queue any more.", queue: window.__serverQueue, rev: 'boot:' + window.__rev });
-            if (body.add != null) {
-                // A card's 🖨️ pressed again, and (Group 70b.7) a row's − and +: FCC moves what it
-                // holds, from 1 to 10; a step down that stopped at 1 says `at_least`. An older FCC
-                // took only 1 to 10 (`__oldCopies`: 400 bad_copies, no queue). `__printing(key, now)`
-                // adds the answer's print-job fields (routes_state_pulse.py's printing,
-                // printing_way, printing_follows).
-                if (window.__oldCopies && body.add < 1) return answer(400, { success: false, error: 'bad_copies',
-                    msg: 'Add is a whole number from 1 to 10.' });
-                const before = it.copies || 1;
-                const now = Math.max(1, Math.min(before + body.add, 10));
-                if (now !== before) { if (now > 1) it.copies = now; else delete it.copies; window.__rev += 1; }
-                return answer(200, Object.assign({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev,
-                    copies: now, at_most: body.add > 0 && before >= 10 },
-                    (body.add < 0 && before + body.add < 1) ? { at_least: true } : {},
-                    window.__printing ? window.__printing(body.key, now) : {}));
-            }
-            if (body.copies > 1) it.copies = body.copies; else delete it.copies;
-            window.__rev += 1;
-            return answer(200, { success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev, copies: body.copies });
-        }
-        return before.apply(this, arguments);
-    };
-}"""
-
-S57 = {"id": 57, "type": "spool", "display": "#57"}
-S58 = {"id": 58, "type": "spool", "display": "#58"}
-SHELF = {"id": "SHELF-1", "type": "location", "display": "SHELF-1"}
+LABEL = WINDOW + " .fcc-lp-label"        # the old print window's figures (Group 70d.1 took that window away)
 
 
 def _page(isolated_page, queue, printers=(PRINTERS[0],), window_open=True):
-    """test_label_print_now_70b6's page, with FCC's queue holding `queue` from the start."""
-    page = isolated_page
-    page.set_content(PAGE % (QUEUE_TEMPLATE.read_text(encoding="utf-8") + EXTRA))
-    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    page.evaluate("([q, p, l]) => { window.__QUEUE = q; window.__PRINTERS = p; window.__LABELS = l; }",
-                  [[], list(printers), LABELS])
-    page.evaluate(STUBS)
-    page.evaluate(SERVER_QUEUE)
-    page.evaluate(COPIES_ROUTE)
-    page.evaluate("(q) => { window.__serverQueue = q; }", queue)
-    if window_open:
-        page.evaluate("() => document.getElementById('queueModal').classList.add('show')")
-    for name in ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_queue.js", "inv_label_print.js",
-                 "shortcuts_registry.js", "help_texts.js"):
-        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
-    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
-                  "window.fccLabelFollowMs = 40; }")
-    page.wait_for_function(f"() => window.labelQueue.length === {len(queue)}")
-    if window_open:
-        page.wait_for_function(f"() => document.querySelectorAll('{ROWS}').length === {len(queue)}")
-    return page
-
-
-def _row(key):
-    return f'#queue-list-items [data-queue-key="{key}"]'
+    return queue_page(isolated_page, queue, printers, open_=window_open)
 
 
 def _shown(page, key):
     return page.locator(_row(key) + " .fcc-queue-copy-n").inner_text()
-
-
-def _drawn_toasts(page):
-    """The toasts inv_core.js draws itself (inv_queue.js calls its top-level showToast)."""
-    return page.evaluate("""() => Array.from(document.querySelectorAll('#toast-container .toast-msg'))
-        .map((t) => [t.innerText, t.className])""")
 
 
 # --- copies in the print queue's list ------------------------------------------------
