@@ -234,7 +234,7 @@ await __settle(60);
 return { said: said() };
 """)
     assert res["said"] == [["Added another copy of #57's label: the print queue holds 3 copies now. Its print job "
-                            "may have printed: answer it under Print jobs in the 🛒 Queue.", "info", 7000]]
+                            "may have printed: answer it at the top of the 🛒 Queue.", "info", 7000]]
 
 
 def test_a_label_fcc_no_longer_holds_is_queued_again_by_the_press(tmp_path):

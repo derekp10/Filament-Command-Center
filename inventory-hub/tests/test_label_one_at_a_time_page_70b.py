@@ -605,7 +605,7 @@ def test_minus_on_a_label_a_job_prints_whole_says_it_prints_them_all(isolated_pa
     _wait_drawn(page, 2)
     assert _drawn_toasts(page) == [
         ["#57's print job prints its 3 copies all the same: Windows has the whole job. "
-         "To stop it, press Cancel on the job below.", "toast-msg toast-warning"],
+         "To stop it, press Cancel… on the job at the top of the print queue.", "toast-msg toast-warning"],
         ["#57's print job prints its 3 copies all the same: its printer's helper can't leave copies out "
          "(update the label helper).", "toast-msg toast-warning"]]
     no_errors(page)
@@ -703,7 +703,7 @@ def test_a_queued_label_a_print_job_holds_says_so(isolated_page):
     assert _mark(page, "spool:57") == "🖨️ printing: 1 of 3"
     assert _mark(page, "spool:58") == "🖨️ printing through Windows"
     assert _mark(page, "spool:59") == "⏳ waiting for “Computer room”"
-    assert _mark(page, "location:SHELF-1") == "❓ may have printed: answer below"
+    assert _mark(page, "location:SHELF-1") == "❓ may have printed: answer above"
     assert _mark(page, "spool:60") == "🖨️ printing"
     rows = page.locator("#queue-list-items")
     scored = {o.get("text", "")[:12] for o in contrast_offenders(rows, min_ratio=100)}
@@ -1085,7 +1085,7 @@ def test_minus_on_a_label_whose_job_fcc_is_unsure_of_says_to_answer_it(isolated_
     page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').click()
     _wait_drawn(page, 1)
     assert _drawn_toasts(page) == [[
-        "#57: the print queue holds 2 copies now. Its print job may have printed: answer it under Print jobs.",
+        "#57: the print queue holds 2 copies now. Its print job may have printed: answer it at the top of the print queue.",
         "toast-msg toast-info"]]
     no_errors(page)
 

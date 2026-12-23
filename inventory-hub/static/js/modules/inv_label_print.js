@@ -570,8 +570,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const name = nameOfKey(s.first.key);
         const which = s.first.copies > 1 ? `${name} (its ${_ordinal(s.first.copy)} copy)` : name;
         const rest = s.after ? `${which} and the ${s.after} after it don't print` : `${which} doesn't print`;
+        const two = s.has.list.length === 2 ? s.has.list.join(' and ') : s.has.names;
         const words = s.has.n
-            ? `A stop lets ${s.has.names} finish (the printer has ${s.has.n === 1 ? 'it' : 'them'}); ${rest}.`
+            ? `A stop lets ${two} finish (the printer has ${s.has.n === 1 ? 'it' : 'them'}); ${rest}.`
             : `A stop starts at ${which}: ${s.after ? `it and the ${s.after} after it don't print` : "it doesn't print"}.`;
         const pq = window.fccPrintQueue;
         const pic = pq && typeof pq.pictureOf === 'function' ? pq.pictureOf(s.first.key) : null;
@@ -810,7 +811,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             const k = _num(d.finishing);
             if (k > 0) { names.push(_copiesOf(d, k)); n += k; }
         });
-        return { n, names: _listOf(names) };
+        return { n, names: _listOf(names), list: names };
     }
 
     function _stopWords(j, kind) {
@@ -1049,12 +1050,12 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // The mark a queued label shows while a job holds it: {text, tone}.
     function _queueMark(j, d, f) {
         if (j.state === 'waiting') return { text: `⏳ waiting for “${j.printer_name || 'a label printer'}”`, tone: 'wait' };
-        if (j.state === 'unsure') return { text: '❓ may have printed: answer below', tone: 'ask' };
+        if (j.state === 'unsure') return { text: '❓ may have printed: answer above', tone: 'ask' };
         if (j.cancel_asked) {
             const w = _way(j);
             return { text: w === 'commands' ? '🚫 stopping' : (w === 'driver' ? '🚫 cancelling in Windows' : '🚫 cancelling'), tone: 'wait' };
         }
-        if (_held(j)) return { text: '⏸️ held by Windows: answer below', tone: 'ask' };
+        if (_held(j)) return { text: '⏸️ held by Windows: answer above', tone: 'ask' };
         if (_follows(j) && d) {
             const planned = Math.max(0, _num(d.copies) - _num(d.left_out) - _num(d.taken_off));
             if (f) return { text: `🖨️ printing: ${Math.max(1, _num(f.copy))} of ${Math.max(planned, _num(f.copy), 1)}`, tone: 'print' };

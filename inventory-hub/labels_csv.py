@@ -1120,10 +1120,10 @@ _IN_JOB_HOW = {
              "to send once it has ended."),
     'whole': ("it leaves the print queue once that print job says it printed.",
               "they leave the print queue once that print job says they printed."),
-    'ask': ("it stays in the print queue until you say whether it printed, under Print jobs in the print queue "
+    'ask': ("it stays in the print queue until you say whether it printed, at the top of the print queue "
             "window.",
-            "they stay in the print queue until you say whether they printed, under Print jobs in the print "
-            "queue window."),
+            "they stay in the print queue until you say whether they printed, at the top of the print queue "
+            "window."),
 }
 # Where such a label is (one, several): a job FCC is unsure of may be with no printer (the
 # check of the review of Group 70b.7).

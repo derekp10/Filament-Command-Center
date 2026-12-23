@@ -73,7 +73,7 @@ def test_x_on_a_label_a_print_job_holds_says_what_still_prints(board):
     page.wait_for_selector(CONFIRM + " [data-dc='yes']")
     text = page.locator(CONFIRM).inner_text()
     assert ("A print job is printing it through Windows, which has its labels already, so they print anyway: "
-            "Cancel that job under Print jobs to stop it.") in text, text
+            "Cancel that job, at the top of the print queue, to stop it.") in text, text
     assert "won't print" not in text
     page.keyboard.press("Escape")
     page.wait_for_selector(CONFIRM, state="detached")

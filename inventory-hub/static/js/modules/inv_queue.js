@@ -211,7 +211,7 @@ const _addQueueCopy = (item, held, scan) => {
             // A job FCC is unsure of prints nothing by itself: it waits for the person's answer
             // (the review of Group 70b.7).
             const words = data.printing_state === 'unsure'
-                ? `the print queue holds ${data.copies} copies now. Its print job may have printed: answer it under Print jobs in the 🛒 Queue.`
+                ? `the print queue holds ${data.copies} copies now. Its print job may have printed: answer it at the top of the 🛒 Queue.`
                 : (printing > 0 && rest > 0)
                     ? `its print job prints ${printing === 1 ? '1 copy' : `${printing} copies`} now, and ${rest === 1 ? '1 more waits' : `${rest} more wait`} in the print queue for after it.`
                     : `it prints ${data.copies} copies now.`;
@@ -441,7 +441,7 @@ const _copiesChangeWords = (name, data, job) => {
     // review of Group 70b.7: it said copies were left to print, counting the one printing).
     if (data.printing_state === 'unsure') {
         return { text: `${Name}: the print queue holds ${cop(num(data.copies))} now. Its print job may have printed: `
-            + 'answer it under Print jobs.', type: 'info', ms: 7000 };
+            + 'answer it at the top of the print queue.', type: 'info', ms: 7000 };
     }
     if (way === 'commands' && follows && data.at_least) {
         // The printer can have two copies (the one printing and the one sent after it): the
@@ -477,7 +477,7 @@ const _copiesChangeWords = (name, data, job) => {
     }
     if (way === 'driver') {
         return { text: `${Name}'s print job prints its ${cop(printing)} all the same: Windows has the whole job. `
-            + 'To stop it, press Cancel on the job below.', type: 'warning', ms: 7000 };
+            + 'To stop it, press Cancel… on the job at the top of the print queue.', type: 'warning', ms: 7000 };
     }
     // A job its printer took before FCC said how it prints (one taken across FCC's update)
     // prints what it took.
@@ -563,7 +563,7 @@ window.askRemoveFromQueue = async (index, btn) => {
     const job = typeof window.labelJobFor === 'function' ? window.labelJobFor(key) : null;
     if (job && job.state === 'taken' && job.way === 'driver') {
         lines[0] = 'A print job is printing it through Windows, which has its labels already, so they print anyway: '
-            + 'Cancel that job under Print jobs to stop it.';
+            + 'Cancel that job, at the top of the print queue, to stop it.';
     } else if (job && job.state === 'taken' && job.follows && Number(job.finishing) > 0) {
         const f = Number(job.finishing);
         lines[0] = `A print job is printing it now: the ${f === 1 ? 'label' : `${f} labels`} its printer has already `

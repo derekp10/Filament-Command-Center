@@ -889,11 +889,11 @@ def test_send_words_follow_how_the_job_holding_a_label_clears_it():
     # A job FCC is unsure of may be with no printer, and the words say what to answer (the check
     # of the review of 70b.7: "until you say in the print queue window").
     assert ask == ("The labels of spools #57 and #58 are in a print job FCC is unsure of, so they weren't "
-                   "written: they stay in the print queue until you say whether they printed, under Print jobs "
-                   "in the print queue window.")
+                   "written: they stay in the print queue until you say whether they printed, at the top of "
+                   "the print queue window.")
     one = labels_csv._in_job_words("spool", [("spool", "57")], {("spool", "57"): "ask"})
     assert one == ("Spool #57's label is in a print job FCC is unsure of, so it wasn't written: it stays in the "
-                   "print queue until you say whether it printed, under Print jobs in the print queue window.")
+                   "print queue until you say whether it printed, at the top of the print queue window.")
     mixed = labels_csv._in_job_words("spool", [("spool", "57"), ("spool", "58")],
                                      {("spool", "57"): "copy", ("spool", "58"): "whole"})
     assert mixed.startswith("Spool #57's label is with a label printer now, so it wasn't written: each copy leaves")

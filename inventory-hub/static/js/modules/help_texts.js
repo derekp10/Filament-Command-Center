@@ -309,7 +309,7 @@
                 'While a print job prints a label, − leaves out a copy its printer hasn\'t started, and + adds one for the next print: a copy left out stays out of that job.',
                 'The copies its printer has already always finish (the one printing and the one sent after it), and a job printing through Windows prints all its copies.',
                 '❌ on a label a print job is printing takes off its copies not started yet, and the copies its printer has already still finish (through Windows, every copy prints).',
-                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it under the print jobs at the top).',
+                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it at the top).',
             ],
         }, {
             title: '📍 A place\'s labels',

@@ -493,7 +493,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const sizes = new Set(onLabels.map((l) => Number(l.length_mm) || 0)).size;
             const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`
                 + (sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : '');
+            const heldN = printCount(keys.filter((k) => held.has(k)).flatMap(labelsOf));
             if (!allN) words = 'Nothing to print.';
+            else if (heldN === allN) words = allN === 1 ? 'The one label here is in a print job now.' : `All ${countWords(allN)} are in a print job now.`;
             else if (onN === allN) words = `${countWords(allN)}, ${tape}.`;
             else if (onN) words = `${onN} of ${countWords(allN)} ticked, ${tape}. The others stay in the print queue.`;
             else words = `None of the ${countWords(allN)} ticked: tick the ones to print.`;
@@ -1218,7 +1220,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-queue-row[data-pq-picked] { box-shadow:inset 4px 0 0 #6edff6; background:#25323b; }
 #queueModal .fcc-pq-row-main { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.3rem .6rem; }
 #queueModal .fcc-pq-tick { margin:.3rem 0 0; float:none; width:1.2em; height:1.2em; flex:0 0 auto; cursor:pointer; }
-#queueModal .fcc-pq-tick[aria-disabled="true"] { cursor:default; }
+#queueModal .fcc-pq-tick[aria-disabled="true"] { cursor:not-allowed; opacity:.4; }
 #queueModal .fcc-pq-tick-gap { width:1.2em; flex:0 0 auto; }
 #queueModal .fcc-pq-col { flex:1 1 12rem; min-width:0; }
 #queueModal .fcc-pq-pick { display:block; width:100%; text-align:left; background:none; border:0; padding:.1rem .15rem;
@@ -1290,6 +1292,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-foot { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; justify-content:flex-start; }
 #queueModal .fcc-pq-foot > * { margin:0; }
 #queueModal .fcc-pq-grow { flex:1 1 auto; }
+#queueModal .fcc-pq-go { display:flex; align-items:center; gap:.5rem; }
 #queueModal .fcc-pq-over { display:flex; align-items:center; gap:.35rem; color:#fff; font-size:var(--fcc-fs-small); padding-left:0; }
 #queueModal .fcc-pq-over .form-check-input { margin:0; float:none; }
 #queueModal [data-pq-print][aria-disabled="true"] { opacity:.65; cursor:default; }
@@ -1304,8 +1307,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     /* Each dropdown a row of its own, the dropdown taking what its words leave. */
     #queueModal .fcc-pq-opt { flex:1 1 100%; }
     #queueModal .fcc-pq-opt select { flex:1 1 auto; min-width:0; max-width:none; }
-    /* The foot to the right: the search's floating 🔎 sits at the bottom left. */
-    #queueModal .fcc-pq-foot { justify-content:flex-end; }
+    /* The foot's rows use the whole width: Clear at the left edge, then Export beside a wide
+       Print (never laid out around the floating 🔎, which moves: Derek, 2026-12-23). */
+    #queueModal .fcc-pq-foot { justify-content:space-between; }
+    #queueModal .fcc-pq-go { flex:1 1 100%; }
+    #queueModal .fcc-pq-go [data-pq-print] { flex:1 1 auto; }
 }
 `;
 
