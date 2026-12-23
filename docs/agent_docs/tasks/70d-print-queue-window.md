@@ -214,6 +214,7 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   3. **The headings: B's lined-up boxes, the list headed "Print queue"** ("go with the lined up boxes but because the queue activly updates status in there, not sure which works wording wise.": Claude's word, a plain name that stays true as a row goes from waiting to printing to printed; shown to him as `3_picked.png`).
   4. **The helper line: A**, always shown, green when the helper is there and yellow when something is wrong ("A and both, We haven't figured out how to make sure the helper is on or loaded yet so knowing if its available is useful."): option B's change 4 isn't used.
   5. **The card setting on a phone: A**, above the list ("A, this should probably be more handy, than at the bottom of a n+ long list."), its dropdown on a line of its own so "Add the label to this queue" is no longer cut.
+  6. **The words under an open label on a phone: B**, one line ("B").
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
   a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
   Location's 📍 Label default are as W2, with his words since.
