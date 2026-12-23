@@ -375,6 +375,7 @@
             "Opened from 🛒 Queue, each change is made at once, and Done closes it. Opened from a place's window, nothing is queued until 🖨️ Add to the queue, or 🖨️ Print now on this browser's label printer.",
             'A scan closes it, and the scan goes on as usual.',
         ],
+        scopes: ['Labels of a Place'],
     });
 
     // Group 70b.7: the question Cancel asks on a print job being printed (inv_label_print.js).

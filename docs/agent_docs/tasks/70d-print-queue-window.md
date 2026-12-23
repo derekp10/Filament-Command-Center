@@ -184,8 +184,15 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   rows: each label in a place's window says "also ×1 with BOX-1's labels" while BOX-1 is queued too,
   before the place is queued as well as after (`label_sets.preview` fills `also`). (c) A queued place
   that prints nothing, or that left the locations file, reads dimmed again (Derek at 70c's walk, (b)).
-- **Then:** the 70d.1 agent review (ask his meter first), CLAUDE.md's rows, 70d.5, the picture walk,
-  the dev runs, the merge.
+- **The night of 2026-12-23, after the fixes:** the whole offline suite is green on `6d61ddf0` (14,822
+  tests, 0 red, 13 minutes in seven parts), and so are the browser tests that open the window on dev.
+  70d.5's keys: the arrows go from label to label in a place's window. **Ready for his look, one question
+  each, A beside B:** `.captures/g70d1-walk-2026-12-23/1_…` to `7_…png` (the six differences and the
+  phone's empty space at a printed row; the script that draws them is beside them), and `8_…png`, the
+  rows that won't print. Claude's suggestion is B for all seven; his picks then go in
+  `print_queue_page_harness.py`'s `LOOK_...` constants with the window.
+- **Then:** the 70d agent review (ask his meter first; 70d.1's window, 70d.2's place window and their
+  server halves), the look's picks, the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
   `.captures/g70-review-2026-12-22/`).

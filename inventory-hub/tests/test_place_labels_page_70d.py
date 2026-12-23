@@ -476,6 +476,60 @@ def test_plus_at_10_keeps_the_keyboard_and_changes_nothing_more(board):
     _no_errors(page)
 
 
+def _at(page):
+    """The label the keyboard is on and which of its buttons: ("location:SHELF-1-S1", "+")."""
+    return tuple(page.evaluate("""() => { const a = document.activeElement;
+        return a && a.dataset && a.dataset.plStep ? [a.dataset.plKey, a.dataset.plStep === '1' ? '+' : '−'] : [a && a.id || a && a.className || '', '']; }"""))
+
+
+def test_the_arrows_go_from_label_to_label_on_the_same_button(board):
+    """The standing order for new windows: arrows move, Enter presses. A place with a dozen
+    labels was two dozen Tabs."""
+    page = board.page
+    page.set_viewport_size({"width": 1300, "height": 900})
+    _open(page)
+    _press(page, "[data-pl-every]")
+    # Every + drawn, in order, with where it is.
+    plus = page.evaluate("""() => Array.from(document.querySelectorAll('#fcc-place-labels [data-pl-step="1"]'))
+        .filter((b) => b.getClientRects().length)
+        .map((b) => { const r = b.getBoundingClientRect(); return [b.dataset.plKey, r.left, r.top]; })""")
+    keys = [k for k, _, _ in plus]
+    assert len(keys) >= 4, keys
+    # From the window itself, ↓ goes to the first label's +.
+    page.evaluate("() => document.querySelector('#fcc-place-labels .fcc-pl-panel').focus()")
+    page.keyboard.press("ArrowDown")
+    assert _at(page) == (keys[0], "+")
+    for k in keys[1:]:
+        page.keyboard.press("ArrowRight")
+        assert _at(page) == (k, "+")
+    # At the last one → stays put, and ← goes back.
+    page.keyboard.press("ArrowRight")
+    assert _at(page) == (keys[-1], "+")
+    page.keyboard.press("ArrowLeft")
+    assert _at(page) == (keys[-2], "+")
+    # ↑ and ↓: the row above or below, the label nearest under or over it.
+    rows = sorted({round(t) for _, _, t in plus})
+    assert len(rows) >= 2, plus
+    first = [p for p in plus if round(p[2]) == rows[0]]
+    second = [p for p in plus if round(p[2]) == rows[1]]
+    page.evaluate("(k) => document.querySelector(`#fcc-place-labels [data-pl-step=\"1\"][data-pl-key=\"${k}\"]`).focus()", first[0][0])
+    page.keyboard.press("ArrowUp")
+    assert _at(page) == (first[0][0], "+"), "the top row: ↑ stays put"
+    page.keyboard.press("ArrowDown")
+    assert _at(page) == (min(second, key=lambda p: abs(p[1] - first[0][1]))[0], "+")
+    # Tab's − keeps to the −, and Enter there takes one off that label alone.
+    page.evaluate("(k) => document.querySelector(`#fcc-place-labels [data-pl-step=\"-1\"][data-pl-key=\"${k}\"]`).focus()", keys[0])
+    page.keyboard.press("ArrowRight")
+    assert _at(page) == (keys[1], "−")
+    # An arrow changes no count, and Enter presses the button the keyboard is on.
+    before = {k: _n(page, k) for k in keys}
+    page.evaluate("(k) => document.querySelector(`#fcc-place-labels [data-pl-step=\"1\"][data-pl-key=\"${k}\"]`).focus()", keys[0])
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Enter")
+    assert {k: _n(page, k) for k in keys} == dict(before, **{keys[1]: f"×{int(before[keys[1]][1:]) + 1}"})
+    _no_errors(page)
+
+
 def test_a_button_its_press_takes_away_leaves_the_keyboard_on_its_line(board):
     """Leave these out and Back to the defaults go once pressed: the keyboard went to the main
     button, where a double press's second Enter added the labels to the queue."""

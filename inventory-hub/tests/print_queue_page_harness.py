@@ -632,6 +632,7 @@ def counts_of(lid):
 # --- the real page (dev's container), its queue, jobs and drawings made up ---------------------
 
 BOX9 = {"id": "BOX-9", "type": "location", "display": "BOX-9", "mode": "set"}
+SHELF_SUM = "3 labels: its own label and 2 Sections"
 
 
 def _view(prints, summary, gone=False, members=()):
@@ -659,10 +660,13 @@ def real_queue_page(page, base_url, size=None, jobs=()):
     _read_only(page, extra_get={
         "/api/label_jobs": {"success": True, "jobs": list(jobs), "printers": [PRINTERS[0]], "server_now": 1000},
         "/api/labels/preview": {"success": True, "look": "r", "labels": drawn_labels, "gone": [], "server_now": 1000},
-        "/api/state/queue/sets": {"success": True, "rev": "x:1", "sets": {
-            "SHELF-1": _view(3, "3 labels: its own label and 2 Sections", members=shelf), "BOX-9": _view(0, "", gone=True)}},
     })
     conftest.own_the_queue(page, queue)
+    # What its places print: made up too (own_the_queue works them out from dev's locations file,
+    # which holds neither). After it: the newest route answers first.
+    sets = {"SHELF-1": _view(3, SHELF_SUM, members=shelf), "BOX-9": _view(0, "", gone=True)}
+    page.route("**/api/state/queue/sets", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"success": True, "rev": "x:1", "sets": sets})))
     conftest.quiet_heartbeat(page)          # after: the newest route answers first
     page.goto(base_url)
     page.wait_for_function("() => typeof window.openQueueModal === 'function' && window.fccPrintQueue"

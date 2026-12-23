@@ -1563,7 +1563,7 @@ def test_the_print_queue_window_is_readable(page: Page, base_url: str, assert_co
     failed), its controls, every kind of row (a place that prints nothing dimmed, one a job holds,
     the row picked), the preview with its notes, and 🗑️ Clear's question."""
     import conftest   # local: keeps this file's header out of other branches' merges
-    from print_queue_page_harness import CLEAR, CLEAR_CONFIRM, S58, WINDOW, _job, pick, real_queue_page
+    from print_queue_page_harness import CLEAR, CLEAR_CONFIRM, S58, SHELF_SUM, WINDOW, _job, pick, real_queue_page
     from test_label_one_at_a_time_page_70b import _t1
     jobs = [_t1(), _job("j2", "unsure", labels=[dict(S58)], words="The printer stopped answering."),
             _job("j3", "failed", words="No tape in the printer.", done_at=990)]
@@ -1574,7 +1574,7 @@ def test_the_print_queue_window_is_readable(page: Page, base_url: str, assert_co
         page.locator(pick(key)).evaluate("(el) => el.click()")
         assert_contrast(window)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(window, min_ratio=100))
-    for word in ("Labels to print", "BOX-9", "Clear", "Export", "Print", "Computer room", "No tape"):
+    for word in ("Labels to print", SHELF_SUM, "BOX-9", "Clear", "Export", "Print", "Computer room", "No tape"):
         assert word in scored, (word, scored[:1500])
     page.locator(CLEAR).evaluate("(el) => el.click()")
     page.wait_for_selector(CLEAR_CONFIRM)

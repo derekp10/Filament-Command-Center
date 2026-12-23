@@ -58,14 +58,14 @@ return { said: said(), logs: logs(), shown: !!__rec.multiShown };
 def test_a_list_fcc_couldnt_read_is_no_none_found(tmp_path):
     res = _find(tmp_path, {"status": 502, "body": {"read_ok": False, "error": "Spoolman answered HTTP 503"}})
     assert res["said"] == [["⚠️ " + CANT_READ, "warning", 7000]], res["said"]
-    assert res["logs"] == [["WARNING", "⚠️ Find Multi-Spool Filaments: " + CANT_READ]]
+    assert res["logs"] == [["WARNING", "⚠️ Multi-Spool Search: " + CANT_READ]]
     assert not res["shown"]
 
 
 def test_no_answer_says_the_search_didnt_run(tmp_path):
     res = _find(tmp_path, "reject")
     assert res["said"] == [["⚠️ " + NO_ANSWER, "warning", 7000]], res["said"]
-    assert res["logs"] == [["WARNING", "⚠️ Find Multi-Spool Filaments: " + NO_ANSWER]]
+    assert res["logs"] == [["WARNING", "⚠️ Multi-Spool Search: " + NO_ANSWER]]
 
 
 def test_a_good_read_with_none_says_so(tmp_path):

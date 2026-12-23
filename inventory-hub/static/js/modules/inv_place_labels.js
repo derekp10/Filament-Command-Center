@@ -751,6 +751,56 @@
         }
     }
 
+    // The arrows go from label to label, the keyboard staying on the same button of each (its −
+    // or its +): ← → the label before or after, ↑ ↓ the one above or below as they are drawn,
+    // stopping at an edge; Tab goes from a − to its +. From the window itself, or a line the
+    // keyboard was left on, ↓ goes to the next label and ↑ to the one before it.
+    function onArrow(e) {
+        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!d || !_w || !_w.handle || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (typeof window.fccShortcutsUp === 'function' && window.fccShortcutsUp()) return;
+        const panel = _w.handle.panel;
+        const t = e.target;
+        if (!t || !t.closest) return;
+        const b = t.closest('[data-pl-step]');
+        const all = Array.from(panel.querySelectorAll(`[data-pl-step="${b ? b.getAttribute('data-pl-step') : '1'}"]`))
+            .filter((x) => x.getClientRects().length);
+        let to = null;
+        if (!b) {
+            if (!d[1] || !(t === panel || t.matches('[data-pl-group]'))) return;
+            const under = (x) => !!(t.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING);
+            to = d[1] > 0 ? all.find(under) : all.filter((x) => !under(x)).pop();
+        } else if (d[0]) {
+            to = all[all.indexOf(b) + d[0]];
+        } else {
+            const mid = (x) => { const r = x.getBoundingClientRect(); return { x, at: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+            const here = mid(b);
+            const near = b.offsetHeight / 2;
+            // The nearest row that way, then the label in it nearest under or over this one.
+            const that = all.map(mid).filter((p) => (p.y - here.y) * d[1] > near)
+                .sort((p, q) => Math.abs(p.y - here.y) - Math.abs(q.y - here.y));
+            const row = that.filter((p) => Math.abs(p.y - that[0].y) < near);
+            row.sort((p, q) => Math.abs(p.at - here.at) - Math.abs(q.at - here.at));
+            to = row.length ? row[0].x : null;
+        }
+        e.preventDefault();
+        if (!to) return;
+        to.focus({ preventScroll: true });
+        const fig = to.closest('.fcc-pl-tile') || to;
+        if (typeof fig.scrollIntoView === 'function') fig.scrollIntoView({ block: 'nearest' });
+    }
+
+    if (typeof window.registerShortcut === 'function') {
+        window.registerShortcut({
+            id: 'place-labels-arrows', scope: 'Labels of a Place', keys: ['←', '→', '↑', '↓'],
+            description: 'Go from label to label: the next one\'s − or + takes the keyboard.'
+        });
+        window.registerShortcut({
+            id: 'place-labels-escape', scope: 'Labels of a Place', keys: ['Esc'],
+            description: 'Close the window. What a plan holds is dropped; a queued place keeps its changes.'
+        });
+    }
+
     // --- open and close ----------------------------------------------------------------------------
 
     function close() {
@@ -800,6 +850,7 @@
         });
         if (!w.handle) { _w = null; return false; }
         w.handle.panel.addEventListener('click', onClick);
+        w.handle.panel.addEventListener('keydown', onArrow);
         w.handle.panel.addEventListener('keydown', (e) => {
             if (!e.target || !e.target.closest || !e.target.closest('[data-pl-foot]')) return;
             if (typeof window.fccQuietKey === 'function') window.fccQuietKey(e, w.quietUntil);

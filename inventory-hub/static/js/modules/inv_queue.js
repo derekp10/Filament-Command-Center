@@ -121,9 +121,9 @@ window.addToQueue = (item, opts) => _addLabel(item, !!(opts && opts.say)).added;
 // Group 70b.6 (Derek, 2026-12-16: "sometimes I've got a lot and I want to do a queue,
 // and sometimes I just want a quick one and just do a single and not have to mess with
 // the queue"). Every 🖨️ that stands for one label calls labelPrintPress: a spool or
-// filament card's, the spool and filament windows' ➕ Queue Label, the location window's
-// 🖨️ Print Location Label (which goes to the queue whatever the setting: Group 70c), and
-// the QR under a location list's 🖨️ LABEL. With Settings →
+// filament card's, the spool and filament windows' ➕ Queue Label, and
+// the QR under a location list's 🖨️ LABEL (a place's own label goes to the queue whatever
+// the setting: Group 70c; its window's 🖨️ Print labels… opens every label of it: 70d.3). With Settings →
 // 🖥️ This Browser's Label print buttons on "Print the label at once"
 // (inv_label_print.js's labelPrintsAtOnce) it prints the label straight away
 // (labelPrintNow); otherwise, and wherever inv_label_print.js isn't loaded, it is
@@ -764,7 +764,7 @@ window.printQueueCSV = () => {
 // Multi-Spool Filaments Found" when Spoolman hadn't answered).
 const _multiSpoolSays = (words) => {
     showToast(`⚠️ ${words}`, 'warning', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ Find Multi-Spool Filaments: ${words}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ Multi-Spool Search: ${words}`, 'WARNING');
 };
 window.findMultiSpoolFilaments = () => {
     setProcessing(true);
@@ -853,7 +853,7 @@ let _queueSavedHandled = false;
 // What FCC keeps of a label.
 const _queueItem = (item) => {
     const out = { id: item.id, type: item.type || 'spool', display: item.display == null ? '' : String(item.display) };
-    // A location's press names its button (Group 70c): Print Location Label or Print its label set.
+    // A place queued for its own label, or for its labels at their defaults (Group 70c).
     if (out.type === 'location' && (item.mode === 'label' || item.mode === 'set')) out.mode = item.mode;
     return out;
 };
