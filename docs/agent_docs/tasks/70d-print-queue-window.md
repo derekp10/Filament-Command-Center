@@ -210,6 +210,7 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   with `9_whole_window_desktop.png`, `9_whole_window_phone.png` and `8b_empty_queue.png` beside the seven.
 - **The look walk (2026-12-23), his picks one at a time, A (as built) or B (the mockup's):**
   1. **The printing line: B, with A's blue** on "Printing on <printer>" ("Yeah, I guess b. I do like the blue on a though. for where it's printing at."): `1_picked.png`.
+  2. **The tape line: B**, the short one ("go with the short one-line version, a while nice, is a bit wordy").
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
   a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
   Location's 📍 Label default are as W2, with his words since.
