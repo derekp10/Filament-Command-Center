@@ -224,7 +224,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #queue-label-jobs .fcc-lj-row[data-lj-state="printed"] .fcc-lj-state { color:#75b798; }
 #queue-label-jobs .fcc-lj-row[data-lj-state="cancelled"] .fcc-lj-state { color:#ced4da; }
 #queue-label-jobs .fcc-lj-words { color:#ddd; font-size:var(--fcc-fs-small); margin-top:2px; }
-#queue-label-jobs .fcc-lj-acts { display:flex; gap:6px; flex-wrap:wrap; flex:0 0 auto; }
+#queue-label-jobs .fcc-lj-acts { display:flex; gap:6px; flex-wrap:wrap; flex:0 1 auto; min-width:0; }
 #queue-label-jobs .fcc-lj-more, #queue-label-jobs .fcc-lj-stale { color:#ccc; font-size:var(--fcc-fs-small); }
 #queue-label-jobs .fcc-lj-stale { color:#ffda6a; }
 /* Settings' label printers (#config-label-printers). */

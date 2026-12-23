@@ -422,8 +422,8 @@
         const t = totalWords();
         const off = _w.busy || _w.gone;
         if (_w.live) {
-            return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-grow"></span>`
-                + '<button type="button" class="btn btn-primary" data-pl-done data-pl-main>Done</button>';
+            return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-acts">`
+                + '<button type="button" class="btn btn-primary" data-pl-done data-pl-main>Done</button></span>';
         }
         const dis = off || !t.n ? OFF : '';
         const add = (main) => `<button type="button" class="btn ${main ? 'btn-warning fw-bold' : 'btn-outline-warning'}" data-pl-add${main ? ' data-pl-main' : ''}${dis}>`
@@ -432,8 +432,8 @@
             + `🖨️ Print <span class="fcc-pl-wide">${labels(t.n)} </span>${main ? `<span class="fcc-pl-narrow">${t.n} </span>` : ''}now</button>`;
         const atOnce = !!_w.printer && typeof window.labelPrintsAtOnce === 'function' && window.labelPrintsAtOnce();
         const acts = !_w.printer ? add(true) : (atOnce ? add(false) + now(true) : now(false) + add(true));
-        return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-grow"></span>`
-            + `<button type="button" class="btn btn-secondary" data-pl-cancel${_w.busy ? OFF : ''}>Cancel</button>${acts}`;
+        return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-acts">`
+            + `<button type="button" class="btn btn-secondary" data-pl-cancel${_w.busy ? OFF : ''}>Cancel</button>${acts}</span>`;
     }
 
     function render() {
@@ -457,7 +457,7 @@
         const top = body.scrollTop;
         if (_w.error) {
             body.innerHTML = `<p class="fcc-pl-intro">${esc(_w.error)}</p>`;
-            foot.innerHTML = '<span class="fcc-pl-grow"></span><button type="button" class="btn btn-secondary" data-pl-cancel data-pl-main>Close</button>';
+            foot.innerHTML = '<span class="fcc-pl-acts"><button type="button" class="btn btn-secondary" data-pl-cancel data-pl-main>Close</button></span>';
         } else if (!_w.ms) {
             body.innerHTML = `<p class="fcc-pl-intro">Reading ${esc(_w.id)}'s labels…</p>`;
             foot.innerHTML = '';
@@ -905,9 +905,12 @@
 .fcc-pl-body { padding:.75rem 1rem; overflow-y:auto; min-height:0; }
 .fcc-pl-notice { margin:0 1rem .5rem; padding:.4rem .6rem; border:1px solid #ffc107; border-radius:.4rem; color:#ffda6a;
     font-size:var(--fcc-fs-small); }
-.fcc-pl-foot { display:flex; gap:.5rem; align-items:center; padding:.6rem 1rem; border-top:1px solid #495057; }
-.fcc-pl-foot:empty { display:none; } .fcc-pl-grow { flex:1; } .fcc-pl-foot .btn { white-space:nowrap; }
-.fcc-pl-total { color:#dee2e6; }
+/* The total sits beside its buttons while they leave it 18rem, else on a line of its own. */
+.fcc-pl-foot { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; justify-content:flex-end; padding:.6rem 1rem;
+    border-top:1px solid #495057; }
+.fcc-pl-foot:empty { display:none; } .fcc-pl-foot .btn { white-space:nowrap; }
+.fcc-pl-total { color:#dee2e6; flex:1 1 18rem; min-width:0; }
+.fcc-pl-acts { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.5rem; min-width:0; }
 .fcc-pl-sub { color:#ced4da; font-size:var(--fcc-fs-small); }
 .fcc-pl-introline { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; margin-bottom:.75rem; }
 .fcc-pl-intro { color:#dee2e6; margin:0; flex:1 1 24rem; }
@@ -915,7 +918,9 @@
 .fcc-pl-topbtns .btn, .fcc-pl-gbtns .btn { white-space:nowrap; }
 .fcc-pl-group { border:1px solid #495057; border-radius:.4rem; overflow:hidden; margin:0 0 .6rem calc(var(--pl-depth, 0) * 1rem); }
 .fcc-pl-ghead { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem; padding:.45rem .75rem; background:#2b3035; }
-.fcc-pl-gid { white-space:nowrap; } .fcc-pl-gown { color:#adb5bd; font-size:var(--fcc-fs-small); }
+/* A place's id stays whole, and one longer than its whole line breaks in it. */
+.fcc-pl-gname { min-width:0; } .fcc-pl-gid { display:inline-block; max-width:100%; overflow-wrap:anywhere; vertical-align:top; }
+.fcc-pl-gown { color:#adb5bd; font-size:var(--fcc-fs-small); }
 .fcc-pl-gsub { display:flex; align-items:center; gap:.6rem; padding:.35rem .75rem 0 2.1rem; }
 .fcc-pl-tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(15rem, 1fr)); gap:.6rem; padding:.6rem .75rem .75rem; }
 .fcc-pl-tile { margin:0; display:flex; flex-direction:column; align-items:center; gap:.35rem; padding:.4rem;
@@ -938,16 +943,17 @@
 .fcc-pl-flagtxt, .fcc-pl-flag { color:#ffc107; }
 .fcc-pl-ups summary { color:#ced4da; font-size:var(--fcc-fs-small); margin-bottom:.4rem; cursor:pointer; }
 .fcc-pl-narrow { display:none; }
+@media (pointer: coarse) {          /* a finger: 44 px, as the print queue's − and + */
+    .fcc-pl-qty { gap:.15rem; } .fcc-pl-qty .btn { min-width:44px; min-height:44px; } .fcc-pl-n { min-width:1.7rem; }
+}
 @media (max-width: 575.98px) {
     .fcc-pl-wide { display:none !important; } .fcc-pl-narrow { display:inline; }
     .fcc-pl-group { margin-left:calc(var(--pl-depth, 0) * .5rem); }
     .fcc-pl-topbtns { margin-left:0; justify-content:flex-start; }
-    .fcc-pl-gbtns { flex-wrap:nowrap; } .fcc-pl-gbtns .btn { padding-left:.4rem; padding-right:.4rem; }
-    .fcc-pl-gname { white-space:nowrap; }
+    .fcc-pl-gbtns .btn { padding-left:.4rem; padding-right:.4rem; }
     .fcc-pl-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.45rem; padding:.5rem; }
     .fcc-pl-tile { padding:.3rem; }
-    .fcc-pl-foot { flex-wrap:wrap; } .fcc-pl-foot .fcc-pl-total { flex-basis:100%; }
-    .fcc-pl-foot .fcc-pl-grow { display:none; } .fcc-pl-foot .btn { flex:1 1 0; }
+    .fcc-pl-foot .fcc-pl-total, .fcc-pl-acts { flex:1 1 100%; } .fcc-pl-foot .btn { flex:1 1 0; }
     .fcc-pl-foot [data-pl-main] { flex-basis:100%; order:3; }
 }
 `;

@@ -682,3 +682,68 @@ def real_queue_page(page, base_url, size=None, jobs=()):
     page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, 5])
     drawn(page)
     return page
+
+
+def _member(mid, name, kind, depth, slot=None, rel="down", count=1):
+    """One label of a place's list, as /api/label_sets/preview answers it."""
+    return {"key": f"slot:{mid}:{slot}" if slot else f"location:{mid}", "id": mid, "name": name,
+            "kind": "slot" if slot else "location", "slot": slot, "type": "Slots" if slot else kind,
+            "depth": depth, "rel": rel, "count": count, "default": count, "changed": False, "also": []}
+
+
+def big_room():
+    """A room with every kind of place in it: 62 labels in 8 kinds, two boxes with long names."""
+    out = [_member("ROOM-1", "Example Room", "Room", 0, rel="self")]
+    for c in range(1, 7):
+        out.append(_member(f"ROOM-1-CART-{c}", f"Example Room Cart {c}", "Cart", 1))
+        out += [_member(f"ROOM-1-CART-{c}-R{r}", f"Example Room Cart {c} Row {r}", "Cart Row", 2) for r in (1, 2, 3)]
+    for b in (1, 2):
+        box = f"ROOM-1-DRYBOX-{b}"
+        out.append(_member(box, f"Example Room Multi-Dryer Box Number {b}", "Dryer Box", 1))
+        out += [_member(box, f"Example Room Multi-Dryer Box Number {b} Slot {s}", "Dryer Box", 2, slot=s)
+                for s in range(1, 7)]
+    for w in (1, 2):
+        shelf = f"ROOM-1-WALL-{w}"
+        out.append(_member(shelf, f"Example Room Wall {w}", "Wall Shelf", 1))
+        for r in (1, 2):
+            out.append(_member(f"{shelf}-R{r}", f"Example Room Wall {w} Row {r}", "Row", 2))
+            out += [_member(f"{shelf}-R{r}-S{s}", f"Example Room Wall {w} Row {r} Section {s}", "Section", 3)
+                    for s in (1, 2, 3)]
+    out += [_member(f"ROOM-1-BENCH-{n}", f"Example Room Bench {n}", "Bench", 1) for n in range(1, 5)]
+    return out
+
+
+def real_place_page(page, base_url, members, contents=None, size=None):
+    """The dashboard as dev's container serves it, the window of a place's labels open on a plan
+    (`members`, the place itself first), one label printer known. The place, its spools
+    (`contents`: {place: [spools]}), the pictures and every write are made up in the browser:
+    nothing reaches dev."""
+    import io
+    import conftest
+    from PIL import Image
+    from test_text_size_guard import _read_only
+    if size:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+    place = members[0]["id"]
+    n = sum(m["count"] for m in members)
+    plan = {"success": True, "id": place, "members": members, "prints": n, "inside": len(members) - 1, "slots": 0,
+            "kind": members[0]["type"], "kind_choice": "print", "slots_choice": "print", "own": "", "own_slots": "",
+            "summary": f"{n} labels", "server_now": 1000}
+    _read_only(page, extra_get={
+        "/api/label_sets/preview": plan,
+        "/api/get_contents": {"read_ok": True, "read_error": None, "contents": contents or {}},
+        "/api/label_jobs": {"success": True, "jobs": [], "printers": [PRINTERS[0]], "server_now": 1000},
+    })
+    png = io.BytesIO()
+    Image.new("RGB", (855, 256), "white").save(png, "PNG")          # a place's label, 60 x 18 mm
+    page.route("**/api/labels/preview.png**", lambda route: route.fulfill(
+        status=200, content_type="image/png", body=png.getvalue()))
+    conftest.own_the_queue(page, [])
+    conftest.quiet_heartbeat(page)          # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openPlaceLabels === 'function' && typeof bootstrap !== 'undefined'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=30_000)
+    page.evaluate("(id) => window.openPlaceLabels({ id })", place)
+    page.wait_for_selector(PLACE_WINDOW + " .fcc-pl-group")
+    page.wait_for_selector(PLACE_WINDOW + " [data-pl-now]")          # its printer is known
+    return page

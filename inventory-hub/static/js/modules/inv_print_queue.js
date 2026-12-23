@@ -1335,7 +1335,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-dialog { max-width:min(72rem, 96vw); }
 #queueModal .modal-content { height:min(50rem, 94vh); }
 #queueModal .modal-header .modal-title { flex:1 1 auto; }
-#queueModal .modal-body { display:flex; flex-direction:column; gap:.55rem; min-height:0; overflow:hidden; padding:.85rem 1rem; }
+#queueModal .modal-body { display:flex; flex-direction:column; gap:.55rem; min-height:0; overflow-x:hidden; overflow-y:auto;
+    padding:.85rem 1rem; }
 #queueModal #queue-label-jobs { flex:0 0 auto; max-height:min(32vh, 16rem); overflow-y:auto; margin:0; }
 #queueModal .fcc-pq-controls { flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1.1rem; }
 #queueModal .fcc-pq-sub { color:#fff; font-size:var(--fcc-fs-row); font-weight:600; flex:1 1 100%; min-width:0; }
@@ -1350,7 +1351,10 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-notice { flex:0 0 auto; padding:6px 10px; border-radius:6px; background:#4a3200; color:#ffd27a;
     border:1px solid #ffb74d; font-weight:bold; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
 #queueModal .fcc-pq-notice[data-tone="busy"] { background:#10303a; color:#bdefff; border-color:#0dcaf0; }
-#queueModal .fcc-pq-panes { flex:1 1 auto; min-height:0; display:grid; gap:1rem;
+/* The list and the preview take what is left, each scrolling in itself, and never less than
+   this: on a window too short for that (a phone held sideways, three print jobs on a short
+   laptop at Extra Large) the whole body scrolls. */
+#queueModal .fcc-pq-panes { flex:1 1 auto; min-height:10.5rem; display:grid; gap:1rem;
     grid-template-columns:minmax(0, 1.05fr) minmax(0, 1fr); }
 #queueModal .fcc-pq-listpane { display:flex; flex-direction:column; min-height:0; }
 #queueModal .fcc-pq-listhead { display:flex; align-items:center; justify-content:space-between; gap:.5rem;
@@ -1457,12 +1461,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
    scrollable dialog), so Print stays in reach and the print jobs open at the top. */
 @media (max-width: 767.98px) {
     #queueModal .modal-content { height:auto; }
-    #queueModal .modal-body { overflow-y:auto; }
-    #queueModal .fcc-pq-panes { display:block; }
+    #queueModal .fcc-pq-panes { display:block; flex:0 0 auto; min-height:0; }
     #queueModal #queue-list-items, #queueModal #queue-label-jobs { max-height:none; overflow:visible; }
     #queueModal .fcc-pq-grow { display:none; }
     /* Each dropdown a row of its own, the dropdown taking what its words leave. */
-    #queueModal .fcc-pq-opt { flex:1 1 100%; }
+    #queueModal .fcc-pq-opt { flex:1 1 100%; min-width:0; }
     #queueModal .fcc-pq-opt select { flex:1 1 auto; min-width:0; max-width:none; }
     /* The foot's rows use the whole width: Clear at the left edge, then Export beside a wide
        Print (never laid out around the floating 🔎, which moves: Derek, 2026-12-23). */
