@@ -100,28 +100,28 @@
                     <label class="form-label">Max Spools (Capacity)</label>
                     <input type="number" class="form-control" id="edit-max" value="1">
                 </div>
-                <!-- Group 70c (Derek's L1): this location's own choice in a queued label set,
-                     which wins over its kind's (Settings' 📍 Location Label Sets). Filled and
+                <!-- Group 70c (Derek's L1): this location's own label default, which overrides
+                     its kind's (Settings' 📍 Location label defaults). Filled and
                      read by inv_label_sets.js (fillLabelSetEditor, labelSetEditorValues). -->
                 <div class="mb-3 border-top border-secondary pt-3" id="edit-label-set">
-                    <div class="fw-bold text-info mb-1">📍 In a label set</div>
-                    <div class="fcc-ls-ed-note mb-2">What this location's label starts at when a queued label set holds it.</div>
+                    <div class="fw-bold text-info mb-1">📍 Label default</div>
+                    <div class="fcc-ls-ed-note mb-2">Whether this location's labels print by default when 🖨️ Print labels… opens it, or a place it is part of.</div>
                     <label class="form-label mb-1" for="edit-label-set-own">Its own label</label>
                     <select class="form-select" id="edit-label-set-own">
-                        <option value="">Follow its kind</option>
-                        <option value="print">Print this one (×1)</option>
-                        <option value="leave">Leave this one out (×0)</option>
+                        <option value="">Use its kind's default</option>
+                        <option value="print">Print by default (×1)</option>
+                        <option value="leave">Leave out by default (×0)</option>
                     </select>
                     <div id="edit-label-set-slots-wrap" class="mt-2" hidden>
                         <label class="form-label mb-1" for="edit-label-set-slots" id="edit-label-set-slots-label">Its slots</label>
                         <select class="form-select" id="edit-label-set-slots">
-                            <option value="">Follow its kind</option>
-                            <option value="print">Print them (×1)</option>
-                            <option value="leave">Leave them out (×0)</option>
+                            <option value="">Use the Slots default</option>
+                            <option value="print">Print by default (×1)</option>
+                            <option value="leave">Leave out by default (×0)</option>
                         </select>
                     </div>
                     <div class="fcc-ls-ed-note mt-2" id="edit-label-set-kind-line"></div>
-                    <button type="button" class="btn btn-sm btn-outline-info mt-2" id="edit-label-set-kinds">📍 Every kind's setting…</button>
+                    <button type="button" class="btn btn-sm btn-outline-info mt-2" id="edit-label-set-kinds">📍 Every kind's default…</button>
                 </div>
             </div>
             <div class="modal-footer">

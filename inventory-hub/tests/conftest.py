@@ -1390,7 +1390,7 @@ def own_the_queue(page, initial=()):
                       status=409)
                 return
             reply(route, {"success": False, "error": "bad_copies",
-                          "msg": "Send add (how many more) for one label of a location's set."}, status=400)
+                          "msg": "Send add (how many more) for one of a location's labels."}, status=400)
             return
         if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
             reply(route, {"success": False, "error": "bad_copies",
@@ -1401,7 +1401,7 @@ def own_the_queue(page, initial=()):
             member = _ls.loc_member(lid)
         if not isinstance(member, str) or _ls.parse_member(member) is None:
             reply(route, {"success": False, "error": "bad_member",
-                          "msg": "Name the label of the set to change: location:SHELF-1 or slot:BOX-1:2."},
+                          "msg": "Name the label to change: location:SHELF-1 or slot:BOX-1:2."},
                   status=400)
             return
         if entry is None:
@@ -1421,7 +1421,7 @@ def own_the_queue(page, initial=()):
             what, _entry = change_location(k, change)
         if what is None:
             reply(route, {"success": False, "error": "not_queued",
-                          "msg": f"{_ls.member_word(member)} isn't in {lid}'s label set any more.",
+                          "msg": f"{_ls.member_word(member)} isn't one of {lid}'s labels any more.",
                           "queue": list(held["queue"]), "rev": rev()}, status=404)
             return
         before, now = got["v"]

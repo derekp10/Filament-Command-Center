@@ -504,10 +504,10 @@ def api_label_set_kinds():
 
 @app.route('/api/label_sets/preview', methods=['GET'])
 def api_label_set_preview():
-    """A location's set before it is queued (Group 70c): how many labels sit under it, how
-    many its set starts at and in words, and its own and its kind's choices, for its window's
-    🖨️ Print its label set (N) and Edit Location's 📍 In a label set. Read only. 404 for a
-    location the file doesn't hold, 503 in words while the file can't be read."""
+    """A location's labels before it is queued (Group 70c; its window's plan since 70d.2):
+    every label it can print, each at its default, how many print and in words, and its own
+    and its kind's defaults. Read only. 404 for a location the file doesn't hold, 503 in
+    words while the file can't be read."""
     lid = str(request.args.get('id') or '').strip()
     if not lid:
         return jsonify({"success": False, "error": "no_id", "msg": "Name a location."}), 400
@@ -523,25 +523,25 @@ def api_label_set_preview():
 
 @app.route('/api/label_sets/kinds', methods=['POST'])
 def api_label_set_kind_set():
-    """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): whether a location's
-    label set starts that kind's labels at ×1 or leaves them out at ×0. A location's own
-    choice in Edit Location still wins. Answers the kinds as they are now."""
+    """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): a kind's label default,
+    whether its labels print by default (×1) or are left out (×0) when a location is queued.
+    A location's own default in Edit Location still wins. Answers the kinds as they are now."""
     body = _body()
     slots = body.get('slots') is True
     try:
         ok, err, _sett = label_sets.set_kind(body.get('kind'), body.get('choice'), slots=slots)
     except ValueError:
         return jsonify({"success": False, "error": "bad_kind",
-                        "msg": "Name a kind of location and Print or Leave out."}), 400
-    what = "Slots" if slots else str(body.get('kind')).strip()
+                        "msg": "Name a kind of location, and Print by default or Leave out by default."}), 400
+    what = label_sets.kind_words(body.get('kind'), slots=slots)
     if not ok:
-        state.add_log_entry(f"⚠️ Couldn't save how label sets print {state.esc(what)}: {state.esc(err or '')}",
+        state.add_log_entry(f"⚠️ Couldn't save the label default for {state.esc(what)}: {state.esc(err or '')}",
                             "WARNING", "ffaa00")
         return jsonify({"success": False, "error": "not_saved",
-                        "msg": f"Couldn't save the setting for {what}: FCC couldn't write its settings file. "
+                        "msg": f"Couldn't save the default for {what}: FCC couldn't write its settings file. "
                                f"Try again in a moment."}), 500
-    how = "print ×1" if body.get('choice') == 'print' else "leave out (×0)"
-    state.add_log_entry(f"🏷️ Location label sets now {how} {state.esc(what)}.")
+    how = "now print by default (×1)" if body.get('choice') == 'print' else "are now left out by default (×0)"
+    state.add_log_entry(f"🏷️ Location label defaults: {state.esc(what)} {how}.")
     try:
         tree, sett = label_sets.read()
     except label_sets.Unread as e:

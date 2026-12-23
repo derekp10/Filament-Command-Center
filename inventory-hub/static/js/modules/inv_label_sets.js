@@ -1,25 +1,29 @@
-/* Group 70c — 📍 Location Label Sets (Derek, 2026-12-19).
+/* Group 70c — 📍 Location label defaults (Derek, 2026-12-19; its words, 2026-12-20: "Its
+ * bascically just a setting for which prints by default", so no "set" in what a person reads).
  *
  * A queued location is a label set (label_sets.py): its own label, its slots, the locations
- * inside it with theirs, and the places it sits in, each with its own count, which 🛒 Queue
- * changes (inv_queue.js). This module draws where a person decides what a set starts at:
+ * inside it with theirs, and the places it sits in, each with its own count, chosen in the
+ * place's window (inv_place_labels.js). This module draws where a person decides which of
+ * them print by default:
  *
- * 1. ⚙️ Settings → 📍 Location Label Sets (#config-label-sets; window.renderLabelSetKinds,
+ * 1. ⚙️ Settings → 📍 Location label defaults (#config-label-sets; window.renderLabelSetKinds,
  *    which openConfigModal calls): the kinds of the person's locations as a small tree, each
  *    kind under the kind most of its locations sit in (Derek's (a2)), each with how many there
- *    are, what they sit in and a few of their IDs, and its dropdown, Print (×1) or Leave out
- *    (×0); the slots on a line of their own, "Slots (part of Dryer Boxes)". A pick applies at
- *    once (POST /api/label_sets/kinds) and says so under its row. A scan never picks one
- *    (text_size.js's rule): a typed character moves no dropdown here, while the arrow keys,
- *    Home / End and Page Up / Down still pick, and the scan accumulator still reads the scan.
+ *    are, what they sit in and a few of their IDs, and its dropdown, Print by default (×1) or
+ *    Leave out by default (×0); the slots on a line of their own, "Slots (part of Dryer
+ *    Boxes)". A pick applies at once (POST /api/label_sets/kinds) and says so under its row.
+ *    The place for a pattern most locations share. A scan never picks one (text_size.js's
+ *    rule): a typed character moves no dropdown here, while the arrow keys, Home / End and
+ *    Page Up / Down still pick, and the scan accumulator still reads the scan.
  * 2. The same list over Edit Location (window.openLabelSetKinds), from its "📍 Every kind's
- *    setting…" button: a mountOverlay hosted by the editor.
- * 3. Edit Location's "📍 In a label set" (Derek's L1): the location's own choice (Follow its
- *    kind, saying what its kind does / Print this one (×1) / Leave this one out (×0)), and a
- *    second dropdown for its slots when it has them; saved with the location
- *    (window.labelSetEditorValues, read by saveLocation: `label_set` and `label_set_slots`,
- *    kept in the row's extra). Its dropdowns are the location editor's, judged by that
- *    editor's key guard (inv_loc_mgr.js): a scan's letters are put back at its Enter.
+ *    default…" button: a mountOverlay hosted by the editor.
+ * 3. Edit Location's "📍 Label default" (Derek's L1), the place for a one-off: the location's
+ *    own default, over its kind's (Use the Dryer Box default, saying what that is / Print by
+ *    default (×1) / Leave out by default (×0)), and a second dropdown for its slots when it
+ *    has them; saved with the location (window.labelSetEditorValues, read by saveLocation:
+ *    `label_set` and `label_set_slots`, kept in the row's extra; never Settings). Its
+ *    dropdowns are the location editor's, judged by that editor's key guard
+ *    (inv_loc_mgr.js): a scan's letters are put back at its Enter.
  * (The location window's 🖨️ Print its label set (N) went in Group 70d.3: its one 🖨️ Print
  * labels… opens the place's window, inv_place_labels.js.)
  *
@@ -86,15 +90,15 @@
     // What a pick says once FCC has it.
     const pickedWords = (k, choice) => {
         const who = k.slots ? 'Slots' : cap(plural(k.kind, 2));
-        return choice === 'leave' ? `${who} are now left out of a label set (×0).`
-            : `${who} now print in a label set (×1).`;
+        return choice === 'leave' ? `${who} are now left out by default (×0).`
+            : `${who} now print by default (×1).`;
     };
 
-    const INTRO = '<div class="fcc-ls-intro">🖨️ Print its label set, in a location\'s window, adds the location to the print queue '
-        + 'with every label under it: its slots, and the locations inside it with theirs. Each of those labels starts at what '
-        + 'its kind says here. A location\'s own choice, in Edit Location, comes first, and 🛒 Queue lets you change any count '
+    const INTRO = '<div class="fcc-ls-intro">Which labels print by default when you open 🖨️ Print labels… for a location. Each '
+        + 'kind below prints (×1) or is left out (×0), for every location of that kind. A pattern most of your locations share '
+        + 'goes here. A one-off goes in that location\'s Edit Location, and overrides its kind. You can still change any count '
         + 'before you print.</div>';
-    const FOOT = '<div class="fcc-ls-foot-note">A kind you add later starts at Print. A pick here applies at once, with no '
+    const FOOT = '<div class="fcc-ls-foot-note">A kind you add later prints by default. A pick here applies at once, with no '
         + 'Save needed.</div>';
 
     function _kindHtml(k, i, pfx) {
@@ -117,9 +121,9 @@
             </div>
             <div class="fcc-ls-pick">
                 <select class="form-select form-select-sm bg-dark text-white border-secondary" data-ls-select
-                    data-ls-was="${choice}" aria-label="${esc(`${label}: in a label set`)}">
-                    <option value="print"${choice === 'print' ? ' selected' : ''}>Print (×1)</option>
-                    <option value="leave"${choice === 'leave' ? ' selected' : ''}>Leave out (×0)</option>
+                    data-ls-was="${choice}" aria-label="${esc(`${label}: label default`)}">
+                    <option value="print"${choice === 'print' ? ' selected' : ''}>Print by default (×1)</option>
+                    <option value="leave"${choice === 'leave' ? ' selected' : ''}>Leave out by default (×0)</option>
                 </select>
             </div>
         </div>`;
@@ -301,7 +305,7 @@
             ? window.fccCornerHelpHtml('fcc-label-set-kinds', 'list') : '';
         const html = `<div class="fcc-ls-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-ls-title">
             <div class="fcc-ls-head">
-                <span id="fcc-ls-title" class="fcc-ls-title">📍 Location Label Sets</span>
+                <span id="fcc-ls-title" class="fcc-ls-title">📍 Location label defaults</span>
                 ${help}
                 <button type="button" class="btn-close btn-close-white" data-ls-close aria-label="Close"></button>
             </div>
@@ -331,7 +335,7 @@
         _refresh();
     };
 
-    // --- Edit Location's own choice -----------------------------------------------------------
+    // --- Edit Location's own default ----------------------------------------------------------
 
     const $ = (id) => document.getElementById(id);
     // The form's Type (a typed custom type wins, as saveLocation reads it) and its slots.
@@ -355,8 +359,10 @@
         const k = _kinds.find((x) => x.slots);
         return k ? (k.choice === 'leave' ? 'leave' : 'print') : 'print';
     };
-    const _followWords = (who, choice) => (choice == null ? 'Follow its kind'
-        : `Follow its kind: ${who} ${choice === 'leave' ? 'are left out (×0)' : 'print (×1)'}`);
+    // "Use the Dryer Box default: print (×1)"; the default itself is left out until FCC says it.
+    const _followWords = (what, choice) => `Use the ${what}${choice == null ? ''
+        : `: ${choice === 'leave' ? 'leave out (×0)' : 'print (×1)'}`}`;
+    const _kindDefault = (kind) => (kind === NO_TYPE ? 'default for locations with no type' : `${kind} default`);
 
     // The words that follow the form: what its kind does, whether it has slots.
     function _editorWords() {
@@ -365,21 +371,22 @@
         const kind = _formKind();
         const slots = _formSlots();
         const own = $('edit-label-set-own');
-        if (own && own.options[0]) own.options[0].textContent = _followWords(cap(plural(kind, 2)), _kindChoice(kind));
+        if (own && own.options[0]) own.options[0].textContent = _followWords(_kindDefault(kind), _kindChoice(kind));
         const wrap = $('edit-label-set-slots-wrap');
         if (wrap) wrap.hidden = !slots;
         const lab = $('edit-label-set-slots-label');
         if (lab) lab.textContent = `Its ${slots} slots`;
         const sl = $('edit-label-set-slots');
-        if (sl && sl.options[0]) sl.options[0].textContent = _followWords('Slots', _slotsChoice());
+        if (sl && sl.options[0]) sl.options[0].textContent = _followWords('Slots default', _slotsChoice());
         const line = $('edit-label-set-kind-line');
         if (line) {
-            line.textContent = `${cap(plural(kind, 2))}${slots ? ' and Slots are' : ' are'} set in ⚙️ Settings, under `
-                + '📍 Location Label Sets, for every location of that kind. 🛒 Queue can still change any count.';
+            line.textContent = 'A default chosen here is for this location only, and overrides its kind\'s. To change it for '
+                + `every ${kind === NO_TYPE ? 'location with no type' : kind}, use ⚙️ Settings, under 📍 Location label defaults. `
+                + '🖨️ Print labels… can still change any count.';
         }
     }
 
-    // openEdit / openAddModal / openAddChild: the form's own choices, from the row (none for
+    // openEdit / openAddModal / openAddChild: the form's own defaults, from the row (none for
     // a new location), and its kind's words once FCC says them.
     window.fillLabelSetEditor = (row) => {
         const extra = row && row.extra && typeof row.extra === 'object' ? row.extra : {};
@@ -391,7 +398,7 @@
         _editorWords();
         _read().then(() => { _editorWords(); });
     };
-    // saveLocation: the own choices to send ('' follows its kind); the slots' only while the
+    // saveLocation: the own defaults to send ('' uses its kind's); the slots' only while the
     // form shows them, so lowering Max Spools for a moment loses no choice.
     window.labelSetEditorValues = () => {
         const own = $('edit-label-set-own');
@@ -458,8 +465,8 @@
 
     if (typeof window.registerShortcut === 'function') {
         window.registerShortcut({
-            id: 'label-set-kinds-escape', scope: 'Location Label Sets', keys: ['Esc'],
-            description: 'Close the 📍 Location Label Sets list opened from Edit Location. A pick there is saved already.',
+            id: 'label-set-kinds-escape', scope: 'Location Label Defaults', keys: ['Esc'],
+            description: 'Close the 📍 Location label defaults list opened from Edit Location. A pick there is saved already.',
         });
     }
 })();

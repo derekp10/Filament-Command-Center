@@ -552,7 +552,7 @@ window.askRemoveFromQueue = async (index, btn) => {
     const view = place ? (window.labelSets || {})[String(item.id)] : null;
     const n = _queueCopies(item);
     const lines = view && view.gone
-        ? [`${name} isn't in your locations file any more, so its label set prints nothing.`]
+        ? [`${name} isn't in your locations file any more, so it prints nothing.`]
         : view && Number.isInteger(view.prints)
         ? [view.prints ? `None of its labels will print (${view.summary}).` : 'It prints nothing now.',
            `🖨️ Print labels… in ${name}'s window adds it again.`]
@@ -574,7 +574,7 @@ window.askRemoveFromQueue = async (index, btn) => {
     try {
         yes = await window.settingsDangerConfirm({
             id: 'fcc-queue-remove-confirm', host: 'queueModal', arm: true,
-            title: view ? `Take ${name}'s label set off the print queue?` : `Take ${name}'s label off the print queue?`,
+            title: view ? `Take ${name}'s labels off the print queue?` : `Take ${name}'s label off the print queue?`,
             lines, yesLabel: 'Take it off',
         });
     } finally {
@@ -929,7 +929,7 @@ const _loadSets = () => {
     return fetch('/api/state/queue/sets')
         .then((r) => r.json())
         .then((data) => { if (_queueOpsOut === 0 && _adoptSets(data)) window.updateQueueUI(); })
-        .catch((e) => console.warn('Label sets read failed', e))
+        .catch((e) => console.warn("Queued places' labels: the read failed", e))
         .finally(() => { _loadSetsInflight = false; });
 };
 window.readLabelSets = _loadSets;

@@ -67,7 +67,7 @@ class Unread(Exception):
         self.words = words
 
 
-UNREAD_WORDS = "FCC couldn't read the locations file, so it can't tell what a location's set holds. Try again in a moment."
+UNREAD_WORDS = "FCC couldn't read the locations file, so it can't tell which labels a location has. Try again in a moment."
 
 
 # --- keys --------------------------------------------------------------------------
@@ -228,7 +228,7 @@ def read():
         rows = locations_db.load_locations_list()
         failed = locations_db.last_read_failed()
     except Exception as e:
-        state.logger.error(f"Label sets: couldn't read locations.json: {e}")
+        state.logger.error(f"Location labels: couldn't read locations.json: {e}")
         rows, failed = [], True
     if failed:
         raise Unread(UNREAD_WORDS)
@@ -418,9 +418,20 @@ def _plural(word, n):
         return word
     if word.endswith("Shelf"):
         return word[:-1] + "ves"
+    if re.search(r"[^aeiou]y$", word, re.I):
+        return word[:-1] + "ies"
     if re.search(r"(s|x|ch|sh|z)$", word):
         return word + "es"
     return word + "s"
+
+
+def kind_words(kind, slots=False):
+    """A kind's locations in words, as the page's ⚙️ Settings list says them: "Dryer Boxes",
+    "Slots", "Locations with no type"."""
+    if slots:
+        return "Slots"
+    kind = str(kind or "").strip()
+    return "Locations with no type" if kind in ("", NO_TYPE) else _plural(kind, 2)
 
 
 def _kind_word(m):

@@ -70,7 +70,7 @@ def test_send_takes_off_a_set_whose_place_left_the_locations_file(client, places
     rows[:] = [r for r in rows if r["LocationID"] != "BOX-1"]
     body = _send(client, ["BOX-1"])
     assert body["success"] is True, body
-    assert "BOX-1 is no longer in your locations file, so its label set was taken off the queue." in body["msg"]
+    assert "BOX-1 is no longer in your locations file, so its labels were taken off the queue." in body["msg"]
     assert "×0" not in body["msg"]
     assert print_queue_store.location("location:BOX-1") is None
 
@@ -84,7 +84,7 @@ def test_print_takes_off_a_set_whose_place_left_the_locations_file_and_says_so(c
     r = _post_job(client, printer, ["location:BOX-1", "location:CART-1"])
     body = r.get_json()
     assert r.status_code == 200, body
-    assert "BOX-1 is no longer in your locations file, so its label set left the print queue." in body["msg"]
+    assert "BOX-1 is no longer in your locations file, so its labels left the print queue." in body["msg"]
     assert body["sets_left_out"] == {"empty": [], "gone": ["location:BOX-1"]}
     assert print_queue_store.location("location:BOX-1") is None
     assert any("BOX-1 is no longer in the locations file" in line for line in logs)
@@ -97,7 +97,7 @@ def test_print_says_a_set_it_left_out_at_0(client):
     _press(client, "CART-1", "label")
     body = _post_job(client, printer, ["location:BOX-1", "location:CART-1"]).get_json()
     assert body["success"] is True, body
-    assert ("BOX-1's label set prints nothing (every label of it is at ×0), so it stays in the print queue."
+    assert ("BOX-1 prints nothing (every label of it is at ×0), so it stays in the print queue."
             in body["msg"])
     assert print_queue_store.location("location:BOX-1") is not None
 
@@ -223,7 +223,7 @@ def test_it_printed_on_a_job_unsure_inside_a_set_says_the_set_stays_whole(client
     assert r.status_code == 200, r.get_json()
     words = r.get_json()["job"]["words"]
     # S1 was out, and "the next 2" (BOX-1, and slot 1 its helper was handed) printed.
-    assert "SHELF-1's label set stays in the print queue as it was, the 3 labels of it that came out included" \
+    assert "SHELF-1 stays in the print queue as it was, the 3 labels of it that came out included" \
         in words, words
 
 
@@ -245,7 +245,7 @@ def test_a_stop_in_a_later_job_of_a_split_set_says_so(client, places, monkeypatc
     _cancel(client, second)
     done = second.ended(False, [0, 1], stopped="cancel", close="ok")
     assert done["state"] == "cancelled"
-    assert ("SHELF-1's label set stays in the print queue as this print job found it, the 2 labels of it that "
+    assert ("SHELF-1 stays in the print queue as this print job found it, the 2 labels of it that "
             "came out included") in done["words"], done["words"]
     assert "as it was" not in done["words"]
 

@@ -505,9 +505,9 @@ def _api_save_location_locked(old_id, new_entry):
         else:
             new_entry['parent_id'] = locations_db.immediate_parent_for(
                 new_entry.get('LocationID'), current_list)
-    # Group 70c (Derek, 2026-12-19, L1): Edit Location's own choice for label sets, sent as
-    # `label_set` (this location's own label) and `label_set_slots` (its slots' labels):
-    # '' follows its kind, 'print' or 'leave' wins over the kind. Kept in the row's extra.
+    # Group 70c (Derek, 2026-12-19, L1): Edit Location's 📍 Label default, sent as `label_set`
+    # (this location's own label) and `label_set_slots` (its slots' labels): '' uses its
+    # kind's default, 'print' or 'leave' overrides it here. Kept in the row's extra.
     _own_sets = {}
     if isinstance(new_entry, dict):
         for _k in (label_sets.OWN, label_sets.OWN_SLOTS):
@@ -516,8 +516,8 @@ def _api_save_location_locked(old_id, new_entry):
                 _v = '' if _v is None else _v
                 if _v not in ('',) + label_sets.CHOICES:
                     return jsonify({"success": False,
-                                    "error": "A location's label set choice is Follow its kind, Print this "
-                                             "one or Leave this one out."}), 400
+                                    "error": "A location's label default is its kind's default, Print by "
+                                             "default or Leave out by default."}), 400
                 _own_sets[_k] = _v
     # Carry forward every field the edit modal doesn't own. The modal posts only
     # LocationID/Name/Type/Max Spools (+ parent_id, handled above) and this POST

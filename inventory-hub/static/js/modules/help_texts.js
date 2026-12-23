@@ -79,7 +79,7 @@
                 'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
                 '🖨️ Print labels… opens this place\'s labels: its own, its slots\', and those of the places attached to it, each drawn as it prints, at its default. Choose what prints, then add them to the print queue, or print them now on this browser\'s label printer.',
                 'If the print queue holds this place already, the same button opens it as queued, and each change is made at once.',
-                'Each label\'s default comes from its kind (⚙️ Settings, under 📍 Location Label Sets), or this place\'s own choice in Edit Location.',
+                'Each label\'s default is its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
             ],
         }],
     });
@@ -315,9 +315,9 @@
             title: '📍 A place\'s labels',
             when: '#queue-list-items [data-pq-choose]',
             lines: [
-                'A place you queued prints a set of labels: its own, its slots\', and those of the places attached to it. The line under its name says what prints, and the preview steps through them.',
+                'A place you queued can print several labels: its own, its slots\', and those of the places attached to it. The line under its name says what prints, and the preview steps through them.',
                 '✏️ Choose labels… opens the place\'s window: each change there is made at once, and Done closes it.',
-                'Each label starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or the place\'s own choice in Edit Location.',
+                'Each label starts at its default: its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
                 'The labels follow the locations file: a place added inside it later joins them.',
                 'A print job stopped inside a place\'s labels keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.',
                 '↻ Print again on a place puts it back as it printed: the labels that printed, at their counts.',
@@ -346,18 +346,19 @@
         scopes: ['Print Queue'],
     });
 
-    // Group 70c: 📍 Location Label Sets, opened over Edit Location (inv_label_sets.js).
+    // Group 70c: 📍 Location label defaults, opened over Edit Location (inv_label_sets.js).
     help({
         key: 'label-set-kinds',
-        title: 'Location Label Sets',
+        title: 'Location label defaults',
         match: { overlay: 'fcc-label-set-kinds' },
         lines: [
             'Each kind of place you have, under the kind most of them sit in, with how many there are and a few of their IDs.',
-            'Its dropdown says what that kind\'s label starts at when a queued label set holds it: Print (×1) or Leave out (×0). Slots are the numbered slots of a box.',
-            'A pick applies at once, for every place of that kind, and says so under its line. A place\'s own choice, in Edit Location, wins over its kind.',
-            '🛒 Queue can still change any label\'s count before you print. The same list is in ⚙️ Settings, under 📍 Location Label Sets.',
+            'Its dropdown says whether that kind\'s labels print by default when you open 🖨️ Print labels… for a place: Print by default (×1) or Leave out by default (×0). Slots are the numbered slots of a box.',
+            'This is the place for a pattern most of your places share. A pick applies at once, for every place of that kind, and says so under its line.',
+            'For a one-off, give that place a default of its own in Edit Location, under 📍 Label default: it overrides its kind\'s, for that place only.',
+            '🖨️ Print labels… can still change any count before you print. The same list is in ⚙️ Settings, under 📍 Location label defaults.',
         ],
-        scopes: ['Location Label Sets'],
+        scopes: ['Location Label Defaults'],
     });
 
     // Group 70d.2: a place's window, 📍 <ID>'s labels (inv_place_labels.js).

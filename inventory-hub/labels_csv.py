@@ -549,10 +549,10 @@ def _print_batch(data, reserved=None):
                 msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job, held_how)).strip()
             if empty_sets:
                 n = len(empty_sets)
-                msg = (str(msg or '') + " " + (f"{_join(empty_sets)}'s label set prints nothing (every label of "
-                                                f"it is at ×0), so it stays in the print queue." if n == 1 else
-                                                f"The label sets of {_join(empty_sets)} print nothing (every label "
-                                                f"of them is at ×0), so they stay in the print queue.")).strip()
+                msg = (str(msg or '') + " " + (f"{_join(empty_sets)} prints nothing (every label of it is at ×0), "
+                                                f"so it stays in the print queue." if n == 1 else
+                                                f"{_join(empty_sets)} print nothing (every label of theirs is at "
+                                                f"×0), so they stay in the print queue.")).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -1201,7 +1201,7 @@ def _gone_words(mode, gone):
     if places:
         names = _join(places)
         words.append(f"{names} {'is' if len(places) == 1 else 'are'} no longer in your locations file, so "
-                     f"{'its label set was' if len(places) == 1 else 'their label sets were'} taken off the queue.")
+                     f"{'its' if len(places) == 1 else 'their'} labels were taken off the queue.")
     if missing:
         names = _join(f"#{n}" for n in missing)
         if len(missing) == 1:

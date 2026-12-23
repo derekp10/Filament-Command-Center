@@ -460,7 +460,7 @@ def _set_step(key, entry, member, more, n):
                             "msg": "This page is older than FCC: reload it (Ctrl+F5) to change how many of a "
                                    "location's labels print.", "queue": items, "rev": rev}), 409
         return jsonify({"success": False, "error": "bad_copies",
-                        "msg": "Send add (how many more) for one label of a location's set."}), 400
+                        "msg": "Send add (how many more) for one of a location's labels."}), 400
     if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
         return jsonify({"success": False, "error": "bad_copies",
                         "msg": f"Add is a whole number from -{most} to {most}, never 0."}), 400
@@ -471,7 +471,7 @@ def _set_step(key, entry, member, more, n):
         member = label_sets.loc_member(lid)
     if not isinstance(member, str) or label_sets.parse_member(member) is None:
         return jsonify({"success": False, "error": "bad_member",
-                        "msg": "Name the label of the set to change: location:SHELF-1 or slot:BOX-1:2."}), 400
+                        "msg": "Name the label to change: location:SHELF-1 or slot:BOX-1:2."}), 400
     if entry is None:
         items, rev = print_queue_store.snapshot()
         return jsonify({"success": False, "error": "not_queued",
@@ -483,7 +483,7 @@ def _set_step(key, entry, member, more, n):
     if got is None:
         items, rev = print_queue_store.snapshot()
         return jsonify({"success": False, "error": "not_queued",
-                        "msg": f"{label_sets.member_word(member)} isn't in {lid}'s label set any more.",
+                        "msg": f"{label_sets.member_word(member)} isn't one of {lid}'s labels any more.",
                         "queue": items, "rev": rev}), 404
     before, now = got
     return _queue_answer(member=member, count=now, at_most=more > 0 and before >= most,

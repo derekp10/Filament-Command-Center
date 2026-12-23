@@ -55,7 +55,7 @@ def test_a_set_whose_place_left_the_locations_file_is_dimmed_and_its_x_says_so(b
     page.locator(BOX + " [data-queue-remove]").click()
     page.wait_for_selector(CONFIRM + " [data-dc='yes']")
     text = page.locator(CONFIRM).inner_text()
-    assert "BOX-1 isn't in your locations file any more, so its label set prints nothing." in text, text
+    assert "BOX-1 isn't in your locations file any more, so it prints nothing." in text, text
     assert "adds it again" not in text
     _no_errors(page)
 
@@ -152,5 +152,5 @@ def test_the_print_window_says_a_set_it_draws_as_nothing(board):
     page.evaluate("() => window.openLabelPrint({})")
     page.wait_for_selector(PRINT + " [data-lp-silent]")
     assert page.locator(PRINT + " [data-lp-silent]").inner_text() == (
-        "⚠️ BOX-1's label set prints nothing (every label of it is at ×0), so it stays in the print queue.")
+        "⚠️ BOX-1 prints nothing (every label of it is at ×0), so it stays in the print queue.")
     _no_errors(page)

@@ -9,10 +9,10 @@
 - The location window (inv_label_sets.js): 🖨️ Print its label set (N), shown only when
   something sits inside the location, N from FCC's one rule (GET /api/label_sets/preview);
   🖨️ Print Location Label queues its own label alone (answer 11).
-- ⚙️ Settings' 📍 Location Label Sets: the kinds as a small tree (a2), a pick applying at
+- ⚙️ Settings' 📍 Location label defaults: the kinds as a small tree (a2), a pick applying at
   once, a scan's letters picking nothing.
-- Edit Location's 📍 In a label set (L1): the location's own choice, saying what its kind
-  does, and its slots' only while it has slots; "📍 Every kind's setting…" opens the list
+- Edit Location's 📍 Label default (L1): the location's own default, saying what its kind
+  does, and its slots' only while it has slots; "📍 Every kind's default…" opens the list
   over it.
 - 🖨️ Print labels draws a set's labels under one tick.
 
@@ -388,7 +388,7 @@ def test_x_asks_first_opening_on_cancel_on_a_set_and_on_a_single_label(board):
     page.locator(SET + " [data-queue-remove]").click()
     page.wait_for_selector(CONFIRM + " [data-dc='yes']")
     text = page.locator(CONFIRM).inner_text()
-    assert "Take SHELF-1's label set off the print queue?" in text
+    assert "Take SHELF-1's labels off the print queue?" in text
     assert f"None of its labels will print ({_view('SHELF-1')['summary']})." in text
     page.locator(CONFIRM + " [data-dc='yes']").click()
     page.wait_for_function("() => !document.querySelector('#queue-list-items [data-queue-key=\"location:SHELF-1\"]')")
@@ -465,14 +465,14 @@ def test_settings_lists_the_kinds_as_a_small_tree_and_a_pick_applies_at_once(boa
     page.wait_for_function(f"() => !document.querySelector('{KINDS} [data-ls-kind=\"Wall Shelf\"] [data-ls-said]').hidden")
     assert board.written == [{label_sets.LEAVE_SETTING: []}]
     said = page.locator(KINDS + ' [data-ls-kind="Wall Shelf"] [data-ls-said]').inner_text()
-    assert said == "Wall Shelves now print in a label set (×1)."
+    assert said == "Wall Shelves now print by default (×1)."
     assert page.evaluate("document.activeElement.closest('[data-ls-kind]').dataset.lsKind") == "Wall Shelf"
     # Slots, on a line of their own.
     page.locator(KINDS + ' [data-ls-slots="1"] [data-ls-select]').select_option("leave")
     page.wait_for_function(f"() => !document.querySelector('{KINDS} [data-ls-slots=\"1\"] [data-ls-said]').hidden")
     assert board.written[-1] == {label_sets.LEAVE_SLOTS_SETTING: True}
     assert page.locator(KINDS + ' [data-ls-slots="1"] [data-ls-said]').inner_text() == (
-        "Slots are now left out of a label set (×0).")
+        "Slots are now left out by default (×0).")
     _no_errors(page)
 
 
@@ -500,25 +500,27 @@ def test_edit_location_says_what_its_kind_does_and_sends_its_slots_only_while_it
     page.evaluate("""() => { document.getElementById('edit-type').value = 'Dryer Box';
         document.getElementById('edit-max').value = '2';
         window.fillLabelSetEditor({ LocationID: 'BOX-1', extra: { label_set: 'leave' } }); }""")
-    page.wait_for_function("() => document.querySelector('#edit-label-set-own option').textContent !== 'Follow its kind'")
+    page.wait_for_function("() => document.querySelector('#edit-label-set-own option').textContent !== `Use its kind's default`")
     own = page.locator("#edit-label-set-own")
     assert own.input_value() == "leave"
-    assert page.locator("#edit-label-set-own option").first.inner_text() == "Follow its kind: Dryer Boxes print (×1)"
+    assert page.locator("#edit-label-set-own option").first.inner_text() == "Use the Dryer Box default: print (×1)"
     assert page.locator("#edit-label-set-slots-wrap").is_visible()
     assert page.locator("#edit-label-set-slots-label").inner_text() == "Its 2 slots"
-    assert page.locator("#edit-label-set-slots option").first.inner_text() == "Follow its kind: Slots print (×1)"
-    assert page.locator("#edit-label-set-kind-line").inner_text().startswith(
-        "Dryer Boxes and Slots are set in ⚙️ Settings, under 📍 Location Label Sets")
+    assert page.locator("#edit-label-set-slots option").first.inner_text() == "Use the Slots default: print (×1)"
+    assert page.locator("#edit-label-set-kind-line").inner_text() == (
+        "A default chosen here is for this location only, and overrides its kind's. To change it for every "
+        "Dryer Box, use ⚙️ Settings, under 📍 Location label defaults. 🖨️ Print labels… can still change any "
+        "count.")
     assert page.evaluate("window.labelSetEditorValues()") == {"label_set": "leave", "label_set_slots": ""}
     # One spool: no slots, so its slots' choice isn't sent (a stored one stays).
     page.locator("#edit-max").fill("1")
     assert not page.locator("#edit-label-set-slots-wrap").is_visible()
     assert page.evaluate("window.labelSetEditorValues()") == {"label_set": "leave"}
-    # Another kind: its words follow (a Wall Shelf is left out here).
+    # Another kind: its words follow (a Wall Shelf is left out by default here).
     page.locator("#edit-type").select_option("Wall Shelf")
     assert page.locator("#edit-label-set-own option").first.inner_text() == (
-        "Follow its kind: Wall Shelves are left out (×0)")
-    # A new location follows its kind.
+        "Use the Wall Shelf default: leave out (×0)")
+    # A new location uses its kind's default.
     page.evaluate("() => window.fillLabelSetEditor(null)")
     assert own.input_value() == ""
     _no_errors(page)
@@ -535,7 +537,7 @@ def test_every_kinds_setting_opens_the_list_over_edit_location_and_escape_gives_
     # A pick there reaches the editor's words.
     page.locator(OVERLAY + ' [data-ls-kind="Dryer Box"] [data-ls-select]').select_option("leave")
     page.wait_for_function("() => document.querySelector('#edit-label-set-own option').textContent"
-                           " === 'Follow its kind: Dryer Boxes are left out (×0)'")
+                           " === 'Use the Dryer Box default: leave out (×0)'")
     page.keyboard.press("Escape")
     page.wait_for_selector(OVERLAY, state="detached")
     assert page.evaluate("document.activeElement.id") == "edit-label-set-kinds"

@@ -124,7 +124,7 @@ CANCEL_TAKE_OFF_WORDS = ("You cancelled it: it stops once the printer has printe
 INSIDE_WORDS = ("Its last label may be inside the printer, uncut: open the cover and take it out. It stays in "
                 "the print queue in case it was spoiled.")
 INSIDE_TAKEN_WORDS = ("Its last label may be inside the printer, uncut: open the cover and take it out. You took it "
-                      "off the print queue with its label set, so queue it again if it was spoiled.")
+                      "off the print queue with its place's other labels, so queue it again if it was spoiled.")
 QUEUE_UNREAD_TAKE_WORDS = ("⚠️ FCC can't read its print queue file, so its label printers take no print job until it "
                            "can: each job waits. The server log (hub.log) says why.")
 QUEUE_UNREAD_AGAIN_WORDS = ("FCC can't read its print queue file now, so it can't tell which of the job's labels are "
@@ -1366,7 +1366,7 @@ def _why_left(job, key):
     if why == "removed":
         return "you took it off the print queue while it printed"
     if why == "changed":
-        return "its place changed in the locations file while it printed, so its label set no longer holds it"
+        return "its place changed in the locations file while it printed, and no longer has this label"
     return "you lowered its count while it printed"
 
 
@@ -1825,8 +1825,7 @@ def make_jobs(printer_id, keys, look="r", shown=None):
             # series: it stayed, said as at ×0).
             print_queue_store.remove(gone_sets)
             _log(f"🖨️ {state.esc(_set_names(gone_sets))} {'is' if len(gone_sets) == 1 else 'are'} no longer in "
-                 f"the locations file, so {'its label set' if len(gone_sets) == 1 else 'their label sets'} left "
-                 f"the print queue.", "WARNING", "ffaa00")
+                 f"the locations file, so {'its' if len(gone_sets) == 1 else 'their'} labels left the print queue.", "WARNING", "ffaa00")
         if not units and (empty or gone_sets) and not not_queued and not in_job:
             raise Refused("nothing_to_print", "Nothing to print: " + set_skip_words(empty, gone_sets, refused=True),
                           409)
@@ -1945,15 +1944,14 @@ def set_skip_words(empty, gone, refused=False):
         if refused:
             out.append(f"every label of {names} is at ×0. Raise one in 🛒 Queue to print it.")
         elif len(empty) == 1:
-            out.append(f"{names}'s label set prints nothing (every label of it is at ×0), so it stays in the "
-                       f"print queue.")
+            out.append(f"{names} prints nothing (every label of it is at ×0), so it stays in the print queue.")
         else:
-            out.append(f"The label sets of {names} print nothing (every label of them is at ×0), so they stay "
-                       f"in the print queue.")
+            out.append(f"{names} print nothing (every label of theirs is at ×0), so they stay in the print "
+                       f"queue.")
     if gone:
         names = _set_names(gone)
         out.append(f"{names} {'is' if len(gone) == 1 else 'are'} no longer in your locations file, so "
-                   f"{'its label set' if len(gone) == 1 else 'their label sets'} left the print queue.")
+                   f"{'its' if len(gone) == 1 else 'their'} labels left the print queue.")
     return " ".join(out)
 
 
@@ -2526,10 +2524,10 @@ def _held_set_words(job):
     for entry, n in _held_sets(job):
         came = f"the {'1 label' if n == 1 else f'{n} labels'} of it that came out included"
         if entry in split:
-            out.append(f"{_key_name(entry)}'s label set stays in the print queue as this print job found it, "
+            out.append(f"{_key_name(entry)} stays in the print queue as this print job found it, "
                        f"{came} (it was split across print jobs, each taking its own labels off as they print)")
         else:
-            out.append(f"{_key_name(entry)}'s label set stays in the print queue as it was, {came}")
+            out.append(f"{_key_name(entry)} stays in the print queue as it was, {came}")
     return out
 
 
