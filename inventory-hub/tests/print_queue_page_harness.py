@@ -627,3 +627,48 @@ def counts_of(lid):
     entry = print_queue_store.location("location:" + lid)
     tree, sett = label_sets.read()
     return label_sets.counts(entry, tree, label_sets.members(tree, lid), sett)
+
+
+# --- the real page (dev's container), its queue, jobs and drawings made up ---------------------
+
+BOX9 = {"id": "BOX-9", "type": "location", "display": "BOX-9", "mode": "set"}
+
+
+def _view(prints, summary, gone=False, members=()):
+    """A queued place's view (label_sets.view)."""
+    return {"mode": "set", "members": list(members), "prints": prints, "gone": gone, "summary": summary}
+
+
+def real_queue_page(page, base_url, size=None, jobs=()):
+    """The dashboard as dev's container serves it, 🛒 Queue open on #57 (×3), #58, filament #12,
+    SHELF-1 (three labels) and BOX-9 (no longer in the locations file), with one label printer
+    and `jobs` under way. The page's own queue, jobs, views and drawings are made up in the
+    browser, every write answered there: nothing reaches dev."""
+    import conftest
+    from test_text_size_guard import _read_only
+    if size:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+    shelf = [{"key": k, "name": n, "depth": d, "kind": "Section", "count": 1, "default": 1, "changed": False, "also": []}
+             for k, n, d in (("location:SHELF-1", "Top shelf", 0), ("location:SHELF-1-S1", "Left", 1),
+                             ("location:SHELF-1-S2", "Right", 1))]
+    drawn_labels = [_lab("spool:57"), _lab("spool:58", qr="ID:58", missing=["é"]),
+                    _lab("filament:12", kind="filament", qr="FIL:12", cramped="The words are small on it.")]
+    drawn_labels += [_lab("part:SHELF-1|" + m["key"], kind="location", mm=60.4, qr=m["key"].upper(),
+                          entry="location:SHELF-1", member=m["key"], copies=1) for m in shelf]
+    queue = [dict(S57, copies=3), S58, F12, dict(SHELF, mode="set"), BOX9]
+    _read_only(page, extra_get={
+        "/api/label_jobs": {"success": True, "jobs": list(jobs), "printers": [PRINTERS[0]], "server_now": 1000},
+        "/api/labels/preview": {"success": True, "look": "r", "labels": drawn_labels, "gone": [], "server_now": 1000},
+        "/api/state/queue/sets": {"success": True, "rev": "x:1", "sets": {
+            "SHELF-1": _view(3, "3 labels: its own label and 2 Sections", members=shelf), "BOX-9": _view(0, "", gone=True)}},
+    })
+    conftest.own_the_queue(page, queue)
+    conftest.quiet_heartbeat(page)          # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openQueueModal === 'function' && window.fccPrintQueue"
+                           " && typeof bootstrap !== 'undefined' && window.labelQueue.length === 5", timeout=30_000)
+    page.evaluate("() => window.openQueueModal()")
+    conftest.wait_modal_settled(page, "queueModal")
+    page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, 5])
+    drawn(page)
+    return page

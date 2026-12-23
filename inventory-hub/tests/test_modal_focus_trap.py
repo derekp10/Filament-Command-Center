@@ -220,10 +220,19 @@ def test_stacked_locmgr_then_locmodal_traps_in_top(page: Page, reset_dom_state_j
 
 
 def test_stacked_queue_then_clear_confirm_traps_in_top(page: Page, reset_dom_state_js: str):
+    """🗑️ Clear's question over the 🛒 Queue window: FCC's own danger question since Group 70d.1,
+    a second Bootstrap window before."""
+    import conftest
+    conftest.own_the_queue(page, [{"id": 57, "type": "spool", "display": "#57"}])
     _wait_app_ready(page, reset_dom_state_js)
-    _open_via_bootstrap(page, "queueModal")
-    _open_via_bootstrap(page, "clearQueueConfirmModal")
-    _assert_tab_trapped(page, "#clearQueueConfirmModal")
+    page.wait_for_function("() => (window.labelQueue || []).length === 1")
+    page.evaluate("() => window.openQueueModal()")
+    page.wait_for_selector("#queueModal.show", timeout=5_000)
+    page.wait_for_timeout(_BS_MODAL_FADE_MS)
+    page.locator("#queueModal [data-pq-clear]").click()
+    page.wait_for_selector("#fcc-queue-clear-confirm")
+    _assert_tab_trapped(page, "#fcc-queue-clear-confirm")
+    _assert_shift_tab_trapped(page, "#fcc-queue-clear-confirm")
 
 
 def test_filament_modal_then_edit_filament_modal_stacked(page: Page, reset_dom_state_js: str):

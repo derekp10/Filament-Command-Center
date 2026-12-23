@@ -12,8 +12,8 @@ import json
 from conftest import contrast_offenders
 from print_queue_page_harness import (ALL, CLEAR, CLEAR_CONFIRM, F12, GO, INLINE, JOBS, LABELS, LIST, LOOK,
                                       LOOK_HELPER_OK, NOTICE, PREVIEW, PRINTER, PRINTERS, QUEUE, REMOVE_CONFIRM, ROWS,
-                                      S57, S58, SHELF, STATE, SUB, WINDOW, _job, _lab, _toasts, _wait_toasts, again,
-                                      choose, close_queue, drawn, groups_drawn, keys_drawn, look_tape, no_errors,
+                                      S57, S58, SHELF, STATE, SUB, WINDOW, _job, _lab, _toasts, _view, _wait_toasts,
+                                      again, choose, close_queue, drawn, groups_drawn, keys_drawn, look_tape, no_errors,
                                       open_queue, pick, queue_page, reqs, row, tick)
 
 
@@ -51,11 +51,6 @@ def test_closing_and_opening_it_again_reads_the_labels_afresh(isolated_page):
     assert len(reqs(page, "GET", "/api/labels/preview")) == 2
     assert keys_drawn(page) == ["spool:57"] and page.locator(LIST).is_visible()
     no_errors(page)
-
-
-def _view(prints, summary, gone=False, members=()):
-    """A queued place's view (label_sets.view)."""
-    return {"mode": "set", "members": list(members), "prints": prints, "gone": gone, "summary": summary}
 
 
 def test_a_place_that_prints_nothing_reads_dimmed_and_any_other_doesnt(isolated_page):

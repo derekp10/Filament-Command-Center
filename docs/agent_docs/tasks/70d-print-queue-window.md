@@ -162,9 +162,18 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   shared harness, `tests/print_queue_page_harness.py` (as conftest: only the main chat edits it), so
   no test file imports another's helpers. The harness alone turned about 50 of the red tests green
   (`d52aa458`), so the run is five agents, not eight: print-window, places, jobs-and-small, new-window (the
-  window's own tests in `tests/test_print_queue_window_70d1.py`), then check. Launched 2026-12-23, run
-  `wf_e7cf8d3e-189`. The tests that need the dev container (contrast, text size, in-app help, double-click
-  questions) are the main chat's, after it.
+  window's own tests in `tests/test_print_queue_window_70d1.py`), then check. **Done** 2026-12-23 (run
+  `wf_e7cf8d3e-189`, 5 agents, 2.0M tokens, its notes and `results.json` in that folder): the moved tests
+  `4676e4b6`. The tests that need the dev container (contrast, text size, in-app help, double-click
+  questions, focus trap) moved after it by the main chat, and pass there.
+- **The 25 problems the migration found, each confirmed by its check agent: fixed** (`765b47e9`,
+  2026-12-23; 36 of the window's 229 tests are red on `4676e4b6`, none on the fix). The worst: a double
+  Enter on 🛒 Queue printed the whole queue; a double Enter on the location window's 🖨️ Print labels…
+  queued its plan; after a Stop the keyboard went to Print; a print job ending moved the rows under the
+  pointer. The commit lists the rest. **What of it shows on screen, for Derek at the look's walk:** a spool
+  or swatch no longer in Spoolman says "It's no longer in Spoolman, so it won't print." on its row, dimmed;
+  the rows' ❌ is a lighter red (the old one was hard to read on the dark rows); when FCC couldn't draw
+  the labels, "The labels couldn't be drawn, so none can be printed yet."; and two more help lines.
 - **Three gaps found while the harness was written (2026-12-23), fixed, tests red first; to show
   Derek with the six:** (a) in a place's window a label taken to ×0 vanished from its line and the
   keyboard fell to the main button, so one press of − too many added the labels to the queue (with a

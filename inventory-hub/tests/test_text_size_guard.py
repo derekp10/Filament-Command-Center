@@ -767,6 +767,20 @@ def test_settings_and_list_windows_text_is_readable(page: Page, base_url: str, a
         _hide(page, modal)
 
 
+@pytest.mark.parametrize("size", [(1600, 1300), (390, 844)], ids=["desktop", "phone"])
+def test_the_print_queue_windows_text_is_readable(page: Page, base_url: str, assert_text_size, size):
+    """Group 70d.1: every kind of row, the print jobs, the preview, and Clear's question."""
+    from print_queue_page_harness import CLEAR, CLEAR_CONFIRM, S58, WINDOW, _job, pick, real_queue_page
+    from test_label_one_at_a_time_page_70b import _t1
+    real_queue_page(page, base_url, size, [_t1(), _job("j2", "unsure", labels=[dict(S58)], words="The printer stopped answering.")])
+    for key in ("spool:57", "filament:12", "location:SHELF-1", "location:BOX-9"):
+        page.locator(pick(key)).evaluate("(el) => el.click()")
+        assert_text_size(page.locator(WINDOW + " .modal-content"))
+    page.locator(CLEAR).evaluate("(el) => el.click()")
+    page.wait_for_selector(CLEAR_CONFIRM)
+    assert_text_size(page.locator(CLEAR_CONFIRM))
+
+
 SAMPLE_LOOSE = {"read_ok": True, "read_error": None, "count": 3, "places": [
     {"id": "ZQ", "name": "A Room", "type": "Room", "spools": [
         {"id": 1, "display": "#1 Some Brand PLA (Gold)", "color": "F9E352", "color_direction": "longitudinal",
