@@ -3,38 +3,23 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 
 // Three parts, one file:
 //
-// 1. window.openLabelPrint({opener, byKey}): the print queue's 🖨️ Print labels… opens a
-//    window that shows every queued label as it prints (GET /api/labels/preview: FCC draws
-//    each one, label_render.py), with the label printer to print on and the look. Its
-//    Print posts POST /api/label_jobs {printer, keys, look}: FCC makes the print jobs, and
-//    the helper on the PC that printer is plugged into (label-helper/) takes them, prints
-//    them and says how it went. A label leaves the print queue only once it printed.
-//    The keys sent are the keys the window drew, so a label queued while it was open is
-//    left for the next print, and one FCC can't draw any more (its record is gone) goes
-//    in the job all the same: FCC takes it off the print queue when the helper takes the
-//    job, as 📄 Send does (label_jobs.drop_gone).
+// 1. Group 70d.1: the print queue window prints the queue itself (inv_print_queue.js: its
+//    list, the preview of a row's labels, the printer and the look, Print). Its 🖨️ Print
+//    labels… window, which drew every queued label as it prints over the queue window, is
+//    part of it now. This file hands it what it reads here (window.fccLabelJobs: the jobs,
+//    the printers, the printer this browser remembers, and the jobs a Print made).
 //
 //    Each browser remembers the printer it last printed on (localStorage
 //    fcc.labels.printer, Derek's D4, 2026-12-16: "depending on where the print request
 //    comes from, it prints for the printer attached to the pc/device"). It is written
 //    only when a print is made, never by a change of the dropdown (a scan's letters typed
-//    on it move it). The look starts at the Label look setting (FCC's preview answer says
-//    which), and can be switched for one print (Derek's D2: "if I find a bug, or soemthing
-//    that doesn't look right, I can fall back to the original version").
+//    on it move it).
 //
-//    The window takes no scan: processScan closes it (window.closeLabelPrintForScan, the
-//    audit report's rule) and the scan goes on. A double press does what one did: a key
-//    that opened it leaves the window's Enter and Space for DOUBLE_PRESS_MS, a pointer
-//    that opened it shields the next press, and the opener opens nothing for
-//    DOUBLE_PRESS_MS after the window closed. A second Print while the first is on its
-//    way does nothing, and FCC leaves out a label an open job holds already, so pressing
-//    Print again after an answer that never came prints nothing twice.
-//
-// 2. The print jobs, listed in the print queue window under its 🖨️ Print labels… button
-//    (#queue-label-jobs): each open job, a failed one (a day), and the ones that printed or
+// 2. The print jobs, listed at the top of the print queue window (#queue-label-jobs;
+//    Group 70d.1, Derek's B4: "put the printing status on top"): each open job, a failed one (a day), and the ones that printed or
 //    were cancelled in the last few minutes, read from GET /api/label_jobs every POLL_MS
 //    while the window is up. A job FCC is unsure of (its helper took it and never said how
-//    it went) asks the person: It printed, Print again, It didn't print. A job its helper
+//    it went) asks the person: It printed, Send the job again, It didn't print. A job its helper
 //    says Windows is holding (its printer off, out of tape, paused...) says why, with a
 //    Cancel: the helper never cancels a Windows job by itself (Derek, 2026-12-17: "letting
 //    them know theres a pending print and let them decide"), so the person does, and the
@@ -61,7 +46,6 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 //    window.settingsDangerConfirm), and a box to add one.
 
 (function () {
-    const OVERLAY_ID = 'fcc-label-print';
     const STYLE_ID = 'fcc-label-print-style';
     const PRINTER_KEY = 'fcc.labels.printer';
     // Review checklist 2 (Group 58's figure): the second press of a double click or a
@@ -83,8 +67,6 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     const FAILED_SHOWN_S = 86400;
     const MOST_JOBS_SHOWN = 6;
 
-    let _current = null;        // the open print window's handle
-    let _closedAt = 0;          // when it last closed: its opener takes no second press
     let _printers = null;       // the last job list answer's printers (no tokens)
     let _jobs = null;           // and its jobs
     let _serverNow = null;      // its server_now (FCC's clock, seconds)
@@ -207,82 +189,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 
     // --- Styles ------------------------------------------------------------------------
 
-    const P = `#${OVERLAY_ID}`;
     const CSS = `
-${P} .fcc-lp-panel { background:#1e1e1e; color:#fff; border:2px solid #0d6efd; border-radius:8px;
-    padding:14px 16px 10px; width:min(48rem, 94vw); height:min(46rem, 88vh); box-sizing:border-box;
-    display:flex; flex-direction:column; box-shadow:0 10px 40px rgba(0,0,0,.6); font-size:1rem;
-    outline:none; text-align:left; }
-${P} .fcc-lp-head { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
-${P} .fcc-lp-title { font-size:1.2em; font-weight:700; color:#fff; flex:1 1 auto; min-width:0; }
-${P} .fcc-lp-head .fcc-help-corner { position:static; }
-${P} .fcc-lp-close { background:transparent; border:1px solid #777; color:#fff; border-radius:6px;
-    padding:2px 10px; font-size:1em; line-height:1.4; cursor:pointer; flex:0 0 auto; }
-${P} .fcc-lp-close:hover, ${P} .fcc-lp-close:focus-visible { border-color:#6ea8fe; outline:none; }
-${P} .fcc-lp-sub { color:#ddd; font-size:var(--fcc-fs-small); margin:4px 0 8px; flex:0 0 auto; }
-${P} .fcc-lp-opts { display:flex; flex-wrap:wrap; gap:8px 16px; flex:0 0 auto; }
-${P} .fcc-lp-opt { display:flex; align-items:center; gap:8px; margin:0; color:#fff; font-weight:600;
-    font-size:var(--fcc-fs-row); }
-${P} .fcc-lp-opt select { width:auto; min-width:12rem; max-width:22rem; background-color:#2b2b2b; color:#fff;
-    border-color:#666; }
-${P} .fcc-lp-state { flex:0 0 auto; margin:6px 0 0; font-size:var(--fcc-fs-small); color:#ddd; }
-${P} .fcc-lp-state[data-tone="ok"] { color:#75b798; }
-${P} .fcc-lp-state[data-tone="warn"] { color:#ffda6a; }
-${P} .fcc-lp-hint { flex:0 0 auto; margin:2px 0 0; font-size:var(--fcc-fs-small); color:#ccc; }
-${P} .fcc-lp-hint[hidden], ${P} .fcc-lp-notice[hidden] { display:none; }
-${P} .fcc-lp-notice { flex:0 0 auto; margin:8px 0 0; padding:6px 10px; border-radius:6px; background:#4a3200;
-    color:#ffd27a; border:1px solid #ffb74d; font-weight:bold; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
-${P} .fcc-lp-notice[data-tone="busy"] { background:#10303a; color:#bdefff; border-color:#0dcaf0; }
-${P} .fcc-lp-body { overflow:auto; flex:1 1 auto; min-height:0; margin-top:8px; padding:6px 4px;
-    display:flex; flex-direction:column; gap:12px; border-top:1px solid #333; border-bottom:1px solid #333; }
-${P} .fcc-lp-body:focus-visible { outline:2px solid #6ea8fe; outline-offset:-2px; }
-${P} .fcc-lp-wait, ${P} .fcc-lp-error { color:#ddd; font-size:var(--fcc-fs-row); padding:8px 2px; }
-${P} .fcc-lp-error { color:#ffd27a; font-weight:bold; }
-${P} .fcc-lp-label { margin:0; display:flex; flex-direction:column; gap:4px; }
-${P} .fcc-lp-label img { display:block; max-width:100%; height:auto; border:1px solid #666; border-radius:3px;
-    background:#fff; }
-${P} .fcc-lp-cap { display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; font-size:var(--fcc-fs-row); }
-${P} .fcc-lp-name { color:#fff; font-weight:700; }
-${P} .fcc-lp-mm { color:#ccc; font-size:var(--fcc-fs-small); }
-${P} .fcc-lp-copies { color:#9eeaf9; font-weight:700; font-size:var(--fcc-fs-small); }
-${P} .fcc-lp-note { color:#ffda6a; font-size:var(--fcc-fs-small); flex-basis:100%; }
-${P} .fcc-lp-held { color:#9eeaf9; font-weight:700; font-size:var(--fcc-fs-small); }
-${P} .fcc-lp-gone { color:#ffda6a; font-size:var(--fcc-fs-row); padding:6px 8px; border:1px dashed #ffb74d;
-    border-radius:6px; }
-${P} .fcc-lp-pick { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; flex:0 0 auto; margin:8px 0 0; }
-${P} .fcc-lp-pick[hidden] { display:none; }
-${P} .fcc-lp-pick-hint { color:#ccc; font-size:var(--fcc-fs-small); }
-${P} .fcc-lp-tick { display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:#fff;
-    font-weight:700; font-size:var(--fcc-fs-row); }
-${P} .fcc-lp-tick .form-check-input { margin:0; float:none; flex:0 0 auto; width:1.2em; height:1.2em; cursor:pointer; }
-${P} .fcc-lp-label[data-lp-off] img { opacity:.35; }
-${P} .fcc-lp-btns { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; margin-top:10px; flex:0 0 auto; }
-${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; padding-top:6px; flex:0 0 auto; }
-@media (max-height: 520px) {
-    ${P} .fcc-lp-sub, ${P} .fcc-lp-foot { display:none; }
-}
-/* A queued label's copies, its − and + in the print queue's list (Group 70b.6). */
-#queueModal .fcc-queue-copies { gap:4px; }
-#queueModal .fcc-queue-copy { min-width:2.2rem; font-weight:700; line-height:1.1; }
-#queueModal .fcc-queue-copy[aria-disabled="true"] { opacity:.65; cursor:default; }
-#queueModal .fcc-queue-copy[aria-disabled="true"]:hover { background:transparent; color:#f8f9fa; }
-#queueModal .fcc-queue-copy-n { min-width:2.4rem; text-align:center; color:#fff; font-weight:700;
-    font-size:var(--fcc-fs-row); }
-@media (pointer: coarse) {
-    #queueModal .fcc-queue-copy { min-width:44px; min-height:44px; }
-}
-/* Group 70b.7: a queued label a print job holds says so ("🖨️ printing: 1 of 3"), and a row
-   whose last copy printed while its job is still open stays, ✓ printed, with no buttons. */
-#queueModal .fcc-queue-label { min-width:0; overflow:hidden; }
-#queueModal .fcc-queue-mark { display:block; align-self:flex-start; margin-top:2px; font-size:var(--fcc-fs-label);
-    font-weight:700; color:#9eeaf9; white-space:normal; overflow-wrap:break-word; max-width:100%; }
-#queueModal .fcc-queue-mark[data-tone="wait"] { color:#ced4da; }
-#queueModal .fcc-queue-mark[data-tone="ask"] { color:#ffda6a; }
-#queueModal .fcc-queue-mark[data-tone="done"] { color:#75b798; }
-#queueModal .fcc-queue-row[data-queue-done] { box-shadow:inset 3px 0 0 #75b798; }  /* never a border: the row keeps its size */
-#queueModal .fcc-queue-row[data-queue-done] .fcc-queue-text,
-#queueModal .fcc-queue-row[data-queue-done] .text-info { color:#adb5bd !important; }
-#queueModal .fcc-queue-row[data-queue-done] .fcc-queue-swatch { opacity:.5; }
 /* Cancel on a job being printed asks first (Group 70b.7). */
 #fcc-label-stop-question .fcc-ls-panel { position:relative; background:#1e1e1e; color:#fff; border:2px solid #ffb74d;
     border-radius:8px; padding:16px 20px 10px; width:min(36rem, 94vw); box-sizing:border-box; text-align:left;
@@ -298,45 +205,6 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
 #fcc-label-stop-question .fcc-ls-btns .btn:focus-visible,
 #fcc-label-stop-question .fcc-ls-btns .btn.kb-active { outline:3px solid #ffda6a; outline-offset:2px; }
 #fcc-label-stop-question .fcc-ls-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:10px; }
-/* Group 70c: every queued row's buttons on a line of their own under its words; a set folded,
-   its summary line opening it; its labels nested, each level's └ under its parent's 📍; T on a
-   desktop (the ID, its name under it), W on a phone ("ID — name", wrapped); the list scrolls. */
-#queueModal #queue-list-items { max-height:min(52vh, 34rem); overflow-y:auto; }
-#queueModal .fcc-queue-row, #queueModal .fcc-queue-member { display:block; --fcc-q-step:1.5rem; }
-#queueModal .fcc-q-words { display:flex; align-items:flex-start; min-width:0; }
-#queueModal .fcc-q-words .fcc-queue-text { min-width:0; white-space:normal; overflow-wrap:anywhere; }
-#queueModal .fcc-q-pin, #queueModal .fcc-q-guide { display:inline-block; width:var(--fcc-q-step); flex-shrink:0; }
-#queueModal .fcc-q-guide { color:#adb5bd; padding-left:.2rem; }
-#queueModal .fcc-q-t { display:flex; flex-direction:column; min-width:0; }
-#queueModal .fcc-q-w { display:none; }
-#queueModal .fcc-q-id { color:#fff; }
-#queueModal .fcc-q-sub { color:#ced4da; font-size:var(--fcc-fs-small); }
-@media (max-width: 575.98px) {
-    #queueModal .fcc-q-t { display:none; }
-    #queueModal .fcc-q-w { display:inline; }
-}
-#queueModal .fcc-q-sum { display:block; text-align:left; margin:.2rem 0 0 var(--fcc-q-step); padding:.15rem 0;
-    font-size:var(--fcc-fs-small); font-weight:700; color:#6edff6; border:0; background:none; white-space:normal; }
-#queueModal .fcc-q-sum-text { color:#ced4da; }
-#queueModal button.fcc-q-sum:focus-visible { outline:3px solid #ffda6a; outline-offset:2px; }
-#queueModal .fcc-q-unread { display:block; margin:.2rem 0 0 var(--fcc-q-step); color:#ffda6a;
-    font-size:var(--fcc-fs-small); }
-#queueModal .fcc-q-also { display:block; margin:.1rem 0 0 calc(2 * var(--fcc-q-step)); color:#ced4da;
-    font-size:var(--fcc-fs-small); }
-#queueModal .fcc-q-btnrow { display:flex; align-items:center; justify-content:flex-end; margin-top:.35rem; }
-#queueModal .fcc-q-rm-gap { display:inline-block; width:2.35rem; margin-left:.5rem; flex-shrink:0; }
-#queueModal .fcc-q-change { margin:0 auto 0 var(--fcc-q-step); white-space:nowrap; }
-#queueModal .fcc-q-own { margin-right:.5rem; color:#ced4da; font-size:var(--fcc-fs-small); }
-#queueModal .fcc-queue-member { padding-left:calc(1rem + (var(--fcc-q-level, 1) - 1) * var(--fcc-q-step)); }
-#queueModal .fcc-q-caption { color:#ced4da; font-size:var(--fcc-fs-small); font-weight:700; }
-#queueModal .fcc-queue-off .fcc-q-id, #queueModal .fcc-queue-off .fcc-q-w,
-#queueModal .fcc-queue-off .fcc-queue-copy-n { color:#adb5bd !important; }
-/* The print window: a set's labels under its one tick (Group 70c). */
-.fcc-lp-set-sum { display:block; color:#ced4da; font-size:var(--fcc-fs-small); margin:2px 0 4px; }
-.fcc-lp-label[data-lp-zero] img { opacity:.35; }
-/* The print queue window's copy of This Browser's Label print buttons (Group 70b.6). */
-#queueModal .fcc-queue-printpref label { color:#fff; font-size:var(--fcc-fs-row); }
-#queueModal .fcc-queue-printpref-note { color:#ccc; font-size:var(--fcc-fs-small); }
 /* The print jobs, in the print queue window (#queue-label-jobs). */
 #queue-label-jobs[hidden] { display:none; }
 #queue-label-jobs .fcc-lj-head { color:#ddd; font-size:var(--fcc-fs-small); font-weight:700; margin:0 0 4px; }
@@ -380,6 +248,15 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     color:#bdefff; border:1px solid #0dcaf0; font-size:var(--fcc-fs-row); overflow-wrap:anywhere; }
 #config-label-printers .fcc-lps-notice[data-tone="warn"] { background:#4a3200; color:#ffd27a; border-color:#ffb74d; font-weight:bold; }
 #config-label-printers .fcc-lps-notice[hidden] { display:none; }
+/* Group 70d.1 (Derek's B5 (ii), 2026-12-20): a job printed copy by copy shows the label a Stop
+   starts at, in a dashed red frame, beside its Stop… button. */
+#queue-label-jobs .fcc-lj-acts { align-items:center; }
+#queue-label-jobs .fcc-lj-stopat { margin:0; display:flex; flex-direction:column; align-items:center; gap:2px; }
+#queue-label-jobs .fcc-lj-stopat figcaption { color:#ff8a8a; font-weight:700; font-size:var(--fcc-fs-small); }
+#queue-label-jobs .fcc-lj-stopat img { display:block; height:2.75rem; width:auto; max-width:12rem; background:#fff;
+    border:2px dashed #ff6b6b; border-radius:6px; padding:3px; }
+#queue-label-jobs .fcc-lj-stopat-name { border:2px dashed #ff6b6b; border-radius:6px; padding:2px 8px; color:#fff;
+    font-size:var(--fcc-fs-small); font-weight:700; }
 `;
 
     function _ensureStyle() {
@@ -425,7 +302,8 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             .finally(() => {
                 _pollOut = false;
                 _paintJobs();
-                if (_current) _paintPrinter(_current);
+                // Each read, a change or not: the print queue window paints its printer's state.
+                try { document.dispatchEvent(new CustomEvent('fcc:label-jobs-read')); } catch (_) { /* noop */ }
             });
         return _pollPromise;
     }
@@ -438,7 +316,7 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         _pollJobs();
         if (_pollTimer) return;
         _pollTimer = setInterval(() => {
-            if (!_queueShown() && !_current) { _stopPoll(); return; }
+            if (!_queueShown()) { _stopPoll(); return; }
             _pollJobs();
         }, POLL_MS);
     }
@@ -610,11 +488,11 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             if (!j.can_cancel) return '';
             if (_held(j)) return heldCancel();
             if (_follows(j)) {
-                return b('cancel', 'Cancel', 'btn-outline-light',
+                return b('cancel', 'Stop…', 'btn-outline-warning',
                     "Stop this job once the printer has printed the labels it already has. FCC asks first what to do with the labels it doesn't print.", 'follows');
             }
             if (_way(j) === 'driver') {
-                return b('cancel', 'Cancel', 'btn-outline-light',
+                return b('cancel', 'Cancel…', 'btn-outline-light',
                     "Cancel this job in Windows' print queue. FCC asks first: Windows may have sent its labels to the printer already.", 'driver');
             }
             return b('cancel', 'Cancel', 'btn-outline-light', 'Cancel this job. Its labels stay in the print queue.');
@@ -634,15 +512,15 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 return b('printed', 'It printed', 'btn-success',
                     "The labels FCC couldn't confirm came out: they leave the print queue."
                     + (tookOff ? ' The ones your stop took off have left it already.' : ' The ones never sent stay.'))
-                    + b('again', 'Print again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
+                    + b('again', 'Send the job again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
                     + b('cancel', "It didn't print", 'btn-outline-light',
                         "The labels FCC couldn't confirm didn't come out: the job is closed and they stay in the print queue." + gone);
             }
             return b('printed', 'It printed', 'btn-success', 'The labels came out: they leave the print queue.')
-                + b('again', 'Print again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
+                + b('again', 'Send the job again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.')
                 + b('cancel', "It didn't print", 'btn-outline-light', 'Nothing came out: the job is closed and its labels stay in the print queue.');
         case 'failed':
-            return b('again', 'Print again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.');
+            return b('again', 'Send the job again', 'btn-outline-info', 'Send the labels still in the print queue to the printer again.');
         default:
             return '';
         }
@@ -664,6 +542,48 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         return `${countWords(countOf(labels))} (${namesOf(labels)})${copyWords == null ? _progressWords(j) : copyWords}`;
     }
 
+    // Group 70d.1 (Derek's B5 (ii), 2026-12-20: "I'd like it for stop to actually show the
+    // label it will stop"): a job printed copy by copy, being printed, shows the label a Stop
+    // starts at, in a dashed red frame ("A stop starts here") beside its Stop…, and its words
+    // name the labels that finish anyway. Worked out from the fields the Stop question reads
+    // (done_copies in plan order, each label's stays less what its printer has), so the line
+    // and the question always agree. Its picture is the print queue window's drawing.
+    function _stopAt(j) {
+        if (!_follows(j) || j.state !== 'taken' || j.cancel_asked || j.can_cancel !== true) return null;
+        const dc = _doneCopies(j);
+        if (!dc) return null;
+        let first = null;
+        let after = 0;
+        dc.forEach((d) => {
+            const n = _num(d.stays) - _num(d.finishing);
+            if (n <= 0) return;
+            if (first) { after += n; return; }
+            first = { key: d.key, copy: _num(d.printed) + _num(d.finishing) + 1, copies: _num(d.copies) };
+            after += n - 1;
+        });
+        return first ? { first, after, has: _finishing(j) } : null;
+    }
+
+    function _stopLine(j) {
+        const s = _stopAt(j);
+        if (!s) return null;
+        const name = nameOfKey(s.first.key);
+        const which = s.first.copies > 1 ? `${name} (its ${_ordinal(s.first.copy)} copy)` : name;
+        const rest = s.after ? `${which} and the ${s.after} after it don't print` : `${which} doesn't print`;
+        const words = s.has.n
+            ? `A stop lets ${s.has.names} finish (the printer has ${s.has.n === 1 ? 'it' : 'them'}); ${rest}.`
+            : `A stop starts at ${which}: ${s.after ? `it and the ${s.after} after it don't print` : "it doesn't print"}.`;
+        const pq = window.fccPrintQueue;
+        const pic = pq && typeof pq.pictureOf === 'function' ? pq.pictureOf(s.first.key) : null;
+        const img = pic && pic.png
+            ? `<img src="data:image/png;base64,${pic.png}" alt="${esc(`The label a stop starts at: ${name}`)}">`
+            : `<span class="fcc-lj-stopat-name">${esc(name)}</span>`;
+        return {
+            words,
+            fig: `<figure class="fcc-lj-stopat" data-lj-stopat="${esc(s.first.key)}"><figcaption>A stop starts here</figcaption>${img}</figure>`,
+        };
+    }
+
     function _jobHtml(j) {
         const age = _ageS(typeof j.done_at === 'number' ? j.done_at : j.made_at);
         const when = (j.state === 'printed' || j.state === 'cancelled') && age != null ? ` · ${_agoWords(age)}` : '';
@@ -675,10 +595,12 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         const labels = Array.isArray(j.labels) ? j.labels : [];
         const copyWords = _copyProgress(j);
         const progress = copyWords == null ? _progressWords(j) : copyWords;
+        const stop = _stopLine(j);
+        const stopWords = stop ? `<div class="fcc-lj-words fcc-lj-stopwords">${esc(stop.words)}</div>` : '';
         return `<div class="fcc-lj-row" data-lj-id="${esc(j.id)}" data-lj-state="${esc(j.state)}"${_held(j) ? ' data-lj-held="1"' : ''}>
             <div class="fcc-lj-main"><span class="fcc-lj-state">${esc(_jobHead(j))}</span>:
-                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(progress)}${words}</div>
-            ${acts ? `<div class="fcc-lj-acts">${acts}</div>` : ''}
+                ${esc(countWords(countOf(labels)))} (${esc(namesOf(labels))})${esc(when)}${esc(progress)}${words}${stopWords}</div>
+            ${acts || stop ? `<div class="fcc-lj-acts">${stop ? stop.fig : ''}${acts}</div>` : ''}
         </div>`;
     }
 
@@ -691,7 +613,6 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
             j.held, j.printer_name, j.labels, j.done_copies, j.in_flight]));
         if (sig === _jobsSig) return;
         _jobsSig = sig;
-        if (_current) _paintTicks(_current);
         try { document.dispatchEvent(new CustomEvent('fcc:label-jobs-updated')); } catch (_) { /* noop */ }
     }
 
@@ -1207,681 +1128,48 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
         return printers.length === 1 ? printers[0].id : '';
     };
 
-    const _q = (handle, sel) => (handle && handle.panel ? handle.panel.querySelector(sel) : null);
-
-    function _windowHtml() {
-        const help = typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-label-print', 'window') : '';
-        return `<div class="fcc-lp-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-lp-title" tabindex="-1">
-            <div class="fcc-lp-head">
-                <div class="fcc-lp-title" id="fcc-lp-title">🖨️ Print labels</div>
-                ${help}
-                <button type="button" class="fcc-lp-close" data-lp-close aria-label="Close">✕</button>
-            </div>
-            <div class="fcc-lp-sub" data-lp-sub>Drawing the labels as they print…</div>
-            <div class="fcc-lp-opts">
-                <label class="fcc-lp-opt"><span>Printer</span>
-                    <select class="form-select form-select-sm" data-lp-printer aria-describedby="fcc-lp-state"></select></label>
-                <label class="fcc-lp-opt"><span>Look</span>
-                    <select class="form-select form-select-sm" data-lp-look aria-describedby="fcc-lp-hint">
-                        <option value="r">New look</option>
-                        <option value="copy">Today's templates</option>
-                    </select></label>
-            </div>
-            <div class="fcc-lp-state" id="fcc-lp-state" data-lp-state role="status"></div>
-            <div class="fcc-lp-hint" id="fcc-lp-hint" data-lp-hint hidden>Places and their slots print in today's look either way.</div>
-            <div class="fcc-lp-notice" role="alert" data-lp-notice hidden></div>
-            <div class="fcc-lp-pick" data-lp-pick hidden>
-                <label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-all checked> <span>All</span></label>
-                <span class="fcc-lp-pick-hint">Untick a label to leave it in the print queue for later.</span>
-            </div>
-            <div class="fcc-lp-body" data-lp-body tabindex="0" role="region" aria-label="The labels as they print">
-                <div class="fcc-lp-wait">Drawing the labels…</div>
-            </div>
-            <div class="fcc-lp-btns">
-                <button type="button" class="btn btn-primary btn-sm fw-bold" data-lp-go disabled>🖨️ Print</button>
-                <button type="button" class="btn btn-secondary btn-sm" data-lp-cancel>Cancel</button>
-            </div>
-            <div class="fcc-lp-foot">Tab moves · Enter presses · Esc closes</div>
-        </div>`;
-    }
-
-    function _say(handle, text, tone) {
-        const line = _q(handle, '[data-lp-notice]');
-        if (!line) return;
-        line.textContent = text || '';
-        line.hidden = !text;
-        if (tone) line.dataset.tone = tone; else delete line.dataset.tone;
-    }
-
-    function _paintPrinter(handle) {
-        const sel = _q(handle, '[data-lp-printer]');
-        const st = _q(handle, '[data-lp-state]');
-        if (!sel || !st) return;
-        const printers = Array.isArray(_printers) ? _printers : null;
-        if (printers && handle._lpPrinter === null) handle._lpPrinter = _startPrinter(printers);
-        if (printers && handle._lpPrinter && !printers.some((p) => p.id === handle._lpPrinter)) handle._lpPrinter = '';
-        const list = printers || [];
-        // The options are drawn again only when the list changed: drawing them closes a
-        // dropdown the person has open.
-        const sig = printers ? list.map((p) => `${p.id}\u0001${p.name}`).join('\u0002') : '\u0003';
-        if (sel.dataset.sig !== sig) {
-            sel.dataset.sig = sig;
-            const first = !printers ? 'Reading the label printers…'
-                : (list.length ? 'Pick a printer…' : 'No label printer yet');
-            sel.innerHTML = `<option value="">${esc(first)}</option>`
-                + list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-        }
-        sel.value = handle._lpPrinter || '';
-        // Never disabled while it has the keyboard: a control disabled under the keyboard
-        // drops it on the page. Print, not this, waits while a print is on its way.
-        sel.disabled = !list.length;
-        let words;
-        let tone = '';
-        if (!printers) {
-            words = _readFailed ? "Couldn't read FCC's label printers: FCC didn't answer. Close this window and try again in a moment." : '';
-            tone = _readFailed ? 'warn' : '';
-        } else if (!list.length) {
-            words = "No label printer is set up yet. Add one in ⚙️ Settings, under 🏷️ Label Printers, then start its helper on the PC the printer is plugged into.";
-            tone = 'warn';
-        } else if (!handle._lpPrinter) {
-            words = 'Pick the label printer to print on. This browser remembers it for next time.';
-        } else {
-            const s = helperState(list.find((p) => p.id === handle._lpPrinter));
-            words = s.words;
-            tone = s.tone;
-        }
-        if (st.textContent !== words) st.textContent = words;
-        if (tone) st.dataset.tone = tone; else delete st.dataset.tone;
-        _sync(handle);
-    }
-
-    // Group 70b.6 (Derek, 2026-12-16: "either specifically print one or all"): each queued
-    // label has a tick, every one ticked when the window opens. Print sends the ticked
-    // ones, and the rest stay in the print queue. A place's tick covers its label and its
-    // slots' labels (one queued label). `_lpOff` holds the keys unticked, so the ticks
-    // outlive a redraw (the look switched).
-    const _offOf = (handle) => handle._lpOff || (handle._lpOff = new Set());
-    // Group 70b.7: the drawn keys an open print job holds now. Each is drawn unticked,
-    // "printing now: Print leaves it out" (FCC would leave it out of a new job anyway).
-    const _heldKeys = (handle) => new Set(_drawnKeys(handle).filter((k) => !!_openJobFor(k)));
-    // The pictures a press prints: every drawn one whose key is ticked, and no job holds.
-    const _ticked = (handle) => {
-        const held = _heldKeys(handle);
-        return (Array.isArray(handle._lpLabels) ? handle._lpLabels : [])
-            .filter((l) => !_offOf(handle).has(tickKey(l)) && !held.has(tickKey(l)));
-    };
-    // How many labels these pictures print, each key's copies counted (Group 70b.6), a set's
-    // label its count in the set (Group 70c).
-    const _printCount = (labels) => (labels || []).reduce((s, l) => s + copiesOfLabel(l), 0);
-    // The keys the window drew, once each, in its order (a set once, for all its labels).
-    const _drawnKeys = (handle) => {
-        const keys = [];
-        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => {
-            if (!keys.includes(tickKey(l))) keys.push(tickKey(l));
-        });
-        return keys;
-    };
-
-    // The Print button says what a press does now.
-    function _sync(handle) {
-        const go = _q(handle, '[data-lp-go]');
-        if (!go) return;
-        const drawn = Array.isArray(handle._lpLabels) ? handle._lpLabels.length : 0;
-        const n = _printCount(_ticked(handle));
-        const keys = _drawnKeys(handle);
-        const allHeld = !!keys.length && _heldKeys(handle).size === keys.length;
-        go.textContent = n ? `🖨️ Print ${countWords(n)}` : '🖨️ Print';
-        go.disabled = !!handle.busy || !n || !handle._lpPrinter;
-        go.title = !drawn ? 'Nothing to print yet.'
-            : (!n ? (allHeld ? 'Every label here is being printed now: Print leaves them out.' : 'Tick a label to print it.')
-                : (!handle._lpPrinter ? 'Pick a label printer first.' : 'Sends the ticked labels to the printer.'));
-    }
-
-    // After a refusal the keyboard goes back to Print (disabled while the print was on
-    // its way, it dropped the keyboard on the page).
-    function _focusPrint(handle) {
-        const go = _q(handle, '[data-lp-go]');
-        const a = document.activeElement;
-        if (go && !go.disabled && (!a || a === document.body || a === handle.panel)) {
-            try { go.focus({ preventScroll: true }); } catch (_) { /* noop */ }
-        }
-    }
-
-    // `first`: the first picture of its key (a place's own label, before its slots'),
-    // which carries the key's tick and its copies; `on`: the key is ticked; `pictures`:
-    // how many pictures its key has (a place's label and its slots').
-    function _labelHtml(lab, first, on, pictures, handle) {
-        if (lab.entry) return _setLabelHtml(lab, first, on, handle);
-        const base = nameOfKey(lab.key);
-        const name = lab.kind === 'slot' && slotOf(lab) ? `${base} slot ${slotOf(lab)}` : base;
-        const notes = [];
-        if (lab.cramped) notes.push(`A tight fit: ${sentence(lab.cramped)}`);
-        const missing = Array.isArray(lab.missing) ? lab.missing : [];
-        if (missing.length) {
-            const chars = missing.map((c) => `“${c}”`).join(' ');
-            notes.push(missing.length === 1
-                ? `${chars} isn't in the label's font, so it prints as ?.`
-                : `${chars} aren't in the label's font, so they print as ?.`);
-        }
-        const mm = Number(lab.length_mm);
-        const width = Number.isFinite(mm) && mm > 0 ? `width:${(mm * MM_REM).toFixed(2)}rem;` : '';
-        const png = typeof lab.png === 'string' && /^[A-Za-z0-9+/=]+$/.test(lab.png) ? lab.png : '';
-        const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${name}`)}" style="${width}">` : '';
-        const nameHtml = `<span class="fcc-lp-name">${esc(name)}</span>`;
-        const copies = first ? copiesOfKey(lab.key) : 1;
-        const copiesHtml = copies > 1
-            ? `<span class="fcc-lp-copies" data-lp-copies="${copies}">×${copies}: ${esc(pictures > 1
-                ? `its label and its slots' labels print ${copies} times` : `prints ${copies} copies`)}</span>` : '';
-        const head = first
-            ? `<label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-tick="${esc(lab.key)}"${on ? ' checked' : ''}> ${nameHtml}</label>`
-            : nameHtml;
-        return `<figure class="fcc-lp-label" data-lp-key="${esc(lab.key)}"${on ? '' : ' data-lp-off'}>
-            ${img}
-            <figcaption class="fcc-lp-cap">${head}${copiesHtml}
-                ${Number.isFinite(mm) ? `<span class="fcc-lp-mm">${esc(mm.toFixed(1))} mm long</span>` : ''}
-                ${notes.map((t) => `<span class="fcc-lp-note">⚠️ ${esc(t)}</span>`).join('')}</figcaption>
-        </figure>`;
-    }
-
-    // A label of a location's set (Group 70c): the set's first label carries the set's tick and
-    // its summary line (what prints, and what is at ×0), and each label says its own ×N.
-    function _setLabelHtml(lab, first, on, handle) {
-        const name = memberWord(lab.member);
-        const notes = [];
-        if (lab.cramped) notes.push(`A tight fit: ${sentence(lab.cramped)}`);
-        const missing = Array.isArray(lab.missing) ? lab.missing : [];
-        if (missing.length) {
-            const chars = missing.map((c) => `“${c}”`).join(' ');
-            notes.push(missing.length === 1
-                ? `${chars} isn't in the label's font, so it prints as ?.`
-                : `${chars} aren't in the label's font, so they print as ?.`);
-        }
-        const mm = Number(lab.length_mm);
-        const width = Number.isFinite(mm) && mm > 0 ? `width:${(mm * MM_REM).toFixed(2)}rem;` : '';
-        const png = typeof lab.png === 'string' && /^[A-Za-z0-9+/=]+$/.test(lab.png) ? lab.png : '';
-        const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${name}`)}" style="${width}">` : '';
-        const entry = String(lab.entry);
-        const id = entry.replace(/^location:/, '');
-        const view = (handle && handle._lpSets && handle._lpSets[entry]) || (window.labelSets || {})[id] || null;
-        const head = first
-            ? `<label class="fcc-lp-tick"><input type="checkbox" class="form-check-input" data-lp-tick="${esc(entry)}"${on ? ' checked' : ''}> `
-              + `<span class="fcc-lp-name">📍 ${esc(id)}'s label set</span></label>`
-              + (view && view.summary ? `<span class="fcc-lp-set-sum">${esc(view.summary)}</span>` : '')
-            : '';
-        const n = copiesOfLabel(lab);
-        return `<figure class="fcc-lp-label" data-lp-key="${esc(entry)}" data-lp-part="${esc(lab.key)}"${on ? '' : ' data-lp-off'}>
-            ${img}
-            <figcaption class="fcc-lp-cap">${head}<span class="fcc-lp-name fcc-lp-part-name">${esc(name)}</span>`
-            + `<span class="fcc-lp-copies" data-lp-part-copies="${esc(lab.key)}"${n > 1 ? '' : ' hidden'}>×${n}: prints ${n} copies</span>
-                ${Number.isFinite(mm) ? `<span class="fcc-lp-mm">${esc(mm.toFixed(1))} mm long</span>` : ''}
-                ${notes.map((t) => `<span class="fcc-lp-note">⚠️ ${esc(t)}</span>`).join('')}</figcaption>
-        </figure>`;
-    }
-
-    function _paintBody(handle) {
-        const body = _q(handle, '[data-lp-body]');
-        const sub = _q(handle, '[data-lp-sub]');
-        const hint = _q(handle, '[data-lp-hint]');
-        if (!body) return;
-        if (handle._lpDrawing) {
-            body.innerHTML = '<div class="fcc-lp-wait">Drawing the labels…</div>';
-            return;
-        }
-        if (handle._lpError) {
-            body.innerHTML = `<div class="fcc-lp-error">${esc(handle._lpError)}</div>`;
-            if (sub) sub.textContent = "The labels couldn't be drawn.";
-            return;
-        }
-        const labels = handle._lpLabels || [];
-        const gone = handle._lpGone || [];
-        const goneHtml = gone.length
-            ? `<div class="fcc-lp-gone">⚠️ ${esc(gone.map((g) => `${nameOfKey(g.key)}: ${g.why}`).join('; '))}. `
-              + `${gone.length === 1 ? "It won't print, and leaves" : "They won't print, and leave"} the print queue when the printer takes this job.</div>`
-            : '';
-        // A queued set it draws as nothing (every label at ×0, or its place left the
-        // locations file) is said (the review of the 70 series: it went unsaid).
-        const drawnSets = new Set(labels.filter((l) => l && l.entry).map((l) => l.entry));
-        const silent = Object.keys(handle._lpSets || {}).filter((k) => !drawnSets.has(k) && handle._lpKeys.includes(k));
-        const silentHtml = silent.length
-            ? `<div class="fcc-lp-gone" data-lp-silent>⚠️ ${esc(silent.map((k) => {
-                const id = k.replace(/^location:/, '');
-                return (handle._lpSets[k] || {}).gone
-                    ? `${id} isn't in your locations file any more: Print takes its label set off the print queue`
-                    : `${id}'s label set prints nothing (every label of it is at ×0), so it stays in the print queue`;
-            }).join('; '))}.</div>`
-            : '';
-        const off = _offOf(handle);
-        const seen = new Set();
-        const pictures = new Map();
-        labels.forEach((lab) => pictures.set(tickKey(lab), (pictures.get(tickKey(lab)) || 0) + 1));
-        body.innerHTML = goneHtml + silentHtml + labels.map((lab) => {
-            const first = !seen.has(tickKey(lab));
-            seen.add(tickKey(lab));
-            return _labelHtml(lab, first, !off.has(tickKey(lab)), pictures.get(tickKey(lab)), handle);
-        }).join('')
-            + (!labels.length ? '<div class="fcc-lp-error">Nothing here can be printed.</div>' : '');
-        if (hint) hint.hidden = !handle._lpKeys.some((k) => String(k).startsWith('location:'));
-        _paintTicks(handle);
-    }
-
-    // The line under the title: what Print prints, and how much tape it takes.
-    function _paintSub(handle) {
-        const sub = _q(handle, '[data-lp-sub]');
-        if (!sub || handle._lpDrawing || handle._lpError) return;
-        const labels = Array.isArray(handle._lpLabels) ? handle._lpLabels : [];
-        const on = _ticked(handle);
-        // A label printed several times takes its tape that many times (Group 70b.6).
-        const cm = on.reduce((s, l) => s + (Number(l.length_mm) || 0) * copiesOfLabel(l), 0) / 10;
-        const all = _printCount(labels);
-        const onN = _printCount(on);
-        const queued = handle._lpQueued;
-        const over = queued > handle._lpKeys.length
-            ? ` The print queue holds ${queued}: FCC draws ${MAX_PREVIEW} at a time, so these are the first ${MAX_PREVIEW}. Print them, then print again for the rest.`
-            : '';
-        // Every size prints in one job (Derek's D5, 2026-12-18): one blank lead-in through
-        // the printer's own commands, but the helper prints each size as a Windows job of
-        // its own through Windows' driver, as it groups them (by their length).
-        const sizes = new Set(on.map((l) => Number(l.length_mm) || 0)).size;
-        const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`
-            + (sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : '');
-        sub.textContent = !labels.length ? `Nothing to print.${over}`
-            : (on.length === labels.length
-                ? `${countWords(all)}, ${tape}, drawn as they print.${over}`
-                : (on.length
-                    ? `${onN} of ${countWords(all)} ticked, ${tape}. The others stay in the print queue.${over}`
-                    : `None of the ${countWords(all)} ticked: tick the ones to print.${over}`));
-    }
-
-    // A tick changes nothing else on screen, so the keyboard stays where it was. Group
-    // 70b.7: the window also follows the print jobs and the print queue while it is up. A
-    // label a job holds now is unticked and says so; one a job no longer holds stays
-    // unticked (Print never grows by itself: tick it to print it); each label's copies
-    // are FCC's count now (its − and + in the queue).
-    function _paintTicks(handle) {
-        const panel = handle && handle.panel;
-        if (!panel) return;
-        const off = _offOf(handle);
-        const held = _heldKeys(handle);
-        (handle._lpWasHeld || new Set()).forEach((k) => { if (!held.has(k)) off.add(k); });
-        handle._lpWasHeld = held;
-        panel.querySelectorAll('.fcc-lp-label[data-lp-key]').forEach((f) => {
-            const k = f.dataset.lpKey;
-            if (off.has(k) || held.has(k)) f.setAttribute('data-lp-off', ''); else f.removeAttribute('data-lp-off');
-            if (held.has(k)) f.setAttribute('data-lp-held', ''); else f.removeAttribute('data-lp-held');
-        });
-        panel.querySelectorAll('[data-lp-tick]').forEach((c) => {
-            const k = c.dataset.lpTick;
-            c.checked = !off.has(k) && !held.has(k);
-            // Never `disabled`: a control disabled under the keyboard drops it on the page.
-            if (held.has(k)) c.setAttribute('aria-disabled', 'true'); else c.removeAttribute('aria-disabled');
-            const tick = c.closest('.fcc-lp-tick');
-            const cap = tick && tick.parentNode;
-            let note = cap ? cap.querySelector('[data-lp-held-note]') : null;
-            if (held.has(k) && tick && !note) {
-                note = document.createElement('span');
-                note.className = 'fcc-lp-held';
-                note.setAttribute('data-lp-held-note', '');
-                note.textContent = '🖨️ printing now: Print leaves it out';
-                tick.insertAdjacentElement('afterend', note);
-            } else if (!held.has(k) && note) {
-                note.remove();
-            }
-        });
-        _paintCopies(handle);
-        const drawn = _drawnKeys(handle);
-        const keys = drawn.filter((k) => !held.has(k));
-        const on = keys.filter((k) => !off.has(k)).length;
-        const all = _q(handle, '[data-lp-all]');
-        if (all) {
-            all.checked = !!keys.length && on === keys.length;
-            all.indeterminate = on > 0 && on < keys.length;
-        }
-        const pick = _q(handle, '[data-lp-pick]');
-        if (pick) pick.hidden = drawn.length < 2;
-        _paintSub(handle);
-        _sync(handle);
-    }
-
-    // Each label's ×N, from the print queue as it is now (Group 70b.7: its counts follow a
-    // − or + pressed while the window is up).
-    function _paintCopies(handle) {
-        const panel = handle && handle.panel;
-        if (!panel) return;
-        const pictures = new Map();
-        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => pictures.set(l.key, (pictures.get(l.key) || 0) + 1));
-        // A set's labels each say their count in the set (Group 70c).
-        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).filter((l) => l && l.entry).forEach((l) => {
-            const badge = Array.from(panel.querySelectorAll('[data-lp-part-copies]'))
-                .find((b) => b.getAttribute('data-lp-part-copies') === l.key);
-            if (!badge) return;
-            const n = copiesOfLabel(l);
-            const text = `×${n}: prints ${n} copies`;
-            if (badge.textContent !== text) badge.textContent = text;
-            badge.hidden = n <= 1;
-            const fig = badge.closest('.fcc-lp-label');
-            if (fig) { if (n === 0) fig.setAttribute('data-lp-zero', ''); else fig.removeAttribute('data-lp-zero'); }
-        });
-        panel.querySelectorAll('[data-lp-tick]').forEach((c) => {
-            const k = c.dataset.lpTick;
-            if (k.startsWith('location:') && (handle._lpLabels || []).some((l) => l && l.entry === k)) return;
-            const tick = c.closest('.fcc-lp-tick');
-            const cap = tick && tick.parentNode;
-            if (!cap) return;
-            const n = copiesOfKey(k);
-            let badge = cap.querySelector('.fcc-lp-copies');
-            if (n > 1) {
-                const text = `×${n}: ${(pictures.get(k) || 0) > 1 ? `its label and its slots' labels print ${n} times` : `prints ${n} copies`}`;
-                if (!badge) {
-                    badge = document.createElement('span');
-                    badge.className = 'fcc-lp-copies';
-                    tick.insertAdjacentElement('afterend', badge);
-                }
-                if (badge.textContent !== text) badge.textContent = text;
-                badge.setAttribute('data-lp-copies', String(n));
-            } else if (badge) {
-                badge.remove();
-            }
-        });
-    }
-
-    async function _draw(handle) {
-        const seq = ++handle._lpDrawSeq;
-        handle._lpDrawing = true;
-        handle._lpError = '';
-        handle._lpLabels = null;
-        _paintBody(handle);
-        _sync(handle);
-        const q = handle._lpKeys.map((k) => `key=${encodeURIComponent(k)}`).join('&');
-        const look = handle._lpLook ? `&look=${encodeURIComponent(handle._lpLook)}` : '';
-        let data = null;
-        let answered = false;
-        try {
-            const res = await fetchT(`/api/labels/preview?${q}&scale=1${look}`, {}, PREVIEW_TIMEOUT_MS);
-            answered = true;
-            data = await res.json().catch(() => null);
-        } catch (_) {
-            data = null;
-        }
-        if (handle._lpClosed || seq !== handle._lpDrawSeq) return;
-        handle._lpDrawing = false;
-        if (data && data.success === true && Array.isArray(data.labels)) {
-            handle._lpLabels = data.labels;
-            handle._lpGone = Array.isArray(data.gone) ? data.gone : [];
-            // What each set prints, as FCC drew it (Group 70c): its summary line.
-            handle._lpSets = data.sets && typeof data.sets === 'object' ? data.sets : {};
-            // FCC's own look (the Label look setting) when the window named none; a look
-            // the person picked stays theirs.
-            if (!handle._lpLook && (data.look === 'r' || data.look === 'copy')) handle._lpLook = data.look;
-            const sel = _q(handle, '[data-lp-look]');
-            if (sel && handle._lpLook) sel.value = handle._lpLook;
-        } else {
-            handle._lpError = (data && typeof data.msg === 'string' && data.msg)
-                || (answered ? "FCC's answer couldn't be read, so the labels couldn't be drawn. Close this window and try again in a moment."
-                    : "FCC didn't answer, so the labels couldn't be drawn. Close this window and try again in a moment.");
-        }
-        _paintBody(handle);
-        _sync(handle);
-        // The keyboard goes to Print once it is ready, unless the person has moved it.
-        _focusPrint(handle);
-    }
-
-    // What the window shows of the keys a press prints (the review of the 70 series: a set's
-    // label raised elsewhere while it was up printed with no picture): each set's labels drawn,
-    // {member: count} (only those above 0; a set drawn as nothing, {}), each other label its
-    // copies. FCC refuses the print when the queue holds anything else (make_jobs' `shown`).
-    function _shownOf(handle, keys) {
-        const shown = {};
-        const want = new Set(keys);
-        (Array.isArray(handle._lpLabels) ? handle._lpLabels : []).forEach((l) => {
-            const k = tickKey(l);
-            if (!want.has(k)) return;
-            if (l.entry) {
-                const n = copiesOfLabel(l);
-                shown[k] = shown[k] || {};
-                if (n > 0 && l.member) shown[k][l.member] = n;
-            } else if (!(k in shown)) {
-                shown[k] = copiesOfLabel(l);
-            }
-        });
-        Object.keys(handle._lpSets || {}).forEach((k) => { if (want.has(k) && !(k in shown)) shown[k] = {}; });
-        return shown;
-    }
-
-    async function _print(handle) {
-        if (!handle || handle.busy || handle._lpDrawing || !Array.isArray(handle._lpLabels)
-            || !handle._lpLabels.length || !handle._lpPrinter) return;
-        const n = _ticked(handle).length;
-        if (!n) return;
-        const printer = handle._lpPrinter;
-        const pname = ((_printers || []).find((p) => p.id === printer) || {}).name || 'the label printer';
-        // The ticked keys, and any key with no picture (its record is gone: FCC takes it
-        // off the print queue when the helper takes the job, as ever); never one an open
-        // job holds (Group 70b.7: it is drawn unticked, "Print leaves it out").
-        const off = _offOf(handle);
-        const held = _heldKeys(handle);
-        const keys = handle._lpKeys.filter((k) => !off.has(k) && !held.has(k));
-        const shown = _shownOf(handle, keys);
-        handle.busy = true;
-        _sync(handle);
-        _paintPrinter(handle);
-        // Copies counted, as the Print button counts them (the review of Group 70b).
-        _say(handle, `Sending ${countWords(_printCount(_ticked(handle)))} to “${pname}”…`, 'busy');
-        let data = null;
-        let answered = false;
-        try {
-            const res = await post('/api/label_jobs', { printer, keys, shown, look: handle._lpLook || undefined },
-                PRINT_TIMEOUT_MS);
-            answered = true;
-            data = await res.json().catch(() => null);
-        } catch (_) {
-            data = null;
-        }
-        handle.busy = false;
-        const open = !handle._lpClosed;
-        if (data && data.success === true && Array.isArray(data.jobs)) {
-            _remember(printer);
-            const clean = !(Array.isArray(data.not_queued) && data.not_queued.length)
-                && !(Array.isArray(data.in_job) && data.in_job.length);
-            toast(data.msg || `Sent to “${pname}”.`, clean ? 'success' : 'warning', clean ? 4000 : 7000);
-            // The new jobs show in the print queue's list at once.
+    // --- Group 70d.1: what the print queue window reads of this file ---------------------
+    //
+    // The print queue window (inv_print_queue.js) prints the queue itself: its list, the
+    // preview of a row's labels, the printer and the look, and Print. This file keeps the
+    // print jobs (their poll, the list at the window's top, the Stop question), the printers,
+    // print at once and Settings' label printers, and hands the window what it needs here.
+    window.fccLabelJobs = {
+        poll: () => _pollJobs(),
+        start: () => _startPoll(),
+        printers: () => (Array.isArray(_printers) ? _printers : null),
+        jobs: () => (Array.isArray(_jobs) ? _jobs : []),
+        readFailed: () => _readFailed,
+        startPrinter: (printers) => _startPrinter(Array.isArray(printers) ? printers : []),
+        remember: (id) => _remember(id),
+        helperState: (p) => helperState(p),
+        openJobFor: (key) => _openJobFor(key),
+        // The jobs a Print made show in the list at once, before the next read (an older
+        // read on its way never paints over them).
+        adopt: (made) => {
+            if (!Array.isArray(made) || !made.length) return;
             _painted = ++_seq;
-            const made = new Set(data.jobs.map((j) => j && j.id));
-            _jobs = data.jobs.concat((Array.isArray(_jobs) ? _jobs : []).filter((j) => j && !made.has(j.id)));
+            const ids = new Set(made.map((j) => j && j.id));
+            _jobs = made.concat((Array.isArray(_jobs) ? _jobs : []).filter((j) => j && !ids.has(j.id)));
             _paintJobs();
             _pollJobs();
-            if (open) {
-                _close(handle);
-                // The window goes from under the pointer: the second press of a double
-                // click on Print reaches nothing behind it.
-                shield();
-            }
-            return;
-        }
-        if (data && typeof data.msg === 'string') {
-            toast(data.msg, 'warning', 7000);
-            if (open && data.error === 'changed') {
-                // The labels moved in the print queue while the window was up: it reads the
-                // sets' counts and draws them again, and says why, before anything prints.
-                const sets = typeof window.readLabelSets === 'function' ? window.readLabelSets() : null;
-                if (sets && typeof sets.then === 'function') await sets.catch(() => {});
-                if (handle._lpClosed) return;
-                await _draw(handle);
-                if (!handle._lpClosed) _say(handle, data.msg, 'warn');
-                return;
-            }
-            if (open) {
-                _say(handle, data.msg, 'warn');
-                _paintPrinter(handle);
-                _focusPrint(handle);
-            }
-            if (data.error === 'no_printer') _pollJobs();
-            return;
-        }
-        const words = answered
-            ? "FCC's answer couldn't be read, so the page can't tell whether the labels were sent to print. The print queue's job list shows what FCC has: Print again sends only the labels no job holds."
-            : "FCC didn't answer, so the page can't tell whether the labels were sent to print. The print queue's job list shows what FCC has: Print again sends only the labels no job holds.";
-        toast(words, 'warning', 7000);
-        logLine(`⚠️ Print labels: ${esc(words)}`, 'WARNING');
-        if (open) {
-            _say(handle, words, 'warn');
-            _paintPrinter(handle);
-            _focusPrint(handle);
-        }
-        _pollJobs();
-    }
-
-    function _unlisten(handle) {
-        if (handle && handle._lpKeysOn) {
-            document.removeEventListener('keydown', handle._lpKeysOn, true);
-            handle._lpKeysOn = null;
-        }
-        if (handle && handle._lpQueueOn) {
-            document.removeEventListener('inventory:queue-updated', handle._lpQueueOn);
-            handle._lpQueueOn = null;
-        }
-        if (handle && handle._lpShows) {
-            document.removeEventListener('show.bs.modal', handle._lpShows);
-            document.removeEventListener('show.bs.offcanvas', handle._lpShows);
-            handle._lpShows = null;
-        }
-    }
-
-    // `opts.keepFocus`: something else takes the keyboard next (a scan's answer).
-    function _close(handle, opts) {
-        if (!handle || handle._lpClosed) return;
-        handle._lpClosed = true;
-        _unlisten(handle);
-        try { handle.cleanup(); } catch (_) { /* noop */ }
-        if (_current === handle) _current = null;
-        _closedAt = Date.now();
-        const a = document.activeElement;
-        const back = handle._lpOpener && handle._lpOpener.isConnected
-            ? handle._lpOpener : document.getElementById('btn-queue-print');
-        if (!(opts && opts.keepFocus) && back && (!a || a === document.body)) {
-            try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ }
-        }
-    }
-
-    function _onKey(handle, e) {
-        if (!handle.element || !handle.element.isConnected) { _unlisten(handle); return; }
-        if (typeof window.isTopOverlay === 'function' && !window.isTopOverlay(handle.element)) return;
-        if (typeof window.fccShortcutsUp === 'function' && window.fccShortcutsUp()) return;
-        // A key opened the window: the second press of a double Enter or Space on the
-        // button that opened it lands here, and presses nothing for a moment. A scan's
-        // keys are the scan accumulator's, as ever.
-        if ((e.key === 'Enter' || e.key === ' ') && Date.now() < (handle._keyQuietUntil || 0)
-            && e.target && handle.panel.contains(e.target)) {
-            const scan = e.key === 'Enter'
-                ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
-                : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
-            if (!scan) {
-                e.preventDefault();
-                if (e.key === 'Enter') e.stopImmediatePropagation();
-            }
-        }
-    }
-
-    // processScan, below its stale-QR guards: the window takes no scan. It goes, and the
-    // scan goes on, its answer on top.
-    window.closeLabelPrintForScan = () => {
-        if (_current) _close(_current, { keepFocus: true });
-        // Nor does the question Cancel asks on a job being printed: it closes as Don't stop.
-        if (_stop) _closeStop('scan');
+        },
+        // The window drew its labels: a stop's picture can be drawn now.
+        repaint: () => { _jobsHtml = ''; _paintJobs(); },
+        keys: { keyOf, partOf, memberWord, nameOfKey, tickKey, slotOf, copiesOfLabel, copiesOfKey, countWords },
+        ensureStyle: () => _ensureStyle(),
     };
 
-    window.openLabelPrint = function (opts) {
-        if (typeof window.mountOverlay !== 'function') return null;
-        const o = opts || {};
-        // A window that just closed gave the keyboard back to its opener: the second press
-        // of a double Enter on its Cancel or ✕ lands there, and opens nothing.
-        if (Date.now() - _closedAt < DOUBLE_PRESS_MS) return null;
-        const queue = Array.isArray(window.labelQueue) ? window.labelQueue : [];
-        if (!queue.length) {
-            toast('The print queue is empty: queue some labels first.', 'info', 4000);
-            return null;
-        }
-        _ensureStyle();
-        if (_current) _close(_current, { keepFocus: true });
-        const openedAt = Date.now();
-        const host = document.getElementById('queueModal');
-        const handle = window.mountOverlay({
-            id: 'fcc-label-print',
-            tier: 'standard',
-            content: _windowHtml(),
-            host: host && host.classList.contains('show') ? host : undefined,
-            trapTab: true,
-            // Not the second click of a double click on the button that opened it.
-            onBackdropClick: () => { if (Date.now() - openedAt >= 400) { shield(); _close(handle); } },
-            onEscape: () => _close(handle),
-        });
-        _current = handle;
-        const keys = [];
-        const seen = new Set();
-        queue.forEach((item) => {
-            if (!item || item.id == null) return;
-            const k = keyOf(item);
-            if (!seen.has(k)) { seen.add(k); keys.push(k); }
-        });
-        handle._lpQueued = keys.length;
-        handle._lpKeys = keys.slice(0, MAX_PREVIEW);
-        handle._lpLook = null;              // FCC's Label look setting, until the person picks
-        handle._lpPrinter = null;           // chosen once the printers are read
-        handle._lpDrawSeq = 0;
-        handle._lpOpener = o.opener || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
-        if (o.byKey === true) handle._keyQuietUntil = Date.now() + DOUBLE_PRESS_MS;
-        else if (o.byKey === false) shield();
-        handle.panel.addEventListener('click', (e) => {
-            if (e.target.closest('[data-lp-close], [data-lp-cancel]')) {
-                if (e.detail) shield();          // a pointer's press: what lay behind gets no second press
-                _close(handle);
-                return;
-            }
-            if (e.target.closest('[data-lp-go]')) _print(handle);
-        });
-        handle.panel.addEventListener('change', (e) => {
-            const t = e.target;
-            if (t && t.matches && t.matches('[data-lp-printer]')) {
-                handle._lpPrinter = t.value || '';
-                _say(handle, '');
-                _paintPrinter(handle);
-            } else if (t && t.matches && t.matches('[data-lp-look]')) {
-                if (t.value !== 'r' && t.value !== 'copy') return;
-                handle._lpLook = t.value;
-                _say(handle, '');
-                _draw(handle);
-            } else if (t && t.matches && t.matches('[data-lp-tick]')) {
-                // A label a job is printing now stays unticked (its note beside it says why).
-                if (t.checked && _openJobFor(t.dataset.lpTick)) { t.checked = false; return; }
-                if (t.checked) _offOf(handle).delete(t.dataset.lpTick); else _offOf(handle).add(t.dataset.lpTick);
-                _paintTicks(handle);
-            } else if (t && t.matches && t.matches('[data-lp-all]')) {
-                const off = _offOf(handle);
-                off.clear();
-                if (!t.checked) _drawnKeys(handle).forEach((k) => off.add(k));
-                _paintTicks(handle);
-            }
-        });
-        handle._lpKeysOn = (e) => _onKey(handle, e);
-        document.addEventListener('keydown', handle._lpKeysOn, true);
-        // Group 70b.7: a − or + pressed in the queue while the window is up changes its
-        // counts (and a label printed or taken off since leaves them).
-        handle._lpQueueOn = () => { if (!handle._lpClosed) _paintTicks(handle); };
-        document.addEventListener('inventory:queue-updated', handle._lpQueueOn);
-        // A window opened meanwhile would sit under this one: this one gives way.
-        handle._lpShows = (e) => { if (!(e && e.target === host)) _close(handle, { keepFocus: true }); };
-        document.addEventListener('show.bs.modal', handle._lpShows);
-        document.addEventListener('show.bs.offcanvas', handle._lpShows);
-        try { handle.panel.focus({ preventScroll: true }); } catch (_) { /* noop */ }
-        _paintPrinter(handle);
-        _startPoll();
-        _draw(handle);
-        return handle;
-    };
+    // processScan, below its stale-QR guards. The question Cancel asks on a job being printed
+    // takes no scan: it closes as Don't stop, and the scan goes on, its answer on top. The
+    // print queue window itself stays up under a scan, as it always did (Group 70d.1: the
+    // print window that closed for one is part of it now).
+    window.closeLabelPrintForScan = () => { if (_stop) _closeStop('scan'); };
 
     // The print queue window: its job list is read while it is up.
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-        // The window closed another way (its host, the print queue window, closed under
-        // it: mountOverlay's cascade): it is closed here too.
+        // The Stop question closed another way (its host, the print queue window, closed
+        // under it: mountOverlay's cascade): it is forgotten here too.
         document.addEventListener('fcc:overlay-closed', (e) => {
             const d = e && e.detail;
             // The stop question closed with its host (the print queue window): unanswered.
@@ -1891,18 +1179,12 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
                 if (q.onKey) document.removeEventListener('keydown', q.onKey, true);
                 return;
             }
-            if (!d || d.id !== OVERLAY_ID || !_current || _current.element !== d.element) return;
-            const handle = _current;
-            handle._lpClosed = true;
-            _unlisten(handle);
-            _current = null;
-            _closedAt = Date.now();
         });
         document.addEventListener('show.bs.modal', (e) => {
             if (e && e.target && e.target.id === 'queueModal') _startPoll();
         });
         document.addEventListener('hidden.bs.modal', (e) => {
-            if (e && e.target && e.target.id === 'queueModal' && !_current) _stopPoll();
+            if (e && e.target && e.target.id === 'queueModal') _stopPoll();
         });
         document.addEventListener('click', (e) => {
             const btn = e.target && e.target.closest ? e.target.closest('#queue-label-jobs [data-lj-act]') : null;
@@ -2614,10 +1896,6 @@ ${P} .fcc-lp-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px; p
     }
 
     if (typeof window.registerShortcut === 'function') {
-        window.registerShortcut({
-            id: 'label-print-escape', scope: 'Print Labels', keys: ['Esc'],
-            description: 'Close the 🖨️ Print labels window. Nothing is printed until you press Print.'
-        });
         // Group 70b.7: the question Cancel asks on a print job being printed.
         window.registerShortcut({
             id: 'label-stop-arrows', scope: 'Stop a Print Job', keys: ['←', '→'],

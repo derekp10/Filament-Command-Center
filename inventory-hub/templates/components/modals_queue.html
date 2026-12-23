@@ -1,8 +1,11 @@
+<!-- Group 70d.1 (Derek, 2026-12-20, the print queue's redesign, mockups B to B5 (ii)): the
+     print queue window prints the queue itself. inv_print_queue.js draws its list and its
+     preview, inv_label_print.js its print jobs at the top, inv_queue.js keeps the queue. -->
 <div class="modal fade" id="queueModal" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable fcc-pq-dialog">
         <div class="modal-content border-warning">
             <div class="modal-header bg-warning">
-                <h5 class="modal-title text-dark">🖨️ Print Queue</h5>
+                <h5 class="modal-title text-dark">🖨️ Labels to print</h5>
                 <!-- Group 55.3: this window's help (help_texts.js, "print-queue"). -->
                 <button type="button" class="fcc-help-btn" data-fcc-help="print-queue"
                     title="How this window works (?)" aria-label="Help: how this window works">?</button>
@@ -10,69 +13,63 @@
                      white one was hard to see on yellow). -->
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            
+
             <div class="modal-body bg-dark text-white">
 
-                <!-- Group 70b.6 (Derek, 2026-12-16, (b)): Settings → 🖥️ This Browser → Label
-                     print buttons, here too, one click from the title bar: one setting, so the
-                     two can't disagree (inv_label_print.js keeps them in step). -->
-                <div class="fcc-queue-printpref mb-3 p-2 border border-secondary rounded">
-                    <label class="fw-bold mb-1 d-block" for="queue-print-pref">🖨️ on spools, filaments and places</label>
-                    <select class="form-select form-select-sm bg-dark text-white border-secondary" id="queue-print-pref"
-                        data-label-print-pref>
-                        <option value="Add the label to the print queue">Add the label to this queue</option>
-                        <option value="Print the label at once">Print the label at once</option>
-                    </select>
-                    <div class="fcc-queue-printpref-note mt-1">For this browser, as in ⚙️ Settings, under 🖥️ This Browser.</div>
-                </div>
+                <!-- What is printing, at the top (Derek, B4: "put the printing status on top, so
+                     the user doesn't have to scroll on mobile"; inv_label_print.js paints it). -->
+                <div id="queue-label-jobs" aria-live="polite" hidden></div>
 
-                <div id="queue-empty-msg" class="text-center text-info py-4" style="display:none;">
-                    Your print queue is empty.<br>Go add some spools! 🧶
+                <div class="fcc-pq-controls">
+                    <span class="fcc-pq-sub" data-pq-sub aria-live="polite"></span>
+                    <label class="fcc-pq-opt" for="queue-printer">Printer
+                        <select class="form-select form-select-sm" id="queue-printer" data-pq-printer></select></label>
+                    <label class="fcc-pq-opt" for="queue-look">Look
+                        <select class="form-select form-select-sm" id="queue-look" data-pq-look
+                            title="Spool and filament labels. Places and their slots always print in today's look.">
+                            <option value="r">New look</option>
+                            <option value="copy">Today's templates</option>
+                        </select></label>
+                    <!-- Group 70b.6 (Derek, 2026-12-16, (b)): Settings → 🖥️ This Browser → Label
+                         print buttons, here too, one click from the title bar: one setting, so
+                         the two can't disagree (inv_label_print.js keeps them in step). -->
+                    <label class="fcc-pq-opt" for="queue-print-pref">🖨️ on spools, filaments and places
+                        <select class="form-select form-select-sm" id="queue-print-pref" data-label-print-pref
+                            title="For this browser, as in ⚙️ Settings, under 🖥️ This Browser.">
+                            <option value="Add the label to the print queue">Add the label to this queue</option>
+                            <option value="Print the label at once">Print the label at once</option>
+                        </select></label>
                 </div>
+                <div class="fcc-pq-state" data-pq-state aria-live="polite" hidden></div>
+                <div class="fcc-pq-notice" data-pq-notice role="status" aria-live="polite" hidden></div>
 
-                <ul id="queue-list-items" class="list-group list-group-flush mb-3 rounded border border-secondary"></ul>
-
-                <!-- Group 70b.3: FCC prints the labels itself, on a label printer whose helper
-                     runs on the PC it is plugged into (inv_label_print.js). The print jobs are
-                     listed under the button while this window is up. -->
-                <div class="d-grid mb-2">
-                    <button type="button" class="btn btn-primary fw-bold" id="btn-queue-print"
-                        title="Shows each label as it prints, then sends them to a label printer."
-                        onclick="openLabelPrint({ opener: this, byKey: event.detail === 0 })">🖨️ Print labels…</button>
-                </div>
-                <div id="queue-label-jobs" class="mb-3" aria-live="polite" hidden></div>
-                
-                <div class="form-check form-switch mb-3 p-2 border border-secondary rounded bg-dark text-white">
-                    <input class="form-check-input ms-0 me-2" type="checkbox" id="chk-overwrite-csv" checked>
-                    <label class="form-check-label fw-bold" for="chk-overwrite-csv">Overwrite CSV File (Clear Old)</label>
-                    <div class="text-white-50 small ms-4">Uncheck to append to existing list.</div>
-                </div>
-
-                <div class="d-grid gap-2">
-                    <button class="btn btn-secondary" id="btn-queue-send" onclick="printQueueCSV()">📄 Send to P-Touch CSV (Batch)</button>
-                    <hr class="border-secondary">
-                    <button class="btn btn-danger fw-bold" onclick="confirmClearQueueReq()">🗑️ Clear Queue</button>
-                    <hr class="border-secondary">
-                    <button class="btn btn-info text-dark fw-bold" onclick="findMultiSpoolFilaments()">🧵 Find Multi-Spool Filaments</button>
+                <div class="fcc-pq-panes">
+                    <div class="fcc-pq-listpane">
+                        <div class="fcc-pq-listhead">
+                            <span>In the print queue</span>
+                            <label class="fcc-pq-all" hidden><input type="checkbox" class="form-check-input" data-pq-all> All</label>
+                        </div>
+                        <div id="queue-empty-msg" class="text-center py-4" style="display:none;">
+                            Your print queue is empty.<br>Go add some spools! 🧶
+                        </div>
+                        <ul id="queue-list-items" class="list-group list-group-flush rounded border border-secondary"></ul>
+                    </div>
+                    <div class="fcc-pq-preview" data-pq-preview aria-live="polite"></div>
                 </div>
             </div>
-        </div>
-    </div>
-</div>
 
-<div class="modal fade" id="clearQueueConfirmModal" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
-        <div class="modal-content border-danger">
-            <div class="modal-header bg-danger text-white">
-                <h5 class="modal-title">⚠️ Clear Queue?</h5>
-                <button type="button" class="btn-close btn-close-white" onclick="closeClearConfirm()"></button>
-            </div>
-            <div class="modal-body bg-dark text-white text-center">
-                <p class="mb-4 fw-bold">Are you sure you want to delete all items?</p>
-                <div class="d-flex justify-content-center gap-2">
-                    <button class="btn btn-secondary" onclick="closeClearConfirm()">Cancel</button>
-                    <button class="btn btn-danger fw-bold" onclick="executeClearQueue()">Yes, Clear it!</button>
+            <div class="modal-footer bg-dark border-secondary fcc-pq-foot">
+                <button type="button" class="btn btn-outline-danger fw-bold" data-pq-clear>🗑️ Clear</button>
+                <button type="button" class="btn btn-outline-info fw-bold" onclick="findMultiSpoolFilaments()"
+                    title="Find filaments with more than one spool, to queue all their labels">🧵 Multi-spool…</button>
+                <span class="fcc-pq-grow"></span>
+                <div class="form-check form-switch fcc-pq-over" title="Off: Export adds to what the CSV files hold.">
+                    <input class="form-check-input" type="checkbox" id="chk-overwrite-csv" checked>
+                    <label class="form-check-label" for="chk-overwrite-csv">Overwrite</label>
                 </div>
+                <button type="button" class="btn btn-secondary fw-bold" id="btn-queue-send" onclick="printQueueCSV()"
+                    title="Writes the labels into P-touch's CSV files">📄 Export</button>
+                <button type="button" class="btn btn-primary fw-bold" id="btn-queue-print" data-pq-print>🖨️ Print</button>
             </div>
         </div>
     </div>

@@ -694,11 +694,18 @@
         const w = _w;
         _w = null;
         if (w.handle) w.handle.cleanup();
-        if (w.from && w.from.isConnected) { try { w.from.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        // The control to give the keyboard back to: the opener's own answer when it has one (the
+        // print queue window redraws its row under this window, so the button it opened from is
+        // drawn again: Group 70d.1), else the control it opened from.
+        let back = null;
+        if (typeof w.back === 'function') { try { back = w.back(); } catch (_) { back = null; } }
+        const to = back && back.isConnected ? back : (w.from && w.from.isConnected ? w.from : null);
+        if (to) { try { to.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
     }
 
     // opts: {id, host (a Bootstrap window it sits over), from (the control to give the keyboard
-    // back to)}. A place the print queue holds opens live; any other as a plan.
+    // back to), back (optional: answers that control at the close, for an opener that may have
+    // drawn it again meanwhile)}. A place the print queue holds opens live; any other as a plan.
     window.openPlaceLabels = function (opts) {
         const id = String((opts && opts.id) || '').trim();
         if (!id || _w || typeof window.mountOverlay !== 'function') return false;
@@ -716,7 +723,8 @@
             <div class="fcc-pl-foot" data-pl-foot></div>
         </div>`;
         const host = (opts && opts.host) || null;
-        _w = { id, live, host, from: (opts && opts.from) || document.activeElement, ms: null, shape: null, counts: {},
+        _w = { id, live, host, from: (opts && opts.from) || document.activeElement,
+            back: opts && typeof opts.back === 'function' ? opts.back : null, ms: null, shape: null, counts: {},
             spoolCounts: {}, pending: {}, seq: 0, chain: Promise.resolve(), open: new Set(), every: false,
             upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, printer: '', busy: false,
             gone: false, notice: '', error: '', pics: new Map(), handle: null };

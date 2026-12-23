@@ -290,8 +290,8 @@ SCRIPT_DRAWN = {
     # Group 69.1: the Unknown list's Archive lost spools window, the same way (its question's
     # ? is confirmActivePrint's, for its ids.overlay).
     "lost-archive": ("inv_lost_archive.js", "fccCornerHelpHtml('fcc-lost-archive'"),
-    # Group 70b.3: the print queue's Print labels window, the same way.
-    "label-print": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-print'"),
+    # Group 70b.3's Print labels window is part of the print queue window since Group 70d.1,
+    # whose ? is in its template (data-fcc-help="print-queue").
     # Group 70b.7: the question Cancel asks on a print job being printed, the same way.
     "label-stop": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-stop-question'"),
     # Group 70c: the kinds list opened over Edit Location, the same way.
