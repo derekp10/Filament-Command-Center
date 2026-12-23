@@ -62,6 +62,31 @@ Also shown at its picture walk, from 70c's calls not walked: the print window's 
 
 Claude's calls, shown at that walk: a tick on each row; what a scan does while a place's window is up (decided at the build, by the scanner rules); a place queued meanwhile refused in words; spool labels added in the window's order.
 
+## Progress (kept as the build goes; Derek, 2026-12-22: "document as they go")
+
+- **70d.2 server half: done**, `32b38bb2`. `label_sets.view` gives each label its default whatever
+  the entry's mode; preview lists every label (`members`); the queue's add takes a place's plan
+  whole and refuses one queued meanwhile (409 `queued_meanwhile`), one that prints nothing and one
+  gone, adding nothing else of that request; `POST /api/state/queue/counts` sets many labels of a
+  queued place at once; conftest's stand-in queue answers both as FCC does
+  (`tests/test_place_labels_70d.py`, `tests/test_own_the_queue_70.py`).
+- **70d.2 page half: committed, its page test next**, `651b66c0`. `inv_place_labels.js`
+  (`window.openPlaceLabels({id, host, from})`, live from the queue, a plan otherwise),
+  `inv_queue.js`'s `queueSend` / `flagQueuedLabels`, `inv_label_print.js`'s `labelPrinterFor` /
+  `labelPrintKeys`, the scan hook in processScan, the `place-labels` help. Not yet opened from
+  anywhere a person can press (70d.3 and 70d.1 wire it).
+- **Next:** `tests/test_place_labels_page_70d.py` (hermetic, the 70c page test's pattern: real
+  modules in `isolated_page`, FCC's real routes through Flask's test client), then 70d.3, 70d.1,
+  70d.4, 70d.5.
+- **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
+  `420e6b0e`, `007e5931`) runs from 2026-12-22 19:05: 4 reviewers by area, 4 verifiers. Each writes
+  its notes as it goes in the git-ignored `.captures/g70-review-2026-12-22/<area>/`
+  (`review-notes.md`, `verify-notes.md`); a relaunch reads them and goes on.
+- **Power cuts, 2026-12-20** (15:53, 16:19, 20:49): nothing of the branch lost; dev's
+  `data/print_tracker_latch.json` was left as 430 zero bytes (FCC reads it as no latched prints and
+  wrote a fresh one at its start). The cause is a buglist item: FCC's stores write a temp file and
+  rename it into place without flushing it to disk first.
+
 ## Files to touch (expected)
 
 `templates/components/modals_queue.html`, `static/js/modules/inv_queue.js`, `static/js/modules/inv_label_print.js`, `static/js/modules/inv_label_sets.js`, a new `static/js/modules/inv_place_labels.js` (the place's window, loaded once in `scripts.html`), `static/js/modules/help_texts.js`, `templates/components/modals_loc_mgr.html` and `inv_loc_mgr.js`, `templates/components/modals_config.html`, `inventory-hub/routes_state_pulse.py` and `label_sets.py` (the add that takes a plan whole), CLAUDE.md, and their tests (`tests/test_location_label_sets_page_70c.py`, `tests/test_label_*_70b*.py`, `tests/test_own_the_queue_70.py`, the help and contrast tests).
