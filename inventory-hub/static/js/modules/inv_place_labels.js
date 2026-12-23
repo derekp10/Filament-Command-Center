@@ -233,9 +233,11 @@
 
     function tile(key, picKey, what, title, cap) {
         const n = count(key);
+        // The picture first and the counts at the foot, so both line up across a row; a caption
+        // ("its own label") sits between them.
         return `<figure class="fcc-pl-tile${n ? '' : ' fcc-pl-off'}" title="${esc(title)}">`
-            + (cap ? `<div class="fcc-pl-tcap">${cap}</div>` : '')
             + `<span class="fcc-pl-pic" data-pl-pic="${esc(picKey)}" data-pl-alt="${esc(what)}"></span>`
+            + (cap ? `<div class="fcc-pl-tcap">${cap}</div>` : '')
             + `<figcaption>${qty(key, what)}</figcaption></figure>`;
     }
 
@@ -759,6 +761,7 @@
 .fcc-pl-head .fcc-help-corner { position:static; }
 /* On the yellow head, the ? reads dark, as on Bootstrap's yellow headers (global.css). */
 .fcc-pl-head .fcc-help-btn { color:#212529; }
+.fcc-pl-head .btn-close { opacity:.85; } .fcc-pl-head .btn-close:hover { opacity:1; }
 .fcc-pl-head .fcc-help-btn:hover { background:rgba(0, 0, 0, .12); }
 /* Leave these out in FCC's readable red on dark (#ff6b6b, Printer Status's ATTENTION): the
    app-wide outline red is 3.9:1 on a line's #2b3035. */
@@ -785,7 +788,8 @@
 .fcc-pl-pic { display:block; width:100%; min-height:3rem; }
 .fcc-pl-pic img { display:block; width:100%; background:#fff; border-radius:.2rem; }
 .fcc-pl-off .fcc-pl-pic img { opacity:.35; }
-.fcc-pl-tcap { font-size:var(--fcc-fs-small); font-weight:700; align-self:flex-start; color:#dee2e6; }
+.fcc-pl-tcap { font-size:var(--fcc-fs-small); font-weight:700; color:#dee2e6; }
+.fcc-pl-tile figcaption { margin-top:auto; }
 .fcc-pl-qty { display:inline-flex; align-items:center; gap:.35rem; }
 .fcc-pl-n { min-width:2rem; text-align:center; font-weight:700; }
 .fcc-pl-off .fcc-pl-n { color:#adb5bd; }
