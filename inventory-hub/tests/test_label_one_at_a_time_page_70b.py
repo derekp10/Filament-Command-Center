@@ -134,8 +134,8 @@ def _jobs(page, jobs):
 
 
 def _answer(page, job):
-    """FCC's answer to the next job action, and its job list from then on."""
-    page.evaluate("(job) => { window.__ans.act.body.job = job; window.__ans.jobs.body.jobs = [job]; }", job)
+    """FCC's answer to the next job action, and its job list from that action on."""
+    page.evaluate("(job) => { window.__ans.act.body.job = job; window.__ans.act.jobs = [job]; }", job)
 
 
 def _ask(page, jid=None):

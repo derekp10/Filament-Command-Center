@@ -569,9 +569,23 @@
             }
         }
         render();
-        const main = w.handle.panel.querySelector('[data-pl-main]');
-        if (main && !main.disabled) { try { main.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        if (mode !== 'live') handMain(w);
         readSpools(w);
+    }
+
+    // A plan hands the keyboard to its main button (🖨️ Add N labels to the queue, or 🖨️ Print N
+    // labels now) once its labels are read, unless the person put it somewhere meanwhile; the
+    // second Enter of a double press on the button that opened the window does nothing there
+    // (inv_core.js's fccKeyQuietUntil): it queued the labels, or printed them, before anyone had
+    // read them. A queued place's window keeps the keyboard on the window itself: its only main
+    // button is Done.
+    function handMain(w) {
+        const main = w.handle.panel.querySelector('[data-pl-main]');
+        const a = document.activeElement;
+        if (!main || main.getAttribute('aria-disabled') === 'true') return;
+        if (a && a !== document.body && a !== w.handle.panel && a !== w.from && a.isConnected) return;
+        w.quietUntil = typeof window.fccKeyQuietUntil === 'function' ? window.fccKeyQuietUntil() : 0;
+        try { main.focus({ preventScroll: true }); } catch (_) { /* noop */ }
     }
 
     // A queued place's counts follow FCC's queue (another window's change, the poll).
@@ -778,7 +792,7 @@
             spoolCounts: {}, pending: {}, seq: 0, chain: Promise.resolve(), open: new Set(), every: false,
             kept: new Set(), also: {},      // labels taken to ×0 here with −; FCC's other places counting each
             upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, printer: '', busy: false,
-            gone: false, notice: '', error: '', pics: new Map(), handle: null };
+            gone: false, notice: '', error: '', pics: new Map(), handle: null, quietUntil: 0 };
         const w = _w;
         w.handle = window.mountOverlay({
             id: 'fcc-place-labels', content: html, tier: 'standard', host: host || undefined, trapTab: true,
@@ -786,6 +800,13 @@
         });
         if (!w.handle) { _w = null; return false; }
         w.handle.panel.addEventListener('click', onClick);
+        w.handle.panel.addEventListener('keydown', (e) => {
+            if (!e.target || !e.target.closest || !e.target.closest('[data-pl-foot]')) return;
+            if (typeof window.fccQuietKey === 'function') window.fccQuietKey(e, w.quietUntil);
+        });
+        // It opens under the pointer: the second press of a double click on whatever opened it
+        // reaches nothing in it (Group 62.3's rule).
+        if (typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
         w.handle.panel.addEventListener('toggle', (e) => {
             if (e.target && e.target.matches && e.target.matches('[data-pl-ups]') && _w === w) w.upsOpen = e.target.open;
         }, true);

@@ -401,6 +401,8 @@ def test_a_location_reads_as_its_id_and_name_on_a_desktop_and_id_dash_name_on_a_
     assert page.locator(SHELF + " .fcc-q-t .fcc-q-sub").inner_text() == "Shelf"
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_function(f"() => getComputedStyle(document.querySelector('{SHELF} .fcc-q-t')).display === 'none'")
+    # The window draws itself again for a phone a moment after the resize (its preview goes).
+    page.wait_for_function("(s) => document.querySelector(s).hidden === true", arg=PREVIEW)
     assert page.locator(SHELF + " .fcc-q-w").inner_text() == "SHELF-1 — Shelf"
     # Its buttons are a line of their own under its words, ❌ at the right.
     words = page.locator(pick("location:SHELF-1")).bounding_box()

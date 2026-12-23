@@ -153,7 +153,9 @@ def test_print_sends_what_its_window_showed_and_draws_again_when_the_queue_moved
     assert page.locator(GO).inner_text() == "🖨️ Print 2 labels"
     assert page.locator(PREVIEW + " .fcc-pq-step-n").inner_text() == "1 of 2"
     _line_is(page, "BOX-1", _view("BOX-1")["summary"])
-    # Pressed again, it prints what it shows now.
+    # Pressed again, it prints what it shows now (a press under 700 ms after the refused one is
+    # the second of a double click, whose labels nobody has read yet).
+    page.wait_for_timeout(750)
     page.wait_for_selector(GO + ":not([aria-disabled])")
     page.locator(GO).click()
     page.wait_for_function("(s) => document.querySelector(s).getAttribute('data-pq-held') === '1'", arg=BOX)

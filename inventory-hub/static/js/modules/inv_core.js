@@ -358,6 +358,32 @@ window.armedClick = armedClick;
     };
 })();
 
+// --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
+// A window opened by a key may hand the keyboard to a button of its own (🖨️ Print, 🖨️ Add N
+// labels): the second Enter or Space of a double press on the button that opened it then
+// pressed that one, and printed the whole print queue. As it hands the keyboard over, such a
+// window asks `window.fccKeyQuietUntil()`: the time (Date.now()) until which a key on that
+// button does nothing, QUESTION_ARM_MS after the last Enter or Space anywhere, 0 with none.
+// `window.fccQuietKey(e, until)`: whether this keydown is one to hold then (a person's Enter
+// or Space, never a scan's), its press stopped.
+(() => {
+    let last = -Infinity;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') last = Date.now();
+        }, true);
+    }
+    window.fccKeyQuietUntil = () => (Number.isFinite(last) ? last + QUESTION_ARM_MS : 0);
+    window.fccQuietKey = (e, until) => {
+        if (!e || (e.key !== 'Enter' && e.key !== ' ') || !(Date.now() < until)) return false;
+        const scan = e.key === 'Enter' ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
+            : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
+        if (scan) return false;
+        e.preventDefault();
+        return true;
+    };
+})();
+
 // --- A QUESTION HOLDS SCANS WHILE IT IS UP (Group 66) ---
 // processScan brings every scan to the open question on top (window._fccOpenMoveQuestion,
 // the registry Group 40.3 made for the move questions): the question's own

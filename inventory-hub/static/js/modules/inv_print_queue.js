@@ -47,6 +47,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const PREVIEW_TIMEOUT_MS = 60000;
     const PRINT_TIMEOUT_MS = 30000;
     const MAX_PREVIEW = 200;            // label_sources.MAX_PREVIEW
+    const DOUBLE_PRESS_MS = 700;
+    const SLID_MS = 400;                // a press this soon after the rows slid was aimed at another row
     const MAX_COPIES = 10;              // print_queue_store.MAX_COPIES
     const MM_REM = 0.7;                 // a label 0.7rem a millimetre, as the print window drew it
     const NARROW_Q = '(max-width: 767.98px)';
@@ -107,7 +109,13 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         drawSeq: 0,
         drawing: new Set(),
         drawError: '',
+        drawFailed: '',             // the words the last failed drawing said, gone with the next that works
         drawTimer: null,
+        again: new Set(),           // keys put back while the job that printed them is still open
+        againOut: new Set(),        // ↻ Print again presses on their way
+        placeOf: {},                // type -> the keys in order, the ones that left kept in place
+        quietUntil: 0,              // no person's Enter or Space on Print before this
+        printPressAt: 0,
         done: new Map(),            // key -> {item, jobId}: printed since the window opened
         lastItems: new Map(),       // key -> item, the queued rows drawn last
         drawnByType: {},            // type -> the keys drawn last, in order (a printed row keeps its place)
@@ -161,14 +169,21 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     // A row whose label left the queue printed: kept, ✓ printed, with ↻ Print again.
     //  (1) a label taken off copy by copy by a job printing it the printer's own way (`follows`)
     //      while that job is open, once a copy of it printed or is under way (Group 70b.7);
-    //  (2) every label of a job that printed since the window opened (FCC's job list).
+    //  (2) every label a job that ended since the window opened printed (FCC's job list), a
+    //      stopped one's too: whichever of the queue and the jobs the page read first.
     // A row this page took off itself (❌, 🗑️ Clear, 📄 Export) never stays; one back in the
     // queue is a queued row again.
     const jobLabelKeys = (job) => {
         const out = [];
         const seen = new Set();
+        const dc = Array.isArray(job.done_copies) ? job.done_copies : [];
         (Array.isArray(job.labels) ? job.labels : []).forEach((l) => {
             if (!l) return;
+            // What the job printed of it, copy by copy: one left out of the job, or that its
+            // stop took off unprinted, never reads ✓ printed. An older job says nothing of its
+            // copies: all of it, when the job ended as printed.
+            const d = dc.find((x) => x && x.key === `${typeOf(l)}:${l.id}`);
+            if (d ? !(d.printed > 0) : job.state !== 'printed') return;
             let key;
             let item;
             if (l.type === 'part') {
@@ -188,7 +203,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     };
 
     function noteDone(live) {
-        Array.from(S.done.keys()).forEach((k) => { if (live.has(k)) S.done.delete(k); });
+        // Back in the print queue: a person asked for it again, so it is ticked.
+        Array.from(S.done.keys()).forEach((k) => { if (live.has(k)) { S.done.delete(k); S.off.delete(k); S.again.add(k); } });
         const takenHere = (k) => typeof window.queueWasTakenOffHere === 'function' && window.queueWasTakenOffHere(k);
         S.lastItems.forEach((item, k) => {
             if (live.has(k) || S.done.has(k) || takenHere(k)) return;
@@ -201,7 +217,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const j = J();
         if (!j || !S.jobsAtOpen) return;
         j.jobs().forEach((job) => {
-            if (!job || job.state !== 'printed' || S.jobsAtOpen.has(job.id)) return;
+            if (!job || OPEN_STATES.includes(job.state) || S.jobsAtOpen.has(job.id)) return;
             jobLabelKeys(job).forEach(({ key, item }) => {
                 if (live.has(key) || S.done.has(key) || takenHere(key)) return;
                 S.done.set(key, { item: S.lastItems.get(key) || item, jobId: job.id });
@@ -219,7 +235,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         GROUPS.forEach(([type, word]) => {
             const rows = [];
             its.forEach((item, index) => { if (typeOf(item) === type) rows.push({ key: keyOf(item), item, index, done: null }); });
-            const prev = S.drawnByType[type] || [];
+            const prev = S.placeOf[type] || [];
             Array.from(S.done.entries())
                 .filter(([key, d]) => !live.has(key) && typeOf(d.item) === type)
                 .map(([key, d]) => ({ key, item: d.item, index: -1, done: d, at: prev.includes(key) ? prev.indexOf(key) : rows.length }))
@@ -259,9 +275,18 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return `<span class="fcc-pq-line2 fcc-pq-sum">${esc(slots ? `Its label and its ${slots} slots' labels` : 'Its own label')}</span>`;
     }
 
-    // A queued place that prints nothing: every label of it at ×0, or a place no longer in the
-    // locations file. Its row reads dimmed, and no other does (Derek at 70c's picture walk, (b)).
+    // Why a spool's or a filament's label can't print: its record is no longer there, as FCC
+    // said when it drew the queue's labels ('' while it is).
+    const goneOf = (item) => {
+        const c = typeOf(item) === 'location' ? null : S.cache.get(keyOf(item));
+        return (c && c.gone) || '';
+    };
+
+    // A queued row that prints nothing: a place whose every label is at ×0 or that left the
+    // locations file, a spool or a filament no longer in Spoolman. Its row reads dimmed, and no
+    // other does (Derek at 70c's picture walk, (b)).
     function printsNothing(item) {
+        if (goneOf(item)) return true;
         if (typeOf(item) !== 'location' || (item.mode !== 'label' && item.mode !== 'set')) return false;
         const view = (window.labelSets || {})[String(item.id)];
         return !!view && typeof view === 'object' && (!!view.gone || view.prints === 0);
@@ -271,7 +296,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const type = typeOf(item);
         if (type === 'location') {
             const id = String(item.id);
-            const name = locName(id);
+            // FCC's own name for it, sent with its labels; the page's location list may be older,
+            // or not read yet.
+            const view = (window.labelSets || {})[id];
+            const own = view && Array.isArray(view.members)
+                ? view.members.find((m) => m && String(m.key).toUpperCase() === `LOCATION:${id.toUpperCase()}`) : null;
+            const name = own && own.name && String(own.name).toUpperCase() !== id.toUpperCase() ? String(own.name) : locName(id);
             const idHtml = keepWhole(esc(id));
             const nameHtml = name ? esc(name) : '';
             return `<span class="fcc-q-words"><span class="fcc-q-pin" aria-hidden="true">📍</span><span class="fcc-queue-text">`
@@ -296,7 +326,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
         const icon = swatch || `<span class="fcc-q-pin" aria-hidden="true">${type === 'filament' ? '🧬' : '🧵'}</span>`;
         return `<span class="fcc-q-words">${icon}<span class="fcc-queue-text"><span class="text-info fw-bold">#${esc(item.id)}</span>`
-            + `${head ? ` ${esc(head)}` : ''}</span></span>${sub ? `<span class="fcc-pq-line2">${esc(sub)}</span>` : ''}`;
+            + `${head ? ` ${esc(head)}` : ''}</span></span>${sub ? `<span class="fcc-pq-line2">${esc(sub)}</span>` : ''}`
+            + `${!done && goneOf(item) ? `<span class="fcc-pq-line2 fcc-pq-warn">${esc(`It's ${goneOf(item)}, so it won't print.`)}</span>` : ''}`;
     }
 
     function copiesHtml(item, name) {
@@ -407,6 +438,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         });
         S.drawnByType = {};
         groups.forEach(({ type, rows: rs }) => { S.drawnByType[type] = rs.map((r) => r.key); });
+        // A key that left keeps its place: its job may be read as printed only a moment later.
+        GROUPS.forEach(([type]) => {
+            const now = (S.drawnByType[type] || []).slice();
+            (S.placeOf[type] || []).forEach((k, i) => { if (!now.includes(k)) now.splice(Math.min(i, now.length), 0, k); });
+            S.placeOf[type] = now;
+        });
         const order = parts.map((p) => p.id).join('\u0001');
         if (order !== S.order || list.children.length !== parts.length) {
             list.innerHTML = parts.map((p) => p.html).join('');
@@ -456,7 +493,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     function paintTicks() {
         const held = heldKeys();
         // A key a job held and holds no more stays unticked: Print never grows by itself.
-        S.wasHeld.forEach((k) => { if (!held.has(k)) S.off.add(k); });
+        S.wasHeld.forEach((k) => { if (!held.has(k) && !S.again.delete(k)) S.off.add(k); });
         S.wasHeld = held;
         document.querySelectorAll('#queue-list-items [data-pq-tick]').forEach((c) => {
             const k = c.getAttribute('data-pq-tick');
@@ -502,7 +539,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const tape = `about ${cm.toFixed(1)} cm of tape plus the printer's blank lead-in`
                 + (sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : '');
             const heldN = printCount(keys.filter((k) => held.has(k)).flatMap(labelsOf));
-            if (!allN) words = 'Nothing to print.';
+            if (!allN && S.drawError && keys.some((k) => !S.cache.has(k))) words = "The labels couldn't be drawn, so none can be printed yet.";
+            else if (!allN) words = 'Nothing to print.';
             else if (heldN === allN) words = allN === 1 ? 'The one label here is in a print job now.' : `All ${countWords(allN)} are in a print job now.`;
             else if (onN === allN) words = `${countWords(allN)}, ${tape}.`;
             else if (onN) words = `${onN} of ${countWords(allN)} ticked, ${tape}. The others stay in the print queue.`;
@@ -519,14 +557,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const text = n ? `🖨️ Print ${countWords(n)}` : '🖨️ Print';
         if (go.textContent !== text) go.textContent = text;
         const drawing = keys.some((k) => S.drawing.has(k));
-        const off = S.busy || drawing || !n || !S.printer;
+        // A label whose record is gone prints nothing, but Print takes it off the print queue.
+        const goneOnly = !n && keys.some((k) => { const c = S.cache.get(k); return !!c && !!(c.gone || (c.set && c.set.gone)); });
+        const off = S.busy || drawing || (!n && !goneOnly) || !S.printer;
         // aria-disabled, never disabled: the keyboard stays on it (a press does nothing).
         if (off) go.setAttribute('aria-disabled', 'true'); else go.removeAttribute('aria-disabled');
         const allHeld = !!drawnKeys().length && heldKeys().size === drawnKeys().length;
         go.title = S.busy ? 'Sending the labels to the printer…'
             : drawing ? 'Drawing the labels as they print…'
             : (!drawnKeys().length ? 'Nothing to print yet.'
-                : (!n ? (allHeld ? 'Every label here is being printed now.' : 'Tick a label to print it.')
+                : (!n && !goneOnly ? (allHeld ? 'Every label here is being printed now.'
+                    : S.drawError && keys.some((k) => !S.cache.has(k)) ? "The labels couldn't be drawn yet." : 'Tick a label to print it.')
                     : (!S.printer ? 'Pick a label printer first.' : 'Sends the ticked labels to the printer.')));
     }
 
@@ -538,12 +579,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (tone) line.dataset.tone = tone; else delete line.dataset.tone;
     }
 
-    // After a draw or a refusal the keyboard goes to Print, only while it is nowhere (the
-    // page, or the window itself): never taken from where the person moved it.
+    // Once the window has drawn what the person asked for (it opened, a look picked, a
+    // refusal), the keyboard goes to Print, only while it is nowhere (the page, or the window
+    // itself): never taken from where the person moved it. Print prints the queue, so the second
+    // Enter of a double press on 🛒 Queue does nothing there (onKey; inv_core.js's
+    // fccKeyQuietUntil): it printed every label in it.
     function focusPrint() {
         const go = q('[data-pq-print]');
         const a = document.activeElement;
-        if (go && go.getAttribute('aria-disabled') !== 'true' && (!a || a === document.body || a === modal())) focus(go);
+        if (!go || go.getAttribute('aria-disabled') === 'true' || !(!a || a === document.body || a === modal())) return;
+        S.quietUntil = typeof window.fccKeyQuietUntil === 'function' ? window.fccKeyQuietUntil() : 0;
+        focus(go);
     }
 
     function paintPrinter() {
@@ -558,13 +604,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         // The options are drawn again only when the list changed: drawing them closes a
         // dropdown the person has open.
         const sig = printers ? list.map((p) => `${p.id}\u0001${p.name}`).join('\u0002') : '\u0003';
+        // A pick typed by its letter waits to be judged (fccGuardDropdowns): a read of the jobs
+        // meanwhile leaves the dropdown the person is on as it is.
+        const theirs = sel.dataset.sig === sig && document.activeElement === sel;
         if (sel.dataset.sig !== sig) {
             sel.dataset.sig = sig;
             const first = !printers ? 'Reading the label printers…' : (list.length ? 'Pick a printer…' : 'No label printer yet');
             sel.innerHTML = `<option value="">${esc(first)}</option>`
                 + list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
         }
-        sel.value = S.printer || '';
+        if (!theirs) sel.value = S.printer || '';
         sel.disabled = !list.length;
         let words;
         let tone = '';
@@ -614,13 +663,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const go = q('[data-pq-print]');
         if (!go || go.getAttribute('aria-disabled') === 'true' || S.busy || !S.printer) return;
         if (tickedKeys().some((k) => S.drawing.has(k))) return;
+        // The second press of a double press, after FCC refused the first as `changed` and the
+        // labels were drawn again: nobody has read them yet.
+        if (Date.now() - S.printPressAt < DOUBLE_PRESS_MS) return;
+        const pressAt = Date.now();
         const j = J();
         if (!j) return;
         // The ticked keys FCC drew, and a key with no picture (its record is gone: FCC takes it
         // off the print queue when the helper takes the job, as ever); never one a job holds.
         const keys = tickedKeys().filter((k) => S.cache.has(k));
         const n = printCount(keys.flatMap(labelsOf));
-        if (!keys.length || (!n && !keys.some((k) => (S.cache.get(k) || {}).gone))) return;
+        if (!keys.length || (!n && !keys.some((k) => { const c = S.cache.get(k) || {}; return c.gone || (c.set && c.set.gone); }))) return;
         const printer = S.printer;
         const pname = ((j.printers() || []).find((p) => p.id === printer) || {}).name || 'the label printer';
         const shown = shownOf(keys);
@@ -630,7 +683,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         let data = null;
         let answered = false;
         try {
-            const res = await post('/api/label_jobs', { printer, keys, shown, look: S.look || undefined }, PRINT_TIMEOUT_MS);
+            // In the look the window drew them in: FCC's Label look setting can have changed since.
+            const res = await post('/api/label_jobs', { printer, keys, shown, look: S.look || S.lookSeen || undefined }, PRINT_TIMEOUT_MS);
             answered = true;
             data = await res.json().catch(() => null);
         } catch (_) {
@@ -639,6 +693,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         S.busy = false;
         if (data && data.success === true && Array.isArray(data.jobs)) {
             j.remember(printer);
+            keys.forEach((k) => S.again.delete(k));
             const clean = !(Array.isArray(data.not_queued) && data.not_queued.length)
                 && !(Array.isArray(data.in_job) && data.in_job.length);
             toast(data.msg || `Sent to “${pname}”.`, clean ? 'success' : 'warning', clean ? 4000 : 7000);
@@ -656,9 +711,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
                 const sets = typeof window.readLabelSets === 'function' ? window.readLabelSets() : null;
                 if (sets && typeof sets.then === 'function') await sets.catch(() => {});
                 if (!S.open) return;
-                S.cache.clear();
-                S.keySeq.clear();
-                await refresh();
+                S.printPressAt = pressAt;
+                forgetDrawings();
+                await refresh(true);
                 if (S.open) say(data.msg, 'warn');
                 return;
             }
@@ -692,12 +747,23 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return `${look}|${v.gone ? 'gone' : v.members.filter((m) => (m.count | 0) > 0).map((m) => m.key).sort().join(',')}`;
     }
 
+    // Every drawing forgotten, the ones on their way too: their answers are dropped (keySeq),
+    // so a key left in `drawing` would keep Print off for good. A printed row keeps the picture
+    // it printed with.
+    function forgetDrawings() {
+        Array.from(S.cache.keys()).forEach((k) => { if (!S.done.has(k)) S.cache.delete(k); });
+        S.keySeq.clear();
+        S.drawing.clear();
+    }
+
     function refreshSoon(ms) {
         clearTimeout(S.drawTimer);
         S.drawTimer = setTimeout(() => { refresh(); }, ms == null ? 250 : ms);
     }
 
-    async function refresh() {
+    // `asked`: the window opened, a look picked, a refusal: Print has the keyboard once they are
+    // drawn. A label queued meanwhile is drawn without taking it.
+    async function refresh(asked) {
         if (!S.open) return;
         const keys = drawnKeys();
         const want = keys.filter((k) => { const c = S.cache.get(k); return !(c && c.sig === sigOf(k)) && !S.drawing.has(k); });
@@ -725,8 +791,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (data.look === 'r' || data.look === 'copy') {
                 S.lookSeen = data.look;
                 const sel = q('[data-pq-look]');
-                if (sel && !S.look) sel.value = data.look;
+                if (sel && !S.look && document.activeElement !== sel) sel.value = data.look;
             }
+            // The words of a drawing that failed go with the next one that works.
+            const line = q('[data-pq-notice]');
+            if (S.drawFailed && line && line.textContent === S.drawFailed) say('');
+            S.drawFailed = '';
             const sets = data.sets && typeof data.sets === 'object' ? data.sets : {};
             const gone = Array.isArray(data.gone) ? data.gone : [];
             want.forEach((k) => {
@@ -745,10 +815,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             S.drawError = (data && typeof data.msg === 'string' && data.msg)
                 || (answered ? "FCC's answer couldn't be read, so the labels couldn't be drawn. Close this window and open it again in a moment."
                     : "FCC didn't answer, so the labels couldn't be drawn. Close this window and open it again in a moment.");
+            S.drawFailed = S.drawError;
             say(S.drawError, 'warn');
         }
         render();
-        focusPrint();
+        if (asked) focusPrint();
         // A key that changed while it was being drawn is drawn again.
         if (drawnKeys().some((k) => { const c = S.cache.get(k); return c && c.sig !== sigOf(k) && !S.drawing.has(k); })) refreshSoon();
     }
@@ -777,6 +848,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const item = itemOf(key) || (S.done.get(key) || {}).item || null;
         const name = liveWords || (item ? storedText(item) : '');
         return { id: type === 'filament' ? `filament #${key.slice(9)}` : `#${key.slice(6)}`, name };
+    }
+
+    // How many of a printed row's label its job printed, or null when FCC doesn't say.
+    function printedOf(key, lab) {
+        const job = J() ? J().jobs().find((x) => x && x.id === (S.done.get(key) || {}).jobId) : null;
+        if (!job) return null;
+        const d = Array.isArray(job.done_copies) ? job.done_copies.find((x) => x && x.key === lab.key) : null;
+        if (d) return Number(d.printed) || null;
+        const l = (Array.isArray(job.labels) ? job.labels : []).find((x) => x && `${typeOf(x)}:${x.id}` === lab.key);
+        return l ? (Number(l.copies) > 1 ? Number(l.copies) : 1) : null;
     }
 
     function previewHtml(key, inline) {
@@ -808,7 +889,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const lab = labels[i];
         const cap = capOf(lab, key);
         const mm = Number(lab.length_mm);
-        const n = copiesOfLabel(lab);
+        const done = S.done.has(key);
+        const n = done ? printedOf(key, lab) : copiesOfLabel(lab);
         const png = typeof lab.png === 'string' && PNG.test(lab.png) ? lab.png : '';
         const width = Number.isFinite(mm) && mm > 0 ? ` style="width:${(mm * MM_REM).toFixed(2)}rem"` : '';
         const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${cap.id}`)}"${width}>` : '';
@@ -820,10 +902,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             notes.push(missing.length === 1 ? `${chars} isn't in the label's font, so it prints as ?.`
                 : `${chars} aren't in the label's font, so they print as ?.`);
         }
-        const done = S.done.has(key);
         const capHtml = `<div class="fcc-pq-cap"><span class="fcc-pq-cap-id">${keepWhole(esc(cap.id))}</span>`
             + `${Number.isFinite(mm) ? `<span class="fcc-pq-cap-mm">${esc(String(Math.round(mm)))} mm</span>` : ''}`
-            + `<span class="fcc-pq-cap-n"${n === 0 ? ' data-zero="1"' : ''}>×${n}</span></div>`
+            + `${n == null ? '' : `<span class="fcc-pq-cap-n"${n === 0 ? ' data-zero="1"' : ''}>×${n}</span>`}</div>`
             + `${cap.name ? `<div class="fcc-pq-cap-name">${esc(cap.name)}</div>` : ''}`;
         const steps = labels.length > 1
             ? `<div class="fcc-pq-steps"><button type="button" class="btn btn-sm btn-outline-light" data-pq-step="-1" aria-label="The label before"${i === 0 ? ' aria-disabled="true"' : ''}>‹</button>`
@@ -857,7 +938,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (S.picked === key && narrow() && !(opts && opts.keep)) S.picked = null;   // a phone folds it again
         else if (S.picked !== key) { S.picked = key; S.step = 0; }
         render();
-        if (opts && opts.focus) focus(btnFor(key, '[data-pq-pick]'));
+        if (opts && opts.focus) {
+            focus(btnFor(key, '[data-pq-pick]'));
+            const r = rowFor(key);
+            if (r && typeof r.scrollIntoView === 'function') r.scrollIntoView({ block: 'nearest' });
+        }
     }
 
     function stepBy(d) {
@@ -915,6 +1000,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     }
 
     async function printAgain(key, btn) {
+        if (S.againOut.has(key)) return;           // the second press of a double Enter
+        S.againOut.add(key);
+        try { await putBack(key, btn); } finally { S.againOut.delete(key); }
+    }
+
+    async function putBack(key, btn) {
         const d = S.done.get(key);
         if (!d) return;
         const item = d.item;
@@ -1009,9 +1100,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (sel.value !== 'r' && sel.value !== 'copy') return;
             S.look = sel.value;
             say('');
-            S.cache.clear();
-            S.keySeq.clear();
-            refresh();
+            forgetDrawings();
+            refresh(true);
         }
     }
 
@@ -1063,10 +1153,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (clr) { askClear(clr); }
     }
 
-    // The arrows on a row's words: up and down pick the next row, left and right step its labels.
+    // The second key of a double press as the keyboard is handed to Print (focusPrint), and the
+    // arrows on a row's words: up and down pick the next row, left and right step its labels.
     function onKey(e) {
         const t = e.target;
-        if (!t || !t.matches || !t.matches('#queue-list-items [data-pq-pick]')) return;
+        if (!t || !t.matches) return;
+        if (t.matches('[data-pq-print]')) {
+            if (typeof window.fccQuietKey === 'function') window.fccQuietKey(e, S.quietUntil);
+            return;
+        }
+        if (!t.matches('#queue-list-items [data-pq-pick]')) return;
         if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (typeof window.fccShortcutsUp === 'function' && window.fccShortcutsUp()) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1080,10 +1176,38 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
     }
 
+    // The print jobs are above the list, and their lines come and go as they print: the rows
+    // slide under the pointer. A press on the list that starts under SLID_MS after such a slide
+    // (`window.fccSlidMs` when a number: the tests') does nothing, or a − or a tick meant for one
+    // label landed on the label that took its place.
+    function watchSlides(m) {
+        const box = document.getElementById('queue-label-jobs');
+        if (!box || typeof ResizeObserver !== 'function') return;
+        let height = null;
+        let slidAt = -Infinity;
+        let deaf = false;
+        new ResizeObserver(() => {
+            const now = box.getBoundingClientRect().height;
+            if (S.open && height !== null && Math.abs(now - height) > 4) slidAt = Date.now();
+            height = now;
+        }).observe(box);
+        m.addEventListener('pointerdown', (e) => {
+            const ms = typeof window.fccSlidMs === 'number' ? window.fccSlidMs : SLID_MS;
+            deaf = Date.now() - slidAt < ms && !!(e.target && e.target.closest && e.target.closest('#queue-list-items'));
+        }, true);
+        m.addEventListener('click', (e) => {
+            if (!deaf || !e.detail) return;         // a key's click is no press of the pointer
+            deaf = false;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }, true);
+    }
+
     function wire() {
         const m = modal();
         if (!m || m._pqWired) return;
         m._pqWired = true;
+        watchSlides(m);
         m.addEventListener('change', onChange);
         m.addEventListener('click', onClick);
         m.addEventListener('keydown', onKey);
@@ -1107,8 +1231,14 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         S.drawing.clear();
         S.drawSeq += 1;
         S.drawError = '';
+        S.drawFailed = '';
         S.done.clear();
         S.lastItems = new Map(items().map((i) => [keyOf(i), i]));
+        S.again.clear();
+        S.againOut.clear();
+        S.placeOf = {};
+        S.quietUntil = 0;
+        S.printPressAt = 0;
         S.jobsAtOpen = null;
         S.awaitRead = true;
         S.order = '';
@@ -1131,7 +1261,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             S.open = true;
             render();
             paintPrinter();
-            refresh();
+            refresh(true);
         });
         // Once it is fully shown the list is drawn with what the page knows: an answer that
         // came while it faded in (a set's view, read as it opens) is drawn now (Group 70c).
@@ -1151,12 +1281,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         document.addEventListener('fcc:label-jobs-read', () => {
             if (!S.open) return;
             const j = J();
+            let first = false;
             if (j && S.awaitRead && !j.readFailed() && j.printers() !== null) {
                 S.awaitRead = false;
                 S.jobsAtOpen = new Set(j.jobs().filter((x) => x && !OPEN_STATES.includes(x.state)).map((x) => x.id));
+                first = true;
             }
             paintPrinter();
             render();
+            // The page's first look at the printers can come after the labels are drawn: Print was
+            // off for want of one, so it takes the keyboard now (at the opening's read only).
+            if (first) focusPrint();
         });
         let resizeTimer = null;
         if (typeof window.addEventListener === 'function') {
@@ -1238,10 +1373,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-sum { color:#6edff6; font-weight:700; }
 #queueModal .fcc-pq-wait { color:#ced4da; }
 #queueModal .fcc-pq-warn { color:#ffda6a; }
-/* A place that prints nothing: its ID and name dimmed, its line saying why. */
+/* ❌ in FCC's readable red on dark (#ff6b6b), as in a place's window: the app-wide outline red is
+   3.86:1 on the picked row. */
+#queueModal .fcc-queue-row .btn-outline-danger { color:#ff6b6b; border-color:#ff6b6b; }
+#queueModal .fcc-queue-row .btn-outline-danger:hover { color:#212529; background:#ff6b6b; border-color:#ff6b6b; }
+/* A row that prints nothing: its words dimmed, its line saying why. */
+#queueModal .fcc-queue-row[data-pq-nothing] .fcc-queue-text,
+#queueModal .fcc-queue-row[data-pq-nothing] .text-info,
 #queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-id,
 #queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-w,
-#queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-sub { color:#adb5bd; }
+#queueModal .fcc-queue-row[data-pq-nothing] .fcc-q-sub { color:#adb5bd !important; }
 #queueModal .fcc-queue-swatch { display:inline-flex; flex-shrink:0; width:var(--fcc-q-step); }
 #queueModal .fcc-q-btnrow { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.4rem;
     margin:0 0 0 auto; flex:0 0 auto; }

@@ -885,7 +885,7 @@ const _adoptQueue = (items, revText, setsFrom) => {
 };
 
 // Group 70c: what each location set in the queue prints, as FCC works it out: the `sets` of
-// every queue answer, and GET /api/state/queue/sets while 🛒 Queue or 🖨️ Print labels… is
+// every queue answer, and GET /api/state/queue/sets while 🛒 Queue or a place's window is
 // up. A set's view: {mode, members: [{key, kind, id, slot, name, type, rel, depth, count,
 // changed, also}], prints, gone, summary}. While FCC can't read the locations file its words
 // are shown (`_setsUnread`) and the last views kept. Answers true when anything changed.

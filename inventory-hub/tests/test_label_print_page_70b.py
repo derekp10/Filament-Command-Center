@@ -32,22 +32,14 @@ from test_scanner_safe_dialogs_61_js import TYPE_BOX_JS
 # The rest of Bootstrap's rules this window uses (the harness's stand-in has none of them): its
 # column, without which the window's fixed height lets its foot run under what follows it on the
 # page, and the grounds its words are read on (its yellow title bar, its dark body and foot).
-WINDOW_RULES = (".modal-content{display:flex;flex-direction:column} .modal-body{flex:1 1 auto} "
-                ".modal-header,.modal-footer{flex-shrink:0} .bg-warning{background-color:#ffc107!important} "
-                ".bg-dark{background-color:#212529!important} .text-white{color:#fff!important} "
-                ".text-dark{color:#212529!important}")
-
-
 def window_page(isolated_page, queue=QUEUE, printers=(PRINTERS[0],), **kw):
     """🛒 Queue's page (queue_page), with one label printer unless told otherwise."""
-    page = queue_page(isolated_page, queue, printers, **kw)
-    page.add_style_tag(content=WINDOW_RULES)
-    return page
+    return queue_page(isolated_page, queue, printers, **kw)
 
 
 @pytest.fixture
 def board(isolated_page):
-    """🛒 Queue open on #57, #58 and SHELF-1, with two label printers, and Settings' section."""
+    """🛒 Queue open on #57, #58 and SHELF-1, with two label printers."""
     return window_page(isolated_page, QUEUE, PRINTERS)
 
 
@@ -74,12 +66,6 @@ def _makes(page, labels=QUEUE, hold=False):
 
 def _refuses(page, status, body):
     page.evaluate("([status, body]) => { window.__ans.make = { status, body }; }", [status, body])
-
-
-def _unreadable(root):
-    """What can't be read under `root`, less the rows' ❌: on an emoji-only button the guard
-    scores the button's own text colour, which the emoji isn't drawn in."""
-    return [o for o in contrast_offenders(root) if o.get("text", "").strip() != "❌"]
 
 
 # --- the window prints the queue (Group 70d.1: the old 🖨️ Print labels… window's rules) ------
@@ -303,6 +289,8 @@ def test_a_gone_label_is_named_and_never_counted(isolated_page):
     page.evaluate("""() => { window.__ans.preview.body.labels = window.__LABELS.slice(0, 1);
         window.__ans.preview.body.gone = [{ key: 'spool:58', why: 'no longer in Spoolman' }]; }""")
     open_queue(page, 3)
+    # Said as soon as the labels are drawn, with nothing picked: on its own row.
+    assert "no longer in Spoolman" in page.locator(row("spool:58")).inner_text()
     page.locator(pick("spool:58")).click()
     assert page.locator(PREVIEW + " .fcc-pq-pv-gone").inner_text() == (
         "⚠️ #58: no longer in Spoolman. It won't print, and leaves the print queue when the "
@@ -421,12 +409,12 @@ def test_the_window_is_readable(isolated_page):
     scored = {o.get("text", "")[:24] for o in contrast_offenders(window, min_ratio=100)}
     for words in ("🖨️ Labels to print", LOOK_HELPER_OK, LOOK_LIST_HEAD, "⚠️ A tight fit: a word was broken", "Preview:"):
         assert any(t.startswith(words[:24]) for t in scored), (words, scored)
-    assert _unreadable(window) == []
+    assert contrast_offenders(window) == []
     # And with a refusal said.
     _refuses(page, 409, {"success": False, "error": "nothing_to_print", "msg": "Nothing was sent to print."})
     page.locator(GO).click()
     page.wait_for_function("(s) => /^Nothing was sent/.test(document.querySelector(s).textContent)", arg=NOTICE)
-    assert _unreadable(window) == []
+    assert contrast_offenders(window) == []
 
 
 # --- the ticks (Group 70b.6) ----------------------------------------------------------
@@ -512,7 +500,7 @@ def test_the_ticks_are_readable(isolated_page):
     scored = {o.get("text", "")[:24] for o in contrast_offenders(window, min_ratio=100)}
     assert any(t.startswith(look_tape(3, 4, 16.9, sizes=2)[:24]) for t in scored), scored
     assert any(t.startswith("All") for t in scored), scored
-    assert _unreadable(window) == []
+    assert contrast_offenders(window) == []
 
 
 # --- the print jobs ------------------------------------------------------------------
@@ -664,14 +652,20 @@ def test_a_refused_job_action_is_said(board):
 SETTINGS_PRINTERS = [dict(PRINTERS[0], token="tok-aaaa"), dict(PRINTERS[1], token="tok-bbbb")]
 
 
+@pytest.fixture
+def settings(isolated_page):
+    """Settings' section with 🛒 Queue closed: in FCC the two windows are never up together."""
+    return window_page(isolated_page, QUEUE, PRINTERS, open_=False)
+
+
 def _settings(page, printers=SETTINGS_PRINTERS):
     page.evaluate("(p) => { window.__ans.printers.body.printers = p; }", printers)
     page.evaluate("() => window.renderLabelPrinters()")
     page.wait_for_selector(LPS + " .fcc-lps-add")
 
 
-def test_settings_lists_each_printer_with_its_token_hidden_until_asked(board):
-    page = board
+def test_settings_lists_each_printer_with_its_token_hidden_until_asked(settings):
+    page = settings
     _settings(page)
     rows = page.locator(LPS + " [data-lps-id]")
     assert rows.count() == 2
@@ -686,12 +680,12 @@ def test_settings_lists_each_printer_with_its_token_hidden_until_asked(board):
     no_errors(page)
 
 
-def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_settings_focus_trap(board):
+def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_settings_focus_trap(settings):
     """The review of Group 70b: on FCC's usual plain-http address the clipboard isn't offered,
     and the copy command's hidden box sat outside Settings' window, where Bootstrap's focus
     trap took the focus back: the copy had nothing selected, and the page said "Token
     copied". Here the clipboard isn't offered, and a focus trap as Bootstrap's stands in."""
-    page = board
+    page = settings
     page.evaluate("""() => {
         Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
@@ -710,8 +704,8 @@ def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_setting
     no_errors(page)
 
 
-def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(board):
-    page = board
+def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(settings):
+    page = settings
     page.evaluate("""() => {
         Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
@@ -727,8 +721,8 @@ def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(board):
     no_errors(page)
 
 
-def test_settings_adds_a_printer_and_puts_the_keyboard_on_its_copy(board):
-    page = board
+def test_settings_adds_a_printer_and_puts_the_keyboard_on_its_copy(settings):
+    page = settings
     _settings(page, [])
     assert "No label printer yet." in page.locator(LPS).inner_text()
     page.evaluate("""() => { window.__ans.printerChange.body.printer = { id: 'p9', name: 'Garage', token: 'tok-9' };
@@ -742,8 +736,8 @@ def test_settings_adds_a_printer_and_puts_the_keyboard_on_its_copy(board):
     assert page.evaluate("document.activeElement.dataset.lpsAct") == "copy"
 
 
-def test_a_scanned_label_never_becomes_a_printers_name(board):
-    page = board
+def test_a_scanned_label_never_becomes_a_printers_name(settings):
+    page = settings
     _settings(page, [])
     box = page.locator(LPS + " [data-lps-new]")
     box.focus()
@@ -753,8 +747,8 @@ def test_a_scanned_label_never_becomes_a_printers_name(board):
     assert not reqs(page, "POST", "/api/label_printers")
 
 
-def test_remove_asks_first_opening_on_cancel(board):
-    page = board
+def test_remove_asks_first_opening_on_cancel(settings):
+    page = settings
     _settings(page)
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="remove"]').click()
     page.wait_for_selector("#fcc-lps-confirm")
@@ -777,8 +771,8 @@ def test_remove_asks_first_opening_on_cancel(board):
         "“Computer room” is off the list. 2 jobs waiting for it were cancelled.")
 
 
-def test_a_refused_rename_is_said_on_the_section(board):
-    page = board
+def test_a_refused_rename_is_said_on_the_section(settings):
+    page = settings
     _settings(page)
     name = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-name]')
     save = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="rename"]')
@@ -793,14 +787,14 @@ def test_a_refused_rename_is_said_on_the_section(board):
     assert reqs(page, "PATCH")[0]["body"] == {"name": "Living room"}
 
 
-def test_a_list_fcc_couldnt_read_says_so_with_try_again(board):
-    page = board
+def test_a_list_fcc_couldnt_read_says_so_with_try_again(settings):
+    page = settings
     page.evaluate("() => { window.__ans.printers = { network: true }; window.renderLabelPrinters(); }")
     page.wait_for_selector(LPS + ' [data-lps-act="retry"]')
     assert "FCC didn't answer, so the label printers couldn't be listed." in page.locator(LPS).inner_text()
 
 
-def test_the_help_words_name_no_scan_code_and_the_queue_help_names_print(board):
+def test_the_help_words_name_no_scan_code_and_the_queue_help_names_print(settings):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "key: 'print-queue'" in js and "match: { modal: 'queueModal' }" in js
     assert "🖨️ Print sends the ticked ones to the label printer chosen above" in js

@@ -561,6 +561,7 @@ def test_the_location_windows_print_labels_opens_its_window_as_a_plan_or_as_queu
     assert page.evaluate("document.activeElement && document.activeElement.id") == "manage-print-labels"
     _queue_shelf(client)
     _read_queue(page)
+    page.wait_for_timeout(750)          # a press sooner is the second of a double click, which the window shields
     btn.click()
     page.wait_for_function("() => !!document.querySelector('#fcc-place-labels [data-pl-main]')")
     assert page.inner_text(f"{W} [data-pl-main]") == "Done"

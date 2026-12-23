@@ -924,7 +924,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             if (_stop !== q) return;
             // A pointer's press closes the question from under it: the second press of
             // that double click reaches nothing behind it. A key's press hands the keyboard
-            // on (the job's Cancel, 🖨️ Print labels): the second press of that double Enter
+            // on (the job's Cancel, or the job list): the second press of that double Enter
             // or Space presses nothing there for a moment (_keyQuiet).
             if (e && e.detail) shield();
             else _keyAnswerAt = Date.now();
@@ -943,23 +943,21 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 
     // A stop was answered: the answer is gone, and so is the job's Cancel (a job being
     // stopped has none), so the keyboard would be left on the page. It goes to the job's next
-    // button, else the window's 🖨️ Print labels, as a row of the queue that went by itself
-    // hands it on (inv_queue.js); never when the person has put it somewhere since.
+    // button, else the job list, where an Enter presses nothing; never 🖨️ Print, which prints the
+    // queue itself since Group 70d.1 (it opened a window, whose Print was a press away); and
+    // never when the person has put it somewhere since.
     function _keyboardAfterStop(jid) {
         const a = document.activeElement;
         if (a && a !== document.body && a.isConnected) return;
         const row = _rowOf(jid);
         let btn = row ? Array.from(row.querySelectorAll('button')).find((b) => !b.disabled) || null : null;
-        if (!btn) {
-            const go = document.getElementById('btn-queue-print');
-            btn = go && !go.disabled && go.offsetParent !== null ? go : null;
-        }
-        if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        if (!btn) { _parkKeyboard(); return; }
+        try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ }
     }
 
     // The question closed by itself with the keyboard in it (its job moved on): the keyboard
     // goes to the job list, where an Enter or a Space presses nothing, so a press meant for
-    // the question reaches nothing (never 🖨️ Print labels, the job's next button, or the
+    // the question reaches nothing (never 🖨️ Print, the job's next button, or the
     // page). The list is kept through its redraws: only its rows are drawn again.
     function _parkKeyboard() {
         const box = document.getElementById('queue-label-jobs');
@@ -1199,8 +1197,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         });
         // A key answered the Stop question: the second press of that double Enter or Space
         // presses nothing for DOUBLE_PRESS_MS on what the keyboard was handed (the job's
-        // Cancel after Don't stop, 🖨️ Print labels after a stop; the review of Group 70b.7: it
-        // asked again on Stop, or opened the print window). A scan's keys, and keys typed in
+        // Cancel after Don't stop, or the job list after a stop; the review of Group 70b.7: it
+        // asked again on Stop, or opened the old print window). A scan's keys, and keys typed in
         // a box, go on.
         document.addEventListener('keydown', (e) => {
             if ((e.key !== 'Enter' && e.key !== ' ') || !_keyAnswerAt) return;
@@ -1277,7 +1275,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         if (!printer) {
             toast(`${_cap(what)} ${list.length > 1 ? 'are' : 'is'} in the print queue, but `
                 + (!printers ? "FCC didn't answer, so nothing was printed." : 'this browser has no label printer: '
-                    + "print from 🛒 Queue → 🖨️ Print labels… to choose one."), 'warning', 7000);
+                    + "pick one at the top of 🛒 Queue and print from there."), 'warning', 7000);
             return false;
         }
         const pname = (printers.find((p) => p.id === printer) || {}).name || 'the label printer';
@@ -1346,7 +1344,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 ? "FCC didn't answer, so it wasn't printed"
                 : (!printers.length
                     ? 'FCC has no label printer to print it on yet (⚙️ Settings → 🏷️ Label Printers)'
-                    : "this browser has no label printer yet: print once from 🛒 Queue → 🖨️ Print labels… to choose one");
+                    : "this browser has no label printer yet. Pick one at the top of 🛒 Queue and print from there once");
             const added = typeof window.addToQueue === 'function' && window.addToQueue(item);
             toast(added ? `Added ${name}'s label to the print queue: ${why}.`
                 : `${_cap(name)}'s label is in the print queue: ${why}.`, 'warning', 7000);

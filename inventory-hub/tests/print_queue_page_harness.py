@@ -173,6 +173,17 @@ BOOTSTRAP_STAND_IN = """
 .btn-danger{background-color:#dc3545;border-color:#dc3545;color:#fff}
 .btn-outline-light{color:#f8f9fa;border-color:#f8f9fa}
 .btn:disabled{opacity:.65}
+/* The window laid out as Bootstrap lays one out, over the page: without it the page's other
+   buttons lie over the window's foot and take the clicks meant for Print, Export and Clear. */
+#queueModal { position:fixed; inset:0; z-index:1055; overflow:auto; }
+#queueModal .modal-dialog { display:flex; align-items:center; margin:1.75rem auto; height:calc(100vh - 3.5rem); }
+#queueModal .modal-content { display:flex; flex-direction:column; flex:1 1 auto; min-width:0; max-height:calc(100vh - 3.5rem); overflow:hidden; }
+#queueModal .modal-header, #queueModal .modal-footer { display:flex; flex-shrink:0; align-items:center; padding:.5rem; }
+#queueModal .modal-body { flex:1 1 auto; }
+#queueModal .list-group { padding-left:0; list-style:none; }
+.bg-warning { background-color:#ffc107 !important; } .bg-dark { background-color:#212529 !important; }
+.text-white { color:#fff !important; } .text-dark { color:#212529 !important; }
+@media (max-width: 575.98px) { #queueModal .modal-dialog { margin:.5rem; height:calc(100vh - 1rem); } }
 """
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
@@ -230,7 +241,12 @@ STUBS = r"""() => {
         if (u.indexOf('/api/log_event') === 0) a = { status: 200, body: { success: true } };
         else if (u === '/api/label_jobs' && method === 'GET') a = window.__ans.jobs;
         else if (u === '/api/label_jobs' && method === 'POST') a = window.__ans.make;
-        else if (/^\/api\/label_jobs\/[^/]+\/\w+$/.test(u)) a = window.__ans.act;
+        else if (/^\/api\/label_jobs\/[^/]+\/\w+$/.test(u)) {
+            a = window.__ans.act;
+            // FCC's list changes as it takes the action, never before (`act.jobs`): changed with
+            // the answer set up, a read of the jobs could land before the press.
+            if (a.jobs) { window.__ans.jobs.body.jobs = a.jobs; a.jobs = null; }
+        }
         else if (u.indexOf('/api/labels/preview') === 0) {
             // FCC draws the labels asked for (`key=`), in the look the request names, else its
             // setting's ('r' here).
@@ -409,6 +425,7 @@ def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jo
     /api/spools/refresh's and /api/filament_details' shapes. `open_=False` leaves the window
     closed. `size`: (width, height). `html`: more markup for the page's body."""
     page = isolated_page
+    page.set_default_timeout(15_000)        # a red test waits this long, not Playwright's 30 s
     if size:
         page.set_viewport_size({"width": size[0], "height": size[1]})
     page.set_content(PAGE % (QUEUE_TEMPLATE.read_text(encoding="utf-8") + EXTRA + html))
@@ -429,9 +446,10 @@ def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jo
     for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
-    # every 40 ms here (2.5 s on a real page).
+    # every 40 ms here (2.5 s on a real page), and a press takes effect at once after the rows
+    # slid (400 ms later on a real page: a test of that deletes fccSlidMs).
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
-                  "window.fccLabelFollowMs = 40; }")
+                  "window.fccLabelFollowMs = 40; window.fccSlidMs = 0; }")
     page.evaluate(MODAL_STAND_IN)
     page.wait_for_function("(n) => window.labelQueue.length === n", arg=len(queue))
     if open_:

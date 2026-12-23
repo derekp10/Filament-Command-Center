@@ -188,8 +188,8 @@ def test_at_once_with_several_printers_it_prints_on_this_browsers_and_with_none_
     _wait_toasts(page, 1)
     page.wait_for_timeout(100)
     assert _toasts(page) == [(
-        "Added #57's label to the print queue: this browser has no label printer yet: print once from "
-        "🛒 Queue → 🖨️ Print labels… to choose one.", "warning", 7000)]
+        "Added #57's label to the print queue: this browser has no label printer yet. Pick one at the top of "
+        "🛒 Queue and print from there once.", "warning", 7000)]
     assert not reqs(page, "POST", "/api/label_jobs")
     # The one this browser last printed on: it prints there.
     page.evaluate("() => localStorage.setItem('fcc.labels.printer', 'p2')")

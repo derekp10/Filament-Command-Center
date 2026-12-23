@@ -14,31 +14,7 @@ from print_queue_page_harness import (ALL, CLEAR, CLEAR_CONFIRM, F12, GO, INLINE
                                       LOOK_HELPER_OK, NOTICE, PREVIEW, PRINTER, PRINTERS, QUEUE, REMOVE_CONFIRM, ROWS,
                                       S57, S58, SHELF, STATE, SUB, WINDOW, _job, _lab, _toasts, _wait_toasts, again,
                                       choose, close_queue, drawn, groups_drawn, keys_drawn, look_tape, no_errors,
-                                      open_queue, pick, reqs, row, tick)
-from print_queue_page_harness import queue_page as _queue_page
-
-# The layout Bootstrap's CSS gives a window (its CDN is out of reach here): the window over the
-# page, its title and foot in place, its body between them, so a click lands where it would.
-LAYOUT = """
-#queueModal{position:fixed;inset:0;z-index:1055;overflow:auto}
-#queueModal .modal-dialog{display:flex;align-items:center;margin:1.75rem auto;height:calc(100% - 3.5rem)}
-#queueModal .modal-content{display:flex;flex-direction:column;width:100%;max-height:100%;overflow:hidden}
-#queueModal .modal-header,#queueModal .modal-footer{display:flex;flex-shrink:0;align-items:center;padding:.5rem}
-#queueModal .modal-body{flex:1 1 auto} #queueModal .list-group{padding-left:0;list-style:none}
-@media (max-width:575.98px){#queueModal .modal-dialog{margin:.5rem;height:calc(100% - 1rem)}}
-"""
-
-
-def queue_page(isolated_page, *args, **kw):
-    """The harness's page, laid out as Bootstrap lays a window out."""
-    isolated_page.set_default_timeout(15000)
-    open_ = kw.pop("open_", True)
-    page = _queue_page(isolated_page, *args, open_=False, **kw)
-    page.add_style_tag(content=LAYOUT)
-    if open_:
-        open_queue(page, len(args[0]) if args else 0)
-    return page
-
+                                      open_queue, pick, queue_page, reqs, row, tick)
 
 
 def test_the_window_lists_the_queue_by_kind_and_draws_every_label_once(isolated_page):
@@ -816,7 +792,7 @@ def test_opening_the_window_while_it_is_up_changes_nothing(isolated_page):
 
 # --- product bugs found writing these (2026-12-23): red until each is fixed ----------------------------
 
-def test_bug_a_look_picked_while_the_labels_are_drawn_leaves_print_off_for_good(isolated_page):
+def test_a_look_picked_while_the_labels_are_drawn_ends_drawn_in_it(isolated_page):
     page = queue_page(isolated_page, [S57], open_=False)
     _hold_preview(page)
     page.evaluate("() => window.openQueueModal()")
@@ -829,7 +805,7 @@ def test_bug_a_look_picked_while_the_labels_are_drawn_leaves_print_off_for_good(
     no_errors(page)
 
 
-def test_bug_a_label_put_back_with_print_again_is_ticked(isolated_page):
+def test_a_label_put_back_with_print_again_is_ticked(isolated_page):
     page = _printed_page(isolated_page, S57, LABELS[:1], [S57])
     page.locator(again("spool:57")).click()
     page.wait_for_selector(row("spool:57") + ":not([data-queue-done])")
@@ -838,7 +814,7 @@ def test_bug_a_label_put_back_with_print_again_is_ticked(isolated_page):
     no_errors(page)
 
 
-def test_bug_a_label_its_job_left_out_never_reads_printed(isolated_page):
+def test_a_label_its_job_left_out_never_reads_printed(isolated_page):
     """Another window took #58 off while its job waited: FCC left it out, and the job ended
     'printed' with #57's label alone."""
     page = queue_page(isolated_page, [S57, S58], labels=LABELS[:2], jobs=[_job("j1", "waiting", labels=[S57, S58])])
@@ -854,7 +830,7 @@ def test_bug_a_label_its_job_left_out_never_reads_printed(isolated_page):
     no_errors(page)
 
 
-def test_bug_a_row_picked_with_the_arrows_is_scrolled_into_view(isolated_page):
+def test_a_row_picked_with_the_arrows_is_scrolled_into_view(isolated_page):
     many = [{"id": n, "type": "spool", "display": f"#{n}"} for n in range(100, 140)]
     page = queue_page(isolated_page, many, labels=[_lab(f"spool:{i['id']}", qr=f"ID:{i['id']}") for i in many])
     page.locator(pick("spool:100")).focus()
@@ -867,7 +843,7 @@ def test_bug_a_row_picked_with_the_arrows_is_scrolled_into_view(isolated_page):
     no_errors(page)
 
 
-def test_bug_a_printed_row_keeps_its_place_when_the_queue_is_read_before_the_jobs(isolated_page):
+def test_a_printed_row_keeps_its_place_when_the_queue_is_read_before_the_jobs(isolated_page):
     """A job through Windows takes its labels off the queue all at once: the page reads the
     queue every 2 s and the jobs every 3 s, so for a moment it knows only that they went."""
     job = dict(_job("j1", "taken", labels=[S57]), way="driver", follows=False, can_cancel=True)
@@ -883,7 +859,7 @@ def test_bug_a_printed_row_keeps_its_place_when_the_queue_is_read_before_the_job
     no_errors(page)
 
 
-def test_bug_a_double_enter_on_the_title_bars_queue_button_prints_nothing(isolated_page):
+def test_a_double_enter_on_the_title_bars_queue_button_prints_nothing(isolated_page):
     """The old print window left Enter and Space alone for 700 ms when a key opened it: the
     second press of a double Enter landed on Print, which had the keyboard by then."""
     page = queue_page(isolated_page, [S57], open_=False,
@@ -901,7 +877,7 @@ def test_bug_a_double_enter_on_the_title_bars_queue_button_prints_nothing(isolat
     no_errors(page)
 
 
-def test_bug_a_double_enter_on_a_places_print_again_adds_it_once(isolated_page):
+def test_a_double_enter_on_a_places_print_again_adds_it_once(isolated_page):
     page = _printed_place(isolated_page)
     page.evaluate("() => { window.__holdPlan = true; window.__plans = 0; }")
     page.locator(again("location:SHELF-1")).focus()
@@ -915,7 +891,7 @@ def test_bug_a_double_enter_on_a_places_print_again_adds_it_once(isolated_page):
     no_errors(page)
 
 
-def test_bug_a_printer_picked_by_its_letter_survives_the_next_read_of_the_jobs(isolated_page):
+def test_a_printer_picked_by_its_letter_survives_the_next_read_of_the_jobs(isolated_page):
     page = queue_page(isolated_page, [S57], printers=PRINTERS)
     page.wait_for_function("(s) => document.querySelector(s).options.length === 3", arg=PRINTER)
     page.locator(PRINTER).focus()
@@ -927,7 +903,7 @@ def test_bug_a_printer_picked_by_its_letter_survives_the_next_read_of_the_jobs(i
     no_errors(page)
 
 
-def test_bug_a_draw_that_works_takes_back_the_words_of_the_one_that_failed(isolated_page):
+def test_a_draw_that_works_takes_back_the_words_of_the_one_that_failed(isolated_page):
     page = queue_page(isolated_page, [S57], labels=LABELS[:2], open_=False)
     page.evaluate("() => { window.__ans.preview.network = true; window.openQueueModal(); }")
     page.wait_for_function("(s) => /couldn't be drawn/.test(document.querySelector(s).textContent)", arg=NOTICE)
@@ -938,7 +914,7 @@ def test_bug_a_draw_that_works_takes_back_the_words_of_the_one_that_failed(isola
     no_errors(page)
 
 
-def test_bug_a_queue_whose_labels_couldnt_be_drawn_never_says_nothing_to_print(isolated_page):
+def test_a_queue_whose_labels_couldnt_be_drawn_never_says_nothing_to_print(isolated_page):
     page = queue_page(isolated_page, [S57], open_=False)
     page.evaluate("() => { window.__ans.preview.network = true; window.openQueueModal(); }")
     page.wait_for_function("(s) => /couldn't be drawn/.test(document.querySelector(s).textContent)", arg=NOTICE)
@@ -947,7 +923,7 @@ def test_bug_a_queue_whose_labels_couldnt_be_drawn_never_says_nothing_to_print(i
     no_errors(page)
 
 
-def test_bug_a_printed_labels_preview_says_the_copies_it_printed(isolated_page):
+def test_a_printed_labels_preview_says_the_copies_it_printed(isolated_page):
     page = _printed_page(isolated_page, dict(S57, copies=3), LABELS[:1], [_lab_of(S57, 3)])
     page.locator(pick("spool:57")).click()
     text = page.locator(PREVIEW).inner_text()
@@ -955,7 +931,7 @@ def test_bug_a_printed_labels_preview_says_the_copies_it_printed(isolated_page):
     no_errors(page)
 
 
-def test_bug_a_stop_answered_by_a_key_never_hands_the_keyboard_to_print(isolated_page):
+def test_a_stop_answered_by_a_key_never_hands_the_keyboard_to_print(isolated_page):
     """Print prints the queue now; it opened a window when Group 70b.7 gave it the keyboard."""
     job = _follows("j1", [dict(S57, copies=3)], [{"key": "spool:57", "copies": 3, "stays": 3, "finishing": 1}],
                    in_flight={"key": "spool:57", "copy": 1, "part": 0, "parts": 1, "nth": 1})
@@ -975,7 +951,7 @@ def test_bug_a_stop_answered_by_a_key_never_hands_the_keyboard_to_print(isolated
     no_errors(page)
 
 
-def test_bug_a_double_click_on_print_never_prints_a_queue_that_changed_under_it(isolated_page):
+def test_a_double_click_on_print_never_prints_a_queue_that_changed_under_it(isolated_page):
     page = queue_page(isolated_page, [S57])
     page.evaluate("""() => { window.__ans.make = { status: 409, body: { success: false, error: 'changed',
         msg: 'The print queue changed since this window drew it, so nothing was printed.' } }; }""")
@@ -988,7 +964,7 @@ def test_bug_a_double_click_on_print_never_prints_a_queue_that_changed_under_it(
     no_errors(page)
 
 
-def test_bug_a_queue_of_one_deleted_spool_can_be_cleared_by_print_as_it_says(isolated_page):
+def test_a_queue_of_one_deleted_spool_can_be_cleared_by_print_as_it_says(isolated_page):
     page = queue_page(isolated_page, [S57], labels=[], open_=False)
     page.evaluate("() => { window.__ans.preview.body.gone = [{ key: 'spool:57', why: 'no longer in Spoolman' }]; }")
     open_queue(page, 1)
@@ -997,7 +973,7 @@ def test_bug_a_queue_of_one_deleted_spool_can_be_cleared_by_print_as_it_says(iso
     no_errors(page)
 
 
-def test_bug_a_label_queued_meanwhile_never_hands_the_keyboard_to_print(isolated_page):
+def test_a_label_queued_meanwhile_never_hands_the_keyboard_to_print(isolated_page):
     """Print has the keyboard once the window's labels are first drawn, never at a later draw:
     #57's row went with its ❌ answered by a key, and another window queued #59."""
     page = queue_page(isolated_page, [S57, S58], labels=LABELS[:2] + [_lab("spool:59", qr="ID:59")])
@@ -1011,4 +987,130 @@ def test_bug_a_label_queued_meanwhile_never_hands_the_keyboard_to_print(isolated
     page.wait_for_function("(s) => document.querySelector(s).textContent === '🖨️ Print 2 labels'", arg=GO)
     page.keyboard.press("Enter")
     assert _prints(page) == [] and _focus(page) != "btn-queue-print"
+    no_errors(page)
+
+
+def test_the_second_space_of_a_double_press_prints_nothing_either_and_a_later_enter_does(isolated_page):
+    """The rule above for Space, whose press is its keyup's, and its end: 700 ms after the key that
+    opened the window, a person's Enter on Print prints."""
+    page = queue_page(isolated_page, [S57], open_=False)
+    page.evaluate("""() => { const b = document.createElement('button'); b.id = 'opener'; b.textContent = 'Queue';
+        b.addEventListener('click', () => window.openQueueModal()); document.body.prepend(b); b.focus(); }""")
+    page.keyboard.press("Space")
+    page.wait_for_function("(s) => document.activeElement === document.querySelector(s)", arg=GO)
+    page.keyboard.press("Space")
+    page.wait_for_timeout(200)
+    assert _prints(page) == [] and _focus(page) == "btn-queue-print"
+    page.wait_for_timeout(750)
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => window.__req.some((r) => r.method === 'POST' && r.u === '/api/label_jobs')")
+    assert [p["keys"] for p in _prints(page)] == [["spool:57"]]
+    no_errors(page)
+
+
+def test_a_click_on_the_queue_button_then_enter_prints(isolated_page):
+    """Only a key's double press waits: opened with the mouse, Print has the keyboard and Enter
+    prints at once."""
+    page = queue_page(isolated_page, [S57], open_=False)
+    page.evaluate("""() => { const b = document.createElement('button'); b.id = 'opener'; b.textContent = 'Queue';
+        b.style.cssText = 'position:fixed;left:0;top:0'; b.addEventListener('click', () => window.openQueueModal());
+        document.body.prepend(b); }""")
+    page.locator("#opener").click()
+    page.wait_for_function("(s) => document.activeElement === document.querySelector(s)", arg=GO)
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => window.__req.some((r) => r.method === 'POST' && r.u === '/api/label_jobs')")
+    no_errors(page)
+
+
+def test_a_label_no_longer_in_spoolman_says_so_on_its_own_row(isolated_page):
+    """Its row was as any other, ticked, and Print's count left it out with no word why; only its
+    preview, once picked, said it."""
+    page = queue_page(isolated_page, [S57, S58], labels=[_lab("spool:57")], open_=False)
+    page.evaluate("() => { window.__ans.preview.body.gone = [{ key: 'spool:58', why: 'no longer in Spoolman' }]; }")
+    open_queue(page, 2)
+    assert page.locator(row("spool:58") + " .fcc-pq-warn").inner_text() == "It's no longer in Spoolman, so it won't print."
+    assert page.locator(row("spool:58")).get_attribute("data-pq-nothing") == "1"
+    assert page.locator(row("spool:57") + " .fcc-pq-warn").count() == 0
+    assert page.locator(row("spool:57")).get_attribute("data-pq-nothing") is None
+    assert contrast_offenders(page.locator(row("spool:58"))) == []
+    no_errors(page)
+
+
+def test_a_printed_row_keeps_the_picture_it_printed_with_through_a_look_change(isolated_page):
+    page = queue_page(isolated_page, [S57, S58], labels=[_lab("spool:57"), _lab("spool:58", qr="ID:58")])
+    _fcc_says(page, [_job("j1", "taken")])
+    _fcc_queue(page, [S58])
+    _fcc_says(page, [_job("j1", "printed", done_at=999)])
+    page.wait_for_selector(again("spool:57"))
+    page.locator(LOOK).select_option("copy")
+    drawn(page)
+    page.locator(pick("spool:57")).click()
+    assert page.locator(PREVIEW + " img").count() == 1
+    assert "didn't draw it" not in page.locator(PREVIEW).inner_text()
+    no_errors(page)
+
+
+def test_a_label_put_back_and_printed_again_by_a_job_that_is_stopped_comes_back_unticked(isolated_page):
+    """↻ Print again ticks its label once. When the job that then takes it is stopped, the label
+    it gives back is unticked as any other (Print never grows by itself)."""
+    page = queue_page(isolated_page, [S57, S58], labels=[_lab("spool:57"), _lab("spool:58", qr="ID:58")])
+    _fcc_says(page, [_job("j1", "taken")])
+    _fcc_queue(page, [S58])
+    _fcc_says(page, [_job("j1", "printed", done_at=999)])
+    page.locator(again("spool:57")).click()
+    page.wait_for_selector(tick("spool:57"))
+    assert _ticks(page) == {"spool:57": True, "spool:58": True}
+    drawn(page)
+    page.locator(tick("spool:58")).uncheck()
+    _made_job(page, _job("j2", "waiting", made_at=995))
+    page.wait_for_selector(GO + ":not([aria-disabled])")
+    page.locator(GO).click()
+    page.wait_for_selector(row("spool:57") + "[data-pq-held]")
+    _fcc_says(page, [_job("j2", "cancelled", done_at=1000)])
+    page.wait_for_selector(row("spool:57") + ":not([data-pq-held])")
+    assert _ticks(page) == {"spool:57": False, "spool:58": False}
+    no_errors(page)
+
+
+def test_a_press_that_lands_as_the_rows_slide_presses_nothing(isolated_page):
+    """The print jobs are above the list: when one ends, its line goes and the rows move up under
+    the pointer. A − meant for #58 landed on #59."""
+    s59 = {"id": 59, "type": "spool", "display": "#59", "copies": 3}
+    page = queue_page(isolated_page, [dict(S57, copies=3), dict(S58, copies=3), s59],
+                      labels=[_lab("spool:57"), _lab("spool:58", qr="ID:58"), _lab("spool:59", qr="ID:59")])
+    _fcc_says(page, [_job("j1", "taken"), _job("j2", "taken", labels=[dict(S58)])])
+    page.evaluate("() => { delete window.fccSlidMs; }")
+    page.wait_for_timeout(500)
+    minus = row("spool:59") + ' [data-queue-copies="-1"]'
+    was = _centre(page, minus)
+    # Both jobs end: their lines go, and #59's row moves up.
+    page.evaluate("() => { window.__ans.jobs.body.jobs = []; return window.readLabelJobs(); }")
+    page.wait_for_function("([s, y]) => document.querySelector(s).getBoundingClientRect().bottom < y",
+                           arg=[minus, was[1]])
+    page.mouse.click(*_centre(page, minus))
+    page.wait_for_timeout(100)
+    assert reqs(page, "POST", "/api/state/queue/copies") == [], "a press as the rows slid landed on a row"
+    page.wait_for_timeout(450)
+    page.mouse.click(*_centre(page, minus))
+    page.wait_for_function("() => window.__req.some((r) => r.u === '/api/state/queue/copies')")
+    assert [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")] == [{"key": "spool:59", "add": -1}]
+    no_errors(page)
+
+
+def test_clears_question_is_readable_and_keeps_tab(isolated_page):
+    """It was a second Bootstrap window (#clearQueueConfirmModal), held to both by the contrast guard
+    and test_modal_focus_trap.py; FCC's danger question (settingsDangerConfirm) since Group 70d.1."""
+    page = queue_page(isolated_page, [S57])
+    page.locator(CLEAR).click()
+    _asked(page, CLEAR_CONFIRM)
+    assert contrast_offenders(page.locator(CLEAR_CONFIRM)) == []
+    scored = " ".join(o.get("text", "") for o in contrast_offenders(page.locator(CLEAR_CONFIRM), min_ratio=100))
+    for words in ("Clear the print queue?", "Clear it", "Cancel"):
+        assert words in scored, (words, scored)
+    for key in ["Tab"] * 5 + ["Shift+Tab"] * 5:
+        page.keyboard.press(key)
+        assert page.evaluate("(s) => document.querySelector(s).contains(document.activeElement)", CLEAR_CONFIRM), key
+    page.keyboard.press("Escape")
+    page.wait_for_selector(CLEAR_CONFIRM, state="detached")
+    assert keys_drawn(page) == ["spool:57"]
     no_errors(page)
