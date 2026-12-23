@@ -98,6 +98,46 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   **Claude's calls from the fixes, for the picture walk:** a set whose place left the file leaves
   the queue at Send and Print, in words; Stop: take them off keeps a label raised after the job was
   made; the narrow guard above; the driver's one size at a time.
+- **70d.1 read phase** runs from 2026-12-22 20:40 (Derek's meter: session 0%, weekly 5%): 4
+  readers by area (queue-list, print-window, print-jobs, frame-and-guards) and a completeness
+  critic, mapping every behaviour the rewrite must keep, change or drop. Each writes its notes as
+  it goes in the git-ignored `.captures/g70d1-understand-2026-12-22/<area>.md` (workflow run
+  `wf_df7cea62-61d`; a relaunch with its script resumes from the agents that finished).
+- **70d.1 read phase: done** (5 agents, 1.87M tokens, no errors; 264 behaviours mapped, the
+  critic's 16 gaps and 5 verdict flags; `results.json` beside the notes).
+- **70d.1 build plan** (Claude, 2026-12-22, from the read phase; each step its own commit):
+  1. `inv_label_print.js` exports one namespace, `window.fccLabelJobs` (the jobs poll, the jobs and
+     printers, FCC's clock, helperState, the job actions, the Stop question, the batch preview
+     read, `_shownOf`), keeps labelPrintNow / labelPrintKeys / labelPrinterFor / labelJobFor /
+     Settings' Label Printers / the Label print buttons wiring, and loses its print window
+     (`openLabelPrint`, `#fcc-label-print`) and the `#queue-label-jobs` list.
+  2. A new view module, `inv_print_queue.js` (loaded after `inv_place_labels.js`), draws the one
+     window into `#queueModal` (kept a Bootstrap modal, made wider; `openQueueModal` kept,
+     idempotent): the printing line on top (one per open job; the B5 (ii) picture and words for a
+     job printed copy by copy, from the same fields as the Stop question; a job that asks, held by
+     Windows or unsure, with its answers; a failed or recent job as today's list keeps them), the
+     controls (N labels and the tape, Printer, Look, and the card 🖨️ setting), the list (grouped
+     Spools, Filaments, Places; a tick each; − ×N + and ❌; a place's ✏️ Choose labels… opening
+     `openPlaceLabels` live, its keyboard found again by key on close; ✓ printed rows with
+     ↻ Print again), the preview of the row picked (‹ k of N › through a place's labels, from the
+     batch preview read; on a phone, under the row), and the foot (🗑️ Clear through
+     `settingsDangerConfirm`, 🧵 Find Multi-Spool, Overwrite, 📄 Export, 🖨️ Print N labels).
+  3. `inv_queue.js` keeps the data layer, its API unchanged and loading alone; its view (rows, a
+     place's set rows, the toggles) goes, and its redraws ask the view through
+     `window.fccPrintQueue`. Its place press path (`_pressLocation`) goes (no page sends it; the
+     server route stays for an older page): a place's 🖨️ opens the place's window.
+  4. `modals_queue.html` rebuilt (`#clearQueueConfirmModal` retired); help rewritten (print-queue,
+     label-print merged in, the location window's stale line); the load-order canary, the text
+     size floor and the contrast guard taught the new surfaces.
+  5. The tests (the critic's list: selector-only, rewrite, untouched), then the picture walk's
+     pictures and an agent review.
+  **Claude's calls, for the picture walk:** the window stays up under a scan (today's queue
+  rule; the Stop question still closes on one); Print no longer closes the window; the card 🖨️
+  setting, Overwrite, Find Multi-Spool and the ticks stay (B5ii drew none, no answer dropped
+  them); ↻ Print again on a place puts it back as it printed (its labels at the counts its job
+  printed), a spool or filament at ×1; a printed row stays while its job is open and, after,
+  for the rest of the window's opening (FCC's finished jobs since it opened); a job's own
+  "print again" answer reads "Send the job again", so the two never read alike.
 - **Next:** 70d.1 (the one print window, carrying `shown`), 70d.4 (the words), 70d.5.
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) runs from 2026-12-22 19:05: 4 reviewers by area, 4 verifiers. Each writes
