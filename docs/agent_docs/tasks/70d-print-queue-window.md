@@ -211,6 +211,7 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
 - **The look walk (2026-12-23), his picks one at a time, A (as built) or B (the mockup's):**
   1. **The printing line: B, with A's blue** on "Printing on <printer>" ("Yeah, I guess b. I do like the blue on a though. for where it's printing at."): `1_picked.png`.
   2. **The tape line: B**, the short one ("go with the short one-line version, a while nice, is a bit wordy").
+  3. **The headings: B's lined-up boxes, the list headed "Print queue"** ("go with the lined up boxes but because the queue activly updates status in there, not sure which works wording wise.": Claude's word, a plain name that stays true as a row goes from waiting to printing to printed; shown to him as `3_picked.png`).
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
   a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
   Location's 📍 Label default are as W2, with his words since.
