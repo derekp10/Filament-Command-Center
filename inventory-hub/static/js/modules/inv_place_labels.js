@@ -793,11 +793,11 @@
     if (typeof window.registerShortcut === 'function') {
         window.registerShortcut({
             id: 'place-labels-arrows', scope: 'Labels of a Place', keys: ['←', '→', '↑', '↓'],
-            description: 'Go from label to label: the next one\'s − or + takes the keyboard.'
+            description: 'Go from label to label, staying on the − or the + of each.'
         });
         window.registerShortcut({
             id: 'place-labels-escape', scope: 'Labels of a Place', keys: ['Esc'],
-            description: 'Close the window. What a plan holds is dropped; a queued place keeps its changes.'
+            description: 'Close the window. Opened from a location, nothing is queued; for a place in the print queue, its changes stay.'
         });
     }
 
