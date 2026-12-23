@@ -137,6 +137,7 @@ def test_a_places_total_takes_a_line_of_its_own_when_its_buttons_leave_no_room(p
 def test_a_places_buttons_are_big_enough_for_a_finger(browser, base_url):
     """WCAG's 44 px where the pointer is a finger, as on the print queue's − and + (70b.6)."""
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    conftest.own_the_buffer(ctx, [])
     page = ctx.new_page()
     try:
         real_place_page(page, base_url, big_room())
