@@ -197,11 +197,15 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   nothing scrolled, and a place's foot filled 60 to 83% of the screen; at Extra Large on a phone the
   card setting's dropdown was cut. Fixed, nothing moved at normal sizes (25 pictures the same to the
   pixel), and a place's − and + are 44 px under a finger. Held by
-  `tests/test_label_windows_fit_70d_e2e.py`. **To show Derek with the rest.**
+  `tests/test_label_windows_fit_70d_e2e.py`. The states it doesn't set up (the Stop question both ways,
+  ❌'s and Clear's questions, FCC's longest failure words, a place's window with every label and its
+  spools) were measured at the same sizes and fit; the one slip, a very long place id running off the
+  preview's heading, is fixed in `61dba300`. The whole offline suite is green on `460eddbe` (14,832
+  tests, 0 red). **To show Derek with the rest** (`10_small_screens.png`).
 - **B is written as real code, not on the branch:** `.captures/g70d1-walk-2026-12-23/picks.py <checkout>
   <1..8>`, one function a question (8: small extras, an empty queue with no empty boxes among them);
-  `option-b.patch` is all eight on `530cc150`. All 256 mixes apply, each alone and all together pass
-  the same 267 page tests the built look passes (the tests read each wording from the shared page's
+  `option-b.patch` is all eight on `6eb1c485`. All 256 mixes apply, each alone and all together pass
+  the same page tests the built look passes (268 of them) (the tests read each wording from the shared page's
   `look_...` helpers), and B fits every screen too. The pictures are retaken from both real versions,
   with `9_whole_window_desktop.png`, `9_whole_window_phone.png` and `8b_empty_queue.png` beside the seven.
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
