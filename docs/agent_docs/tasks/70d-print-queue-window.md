@@ -235,7 +235,8 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   tests, 0 red, 2026-12-24), and so are the two windows' fit and contrast tests on dev's page.
 - **Three of its findings add to the look he picked, so he sees them first:** built with tests on the side
   branch `look/70d-review-notes` (`6b4fb85d`): (a) a plan knows a spool's label the print queue holds
-  already ("in the print queue already, ×3"; Print now printed 4 where it said 2); (b) a queued place's
+  already ("in the print queue already, ×3"; Print now printed 4 where it said 2): **yes** ("Yes add the note",
+  2026-12-24); (b) a queued place's
   window says so on its first line; (c) a row, and a place's tile, says when its label prints a letter as
   ? or its words only just fit (none of dev's 568 labels does, 2026-12-24).
 - **Then:** his yes or no to those three, the picture walk of the rest, the full dev run, the merge (his word).
