@@ -233,18 +233,24 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   and the board they run on, `tests/label_board.py`. The merged list with what became of each:
   `.captures/g70d-review-2026-12-23/FIXES.md`. The whole offline suite is green on `d147dbd8` (14,951
   tests, 0 red, 2026-12-24), and so are the two windows' fit and contrast tests on dev's page.
-- **Three of its findings add to the look he picked, so he sees them first:** built with tests on the side
-  branch `look/70d-review-notes` (`6b4fb85d`): (a) a plan knows a spool's label the print queue holds
+- **Three of its findings add to the look he picked, so he saw them first** (one at a time, 2026-12-24; yes to
+  all three): (a) a plan knows a spool's label the print queue holds
   already ("in the print queue already, ×3"; Print now printed 4 where it said 2): **yes** ("Yes add the note",
   2026-12-24); (b) a queued place's
   window says so on its first line: **yes, in his words**, with a link ("Yes, but I don't know about the counts
   once line, Something like changes here imidiately effect the print queue, if that is ture. Also, a link to the
   print queue from here might not be a bad idea if the button isn't accessible from here. But if it's too much
-  probably leave it."): "Already in the print queue: changes here immediately affect it. Print it from 🛒 Queue.",
-  its 🛒 Queue the link (this window closes, the print queue's opens over the location window, and the keyboard
-  comes back to 🖨️ Print labels… after it); no link when it was opened from the print queue window; (c) a row, and a place's tile, says when its label prints a letter as
-  ? or its words only just fit (none of dev's 568 labels does, 2026-12-24).
-- **Then:** his yes or no to those three, the picture walk of the rest, the full dev run, the merge (his word).
+  probably leave it."): "Already in the print queue: changes here immediately affect it." The link was built in
+  that line and taken out ("I'd perfer a button or something ... We don't do inline linking often (if at all) and
+  I don't really want to start a habbit of doing it. Also, the underline makes it look bad."), then a real button
+  ("Ok. Lets just add the real button then."): 🛒 Open the queue beside Done, on one row with it on a phone (this
+  window closes, the print queue's opens over the location window, and the keyboard comes back to 🖨️ Print
+  labels… after it); none when it was opened from the print queue window, where Done goes back; (c) a row, and a place's tile, says when its label prints a letter as
+  ? or its words only just fit (none of dev's 568 labels does, 2026-12-24): **yes** ("Yes, add the warning. I'd
+  hope that the fonts we used would fully support things like this ... So its a future safty feature."). The
+  label font has every accent, ™ ® °, Greek and Cyrillic; it lacks emoji, ★ ✓ ✨ ♻ and Chinese / Japanese (a
+  buglist idea: a second font for those).
+- **Then:** the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
   `.captures/g70-review-2026-12-22/`).
