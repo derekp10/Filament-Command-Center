@@ -1778,7 +1778,7 @@ def make_jobs(printer_id, keys, look="r", shown=None):
     `changed`, so nothing the window didn't show prints (the review of the 70 series). Answers
     (jobs, not_queued, in_job, {empty, gone}: the set keys left out so)."""
     if look not in LOOKS:
-        raise Refused("bad_look", "FCC has no such label look.")
+        raise Refused("bad_look", "FCC has no such label layout.")
     if not isinstance(keys, list) or not keys:
         raise Refused("no_labels", "Nothing to print: the request named no labels.")
     if len(keys) > MAX_KEYS:

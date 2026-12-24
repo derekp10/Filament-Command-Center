@@ -261,7 +261,13 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   "export and overwried should be denoted as being together for the CSV exports": 📄 Export CSV and Overwrite in
   one frame. "Otherwise, I guess it's ok." His "fall back to ptouch, and csv in settings maybe? but that might be
   a further design refinement" is a buglist item. Pinned by `tests/test_print_queue_walk_70d.py`.
-- **Then:** the picture walk of the rest, the full dev run, the merge (his word).
+- **The dev run (2026-12-24, on `abd8e7de`): 1,951 tests, one red, dev's data unchanged by it** (its queue, buffer,
+  print jobs, locations, spools, filaments and manufacturers compared before and after). The red was a race in the
+  audit panel's double-click test, older than this group: it drew the report's line from a smaller answer than the
+  heartbeat's, so the next beat drew the list again, and a press at that moment opened nothing. Proved by holding a
+  press across a beat, then fixed (the case beside it was, in November), all 505 of its cases green. A press lost
+  that way can happen to a person too, rarely: a buglist item.
+- **Then:** the picture walk of the rest, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
   `.captures/g70-review-2026-12-22/`).

@@ -1309,7 +1309,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // labelPrintPress; never a place's, Group 70c) prints it straight away: the label joins the print queue first, as it
     // always did (and the 🏷️ Label Backlog), then FCC makes a print job of it alone on this
     // browser's label printer (the one it last printed on from the print window, else FCC's
-    // only one: _startPrinter), in the Label look setting's look. So a label that doesn't
+    // only one: _startPrinter), in the Label layout setting's layout. So a label that doesn't
     // print, whatever stopped it, is in the queue: it leaves only once its printer says it
     // printed (70.1's rule). The page follows that job for a while and says how it ended.
     // With no printer to print on, the label is queued and the toast says why. The queue

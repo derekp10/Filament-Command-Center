@@ -437,7 +437,7 @@ def api_label_job_report(jid):
 
 def _preview_request():
     """(items, look, scale) from the query: `key` (repeated: "spool:57", "filament:12",
-    "location:SHELF-1"), `look` (r or copy; the Label look setting when left out) and
+    "location:SHELF-1"), `look` (r or copy; the Label layout setting when left out) and
     `scale` (1 to 4). Raises Refused for a request FCC can't draw."""
     keys = request.args.getlist('key')
     if not keys:
@@ -454,7 +454,7 @@ def _preview_request():
         items.append(item)
     look = request.args.get('look') or label_sources.look()
     if look not in label_jobs.LOOKS:
-        raise label_jobs.Refused('bad_look', "FCC has no such label look: r or copy.")
+        raise label_jobs.Refused('bad_look', "FCC has no such label layout: r or copy.")
     try:
         scale = int(request.args.get('scale') or 2)
     except ValueError:

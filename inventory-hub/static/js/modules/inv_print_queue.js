@@ -106,7 +106,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         picked: null,               // the row whose labels the preview shows
         step: 0,                    // which of its labels
         printer: null,              // null: not chosen yet; '': none
-        look: null,                 // null: FCC's Label look setting
+        look: null,                 // null: FCC's Label layout setting
         lookSeen: null,             // the look FCC drew in last
         lookNow: null,              // the look this opening's labels are drawn in, when none was picked
         busy: false,                // a Print on its way
@@ -835,7 +835,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         let data = null;
         let answered = false;
         try {
-            // In the look the window drew them in: FCC's Label look setting can have changed since.
+            // In the look the window drew them in: FCC's Label layout setting can have changed since.
             const res = await post('/api/label_jobs', { printer, keys, shown, look: S.look || S.lookNow || undefined }, PRINT_TIMEOUT_MS);
             answered = true;
             data = await res.json().catch(() => null);
@@ -965,7 +965,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         render();
         const qs = want.map((k) => `key=${encodeURIComponent(k)}`).join('&');
         // Every drawing of an opening is in one look: the one picked, else the one its first was
-        // drawn in (FCC's Label look setting may change meanwhile, and Print names one look).
+        // drawn in (FCC's Label layout setting may change meanwhile, and Print names one look).
         const look = S.look || S.lookNow ? `&look=${encodeURIComponent(S.look || S.lookNow)}` : '';
         let data = null;
         let answered = false;
@@ -980,7 +980,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         mine.forEach((k) => { S.drawing.delete(k); S.retrying.delete(k); });
         if (!S.open) return;
         if (data && data.success === true && Array.isArray(data.labels)) {
-            // FCC's own look (the Label look setting) when the window named none.
+            // FCC's own look (the Label layout setting) when the window named none.
             if (!S.look && S.lookNow && data.look !== S.lookNow) {
                 // Two first drawings, and the setting changed between them: this one again.
                 S.askedDraw = S.askedDraw || !!asked;

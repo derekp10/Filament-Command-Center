@@ -716,6 +716,9 @@ def board(request, browser, base_url, require_server):
     conftest.own_the_buffer(page, [])
     _dashboard(page, base_url)
     page.wait_for_function("() => state.lastAuditState === false", timeout=30_000)
+    # Printer Status fills in from dev about two seconds after the page opens and pushes what
+    # is under it down: a press aimed before that landed on one of its heads (2026-12-24).
+    page.wait_for_function("() => !document.querySelector('#printer-status-widget.fcc-ps-loading')", timeout=30_000)
     try:
         yield Board(page, server, request.param)
     finally:
@@ -911,13 +914,32 @@ def test_a_real_double_click_does_what_one_click_does(board, rows, control):
     assert page.evaluate("state.auditActive") is (not ends), f"{what}: the audit is {'on' if not ends else 'over'}"
 
 
+def _the_reports_line_drawn(board):
+    """The report's line in Live Activity, with no audit on, as the page's own heartbeat leaves it.
+    A beat sent before the line was there lands first; then the line is drawn from the beat's whole
+    answer, so the next beat finds the same answer and leaves the list as it is. Drawn from a
+    smaller answer, the next beat drew the list again at a moment of its own: the 📝 the keyboard
+    goes back to was replaced (3 of 25 in a full run, 2026-11-05), and a press whose button was
+    replaced under it opened nothing (1 of 25, 2026-12-24)."""
+    from test_audit_report_window_58_js import LOG_ROW
+    page, server = board.page, board.server
+    server.session = {"active": False, "audit_end": None}
+    server.logs = [LOG_ROW]
+    page.evaluate(RESET)
+    page.evaluate(NO_AUDIT)
+    page.wait_for_function("() => !_pulseInflight && !_updateLogStateInflight")
+    page.evaluate("(d) => window._renderLogsPayload(d, true)", server._payload())
+    page.wait_for_selector(CONTROL_SEL["report-open"])
+    page.evaluate("() => { const b = document.getElementById('live-logs'); b.scrollTop = 0; }")
+
+
 def _the_report_window_double_clicked(board, rows, control, requests, overlays, focus, what):
     """Builder B, Q2: the report window comes up under the pointer of the press that asked for
     it, Done's Yes or the report line's button, with its Close laid over that spot; the
     second press, waited for until Close is there, reaches nothing: the window stays up and
     the keyboard on Close. RED with openAuditReport's _shieldPage() taken out (the second
     press closed the window)."""
-    from test_audit_report_window_58_js import FULL, LOG_ROW
+    from test_audit_report_window_58_js import FULL
     page, server = board.page, board.server
     report = dict(FULL, groups=[dict(FULL["groups"][0], rows=FULL["groups"][0]["rows"] * max(1, rows // 2))]
                   + FULL["groups"][1:])
@@ -934,13 +956,7 @@ def _the_report_window_double_clicked(board, rows, control, requests, overlays, 
             board.settle()                      # past the yes's arming
         else:
             board.settle()
-            server.session = {"active": False, "audit_end": None}
-            server.logs = [LOG_ROW]
-            page.evaluate(RESET)
-            page.evaluate(NO_AUDIT)
-            page.evaluate("(row) => window._renderLogsPayload({ logs: [row], status: { spoolman: true } }, true)", LOG_ROW)
-            page.wait_for_selector(CONTROL_SEL[control])
-            page.evaluate("() => { const b = document.getElementById('live-logs'); b.scrollTop = 0; }")
+            _the_reports_line_drawn(board)
         xy = page.evaluate(POINT, CONTROL_SEL[control])
         assert xy, f"{what}: the control can't be pressed"
         page.evaluate(LAY_CLOSE_AT, xy)
@@ -968,24 +984,13 @@ def _the_report_close_double_clicked(board, rows, requests, overlays, focus, wha
     Close's first click; the second press lands on what lies under Close on the dashboard,
     here the deck's DROP tile laid there, and must reach nothing: no drop mode, no window, the
     keyboard back on the 📝 button. RED on 539ce88: drop mode armed."""
-    from test_audit_report_window_58_js import FULL, LOG_ROW
+    from test_audit_report_window_58_js import FULL
     page, server = board.page, board.server
     server.report = dict(FULL, groups=[dict(FULL["groups"][0], rows=FULL["groups"][0]["rows"] * max(1, rows // 2))]
                          + FULL["groups"][1:])
     try:
         board.settle()
-        server.session = {"active": False, "audit_end": None}
-        server.logs = [LOG_ROW]
-        page.evaluate(RESET)
-        page.evaluate(NO_AUDIT)
-        # Drawn as the page's own heartbeat draws it, its whole answer, so the next beat finds
-        # the same answer and leaves the line as it is. Drawn from a smaller answer, the next
-        # beat drew it again, at a moment of its own: the 📝 the keyboard goes back to was
-        # replaced while the window was up or just after it closed, and the keyboard was on
-        # BODY (3 of 25 in the round's first full run, 2026-11-05).
-        page.evaluate("(d) => window._renderLogsPayload(d, true)", server._payload())
-        page.wait_for_selector(CONTROL_SEL["report-open"])
-        page.evaluate("() => { const b = document.getElementById('live-logs'); b.scrollTop = 0; }")
+        _the_reports_line_drawn(board)
         board.click(page.evaluate(POINT, CONTROL_SEL["report-open"]))
         page.wait_for_selector(REPORT_CLOSE)
         board.settle()                                  # past the shield its opening armed
