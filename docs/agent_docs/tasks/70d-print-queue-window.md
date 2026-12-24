@@ -1,6 +1,6 @@
 # Group 70d — 🖨️ The Print Queue Window, Redesigned for Printing
 
-> **Status: TODO, filed 2026-12-20** at Group 70c's picture walk, on Derek's word.
+> **Status: DONE, merged to `dev` `6b4d26fc` 2026-12-24** on Derek's word (*"Yes go a head"*); filed 2026-12-20 at Group 70c's picture walk.
 > **Place in the recommended order:** next after 70c (before 71).
 > **Design first:** mockup pictures, then Derek's decisions one at a time, cold, with pictures. Built on its own branch, so Group 70c's window stays the working fallback.
 
@@ -267,7 +267,7 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   heartbeat's, so the next beat drew the list again, and a press at that moment opened nothing. Proved by holding a
   press across a beat, then fixed (the case beside it was, in November), all 505 of its cases green. A press lost
   that way can happen to a person too, rarely: a buglist item.
-- **Then:** the picture walk of the rest, the merge (his word).
+- **Merged to `dev` `6b4d26fc` 2026-12-24** on his word, after a whole offline run on the last commit (14,980 tests, none failing).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
   `.captures/g70-review-2026-12-22/`).
