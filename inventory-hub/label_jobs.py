@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -501,6 +502,17 @@ def _copies_of(key, copies, n):
 
 def _count(n):
     return "1 label" if n == 1 else f"{n} labels"
+
+
+def the_printer(name):
+    """A label printer as a sentence to a person names it: "the Computer room printer", "the Office
+    printer", "Derek's printer" (inv_label_print.js's thePrinter, the same rule). A log line says
+    label printer “Computer room”."""
+    n = str(name or "").strip()
+    if not n:
+        return "a label printer"
+    the = "" if re.search(r"^(?:the|my|our|your)\b|['’]s\b", n, re.I) else "the "
+    return the + n + ("" if re.search(r"\bprinter\b", n, re.I) else " printer")
 
 
 def _count_labels(labels):
@@ -1497,7 +1509,7 @@ def _end_follows(job, printed, words, stopped, now, removed):
             said += " " + _inside_words(job)
         job.update(state="cancelled", done_at=now, words=said, held="", held_since=None)
         _save_jobs()
-        _log(f"🖨️ Print job for “{pname}” ({count}: {names}): {state.esc(said)}")
+        _log(f"🖨️ Print job for label printer “{pname}” ({count}: {names}): {state.esc(said)}")
         return public(job), removed
     unsure = _uncertain(job)
     # A helper that said which pictures it sent, none of them unconfirmed, sent the printer
@@ -2276,7 +2288,7 @@ def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID
                        words="Cancelled while Windows was holding it: it didn't print." if held_then
                        else "Cancelled before Windows printed it.")
             _save_jobs()
-            _log(f"🖨️ Print job for “{pname}” cancelled ({_count_labels(job['labels'])}: "
+            _log(f"🖨️ Print job for label printer “{pname}” cancelled ({_count_labels(job['labels'])}: "
                  f"{state.esc(_names(job['labels']))}): its helper cancelled it in Windows' print queue before it "
                  f"printed, and they are still in the print queue.")
             return public(job), []
@@ -2327,7 +2339,7 @@ def cancel(jid, take_off=False):
             if job.get("held"):
                 job.update(cancel_asked=_now(), cancel_held=True, words=CANCEL_ASKED_WORDS)
                 _save_jobs()
-                _log(f"🖨️ You cancelled the print job for “{pname}” "
+                _log(f"🖨️ You cancelled the print job for label printer “{pname}” "
                      f"({_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}), which Windows was "
                      f"holding: its helper cancels it in Windows' print queue, and they stay in the print queue.")
                 return public(job)
@@ -2358,7 +2370,7 @@ def cancel(jid, take_off=False):
                               f"off the print queue." if took else
                               " You took the labels it doesn't print off the print queue." if take_off else
                               " The labels it doesn't print stay in the print queue.")
-                _log(f"🖨️ You cancelled the print job for “{pname}” ({_count_labels(job['labels'])}: "
+                _log(f"🖨️ You cancelled the print job for label printer “{pname}” ({_count_labels(job['labels'])}: "
                      f"{state.esc(_names(job['labels']))}) while it printed: it stops once the printer has printed "
                      f"{has_words}.{took_words}")
                 return public(job)
@@ -2366,7 +2378,7 @@ def cancel(jid, take_off=False):
                 job.update(cancel_asked=_now(), cancel_held=False)
                 job["words"] = _cancel_words(job)
                 _save_jobs()
-                _log(f"🖨️ You cancelled the print job for “{pname}” ({_count_labels(job['labels'])}: "
+                _log(f"🖨️ You cancelled the print job for label printer “{pname}” ({_count_labels(job['labels'])}: "
                      f"{state.esc(_names(job['labels']))}) while Windows printed it: its helper cancels it in "
                      f"Windows' print queue. Labels Windows sent the printer already may print all the same: "
                      f"FCC then asks you whether they printed.")
@@ -2398,10 +2410,10 @@ def cancel(jid, take_off=False):
             words = head + (": " + "; ".join(parts) if parts else "") + "."
         job.update(state="cancelled", done_at=_now(), held="", held_since=None, words=words)
         _save_jobs()
-        _log(f"🖨️ Print job for “{pname}” cancelled ({_count_labels(job['labels'])}: "
+        _log(f"🖨️ Print job for label printer “{pname}” cancelled ({_count_labels(job['labels'])}: "
              f"{state.esc(_names(job['labels']))}); they are still in the print queue."
              if not (was == "unsure" and _follows(job)) else
-             f"🖨️ Print job for “{pname}” ({_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}): "
+             f"🖨️ Print job for label printer “{pname}” ({_count_labels(job['labels'])}: {state.esc(_names(job['labels']))}): "
              f"{state.esc(words)}")
         return public(job)
 
@@ -2497,7 +2509,7 @@ def again(jid):
         job.update(labels=kept, state="waiting", made_at=_now(), taken_at=None, heard_at=None,
                    progress=None, done_at=None, words="", held="", held_since=None, cancel_asked=None)
         _save_jobs()
-        _log(f"🖨️ Printing {_count_labels(kept)} again on “{state.esc(job['printer_name'])}”: "
+        _log(f"🖨️ Printing {_count_labels(kept)} again on label printer “{state.esc(job['printer_name'])}”: "
              f"{state.esc(_names(kept))}.")
         return public(job)
 

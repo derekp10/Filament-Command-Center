@@ -348,7 +348,7 @@ def test_print_sends_the_ticked_keys_as_shown_stays_open_and_holds_what_it_sent(
     job = _job("j1", "waiting", labels=[_lab_of(S57, 3)] + [
         {"id": f"SHELF-1|location:{m}", "type": "part", "display": m, "copies": c}
         for m, c in (("SHELF-1", 1), ("SHELF-1-A", 2), ("SHELF-1-B", 1))])
-    _made_job(page, job, "7 labels sent to “Computer room”.")
+    _made_job(page, job, "7 labels sent to the Computer room printer.")
     page.locator(GO).click()
     page.wait_for_selector(row("location:SHELF-1") + "[data-pq-held]")
     sent = _prints(page)
@@ -357,7 +357,7 @@ def test_print_sends_the_ticked_keys_as_shown_stays_open_and_holds_what_it_sent(
     assert sent[0]["shown"] == {"spool:57": 3, "location:SHELF-1": {
         "location:SHELF-1": 1, "location:SHELF-1-A": 2, "location:SHELF-1-B": 1}}
     assert page.locator(WINDOW).is_visible()
-    assert _toasts(page) == [("7 labels sent to “Computer room”.", "success", 4000)]
+    assert _toasts(page) == [("7 labels sent to the Computer room printer.", "success", 4000)]
     assert page.locator(JOBS + ' [data-lj-id="j1"]').is_visible()
     for key in ("spool:57", "location:SHELF-1"):
         assert page.locator(tick(key)).get_attribute("aria-disabled") == "true"

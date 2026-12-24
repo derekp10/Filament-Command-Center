@@ -364,7 +364,7 @@ def test_print_now_shows_only_with_a_label_printer_and_follows_the_label_print_s
     assert page.evaluate("window.__jobPosts") == [{"printer": "p1", "keys": ["location:SHELF-1"]}]
     assert _queued() == [("location", "SHELF-1")]
     page.wait_for_function("() => window.__toasts.some((t) => t.msg === "
-                           "\"Printing SHELF-1's 5 labels on “Computer room”.\")")
+                           "\"Printing SHELF-1's 5 labels on the Computer room printer.\")")
     _no_errors(page)
 
 

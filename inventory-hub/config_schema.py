@@ -107,15 +107,15 @@ CONFIG_SCHEMA = [
                "still shows as out)."),
     # Group 70b, D2 (c): both looks in the first version, this setting choosing.
     # Read by label_sources.look().
-    Field("label_look", "Label look", "select", "New look",
+    Field("label_look", "Label layout", "select", "Standard",
           section="behavior", scope="server",
-          choices=["New look", "Today's templates"],
-          help="How FCC draws spool and swatch labels when it prints them itself. New look: "
+          choices=["Standard", "P-touch style"],
+          help="How FCC lays out spool and swatch labels when it prints them itself. Standard: "
                "the biggest code the tape takes, the spool's number big, and its brand, type "
-               "and colour told apart by size and weight. Today's templates: a copy of the "
-               "P-touch labels, with their boxes and captions. Location and slot labels always "
-               "print as today's templates. Labels already printed scan the same either way, "
-               "and 📄 Export in 🛒 Queue writes P-touch's files as before."),
+               "and colour told apart by size and weight. P-touch style: with boxes and "
+               "captions, like the labels made in Brother's P-touch Editor. Location and slot "
+               "labels have one layout. Labels already printed scan the same either way, and "
+               "📄 Export CSV in 🛒 Queue still writes the files P-touch Editor prints from."),
     Field("fcc.weighEntry.defaultMode", "Default weigh-in mode", "select", "additive",
           section="client", scope="client",
           choices=["gross", "net", "additive", "set_used"],

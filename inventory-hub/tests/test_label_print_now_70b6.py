@@ -69,7 +69,7 @@ def test_at_once_the_label_joins_the_queue_first_then_prints_alone_and_says_it_p
     _made(page, _job("j1", "waiting"))
     _press(page)
     _wait_toasts(page, 1)
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
     order = [r["u"] for r in page.evaluate("window.__req") if r["method"] == "POST"
              and r["u"] in ("/api/state/queue/add", "/api/label_jobs")]
     assert order == ["/api/state/queue/add", "/api/label_jobs"], order
@@ -81,7 +81,7 @@ def test_at_once_the_label_joins_the_queue_first_then_prints_alone_and_says_it_p
     # The page follows the job and says how it ended.
     page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""", _job("j1", "printed", done_at=999))
     _wait_toasts(page, 2)
-    assert _toasts(page)[1] == ("#57's label printed on “Computer room”.", "success", 4000)
+    assert _toasts(page)[1] == ("#57's label printed on the Computer room printer.", "success", 4000)
     page.wait_for_timeout(200)
     assert len(_toasts(page)) == 2               # said once
     no_errors(page)
@@ -97,7 +97,7 @@ def test_at_once_a_print_that_failed_says_why_and_the_label_stays_queued(isolate
                   _job("j1", "failed", words="The printer says: no tape", done_at=999))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "#57's label didn't print on “Computer room”: The printer says: no tape. It's still in the print queue.",
+        "#57's label didn't print on the Computer room printer: The printer says: no tape. It's still in the print queue.",
         "error", 7000)
     assert _server_keys(page) == ["spool:57"]
     assert not reqs(page, "POST", "/api/state/queue/remove")
@@ -113,7 +113,7 @@ def test_at_once_a_print_fcc_cant_tell_about_asks_in_the_job_list(isolated_page)
                   _job("j1", "unsure", words="Its helper couldn't tell whether they printed"))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "FCC can't tell whether #57's label printed on “Computer room”: Its helper couldn't tell whether they "
+        "FCC can't tell whether #57's label printed on the Computer room printer: Its helper couldn't tell whether they "
         "printed. Say whether it did in 🛒 Queue's job list.", "warning", 7000)
 
 
@@ -130,13 +130,13 @@ def test_at_once_a_job_windows_holds_is_said_once_and_its_end_is_still_said(isol
                   dict(_job("j1", "taken"), held="the printer is off or unplugged"))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "Windows is holding #57's label for the Computer room printer: the printer is off or unplugged. It prints once the "
         "printer is ready, or cancel it in 🛒 Queue's job list.", "warning", 7000)
     page.wait_for_timeout(200)
     assert len(_toasts(page)) == 2, "said once"
     page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""", _job("j1", "printed", done_at=999))
     _wait_toasts(page, 3)
-    assert _toasts(page)[2] == ("#57's label printed on “Computer room”.", "success", 4000)
+    assert _toasts(page)[2] == ("#57's label printed on the Computer room printer.", "success", 4000)
     no_errors(page)
 
 
@@ -151,8 +151,8 @@ def test_at_once_a_job_held_to_the_end_of_the_following_says_nothing_more(isolat
     _wait_toasts(page, 2)
     page.wait_for_timeout(600)
     assert [t[0] for t in _toasts(page)] == [
-        "Printing #57's label on “Computer room”.",
-        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "Printing #57's label on the Computer room printer.",
+        "Windows is holding #57's label for the Computer room printer: the printer is off or unplugged. It prints once the "
         "printer is ready, or cancel it in 🛒 Queue's job list."], "no 'hasn't printed yet' after its hold was said"
     no_errors(page)
 
@@ -199,7 +199,7 @@ def test_at_once_with_several_printers_it_prints_on_this_browsers_and_with_none_
     assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [{"printer": "p2", "keys": ["spool:58"]}]
     # p2's helper hasn't asked since FCC started: said at the press.
     assert _toasts(page)[1] == (
-        "#58's label waits for “Living room”. Its helper hasn't asked FCC for work since FCC started: start "
+        "#58's label waits for the Living room printer. Its helper hasn't asked FCC for work since FCC started: start "
         "it on the PC this printer is plugged into. The labels wait for it.", "warning", 7000)
 
 
@@ -216,7 +216,7 @@ def test_at_once_a_double_press_prints_once(isolated_page):
     _wait_toasts(page, 1)
     page.wait_for_timeout(100)
     assert len(reqs(page, "POST", "/api/label_jobs")) == 1
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
 
 
 def test_at_once_a_label_a_job_holds_already_says_so(isolated_page):
@@ -339,7 +339,7 @@ def test_the_location_list_label_qr_prints_at_once_with_the_setting_on(isolated_
     _made(page, _job("j1", "waiting"))
     page.evaluate("() => window.__printBranch('CMD:PRINT:57', 'CMD:PRINT:57')")
     _wait_toasts(page, 1)
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
     assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [{"printer": "p1", "keys": ["spool:57"]}]
 
 
@@ -348,6 +348,6 @@ def test_the_help_says_the_setting(isolated_page):
     assert "With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser)" in js
     # The ticks (Group 70d.1: each queued row's own, in the window that prints them).
     # Export takes them too since the review of 70d.1.
-    assert ("Each row has a tick: 🖨️ Print and 📄 Export take the ticked rows, and the rest stay for later. Print sends "
+    assert ("Each row has a tick: 🖨️ Print and 📄 Export CSV take the ticked rows, and the rest stay for later. Print sends "
             "them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers).") in js
     assert json.dumps("CMD:") not in js

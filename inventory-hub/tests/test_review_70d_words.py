@@ -28,10 +28,10 @@ def _help(key):
 
 def test_settings_help_names_only_buttons_that_are_there():
     """The location window's one button is 🖨️ Print labels… since 70d.3, and the print queue's
-    📄 Send reads 📄 Export."""
+    📄 Send reads 📄 Export CSV."""
     pages = "".join(p.read_text(encoding="utf-8") for p in sorted(TEMPLATES.rglob("*.html")))
     helps = " ".join(str(f.help) for f in config_schema.CONFIG_SCHEMA)
-    for name in ("Print labels…", "Export"):
+    for name in ("Print labels…", "📄 Export CSV"):
         assert name in helps and name in pages, name
     for name in ("Print Location Label", "Send to P-Touch"):
         assert name not in helps, name

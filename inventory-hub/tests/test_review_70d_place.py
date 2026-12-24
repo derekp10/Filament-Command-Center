@@ -25,7 +25,7 @@ from label_board import (PLACE, board, client, clock, file_spool, hello, make, p
 from print_queue_page_harness import no_errors
 
 S1, S2, S3 = "location:SHELF-1-S1", "location:SHELF-1-S2", "location:SHELF-1-S3"
-P = "“Computer room”"
+P = "the Computer room printer"
 
 
 def _counts(lid="SHELF-1"):

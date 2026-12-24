@@ -24,8 +24,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 //  - the preview of the row picked: its labels drawn exactly as they print (GET
 //    /api/labels/preview, FCC's own drawing), one whole label at a time, ‹ 1 of 12 › through
 //    a place's; on a phone the row picked opens its label under it (Derek's answer 1);
-//  - the foot: 🗑️ Clear (asks first, opening on Cancel), 🧵 Multi-spool…, Export's Overwrite,
-//    📄 Export (P-touch's CSV: "shortening the ptouch line to just export"), 🖨️ Print N labels.
+//  - the foot: 🗑️ Clear (asks first, opening on Cancel), 🧵 Multi-spool…, 📄 Export CSV and its
+//    Overwrite in one frame (Derek, 2026-12-24), 🖨️ Print N labels.
 //
 // Print sends the ticked rows' keys with what the window showed of each (`shown`): FCC prints
 // nothing the window didn't show (the review of the 70 series). A label a print job holds is
@@ -58,7 +58,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const OPEN_STATES = ['waiting', 'taken', 'unsure'];
     const GROUPS = [['spool', 'Spools'], ['filament', 'Filaments'], ['location', 'Places']];
     // The window's dropdowns a scan's letters must never move (inv_core.js's shared guard).
-    const SELECT_NAMES = { 'queue-printer': 'Printer', 'queue-look': 'Look' };
+    const SELECT_NAMES = { 'queue-printer': 'Printer', 'queue-look': 'Layout' };
 
     const esc = (v) => (typeof window.escHtml === 'function'
         ? window.escHtml(v)
@@ -831,7 +831,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (e && e.detail) shield();
         S.busy = true;
         sync();
-        say(`Sending ${countWords(n)} to “${pname}”…`, 'busy');
+        say(`Sending ${countWords(n)} to ${j.thePrinter(pname)}…`, 'busy');
         let data = null;
         let answered = false;
         try {
@@ -854,7 +854,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const left = undrawn.filter((k) => !!itemOf(k));
             const leftWords = left.length ? `${namesOf(left)} ${left.length === 1 ? "wasn't" : "weren't"} sent: FCC hasn't drawn `
                 + `${left.length === 1 ? 'it yet. It stays' : 'them yet. They stay'} in the print queue.` : '';
-            const sent = data.msg || `Sent to “${pname}”.`;
+            const sent = data.msg || `Sent to ${j.thePrinter(pname)}.`;
             const all = clean && !leftWords;
             toast(leftWords ? `${sentence(sent)} ${leftWords}` : sent, all ? 'success' : 'warning', all ? 4000 : 7000);
             say([clean ? '' : sent, leftWords].filter(Boolean).join(' '), 'warn');
@@ -1147,7 +1147,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
               + `<button type="button" class="btn btn-sm btn-outline-light" data-pq-step="1" aria-label="The next label"${i === labels.length - 1 ? ' aria-disabled="true"' : ''}>›</button></div>`
             : '';
         const lookHint = type === 'location' && (S.look || S.lookSeen) === 'r'
-            ? "<div class=\"fcc-pq-pv-hint\">Places and their slots print in today's look either way.</div>" : '';
+            ? '<div class="fcc-pq-pv-hint">Layout changes spool and filament labels only.</div>' : '';
         const hint = inline ? '' : `<div class="fcc-pq-pv-hint">${esc(didnt ? "Didn't print." : done ? 'As it printed.' : 'Exactly as it prints. Pick any row to see its labels.')}</div>`;
         return `<figure class="fcc-pq-pic${n === 0 ? ' fcc-pq-pic-zero' : ''}">${img}</figure>${inline ? oneLine : capHtml}`
             + notes.map((t) => `<div class="fcc-pq-pv-note">⚠️ ${esc(t)}</div>`).join('')
@@ -1868,7 +1868,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 #queueModal .fcc-pq-foot { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; justify-content:flex-start; }
 #queueModal .fcc-pq-foot > * { margin:0; }
 #queueModal .fcc-pq-grow { flex:1 1 auto; }
-#queueModal .fcc-pq-go { display:flex; align-items:center; gap:.5rem; }
+#queueModal .fcc-pq-csv { display:flex; align-items:center; gap:.6rem; padding:.2rem .6rem .2rem .2rem;
+    border:1px solid #6c757d; border-radius:.5rem; }
 #queueModal .fcc-pq-over { display:flex; align-items:center; gap:.35rem; color:#fff; font-size:var(--fcc-fs-small); padding-left:0; }
 #queueModal .fcc-pq-over .form-check-input { margin:0; float:none; }
 #queueModal [data-pq-print][aria-disabled="true"] { opacity:.65; cursor:default; }
@@ -1887,11 +1888,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     /* A printed row has no tick: its colour dot takes the edge, ↻ Print again a line of its own. */
     #queueModal .fcc-pq-tick-gap { display:none; }
     #queueModal .fcc-queue-row[data-queue-done] .fcc-pq-col { flex-basis:100%; }
-    /* The foot's rows use the whole width: Clear at the left edge, then Export beside a wide
-       Print (never laid out around the floating 🔎, which moves: Derek, 2026-12-23). */
+    /* The foot's rows use the whole width: Clear and the CSV frame, then Multi-spool… beside a
+       wide Print (never laid out around the floating 🔎, which moves: Derek, 2026-12-23). */
     #queueModal .fcc-pq-foot { justify-content:space-between; }
-    #queueModal .fcc-pq-go { flex:1 1 100%; }
-    #queueModal .fcc-pq-go [data-pq-print] { flex:1 1 auto; }
+    #queueModal .fcc-pq-multi { order:1; }
+    #queueModal .fcc-pq-foot [data-pq-print] { order:2; flex:1 1 auto; }
 }
 `;
 

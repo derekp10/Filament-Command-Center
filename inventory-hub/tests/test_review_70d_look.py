@@ -137,7 +137,7 @@ def test_a_places_window_says_it_under_the_picture(board):
     ("its words don't fit their space on this label, even at the smallest size", "its words don't fit"),
     ("its words are drawn under the smallest size (3.4 pt)", "its words only just fit"),
     ("a word was broken to fit its line", "its words only just fit"),
-    ("its words don't fit the new look, so it is drawn in today's look", "its words only just fit"),
+    ("its words don't fit the Standard layout, so it is drawn in the P-touch style", "its words only just fit"),
 ])
 def test_what_fcc_says_of_a_label_in_a_few_words(board, cramped, short):
     say = "(l) => window.fccLabelNote(l)"

@@ -26,11 +26,13 @@
                     <span class="fcc-pq-sub" data-pq-sub aria-live="polite"></span>
                     <label class="fcc-pq-opt" for="queue-printer">Printer
                         <select class="form-select form-select-sm" id="queue-printer" data-pq-printer></select></label>
-                    <label class="fcc-pq-opt" for="queue-look">Look
+                    <!-- Named by what they are, never by when (Derek, 2026-12-24: "todays look
+                         probably should be reworded ... someone new might not understand"). -->
+                    <label class="fcc-pq-opt" for="queue-look">Layout
                         <select class="form-select form-select-sm" id="queue-look" data-pq-look
-                            title="Spool and filament labels. Places and their slots always print in today's look.">
-                            <option value="r">New look</option>
-                            <option value="copy">Today's templates</option>
+                            title="How spool and filament labels are laid out. A place's labels have one layout.">
+                            <option value="r">Standard</option>
+                            <option value="copy">P-touch style</option>
                         </select></label>
                 </div><div class="fcc-pq-line">
                     <!-- Group 70b.6 (Derek, 2026-12-16, (b)): Settings → 🖥️ This Browser → Label
@@ -66,18 +68,20 @@
 
             <div class="modal-footer bg-dark border-secondary fcc-pq-foot">
                 <button type="button" class="btn btn-sm btn-outline-danger fw-bold" data-pq-clear>🗑️ Clear</button>
-                <button type="button" class="btn btn-sm btn-outline-info fw-bold" onclick="findMultiSpoolFilaments()"
+                <button type="button" class="btn btn-sm btn-outline-info fw-bold fcc-pq-multi" onclick="findMultiSpoolFilaments()"
                     title="Find filaments with more than one spool, to queue all their labels">🧵 Multi-spool…</button>
                 <span class="fcc-pq-grow"></span>
-                <div class="form-check form-switch fcc-pq-over" title="Off: Export adds to what the CSV files hold.">
-                    <input class="form-check-input" type="checkbox" id="chk-overwrite-csv" checked>
-                    <label class="form-check-label" for="chk-overwrite-csv">Overwrite</label>
-                </div>
-                <div class="fcc-pq-go">
+                <!-- P-touch's CSV files: Export and its Overwrite in one frame (Derek, 2026-12-24:
+                     "should be denoted as being together for the CSV exports"). -->
+                <div class="fcc-pq-csv" role="group" aria-label="P-touch CSV files">
                     <button type="button" class="btn btn-sm btn-secondary fw-bold" id="btn-queue-send" onclick="printQueueCSV()"
-                        title="Writes the ticked labels into P-touch's CSV files, and takes them off the print queue">📄 Export</button>
-                    <button type="button" class="btn btn-primary fw-bold" id="btn-queue-print" data-pq-print>🖨️ Print</button>
+                        title="Writes the ticked labels into P-touch's CSV files, and takes them off the print queue">📄 Export CSV</button>
+                    <div class="form-check form-switch fcc-pq-over" title="On: each CSV file holds only this export. Off: Export adds to what it holds.">
+                        <input class="form-check-input" type="checkbox" id="chk-overwrite-csv" checked>
+                        <label class="form-check-label" for="chk-overwrite-csv">Overwrite</label>
+                    </div>
                 </div>
+                <button type="button" class="btn btn-primary fw-bold" id="btn-queue-print" data-pq-print>🖨️ Print</button>
             </div>
         </div>
     </div>

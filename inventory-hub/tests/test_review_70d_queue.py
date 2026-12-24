@@ -177,7 +177,7 @@ def test_a_ticked_label_that_couldnt_be_drawn_is_named_when_print_leaves_it_out(
     page.wait_for_function("() => window.__toasts.length > 0")
     left = "#59 wasn't sent: FCC hasn't drawn it yet. It stays in the print queue."
     assert posted(page)[-1]["keys"] == ["spool:57", "spool:58"]
-    assert toasts(page) == [(f"2 labels sent to “Computer room”. {left}", "warning")]
+    assert toasts(page) == [(f"2 labels sent to the Computer room printer. {left}", "warning")]
     assert page.locator(NOTICE).inner_text() == left
     assert page.locator(tick("spool:59")).is_checked()
 
@@ -526,9 +526,9 @@ def test_all_and_export_reach_every_row_past_200(board, tmp_path):
 
 
 def test_print_sends_the_look_each_label_was_drawn_in(board):
-    """⚙️ Settings' Label look changes on another computer while the window is up, then a label is queued."""
+    """⚙️ Settings' Label layout changes on another computer while the window is up, then a label is queued."""
     page = _up(board, "spool:57")
-    board.records.cfg["label_look"] = "Today's templates"
+    board.records.cfg["label_look"] = "P-touch style"
     put("spool:58")
     read(page)
     page.wait_for_function("(s) => document.querySelector(s).textContent === '🖨️ Print 2 labels'", arg=GO)

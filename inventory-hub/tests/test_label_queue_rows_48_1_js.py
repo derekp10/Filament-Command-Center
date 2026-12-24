@@ -150,7 +150,7 @@ def test_every_piece_of_text_is_escaped(isolated_page):
     assert page.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((r) => r.dataset.queueKey)",
                          LIST + " [data-queue-key]") == [
         "spool:57", "spool:59", "filament:12", "location:CR-CT-2-R1", "location:" + place], "each key whole"
-    assert page.locator(row("spool:59") + " .fcc-queue-mark").inner_text() == f"⏳ waiting for “{evil(9)}”"
+    assert page.locator(row("spool:59") + " .fcc-queue-mark").inner_text() == f"⏳ waiting for the {evil(9)} printer"
     assert page.locator("#queue-printer option").nth(1).text_content() == evil(9)
     assert page.locator(LIST + " img").count() == 0
     # The preview's caption and notes, row by row; its one picture is the label's.

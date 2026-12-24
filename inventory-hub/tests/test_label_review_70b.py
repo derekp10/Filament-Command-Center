@@ -320,7 +320,7 @@ def test_print_counts_copies_in_its_words(client):
     _queue(("spool", 57))
     print_queue_store.set_copies("spool:57", 3)
     r = _make(client, p, "spool:57")
-    assert r.get_json()["msg"] == "3 labels sent to “Room”."
+    assert r.get_json()["msg"] == "3 labels sent to the Room printer."
 
 
 def test_no_printer_says_what_each_door_can_do(client):

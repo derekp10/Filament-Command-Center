@@ -252,6 +252,15 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   buglist idea: a second font for those).
   All three are in the branch (`5fe8ac31`), with `/api/labels/preview.png` gone: no page asks for one picture any
   more.
+- **The finished window, seen whole (2026-12-24): fine, with three words of his built in.** "Um printing on
+  computer room seems a bit odd": a sentence names a label printer as a person would, "Printing on the Computer
+  room printer" (`fccLabelJobs.thePrinter` and `label_jobs.the_printer`, one rule). "Stating printing in todays
+  look seems weird, as there isn't any reference to that other than in settings ... Like Old P-Touch layout, but
+  again, makes sense to me, maybe not other users": the dropdown is Layout, Standard or P-touch style, the same
+  names in Settings (Label layout), and a place's preview says "Layout changes spool and filament labels only."
+  "export and overwried should be denoted as being together for the CSV exports": 📄 Export CSV and Overwrite in
+  one frame. "Otherwise, I guess it's ok." His "fall back to ptouch, and csv in settings maybe? but that might be
+  a further design refinement" is a buglist item. Pinned by `tests/test_print_queue_walk_70d.py`.
 - **Then:** the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in

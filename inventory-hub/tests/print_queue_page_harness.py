@@ -99,8 +99,9 @@ LOOK_HELPER_OK = "Its helper is running: it asked FCC for work just now."      #
 
 
 def look_printer(name):
-    """A label printer's name in a print job's line (point 1): bold there, with no quotes."""
-    return name
+    """A label printer as the page's sentences name it (Derek, 2026-12-24: "printing on computer
+    room seems a bit odd")."""
+    return f"the {name} printer"
 
 
 def look_printing(printer, labels="", rest="", nth=None, of=None):
@@ -239,7 +240,7 @@ STUBS = r"""() => {
     window.__ans = {
         jobs: { status: 200, body: { success: true, jobs: [], printers: window.__PRINTERS, server_now: 1000 } },
         preview: { status: 200, body: { success: true, look: 'r', labels: window.__LABELS, gone: [], server_now: 1000 } },
-        make: { status: 200, body: { success: true, jobs: [], not_queued: [], in_job: [], msg: '4 labels sent to “Computer room”.', server_now: 1000 } },
+        make: { status: 200, body: { success: true, jobs: [], not_queued: [], in_job: [], msg: '4 labels sent to the Computer room printer.', server_now: 1000 } },
         act: { status: 200, body: { success: true, job: null, server_now: 1000 } },
         printers: { status: 200, body: { success: true, printers: [], server_now: 1000 } },
         printerChange: { status: 200, body: { success: true, printer: null, warning: null, server_now: 1000 } },
@@ -555,7 +556,7 @@ def _at_once(page, printer=None):
 def _made(page, job):
     """The next print makes `job`."""
     page.evaluate("""(job) => { window.__ans.make = { status: 200, body: { success: true, jobs: [job],
-        not_queued: [], in_job: [], msg: '1 label sent to “Computer room”.', server_now: 1000 } }; }""", job)
+        not_queued: [], in_job: [], msg: '1 label sent to the Computer room printer.', server_now: 1000 } }; }""", job)
 
 
 def _press(page, item=S57):

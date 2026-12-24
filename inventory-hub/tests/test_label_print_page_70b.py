@@ -4,7 +4,7 @@
 Since Group 70d.1 the 🛒 Queue window prints the queue itself (the 🖨️ Print labels… window that
 stood over it is gone, its rules are here): each queued label drawn as it prints (GET
 /api/labels/preview), the label printer to print on (this browser's last one, Derek's D4,
-2026-12-16: "it prints for the printer attached to the pc/device") and the look (the Label look
+2026-12-16: "it prints for the printer attached to the pc/device") and the look (the Label layout
 setting, switchable for one print: his D2, "I can fall back to the original version"); Print
 posts the ticked keys it drew to POST /api/label_jobs, and the window stays up. Its print jobs
 are listed at its top, and a job FCC is unsure of asks the person. Settings lists the label
@@ -60,7 +60,7 @@ def _makes(page, labels=QUEUE, hold=False):
     page.evaluate("""([job, hold]) => Object.defineProperty(window.__ans, 'make', { configurable: true, get() {
         window.__ans.jobs.body.jobs = [job];
         return { hold, status: 200, body: { success: true, jobs: [job], not_queued: [], in_job: [],
-                 msg: '4 labels sent to “Computer room”.', server_now: 1000 } }; } })""",
+                 msg: '4 labels sent to the Computer room printer.', server_now: 1000 } }; } })""",
                   [_job("made", "waiting", labels=[dict(i) for i in labels]), hold])
 
 
@@ -88,7 +88,7 @@ def test_the_window_draws_each_queued_label_and_names_it(board):
     assert drawn_ == ["#57", "#58", "SHELF-1", "SHELF-1 slot 1"]
     # A longer label is drawn longer: 0.7rem a millimetre.
     assert widths == ["33.98rem", "33.98rem", "42.28rem", "42.28rem"]
-    assert "Places and their slots print in today's look either way." in page.locator(PREVIEW).inner_text()
+    assert "Layout changes spool and filament labels only." in page.locator(PREVIEW).inner_text()
     # One preview read, of every queued label, in FCC's own look (no look named).
     pv = reqs(page, "GET", "/api/labels/preview")
     assert len(pv) == 1
@@ -117,7 +117,7 @@ def test_print_sends_the_keys_it_drew_to_this_browsers_printer(isolated_page):
         {"printer": "p2", "keys": ["spool:57", "spool:58", "location:SHELF-1"],
          "shown": {"spool:57": 1, "spool:58": 1, "location:SHELF-1": 1}}]
     assert page.evaluate("localStorage.getItem('fcc.labels.printer')") == "p2"
-    assert _toasts(page) == [("4 labels sent to “Computer room”. #99 wasn't sent: FCC hasn't drawn it yet. "
+    assert _toasts(page) == [("4 labels sent to the Computer room printer. #99 wasn't sent: FCC hasn't drawn it yet. "
                               "It stays in the print queue.", "warning", 7000)]
     # The window stays up: the job shows at its top at once, and its labels are left out of
     # the next print, #99 waiting for it.
@@ -132,7 +132,7 @@ def test_print_sends_the_keys_it_drew_to_this_browsers_printer(isolated_page):
 
 def test_print_names_the_look_the_window_drew(isolated_page):
     """FCC prints nothing the window didn't show: a print names the look its labels were
-    drawn in, so a Label look setting changed meanwhile (another browser's Settings) never
+    drawn in, so a Label layout setting changed meanwhile (another browser's Settings) never
     prints a look nobody saw."""
     page = window_page(isolated_page)
     assert page.locator(LOOK).input_value() == "r"
@@ -799,6 +799,6 @@ def test_a_list_fcc_couldnt_read_says_so_with_try_again(settings):
 def test_the_help_words_name_no_scan_code_and_the_queue_help_names_print(settings):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "key: 'print-queue'" in js and "match: { modal: 'queueModal' }" in js
-    assert "🖨️ Print and 📄 Export take the ticked rows" in js
+    assert "🖨️ Print and 📄 Export CSV take the ticked rows" in js
     assert "key: 'label-print'" not in js, "the old print window's help went with it"
     assert json.dumps("CMD:") not in js

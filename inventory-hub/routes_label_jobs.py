@@ -167,7 +167,7 @@ def _made_words(made, not_queued, in_job):
         # Copies counted, as the Activity Log, the Print button and the tape count them (the
         # review of Group 70b: #57 ×3 said "1 label sent").
         n = sum(print_queue_store.copies_of(i) for j in made for i in j["labels"])
-        parts.append(f"{'1 label' if n == 1 else f'{n} labels'} sent to “{made[0]['printer_name']}”.")
+        parts.append(f"{'1 label' if n == 1 else f'{n} labels'} sent to {label_jobs.the_printer(made[0]['printer_name'])}.")
     if not_queued:
         n = len(not_queued)
         parts.append(f"{'1 label wasn' if n == 1 else f'{n} labels weren'}'t in the print queue any more.")

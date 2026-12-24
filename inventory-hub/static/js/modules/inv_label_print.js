@@ -92,6 +92,13 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     }, ms);
     const sentence = (s) => { const t = String(s == null ? '' : s).trim(); return !t || /[.!?…]$/.test(t) ? t : `${t}.`; };
     const countWords = (n) => (n === 1 ? '1 label' : `${n} labels`);
+    // A label printer as a sentence names it: "the Computer room printer", "the Office printer",
+    // "Derek's printer" (Derek, 2026-12-24: "printing on computer room seems a bit odd").
+    const thePrinter = (name) => {
+        const n = String(name == null ? '' : name).trim();
+        if (!n) return 'a label printer';
+        return `${/^(?:the|my|our|your)\b|['’]s\b/i.test(n) ? '' : 'the '}${n}${/\bprinter\b/i.test(n) ? '' : ' printer'}`;
+    };
 
     // A queued label's key ("spool:57"), and how the page names it (the print queue's own
     // words: "#57", "filament #12", a place's id).
@@ -459,9 +466,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return words ? ` · ${words}` : '';
     }
 
-    // (The printer's name stands in bold in the line's head, so it wears no quotes there.)
     function _jobHead(j) {
-        const on = j.printer_name || 'a label printer';
+        const on = thePrinter(j.printer_name);
         switch (j.state) {
         case 'waiting': return `🖨️ Waiting for ${on}`;
         case 'taken':
@@ -732,7 +738,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             }
             return 'Cancelled.';
         },
-        again: (job) => `Printing ${countWords(countOf(job.labels))} again on “${job.printer_name}”.`,
+        again: (job) => `Printing ${countWords(countOf(job.labels))} again on ${thePrinter(job.printer_name)}.`,
         printed: (job) => {
             // A job printed copy by copy: only the labels FCC couldn't confirm leave (the one
             // printing and the one sent after it), and the ones never sent stay. FCC's own
@@ -863,7 +869,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return first + (_wontWords(j) || "The labels after them won't print.");
     }
 
-    const _stopJobLine = (j) => `🖨️ “${j.printer_name || 'a label printer'}”: ${_jobWhat(j)}`;
+    const _stopJobLine = (j) => `🖨️ On ${thePrinter(j.printer_name)}: ${_jobWhat(j)}`;
 
     function _stopHtml(j, kind) {
         const help = typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-label-stop-question') : '';
@@ -1095,7 +1101,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 
     // The mark a queued label shows while a job holds it: {text, tone}.
     function _queueMark(j, d, f) {
-        if (j.state === 'waiting') return { text: `⏳ waiting for “${j.printer_name || 'a label printer'}”`, tone: 'wait' };
+        if (j.state === 'waiting') return { text: `⏳ waiting for ${thePrinter(j.printer_name)}`, tone: 'wait' };
         if (j.state === 'unsure') return { text: '❓ may have printed: answer above', tone: 'ask' };
         if (j.cancel_asked) {
             const w = _way(j);
@@ -1217,6 +1223,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         serverNow: () => (typeof _serverNow === 'number' ? _serverNow : null),
         fateOf: (key) => fateOf(key),
         startPrinter: (printers) => _startPrinter(Array.isArray(printers) ? printers : []),
+        thePrinter: (name) => thePrinter(name),
         remember: (id) => _remember(id),
         helperState: (p) => helperState(p),
         openJobFor: (key) => _openJobFor(key),
@@ -1383,8 +1390,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             const s = helperState((Array.isArray(_printers) ? _printers : []).find((p) => p.id === printer));
             const waits = s.tone === 'warn';
             if (left && typeof data.msg === 'string' && data.msg) toast(`${sentence(data.msg)}${waits ? ` ${s.words}` : ''}`, 'warning', 7000);
-            else if (waits) toast(`${_cap(prints)} ${n === 1 ? 'waits' : 'wait'} for “${pname}”. ${s.words}`, 'warning', 7000);
-            else toast(`Printing ${prints} on “${pname}”.`, 'info', 4000);
+            else if (waits) toast(`${_cap(prints)} ${n === 1 ? 'waits' : 'wait'} for ${thePrinter(pname)}. ${s.words}`, 'warning', 7000);
+            else toast(`Printing ${prints} on ${thePrinter(pname)}.`, 'info', 4000);
             _followPress(data.jobs, prints, pname, n);
             return true;
         }
@@ -1461,8 +1468,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             const copies = copiesOfItem(held);
             const what = _labelWhat(name, copies);
             const s = helperState((Array.isArray(_printers) ? _printers : []).find((p) => p.id === printer));
-            if (s.tone === 'warn') toast(`${_cap(what)} ${copies > 1 ? 'wait' : 'waits'} for “${pname}”. ${s.words}`, 'warning', 7000);
-            else toast(`Printing ${what} on “${pname}”.`, 'info', 4000);
+            if (s.tone === 'warn') toast(`${_cap(what)} ${copies > 1 ? 'wait' : 'waits'} for ${thePrinter(pname)}. ${s.words}`, 'warning', 7000);
+            else toast(`Printing ${what} on ${thePrinter(pname)}.`, 'info', 4000);
             _follow(data.jobs[0], name, pname, copies);
             return;
         }
@@ -1498,29 +1505,29 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             const d = _doneSum(j);
             if (d && d.left_out > 0) {
                 if (!d.printed) {
-                    return [`${_cap(f.what)} didn't print on “${f.pname}”: FCC left ${f.copies > 1 ? 'them' : 'it'} out `
+                    return [`${_cap(f.what)} didn't print on ${thePrinter(f.pname)}: FCC left ${f.copies > 1 ? 'them' : 'it'} out `
                         + '(its count was lowered, or it was taken off the print queue, while it waited).', 'info', 4000];
                 }
-                return [`${_cap(_copiesWord(d.printed))} of ${f.name}'s label printed on “${f.pname}”; `
+                return [`${_cap(_copiesWord(d.printed))} of ${f.name}'s label printed on ${thePrinter(f.pname)}; `
                     + `${d.left_out === 1 ? 'the other one was' : `the other ${d.left_out} were`} left out.`, 'success', 4000];
             }
-            return [`${_cap(f.what)} printed on “${f.pname}”.`, 'success', 4000];
+            return [`${_cap(f.what)} printed on ${thePrinter(f.pname)}.`, 'success', 4000];
         },
         failed: (f, j) => {
             const d = _doneSum(j);
             if (d && d.printed > 0) {
-                return [`${_cap(f.what)} stopped part-way on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`, 'error', 7000];
+                return [`${_cap(f.what)} stopped part-way on ${thePrinter(f.pname)}${j.words ? `: ${sentence(j.words)}` : '.'}`, 'error', 7000];
             }
-            return [`${_cap(f.what)} didn't print on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+            return [`${_cap(f.what)} didn't print on ${thePrinter(f.pname)}${j.words ? `: ${sentence(j.words)}` : '.'}`
                 + (f.copies > 1 ? " They're still in the print queue." : " It's still in the print queue."), 'error', 7000];
         },
         unsure: (f, j) => {
             const d = _doneSum(j);
             if (d && d.printed > 0) {
-                return [`FCC can't tell whether all of ${f.what} printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+                return [`FCC can't tell whether all of ${f.what} printed on ${thePrinter(f.pname)}${j.words ? `: ${sentence(j.words)}` : '.'}`
                     + " Answer it in 🛒 Queue's job list.", 'warning', 7000];
             }
-            return [`FCC can't tell whether ${f.what} printed on “${f.pname}”${j.words ? `: ${sentence(j.words)}` : '.'}`
+            return [`FCC can't tell whether ${f.what} printed on ${thePrinter(f.pname)}${j.words ? `: ${sentence(j.words)}` : '.'}`
                 + ` Say whether ${f.copies > 1 ? 'they' : 'it'} did in 🛒 Queue's job list.`, 'warning', 7000];
         },
         cancelled: (f, j) => {
@@ -1581,7 +1588,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // didn't print are (a Stop can take them off the print queue).
     function _pressEnd(f, mine) {
         const printed = mine.reduce((s, j) => s + _printedOf(j), 0);
-        const on = `on “${f.pname}”`;
+        const on = `on ${thePrinter(f.pname)}`;
         const some = `${printed} of ${f.what} printed ${on}`;
         const bad = (state) => mine.find((j) => j.state === state);
         const unsure = bad('unsure');
@@ -1623,7 +1630,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         if (held && !f.heldSaid) {
             f.heldSaid = true;                   // said once: the job list follows it, with its Cancel
             const them = f.copies > 1;
-            toast(`Windows is holding ${f.what} for “${f.pname}”: ${sentence(held.held)} `
+            toast(`Windows is holding ${f.what} for ${thePrinter(f.pname)}: ${sentence(held.held)} `
                 + `${them ? 'They print' : 'It prints'} once the printer is ready, or cancel ${them ? 'them' : 'it'} `
                 + "in 🛒 Queue's job list.", 'warning', 7000);
         }
@@ -1659,7 +1666,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 // Said once: the job list follows it from here, with its Cancel.
                 f.heldSaid = true;
                 const them = f.copies > 1;
-                toast(`Windows is holding ${f.what} for “${f.pname}”: ${sentence(j.held)} `
+                toast(`Windows is holding ${f.what} for ${thePrinter(f.pname)}: ${sentence(j.held)} `
                     + `${them ? 'They print' : 'It prints'} once the printer is ready, or cancel ${them ? 'them' : 'it'} `
                     + "in 🛒 Queue's job list.", 'warning', 7000);
             }

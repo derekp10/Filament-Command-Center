@@ -428,7 +428,7 @@ def test_the_question_has_its_help_is_readable_and_follows_its_job(isolated_page
     assert page.locator(Q + " .fcc-help-btn").get_attribute("data-fcc-help") == "label-stop"
     assert page.evaluate("window.fccHelpKeyForOverlayId('fcc-label-stop-question')") == "label-stop"
     assert page.locator(Q + " [data-ls-job]").inner_text() == (
-        "🖨️ “Computer room”: 3 labels (#57 ×3) · printing the 1st")
+        "🖨️ On the Computer room printer: 3 labels (#57 ×3) · printing the 1st")
     panel = page.locator(PANEL)
     scored = {o.get("text", "")[:12] for o in contrast_offenders(panel, min_ratio=100)}
     assert any(t.startswith("Stop: keep") for t in scored) and any(t.startswith("It stops onc") for t in scored), scored
@@ -438,7 +438,7 @@ def test_the_question_has_its_help_is_readable_and_follows_its_job(isolated_page
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
         "It stops once the printer has printed the 2 labels it already has (#57 ×2). 1 copy of #57 won't print.")
     assert page.locator(Q + " [data-ls-job]").inner_text() == (
-        "🖨️ “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
+        "🖨️ On the Computer room printer: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
     # The job ended meanwhile: there is nothing left to stop. The question stays where it is and
     # says so, its stops turned off (the check of the review of 70b.7: it closed under the
     # pointer), and is still readable.
@@ -563,11 +563,11 @@ def test_it_printed_with_no_words_from_fcc_names_no_label_it_cant_vouch_for(isol
      ("#57's print job was cancelled after 1 copy of its 3 printed: the other 2 stay in the print queue.",
       "info", 4000)),
     ("printed", [_dc("spool:57", 3, printed=1, left_out=2)],
-     ("1 copy of #57's label printed on “Computer room”; the other 2 were left out.", "success", 4000)),
+     ("1 copy of #57's label printed on the Computer room printer; the other 2 were left out.", "success", 4000)),
     # The check of the review of 70b.7 (W3): FCC can be unsure of two labels, and its words name
     # them; the toast said "Say whether the last one came out".
     ("unsure", [_dc("spool:57", 3, printed=1, finishing=2)],
-     ("FCC can't tell whether all of 3 copies of #57's label printed on “Computer room”. Answer it in 🛒 Queue's "
+     ("FCC can't tell whether all of 3 copies of #57's label printed on the Computer room printer. Answer it in 🛒 Queue's "
       "job list.", "warning", 7000)),
 ])
 def test_print_at_once_says_what_printed_of_a_job_printed_copy_by_copy(isolated_page, state, done, said):
@@ -728,7 +728,7 @@ def test_a_queued_label_a_print_job_holds_says_so(isolated_page):
     ])
     assert _mark(page, "spool:57") == "🖨️ printing: 1 of 3"
     assert _mark(page, "spool:58") == "🖨️ printing through Windows"
-    assert _mark(page, "spool:59") == "⏳ waiting for “Computer room”"
+    assert _mark(page, "spool:59") == "⏳ waiting for the Computer room printer"
     assert _mark(page, "location:SHELF-1") == "❓ may have printed: answer above"
     assert _mark(page, "spool:60") == "🖨️ printing"
     rows = page.locator("#queue-list-items")

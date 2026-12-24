@@ -246,7 +246,7 @@ def test_a_job_holds_the_queued_labels_the_page_showed_every_label_size_together
     assert kinds == [("mixed", ["spool:57", "location:SHELF-1:SLOT:3", "filament:12"])], \
         "every label size in one job, in the order the page sent"
     assert body["not_queued"] == ["spool:99"]
-    assert "3 labels sent to “Computer room”." in body["msg"]
+    assert "3 labels sent to the Computer room printer." in body["msg"]
     assert "1 label wasn't in the print queue any more." in body["msg"]
     assert all(j["state"] == "waiting" and j["attempt"] == 0 for j in body["jobs"])
     assert _queued() == ["spool:57", "filament:12", "location:SHELF-1:SLOT:3", "spool:58"], \
@@ -1124,7 +1124,7 @@ def test_a_job_windows_prints_can_be_cancelled_and_says_its_labels_may_print_all
     assert got["state"] == "taken" and got["cancel_asked"] == clock["t"] and got["way"] == "driver"
     assert got["words"] == label_jobs.CANCEL_DRIVER_WORDS + " Its helper hears this within a minute."
     assert "they may all print" in got["words"] and got["can_cancel"] is False
-    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58) while "
+    assert any(m.startswith("🖨️ You cancelled the print job for label printer “Computer room” (2 labels: #57 and #58) while "
                             "Windows printed it") for m, *_ in logs)
     clock["t"] += 10
     r = _held_word(client, printer, job, "")
@@ -1146,7 +1146,7 @@ def test_a_persons_cancel_of_a_held_job_reaches_its_helper_which_says_how_it_end
     asked = r.get_json()["job"]
     assert asked["state"] == "taken" and asked["cancel_asked"] == clock["t"]
     assert asked["words"] == "You cancelled it: its helper cancels it in Windows' print queue."
-    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58), which "
+    assert any(m.startswith("🖨️ You cancelled the print job for label printer “Computer room” (2 labels: #57 and #58), which "
                             "Windows was holding") for m, *_ in logs)
     assert client.post(f"/api/label_jobs/{job['id']}/cancel").status_code == 200, "a second press changes nothing"
     assert len([m for m, *_ in logs if m.startswith("🖨️ You cancelled")]) == 1

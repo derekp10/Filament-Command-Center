@@ -160,12 +160,12 @@ def test_print_at_once_says_how_many_copies_it_prints(isolated_page):
     _made(page, _job("j1", "waiting", labels=[dict(S57, copies=2)]))
     _press(page, S57)
     _wait_toasts(page, 1)
-    assert _toasts(page) == [("Printing 2 copies of #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing 2 copies of #57's label on the Computer room printer.", "info", 4000)]
     page.evaluate("(job) => { window.__ans.jobs.body.jobs = [job]; }",
                   _job("j1", "failed", labels=[dict(S57, copies=2)], words="The printer says: no tape", done_at=999))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "2 copies of #57's label didn't print on “Computer room”: The printer says: no tape. "
+        "2 copies of #57's label didn't print on the Computer room printer: The printer says: no tape. "
         "They're still in the print queue.", "error", 7000)
 
 
