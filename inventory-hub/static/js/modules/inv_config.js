@@ -21,7 +21,9 @@ console.log("🚀 Loaded Module: CONFIG");
     // Group 70c: `host` names the window it is asked over (Settings when left out: the 🛒
     // Queue's ❌ asks over its own window), and `arm` makes its yes wait out a double
     // click (window.armedClick: the question can open with its yes under the pointer), and
-    // a pointer's yes shields the press after it (window.fccShieldNextPress).
+    // a pointer's yes shields the press after it (window.fccShieldNextPress). So does its
+    // Cancel, wherever it is asked (the review of 70d.1: on a phone the second tap on Cancel
+    // changed another label's count).
     const _dangerConfirm = ({ id, title, lines, yesLabel, host: hostId, arm }) => new Promise((resolve) => {
         const body = `
             <div style="background:#181818; color:#fff; border:2px solid #dc3545; border-radius:6px;
@@ -55,7 +57,10 @@ console.log("🚀 Loaded Module: CONFIG");
             onEscape: () => answer(false),
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
-        handle.panel.querySelector('[data-dc="no"]').addEventListener('click', () => answer(false));
+        handle.panel.querySelector('[data-dc="no"]').addEventListener('click', (e) => {
+            if (e && e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            answer(false);
+        });
         const yes = (e) => {
             if (arm && e && e.detail !== 0 && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
             answer(true);

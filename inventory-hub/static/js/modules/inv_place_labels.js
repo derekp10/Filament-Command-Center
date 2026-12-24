@@ -26,6 +26,9 @@
     const MAX = 10;                     // FCC's most copies of one label (print_queue_store.MAX_COPIES)
     const PIC = '/api/labels/preview.png?scale=2&key=';
     const OFF = ' aria-disabled="true"';  // a button that does nothing now, and keeps the keyboard
+    const DOUBLE_PRESS_MS = 700;
+    // The buttons that show and hide: the second Enter of a double press would put it back.
+    const TOGGLES = ['data-pl-open', 'data-pl-every', 'data-pl-spools', 'data-pl-spopen'];
 
     let _w = null;                      // the window open now
 
@@ -114,6 +117,10 @@
     // --- counts ------------------------------------------------------------------------------
 
     const isSpool = (key) => String(key).startsWith('spool:');
+
+    // A button of the window by what it does, to find it again once it is drawn again.
+    const buttonSel = (b) => `button${Array.from(b.attributes).filter((x) => x.name.startsWith('data-pl-'))
+        .map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('')}`;
 
     function count(key) {
         if (_w.pending[key]) return _w.pending[key].n;
@@ -438,6 +445,10 @@
 
     function render() {
         if (!_w || !_w.handle) return;
+        // A mouse button held down in it: every tile would be drawn again under the press, and its
+        // click lost (the review of 70d.1: five quick presses on + counted as four while FCC
+        // answered each). It waits for the button to come up.
+        if (_w.down) { _w.late = true; return; }
         const panel = _w.handle.panel;
         const body = panel.querySelector('[data-pl-body]');
         const foot = panel.querySelector('[data-pl-foot]');
@@ -449,12 +460,15 @@
         // double press's second Enter added the labels to the queue, or printed them.
         const a = document.activeElement;
         const held = a && a !== panel && panel.contains(a) && a.closest ? a : null;
-        const keep = held && held.matches('button')
-            ? `button${Array.from(held.attributes).filter((x) => x.name.startsWith('data-pl-')).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('')}`
+        const keep = held && held.matches('button') ? buttonSel(held)
             : (held && held.matches('summary') ? '[data-pl-ups] summary' : '');
         const line = held ? held.closest('[data-pl-group]') : null;
         const lineKey = line ? line.getAttribute('data-pl-group') : null;
         const top = body.scrollTop;
+        // The button last pressed stays where it was: Back to the defaults shows at the first − or
+        // +, and on a phone the line it takes slid the tiles away from the next tap.
+        const pressed = _w.pressed ? panel.querySelector(_w.pressed) : null;
+        const pressedAt = pressed && body.contains(pressed) ? pressed.getBoundingClientRect().top : null;
         if (_w.error) {
             body.innerHTML = `<p class="fcc-pl-intro">${esc(_w.error)}</p>`;
             foot.innerHTML = '<span class="fcc-pl-acts"><button type="button" class="btn btn-secondary" data-pl-cancel data-pl-main>Close</button></span>';
@@ -471,6 +485,11 @@
             notice.hidden = !_w.notice;
         }
         body.scrollTop = top;
+        const again = pressedAt === null ? null : body.querySelector(_w.pressed);
+        if (again) {
+            const moved = again.getBoundingClientRect().top - pressedAt;
+            if (Math.abs(moved) > 0.5) body.scrollTop = top + moved;
+        }
         if (held && !held.isConnected) {
             const to = (keep && panel.querySelector(keep))
                 || (lineKey !== null && panel.querySelector(`[data-pl-group="${CSS.escape(lineKey)}"]`)) || panel;
@@ -663,15 +682,25 @@
         if (!_w || !_w.handle) return;
         const b = e.target && e.target.closest ? e.target.closest('button') : null;
         if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true' || !_w.handle.panel.contains(b)) return;
-        const shield = () => { if (e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
         const key = b.getAttribute('data-pl-key');
+        // Its second press lands on whatever this one leaves under the pointer, so it reaches
+        // nothing (the review of 70d.1: Back to the defaults came under a double click on Only its
+        // own label, and put all 35 back). A − or a + is pressed again on purpose.
+        if (!b.hasAttribute('data-pl-step') && e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+        const toggle = TOGGLES.find((x) => b.hasAttribute(x));
+        if (toggle && !e.detail) {
+            const what = `${toggle}=${b.getAttribute(toggle)}`;
+            const t = _w.toggled;
+            if (t && t.what === what && Date.now() - t.at < DOUBLE_PRESS_MS) return;
+            _w.toggled = { what, at: Date.now() };
+        }
+        _w.pressed = buttonSel(b);
         if (b.hasAttribute('data-pl-close') || b.hasAttribute('data-pl-cancel') || b.hasAttribute('data-pl-done')) {
-            shield();
             close();
             return;
         }
-        if (b.hasAttribute('data-pl-add')) { shield(); addPlan(false); return; }
-        if (b.hasAttribute('data-pl-now')) { shield(); addPlan(true); return; }
+        if (b.hasAttribute('data-pl-add')) { addPlan(false); return; }
+        if (b.hasAttribute('data-pl-now')) { addPlan(true); return; }
         if (b.hasAttribute('data-pl-step')) {
             const n = count(key) + Number(b.getAttribute('data-pl-step'));
             if (n <= 0) _w.kept.add(key);
@@ -814,8 +843,20 @@
         let back = null;
         if (typeof w.back === 'function') { try { back = w.back(); } catch (_) { back = null; } }
         const to = back && back.isConnected ? back : (w.from && w.from.isConnected ? w.from : null);
-        if (to) { try { to.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+        // The second Enter of a double press on Done or Cancel does nothing there: it opened the
+        // window again (the review of 70d.1).
+        if (to && typeof window.fccFocusQuietly === 'function') window.fccFocusQuietly(to);
     }
+
+    // The mouse button came up (or left the window): what waited is drawn once its click is over.
+    const letUp = () => {
+        if (!_w || !_w.down) return;
+        const w = _w;
+        w.down = false;
+        if (w.late) { w.late = false; setTimeout(() => { if (_w === w) render(); }, 0); }
+    };
+    ['pointerup', 'pointercancel'].forEach((type) => document.addEventListener(type, letUp, true));
+    document.addEventListener('pointermove', (e) => { if (_w && _w.down && !e.buttons) letUp(); }, true);
 
     // opts: {id, host (a Bootstrap window it sits over), from (the control to give the keyboard
     // back to), back (optional: answers that control at the close, for an opener that may have
@@ -842,7 +883,9 @@
             spoolCounts: {}, pending: {}, seq: 0, chain: Promise.resolve(), open: new Set(), every: false,
             kept: new Set(), also: {},      // labels taken to ×0 here with −; FCC's other places counting each
             upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, printer: '', busy: false,
-            gone: false, notice: '', error: '', pics: new Map(), handle: null, quietUntil: 0 };
+            gone: false, notice: '', error: '', pics: new Map(), handle: null, quietUntil: 0,
+            down: false, late: false,       // a mouse button is down in it, and a drawing waits for it
+            pressed: '', toggled: null };   // the button pressed last; the last Show or Hide pressed by a key
         const w = _w;
         w.handle = window.mountOverlay({
             id: 'fcc-place-labels', content: html, tier: 'standard', host: host || undefined, trapTab: true,
@@ -850,6 +893,7 @@
         });
         if (!w.handle) { _w = null; return false; }
         w.handle.panel.addEventListener('click', onClick);
+        w.handle.panel.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') w.down = true; }, true);
         w.handle.panel.addEventListener('keydown', onArrow);
         w.handle.panel.addEventListener('keydown', (e) => {
             if (!e.target || !e.target.closest || !e.target.closest('[data-pl-foot]')) return;

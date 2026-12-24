@@ -653,16 +653,23 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const box = document.getElementById('queue-label-jobs');
         if (!box) return;
         const shown = _shownJobs();
+        // The keyboard stays on the same button of the same job through a redraw: one that asks and
+        // says the same. A Stop… that turned into "It didn't print" under it is another (the review
+        // of 70d.1: an Enter meant for Stop… answered for the person): the job list has it then,
+        // where an Enter presses nothing.
+        const a = document.activeElement;
+        const keep = a && box.contains(a) && a.dataset && a.dataset.ljAct
+            ? { id: a.closest('[data-lj-id]') && a.closest('[data-lj-id]').dataset.ljId, act: a.dataset.ljAct,
+                ask: a.dataset.ljAsk || '', words: a.textContent } : null;
+        // Its lines come and go by themselves, and move the window under a press on its way.
+        if (window.fccPrintQueue && window.fccPrintQueue.noteSpots) window.fccPrintQueue.noteSpots();
         if (!shown.length && !_readFailed) {
             box.hidden = true;
             box.innerHTML = '';
             _jobsHtml = '';
+            if (keep) _parkKeyboard();
             return;
         }
-        // The keyboard stays on the same button of the same job through a redraw.
-        const a = document.activeElement;
-        const keep = a && box.contains(a) && a.dataset && a.dataset.ljAct
-            ? { id: a.closest('[data-lj-id]') && a.closest('[data-lj-id]').dataset.ljId, act: a.dataset.ljAct } : null;
         const rows = shown.slice(0, MOST_JOBS_SHOWN).map(_jobHtml).join('');
         const more = shown.length > MOST_JOBS_SHOWN
             ? `<div class="fcc-lj-more">and ${shown.length - MOST_JOBS_SHOWN} older ${shown.length - MOST_JOBS_SHOWN === 1 ? 'job' : 'jobs'}</div>` : '';
@@ -675,8 +682,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         box.hidden = false;
         if (keep && keep.id) {
             const row = Array.from(box.querySelectorAll('[data-lj-id]')).find((r) => r.dataset.ljId === keep.id);
-            const btn = row && row.querySelector(`[data-lj-act="${keep.act}"]`);
-            if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+            const btn = row && Array.from(row.querySelectorAll('[data-lj-act]')).find((b) => b.dataset.ljAct === keep.act
+                && (b.dataset.ljAsk || '') === keep.ask && b.textContent === keep.words);
+            if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ } } else _parkKeyboard();
         }
     }
 
@@ -746,6 +754,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const act = btn.dataset.ljAct;
         if (!jid || !DONE_WORDS[act] || btn.disabled) return;
         await _postJobAct(jid, act, {}, row);
+        _keyboardAfterStop(jid);
     }
 
     // A job's row in the print queue's list now (it is drawn again as the job moves on).
@@ -971,18 +980,19 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return handle;
     }
 
-    // A stop was answered: the answer is gone, and so is the job's Cancel (a job being
-    // stopped has none), so the keyboard would be left on the page. It goes to the job's next
-    // button, else the job list, where an Enter presses nothing; never 🖨️ Print, which prints the
-    // queue itself since Group 70d.1 (it opened a window, whose Print was a press away); and
-    // never when the person has put it somewhere since.
+    // A stop was answered, or a job's button pressed: the button is gone (a job being stopped
+    // has no Cancel, one that printed none at all), so the keyboard would be left on the page. It
+    // goes to the job's next button, else the job list, where an Enter presses nothing; never
+    // 🖨️ Print, which prints the queue itself since Group 70d.1 (it opened a window, whose Print
+    // was a press away); and never when the person has put it somewhere since. The second Enter
+    // of a double press does nothing there.
     function _keyboardAfterStop(jid) {
         const a = document.activeElement;
         if (a && a !== document.body && a.isConnected) return;
         const row = _rowOf(jid);
         let btn = row ? Array.from(row.querySelectorAll('button')).find((b) => !b.disabled) || null : null;
         if (!btn) { _parkKeyboard(); return; }
-        try { btn.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+        if (typeof window.fccFocusQuietly === 'function') window.fccFocusQuietly(btn);
     }
 
     // The question closed by itself with the keyboard in it (its job moved on): the keyboard
@@ -991,10 +1001,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // page). The list is kept through its redraws: only its rows are drawn again.
     function _parkKeyboard() {
         const box = document.getElementById('queue-label-jobs');
-        const el = box && !box.hidden ? box : document.getElementById('queue-list-items');
-        if (!el) return;
-        if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
-        try { el.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+        if (!box || box.hidden) { if (window.fccPrintQueue && window.fccPrintQueue.park) window.fccPrintQueue.park(); return; }
+        if (!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
+        try { box.focus({ preventScroll: true }); } catch (_) { /* noop */ }
     }
 
     // The jobs were read again while the question is up: its words follow its job. A job

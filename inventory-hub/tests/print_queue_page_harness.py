@@ -13,8 +13,10 @@ needs, is made once.
   and label printers answer from window.__ans (routes_label_jobs.py).
 - `open_queue(page)` opens the window as the title bar's 🛒 does, and `close_queue(page)`
   closes it, through a stand-in for Bootstrap's modal that fires its events in Bootstrap's
-  order: show, `.show` on, then shown a task later; hide, `.show` off, then hidden a task
-  later. It takes the focus as it opens, and Escape, its ✕ and data-bs-dismiss close it.
+  order: show, `.show` on, then, its fade over (30 ms here, 0.3 s in Bootstrap), the focus on
+  the window and shown; hide, `.show` off, then hidden a task later. Escape, its ✕ and
+  data-bs-dismiss close it. (Until the review of 70d.1 it took the focus as it opened, which
+  hid that Print never got the keyboard on a real page.)
 - `server_page_html()`, `SERVER_FETCH`, `flask_server(client)`: a page whose fetch reaches
   FCC's REAL routes through Flask's test client (Playwright's expose_function: no network),
   for the tests that hold the page and the server together.
@@ -403,7 +405,8 @@ QUEUE_ROUTES = r"""() => {
 
 # A stand-in for Bootstrap 5.3's Modal on #queueModal (its script comes from the CDN): its
 # events in its order, `.show` on after `show.bs.modal`, `shown` and `hidden` a task later, the
-# window's element focused as it opens; Escape, the ✕ and any data-bs-dismiss close it.
+# window's element focused once its fade is over, right before `shown`; Escape, the ✕ and any
+# data-bs-dismiss close it. `data-shown` on it: `shown` has fired (open_queue waits for it).
 MODAL_STAND_IN = r"""() => {
     window.__bsModal = (id) => {
         const el = document.getElementById(id);
@@ -412,12 +415,17 @@ MODAL_STAND_IN = r"""() => {
             show() {
                 if (el.classList.contains('show') || !fire('show.bs.modal')) return;
                 el.classList.add('show');
-                el.focus({ preventScroll: true });
-                setTimeout(() => fire('shown.bs.modal'), 0);
+                setTimeout(() => {
+                    if (!el.classList.contains('show')) return;
+                    el.focus({ preventScroll: true });
+                    fire('shown.bs.modal');
+                    el.dataset.shown = '1';
+                }, 30);
             },
             hide() {
                 if (!el.classList.contains('show') || !fire('hide.bs.modal')) return;
                 el.classList.remove('show');
+                delete el.dataset.shown;
                 setTimeout(() => fire('hidden.bs.modal'), 0);
             },
         };
@@ -459,8 +467,9 @@ def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jo
     for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
-    # every 40 ms here (2.5 s on a real page). A press takes effect at once after the rows slid,
-    # where a real page waits 400 ms: conftest sets fccSlidMs, and a test of that wait deletes it.
+    # every 40 ms here (2.5 s on a real page). A press takes effect at once on what came under it
+    # by itself, where a real page waits 400 ms: conftest sets fccSlidMs, and a test of that wait
+    # deletes it.
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
                   "window.fccLabelFollowMs = 40; }")
     page.evaluate(MODAL_STAND_IN)
@@ -473,7 +482,7 @@ def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jo
 def open_queue(page, rows=None):
     """🛒 Queue pressed: the window up, `rows` rows drawn (when given), its labels drawn."""
     page.evaluate("() => window.openQueueModal()")
-    page.wait_for_selector(WINDOW + ".show")
+    page.wait_for_selector(WINDOW + ".show[data-shown]")
     if rows is not None:
         page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, rows])
     drawn(page)

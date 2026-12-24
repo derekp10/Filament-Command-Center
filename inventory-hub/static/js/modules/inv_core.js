@@ -366,13 +366,30 @@ window.armedClick = armedClick;
 // button does nothing, QUESTION_ARM_MS after the last Enter or Space anywhere, 0 with none.
 // `window.fccQuietKey(e, until)`: whether this keydown is one to hold then (a person's Enter
 // or Space, never a scan's), its press stopped.
+// `window.fccFocusQuietly(el)`: hands the keyboard to `el` as a window or a question closes (the
+// control it was opened from, as a rule); until fccKeyQuietUntil() a person's Enter or Space
+// presses nothing while the keyboard is still there, on `el` or on what it was drawn again as.
+// The review of Group 70d: the second Enter of a double press on Done, or on a question's
+// Cancel, opened the window, or asked the question, again.
 (() => {
     let last = -Infinity;
+    let handed = null;          // { el, until }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ') last = Date.now();
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (handed) {
+                const gone = !handed.el.isConnected;
+                if (Date.now() >= handed.until || (!gone && document.activeElement !== handed.el)) handed = null;
+                else if (window.fccQuietKey(e, handed.until)) { e.stopImmediatePropagation(); return; }
+            }
+            last = Date.now();
         }, true);
     }
+    window.fccFocusQuietly = (el) => {
+        if (!el || typeof el.focus !== 'function') return;
+        handed = { el, until: window.fccKeyQuietUntil() };
+        try { el.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+    };
     window.fccKeyQuietUntil = () => (Number.isFinite(last) ? last + QUESTION_ARM_MS : 0);
     window.fccQuietKey = (e, until) => {
         if (!e || (e.key !== 'Enter' && e.key !== ' ') || !(Date.now() < until)) return false;

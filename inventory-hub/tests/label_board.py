@@ -8,7 +8,8 @@ A test imports what it needs, the fixtures included:
   `isolated_page`, so it runs under --offline), whose fetch reaches FCC's routes through Flask's
   test client, in this process. `board.page`, `board.client`, `board.printer` (one label printer,
   "Computer room"), `board.clock` ({"t": seconds}: FCC's clock for print jobs) and
-  `board.records` (`rows`, the locations; `spools`; `cfg`, FCC's settings).
+  `board.records` (`rows`, the locations; `spools`; `cfg`, FCC's settings). A spool filed
+  somewhere: `file_spool(board, 57, "SHELF-1-S1")`.
 - `put` queues a label in FCC's print queue; `read` has the page read the queue, the places and
   the print jobs, as its own polls do.
 - `make`, `take`, `word`, `report` are what a print and its printer's helper do: a job made, the
@@ -101,8 +102,8 @@ def board(isolated_page, client, queue, records, clock, monkeypatch):
     page.expose_function("__fccServer", flask_server(client))
     page.set_content(server_page_html())
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    # The print jobs' own routes, Export and Settings' printers reach FCC too.
-    fetch = SERVER_FETCH.replace(r"label_jobs(\?|$)", r"label_jobs|print_batch_csv|label_printers")
+    # The print jobs' own routes, Export, Settings' printers and a place's contents reach FCC too.
+    fetch = SERVER_FETCH.replace(r"label_jobs(\?|$)", r"label_jobs|print_batch_csv|label_printers|get_contents")
     assert fetch != SERVER_FETCH
     page.evaluate(fetch)
     for name in QUEUE_MODULES:
@@ -125,6 +126,12 @@ def put(key, copies=1, **more):
     if copies > 1:
         item["copies"] = copies
     print_queue_store.add([item])
+
+
+def file_spool(board, sid, place, **extra):
+    """Spool #sid filed at `place` (Spoolman's own `location`), with `extra` fields."""
+    spool = next(s for s in board.records.spools if s["id"] == sid)
+    spool.update(location=place, archived=False, extra=dict(spool.get("extra") or {}, **extra))
 
 
 def queued():

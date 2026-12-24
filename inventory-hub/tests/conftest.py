@@ -1083,8 +1083,8 @@ def page(page, request):
     # so the page's own value is 0 here; a test about the arming takes it away
     # (`delete window.fccQuestionArmMs` in an init script of its own, added after this).
     page.add_init_script("window.fccQuestionArmMs = 0;")
-    # Group 70d: the print queue window's list takes no press for 400 ms after its rows slid
-    # (inv_print_queue.js, watchSlides). The tests press at once, so that is 0 here too; a
+    # Group 70d: the print queue window takes no press for 400 ms on what came under it by itself
+    # (inv_print_queue.js, noteSpots). The tests press at once, so that is 0 here too; a
     # test about it deletes it on its page.
     page.add_init_script("window.fccSlidMs = 0;")
     request.node._fcc_net = net
@@ -4245,7 +4245,7 @@ def isolated_page(_isolated_chromium):
     context.route("**/*", lambda route: route.abort())
     # Group 62.3: a question's answers wait 700 ms for a click; the tests press them at
     # once (see the `page` fixture). A test about the arming deletes it. The same goes for
-    # the print queue window's 400 ms after its rows slid (Group 70d).
+    # the print queue window's 400 ms for what came under a press by itself (Group 70d).
     context.add_init_script("window.fccQuestionArmMs = 0; window.fccSlidMs = 0;")
     page = context.new_page()
     try:

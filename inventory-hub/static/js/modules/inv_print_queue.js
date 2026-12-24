@@ -50,7 +50,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const MAX_PREVIEW = 200;            // label_sources.MAX_PREVIEW, and the most labels of one print job
     const DRAW_AGAIN_MS = 8000;         // a drawing that failed is asked for again, never faster than this
     const DOUBLE_PRESS_MS = 700;
-    const SLID_MS = 400;                // a press this soon after the rows slid was aimed at another row
+    const SLID_MS = 400;                // a press this soon after what lies under it came there by itself is no press
     const MAX_COPIES = 10;              // print_queue_store.MAX_COPIES
     const MM_REM = 0.7;                 // a label 0.7rem a millimetre, as the print window drew it
     const NARROW_Q = '(max-width: 767.98px)';
@@ -78,6 +78,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const q = (sel) => { const m = modal(); return m ? m.querySelector(sel) : null; };
     const narrow = () => !!(typeof window.matchMedia === 'function' && window.matchMedia(NARROW_Q).matches);
     const focus = (el) => { if (el) { try { el.focus({ preventScroll: true }); } catch (_) { /* noop */ } } };
+    // ...as a question or a window closes: the second Enter of a double press does nothing there.
+    const quietly = (el) => { if (el && typeof window.fccFocusQuietly === 'function') window.fccFocusQuietly(el); else focus(el); };
 
     // The print module's key helpers (inv_label_print.js: one copy of each rule), with a
     // stand-in for a page that loads this file without it.
@@ -98,6 +100,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 
     const S = {
         open: false,
+        shown: false,               // its fade-in is over
         off: new Set(),             // the keys unticked (they outlive a redraw)
         wasHeld: new Set(),         // the keys a job held at the last paint
         picked: null,               // the row whose labels the preview shows
@@ -494,6 +497,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     function render() {
         const list = document.getElementById('queue-list-items');
         if (!list) return;
+        noteSpots();
         const empty = document.getElementById('queue-empty-msg');
         const groups = rowModels();
         const rows = groups.flatMap((g) => g.rows);
@@ -687,6 +691,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     function say(text, tone) {
         const line = q('[data-pq-notice]');
         if (!line) return;
+        noteSpots();
         // Said again only when it changed: a screen reader reads each change out.
         if (line.textContent !== (text || '')) line.textContent = text || '';
         line.hidden = !text;
@@ -710,6 +715,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const sel = q('[data-pq-printer]');
         const st = q('[data-pq-state]');
         if (!sel || !st) return;
+        noteSpots();
         const j = J();
         const printers = j ? j.printers() : null;
         if (printers && S.printer === null) S.printer = j.startPrinter(printers);
@@ -1007,6 +1013,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 
     // --- The preview of the row picked ----------------------------------------------------
 
+    // A PNG's width and height, from its first bytes, as an <img>'s attributes: the picture takes
+    // its room before the browser has decoded it. On a phone the redrawn row was a picture shorter
+    // for a moment, and each › threw the list back (the review of 70d.1).
+    function pngSize(png) {
+        try {
+            const b = atob(png.slice(0, 32));
+            const n = (i) => b.charCodeAt(i) * 16777216 + b.charCodeAt(i + 1) * 65536 + b.charCodeAt(i + 2) * 256 + b.charCodeAt(i + 3);
+            return n(16) > 0 && n(20) > 0 ? ` width="${n(16)}" height="${n(20)}"` : '';
+        } catch (_) { return ''; }
+    }
+
     // A drawn label's caption: its ID, and its name under it.
     function capOf(lab, key) {
         const type = key.slice(0, key.indexOf(':'));
@@ -1081,7 +1098,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const didnt = done && n === 0;      // its job stopped before it
         const png = typeof lab.png === 'string' && PNG.test(lab.png) ? lab.png : '';
         const width = Number.isFinite(mm) && mm > 0 ? ` style="width:${(mm * MM_REM).toFixed(2)}rem"` : '';
-        const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${cap.id}`)}"${width}>` : '';
+        const img = png ? `<img src="data:image/png;base64,${png}"${pngSize(png)} alt="${esc(`The label for ${cap.id}`)}"${width}>` : '';
         const notes = [];
         if (lab.cramped) notes.push(`A tight fit: ${sentence(lab.cramped)}`);
         const missing = Array.isArray(lab.missing) ? lab.missing : [];
@@ -1284,8 +1301,33 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         } finally {
             asking = false;
         }
-        if (yes) { if (typeof window.executeClearQueue === 'function') window.executeClearQueue(keys); return; }
-        focus(btn && btn.isConnected ? btn : q('[data-pq-clear]'));
+        if (yes) {
+            if (typeof window.executeClearQueue === 'function') window.executeClearQueue(keys);
+            park();
+            return;
+        }
+        quietly(btn && btn.isConnected ? btn : q('[data-pq-clear]'));
+    }
+
+    // The keyboard was on what is gone now: it goes to the list, else (an empty print queue) to the
+    // window itself, where an Enter or a Space presses nothing. Never from where the person put it.
+    const nowhere = () => { const a = document.activeElement; return !a || a === document.body || a === modal() || !a.isConnected; };
+    function park(el) {
+        if (!nowhere()) return;
+        const list = document.getElementById('queue-list-items');
+        const to = el || (list && list.children.length && list.getClientRects().length ? list : modal());
+        if (!to) return;
+        if (!to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+        quietly(to);
+    }
+
+    // ❌'s yes is about to take a row off: answers what to call once it is gone, which hands the
+    // keyboard to the row after it, else the one before it, on the row itself.
+    function parkAfter(key) {
+        const keys = Array.from(document.querySelectorAll('#queue-list-items [data-queue-key]'), (r) => r.getAttribute('data-queue-key'));
+        const at = keys.indexOf(key);
+        const next = at < 0 ? null : keys[at + 1] || keys[at - 1] || null;
+        return () => park(next && rowFor(next));
     }
 
     // How many labels a queued entry prints: a place's own count, or its label and its slots' for
@@ -1379,7 +1421,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (!t || !t.closest) return;
         const p = t.closest('[data-pq-pick]');
         if (p) {
-            if (narrow() && e.detail > 1) return;       // a double click on a phone opens it once
+            if (narrow()) {
+                if (e.detail > 1) return;       // a double click on a phone opens it once
+                // Its picture opens or folds under the finger: the second tap reaches nothing (the
+                // review of 70d.1: folded at the list's end, it landed on another row's +).
+                if (e.detail) shield();
+            }
             pick(p.getAttribute('data-pq-pick'), { focus: false });
             return;
         }
@@ -1426,41 +1473,87 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
     }
 
-    // What is above the list changes by itself: the print jobs' lines come and go as they print,
-    // the printer's line grows when its helper goes silent, a notice shows. Each time the rows
-    // slide under the pointer. A press on the list that starts under SLID_MS after such a slide
-    // (`window.fccSlidMs` when a number: the tests') does nothing, or a − or a tick meant for one
-    // label landed on the label that took its place.
-    function watchSlides(m) {
-        const above = [document.getElementById('queue-label-jobs'), m.querySelector('.fcc-pq-controls'),
-            m.querySelector('[data-pq-notice]')].filter(Boolean);
-        if (!above.length || typeof ResizeObserver !== 'function') return;
-        let height = null;
-        let slidAt = -Infinity;
-        let deaf = false;
-        const seen = new ResizeObserver(() => {
-            const now = above.reduce((n, el) => n + el.getBoundingClientRect().height, 0);
-            if (S.open && height !== null && Math.abs(now - height) > 4) slidAt = Date.now();
-            height = now;
+    // --- What came under a press by itself -------------------------------------------------
+    //
+    // The window changes while a finger is on its way to it: a print job ends and its line shrinks,
+    // another device's job lands on top, a row's mark shows, the printer's line grows when its helper
+    // goes silent. On a phone the whole window moves with it, its box being as tall as what it holds.
+    // Before each such drawing the window notes where its controls stand (noteSpots). A press that
+    // starts under SLID_MS after one (`window.fccSlidMs` when a number: the tests'), on a control
+    // that didn't lie at that spot then, does nothing; nor does one beside the window where the window
+    // was, which would close it. What a person's own press changes at once is no such drawing. (The
+    // review of 70d.1: only the list was guarded, so as a job ended a tap meant for Multi-spool…
+    // printed, and one job's Cancel cancelled another; and a tick that made the tape line wrap ate
+    // the next tick.)
+    const PRESSED = 'button, input, select, label';
+    const slidMs = () => (typeof window.fccSlidMs === 'number' ? window.fccSlidMs : SLID_MS);
+    let spots = [];             // [{at, box, ctls: [[control, its box]]}], the last SLID_MS's
+    let noted = false;          // once a frame: what was on the screen before it
+    let theirs = false;         // a person's press or key is being handled
+    let scrolledAt = -Infinity; // the person moved the rows themselves
+
+    function noteSpots() {
+        if (!S.shown || theirs || noted || !(slidMs() > 0)) return;
+        const box = q('.modal-content');
+        if (!box || typeof window.requestAnimationFrame !== 'function') return;
+        noted = true;
+        window.requestAnimationFrame(() => { noted = false; });
+        const at = Date.now();
+        spots = spots.filter((s) => at - s.at < slidMs()).concat([{ at, box: box.getBoundingClientRect(),
+            ctls: Array.from(box.querySelectorAll(PRESSED), (el) => [el, el.getBoundingClientRect()]) }]);
+    }
+
+    // What a control is, to know it again once it is drawn again: its row or its print job, and
+    // what it does there (a job's Cancel and its "It didn't print" are two).
+    function controlName(el) {
+        const row = el.closest('[data-queue-key]');
+        const job = el.closest('[data-lj-id]');
+        const does = job ? [el.getAttribute('data-lj-act'), el.getAttribute('data-lj-ask'), el.textContent].join('|')
+            : (row && ctlOf(el, row)) || el.id || (el.htmlFor ? `for ${el.htmlFor}` : '')
+                || Array.from(el.attributes, (x) => x.name).filter((x) => x.startsWith('data-')).join(' ') || el.textContent;
+        return [row && row.getAttribute('data-queue-key'), job && job.getAttribute('data-lj-id'), does].join('\u0001');
+    }
+
+    function cameByItself(e) {
+        const now = Date.now();
+        const before = spots.filter((s) => now - s.at < slidMs() && s.at > scrolledAt);
+        if (!before.length || !e.target || !e.target.closest) return false;
+        const here = (r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (e.target === modal()) return before.some((s) => here(s.box));
+        const el = e.target.closest(PRESSED);
+        if (!el) return false;
+        const name = controlName(el);
+        return before.some((s) => {
+            const was = s.ctls.find(([c]) => controlName(c) === name);
+            return !was || !here(was[1]);
         });
-        above.forEach((el) => seen.observe(el));
-        m.addEventListener('pointerdown', (e) => {
-            const ms = typeof window.fccSlidMs === 'number' ? window.fccSlidMs : SLID_MS;
-            deaf = Date.now() - slidAt < ms && !!(e.target && e.target.closest && e.target.closest('#queue-list-items'));
-        }, true);
-        m.addEventListener('click', (e) => {
-            if (!deaf || !e.detail) return;         // a key's click is no press of the pointer
-            deaf = false;
+    }
+
+    function guardSpots(m) {
+        let deaf = false;
+        let idle = null;
+        ['pointerdown', 'click', 'change', 'input', 'keydown', 'keyup'].forEach((type) => document.addEventListener(type, () => {
+            if (!S.open) return;
+            theirs = true;
+            clearTimeout(idle);
+            idle = setTimeout(() => { theirs = false; }, 0);
+        }, true));
+        ['wheel', 'touchmove'].forEach((type) => m.addEventListener(type, () => { scrolledAt = Date.now(); }, { capture: true, passive: true }));
+        m.addEventListener('pointerdown', (e) => { deaf = !(e.button > 0) && cameByItself(e); }, true);
+        // The press's mousedown too: a dropdown opens at it, and Bootstrap hears one beside its window.
+        ['mousedown', 'click'].forEach((type) => m.addEventListener(type, (e) => {
+            if (!deaf || (type === 'click' && !e.detail)) return;       // a key's click is no press of the pointer
+            if (type === 'click') deaf = false;
             e.preventDefault();
             e.stopImmediatePropagation();
-        }, true);
+        }, true));
     }
 
     function wire() {
         const m = modal();
         if (!m || m._pqWired) return;
         m._pqWired = true;
-        watchSlides(m);
+        guardSpots(m);
         m.addEventListener('change', onChange);
         m.addEventListener('click', onClick);
         m.addEventListener('keydown', onKey);
@@ -1521,6 +1614,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             wire();
             reset();
             S.open = true;
+            S.shown = false;
+            spots = [];
             render();
             paintPrinter();
             refresh(true);
@@ -1530,10 +1625,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         document.addEventListener('shown.bs.modal', (e) => {
             if (!e || !e.target || e.target.id !== 'queueModal' || !S.open) return;
             render();
+            S.shown = true;
+            // Bootstrap has just put the keyboard on the window itself: its labels are drawn by now as
+            // a rule, so Print takes it here (the review of 70d.1: it was handed over only when FCC
+            // was slower than the window's fade, and an Enter did nothing otherwise).
+            focusPrint();
         });
         document.addEventListener('hidden.bs.modal', (e) => {
             if (!e || !e.target || e.target.id !== 'queueModal') return;
             S.open = false;
+            S.shown = false;
+            spots = [];
             clearTimeout(S.drawTimer);
             clearTimeout(S.againTimer);
             S.drawSeq += 1;
@@ -1595,6 +1697,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         // The rows drawn ticked (📄 Export writes these), and the ones a print job holds.
         tickedKeys: () => tickedKeys(),
         heldKeys: () => Array.from(heldKeys()),
+        // Before something of the window changes by itself (the print jobs' lines: inv_label_print.js).
+        noteSpots,
+        // Where the keyboard goes when what it was on is gone.
+        park: () => park(),
+        parkAfter,
     };
 
     // --- Styles -------------------------------------------------------------------------------

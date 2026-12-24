@@ -544,7 +544,9 @@ window.openQueueModal = () => {
 // confirm on single labels if we aren't already. (Mostly because if someone hits it on
 // mobile, it's a big pain to get it back in the queue.)"): ❌ asks first, opening on
 // Cancel, its yes waiting out a double click; the yes takes the label (or the whole set)
-// off as removeFromQueue does. Cancel gives the keyboard back to the ❌ it came from.
+// off as removeFromQueue does. Cancel gives the keyboard back to the ❌ it came from, and the
+// yes hands it to the row after the one that went; the second Enter of a double press does
+// nothing there (window.fccFocusQuietly).
 let _askingRemove = false;
 window.askRemoveFromQueue = async (index, btn) => {
     const row = btn && btn.closest ? btn.closest('[data-queue-key]') : null;
@@ -596,10 +598,13 @@ window.askRemoveFromQueue = async (index, btn) => {
             : Array.from(document.querySelectorAll('#queue-list-items [data-queue-key]'))
                 .filter((r) => r.getAttribute('data-queue-key') === key)
                 .map((r) => r.querySelector('[data-queue-remove]'))[0];
-        if (back) { try { back.focus({ preventScroll: true }); } catch (e) { /* noop */ } }
+        if (back && typeof window.fccFocusQuietly === 'function') window.fccFocusQuietly(back);
         return;
     }
+    const pq = window.fccPrintQueue;
+    const then = pq && typeof pq.parkAfter === 'function' ? pq.parkAfter(key) : null;
     window.removeFromQueue(index, btn && btn.isConnected ? btn : null, key);
+    if (then) then();
 };
 
 window.removeFromQueue = (index, btn, named) => {
@@ -661,6 +666,7 @@ const QUEUE_NOUNS = { spool: 'spool', filament: 'swatch', location: 'location' }
 const _paintSendButton = (sending) => {
     const btn = document.getElementById('btn-queue-send');
     if (!btn) return;
+    if (window.fccPrintQueue && window.fccPrintQueue.noteSpots) window.fccPrintQueue.noteSpots();
     if (sending) {
         if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent;
         btn.textContent = '📄 Exporting…';
