@@ -378,8 +378,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return `${noted.length} of its labels need a look: ${list}.`;
     }
 
-    const noteHtml = (item, done) => {
-        const words = done || goneOf(item) ? '' : noteOf(item);
+    // A printed row keeps it: gone as its label printed, it took a line away from under the pointer.
+    const noteHtml = (item) => {
+        const words = goneOf(item) ? '' : noteOf(item);
         return words ? `<span class="fcc-pq-line2 fcc-pq-warn" data-pq-note>⚠️ ${keepWhole(esc(words))}</span>` : '';
     };
 
@@ -407,7 +408,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const nameHtml = name ? esc(name) : '';
             return `<span class="fcc-q-words"><span class="fcc-q-pin" aria-hidden="true">📍</span><span class="fcc-queue-text">`
                 + `<span class="fcc-q-t"><span class="fcc-q-id">${idHtml}</span>${nameHtml ? `<span class="fcc-q-sub">${nameHtml}</span>` : ''}</span>`
-                + `<span class="fcc-q-w">${idHtml}${nameHtml ? ` — ${nameHtml}` : ''}</span></span></span>${placeLine(item, done)}${noteHtml(item, done)}`;
+                + `<span class="fcc-q-w">${idHtml}${nameHtml ? ` — ${nameHtml}` : ''}</span></span></span>${placeLine(item, done)}${noteHtml(item)}`;
         }
         const live = typeof window.queueLiveOf === 'function' ? window.queueLiveOf(key) : null;
         let swatch = '';
@@ -429,7 +430,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return `<span class="fcc-q-words">${icon}<span class="fcc-queue-text"><span class="text-info fw-bold">#${esc(item.id)}</span>`
             + `${head ? ` ${esc(head)}` : ''}</span></span>${sub ? `<span class="fcc-pq-line2">${esc(sub)}</span>` : ''}`
             + `${!done && goneOf(item) ? `<span class="fcc-pq-line2 fcc-pq-warn">${esc(`It's ${goneOf(item)}, so it won't print.`)}</span>` : ''}`
-            + noteHtml(item, done);
+            + noteHtml(item);
     }
 
     function copiesHtml(item, name) {

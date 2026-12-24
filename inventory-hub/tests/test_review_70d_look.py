@@ -14,8 +14,9 @@ from __future__ import annotations
 import pytest
 
 import spoolman_api
-from label_board import (PLACE, board, client, clock, file_spool, hello, place_closed, place_foot,  # noqa: F401
-                         place_n, place_open, place_press, place_step, put, queue, queued, read, records, take, toasts)
+from label_board import (PLACE, board, client, clock, file_spool, hello, make, place_closed, place_foot,  # noqa: F401
+                         place_n, place_open, place_press, place_step, put, queue, queued, read, records, take, toasts,
+                         word)
 from print_queue_page_harness import no_errors, open_queue
 
 LONG = "SHELF-1-UPSTAIRS-CLOSET-LEFT-HAND-SIDE-SECOND-FROM-THE-TOP"
@@ -69,6 +70,32 @@ def test_a_row_says_its_label_prints_a_question_mark_or_only_just_fits(board):
     assert _row_note(page, "spool:58") == "⚠️ Prints “✨” as ?."
     assert _row_note(page, "spool:59") == "⚠️ Its words only just fit."
     assert _row_note(page, "spool:57") == ""
+    no_errors(page)
+
+
+def test_a_printed_row_keeps_its_note_so_no_row_moves_under_the_pointer(board):
+    page = board.page
+    hello(board)
+    _colour(board, 57, "Aurora ✨ Purple")
+    for key in ("spool:57", "spool:58", "spool:59"):
+        put(key)
+    read(page)
+    open_queue(page, 3)
+    page.wait_for_selector("[data-pq-note]")
+    make(board, "spool:57", "spool:58")
+    job = take(board)["job"]
+    page.evaluate("() => window.readLabelJobs()")
+    page.wait_for_function("() => /printing/.test(document.querySelector('#queue-list-items').innerText)")
+    # Where each row stands in the list (the job's own line above it grows and shrinks).
+    tops = """() => { const list = document.getElementById('queue-list-items'), at = list.getBoundingClientRect().top;
+        return Array.from(list.querySelectorAll('[data-queue-key]')).map((r) => [
+            r.dataset.queueKey, Math.round(r.getBoundingClientRect().top - at)]); }"""
+    before = page.evaluate(tops)
+    word(board, job, [0], 1, 2)
+    read(page)
+    page.wait_for_selector('#queue-list-items [data-queue-key="spool:57"][data-queue-done]')
+    assert _row_note(page, "spool:57") == "⚠️ Prints “✨” as ?."
+    assert page.evaluate(tops) == before
     no_errors(page)
 
 
