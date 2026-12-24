@@ -81,12 +81,41 @@ FCC.
    Leave its window open: it prints while it runs. Ctrl+C or closing the window stops it.
    One copy of it runs for a printer: a second one says another is running, and stops.
 
+   Or double-click `FCC label helper.cmd` in this folder, which starts it minimized.
+
+## Starting it when you log in
+
+Put this folder somewhere it can stay (`FCC label helper` in your user folder, say): the PC
+starts the helper from there. Then double-click `Start when I log in.cmd`. The helper starts
+now, and each time you log in to this PC, in a minimized window. FCC's 🛒 Queue always says
+whether it is running.
+
+It is one shortcut, "FCC label helper", in your own Startup folder: nothing is installed, and
+Windows lists it with the other programs that start by themselves (Settings, Apps, Startup).
+
+## When the label printer moves, is replaced or goes
+
+A helper that starts by itself keeps starting after its printer has left the PC. So on the PC
+the printer leaves:
+
+1. Double-click `Stop starting when I log in.cmd` in the helper's folder, which also stops it
+   now. Or switch FCC label helper off in Windows (Settings, Apps, Startup), and close its
+   window.
+2. A printer on another PC now: set the helper up there. It can keep its name and token in FCC:
+   copy this folder over, settings and all, and start it there.
+3. No label printer any more, or another kind: take it off the list in FCC (Settings, Label
+   Printers, Remove…), and delete the folder. FCC reminds you of the first step as you do.
+   P-touch Editor can still print the CSV files FCC writes (📄 Export CSV in 🛒 Queue).
+
+A helper whose printer was taken off FCC's list, or was given a new token, says so in its
+window, with where to turn it off.
+
 ## Updating the helper
 
 When a new FCC brings a new helper, copy the new `fcc-label-helper.ps1` (in the
 `label-helper` folder of FCC's code) over the old one on the PC the printer is plugged into,
-keeping your `fcc-label-helper.json`. Then stop the helper (Ctrl+C, or close its window) and
-start it again, as in step 4.
+keeping your `fcc-label-helper.json`, and the `.cmd` files and `start-at-login.ps1` with it.
+Then stop the helper (Ctrl+C, or close its window) and start it again, as in step 4.
 
 An older helper still prints with a newer FCC, but with the printer's own commands it can't
 stop a job part-way, and a job's labels leave the print queue only once the whole job has

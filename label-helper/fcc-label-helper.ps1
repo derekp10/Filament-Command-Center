@@ -22,6 +22,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File fcc-label-helper.ps1 -Check   check only
 #   powershell -NoProfile -ExecutionPolicy Bypass -File fcc-label-helper.ps1 -Once    one job, then stop
 #   powershell -NoProfile -ExecutionPolicy Bypass -File fcc-label-helper.ps1 -DryRun  one job, no tape
+# "FCC label helper.cmd" beside it starts it minimized with a double-click, and start-at-login.ps1
+# has it start when you log in.
 #
 # -Check reads its settings, asks FCC whether it knows its token (taking no job), and asks the
 # driver what page it would give each label size, printing nothing. -DryRun takes one job and
@@ -1206,6 +1208,20 @@ if ($send -eq 'commands') {
   Say ("FCC's label helper: printing FCC's labels on '{0}' through its Windows driver, for FCC at {1}. Ctrl+C stops it." -f $printerName, $fcc)
 }
 $lastSaid = $null
+# Its window by its own name, and a click in it never holds the helper up: a plain console window
+# with QuickEdit on stops the program that writes to it from a click until a key is pressed.
+try { $Host.UI.RawUI.WindowTitle = 'FCC label helper' } catch { }
+try {
+  Add-Type -Namespace Fcc -Name ConsoleMode -MemberDefinition @"
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int which);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out uint mode);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint mode);
+"@
+  $con = [Fcc.ConsoleMode]::GetStdHandle(-10); $mode = [uint32]0
+  if ([Fcc.ConsoleMode]::GetConsoleMode($con, [ref]$mode)) {
+    [void][Fcc.ConsoleMode]::SetConsoleMode($con, [uint32](($mode -band 0xFFFFFFBFL) -bor 0x80))   # QuickEdit off
+  }
+} catch { }
 while ($true) {
   $said = $null
   try {
@@ -1223,6 +1239,9 @@ while ($true) {
     }
   } catch {
     $said = [string]$_
+    if ($script:fccError -eq 'bad_token') {
+      $said += " If this PC doesn't print FCC's labels any more, turn this helper off: Windows Settings, Apps, Startup, FCC label helper."
+    }
   }
   if ($said -and $said -ne $lastSaid) { Say $said; $lastSaid = $said }
   Start-Sleep -Seconds $every

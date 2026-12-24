@@ -1786,7 +1786,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             : '<div class="fcc-lps-none">No label printer yet.</div>';
         return `<div class="fcc-lps-intro">FCC prints labels through a small helper program on the PC each label printer is plugged into.
                 Add the printer here, named for where it is (such as the room), then copy its token into that helper's settings file:
-                the README in FCC's label-helper folder says how. Each browser prints on the printer it last printed on.</div>
+                the README in FCC's label-helper folder says how, and how to have it start when you log in to that PC.
+                Each browser prints on the printer it last printed on.</div>
             <div data-lps-list>${list}</div>
             <div class="fcc-lps-add">
                 <label class="fcc-lps-label" for="lps-add-name">Add one</label>
@@ -1997,7 +1998,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 title: remove ? `Take “${pname}” off the list?` : `Make a new token for “${pname}”?`,
                 lines: remove
                     ? ["Its helper's token stops working at once, and its print jobs still waiting are cancelled: their labels stay in the print queue.",
-                        'A job its helper has taken already is marked as one FCC is unsure of, in the print queue window.']
+                        'A job its helper has taken already is marked as one FCC is unsure of, in the print queue window.',
+                        // Derek, 2026-12-24, of the helper starting at log-in: "a way and a reminder to decommission that later on".
+                        'If its helper starts by itself when you log in to a PC, turn that off on that PC too: Windows Settings, Apps, Startup, FCC label helper.']
                     : ["Its helper's copy of the old token stops working at once: copy the new one into its settings file.",
                         'Do this when a token was copied somewhere it shouldn\'t be.'],
                 yesLabel: remove ? 'Take it off' : 'Make a new token',
