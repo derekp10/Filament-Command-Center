@@ -1,4 +1,5 @@
-"""Group 70.1 / 70.2: the Print Queue's 📄 Send takes off the queue exactly the
+"""Group 70.1 / 70.2: the Print Queue's 📄 Export (📄 Send to P-Touch CSV until Group
+70d.1: "shortening the ptouch line to just export") takes off the queue exactly the
 labels its answers say were written, or are gone from Spoolman, under node's `vm`
 (no browser): the REAL inv_core.js and inv_queue.js with canned answers.
 
@@ -16,7 +17,7 @@ by itself (Group 70's review, r2-3: FCC takes them off its own queue, so a resen
 none twice; with Overwrite on, print the file before the next send replaces it). A
 label another send wrote meanwhile (`not_queued`) leaves the list too. The window
 closes only once the queue is empty. While a send is out 📄
-Send reads "Sending…" (aria-disabled), and a press then, or under 700 ms after its
+Export reads "Exporting…" (aria-disabled), and a press then, or under 700 ms after its
 answers, sends nothing (Group 62.3's double-click rule).
 
 Base proof (b9d62439): every test but the last fails there. On a8bec395 (before the
@@ -47,7 +48,7 @@ window.labelQueue.length = 0;
 {json.dumps(queue or QUEUE)}.forEach(i => window.labelQueue.push(i));
 document.getElementById('chk-overwrite-csv').checked = {json.dumps(overwrite)};
 const send = document.getElementById('btn-queue-send');
-send.textContent = '📄 Send to P-Touch CSV (Batch)';
+send.textContent = '📄 Export';
 __rec.hidden = 0; __rec.shields = 0;
 modals.queueModal = {{ hide() {{ __rec.hidden += 1; }}, show() {{}} }};
 window.fccShieldNextPress = () => {{ __rec.shields += 1; }};
@@ -104,7 +105,7 @@ FILAMENT_UNREAD = {"success": False, "written": [], "count": 0, "file": "labels_
 LOCATIONS_LOCKED = {"success": False, "locked": True, "written": [], "count": 0, "file": "labels_locations.csv",
                     "gone": [], "unread": [], "files": [{"name": "labels_locations.csv", "written": False}],
                     "msg": "labels_locations.csv is locked: P-touch or another program has it open, so no "
-                           "location labels were written. Close it there, then send again."}
+                           "location labels were written. Close it there, then export again."}
 
 
 def _all_written(mode, ids):
@@ -189,7 +190,7 @@ return { queue: queue(), toasts: toasts(), hidden: __rec.hidden,
     # writes off its queue itself, so the resend adds only what is still queued. (It said to
     # look in the file, which a slow send hadn't written yet, and the resend added it all twice.)
     spool_words = ("FCC hasn't answered about the spool labels yet: it may still be writing "
-                   "labels_spool.csv. Each label it writes leaves the queue by itself, and sending "
+                   "labels_spool.csv. Each label it writes leaves the queue by itself, and exporting "
                    "again adds only the labels still in the queue.")
     assert {"msg": "⚠️ " + spool_words, "type": "warning", "duration": 7000} in res["toasts"]
     assert {"msg": "⚠️ Print Queue: " + spool_words, "level": "WARNING"} in res["logs"]
@@ -204,7 +205,7 @@ return { toasts: toasts() };
 """, {"spool": "reject"}, queue=[{"id": 57, "type": "spool"}])
     assert res["toasts"] == [{"msg": "⚠️ FCC hasn't answered about the spool labels yet: it may still be "
                                      "writing labels_spool.csv. Each label it writes leaves the queue by "
-                                     "itself. With Overwrite on, the next send replaces labels_spool.csv, so "
+                                     "itself. With Overwrite on, the next export replaces labels_spool.csv, so "
                                      "print what it holds first.", "type": "warning", "duration": 7000}]
 
 
@@ -258,9 +259,9 @@ window.printQueueCSV();                        // a press of its own: 800 ms on
 await __settle(80);
 return { sending, whileOut, after, at600, sends: sends(), queue: queue() };
 """, {"spool": "hold"}, queue=[{"id": 57, "type": "spool"}, {"id": 61, "type": "spool"}])
-    assert res["sending"] == {"text": "📄 Sending…", "aria": "true", "busy": "true"}, res["sending"]
+    assert res["sending"] == {"text": "📄 Exporting…", "aria": "true", "busy": "true"}, res["sending"]
     assert res["whileOut"] == 1
-    assert res["after"] == {"text": "📄 Send to P-Touch CSV (Batch)", "aria": None}, res["after"]
+    assert res["after"] == {"text": "📄 Export", "aria": None}, res["after"]
     assert res["at600"] == 1
     assert [s["ids"] for s in res["sends"]] == [[57, 61], [61]], res["sends"]
 

@@ -43,7 +43,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ### Labels
 
-🖨️ on a spool, a filament or a place adds its label to the **Queue**. The queue writes CSV files, and P-touch Editor prints from them: its label templates read the CSVs as their database. **🏷️ Backlog** lists what still needs a label, and scanning a printed label confirms it.
+🖨️ on a spool or a filament adds its label to the **Queue**, or prints it at once when you set this browser to (⚙️ Settings, **This Browser**). A place's **🖨️ Print labels…** opens a window of every label it can print, to choose which ones and how many. In the queue, **🖨️ Print** sends the ticked labels to a label printer FCC prints on (set one up in ⚙️ Settings, **Label Printers**), and **📄 Export** writes them into CSV files that P-touch Editor's label templates read as their database. **🏷️ Backlog** lists what still needs a label, and scanning a printed label confirms it.
 
 ![A spool's window](docs/images/readme/spool-window.png)
 

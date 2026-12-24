@@ -1506,7 +1506,8 @@ def test_scan_holding_pickers_notice_lines_are_readable(page: Page, base_url: st
 # The coloured dialog headers (Group 58, builder B, Q4). global.css's `.modal-title`
 # cyan beat each header's own text colour: on #confirmModal's yellow (every Undo Last
 # Move and "Clear entire Buffer?" question) 1.09:1, on the 🧵 Multi-Spool Search's cyan,
-# and on the red of the safety interlock and "Clear Queue?". Each opened as the page
+# and on the red of the safety interlock (and of "Clear Queue?", an overlay since Group
+# 70d.1: test_the_print_queue_window_is_readable). Each opened as the page
 # opens it (the gating dialogs through their helpers), scored from its .modal-content
 # (the guard scores descendants), and closed on its safe answer. Nothing is written.
 # The safety interlock's header only: its message, Bootstrap's danger red on the dark
@@ -1520,10 +1521,6 @@ COLOURED_HEADERS = {
     "multiSpoolModal": ("() => bootstrap.Modal.getOrCreateInstance(document.getElementById('multiSpoolModal')).show()",
                         "() => bootstrap.Modal.getInstance(document.getElementById('multiSpoolModal')).hide()",
                         ".modal-content", ["Multi-Spool Search", "Add All to Queue"]),
-    "clearQueueConfirmModal": (
-        "() => bootstrap.Modal.getOrCreateInstance(document.getElementById('clearQueueConfirmModal')).show()",
-        "() => bootstrap.Modal.getInstance(document.getElementById('clearQueueConfirmModal')).hide()",
-        ".modal-content", ["Clear Queue?", "Are you sure"]),
 }
 
 
@@ -1557,6 +1554,31 @@ def test_a_coloured_dialog_header_is_readable(page: Page, base_url: str, assert_
         assert word in scored, (word, scored)
     page.evaluate(closer)
     conftest.wait_modal_settled(page, modal_id)
+
+
+@pytest.mark.usefixtures("require_server")
+@pytest.mark.parametrize("size", [(1600, 1300), (390, 844)], ids=["desktop", "phone"])
+def test_the_print_queue_window_is_readable(page: Page, base_url: str, assert_contrast, size):
+    """Group 70d.1's one window: its print jobs (one being printed, one that asks, one that
+    failed), its controls, every kind of row (a place that prints nothing dimmed, one a job holds,
+    the row picked), the preview with its notes, and 🗑️ Clear's question."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from print_queue_page_harness import CLEAR, CLEAR_CONFIRM, S58, SHELF_SUM, WINDOW, _job, pick, real_queue_page
+    from test_label_one_at_a_time_page_70b import _t1
+    jobs = [_t1(), _job("j2", "unsure", labels=[dict(S58)], words="The printer stopped answering."),
+            _job("j3", "failed", words="No tape in the printer.", done_at=990)]
+    real_queue_page(page, base_url, size, jobs)
+    window = page.locator(WINDOW + " .modal-content")
+    assert_contrast(window)
+    for key in ("spool:58", "filament:12", "location:SHELF-1", "location:BOX-9"):
+        page.locator(pick(key)).evaluate("(el) => el.click()")
+        assert_contrast(window)
+    scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(window, min_ratio=100))
+    for word in ("Labels to print", SHELF_SUM, "BOX-9", "Clear", "Export", "Print", "Computer room", "No tape"):
+        assert word in scored, (word, scored[:1500])
+    page.locator(CLEAR).evaluate("(el) => el.click()")
+    page.wait_for_selector(CLEAR_CONFIRM)
+    assert_contrast(page.locator(CLEAR_CONFIRM))
 
 
 @pytest.mark.usefixtures("require_server")

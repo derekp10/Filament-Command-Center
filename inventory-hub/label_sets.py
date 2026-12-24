@@ -40,6 +40,7 @@ Python 3.9 runtime (the container image): keep syntax 3.9-safe.
 from __future__ import annotations
 
 import re
+import threading
 
 import config_loader  # type: ignore
 import locations_db  # type: ignore
@@ -66,7 +67,7 @@ class Unread(Exception):
         self.words = words
 
 
-UNREAD_WORDS = "FCC couldn't read the locations file, so it can't tell what a location's set holds. Try again in a moment."
+UNREAD_WORDS = "FCC couldn't read the locations file, so it can't tell which labels a location has. Try again in a moment."
 
 
 # --- keys --------------------------------------------------------------------------
@@ -227,7 +228,7 @@ def read():
         rows = locations_db.load_locations_list()
         failed = locations_db.last_read_failed()
     except Exception as e:
-        state.logger.error(f"Label sets: couldn't read locations.json: {e}")
+        state.logger.error(f"Location labels: couldn't read locations.json: {e}")
         rows, failed = [], True
     if failed:
         raise Unread(UNREAD_WORDS)
@@ -313,6 +314,12 @@ def _kind_count(tree, m, leave, leave_slots):
 def mode_of(entry):
     m = entry.get("mode") if isinstance(entry, dict) else None
     return m if m in MODES else ""
+
+
+def place_gone(entry, tree):
+    """Whether a queued set's place has left the locations file (deleted, or its LocationID
+    changed): a set follows the file (Derek's answer 7), so it has no label to print."""
+    return bool(mode_of(entry)) and tree.row(entry.get("id")) is None
 
 
 def defaults(entry, tree, ms, setting_=None):
@@ -411,9 +418,20 @@ def _plural(word, n):
         return word
     if word.endswith("Shelf"):
         return word[:-1] + "ves"
+    if re.search(r"[^aeiou]y$", word, re.I):
+        return word[:-1] + "ies"
     if re.search(r"(s|x|ch|sh|z)$", word):
         return word + "es"
     return word + "s"
+
+
+def kind_words(kind, slots=False):
+    """A kind's locations in words, as the page's ⚙️ Settings list says them: "Dryer Boxes",
+    "Slots", "Locations with no type"."""
+    if slots:
+        return "Slots"
+    kind = str(kind or "").strip()
+    return "Locations with no type" if kind in ("", NO_TYPE) else _plural(kind, 2)
 
 
 def _kind_word(m):
@@ -475,10 +493,14 @@ def view(entry, tree, setting_, elsewhere):
         return {"mode": mode_of(entry), "members": [], "prints": 0, "gone": True, "summary": summary([], {})}
     c = counts(entry, tree, ms, setting_)
     over = overrides(entry)
+    # Group 70d: each label's default, its kind's (or its own location's override), whatever
+    # the entry's mode: a place's window folds a label left out by default and puts the
+    # defaults back with Back to the defaults.
+    kind_base = defaults({"id": lid, "type": "location", "mode": "set"}, tree, ms, setting_)
     out = []
     for m in ms:
         also = [{"id": oid, "count": n} for oid, n in elsewhere.get(_uc(m["key"]), []) if _uc(oid) != _uc(lid)]
-        out.append(dict(m, count=c[m["key"]], changed=m["key"] in over, also=also))
+        out.append(dict(m, count=c[m["key"]], default=kind_base[m["key"]], changed=m["key"] in over, also=also))
     return {"mode": mode_of(entry), "members": out, "prints": sum(c.values()), "gone": False,
             "summary": summary(ms, c)}
 
@@ -493,16 +515,20 @@ def views(items):
         tree, sett = read()
     except Unread as e:
         return {"unread": e.words}
-    counted = {}
-    elsewhere = {}
+    elsewhere = _counted_by(entries, tree, sett)
+    return {str(e.get("id")): view(e, tree, sett, elsewhere) for e in entries}
+
+
+def _counted_by(entries, tree, sett):
+    """{member key, upper case: [(entry id, count)]}: which queued places print each label."""
+    out = {}
     for e in entries:
         ms = members(tree, e.get("id"))
         c = counts(e, tree, ms, sett)
-        counted[str(e.get("id"))] = (ms, c)
         for m in ms:
             if c[m["key"]] > 0:
-                elsewhere.setdefault(_uc(m["key"]), []).append((str(e.get("id")), c[m["key"]]))
-    return {str(e.get("id")): view(e, tree, sett, elsewhere) for e in entries}
+                out.setdefault(_uc(m["key"]), []).append((str(e.get("id")), c[m["key"]]))
+    return out
 
 
 # --- changes ------------------------------------------------------------------------
@@ -535,6 +561,10 @@ def press_change(lid, display, mode, tree_setting):
 
     def change(item):
         if item is None:
+            # A place the locations file doesn't hold has no set to print (the review of the
+            # 70 series: it was added, said as added, and printed nothing).
+            if tree_setting is not None and tree_setting[0].row(lid) is None:
+                return None, "gone"
             return {"id": lid, "type": "location", "display": display, "mode": mode}, "added"
         if tree_setting is None:
             if mode == "label" and mode_of(item) != "set":
@@ -582,8 +612,8 @@ def press_change(lid, display, mode, tree_setting):
 
 
 def preview(lid):
-    """What a location's set holds before it is queued, for its window's 🖨️ Print its label
-    set (N): {id, kind, inside, prints, summary, own, own_slots, kind_choice, slots,
+    """What a location's labels are before it is queued, for its own window opened as a plan
+    (Group 70d.2): {id, kind, inside, prints, summary, own, own_slots, kind_choice, slots,
     slots_choice}. `inside` is how many labels sit under it (its slots, and the locations
     inside it with theirs), `prints` how many its set starts at (its own label included),
     `own` / `own_slots` its own choices ('' to follow its kind), `kind_choice` /
@@ -602,7 +632,12 @@ def preview(lid):
     return {"id": _lid(row), "kind": kind, "inside": inside, "prints": sum(c.values()), "summary": summary(ms, c),
             "own": own_choice(row) or "", "own_slots": own_choice(row, slots=True) or "",
             "kind_choice": "leave" if kind in leave else "print", "slots": slots_of(row),
-            "slots_choice": "leave" if leave_slots else "print"}
+            "slots_choice": "leave" if leave_slots else "print",
+            # Group 70d: every label, at its default, for a place's window opened as a plan, each
+            # with the queued places that print it too (`also`).
+            "members": view(entry, tree, sett, _counted_by(
+                [i for i in print_queue_store.snapshot()[0]
+                 if isinstance(i, dict) and (i.get("type") or "spool") == "location"], tree, sett))["members"]}
 
 
 def press_answer(what, entry, lid, tree_setting, result):
@@ -671,6 +706,99 @@ def step(lid, member, more):
     return got.get("v")
 
 
+def _wanted_counts(ms, wanted):
+    """The counts a place's window asks for ({member: n}), on the place's labels only: a
+    label the locations file no longer holds is left out (the file changed since the window
+    read it). Raises ValueError for a count that isn't a whole number from 0 to MAX, or a
+    `wanted` that isn't a dict."""
+    if not isinstance(wanted, dict):
+        raise ValueError("counts")
+    keys = {_uc(m["key"]): m["key"] for m in ms}
+    out = {}
+    for k, n in wanted.items():
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0 or n > MAX:
+            raise ValueError("count")
+        mk = keys.get(_uc(k))
+        if mk is not None:
+            out[mk] = n
+    return out
+
+
+def plan_change(lid, display, wanted, tree, sett):
+    """What a place's window's Add (or Print now) does to the queue (Group 70d.3), the pure
+    half conftest's stand-in queue runs too: (change, got). A place not queued joins it at
+    the window's counts, a 'set' entry keeping only the counts that differ from each label's
+    default; one queued meanwhile, from another window, stays as it is ('queued'); a plan
+    that prints nothing adds nothing ('nothing'); a place the file no longer holds, 'gone'.
+    `got["prints"]`: how many labels the new entry prints. Raises ValueError (_wanted_counts)."""
+    ms = members(tree, lid)
+    want = _wanted_counts(ms, wanted)
+    got = {}
+
+    def change(item):
+        if item is not None:
+            return item, "queued"
+        if not ms:
+            return None, "gone"
+        new = {"id": _lid(tree.row(lid)), "type": "location", "display": display, "mode": "set", "counts": {}}
+        base = defaults(new, tree, ms, sett)
+        new["counts"] = _changed_counts(new, dict(base, **want), base)
+        got["prints"] = sum(counts(new, tree, ms, sett).values())
+        if not got["prints"]:
+            return None, "nothing"
+        return new, "added"
+
+    return change, got
+
+
+def plan(lid, display, wanted):
+    """plan_change on FCC's queue: (what, prints), `what` 'added', 'queued', 'nothing',
+    'gone', or None (a full queue). Raises Unread, ValueError."""
+    tree, sett = read()
+    change, got = plan_change(lid, display, wanted, tree, sett)
+    what, _entry = print_queue_store.change_location(entry_key(lid), change)
+    return what, got.get("prints")
+
+
+def counts_change(lid, wanted, tree, sett):
+    """What a place's window does to a place in the queue (Group 70d.2: Only its own label,
+    Leave these out, Back to the defaults), the pure half conftest's stand-in queue runs too:
+    (change, got), the labels `wanted` names set to its counts and the rest left as they are;
+    `got["prints"]`, and `got["changed"]`: {member: its count now} of the labels whose count
+    moved. A place not queued: what None; one queued that the locations file no longer holds:
+    'gone' (the review of 70d.1: it read as not queued). Raises ValueError."""
+    ms = members(tree, lid)
+    want = _wanted_counts(ms, wanted)
+    got = {}
+
+    def change(item):
+        if item is None:
+            return item, None
+        if not ms:
+            return item, "gone"
+        item = _with_mode(item, tree, ms, sett)
+        base = defaults(item, tree, ms, sett)
+        before = counts(item, tree, ms, sett)
+        new = dict(item, counts=_changed_counts(item, dict(before, **want), base))
+        after = counts(new, tree, ms, sett)
+        got["prints"] = sum(after.values())
+        got["changed"] = {k: n for k, n in after.items() if n != before[k]}
+        return new, ("changed" if new != item else "same")
+
+    return change, got
+
+
+def set_counts(lid, wanted):
+    """counts_change on FCC's queue: (what, prints, changed), `what` 'changed', 'same', 'gone'
+    (queued, and no longer in the locations file), or None when the queue holds no entry of
+    `lid`; `changed` {member: its count now} of the labels whose count moved. Raises Unread,
+    ValueError."""
+    tree, sett = read()
+    change, got = counts_change(lid, wanted, tree, sett)
+    what, _entry = print_queue_store.change_location(entry_key(lid), change)
+    return what, got.get("prints"), got.get("changed") or {}
+
+
 def take_parts(printed):
     """A print job printed these parts ({part key: copies}): each label's count goes down by
     what printed, never below 0, and an entry with nothing left to print leaves the queue.
@@ -717,12 +845,57 @@ def take_parts(printed):
             for k, n in wanted.items():
                 if n:
                     left[part_key(lid, k)] = n
-            return dict(item, counts=dict(overrides(item), **wanted)), "taken"
+            # Marked, so the next read of the file settles it (settle_marked): one with nothing
+            # left to print then leaves the queue (the review of the 70 series: it stayed with
+            # every label at ×0, though all of it printed).
+            return dict(item, counts=dict(overrides(item), **wanted), settle=True), "taken"
 
         what, _e = print_queue_store.change_location(key, change)
         if what == "gone":
             gone.append(key)
     return gone, left
+
+
+def settle_marked():
+    """Sets a print job took labels off while the locations file couldn't be read
+    (take_parts marks them): once it reads, one with nothing left to print leaves the queue,
+    as take_parts would have taken it off, and the rest lose the mark. A set the person left
+    at ×0 carries no mark, and stays (Group 70c). Answers the entry keys that left; nothing
+    while the file still can't be read."""
+    marked = [i for i in print_queue_store.snapshot()[0] if isinstance(i, dict)
+              and (i.get("type") or "spool") == "location" and i.get("settle") is True]
+    if not marked:
+        return []
+    try:
+        tree, sett = read()
+    except Unread:
+        return []
+    gone = []
+    for e in marked:
+        lid = e.get("id")
+
+        def change(item, lid=lid):
+            if item is None or item.get("settle") is not True:
+                return item, "same"
+            ms = members(tree, lid)
+            if not any(counts(item, tree, ms, sett).values()):
+                return None, "gone"
+            kept = dict(item)
+            kept.pop("settle", None)
+            return kept, "kept"
+
+        what, _e = print_queue_store.change_location(entry_key(lid), change)
+        if what == "gone":
+            gone.append(entry_key(lid))
+    if gone:
+        names = _join([k.partition(":")[2] for k in gone])
+        try:
+            state.add_log_entry(f"🏷️ {state.esc(names)}: printed while FCC couldn't read the locations file, with "
+                                f"nothing left to print, so {'it' if len(gone) == 1 else 'they'} left the print "
+                                f"queue.", "INFO", "0dcaf0")
+        except Exception:
+            pass
+    return gone
 
 
 # --- the kinds list (⚙️ Settings, 📍 Location Label Sets) --------------------------
@@ -809,6 +982,7 @@ def kinds_tree(tree, setting_=None):
 
 
 MAX_KINDS = 200
+_KIND_LOCK = threading.Lock()
 MAX_KIND_LEN = 80
 
 
@@ -819,6 +993,13 @@ def set_kind(kind, choice, slots=False):
     error, setting now)."""
     if choice not in CHOICES:
         raise ValueError("choice")
+    # One change at a time: each reads the list, changes one kind and writes the whole list,
+    # so two kinds changed at once lost one (the review of the 70 series).
+    with _KIND_LOCK:
+        return _set_kind(kind, choice, slots)
+
+
+def _set_kind(kind, choice, slots):
     cfg = config_loader.load_config() or {}
     leave, _leave_slots = setting(cfg)
     if slots:

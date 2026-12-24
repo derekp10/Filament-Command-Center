@@ -1083,6 +1083,10 @@ def page(page, request):
     # so the page's own value is 0 here; a test about the arming takes it away
     # (`delete window.fccQuestionArmMs` in an init script of its own, added after this).
     page.add_init_script("window.fccQuestionArmMs = 0;")
+    # Group 70d: the print queue window takes no press for 400 ms on what came under it by itself
+    # (inv_print_queue.js, noteSpots). The tests press at once, so that is 0 here too; a
+    # test about it deletes it on its page.
+    page.add_init_script("window.fccSlidMs = 0;")
     request.node._fcc_net = net
     request.node._fcc_page = page
     request.node._fcc_hub_offset = hub_log_size()
@@ -1365,6 +1369,31 @@ def own_the_queue(page, initial=()):
             return "Name the location to print."
         return None
 
+    def plan_refusal(lid, what):
+        # routes_state_pulse._plan_refusal's answers (Group 70d.3): (body, status) or None.
+        if what == "queued":
+            return {"success": False, "error": "queued_meanwhile",
+                    "msg": f"{lid} is in the print queue already (added from another window), so nothing was "
+                           f"added. Open it from 🛒 Queue to change its labels."}, 409
+        if what == "gone":
+            return {"success": False, "error": "gone",
+                    "msg": f"{lid} isn't in the locations file any more, so nothing was added."}, 404
+        if what == "nothing":
+            return {"success": False, "error": "nothing",
+                    "msg": f"Every one of {lid}'s labels is at ×0, so nothing was added."}, 400
+        return None
+
+    def no_such_label(route, lid, what=None, member=None):
+        # routes_state_pulse._no_such_label.
+        if what == "gone":
+            error, msg = "gone", f"{lid} isn't in the locations file any more, so none of its labels print."
+        elif member is not None:
+            error, msg = "not_queued", f"{_ls.member_word(member)} isn't one of {lid}'s labels any more."
+        else:
+            error, msg = "not_queued", f"{lid} isn't in the print queue any more."
+        reply(route, {"success": False, "error": error, "msg": msg, "queue": list(held["queue"]), "rev": rev()},
+              status=404)
+
     def set_step(route, k, entry, member, more, n):
         # routes_state_pulse._set_step, on this queue.
         most = _pqs.MAX_COPIES
@@ -1376,7 +1405,7 @@ def own_the_queue(page, initial=()):
                       status=409)
                 return
             reply(route, {"success": False, "error": "bad_copies",
-                          "msg": "Send add (how many more) for one label of a location's set."}, status=400)
+                          "msg": "Send add (how many more) for one of a location's labels."}, status=400)
             return
         if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
             reply(route, {"success": False, "error": "bad_copies",
@@ -1387,7 +1416,7 @@ def own_the_queue(page, initial=()):
             member = _ls.loc_member(lid)
         if not isinstance(member, str) or _ls.parse_member(member) is None:
             reply(route, {"success": False, "error": "bad_member",
-                          "msg": "Name the label of the set to change: location:SHELF-1 or slot:BOX-1:2."},
+                          "msg": "Name the label to change: location:SHELF-1 or slot:BOX-1:2."},
                   status=400)
             return
         if entry is None:
@@ -1406,9 +1435,7 @@ def own_the_queue(page, initial=()):
             change, got = built
             what, _entry = change_location(k, change)
         if what is None:
-            reply(route, {"success": False, "error": "not_queued",
-                          "msg": f"{_ls.member_word(member)} isn't in {lid}'s label set any more.",
-                          "queue": list(held["queue"]), "rev": rev()}, status=404)
+            no_such_label(route, lid, "gone" if tree.row(lid) is None else None, member)
             return
         before, now = got["v"]
         answer(route, member=member, count=now, at_most=more > 0 and before >= most,
@@ -1466,7 +1493,37 @@ def own_the_queue(page, initial=()):
                 if why:
                     reply(route, {"success": False, "error": "bad_mode", "msg": why}, status=400)
                     return
+            # Group 70d.3: a place's window's plan, whole, before the rest of the request.
+            plans = [p for p in presses if "counts" in p]
+            presses = [p for p in presses if "counts" not in p]
+            planned = []
+            for p in plans:
+                if p.get("mode") != "set":
+                    reply(route, {"success": False, "error": "bad_mode", "msg": "A place's plan says mode 'set'."},
+                          status=400)
+                    return
+                try:
+                    tree, sett = _ls.read()
+                    change, got = _ls.plan_change(p["id"], str(p.get("display") or ""), p.get("counts"), tree, sett)
+                except _ls.Unread as e:
+                    reply(route, {"success": False, "error": "locations_unread", "msg": e.words}, status=503)
+                    return
+                except ValueError:
+                    reply(route, {"success": False, "error": "bad_counts",
+                                  "msg": f"Each count is a whole number from 0 to {_pqs.MAX_COPIES}."}, status=400)
+                    return
+                what, _entry = change_location(f"location:{p['id']}", change)
+                refusal = plan_refusal(p["id"], what)
+                if refusal:
+                    reply(route, refusal[0], status=refusal[1])
+                    return
+                planned.append({"key": f"location:{p['id']}", "what": what, "prints": got.get("prints")})
             added, already, refused = add(plain) if plain else ([], [], 0)
+            for pl in planned:
+                if pl["what"] == "added":
+                    added.append(pl["key"])
+                else:
+                    refused += 1
             pressed = []
             for p in presses:
                 try:
@@ -1487,7 +1544,36 @@ def own_the_queue(page, initial=()):
                     continue
                 (added if got["what"] == "added" else already).append(k)
                 pressed.append({"key": k, "what": got["what"], "prints": got["prints"], "added": got["added"]})
-            answer(route, added=added, already=already, refused=refused, pressed=pressed)
+            answer(route, added=added, already=already, refused=refused, pressed=pressed, planned=planned)
+        elif path.endswith("/api/state/queue/counts"):
+            # routes_state_pulse.api_state_queue_counts (Group 70d.2), on this queue.
+            k = data.get("key") if data is not None else None
+            wanted = data.get("counts") if data is not None else None
+            lid = k.partition(":")[2] if isinstance(k, str) and k.startswith("location:") else ""
+            if not lid.strip() or len(lid) > _pqs.MAX_ID:
+                reply(route, {"success": False, "error": "bad_key", "msg": "Name the place: location:SHELF-1."},
+                      status=400)
+                return
+            if not isinstance(wanted, dict) or not wanted:
+                reply(route, {"success": False, "error": "bad_counts",
+                              "msg": "Say which labels to set: {member: count}."}, status=400)
+                return
+            try:
+                tree, sett = _ls.read()
+                change, got = _ls.counts_change(lid, wanted, tree, sett)
+            except _ls.Unread as e:
+                reply(route, {"success": False, "error": "locations_unread", "msg": e.words}, status=503)
+                return
+            except ValueError:
+                reply(route, {"success": False, "error": "bad_counts",
+                              "msg": f"Each count is a whole number from 0 to {_pqs.MAX_COPIES}."}, status=400)
+                return
+            what, _entry = change_location(k, change)
+            if what is None or what == "gone":
+                no_such_label(route, lid, what)
+                return
+            answer(route, key=k, what=what, prints=got.get("prints"),
+                   changed={m: dict(_NO_JOB, count=c) for m, c in (got.get("changed") or {}).items()})
         elif path.endswith("/api/state/queue/remove"):
             keys = data.get("keys") if data is not None else None
             if not isinstance(keys, list):
@@ -4166,8 +4252,9 @@ def isolated_page(_isolated_chromium):
     context = _isolated_chromium.new_context(viewport=BASELINE_VIEWPORT)
     context.route("**/*", lambda route: route.abort())
     # Group 62.3: a question's answers wait 700 ms for a click; the tests press them at
-    # once (see the `page` fixture). A test about the arming deletes it.
-    context.add_init_script("window.fccQuestionArmMs = 0;")
+    # once (see the `page` fixture). A test about the arming deletes it. The same goes for
+    # the print queue window's 400 ms for what came under a press by itself (Group 70d).
+    context.add_init_script("window.fccQuestionArmMs = 0; window.fccSlidMs = 0;")
     page = context.new_page()
     try:
         yield page

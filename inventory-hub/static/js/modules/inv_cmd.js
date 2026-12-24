@@ -3721,6 +3721,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     // question is dropped here, the window and its ticks kept (the review of Group 69, D3).
     // Group 70b.3: nor does the print queue's 🖨️ Print labels window.
     if (window.closeLabelPrintForScan) window.closeLabelPrintForScan();
+    // Group 70d.2: nor does a place's window, 📍 <ID>'s labels (a plan is quick to make again,
+    // and a queued place's changes are FCC's already).
+    if (window.closePlaceLabelsForScan) window.closePlaceLabelsForScan();
     if (window.closeLostArchiveForScan && window.closeLostArchiveForScan(upper, capturedAt) === 'kept') {
         if (window.logClientEvent) window.logClientEvent(
             `ℹ️ A second read of "${escLog(text)}" was ignored: the Archive lost spools window stays open`, 'INFO');

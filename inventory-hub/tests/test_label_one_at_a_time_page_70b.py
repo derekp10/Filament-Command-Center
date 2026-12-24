@@ -17,17 +17,18 @@ The page (inv_label_print.js, inv_queue.js, help_texts.js):
   can't stop part-way says so.
 - The queue list's − and + send one fewer or one more and say what that does to the job
   printing the label; a label a job holds has a mark; a row whose last copy printed stays in
-  its place, ✓ printed, until its job ends or the window opens again.
-- The 🖨️ Print labels window leaves out a label a job is printing now.
+  its place, ✓ printed, with ↻ Print again, until the window opens again (Group 70d.1, Derek's
+  B5 (ii), 2026-12-20: "I'm afraid that replacing the quantity with a check prevents a reprint
+  if needed on something already printed"; it used to leave once its job ended).
+- The window's Print leaves out a label a job is printing now.
 
 The review of 70b.7: after its helper's first word a job has two copies under way, the one
 printed and not yet cut and the one handed next (`done_copies`' `finishing`, `in_flight`'s
 `nth`), so the tests feed FCC's own shapes (_t1, _t2; label_jobs.public, as the server tests
 read them), never a state FCC can't send.
 
-Hermetic: the REAL overlay_mount.js, inv_core.js, inv_config.js, inv_queue.js,
-inv_label_print.js and the help registry in `isolated_page` (test_label_copies_page_70b6's
-page, its stand-in queue and job routes), so it runs under --offline. Every new field is read
+Hermetic: the REAL modules and the print queue window's own markup in `isolated_page`
+(print_queue_page_harness.py's page), so it runs under --offline. Every new field is read
 as optional: an older FCC's answers keep today's words and buttons (test_label_print_page_70b.py
 and test_label_copies_page_70b6.py pin those).
 """
@@ -36,15 +37,23 @@ from __future__ import annotations
 import pytest
 
 from conftest import contrast_offenders
-from test_label_copies_page_70b6 import S57, S58, _drawn_toasts, _page, _row, _shown
-from test_label_print_now_70b6 import _at_once, _made, _press, _toasts, _wait_toasts
-from test_label_print_page_70b import GO, JOBS, LABEL, MODULES, WINDOW, _job, no_errors, reqs
+from print_queue_page_harness import (GO, JOBS, LIST, MODULES, S57, S58, SHELF, _at_once, _drawn_toasts, _job, _made,
+                                      _press, _toasts, _wait_toasts, again as _again, close_queue, look_printing, no_errors,
+                                      open_queue, queue_page, reqs, row as _row, tick as _tick)
+
+
+def _page(isolated_page, queue, window_open=True):
+    return queue_page(isolated_page, queue, open_=window_open)
+
+
+def _shown(page, key):
+    return page.locator(_row(key) + " .fcc-queue-copy-n").inner_text()
+
 
 Q = "#fcc-label-stop-question"
 PANEL = Q + " .fcc-ls-panel"
 S59 = {"id": 59, "type": "spool", "display": "#59"}
 S60 = {"id": 60, "type": "spool", "display": "#60"}
-SHELF = {"id": "SHELF-1", "type": "location", "display": "SHELF-1"}
 
 KEEP_WORDS = ("Stopping once the printer has printed the labels it already has: the labels it doesn't print stay "
               "in the print queue.")
@@ -102,22 +111,6 @@ def _djob(jid="j1", st="taken", labels=None, **extra):
     return j
 
 
-# FCC's print queue's remove (routes_state_pulse.py's shape), for the stand-in queue.
-REMOVE_ROUTE = r"""() => {
-    const before = window.fetch;
-    window.fetch = function (url, opts) {
-        if (String(url) === '/api/state/queue/remove') {
-            const body = JSON.parse(opts.body);
-            window.__req.push({ u: String(url), method: 'POST', body });
-            window.__serverQueue = window.__serverQueue.filter((q) => !body.keys.includes(`${q.type}:${q.id}`));
-            window.__rev += 1;
-            const out = { success: true, queue: JSON.parse(JSON.stringify(window.__serverQueue)), rev: 'boot:' + window.__rev };
-            return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, json: () => Promise.resolve(out) });
-        }
-        return before.apply(this, arguments);
-    };
-}"""
-
 # The print-job fields of the copies route's answer, as FCC works them out for #57 (spec 4,
 # printing_copies): a job printing copy by copy prints the copy it is on plus the copies it
 # hasn't started that the queue still holds; one printing through Windows, or with an older
@@ -131,10 +124,7 @@ PRINTING = r"""([way, follows, planned, pending]) => { window.__printing = (key,
 
 def _board(isolated_page, queue):
     """The print queue window, open (its show event starts the job list's reads), holding `queue`."""
-    page = _page(isolated_page, queue)
-    page.evaluate("() => document.getElementById('queueModal').dispatchEvent(new Event('show.bs.modal', { bubbles: true }))")
-    page.evaluate(REMOVE_ROUTE)
-    return page
+    return _page(isolated_page, queue)
 
 
 def _jobs(page, jobs):
@@ -144,8 +134,8 @@ def _jobs(page, jobs):
 
 
 def _answer(page, job):
-    """FCC's answer to the next job action, and its job list from then on."""
-    page.evaluate("(job) => { window.__ans.act.body.job = job; window.__ans.jobs.body.jobs = [job]; }", job)
+    """FCC's answer to the next job action, and its job list from that action on."""
+    page.evaluate("(job) => { window.__ans.act.body.job = job; window.__ans.act.jobs = [job]; }", job)
 
 
 def _ask(page, jid=None):
@@ -166,6 +156,31 @@ def _cancels(page):
     return [r["body"] for r in reqs(page, "POST", "/api/label_jobs/") if r["u"].endswith("/cancel")]
 
 
+def _prints(page):
+    """What the window's 🖨️ Print sent (each one makes print jobs)."""
+    return [r["body"] for r in reqs(page, "POST", "/api/label_jobs") if r["u"] == "/api/label_jobs"]
+
+
+def _wait_ticked(page, n):
+    """🖨️ Print stands ready to print `n` labels: a press of it would."""
+    page.wait_for_function("([s, words]) => { const b = document.querySelector(s); "
+                           "return b.textContent === words && b.getAttribute('aria-disabled') !== 'true'; }",
+                           arg=[GO, f"🖨️ Print {n} label" + ("" if n == 1 else "s")])
+
+
+def _keyboard_stays_and_enter_prints_nothing(page):
+    """The keyboard is in the print queue window, on something: and the person's next Enter,
+    well past the moment a double press is guarded for, does nothing they didn't ask for."""
+    assert page.evaluate("""() => { const a = document.activeElement;
+        return !!a && a !== document.body && document.getElementById('queueModal').contains(a); }""")
+    page.wait_for_timeout(800)
+    sent = len(reqs(page, "POST"))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert _prints(page) == [], "an Enter after the answer printed the queue"
+    assert [r["u"] for r in reqs(page, "POST")[sent:]] == []
+
+
 def _copies_bodies(page):
     return [r["body"] for r in reqs(page, "POST", "/api/state/queue/copies")]
 
@@ -182,6 +197,12 @@ def _y(page, key):
     return round(page.locator(_row(key)).bounding_box()["y"], 1)
 
 
+def _y_in_list(page, key):
+    """Where a row stands in the list. The list itself moves as the print jobs above it take
+    more or less room (they are at the window's top since Group 70d.1)."""
+    return round(page.locator(_row(key)).bounding_box()["y"] - page.locator(LIST).bounding_box()["y"], 1)
+
+
 # --- Cancel on a job being printed asks first -------------------------------------------
 
 def test_cancel_on_a_job_being_printed_asks_first_and_keep_keeps_the_rest_queued(isolated_page):
@@ -189,7 +210,7 @@ def test_cancel_on_a_job_being_printed_asks_first_and_keep_keeps_the_rest_queued
     job = _fjob(flight=_fl())
     _jobs(page, [job])
     row = page.locator(JOBS + " .fcc-lj-row")
-    assert row.inner_text().startswith("⏳ Printing on “Computer room”: 3 labels (#57 ×3) · printing the 1st")
+    assert row.inner_text().startswith(look_printing("Computer room", "3 labels (#57 ×3)", "printing the 1st", nth="1st", of=3))
     _ask(page)
     assert page.locator(Q + " .fcc-ls-title").inner_text() == "Stop this print job?"
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
@@ -229,14 +250,14 @@ def test_the_persons_case_stop_after_the_first_copy_and_take_the_rest_off(isolat
     page.wait_for_function(f"() => document.querySelector('{_row('spool:57')} .fcc-queue-copy-n').innerText === '×1'")
     assert _mark(page, "spool:57") == "🚫 stopping"
     # That copy printed and the job ended: FCC's list says so, and the label has left the queue.
-    _jobs(page, [dict(asked, state="cancelled", done_at=999, in_flight=None,
+    _jobs(page, [dict(asked, state="cancelled", done_at=1001, in_flight=None,
                       done_copies=[_dc("spool:57", 3, printed=1, taken_off=2)],
                       words="Cancelled after 1 of its 3 labels printed: you took #57's other 2 off the print queue.")])
     page.evaluate("() => { window.__serverQueue.splice(0, 1); loadQueue(); }")
     page.wait_for_function("() => window.labelQueue.length === 0")
     assert "Cancelled after 1 of its 3 labels printed: you took #57's other 2 off the print queue." in (
         page.locator(JOBS + " .fcc-lj-row").inner_text())
-    assert page.locator("#queue-list-items .fcc-queue-row").count() == 0, "its job has ended: no ✓ printed row stays"
+    # (Its row, ✓ printed: test_a_label_printed_before_a_stop_stays_whichever_read_comes_first.)
     no_errors(page)
 
 
@@ -291,13 +312,15 @@ def test_the_question_keeps_the_keyboard_and_enter_presses_the_answer_it_is_on(i
     no_errors(page)
 
 
-def test_an_answer_hands_the_keyboard_to_print_labels_never_to_the_page(isolated_page):
+def test_an_answer_keeps_the_keyboard_in_the_window_where_an_enter_prints_nothing(isolated_page):
     """The answer pressed from the keyboard goes with the question, and the job being stopped has
-    no Cancel any more: the keyboard goes to the window's 🖨️ Print labels, as a queue row that
-    went by itself hands it on, so the next Tab or Enter stays in the window."""
-    page = _board(isolated_page, [dict(S57, copies=3)])
+    no Cancel any more: the keyboard stays in the window, never on the page, so the next Tab goes
+    on from there. Group 70d.1: it went to 🖨️ Print labels, which opened a window then and prints
+    now, so a person who had just stopped a print printed #58 with their next Enter."""
+    page = _board(isolated_page, [dict(S57, copies=3), dict(S58)])
     job = _fjob(flight=_fl())
     _jobs(page, [job])
+    _wait_ticked(page, 1)                       # #58: no job holds it
     page.locator(JOBS + ' [data-lj-act="cancel"]').focus()
     page.keyboard.press("Enter")
     page.wait_for_selector(PANEL)
@@ -307,8 +330,8 @@ def test_an_answer_hands_the_keyboard_to_print_labels_never_to_the_page(isolated
     page.keyboard.press("Enter")
     page.wait_for_function("() => window.__toasts.length > 0")
     assert _cancels(page) == [{"take_off": False}]
-    page.wait_for_function("() => document.activeElement && document.activeElement.id === 'btn-queue-print'",
-                           timeout=3000)
+    page.wait_for_function("() => document.activeElement && document.activeElement !== document.body", timeout=3000)
+    _keyboard_stays_and_enter_prints_nothing(page)
     no_errors(page)
 
 
@@ -358,7 +381,7 @@ def test_a_job_printing_through_windows_asks_whether_to_cancel_it_in_windows(iso
     page = _board(isolated_page, [dict(S57, copies=3)])
     job = _djob()
     _jobs(page, [job])
-    assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith("⏳ Printing on “Computer room”")
+    assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith(look_printing("Computer room"))
     _ask(page)
     assert page.locator(Q + " .fcc-ls-title").inner_text() == "Stop this print job?"
     assert page.locator(Q + " [data-ls-words]").inner_text() == WINDOWS_WORDS
@@ -405,7 +428,7 @@ def test_the_question_has_its_help_is_readable_and_follows_its_job(isolated_page
     assert page.locator(Q + " .fcc-help-btn").get_attribute("data-fcc-help") == "label-stop"
     assert page.evaluate("window.fccHelpKeyForOverlayId('fcc-label-stop-question')") == "label-stop"
     assert page.locator(Q + " [data-ls-job]").inner_text() == (
-        "🖨️ “Computer room”: 3 labels (#57 ×3) · printing the 1st")
+        "🖨️ On the Computer room printer: 3 labels (#57 ×3) · printing the 1st")
     panel = page.locator(PANEL)
     scored = {o.get("text", "")[:12] for o in contrast_offenders(panel, min_ratio=100)}
     assert any(t.startswith("Stop: keep") for t in scored) and any(t.startswith("It stops onc") for t in scored), scored
@@ -415,11 +438,11 @@ def test_the_question_has_its_help_is_readable_and_follows_its_job(isolated_page
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
         "It stops once the printer has printed the 2 labels it already has (#57 ×2). 1 copy of #57 won't print.")
     assert page.locator(Q + " [data-ls-job]").inner_text() == (
-        "🖨️ “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
+        "🖨️ On the Computer room printer: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
     # The job ended meanwhile: there is nothing left to stop. The question stays where it is and
     # says so, its stops turned off (the check of the review of 70b.7: it closed under the
     # pointer), and is still readable.
-    _jobs(page, [dict(job, state="printed", done_at=1000, in_flight=None)])
+    _jobs(page, [dict(job, state="printed", done_at=1001, in_flight=None)])
     page.wait_for_function("() => document.querySelector('#fcc-label-stop-question [data-ls=\"keep\"]').disabled")
     assert page.locator(Q + " [data-ls-title]").inner_text() == "Nothing to stop now"
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
@@ -469,18 +492,21 @@ def test_a_jobs_row_says_how_far_it_has_got_copy_by_copy(isolated_page):
               flight=_fl("location:SHELF-1", copy=1, part=3, parts=6)),
     ])
     rows = page.locator(JOBS + " .fcc-lj-row")
-    assert "⏳ Printing on “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd" in rows.nth(0).inner_text()
-    assert "2 labels (SHELF-1 ×2) · printing the 1st (slot label 3 of 5)" in rows.nth(1).inner_text()
+    assert look_printing("Computer room", "3 labels (#57 ×3)", "1 printed, printing the 2nd", nth="2nd", of=3) in rows.nth(0).inner_text()
+    first = look_printing("Computer room", "2 labels (SHELF-1 ×2)", "printing the 1st", nth="1st", of=2)
+    assert first + " (slot label 3 of 5)" in rows.nth(1).inner_text()
     # Copies FCC left out, and why.
     _jobs(page, [_fjob("j1", done=[_dc("spool:57", 3, printed=1, left_out=2, why="lowered")])])
-    assert "3 labels (#57 ×3) · 1 printed; #57's other 2 left out (its count was lowered)" in rows.nth(0).inner_text()
+    left_out = "1 printed; #57's other 2 left out (its count was lowered)"
+    assert look_printing("Computer room", "3 labels (#57 ×3)", left_out) in rows.nth(0).inner_text()
     # A cancel asked: how each way stops.
     _jobs(page, [_fjob("j1", flight=_fl(), cancel_asked=1000), _djob("j2", cancel_asked=1000)])
     assert rows.nth(0).inner_text().startswith(STOPPING)
     assert rows.nth(1).inner_text().startswith("🚫 Cancelling in Windows")
     # After its second word: the 3rd copy is the one it is on, and the two before it printed.
     _jobs(page, [_t2("j1")])
-    assert "3 labels (#57 ×3) · 2 printed, printing the 3rd" in rows.nth(0).inner_text()
+    third = look_printing("Computer room", "3 labels (#57 ×3)", "2 printed, printing the 3rd", nth="3rd", of=3)
+    assert third in rows.nth(0).inner_text()
     assert _mark(page, "spool:57") == "🖨️ printing: 3 of 3"
     assert contrast_offenders(page.locator(JOBS)) == []
     no_errors(page)
@@ -490,7 +516,7 @@ def test_it_didnt_print_on_a_job_that_printed_some_copies_never_says_its_label_i
     page = _board(isolated_page, [dict(S57, copies=2)])
     job = _fjob(st="unsure", done=[_dc("spool:57", 3, printed=1)], flight=_fl(copy=2))
     _jobs(page, [job])
-    _answer(page, dict(job, state="cancelled", done_at=1000, in_flight=None))
+    _answer(page, dict(job, state="cancelled", done_at=1001, in_flight=None))
     page.locator(JOBS + ' [data-lj-act="cancel"]').click()          # It didn't print
     page.wait_for_function("() => window.__toasts.length > 0")
     assert _cancels(page) == [{}], "an unsure job's It didn't print asks nothing"
@@ -508,7 +534,7 @@ def test_it_printed_on_a_job_printed_copy_by_copy_says_fccs_own_words(isolated_p
                 done=[_dc("spool:57", 1, finishing=1), _dc("spool:58", 1, finishing=1)], flight=_fl("spool:58", nth=2))
     _jobs(page, [job])
     words = "You said its last 2 labels printed: #57 and #58 left the print queue."
-    _answer(page, dict(job, state="printed", done_at=1000, in_flight=None, words=words,
+    _answer(page, dict(job, state="printed", done_at=1001, in_flight=None, words=words,
                        done_copies=[_dc("spool:57", 1, printed=1), _dc("spool:58", 1, printed=1)]))
     page.locator(JOBS + ' [data-lj-act="printed"]').click()
     page.wait_for_function("() => window.__toasts.length > 0")
@@ -520,7 +546,7 @@ def test_it_printed_with_no_words_from_fcc_names_no_label_it_cant_vouch_for(isol
     page = _board(isolated_page, [dict(S57, copies=2)])
     job = _fjob(st="unsure", done=[_dc("spool:57", 3, printed=1, finishing=1)], flight=_fl(copy=2, nth=2))
     _jobs(page, [job])
-    _answer(page, dict(job, state="printed", done_at=1000, in_flight=None, words="",
+    _answer(page, dict(job, state="printed", done_at=1001, in_flight=None, words="",
                        done_copies=[_dc("spool:57", 3, printed=2)]))
     page.locator(JOBS + ' [data-lj-act="printed"]').click()
     page.wait_for_function("() => window.__toasts.length > 0")
@@ -537,11 +563,11 @@ def test_it_printed_with_no_words_from_fcc_names_no_label_it_cant_vouch_for(isol
      ("#57's print job was cancelled after 1 copy of its 3 printed: the other 2 stay in the print queue.",
       "info", 4000)),
     ("printed", [_dc("spool:57", 3, printed=1, left_out=2)],
-     ("1 copy of #57's label printed on “Computer room”; the other 2 were left out.", "success", 4000)),
+     ("1 copy of #57's label printed on the Computer room printer; the other 2 were left out.", "success", 4000)),
     # The check of the review of 70b.7 (W3): FCC can be unsure of two labels, and its words name
     # them; the toast said "Say whether the last one came out".
     ("unsure", [_dc("spool:57", 3, printed=1, finishing=2)],
-     ("FCC can't tell whether all of 3 copies of #57's label printed on “Computer room”. Answer it in 🛒 Queue's "
+     ("FCC can't tell whether all of 3 copies of #57's label printed on the Computer room printer. Answer it in 🛒 Queue's "
       "job list.", "warning", 7000)),
 ])
 def test_print_at_once_says_what_printed_of_a_job_printed_copy_by_copy(isolated_page, state, done, said):
@@ -550,7 +576,7 @@ def test_print_at_once_says_what_printed_of_a_job_printed_copy_by_copy(isolated_
     _made(page, _job("j1", "waiting", labels=[dict(S57, copies=3)]))
     _press(page, S57)
     _wait_toasts(page, 1)
-    page.evaluate("(job) => { window.__ans.jobs.body.jobs = [job]; }", _fjob("j1", state, done=done, done_at=999))
+    page.evaluate("(job) => { window.__ans.jobs.body.jobs = [job]; }", _fjob("j1", state, done=done, done_at=1001))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == said
     no_errors(page)
@@ -605,7 +631,7 @@ def test_minus_on_a_label_a_job_prints_whole_says_it_prints_them_all(isolated_pa
     _wait_drawn(page, 2)
     assert _drawn_toasts(page) == [
         ["#57's print job prints its 3 copies all the same: Windows has the whole job. "
-         "To stop it, press Cancel on the job below.", "toast-msg toast-warning"],
+         "To stop it, press Cancel… on the job at the top of the print queue.", "toast-msg toast-warning"],
         ["#57's print job prints its 3 copies all the same: its printer's helper can't leave copies out "
          "(update the label helper).", "toast-msg toast-warning"]]
     no_errors(page)
@@ -702,8 +728,8 @@ def test_a_queued_label_a_print_job_holds_says_so(isolated_page):
     ])
     assert _mark(page, "spool:57") == "🖨️ printing: 1 of 3"
     assert _mark(page, "spool:58") == "🖨️ printing through Windows"
-    assert _mark(page, "spool:59") == "⏳ waiting for “Computer room”"
-    assert _mark(page, "location:SHELF-1") == "❓ may have printed: answer below"
+    assert _mark(page, "spool:59") == "⏳ waiting for the Computer room printer"
+    assert _mark(page, "location:SHELF-1") == "❓ may have printed: answer above"
     assert _mark(page, "spool:60") == "🖨️ printing"
     rows = page.locator("#queue-list-items")
     scored = {o.get("text", "")[:12] for o in contrast_offenders(rows, min_ratio=100)}
@@ -719,7 +745,7 @@ def test_a_queued_label_a_print_job_holds_says_so(isolated_page):
     no_errors(page)
 
 
-def test_a_row_whose_last_copy_printed_stays_in_its_place_until_its_job_ends(isolated_page):
+def test_a_row_whose_last_copy_printed_stays_in_its_place_with_print_again(isolated_page):
     page = _board(isolated_page, [dict(S57), dict(S58), dict(S59)])
     job = _fjob(labels=[dict(S57), dict(S58)], done=[_dc("spool:57", 1), _dc("spool:58", 1)], flight=_fl())
     _jobs(page, [job])
@@ -732,17 +758,59 @@ def test_a_row_whose_last_copy_printed_stays_in_its_place_until_its_job_ends(iso
     assert done.get_attribute("data-queue-done") == "1"
     assert done.locator(".fcc-queue-mark").inner_text() == "✓ printed"
     assert {k: _y(page, k) for k in ("spool:58", "spool:59")} == before, "no row moved under the pointer"
-    assert done.locator("button").evaluate_all(
-        "(bs) => bs.every((b) => getComputedStyle(b).visibility === 'hidden')"), "its buttons are gone from use"
-    assert done.locator("[data-queue-remove]").is_disabled()
+    in_list = {k: _y_in_list(page, k) for k in ("spool:58", "spool:59")}
+    # Its queue buttons are gone (its label isn't in the queue any more), and ↻ Print again is there.
+    assert done.locator("[data-queue-remove], [data-queue-copies], [data-pq-tick]").count() == 0
+    assert done.locator(".fcc-q-btnrow button").all_inner_texts() == ["↻ Print again"]
     assert _mark(page, "spool:58") == "🖨️ printing: 1 of 1"
-    scored = {o.get("text", "")[:9] for o in contrast_offenders(page.locator("#queue-list-items"), min_ratio=100)}
-    assert "✓ printed" in scored, scored
-    assert contrast_offenders(page.locator("#queue-list-items")) == []
-    # The job ended: the row goes.
-    _jobs(page, [dict(job, state="printed", done_at=1000, in_flight=None,
+    scored = {o.get("text", "")[:9] for o in contrast_offenders(page.locator(LIST), min_ratio=100)}
+    assert "✓ printed" in scored and "↻ Print a" in scored, scored
+    assert contrast_offenders(page.locator(LIST)) == []
+    # The job ended (#58 printed too): both rows stay where they were, for the rest of the
+    # window's opening (Group 70d.1; the row left then before).
+    _jobs(page, [dict(job, state="printed", done_at=1001, in_flight=None,
                       done_copies=[_dc("spool:57", 1, printed=1), _dc("spool:58", 1, printed=1)])])
-    page.wait_for_function(f"() => !document.querySelector('{_row('spool:57')}')")
+    page.evaluate("() => { window.__serverQueue.splice(0, 1); loadQueue(); }")
+    page.wait_for_function("() => window.labelQueue.length === 1")
+    assert [page.locator(_row(k)).get_attribute("data-queue-done") for k in ("spool:57", "spool:58", "spool:59")] == [
+        "1", "1", None]
+    assert {k: _y_in_list(page, k) for k in ("spool:58", "spool:59")} == in_list
+    # ↻ Print again puts #57 back in the print queue, once.
+    page.locator(_again("spool:57")).click()
+    page.wait_for_function("() => window.__serverQueue.some((q) => q.id === 57)")
+    assert [r["body"]["items"] for r in reqs(page, "POST", "/api/state/queue/add")] == [[S57]]
+    assert page.locator(_row("spool:57")).get_attribute("data-queue-done") is None
+    no_errors(page)
+
+
+@pytest.mark.parametrize("first", ["the queue", "the jobs"])
+def test_a_label_printed_before_a_stop_stays_whichever_read_comes_first(isolated_page, first):
+    """Group 70d.1: Derek's own case again, #57 ×3 stopped after its first copy, the other two
+    taken off. #57 printed, so its row stays, ✓ printed, with ↻ Print again. The page reads the
+    queue every 2 s and the jobs every 3 s, so FCC's end of the job reaches it in either order:
+    the row must not hang on which came first."""
+    page = _board(isolated_page, [dict(S57)])
+    asked = _fjob(flight=_fl(), cancel_asked=1000, cancel_take_off=True, can_cancel=False,
+                  done=[_dc("spool:57", 3, taken_off=2, finishing=1)])
+    _jobs(page, [asked])
+    ended = dict(asked, state="cancelled", done_at=1001, in_flight=None,
+                 done_copies=[_dc("spool:57", 3, printed=1, taken_off=2)],
+                 words="Cancelled after 1 of its 3 labels printed: you took #57's other 2 off the print queue.")
+
+    def queue_read():
+        page.evaluate("() => { window.__serverQueue.splice(0, 1); loadQueue(); }")
+        page.wait_for_function("() => window.labelQueue.length === 0")
+
+    if first == "the queue":
+        queue_read()
+        _jobs(page, [ended])
+    else:
+        _jobs(page, [ended])
+        queue_read()
+    done = page.locator(_row("spool:57"))
+    assert done.count() == 1, "#57 printed: its row stays"
+    assert done.get_attribute("data-queue-done") == "1"
+    assert page.locator(_again("spool:57")).count() == 1
     no_errors(page)
 
 
@@ -753,9 +821,13 @@ def test_a_printed_row_goes_when_the_window_opens_again(isolated_page):
     _jobs(page, [dict(job, done_copies=[_dc("spool:57", 1, printed=1), _dc("spool:58", 1)], in_flight=_fl("spool:58"))])
     page.evaluate("() => { window.__serverQueue.splice(0, 1); loadQueue(); }")
     page.wait_for_function(f"() => !!document.querySelector('{_row('spool:57')}[data-queue-done]')")
-    page.evaluate("() => document.getElementById('queueModal').dispatchEvent(new Event('show.bs.modal', { bubbles: true }))")
-    page.wait_for_function(f"() => !document.querySelector('{_row('spool:57')}')")
-    assert page.locator("#queue-list-items .fcc-queue-row").count() == 1
+    close_queue(page)
+    open_queue(page, 1)
+    assert page.locator(_row("spool:57")).count() == 0
+    assert page.locator(_row("spool:58")).count() == 1
+    # The jobs read after it opened bring it back no more than the opening did.
+    _jobs(page, page.evaluate("window.__ans.jobs.body.jobs"))
+    assert page.locator(_row("spool:57")).count() == 0
     no_errors(page)
 
 
@@ -776,15 +848,18 @@ def test_the_keyboard_on_a_row_that_printed_stays_on_that_row(isolated_page):
     page.keyboard.press("Space")
     page.wait_for_timeout(200)
     assert _copies_bodies(page) == [] and reqs(page, "POST", "/api/state/queue/remove") == []
-    # Its job ends with the keyboard still there: the row goes, the keyboard stays in the
-    # list, and Tab goes on from there.
-    _jobs(page, [dict(job, state="printed", done_at=1000, done_copies=[_dc("spool:57", 2, printed=2)], in_flight=None)])
-    page.wait_for_function(f"() => !document.querySelector('{_row('spool:57')}')")
-    assert page.evaluate("document.activeElement.id") == "queue-list-items"
+    # Its job ends with the keyboard still there: the row stays (Group 70d.1), the keyboard on
+    # it, an Enter still presses nothing, and Tab goes on from there, to the row's own buttons.
+    _jobs(page, [dict(job, state="printed", done_at=1001, done_copies=[_dc("spool:57", 2, printed=2)], in_flight=None)])
+    page.wait_for_function(f"() => !document.querySelector('{JOBS} [data-lj-state=\"taken\"]')")
+    assert page.evaluate("document.activeElement.getAttribute('data-queue-key')") == "spool:57"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert [r["u"] for r in reqs(page, "POST") if "/api/state/queue/" in r["u"] or r["u"] == "/api/label_jobs"] == []
     page.keyboard.press("Tab")
-    assert page.evaluate("""() => { const a = document.activeElement;
-        return [a.dataset.queueCopies, a.closest('[data-queue-key]').getAttribute('data-queue-key')]; }""") == [
-        "-1", "spool:58"], "Tab goes on from the list"
+    assert page.evaluate("document.activeElement.getAttribute('data-pq-pick')") == "spool:57", "Tab goes on from the row"
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.getAttribute('data-pq-again')") == "spool:57"
     no_errors(page)
 
 
@@ -830,8 +905,8 @@ def test_a_label_taken_off_here_leaves_at_once_and_no_other_row_takes_the_keyboa
     _jobs(page, [_fjob(labels=[dict(S57, copies=2)], done=[_dc("spool:57", 2, printed=1)], flight=_fl(copy=2))])
     page.locator(_row("spool:57") + " [data-queue-remove]").focus()
     page.keyboard.press("Enter")
-    page.wait_for_selector("#fcc-queue-remove-confirm [data-dc='yes']")
-    assert page.evaluate("document.activeElement.dataset.dc || null") == "no"
+    # The question takes the keyboard a moment after it is drawn (mountOverlay's initialFocus).
+    page.wait_for_function("() => document.activeElement && document.activeElement.dataset.dc === 'no'")
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.dataset.dc || null") == "yes"
     page.keyboard.press("Enter")
@@ -839,42 +914,47 @@ def test_a_label_taken_off_here_leaves_at_once_and_no_other_row_takes_the_keyboa
     assert page.locator(_row("spool:57")).count() == 0
     assert page.evaluate("document.activeElement.dataset.queueRemove || null") is None
     assert reqs(page, "POST", "/api/state/queue/remove")[-1]["body"] == {"keys": ["spool:57"]}
+    # And 🖨️ Print doesn't take it either (Group 70d.1: it prints now), once the list has drawn
+    # again: a second Enter prints nothing.
+    _wait_ticked(page, 1)
+    page.wait_for_timeout(400)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert _prints(page) == [] and len(reqs(page, "POST", "/api/state/queue/remove")) == 1
     no_errors(page)
 
 
-# --- The print window ---------------------------------------------------------------------
+# --- Print, in the same window (Group 70d.1: it was a 🖨️ Print labels window over this one) ---
 
-def test_the_print_window_leaves_out_a_label_a_job_is_printing_and_follows_the_queue(isolated_page):
+def test_print_leaves_out_a_label_a_job_is_printing_and_follows_the_queue(isolated_page):
     page = _board(isolated_page, [dict(S57), dict(S58), dict(SHELF)])
     job = _fjob(labels=[dict(S57)], done=[_dc("spool:57", 1)], flight=_fl())
     _jobs(page, [job])
-    page.evaluate("() => window.openLabelPrint({})")
-    page.wait_for_selector(LABEL)
-    tick57 = page.locator(WINDOW + ' [data-lp-tick="spool:57"]')
+    tick57 = page.locator(_tick("spool:57"))
     assert not tick57.is_checked() and tick57.get_attribute("aria-disabled") == "true"
-    fig = page.locator(WINDOW + ' .fcc-lp-label[data-lp-key="spool:57"]')
-    assert "🖨️ printing now: Print leaves it out" in fig.inner_text()
+    assert tick57.get_attribute("title") == "In a print job: Print leaves it out."
+    assert tick57.get_attribute("aria-label") == "#57: in a print job, so Print leaves it out"
+    assert page.locator(_row("spool:57")).get_attribute("data-pq-held") == "1"
+    assert _mark(page, "spool:57") == "🖨️ printing: 1 of 1", "its row says so"
     tick57.click(force=True)            # aria-disabled, never disabled: a person's click reaches it
     assert not tick57.is_checked(), "a label a job is printing can't be ticked"
     assert page.locator(GO).inner_text() == "🖨️ Print 3 labels"          # #58, SHELF-1 and its slot
-    panel = page.locator(WINDOW + " .fcc-lp-panel")
-    scored = {o.get("text", "")[:12] for o in contrast_offenders(panel, min_ratio=100)}
-    assert any(t.startswith("🖨️ printing") for t in scored), scored
-    assert contrast_offenders(panel) == []
-    # A − or + pressed while the window is up: its count follows the queue.
+    # Another browser's − or + while the window is up: its count follows the queue.
     page.evaluate("() => { window.__serverQueue[1].copies = 2; loadQueue(); }")
-    page.wait_for_function("() => !!document.querySelector('#fcc-label-print .fcc-lp-label[data-lp-key=\"spool:58\"] .fcc-lp-copies')")
-    assert page.locator(WINDOW + ' .fcc-lp-label[data-lp-key="spool:58"] .fcc-lp-copies').inner_text() == (
-        "×2: prints 2 copies")
+    page.wait_for_function(f"() => document.querySelector('{_row('spool:58')} .fcc-queue-copy-n').innerText === '×2'")
     assert page.locator(GO).inner_text() == "🖨️ Print 4 labels"
     # The job ended: the label can be ticked again, but isn't ticked by itself.
-    _jobs(page, [dict(job, state="printed", done_at=1000, in_flight=None)])
-    page.wait_for_function("() => !document.querySelector('#fcc-label-print [data-lp-held-note]')")
+    _jobs(page, [dict(job, state="printed", done_at=1001, in_flight=None)])
+    page.wait_for_function(f"() => !document.querySelector('{_row('spool:57')}[data-pq-held]')")
     assert not tick57.is_checked() and tick57.get_attribute("aria-disabled") is None
+    assert page.locator(GO).inner_text() == "🖨️ Print 4 labels"
     page.locator(GO).click()
     page.wait_for_function("() => window.__req.some((r) => r.u === '/api/label_jobs' && r.method === 'POST')")
-    sent = [r["body"] for r in reqs(page, "POST", "/api/label_jobs") if r["u"] == "/api/label_jobs"][-1]
-    assert sent["keys"] == ["spool:58", "location:SHELF-1"]
+    assert [(p["keys"], p["shown"]) for p in _prints(page)] == [
+        (["spool:58", "location:SHELF-1"], {"spool:58": 2, "location:SHELF-1": 1})]
+    # Ticked by the person, it counts again.
+    tick57.check()
+    assert page.locator(GO).inner_text() == "🖨️ Print 5 labels"
     no_errors(page)
 
 
@@ -898,7 +978,7 @@ def test_after_the_first_word_the_row_the_mark_and_the_question_agree(isolated_p
     page = _board(isolated_page, [dict(S57, copies=3)])
     _jobs(page, [_t1()])
     assert page.locator(JOBS + " .fcc-lj-row").inner_text().startswith(
-        "⏳ Printing on “Computer room”: 3 labels (#57 ×3) · 1 printed, printing the 2nd")
+        look_printing("Computer room", "3 labels (#57 ×3)", "1 printed, printing the 2nd", nth="2nd", of=3))
     assert _mark(page, "spool:57") == "🖨️ printing: 2 of 3"
     _ask(page)
     assert page.locator(Q + " [data-ls-words]").inner_text() == (
@@ -936,7 +1016,7 @@ def test_the_question_stays_up_once_nothing_is_left_to_stop_and_an_enter_meant_f
     assert page.locator(JOBS + ' [data-lj-act="cancel"]').count() == 0
     page.keyboard.press("Space")
     page.wait_for_timeout(200)
-    assert _cancels(page) == [] and page.locator(WINDOW).count() == 0
+    assert _cancels(page) == [] and _prints(page) == []
     no_errors(page)
 
 
@@ -973,11 +1053,13 @@ def test_a_click_meant_for_a_stop_after_its_job_moved_on_presses_nothing(isolate
 
 def test_a_double_enter_on_an_answer_presses_nothing_the_keyboard_is_handed(isolated_page):
     """page-5: a key's answer hands the keyboard on, Don't stop's to the job's Cancel and a stop's
-    to 🖨️ Print labels. The second Enter of a double Enter there presses nothing for a moment:
-    it asked again, with the keyboard on Stop, or opened the print window."""
-    page = _board(isolated_page, [dict(S57, copies=3)])
+    to somewhere in the window. The second Enter of a double Enter there presses nothing: it
+    asked again, with the keyboard on Stop, or opened the print window (since Group 70d.1 it
+    would print #58)."""
+    page = _board(isolated_page, [dict(S57, copies=3), dict(S58)])
     job = _t1()
     _jobs(page, [job])
+    _wait_ticked(page, 1)
     page.locator(JOBS + ' [data-lj-act="cancel"]').focus()
     page.keyboard.press("Enter")
     page.wait_for_selector(PANEL)
@@ -1002,9 +1084,8 @@ def test_a_double_enter_on_an_answer_presses_nothing_the_keyboard_is_handed(isol
     page.wait_for_function("() => window.__toasts.length > 0")
     page.wait_for_timeout(300)
     assert _cancels(page) == [{"take_off": False}], "one stop, sent once"
-    assert page.locator(WINDOW).count() == 0, "the second Enter opened no print window"
-    page.wait_for_function("() => document.activeElement && document.activeElement.id === 'btn-queue-print'",
-                           timeout=3000)
+    assert _prints(page) == [], "the second Enter printed nothing"
+    # (Where the keyboard goes: test_an_answer_keeps_the_keyboard_in_the_window_where_an_enter_prints_nothing.)
     no_errors(page)
 
 
@@ -1057,7 +1138,7 @@ def test_an_unsure_job_a_stop_took_labels_off_says_what_its_buttons_do_and_fccs_
                                 "in the print queue. The ones your stop took off have left it already.")
     words = ("Cancelled. You said its first 2 labels didn't print: #57 ×2 stays in the print queue; you took 1 "
              "copy of #57 off the print queue.")
-    _answer(page, dict(job, state="cancelled", done_at=1000, in_flight=None, words=words))
+    _answer(page, dict(job, state="cancelled", done_at=1001, in_flight=None, words=words))
     page.locator(JOBS + ' [data-lj-act="cancel"]').click()          # It didn't print
     page.wait_for_function("() => window.__toasts.length > 0")
     assert page.evaluate("window.__toasts")[-1] == {"msg": words, "type": "success", "ms": 4000}
@@ -1085,7 +1166,7 @@ def test_minus_on_a_label_whose_job_fcc_is_unsure_of_says_to_answer_it(isolated_
     page.locator(_row("spool:57") + ' [data-queue-copies="-1"]').click()
     _wait_drawn(page, 1)
     assert _drawn_toasts(page) == [[
-        "#57: the print queue holds 2 copies now. Its print job may have printed: answer it under Print jobs.",
+        "#57: the print queue holds 2 copies now. Its print job may have printed: answer it at the top of the print queue.",
         "toast-msg toast-info"]]
     no_errors(page)
 

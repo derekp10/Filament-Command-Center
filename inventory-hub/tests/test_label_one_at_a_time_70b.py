@@ -488,7 +488,7 @@ def test_cancel_stops_after_the_label_the_printer_is_on_and_keeps_the_rest_in_th
     assert done["state"] == "cancelled"
     assert done["words"] == "Cancelled after 2 of its 3 labels printed: #57 stays in the print queue."
     assert _held("spool:57") == 1
-    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (3 labels: #57 ×3) while it "
+    assert any(m.startswith("🖨️ You cancelled the print job for label printer “Computer room” (3 labels: #57 ×3) while it "
                             "printed: it stops once the printer has printed the 2 labels it already has (#57 ×2). "
                             "The labels it doesn't print stay in the print queue.") for m in logs), logs
 
@@ -889,11 +889,11 @@ def test_send_words_follow_how_the_job_holding_a_label_clears_it():
     # A job FCC is unsure of may be with no printer, and the words say what to answer (the check
     # of the review of 70b.7: "until you say in the print queue window").
     assert ask == ("The labels of spools #57 and #58 are in a print job FCC is unsure of, so they weren't "
-                   "written: they stay in the print queue until you say whether they printed, under Print jobs "
-                   "in the print queue window.")
+                   "written: they stay in the print queue until you say whether they printed, at the top of "
+                   "the print queue window.")
     one = labels_csv._in_job_words("spool", [("spool", "57")], {("spool", "57"): "ask"})
     assert one == ("Spool #57's label is in a print job FCC is unsure of, so it wasn't written: it stays in the "
-                   "print queue until you say whether it printed, under Print jobs in the print queue window.")
+                   "print queue until you say whether it printed, at the top of the print queue window.")
     mixed = labels_csv._in_job_words("spool", [("spool", "57"), ("spool", "58")],
                                      {("spool", "57"): "copy", ("spool", "58"): "whole"})
     assert mixed.startswith("Spool #57's label is with a label printer now, so it wasn't written: each copy leaves")
@@ -1002,7 +1002,7 @@ def test_it_didnt_print_after_a_stop_that_took_labels_off_keeps_both_labels_unde
     assert done["words"] == ("Cancelled. You said its first 2 labels didn't print: #57 ×2 stays in the print "
                              "queue; you took 1 copy of #57 off the print queue.")
     assert _held("spool:57") == 2
-    assert logs[-1] == ("🖨️ Print job for “Computer room” (3 labels: #57 ×3): Cancelled. You said its first 2 "
+    assert logs[-1] == ("🖨️ Print job for label printer “Computer room” (3 labels: #57 ×3): Cancelled. You said its first 2 "
                         "labels didn't print: #57 ×2 stays in the print queue; you took 1 copy of #57 off the "
                         "print queue.")
 
@@ -1057,7 +1057,7 @@ def test_a_stop_finishes_a_places_copy_under_way_with_its_slots_labels(client, l
     assert [(d["finishing"], d["stays"]) for d in seen["done_copies"]] == [(1, 2)]
     r = client.post(f"/api/label_jobs/{h.job['id']}/cancel", json={})
     assert r.status_code == 200, r.get_json()
-    assert logs[-1] == ("🖨️ You cancelled the print job for “Computer room” (2 labels: DRYBOX-1 ×2) while it "
+    assert logs[-1] == ("🖨️ You cancelled the print job for label printer “Computer room” (2 labels: DRYBOX-1 ×2) while it "
                         "printed: it stops once the printer has printed the label it already has (1 copy of "
                         "DRYBOX-1). The labels it doesn't print stay in the print queue.")
     r = h.word([0], 1)                  # its first slot's label prints: the second still comes

@@ -358,6 +358,49 @@ window.armedClick = armedClick;
     };
 })();
 
+// --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
+// A window opened by a key may hand the keyboard to a button of its own (🖨️ Print, 🖨️ Add N
+// labels): the second Enter or Space of a double press on the button that opened it then
+// pressed that one, and printed the whole print queue. As it hands the keyboard over, such a
+// window asks `window.fccKeyQuietUntil()`: the time (Date.now()) until which a key on that
+// button does nothing, QUESTION_ARM_MS after the last Enter or Space anywhere, 0 with none.
+// `window.fccQuietKey(e, until)`: whether this keydown is one to hold then (a person's Enter
+// or Space, never a scan's), its press stopped.
+// `window.fccFocusQuietly(el)`: hands the keyboard to `el` as a window or a question closes (the
+// control it was opened from, as a rule); until fccKeyQuietUntil() a person's Enter or Space
+// presses nothing while the keyboard is still there, on `el` or on what it was drawn again as.
+// The review of Group 70d: the second Enter of a double press on Done, or on a question's
+// Cancel, opened the window, or asked the question, again.
+(() => {
+    let last = -Infinity;
+    let handed = null;          // { el, until }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (handed) {
+                const gone = !handed.el.isConnected;
+                if (Date.now() >= handed.until || (!gone && document.activeElement !== handed.el)) handed = null;
+                else if (window.fccQuietKey(e, handed.until)) { e.stopImmediatePropagation(); return; }
+            }
+            last = Date.now();
+        }, true);
+    }
+    window.fccFocusQuietly = (el) => {
+        if (!el || typeof el.focus !== 'function') return;
+        handed = { el, until: window.fccKeyQuietUntil() };
+        try { el.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+    };
+    window.fccKeyQuietUntil = () => (Number.isFinite(last) ? last + QUESTION_ARM_MS : 0);
+    window.fccQuietKey = (e, until) => {
+        if (!e || (e.key !== 'Enter' && e.key !== ' ') || !(Date.now() < until)) return false;
+        const scan = e.key === 'Enter' ? (typeof window.enterIsAScan === 'function' && window.enterIsAScan())
+            : (typeof window.scanIsArriving === 'function' && window.scanIsArriving());
+        if (scan) return false;
+        e.preventDefault();
+        return true;
+    };
+})();
+
 // --- A QUESTION HOLDS SCANS WHILE IT IS UP (Group 66) ---
 // processScan brings every scan to the open question on top (window._fccOpenMoveQuestion,
 // the registry Group 40.3 made for the move questions): the question's own
@@ -1805,6 +1848,108 @@ window.lastScanLabel = (text) => {
 // id/weight box looks like that, which is what makes the distinction safe.
 window.looksLikeScanPayload = (txt) =>
     /[:/]/.test(txt) || /^https?/i.test(txt);
+
+// One guard for a window's dropdowns against a scan's letters (Group 70.4 d's, the Label
+// Backlog's; shared since Group 70d.1, when the print queue window's Printer and Look took
+// it too). `root`: the window; `names`: {selectId: the name its toast says}; `read(sel)`:
+// what a change of `sel` does, run once the keys that made it are judged a person's (a
+// change they made is stopped before the window's own change handlers until then). The
+// rules are the Backlog's, word for word (inv_backlog.js says why each is so).
+window.fccGuardDropdowns = (root, names, read) => {
+    if (!root || root._fccSelectGuard || !names || typeof read !== 'function') return;
+    root._fccSelectGuard = true;
+    const RESET_MS = 2000;
+    const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
+        'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
+    let run = null;   // { el, keys: [{ k, t, before }], scan }
+    // A change the run's keys made, waiting for them to be judged (r3-1), and the timer
+    // that reads it once the run has gone 2 s without a key.
+    let waiting = null;
+    let waitTimer = null;
+    const readNow = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        if (!waiting) return;
+        const sel = waiting;
+        waiting = null;
+        read(sel);
+    };
+    const dropWait = () => {
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        waiting = null;
+    };
+    const endRun = () => { run = null; readNow(); };
+    const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
+    // Before the dropdown's own change handler: a change made by keys not judged yet does
+    // nothing now (`read` does it once they are).
+    root.addEventListener('change', (e) => {
+        const sel = e.target;
+        if (!run || run.el !== sel || !sel || !names[sel.id]) return;
+        e.stopImmediatePropagation();
+        waiting = sel;
+        if (waitTimer) clearTimeout(waitTimer);
+        waitTimer = setTimeout(endRun, RESET_MS);
+    }, true);
+    root.addEventListener('focusout', (e) => {
+        if (run && e.target === run.el) endRun();
+    });
+    root.addEventListener('keydown', (e) => {
+        const sel = e.target;
+        const S = window.fccSelectScan;
+        if (!S || !sel || sel.tagName !== 'SELECT' || !names[sel.id] || e.isComposing) return;
+        const now = Date.now();
+        if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
+            endRun();
+            return;
+        }
+        const ongoing = !!(run && run.el === sel && run.keys.length
+            && now - run.keys[run.keys.length - 1].t <= RESET_MS);
+        if (e.key === 'Enter') {
+            if (e.repeat) return;
+            const keys = ongoing ? run.keys : [];
+            const marked = ongoing && run.scan;
+            run = null;
+            if (!keys.length) {
+                readNow();
+                // A scanner set to end with CR LF sends a second Enter right after the
+                // scan's, which the accumulator marked (window.enterIsAScan's 100 ms): the
+                // scan's, with nothing left in the buffer to send.
+                const st = scanState();
+                if (st && st.lastScanEnterAt && now - st.lastScanEnterAt < 100) return;
+                const buf = st && typeof st.scanBuffer === 'string' ? st.scanBuffer.trim() : '';
+                if ((window.isScannerBurst && window.isScannerBurst()) || S.payload(buf)) return;   // a scan
+                e.preventDefault();                // a person's Enter: it presses nothing here
+                e.stopImmediatePropagation();
+                if (window.clearScanBuffer) window.clearScanBuffer();
+                return;
+            }
+            if (marked || S.burstAt(keys, now) || S.payload(S.textOf(keys))
+                || !S.matches(sel, S.searchOf(keys, keys.length))) {
+                const from = S.scanFrom(sel, keys);
+                // Put back, its change reads the list as it now shows; with nothing to put
+                // back, a change a person's jump before the scan made is read now.
+                if (S.putBack(sel, keys[from].before, names[sel.id])) dropWait();
+                else readNow();
+                S.scanIsOnly(keys, from);
+                return;                        // the scan accumulator has it
+            }
+            readNow();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (window.clearScanBuffer) window.clearScanBuffer();
+            return;
+        }
+        if (e.key.length !== 1) return;
+        if (!ongoing) {
+            readNow();                         // an earlier run's change, past its 2 s
+            run = { el: sel, keys: [], scan: false };
+        }
+        run.keys.push({ k: e.key, t: now, before: sel.value });
+        if (run.scan || e.key === ':' || e.key === '/') {
+            run.scan = true;
+            e.preventDefault();
+        }
+    });
+};
 
 // A scan's letters on a focused dropdown (Group 61's rule, the location editor's;
 // shared since Group 70.4 d, when the Label Backlog's Type and Sort took it too). The

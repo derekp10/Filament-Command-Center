@@ -1009,7 +1009,7 @@ def draw(kind, row, look='r'):
                 cv, qr, sizes, arrangement = got
                 return Label(kind, look, cv, R_LENGTH, FEED, qr, sizes, missing, why, arrangement)
     raise DoesNotFit("%s's words don't fit its label even at the smallest size: shorten its "
-                     "colour or type in Spoolman, or print it in today's look."
+                     "colour or type in Spoolman, or print it in the P-touch style."
                      % (('#%s' % row.get('ID')) if kind == 'spool' else ('Filament #%s' % row.get('ID'))))
 
 

@@ -331,7 +331,7 @@ def test_a_stop_inside_a_set_keeps_all_of_it_in_the_queue_as_it_was(client, logs
     done = h.ended(False, [0, 1], stopped="cancel", close="ok")
     assert done["state"] == "cancelled"
     assert _counts("SHELF-1") == before
-    assert ("SHELF-1's label set stays in the print queue as it was, the 2 labels of it that came out included"
+    assert ("SHELF-1 stays in the print queue as it was, the 2 labels of it that came out included"
             in done["words"]), done["words"]
 
 
@@ -449,7 +449,7 @@ def test_send_keeps_a_set_that_prints_nothing_and_says_why(client, tmp_path):
     _step(client, "BOX-1", None, -1)
     body = _send(client, ["BOX-1"])
     assert body["success"] is True, body
-    assert "BOX-1's label set prints nothing" in body["msg"]
+    assert "BOX-1 prints nothing" in body["msg"]
     assert print_queue_store.location("location:BOX-1") is not None
 
 

@@ -25,10 +25,11 @@ FCC.
   the helper takes no job. It tells FCC why, and FCC's Settings shows it beside the printer.
   Windows often can't tell a printer that is switched off: then the helper takes the job, and
   🛒 Queue's job list shows it held, as below.
-- You can stop a job while it prints: press Cancel on it in 🛒 Queue's job list.
+- You can stop a job while it prints: press Stop… on it at the top of 🛒 Queue (Cancel… for one
+  printing through Windows).
   - With the printer's own commands, the printer stops once it has printed the labels it
-    already has (the one printing and the one sent after it: FCC names them when it asks; a
-    place's label prints with its slots' labels), then prints a short blank page, which the
+    already has (the one printing and the one sent after it: FCC names them when it asks),
+    then prints a short blank page, which the
     printer stretches to about 25 mm, carrying that last label past the cutter to be cut off.
     The blank stays in the printer and comes out as your next print's blank start, so a
     stopped print costs no extra tape.
@@ -44,7 +45,7 @@ FCC.
   also cancel it in Windows' own print queue, and FCC hears that too. A job Windows is
   printing is waited for, however long it is. Besides your Cancel, the helper stops a job only
   when FCC says it is no longer the helper's to print (you said in FCC that it printed, or
-  pressed Print again): FCC refusing its word for another reason (its token was made again,
+  pressed Send the job again): FCC refusing its word for another reason (its token was made again,
   say) only stops its words, and the job finishes.
 - While a job prints, FCC hears how far it has got, and 🛒 Queue's job list shows it: through
   the driver every 10 seconds, with the printer's own commands after every label. So FCC never

@@ -247,8 +247,6 @@ window.openManage = (id) => {
     }
     window.updateManageTitle(loc);
     document.getElementById('manage-loc-id').value = id;
-    // Group 70c: its 🖨️ Print its label set (N), shown only when something sits inside it.
-    if (window.refreshLocationSetButton) window.refreshLocationSetButton(id);
     const input = document.getElementById('manual-spool-id');
     if (input) input.value = "";
 
@@ -2308,21 +2306,8 @@ const _runEjectAll = (target, opts) => {
         .catch(() => { setProcessing(false); showToast("Eject-all failed", "error", 7000); });
 };
 
-window.printCurrentLocationLabel = () => {
-    const locId = document.getElementById('manage-loc-id').value;
-    if (!locId) return;
-    // Group 70b.6: queued, or printed at once (Settings → 🖥️ This Browser → Label print buttons).
-    // Group 70c: its own label (mode 'label'); everything inside it is in its set at ×0, which
-    // 🛒 Queue can raise.
-    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}`, mode: 'label' });
-};
-// Group 70c: 🖨️ Print its label set (N): the location with what is inside it, each label at
-// its kind's count or the location's own choice. Always to the print queue.
-window.printCurrentLocationSet = () => {
-    const locId = document.getElementById('manage-loc-id').value;
-    if (!locId) return;
-    window.labelPrintPress({ id: locId, type: 'location', display: `Location: ${locId}`, mode: 'set' });
-};
+// Group 70d.3: the location window's one 🖨️ Print labels… is inv_place_labels.js's
+// window.printCurrentLocationLabels (it opens the place's window).
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be
 // implicit in the LocationID; the Edit modal now exposes parent_id directly.

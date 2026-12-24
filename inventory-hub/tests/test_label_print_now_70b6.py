@@ -22,94 +22,16 @@ stubs do (routes_label_jobs.py).
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-from test_label_print_page_70b import (GLOBAL_CSS, LABELS, MODULES, PAGE, PRINTERS, QUEUE_TEMPLATE, STUBS,
-                                       _job, no_errors, reqs)
+from print_queue_page_harness import (AT_ONCE, HUB, MODULES, PRINTERS, QUEUE_IT, S57, _at_once, _job, _made, _press,
+                                      _toasts, _wait_toasts, no_errors, queue_page, reqs)
 
-HUB = Path(__file__).resolve().parent.parent
-AT_ONCE = "Print the label at once"
-QUEUE_IT = "Add the label to the print queue"
-ITEM = {"id": 57, "type": "spool", "display": "#57"}
-
-# FCC's print queue, kept by the page's stand-in: GET /api/state/queue answers the list,
-# POST /api/state/queue/add adds each new label and answers {success, queue, rev}.
-SERVER_QUEUE = r"""() => {
-    window.__serverQueue = [];
-    window.__queueAddFails = false;
-    window.__rev = 0;
-    const before = window.fetch;
-    const answer = (body) => Promise.resolve({ ok: true, status: 200, headers: { get: () => null },
-        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
-    window.fetch = function (url, opts) {
-        const u = String(url);
-        const method = (opts && opts.method) || 'GET';
-        if (u === '/api/state/queue' && method === 'GET') return answer(window.__serverQueue);
-        if (u === '/api/state/queue/add') {
-            const body = JSON.parse(opts.body);
-            window.__req.push({ u, method, body });
-            if (window.__queueAddFails) return Promise.reject(new TypeError('Failed to fetch'));
-            body.items.forEach((it) => {
-                const k = `${it.type}:${it.id}`;
-                if (!window.__serverQueue.some((q) => `${q.type}:${q.id}` === k)) window.__serverQueue.push(it);
-            });
-            window.__rev += 1;
-            return answer({ success: true, queue: window.__serverQueue, rev: 'boot:' + window.__rev });
-        }
-        if (u === '/api/print_queue/set_flag') {
-            window.__req.push({ u, method, body: JSON.parse(opts.body) });
-            return answer({ success: true });
-        }
-        return before.apply(this, arguments);
-    };
-}"""
-
-EXTRA = ('<button id="btn-print-action">➕ Queue Label</button>'
-         '<button id="btn-fil-print-action">➕ Queue\n    Label</button>'
-         '<select class="form-select cfgset-input" id="pref" data-key="fcc.labels.printButton" '
-         f'data-initial="{QUEUE_IT}"><option value="{QUEUE_IT}">{QUEUE_IT}</option>'
-         f'<option value="{AT_ONCE}">{AT_ONCE}</option></select>')
+ITEM = S57
 
 
 def _page(isolated_page, printers):
-    page = isolated_page
-    page.set_content(PAGE % (QUEUE_TEMPLATE.read_text(encoding="utf-8") + EXTRA))
-    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    page.evaluate("([q, p, l]) => { window.__QUEUE = q; window.__PRINTERS = p; window.__LABELS = l; }",
-                  [[], printers, LABELS])
-    page.evaluate(STUBS)
-    page.evaluate(SERVER_QUEUE)
-    for name in ("overlay_mount.js", "inv_core.js", "inv_config.js", "inv_queue.js", "inv_label_print.js",
-                 "shortcuts_registry.js", "help_texts.js"):
-        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
-    # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
-    # every 40 ms here (2.5 s on a real page).
-    page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
-                  "window.fccLabelFollowMs = 40; }")
-    return page
-
-
-def _at_once(page, printer=None):
-    page.evaluate("(v) => localStorage.setItem('fcc.labels.printButton', v)", AT_ONCE)
-    if printer:
-        page.evaluate("(p) => localStorage.setItem('fcc.labels.printer', p)", printer)
-
-
-def _made(page, job):
-    page.evaluate("""(job) => { window.__ans.make = { status: 200, body: { success: true, jobs: [job],
-        not_queued: [], in_job: [], msg: '1 label sent to “Computer room”.', server_now: 1000 } }; }""", job)
-
-
-def _press(page, item=ITEM):
-    page.evaluate("(item) => window.labelPrintPress(item)", item)
-
-
-def _toasts(page):
-    return [(t["msg"], t["type"], t["ms"]) for t in page.evaluate("window.__toasts")]
-
-
-def _wait_toasts(page, n):
-    page.wait_for_function(f"() => window.__toasts.length >= {n}")
+    """A page whose print queue is empty, 🛒 Queue closed."""
+    return queue_page(isolated_page, (), printers, open_=False)
 
 
 def _server_keys(page):
@@ -147,7 +69,7 @@ def test_at_once_the_label_joins_the_queue_first_then_prints_alone_and_says_it_p
     _made(page, _job("j1", "waiting"))
     _press(page)
     _wait_toasts(page, 1)
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
     order = [r["u"] for r in page.evaluate("window.__req") if r["method"] == "POST"
              and r["u"] in ("/api/state/queue/add", "/api/label_jobs")]
     assert order == ["/api/state/queue/add", "/api/label_jobs"], order
@@ -159,7 +81,7 @@ def test_at_once_the_label_joins_the_queue_first_then_prints_alone_and_says_it_p
     # The page follows the job and says how it ended.
     page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""", _job("j1", "printed", done_at=999))
     _wait_toasts(page, 2)
-    assert _toasts(page)[1] == ("#57's label printed on “Computer room”.", "success", 4000)
+    assert _toasts(page)[1] == ("#57's label printed on the Computer room printer.", "success", 4000)
     page.wait_for_timeout(200)
     assert len(_toasts(page)) == 2               # said once
     no_errors(page)
@@ -175,7 +97,7 @@ def test_at_once_a_print_that_failed_says_why_and_the_label_stays_queued(isolate
                   _job("j1", "failed", words="The printer says: no tape", done_at=999))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "#57's label didn't print on “Computer room”: The printer says: no tape. It's still in the print queue.",
+        "#57's label didn't print on the Computer room printer: The printer says: no tape. It's still in the print queue.",
         "error", 7000)
     assert _server_keys(page) == ["spool:57"]
     assert not reqs(page, "POST", "/api/state/queue/remove")
@@ -191,7 +113,7 @@ def test_at_once_a_print_fcc_cant_tell_about_asks_in_the_job_list(isolated_page)
                   _job("j1", "unsure", words="Its helper couldn't tell whether they printed"))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "FCC can't tell whether #57's label printed on “Computer room”: Its helper couldn't tell whether they "
+        "FCC can't tell whether #57's label printed on the Computer room printer: Its helper couldn't tell whether they "
         "printed. Say whether it did in 🛒 Queue's job list.", "warning", 7000)
 
 
@@ -208,13 +130,13 @@ def test_at_once_a_job_windows_holds_is_said_once_and_its_end_is_still_said(isol
                   dict(_job("j1", "taken"), held="the printer is off or unplugged"))
     _wait_toasts(page, 2)
     assert _toasts(page)[1] == (
-        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "Windows is holding #57's label for the Computer room printer: the printer is off or unplugged. It prints once the "
         "printer is ready, or cancel it in 🛒 Queue's job list.", "warning", 7000)
     page.wait_for_timeout(200)
     assert len(_toasts(page)) == 2, "said once"
     page.evaluate("""(job) => { window.__ans.jobs.body.jobs = [job]; }""", _job("j1", "printed", done_at=999))
     _wait_toasts(page, 3)
-    assert _toasts(page)[2] == ("#57's label printed on “Computer room”.", "success", 4000)
+    assert _toasts(page)[2] == ("#57's label printed on the Computer room printer.", "success", 4000)
     no_errors(page)
 
 
@@ -229,8 +151,8 @@ def test_at_once_a_job_held_to_the_end_of_the_following_says_nothing_more(isolat
     _wait_toasts(page, 2)
     page.wait_for_timeout(600)
     assert [t[0] for t in _toasts(page)] == [
-        "Printing #57's label on “Computer room”.",
-        "Windows is holding #57's label for “Computer room”: the printer is off or unplugged. It prints once the "
+        "Printing #57's label on the Computer room printer.",
+        "Windows is holding #57's label for the Computer room printer: the printer is off or unplugged. It prints once the "
         "printer is ready, or cancel it in 🛒 Queue's job list."], "no 'hasn't printed yet' after its hold was said"
     no_errors(page)
 
@@ -266,8 +188,8 @@ def test_at_once_with_several_printers_it_prints_on_this_browsers_and_with_none_
     _wait_toasts(page, 1)
     page.wait_for_timeout(100)
     assert _toasts(page) == [(
-        "Added #57's label to the print queue: this browser has no label printer yet: print once from "
-        "🛒 Queue → 🖨️ Print labels… to choose one.", "warning", 7000)]
+        "Added #57's label to the print queue: this browser has no label printer yet. Pick one at the top of "
+        "🛒 Queue and print from there once.", "warning", 7000)]
     assert not reqs(page, "POST", "/api/label_jobs")
     # The one this browser last printed on: it prints there.
     page.evaluate("() => localStorage.setItem('fcc.labels.printer', 'p2')")
@@ -277,7 +199,7 @@ def test_at_once_with_several_printers_it_prints_on_this_browsers_and_with_none_
     assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [{"printer": "p2", "keys": ["spool:58"]}]
     # p2's helper hasn't asked since FCC started: said at the press.
     assert _toasts(page)[1] == (
-        "#58's label waits for “Living room”. Its helper hasn't asked FCC for work since FCC started: start "
+        "#58's label waits for the Living room printer. Its helper hasn't asked FCC for work since FCC started: start "
         "it on the PC this printer is plugged into. The labels wait for it.", "warning", 7000)
 
 
@@ -294,7 +216,7 @@ def test_at_once_a_double_press_prints_once(isolated_page):
     _wait_toasts(page, 1)
     page.wait_for_timeout(100)
     assert len(reqs(page, "POST", "/api/label_jobs")) == 1
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
 
 
 def test_at_once_a_label_a_job_holds_already_says_so(isolated_page):
@@ -372,16 +294,21 @@ def test_the_setting_is_kept_as_it_is_picked_and_the_windows_buttons_follow_it(i
 def test_every_one_label_print_button_goes_through_the_press_and_the_queue_words_still_queue():
     """The 🖨️s that stand for one label call labelPrintPress, so the setting reaches every
     one: a card's (every card mode), the spool window's and the filament window's (and its
-    spool rows'), Print Location Label and the location list's 🖨️ LABEL QR. A button whose
-    words say it adds to the print queue keeps queueing: the audit strip's, the wizard's,
-    the reprint question's, the legacy picker's and the Prusament window's."""
+    spool rows'), and the QR under a card's 🖨️ LABEL. A button whose words say it adds to the
+    print queue keeps queueing: the audit strip's, the wizard's, the reprint question's, the
+    legacy picker's and the Prusament window's. The location window's 🖨️ Print labels… opens
+    the place's window instead (Group 70d.3), whose own buttons follow the setting (answer 8:
+    tests/test_place_labels_page_70d.py)."""
     js = HUB / "static" / "js" / "modules"
     builder = (js / "ui_builder.js").read_text(encoding="utf-8")
     assert builder.count("window.labelPrintPress({") == 5
     assert "addToQueue(" not in builder
     loc = (js / "inv_loc_mgr.js").read_text(encoding="utf-8")
     assert "window.labelPrintPress({ id: ${curItem.id}, type: 'spool'" in loc
-    assert "window.labelPrintPress({ id: locId, type: 'location'" in loc
+    assert "type: 'location'" not in loc
+    place = (js / "inv_place_labels.js").read_text(encoding="utf-8")
+    assert "window.openPlaceLabels({ id, host: document.getElementById('manageModal')" in place
+    assert "window.labelPrintsAtOnce()" in place
     details = (js / "inv_details.js").read_text(encoding="utf-8")
     assert "window.labelPrintPress({ id: d.id, type: 'filament', display: d.name });" in details
     assert "window.labelPrintPress({ id: ${s.id}, type: 'spool'" in details
@@ -412,12 +339,15 @@ def test_the_location_list_label_qr_prints_at_once_with_the_setting_on(isolated_
     _made(page, _job("j1", "waiting"))
     page.evaluate("() => window.__printBranch('CMD:PRINT:57', 'CMD:PRINT:57')")
     _wait_toasts(page, 1)
-    assert _toasts(page) == [("Printing #57's label on “Computer room”.", "info", 4000)]
+    assert _toasts(page) == [("Printing #57's label on the Computer room printer.", "info", 4000)]
     assert [p["body"] for p in reqs(page, "POST", "/api/label_jobs")] == [{"printer": "p1", "keys": ["spool:57"]}]
 
 
 def test_the_help_says_the_setting(isolated_page):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser)" in js
-    assert "Each label has a tick, all ticked when the window opens" in js
+    # The ticks (Group 70d.1: each queued row's own, in the window that prints them).
+    # Export takes them too since the review of 70d.1.
+    assert ("Each row has a tick: 🖨️ Print and 📄 Export CSV take the ticked rows, and the rest stay for later. Print sends "
+            "them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers).") in js
     assert json.dumps("CMD:") not in js

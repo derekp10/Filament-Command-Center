@@ -23,11 +23,15 @@ the open window is drawn again at each change; and ❌ takes off its own row's l
 shields the next press.
 
 Red on a8bec395 (the group before its review's fixes): every test.
+
+Since Group 70d.1 inv_print_queue.js draws the window's list, so the open window's test is a
+page test (print_queue_page_harness.py), hermetic too.
 """
 from __future__ import annotations
 
 import json
 
+from print_queue_page_harness import LIST, GO, keys_drawn, no_errors, queue_page, row
 from test_core1_return_ejectall_js import pytestmark, run_js  # noqa: F401  (pytestmark: skip without node)
 
 # FCC's queue routes as print_queue_store and routes_state_pulse answer them, and this
@@ -166,7 +170,8 @@ return { posts: posts(), fcc: fcc(), queue: queue() };
 """, fcc_queue=[S57])
     assert res["posts"] == [["/api/state/queue/add", {"items": [S58]}],
                             ["/api/state/queue/remove", {"keys": ["spool:57"]}],
-                            ["/api/state/queue/clear", {}]], res["posts"]
+                            # Clear takes the labels its question counted (the review of 70d.1).
+                            ["/api/state/queue/remove", {"keys": ["spool:58"]}]], res["posts"]
     assert res["fcc"] == [] and res["queue"] == []
 
 
@@ -233,15 +238,19 @@ return { queue: queue(), fcc: fcc(), shields, posts: posts() };
     assert res["posts"] == [["/api/state/queue/remove", {"keys": ["spool:58"]}]]
 
 
-def test_a_label_queued_while_the_window_is_open_is_listed_there(tmp_path):
+def test_a_label_queued_while_the_window_is_open_is_listed_there(isolated_page):
     """r2-6: a label queued while the 🛒 Queue window was open (a card's QR, say) wasn't
     listed in it, and 📄 Send wrote it all the same."""
-    res = _run(tmp_path, """
-await __settle(60);
-document.getElementById('queueModal').classList.add('show');
-window.addToQueue({ id: 62, type: 'spool', display: '#62 Acme PLA' });
-await __settle(30);
-return { html: document.getElementById('queue-list-items').innerHTML };
-""", fcc_queue=[S57])
-    assert 'data-queue-key="spool:62"' in res["html"], res["html"]
-    assert 'data-queue-key="spool:57"' in res["html"]
+    page = queue_page(isolated_page, [S57])
+    page.evaluate("() => window.addToQueue({ id: 62, type: 'spool', display: '#62 Acme PLA' })")
+    page.wait_for_function("([s]) => document.querySelectorAll(s + ' [data-queue-key]').length === 2", arg=[LIST])
+    assert keys_drawn(page) == ["spool:57", "spool:62"]
+    assert "Acme PLA" in page.locator(row("spool:62")).inner_text()
+    # One another window queued, read at this page's next look at FCC's queue.
+    page.evaluate("""() => { window.__serverQueue.push({ id: 58, type: 'spool', display: '#58' });
+        window.__rev += 1; loadQueue(); }""")
+    page.wait_for_function("([s]) => document.querySelectorAll(s + ' [data-queue-key]').length === 3", arg=[LIST])
+    assert keys_drawn(page) == ["spool:57", "spool:62", "spool:58"]
+    # And Print counts it, once its label is drawn (FCC's stand-in draws #57's and #58's).
+    page.wait_for_function("(s) => document.querySelector(s).textContent === '🖨️ Print 2 labels'", arg=GO)
+    no_errors(page)

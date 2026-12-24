@@ -17,6 +17,7 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - **The second press of a double click lands on whatever is now under the pointer** when the first press removed, moved or brought something there: a dialog closing or opening, a panel hiding or showing, a strip appearing. Try every press that changes what is on screen, at several window sizes and list lengths (`tests/test_audit_double_click_58_e2e.py` shows the shape).
 - A held Enter auto-repeats. A repeat must never answer the next dialog.
 - A press made twice inside 700 ms does what it did once.
+- **What moves by itself moves under a finger.** A poll's answer that adds or takes away a line slides every control below it, on a phone the whole window: a press that starts right after it, on a control that wasn't at that spot, isn't a press on it (Group 70d's review, K4: a tap meant for one button printed). What the person's own press moved holds nothing off.
 
 ## 3. Overlays stack
 - Only the overlay on top answers Escape, Enter and its own keys (`window.isTopOverlay`). The ⌨️ shortcut list sits above everything.
@@ -27,6 +28,8 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 ## 4. Run it for real
 - **Writes:** drive the real write functions over `tests/spoolman_extra_fake.SpoolmanHTTPFake`, never a mocked `update_spool` or `perform_smart_move`. Mocked engines hid a 5-month no-op.
 - **New tests must fail on the old code** (`git archive <old sha>`). A test that passes on both proves nothing.
+- **A page over made-up answers checks what its author believed.** Drive the page over the server's real routes too, with a pretend device (`tests/label_board.py`: a label helper that takes, prints and stops jobs): Group 70d's review found 24 oranges and a red there, after 14,832 green tests.
+- **A button that names a number does that many.** Press it, and count what the server did (Print 2 labels now printed 4, Add said 6 and 5 were new: Group 70d's review, P2).
 - **The page:** check it on the real dashboard at several sizes: 1600×1300, 1366×768, a short laptop window and 390 px phone width. Do the same at Text size Large and Extra Large, and with long lists.
 - **Reds during a busy run:** a red in a BUSY RUN, or while something CPU-heavy is running, may be load noise. Run it again on its own before believing it.
 - **Skips after a harness change:** when a change alters what every test starts with (a fixture's default, a route every page gets), map the full run's skips to their tests (a `--co -q` listing gives the run's order) and compare them with the run before it. A test that read the old shared state and skips when it finds nothing goes quiet, not red: after Group 68.7 gave every browser test its own empty scan buffer, the buffer badge test could never run again, and only its skip showed it.
@@ -45,6 +48,8 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 
 ## 6. Order and staleness
 - An older answer never paints over a newer one: order answers by request sequence.
+- A window that edits what the server keeps opens on the server's own copy, follows it while it is up, and sends one more or one fewer, never the number it shows (Group 70d's review, P1: a + wrote over another browser's count).
+- What was asked before a window closed is finished all the same, and its end is still said (P8: labels were queued, never printed, and nothing said so).
 - A question names what it is about (a session or record id), and a Yes for something that has ended or changed is refused.
 - Files that work as a pair say which go together: a sheet read with another export's snapshot took old values for edits and wrote a print's charge back over (the check of Group 68's review fixes, J2).
 - An end, a restart or a second tab can happen at any moment. A scan or press meant for something that has ended does nothing, and says so.
@@ -63,6 +68,6 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 
 ## 9. The repo's own rules
 - Call collaborators module-qualified. Patch a private helper on its defining module.
-- The container runs Python 3.9 syntax.
+- The container runs Python 3.11: no 3.12+ syntax.
 - New modules stay flat. Update `tests/test_route_table_pin.py` deliberately.
 - The write-surface table in CLAUDE.md lists every write path.

@@ -245,6 +245,28 @@ SET_STEPS = [
                                                  "mode": "set"}, {"id": 57, "type": "spool"}]}, None),
     ("GET", "/api/state/queue/sets", None, None),
     ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1", "type": "location", "mode": "bogus"}]}, None),
+    # Group 70d: a place's window's plan added whole, and its counts set at once.
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1", "type": "location", "display": "Shelf",
+                                                 "mode": "set", "counts": {"location:SHELF-1-S1": 2}}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1-S2", "type": "location", "display": "Bottom",
+                                                 "mode": "set", "counts": {"location:SHELF-1-S2": 2}},
+                                                {"id": 58, "type": "spool"}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1-S1", "type": "location", "mode": "set",
+                                                 "counts": {"location:SHELF-1-S1": 0, "location:BOX-1": 0,
+                                                            "slot:BOX-1:1": 0, "slot:BOX-1:2": 0}}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "NOPE-1", "type": "location", "mode": "set",
+                                                 "counts": {}}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1-S1", "type": "location", "mode": "set",
+                                                 "counts": {"location:BOX-1": 11}}]}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "SHELF-1-S1", "type": "location", "mode": "label",
+                                                 "counts": {}}]}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {"location:SHELF-1-S2": 0,
+                                                                                  "location:SHELF-1": 1}}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {"location:SHELF-1-S2": 0}}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:NOPE-1", "counts": {"location:NOPE-1": 1}}, None),
+    ("POST", "/api/state/queue/counts", {"key": "spool:58", "counts": {"x": 1}}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {}}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {"location:SHELF-1-S2": True}}, None),
     ("POST", "/api/state/queue/add", {"items": [{"id": "ROOM-1", "type": "location", "display": "Room",
                                                  "counts": {"location:ROOM-1": 4}}]}, None),
     ("POST", "/api/state/queue/copies", {"key": "location:ROOM-1", "add": 1}, None),
@@ -255,7 +277,16 @@ SET_STEPS = [
     ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "label"}]}, None),
     ("POST", "/api/state/queue/add", {"items": [{"id": "BOX-1", "type": "location", "mode": "set"}]}, None),
     ("POST", "/api/state/queue/copies", {"key": "location:BOX-1", "member": "slot:BOX-1:1", "add": 1}, None),
+    ("POST", "/api/state/queue/add", {"items": [{"id": "ROOM-1", "type": "location", "mode": "set",
+                                                 "counts": {}}]}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {"location:SHELF-1-S2": 1}}, None),
     ("UNREAD", False),
+    # A place the queue holds that the locations file doesn't (deleted since; an older page's
+    # add takes any place): its counts and its − / + say so, not "not in the print queue".
+    ("POST", "/api/state/queue/add", {"items": [{"id": "OLD-1", "type": "location", "display": "Old"}]}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:OLD-1", "counts": {"location:OLD-1": 1}}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:OLD-1", "member": "location:OLD-1", "add": 1}, None),
+    ("POST", "/api/state/queue/remove", {"keys": ["location:OLD-1"]}, None),
     ("POST", "/api/state/queue/remove", {"keys": ["location:BOX-1"]}, None),
     ("GET", "/api/state/queue/sets", None, None),
 ]
@@ -286,9 +317,12 @@ def test_location_sets_are_answered_as_fccs_own_routes_answer_them(client, store
         mine = page.send(method, path, body, raw)
         assert mine is not None, (i, path)
         _same(real, mine, (i, method, path))
-    # The steps did what they say: BOX-1's set left the queue, SHELF-1's and ROOM-1's are in it.
+    # The steps did what they say: BOX-1's set left the queue, SHELF-1's and ROOM-1's are in it,
+    # and SHELF-1-S2's (Group 70d: its window's plan, then its counts set at once).
     status, body, _h = page.send("GET", "/api/state/queue/sets")
-    assert status == 200 and sorted(body["sets"]) == ["ROOM-1", "SHELF-1"]
+    assert status == 200 and sorted(body["sets"]) == ["ROOM-1", "SHELF-1", "SHELF-1-S2"]
+    s2 = {m["key"]: m["count"] for m in body["sets"]["SHELF-1-S2"]["members"]}
+    assert s2["location:SHELF-1-S2"] == 0 and s2["location:SHELF-1"] == 1
     shelf = {m["key"]: m["count"] for m in body["sets"]["SHELF-1"]["members"]}
     assert shelf["location:SHELF-1"] == 0          # a Wall Shelf is left out of a set
     assert shelf["location:SHELF-1-S1"] == shelf["location:SHELF-1-S2"] == 1

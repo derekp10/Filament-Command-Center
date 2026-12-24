@@ -19,9 +19,8 @@ today's answer.
 
 Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
-import time
 
-from flask import request, jsonify, Response  # type: ignore
+from flask import request, jsonify  # type: ignore
 
 import base64
 
@@ -46,7 +45,7 @@ def _refused(e):
 
 def _answer(**body):
     body.setdefault("success", True)
-    body["server_now"] = time.time()
+    body["server_now"] = label_jobs._now()      # one clock with a job's done_at: the page compares them
     return jsonify(body)
 
 
@@ -168,7 +167,7 @@ def _made_words(made, not_queued, in_job):
         # Copies counted, as the Activity Log, the Print button and the tape count them (the
         # review of Group 70b: #57 ×3 said "1 label sent").
         n = sum(print_queue_store.copies_of(i) for j in made for i in j["labels"])
-        parts.append(f"{'1 label' if n == 1 else f'{n} labels'} sent to “{made[0]['printer_name']}”.")
+        parts.append(f"{'1 label' if n == 1 else f'{n} labels'} sent to {label_jobs.the_printer(made[0]['printer_name'])}.")
     if not_queued:
         n = len(not_queued)
         parts.append(f"{'1 label wasn' if n == 1 else f'{n} labels weren'}'t in the print queue any more.")
@@ -191,14 +190,20 @@ def api_label_jobs_make():
     if look is None:
         look = label_sources.look()
     try:
-        made, not_queued, in_job = label_jobs.make_jobs(body.get('printer'), body.get('keys'), look)
+        made, not_queued, in_job, sets_out = label_jobs.make_jobs(body.get('printer'), body.get('keys'), look,
+                                                                  shown=body.get('shown'))
     except label_jobs.Refused as e:
         return _refused(e)
     msg = _made_words(made, not_queued, in_job)
+    # The queued sets it left out, said (the review of the 70 series: a set at ×0, or whose
+    # place left the locations file, was dropped without a word).
+    skipped = label_jobs.set_skip_words(sets_out["empty"], sets_out["gone"])
+    if skipped:
+        msg = f"{msg} {skipped}".strip()
     if not made:
         return jsonify({"success": False, "error": "nothing_to_print", "msg": msg,
-                        "not_queued": not_queued, "in_job": in_job}), 409
-    return _answer(jobs=made, not_queued=not_queued, in_job=in_job, msg=msg)
+                        "not_queued": not_queued, "in_job": in_job, "sets_left_out": sets_out}), 409
+    return _answer(jobs=made, not_queued=not_queued, in_job=in_job, sets_left_out=sets_out, msg=msg)
 
 
 @app.route('/api/label_jobs/<jid>/cancel', methods=['POST'])
@@ -297,16 +302,16 @@ def _take_job(printer, body):
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             if isinstance(e, label_render.Unavailable):
                 return jsonify({"success": False, "error": "labels_unavailable", "msg": words,
-                                "server_now": time.time()}), 503
+                                "server_now": label_jobs._now()}), 503
             if isinstance(e, label_sources.Unread):
                 return jsonify({"success": False, "error": "unread", "msg": words,
-                                "server_now": time.time()}), 502
+                                "server_now": label_jobs._now()}), 502
             # Anything else: in hub.log, as the words promise, and an answer in words (the
             # review of Group 70b: it was Flask's HTML 500, which the helper read as FCC not
             # answering, and hub.log had nothing).
             state.logger.exception(f"Labels: couldn't draw job {job['id']}'s labels")
             return jsonify({"success": False, "error": "draw_failed", "msg": words,
-                            "server_now": time.time()}), 500
+                            "server_now": label_jobs._now()}), 500
         if gone:
             job = label_jobs.drop_gone(printer, job["id"], gone)
             if job is None or job["state"] != "taken":
@@ -334,7 +339,7 @@ def _take_job(printer, body):
             words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             return jsonify({"success": False, "error": "unprintable", "msg": words,
-                            "server_now": time.time()}), 500
+                            "server_now": label_jobs._now()}), 500
         return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
     return _answer(printer=who, job=None, labels=[])
 
@@ -432,7 +437,7 @@ def api_label_job_report(jid):
 
 def _preview_request():
     """(items, look, scale) from the query: `key` (repeated: "spool:57", "filament:12",
-    "location:SHELF-1"), `look` (r or copy; the Label look setting when left out) and
+    "location:SHELF-1"), `look` (r or copy; the Label layout setting when left out) and
     `scale` (1 to 4). Raises Refused for a request FCC can't draw."""
     keys = request.args.getlist('key')
     if not keys:
@@ -449,7 +454,7 @@ def _preview_request():
         items.append(item)
     look = request.args.get('look') or label_sources.look()
     if look not in label_jobs.LOOKS:
-        raise label_jobs.Refused('bad_look', "FCC has no such label look: r or copy.")
+        raise label_jobs.Refused('bad_look', "FCC has no such label layout: r or copy.")
     try:
         scale = int(request.args.get('scale') or 2)
     except ValueError:
@@ -498,10 +503,10 @@ def api_label_set_kinds():
 
 @app.route('/api/label_sets/preview', methods=['GET'])
 def api_label_set_preview():
-    """A location's set before it is queued (Group 70c): how many labels sit under it, how
-    many its set starts at and in words, and its own and its kind's choices, for its window's
-    🖨️ Print its label set (N) and Edit Location's 📍 In a label set. Read only. 404 for a
-    location the file doesn't hold, 503 in words while the file can't be read."""
+    """A location's labels before it is queued (Group 70c; its window's plan since 70d.2):
+    every label it can print, each at its default, how many print and in words, and its own
+    and its kind's defaults. Read only. 404 for a location the file doesn't hold, 503 in
+    words while the file can't be read."""
     lid = str(request.args.get('id') or '').strip()
     if not lid:
         return jsonify({"success": False, "error": "no_id", "msg": "Name a location."}), 400
@@ -517,25 +522,25 @@ def api_label_set_preview():
 
 @app.route('/api/label_sets/kinds', methods=['POST'])
 def api_label_set_kind_set():
-    """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): whether a location's
-    label set starts that kind's labels at ×1 or leaves them out at ×0. A location's own
-    choice in Edit Location still wins. Answers the kinds as they are now."""
+    """{kind, choice: 'print' | 'leave'} (or {slots: true, choice}): a kind's label default,
+    whether its labels print by default (×1) or are left out (×0) when a location is queued.
+    A location's own default in Edit Location still wins. Answers the kinds as they are now."""
     body = _body()
     slots = body.get('slots') is True
     try:
         ok, err, _sett = label_sets.set_kind(body.get('kind'), body.get('choice'), slots=slots)
     except ValueError:
         return jsonify({"success": False, "error": "bad_kind",
-                        "msg": "Name a kind of location and Print or Leave out."}), 400
-    what = "Slots" if slots else str(body.get('kind')).strip()
+                        "msg": "Name a kind of location, and Print by default or Leave out by default."}), 400
+    what = label_sets.kind_words(body.get('kind'), slots=slots)
     if not ok:
-        state.add_log_entry(f"⚠️ Couldn't save how label sets print {state.esc(what)}: {state.esc(err or '')}",
+        state.add_log_entry(f"⚠️ Couldn't save the label default for {state.esc(what)}: {state.esc(err or '')}",
                             "WARNING", "ffaa00")
         return jsonify({"success": False, "error": "not_saved",
-                        "msg": f"Couldn't save the setting for {what}: FCC couldn't write its settings file. "
+                        "msg": f"Couldn't save the default for {what}: FCC couldn't write its settings file. "
                                f"Try again in a moment."}), 500
-    how = "print ×1" if body.get('choice') == 'print' else "leave out (×0)"
-    state.add_log_entry(f"🏷️ Location label sets now {how} {state.esc(what)}.")
+    how = "now print by default (×1)" if body.get('choice') == 'print' else "are now left out by default (×0)"
+    state.add_log_entry(f"🏷️ Location label defaults: {state.esc(what)} {how}.")
     try:
         tree, sett = label_sets.read()
     except label_sets.Unread as e:
@@ -577,29 +582,3 @@ def api_labels_preview():
             labels.append(dict(label_sources.describe(lab, label_render.preview_png(lab, scale)),
                                key=label_sources.key_of(item), **extra))
     return _answer(look=look, labels=labels, gone=[{"key": k, "why": w} for k, w in gone], sets=sets)
-
-
-@app.route('/api/labels/preview.png', methods=['GET'])
-def api_labels_preview_png():
-    """One label's picture as a PNG: the first key's label `n` (0 for its own; a location's
-    slot labels follow it)."""
-    try:
-        items, look, scale = _preview_request()
-        try:
-            n = int(request.args.get('n') or 0)
-        except ValueError:
-            n = -1
-        drawn, gone = label_sources.draw(items[:1], look)
-    except label_jobs.Refused as e:
-        return _refused(e)
-    except (label_render.Unavailable, label_sources.Unread) as e:
-        return _draw_refused(e)
-    if gone:
-        return jsonify({"success": False, "error": "gone",
-                        "msg": f"{gone[0][0]} is no longer in Spoolman, so FCC can't draw its label."}), 404
-    labs = drawn[0][1]
-    if not 0 <= n < len(labs):
-        return jsonify({"success": False, "error": "no_label",
-                        "msg": f"That key has {len(labs)} label{'s' if len(labs) != 1 else ''}: n is 0 "
-                               f"to {len(labs) - 1}."}), 404
-    return Response(label_render.preview_png(labs[n], scale), mimetype='image/png')

@@ -290,7 +290,7 @@ def test_a_report_of_a_try_printed_again_since_counts_and_it_isnt_printed_twice(
     assert r.get_json()["job"]["state"] == "printed"
     assert _queued() == []
     assert _next(client, p) is None, "nothing is printed a second time"
-    assert any("after you pressed Print again" in line[0] for line in logs)
+    assert any("after you pressed Send the job again" in line[0] for line in logs)
 
 
 # --- an unexpected error drawing a job -------------------------------------------------
@@ -320,7 +320,7 @@ def test_print_counts_copies_in_its_words(client):
     _queue(("spool", 57))
     print_queue_store.set_copies("spool:57", 3)
     r = _make(client, p, "spool:57")
-    assert r.get_json()["msg"] == "3 labels sent to “Room”."
+    assert r.get_json()["msg"] == "3 labels sent to the Room printer."
 
 
 def test_no_printer_says_what_each_door_can_do(client):
@@ -338,7 +338,8 @@ def test_no_printer_says_what_each_door_can_do(client):
     r = client.post(f"/api/label_jobs/{job['id']}/again")
     assert r.status_code == 404
     assert r.get_json()["msg"] == ("That label printer isn't in FCC's list any more: its labels are still in "
-                                   "the print queue: print them from 🖨️ Print labels… on another printer.")
+                                   "the print queue: pick another printer at the top of 🛒 Queue and print them "
+                                   "from there.")
     assert "This Browser" not in r.get_json()["msg"]
     assert _make(client, q, "spool:57").status_code == 200
 

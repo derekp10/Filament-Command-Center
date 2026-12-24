@@ -51,7 +51,7 @@
             'Scan a spool and it waits under READY TO SLOT (◀ PREV and NEXT ▶ pick another from your buffer). Click an empty slot, or ⬇️ DEPOSIT HERE, to put it here; a slot that feeds a toolhead loads it onto that toolhead too. A full slot asks first.',
             '⬇️ DEPOSIT HERE puts only the spool shown, clicked or its QR scanned. This place\'s own printed label puts your whole buffer here: a toolhead or other one-spool place takes only the top spool, and a box with slots or a printer asks where each spool goes.',
             'On a spool: ✋ PICK puts it in your buffer, ⏏️ EJECT or 🗑️ TRASH takes it out of this place after asking, ✏️ edits it, and 🖨️ adds its label to the print queue. A loaded spool\'s ↩️ RETURN SPOOL puts it back in its slot.',
-            'A dryer box has 🔗 Slot → Toolhead Feeds (press Show): choose which toolhead each slot feeds, then 💾 Save Feeds. 🖨️ Print Location Label adds this place\'s own label to the print queue, and its small QR opens bigger, to scan from the screen.',
+            'A dryer box has 🔗 Slot → Toolhead Feeds (press Show): choose which toolhead each slot feeds, then 💾 Save Feeds. 🖨️ Print labels… opens this place\'s labels to queue or print, and the small QR beside the title opens bigger, to scan from the screen.',
             'Scans while it is open: the QR on a slot\'s tile does what clicking that slot does, DEPOSIT HERE\'s QR what clicking it does, the QR under a spool\'s 🖨️ LABEL adds its label to the print queue, and this place\'s own label puts your buffer here, as above.',
             'In a box with slots, spools with no slot are under Unslotted Items. EJECT ALL in the ☢️ DANGER ZONE below them (or its QR) asks, then sends each back where it came from, or to Unassigned after one more question. A spool loaded on a toolhead stays.',
             '✅ Done / Sync closes the window, or goes back to the place you came from, and so does the QR beside it, whatever else is running.',
@@ -77,10 +77,9 @@
             title: '🖨️ Labels',
             lines: [
                 'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
-                'This place\'s labels always go to the print queue, whatever that setting says, so you can check them there first. Pressed again, 🖨️ Print Location Label adds a copy of its own label.',
-                '🖨️ Print Location Label queues this place\'s own label: the labels inside it wait in its label set at ×0, which 🛒 Queue can raise.',
-                '🖨️ Print its label set (shown when something sits inside this place, with how many labels it prints) queues it with every label under it: its slots, and the places inside it with theirs.',
-                'Each starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or this place\'s own choice in Edit Location.',
+                '🖨️ Print labels… opens this place\'s labels: its own, its slots\', and those of the places attached to it, each drawn as it prints, at its default. Choose what prints, then add them to the print queue, or print them now on this browser\'s label printer.',
+                'If the print queue holds this place already, the same button opens it as queued, and each change is made at once.',
+                'Each label\'s default is its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
             ],
         }],
     });
@@ -290,91 +289,93 @@
 
     help({
         key: 'print-queue',
-        title: 'Print Queue',
+        title: 'Labels to print',
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
-            '🖨️ Print labels… shows each label as it will print and sends the ticked ones to a label printer (set one up in ⚙️ Settings, under 🏷️ Label Printers). Each copy leaves the queue as its printer prints it (through Windows, once the whole job has).',
-            'A 🖨️ on a spool or filament adds its label here, or prints it at once when the switch at the top says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print. A place\'s 🖨️ always adds it here.',
-            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from: spools, filament swatches and places each have a file of their own. Each label written leaves the queue, in every window, and the window closes once the queue is empty.',
-            'Overwrite CSV File (Clear Old) on: each file holds only this batch, so print a file before the next send replaces it, and a batch of places with no slots empties the slot labels file. Off: the batch is added after what each file already holds.',
-            '❌ takes one label (or a place\'s whole label set) off after asking, and 🗑️ Clear Queue takes them all off after asking (a copy being printed still finishes). 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
-            'Queueing a label also lists it in the 🏷️ Label Backlog, and printing or sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
-            'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: send again in a moment, or take that one off to send the rest.',
+            'Pick a row to see its labels, exactly as they print: on the right, or under the row on a phone. ‹ and › step through a place\'s labels. A row says when its label won\'t print, prints a character as ?, or has words that only just fit.',
+            'Each row has a tick: 🖨️ Print and 📄 Export CSV take the ticked rows, and the rest stay for later. Print sends them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers). Layout is how spool and filament labels look.',
+            '− and + set how many copies of a label print, up to 10, and ❌ takes a label off after asking. A place\'s ✏️ Choose labels… opens its own window, to choose which of its labels print and how many.',
+            'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label in a print job has no tick: Print leaves it out.',
+            'A 🖨️ on a spool or filament adds its label here, or prints it at once when the setting above says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
+            '📄 Export CSV writes the ticked labels into the CSV files P-touch Editor prints from (one each for spools, swatches and places), and takes them off the queue. Overwrite on: each file holds only this batch. Off: the batch is added after what it holds.',
+            '🗑️ Clear takes every label off after asking (a copy being printed still finishes). 🧵 Multi-spool… offers every spool of each filament you have more than one of. A spool or filament queued here is also in the 🏷️ Label Backlog until its new label is scanned.',
         ],
         sections: [{
             title: '🔢 Copies',
             when: '#queue-list-items .fcc-queue-copies',
             lines: [
-                '− and + beside a label set how many copies of it print, up to 10: 🖨️ Print labels… prints it that many times, and 📄 Send writes its row that many times. A place\'s label set has its own − and + for each of its labels (below).',
                 'A card\'s 🖨️ pressed again for a label in this queue adds a copy of it (a double click counts once).',
                 'While a print job prints a label, − leaves out a copy its printer hasn\'t started, and + adds one for the next print: a copy left out stays out of that job.',
                 'The copies its printer has already always finish (the one printing and the one sent after it), and a job printing through Windows prints all its copies.',
                 '❌ on a label a print job is printing takes off its copies not started yet, and the copies its printer has already still finish (through Windows, every copy prints).',
-                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it under Print jobs). One whose last copy printed stays in its place, dimmed, ✓ printed, until its job ends.',
+                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it at the top).',
             ],
         }, {
-            title: '📍 A place\'s label set',
-            when: '#queue-list-items .fcc-queue-set',
+            title: '📍 A place\'s labels',
+            when: '#queue-list-items [data-pq-choose]',
             lines: [
-                'A place you queued is its label set: its own label, its slots, the places inside it with theirs, and the places it sits in. The line under its name says what prints: press it to open the set, and again to fold it.',
-                'Folded, its row has no − ×N +: ✏️ Change counts (or its blue line) shows each label to change its count. Open, each label has its own − ×N +, from ×0 (left out) to 10, the place\'s own under its name (Its own label).',
-                'Each label starts at what its kind says (⚙️ Settings, under 📍 Location Label Sets), or the place\'s own choice in Edit Location.',
-                'The set follows the locations file: a place added inside it later joins it.',
-                'A label counted in two places\' sets says so (also ×1 in SHELF-1\'s entry), and prints for each.',
-                'A print job stopped inside a set keeps the whole set in the queue as it was, the labels that came out included. Labels that finished before the set leave the queue.',
+                'A place you queued can print several labels: its own, its slots\', and those of the places attached to it. The line under its name says what prints, and the preview steps through them.',
+                '✏️ Choose labels… opens the place\'s window: each change there is made at once, and Done closes it.',
+                'Each label starts at its default: its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
+                'The labels follow the locations file: a place added inside it later joins them.',
+                'A print job stopped inside a place\'s labels keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.',
+                'A place stopped part-way reads ✓ 2 of 4 printed, and its preview says which didn\'t print. ↻ Print again puts it back with the counts it was printed with, those labels too.',
             ],
         }, {
             title: '🖨️ Print jobs',
             when: '#queue-label-jobs',
             lines: [
-                'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Print again sends a failed one again.',
-                'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). On a job being printed it asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
-                'A stopped job stops once its printer has printed the labels it already has: the one printing and the one sent after it (a place\'s label prints with its slots\' labels).',
-                'A job printing through Windows can only be cancelled in Windows\' print queue, and its labels may all print anyway: FCC then asks you whether it printed.',
+                'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Send the job again sends a failed one again.',
+                'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). Stop… on a job being printed asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
+                'A job printed label by label shows the label a stop starts at (A stop starts here): its printer finishes the labels it has already, the one printing and the one sent after it.',
+                'Cancel… on a job printing through Windows asks first: Windows may print its labels all the same, and FCC then asks you whether it printed.',
                 'A job whose helper can\'t stop it part-way says so, with no Cancel: update the label helper on the PC the printer is plugged into.',
-                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Print again, or It didn\'t print.',
+                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Send the job again, or It didn\'t print.',
                 'For a job printed label by label, It printed takes off every label FCC couldn\'t confirm (usually the one printing and the one sent after it), and the ones never sent stay.',
             ],
         }, {
-            title: '📄 When a CSV send goes wrong',
+            title: '📄 When an export goes wrong',
             when: '#btn-queue-send',
             lines: [
-                'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the send had written, and the labels stay in the queue. Close it there, then send again.',
-                'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and sending again writes only the labels still in the queue, so no label is added to a file twice.',
+                'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the export had written, and the labels stay in the queue. Close it there, then export again.',
+                'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and exporting again writes only the labels still in the queue, so no label is added to a file twice.',
+                'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: export again in a moment.',
             ],
         }],
+        scopes: ['Print Queue'],
     });
 
-    // Group 70b.3: the print queue's 🖨️ Print labels window (inv_label_print.js).
-    help({
-        key: 'label-print',
-        title: 'Print labels',
-        match: { overlay: 'fcc-label-print' },
-        lines: [
-            'Each label in the print queue, drawn as it will print, with its length. A place\'s label set prints each of its labels at its count in 🛒 Queue.',
-            'Printer: the label printer to print on. This browser remembers the one it last printed on. Under it, whether that printer\'s helper (the small program on the PC the printer is plugged into) is running: the labels wait for it either way.',
-            "Look: New look, or Today's templates (the labels P-touch Editor prints). It starts on the Label look setting, and a pick here is for this print only. Places and their slots print in today's look either way.",
-            'A note under a label says when its words only just fit, or when a character isn\'t in the label\'s font and prints as ?. A label whose spool or filament is no longer in Spoolman won\'t print, and leaves the queue.',
-            'Each label has a tick, all ticked when the window opens: untick one to leave it in the queue for later, and All ticks or unticks them all. A place\'s tick covers every label of its set. ×2 under a label: it prints twice (− and + in the queue).',
-            'Print sends the ticked labels. Each copy leaves the queue as its printer prints it (through Windows, once the whole job has); the print queue window lists the job while it prints, and says why when it didn\'t.',
-            'A label a print job is printing now is drawn unticked, printing now: Print leaves it out. A scan closes this window and goes on as a scan.',
-        ],
-        scopes: ['Print Labels'],
-    });
-
-    // Group 70c: 📍 Location Label Sets, opened over Edit Location (inv_label_sets.js).
+    // Group 70c: 📍 Location label defaults, opened over Edit Location (inv_label_sets.js).
     help({
         key: 'label-set-kinds',
-        title: 'Location Label Sets',
+        title: 'Location label defaults',
         match: { overlay: 'fcc-label-set-kinds' },
         lines: [
             'Each kind of place you have, under the kind most of them sit in, with how many there are and a few of their IDs.',
-            'Its dropdown says what that kind\'s label starts at when a queued label set holds it: Print (×1) or Leave out (×0). Slots are the numbered slots of a box.',
-            'A pick applies at once, for every place of that kind, and says so under its line. A place\'s own choice, in Edit Location, wins over its kind.',
-            '🛒 Queue can still change any label\'s count before you print. The same list is in ⚙️ Settings, under 📍 Location Label Sets.',
+            'Its dropdown says whether that kind\'s labels print by default when you open 🖨️ Print labels… for a place: Print by default (×1) or Leave out by default (×0). Slots are the numbered slots of a box.',
+            'This is the place for a pattern most of your places share. A pick applies at once, for every place of that kind, and says so under its line.',
+            'For a one-off, give that place a default of its own in Edit Location, under 📍 Label default: it overrides its kind\'s, for that place only.',
+            '🖨️ Print labels… can still change any count before you print. The same list is in ⚙️ Settings, under 📍 Location label defaults.',
         ],
-        scopes: ['Location Label Sets'],
+        scopes: ['Location Label Defaults'],
+    });
+
+    // Group 70d.2: a place's window, 📍 <ID>'s labels (inv_place_labels.js).
+    help({
+        key: 'place-labels',
+        title: "A place's labels",
+        match: { overlay: 'fcc-place-labels' },
+        lines: [
+            "Every label a place can print, drawn as it prints, with − ×N + under it: its own, its slots', and those of the places attached to it, side by side under each place's line. A note says when one prints a character as ?, or its words only just fit.",
+            "It opens on what prints. Show the other N or Show all N opens a line, Hide the rest folds it again, and Show every label opens them all. ＋ Add it prints a label that is left out. A label you set to ×0 stays there, dimmed, until its line is folded.",
+            "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
+            "A label another place in the print queue prints too says so (also ×1 with BOX-1's labels), so you can leave one of the two out.",
+            "Its spools lists the spools filed there, each spool's own label at ×0 until you add it; one the print queue holds already says so, and at ×0 stays there as it is. What it is part of, at the end, lists the places above it.",
+            "A place in the print queue shows what the queue prints for it: changes affect it immediately, Done closes the window, and 🛒 Open the queue goes to print it. For any other place, nothing is queued until 🖨️ Add to the queue or 🖨️ Print now.",
+            'A scan closes it, and the scan goes on as usual.',
+        ],
+        scopes: ['Labels of a Place'],
     });
 
     // Group 70b.7: the question Cancel asks on a print job being printed (inv_label_print.js).
@@ -383,7 +384,7 @@
         title: 'Stop a print job',
         match: { overlay: 'fcc-label-stop-question' },
         lines: [
-            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it; a place\'s label prints with its slots\' labels).',
+            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
             'Stop: keep them in the print queue stops the job once those are printed. The labels it doesn\'t print stay in the print queue for the next print.',
             'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
             'Don\'t stop (or Esc) lets the job print on.',

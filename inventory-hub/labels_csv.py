@@ -549,10 +549,10 @@ def _print_batch(data, reserved=None):
                 msg = (str(msg or '') + " " + _in_job_words(mode, in_print_job, held_how)).strip()
             if empty_sets:
                 n = len(empty_sets)
-                msg = (str(msg or '') + " " + (f"{_join(empty_sets)}'s label set prints nothing (every label of "
-                                                f"it is at ×0), so it stays in the print queue." if n == 1 else
-                                                f"The label sets of {_join(empty_sets)} print nothing (every label "
-                                                f"of them is at ×0), so they stay in the print queue.")).strip()
+                msg = (str(msg or '') + " " + (f"{_join(empty_sets)} prints nothing (every label of it is at ×0), "
+                                                f"so it stays in the print queue." if n == 1 else
+                                                f"{_join(empty_sets)} print nothing (every label of theirs is at "
+                                                f"×0), so they stay in the print queue.")).strip()
         body = {"success": success, "msg": msg, "file": filename,
                 "count": more.pop('count', 0), "written": written,
                 "gone": [{"id": rid, "why": why} for rids, why in gone for rid in rids],
@@ -622,7 +622,7 @@ def _print_batch(data, reserved=None):
             if why_unread:
                 unread.append(([rid for key in order for rid in sent_as[key]], why_unread))
                 msg = ("Couldn't read the locations file, so no location labels were written. "
-                       "They stay in the queue: send again in a moment.")
+                       "They stay in the queue: export again in a moment.")
                 state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
                 return _answer(False, msg)
             # 28.A8 — case-insensitive LocationID key access. One row stored with
@@ -679,7 +679,12 @@ def _print_batch(data, reserved=None):
                         set_tree = (label_sets.Tree(loc_list), label_sets.setting(cfg))
                     printing = label_sets.parts(entry, *set_tree)
                     if not printing:
-                        empty_sets.append(str(item_id))
+                        if label_sets.place_gone(entry, set_tree[0]):
+                            # Its place left the locations file: it leaves the queue, as a label
+                            # whose record is gone does (the review: said as at ×0, for good).
+                            gone.append((raw_ids, GONE_PLACE))
+                        else:
+                            empty_sets.append(str(item_id))
                         continue
                     for m, n in printing:
                         m_loc = loc_lookup.get(str(m["id"]))
@@ -732,11 +737,11 @@ def _print_batch(data, reserved=None):
             if how == "its record couldn't be made into a label":
                 msg = (f"Couldn't make {_KIND_ENTITY.get(mode, 'filament')} #{what}'s label from its record, so no "
                        f"{noun} labels were written. They stay in the queue: take #{what} off the queue "
-                       f"to send the rest.")
+                       f"to export the rest.")
             else:
                 msg = (f"Couldn't read {_KIND_ENTITY.get(mode, 'filament')} #{what} from Spoolman ({how}), so no "
-                       f"{noun} labels were written. They stay in the queue: send again in a moment, or take "
-                       f"#{what} off the queue to send the rest.")
+                       f"{noun} labels were written. They stay in the queue: export again in a moment, or take "
+                       f"#{what} off the queue to export the rest.")
             state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
             if gone_words:
                 msg += " " + gone_words
@@ -775,8 +780,14 @@ def _print_batch(data, reserved=None):
 
         slots_path = os.path.join(folder, "slots_to_print.csv")
         # Each file: (path, name, headers, rows, write its header, replace it).
-        writes = [(csv_path, filename, target_headers, items_to_print,
-                   overwrite or not file_exists or main_blank, overwrite or main_blank)]
+        # A location send with only slot labels (Group 70c: a box's slot labels alone) writes no
+        # row of the labels file, so a lock on that file no longer stops the slots file (the
+        # review of the 70 series); with Overwrite it is emptied below, best effort, as the
+        # slots file is.
+        writes = []
+        if items_to_print:
+            writes.append((csv_path, filename, target_headers, items_to_print,
+                           overwrite or not file_exists or main_blank, overwrite or main_blank))
         if slots_to_print:
             slots_exists = os.path.exists(slots_path)
             slots_blank = (not overwrite) and slots_exists and not _holds_text(slots_path)
@@ -829,12 +840,28 @@ def _print_batch(data, reserved=None):
                 slots_note = (" slots_to_print.csv is open in another program, so it still holds an "
                               "earlier send's slot labels.")
 
-        # 28.A12 — pluralize ('1 spool label', not '1 spool labels'). Slot fan-out
-        # only fires for Max Spools > 1, so the slot count is always ≥2.
+        main_note = ""
+        if mode == 'location' and overwrite and not items_to_print and _holds_label_rows(csv_path):
+            try:
+                _write_label_csv(csv_path, target_headers, [], overwrite=True, write_header=True)
+                files.append({"name": filename, "written": True, "emptied": True})
+                main_note = f" {filename} was emptied, as this send has only slot labels."
+            except (PermissionError, OSError) as e:
+                state.logger.warning(f"Label CSV: couldn't empty {filename}: {e}")
+                files.append({"name": filename, "written": False, "emptied": False})
+                main_note = (f" {filename} is open in another program, so it still holds an earlier send's "
+                             f"{noun} labels.")
+
+        # 28.A12 — pluralize ('1 spool label', not '1 spool labels').
         n_items = len(items_to_print)
-        msg = (f"{'Wrote' if overwrite else 'Added'} {_count(n_items, noun + ' label')} to {filename}"
-               + (f", and {_count(len(slots_to_print), 'slot label')} to slots_to_print.csv" if slots_to_print else "")
-               + "." + slots_note + (" " + gone_words if gone_words else ""))
+        wrote = 'Wrote' if overwrite else 'Added'
+        if n_items or not slots_to_print:
+            msg = (f"{wrote} {_count(n_items, noun + ' label')} to {filename}"
+                   + (f", and {_count(len(slots_to_print), 'slot label')} to slots_to_print.csv" if slots_to_print
+                      else ""))
+        else:
+            msg = f"{wrote} {_count(len(slots_to_print), 'slot label')} to slots_to_print.csv"
+        msg += "." + main_note + slots_note + (" " + gone_words if gone_words else "")
 
         # Activity Log on success too (CLAUDE.md: every outcome logs) so the
         # user can confirm an export landed even if the toast was missed.
@@ -861,7 +888,7 @@ def _print_batch(data, reserved=None):
         files.append({"name": locked_name, "written": False})
         files.extend({"name": n, "written": True} for n in kept)
         lock_msg = (f"{locked_name} is locked: P-touch or another program has it open, so no {noun} "
-                    f"labels were written. Close it there, then send again.")
+                    f"labels were written. Close it there, then export again.")
         if kept:
             lock_msg = (f"{locked_name} is locked: P-touch or another program has it open. "
                         + _kept_words(kept, noun, overwrite, locked_name))
@@ -1093,10 +1120,10 @@ _IN_JOB_HOW = {
              "to send once it has ended."),
     'whole': ("it leaves the print queue once that print job says it printed.",
               "they leave the print queue once that print job says they printed."),
-    'ask': ("it stays in the print queue until you say whether it printed, under Print jobs in the print queue "
+    'ask': ("it stays in the print queue until you say whether it printed, at the top of the print queue "
             "window.",
-            "they stay in the print queue until you say whether they printed, under Print jobs in the print "
-            "queue window."),
+            "they stay in the print queue until you say whether they printed, at the top of the print queue "
+            "window."),
 }
 # Where such a label is (one, several): a job FCC is unsure of may be with no printer (the
 # check of the review of Group 70b.7).
@@ -1161,12 +1188,20 @@ def _join(names):
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+GONE_PLACE = "its place left the locations file"   # a queued set's place gone (_gone_words)
+
+
 def _gone_words(mode, gone):
     """The sentence(s) saying which labels left the queue unwritten, or ''."""
     entity = _KIND_ENTITY.get(mode, 'filament')
     missing = [_label_number(rids[0]) for rids, why in gone if why == "it is no longer in Spoolman"]
-    bad = [rids[0] for rids, why in gone if why != "it is no longer in Spoolman"]
+    places = [rids[0] for rids, why in gone if why == GONE_PLACE]
+    bad = [rids[0] for rids, why in gone if why not in ("it is no longer in Spoolman", GONE_PLACE)]
     words = []
+    if places:
+        names = _join(places)
+        words.append(f"{names} {'is' if len(places) == 1 else 'are'} no longer in your locations file, so "
+                     f"{'its' if len(places) == 1 else 'their'} labels were taken off the queue.")
     if missing:
         names = _join(f"#{n}" for n in missing)
         if len(missing) == 1:

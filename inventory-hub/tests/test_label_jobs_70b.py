@@ -246,7 +246,7 @@ def test_a_job_holds_the_queued_labels_the_page_showed_every_label_size_together
     assert kinds == [("mixed", ["spool:57", "location:SHELF-1:SLOT:3", "filament:12"])], \
         "every label size in one job, in the order the page sent"
     assert body["not_queued"] == ["spool:99"]
-    assert "3 labels sent to “Computer room”." in body["msg"]
+    assert "3 labels sent to the Computer room printer." in body["msg"]
     assert "1 label wasn't in the print queue any more." in body["msg"]
     assert all(j["state"] == "waiting" and j["attempt"] == 0 for j in body["jobs"])
     assert _queued() == ["spool:57", "filament:12", "location:SHELF-1:SLOT:3", "spool:58"], \
@@ -626,7 +626,9 @@ def test_a_helpers_job_comes_with_each_labels_picture_in_the_look_its_preview_sh
     assert made.status_code == 200, made.get_json()
     assert {j["look"] for j in made.get_json()["jobs"]} == {"copy"}
     assert len(made.get_json()["jobs"]) == 1, "every label size in one job (Derek's D5)"
-    first = _next_answer(client, printer).get_json()
+    # The printer's own commands keep every size in one job (D5); through Windows' driver each
+    # size is a job of its own (the review of the 70 series).
+    first = client.post("/api/label_jobs/next", json={"commands": True}, headers=_auth(printer)).get_json()
     assert [(lab["key"], lab["kind"]) for lab in first["labels"]] == [
         ("spool:57", "spool"), ("filament:12", "filament"),
         ("location:DRYBOX-1", "location"), ("location:DRYBOX-1", "slot"), ("location:DRYBOX-1", "slot")], \
@@ -753,15 +755,21 @@ def test_a_job_whose_every_record_is_gone_is_cancelled_and_the_next_is_taken(cli
     assert states == ["cancelled", "taken"]
 
 
-def test_a_record_gone_from_a_job_of_both_sizes_leaves_the_other_size_to_print(client, records):
+@pytest.mark.parametrize("way", ["commands", "driver"])
+def test_a_record_gone_from_a_job_of_both_sizes_leaves_the_other_size_to_print(client, records, way):
+    """The printer's own commands keep every size in one job (D5). Through Windows' driver
+    each size is a job of its own (the review of the 70 series), so the spool's job, its
+    one label gone, is cancelled, and the place's is taken in its place."""
     printer = _add(client, "Computer room")
     _queue(("spool", 57), ("location", "SHELF-1"))
     _make(client, printer, "spool:57", "location:SHELF-1")
     records["gone"].add(57)
-    r = _next_answer(client, printer).get_json()
+    r = client.post("/api/label_jobs/next", json={"commands": way == "commands"},
+                    headers=_auth(printer)).get_json()
     assert [lab["key"] for lab in r["labels"]] == ["location:SHELF-1"]
     assert r["job"]["kind"] == "location", "a job's size is its labels' as they stand now"
-    assert [j["state"] for j in _jobs(client).values()] == ["taken"]
+    assert sorted(j["state"] for j in _jobs(client).values()) == (
+        ["taken"] if way == "commands" else ["cancelled", "taken"])
 
 
 def test_a_helper_hears_in_words_when_this_fcc_cant_draw_labels(client, monkeypatch):
@@ -788,9 +796,8 @@ def test_the_preview_draws_each_queued_label_as_it_prints(client):
         ("location:DRYBOX-1", "slot", "copy"), ("location:DRYBOX-1", "slot", "copy")]
     img = _png(body["labels"][0]["png"])
     assert img.size == (688, 340), "the whole label on 24 mm of tape, its dots square"
-    png = client.get("/api/labels/preview.png?key=spool:57&scale=2")
-    assert png.status_code == 200 and png.mimetype == "image/png"
-    assert _png(base64.b64encode(png.data)).size == (1376, 680)
+    twice = client.get("/api/labels/preview?key=spool:57&scale=2").get_json()["labels"]
+    assert _png(twice[0]["png"]).size == (1376, 680)
 
 
 def test_the_preview_refuses_what_it_cant_draw_in_words(client, records):
@@ -798,8 +805,7 @@ def test_the_preview_refuses_what_it_cant_draw_in_words(client, records):
                              ("/api/labels/preview?key=bin:1", 400, "bad_key"),
                              ("/api/labels/preview?key=spool:5x", 400, "bad_key"),
                              ("/api/labels/preview?key=spool:57&look=bold", 400, "bad_look"),
-                             ("/api/labels/preview?key=spool:57&scale=9", 400, "bad_scale"),
-                             ("/api/labels/preview.png?key=spool:57&n=3", 404, "no_label")):
+                             ("/api/labels/preview?key=spool:57&scale=9", 400, "bad_scale")):
         r = client.get(url)
         assert (r.status_code, r.get_json()["error"]) == (code, error), url
         assert r.get_json()["msg"]
@@ -1118,7 +1124,7 @@ def test_a_job_windows_prints_can_be_cancelled_and_says_its_labels_may_print_all
     assert got["state"] == "taken" and got["cancel_asked"] == clock["t"] and got["way"] == "driver"
     assert got["words"] == label_jobs.CANCEL_DRIVER_WORDS + " Its helper hears this within a minute."
     assert "they may all print" in got["words"] and got["can_cancel"] is False
-    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58) while "
+    assert any(m.startswith("🖨️ You cancelled the print job for label printer “Computer room” (2 labels: #57 and #58) while "
                             "Windows printed it") for m, *_ in logs)
     clock["t"] += 10
     r = _held_word(client, printer, job, "")
@@ -1140,7 +1146,7 @@ def test_a_persons_cancel_of_a_held_job_reaches_its_helper_which_says_how_it_end
     asked = r.get_json()["job"]
     assert asked["state"] == "taken" and asked["cancel_asked"] == clock["t"]
     assert asked["words"] == "You cancelled it: its helper cancels it in Windows' print queue."
-    assert any(m.startswith("🖨️ You cancelled the print job for “Computer room” (2 labels: #57 and #58), which "
+    assert any(m.startswith("🖨️ You cancelled the print job for label printer “Computer room” (2 labels: #57 and #58), which "
                             "Windows was holding") for m, *_ in logs)
     assert client.post(f"/api/label_jobs/{job['id']}/cancel").status_code == 200, "a second press changes nothing"
     assert len([m for m, *_ in logs if m.startswith("🖨️ You cancelled")]) == 1

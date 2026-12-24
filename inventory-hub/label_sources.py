@@ -10,8 +10,10 @@ One read of Spoolman's spools, one of its filaments and one of the locations fil
 however many labels it draws. A record that isn't there any more is `gone` (the label CSV's
 word for it); a read that fails raises `Unread`, in words, and draws nothing.
 
-The look spool and filament labels print in is the ⚙️ Behavior setting "Label look"
-(`label_look`): the new look (layout R) or today's templates (Group 70b, D2 (c)).
+The look spool and filament labels print in is the ⚙️ Behavior setting "Label layout"
+(`label_look`): Standard (layout R) or P-touch style, the copy of the P-touch templates (Group 70b,
+D2 (c); named New look and Today's templates until Derek, 2026-12-24: "someone new might not
+understand").
 """
 import base64
 
@@ -24,9 +26,9 @@ import spoolman_api  # type: ignore
 import state  # type: ignore
 
 LOOK_SETTING = "label_look"
-LOOK_CHOICES = ["New look", "Today's templates"]
-DEFAULT_LOOK = "New look"
-_LOOK_OF = {"New look": "r", "Today's templates": "copy"}
+LOOK_CHOICES = ["Standard", "P-touch style"]
+DEFAULT_LOOK = "Standard"
+_LOOK_OF = {"Standard": "r", "P-touch style": "copy"}
 MAX_PREVIEW = 200        # labels one preview draws
 
 
@@ -39,9 +41,9 @@ class Unread(Exception):
 
 
 def look():
-    """The look spool and filament labels print in: 'r' (the new look) or 'copy' (today's
-    templates), from the Label look setting; the new look for one that isn't set or isn't
-    one of its choices."""
+    """The look spool and filament labels print in: 'r' (Standard) or 'copy' (P-touch style),
+    from the Label layout setting; Standard for one that isn't set or isn't one of its
+    choices."""
     try:
         value = (config_loader.load_config() or {}).get(LOOK_SETTING, DEFAULT_LOOK)
     except Exception:
@@ -54,8 +56,9 @@ def key_of(item):
 
 
 def parse_key(key):
-    """A queue key ("spool:57", "filament:12", "location:SHELF-1") as a queue item, or None
-    for one that isn't."""
+    """A queue key ("spool:57", "filament:12", "location:SHELF-1"), or one label of a place
+    ("part:SHELF-1|slot:BOX-1:2", as its window asks for each it shows), as a queue item, or
+    None for one that isn't."""
     if not isinstance(key, str) or ":" not in key:
         return None
     kind, _, rid = key.partition(":")
@@ -63,6 +66,9 @@ def parse_key(key):
         if not rid.isdigit() or not rid.isascii():
             return None
         rid = int(rid)
+    elif kind == "part":
+        if label_sets.split_part(rid) is None:
+            return None
     elif kind != "location" or not rid.strip():
         return None
     return {"type": kind, "id": rid, "display": ""}
@@ -175,7 +181,7 @@ def _draw_one(kind, row, look_):
         return label_render.draw(kind, row, look_)
     except label_render.DoesNotFit:
         label = label_render.draw(kind, row, "copy")
-        label.cramped = "its words don't fit the new look, so it is drawn in today's look"
+        label.cramped = "its words don't fit the Standard layout, so it is drawn in the P-touch style"
         return label
 
 

@@ -338,6 +338,7 @@ from routes_state_pulse import (  # noqa: E402,F401
     api_audit_session, api_state_buffer, api_state_queue, api_spools_refresh,
     api_state_queue_add, api_state_queue_remove, api_state_queue_clear,  # Group 70's review: FCC keeps the queue
     api_state_queue_copies,  # Group 70b.6: copies of a queued label
+    api_state_queue_counts,  # Group 70d.2: a place's window sets its labels' counts
     api_state_queue_sets,  # Group 70c: what each location set in the queue prints
     api_log_event, _check_audit_idle_timeout, api_get_logs_route,
     api_bulk_move_session, _check_bulk_move_idle_timeout,
@@ -351,7 +352,7 @@ from routes_label_jobs import (  # noqa: E402,F401
     api_label_printer_new_token, api_label_printer_remove, api_label_jobs,
     api_label_jobs_make, api_label_job_cancel, api_label_job_again,
     api_label_job_printed, api_label_jobs_next, api_label_job_report,
-    api_labels_preview, api_labels_preview_png, api_label_jobs_hello,
+    api_labels_preview, api_label_jobs_hello,
     api_label_job_progress,
     api_label_set_kinds, api_label_set_kind_set,  # Group 70c: Settings' kinds for label sets
     api_label_set_preview,  # Group 70c: a location's set before it is queued

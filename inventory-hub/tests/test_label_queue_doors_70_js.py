@@ -234,7 +234,7 @@ await __settle(60);
 return { said: said() };
 """)
     assert res["said"] == [["Added another copy of #57's label: the print queue holds 3 copies now. Its print job "
-                            "may have printed: answer it under Print jobs in the 🛒 Queue.", "info", 7000]]
+                            "may have printed: answer it at the top of the 🛒 Queue.", "info", 7000]]
 
 
 def test_a_label_fcc_no_longer_holds_is_queued_again_by_the_press(tmp_path):
@@ -268,7 +268,8 @@ return { said: said(), logs: logs() };
 """)
     words = "FCC didn't answer, so #57's label may not have another copy. Check the 🛒 Queue."
     assert res["said"] == [["⚠️ " + words, "warning", 7000]], res["said"]
-    assert res["logs"] == [["WARNING", "⚠️ Print Queue: " + words]], res["logs"]
+    # The Activity Log draws its lines as HTML: the page escapes its words there.
+    assert res["logs"] == [["WARNING", "⚠️ Print Queue: " + words.replace("'", "&#39;")]], res["logs"]
 
 
 def test_print_at_once_still_prints_each_press(tmp_path):
