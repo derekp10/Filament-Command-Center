@@ -1652,6 +1652,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (!e || !e.target || e.target.id !== 'queueModal' || !S.open) return;
             render();
             S.shown = true;
+            // Over another window (a place's 🛒 Queue link opens it over the location window) that
+            // window's focus trap has just pulled the keyboard back to its first control, which this
+            // one covers.
+            const on = document.activeElement;
+            const under = on && on.closest ? on.closest('.modal') : null;
+            if (under && under !== modal()) focus(modal());
             // Bootstrap has just put the keyboard on the window itself: its labels are drawn by now as
             // a rule, so Print takes it here (the review of 70d.1: it was handed over only when FCC
             // was slower than the window's fade, and an Enter did nothing otherwise).

@@ -405,7 +405,8 @@ QUEUE_ROUTES = r"""() => {
 
 # A stand-in for Bootstrap 5.3's Modal on #queueModal (its script comes from the CDN): its
 # events in its order, `.show` on after `show.bs.modal`, `shown` and `hidden` a task later, the
-# window's element focused once its fade is over, right before `shown`; Escape, the ✕ and any
+# window's element focused once its fade is over, right before `shown` (with another window up,
+# that one's focus trap then pulls the keyboard to its first control); Escape, the ✕ and any
 # data-bs-dismiss close it. `data-shown` on it: `shown` has fired (open_queue waits for it).
 MODAL_STAND_IN = r"""() => {
     window.__bsModal = (id) => {
@@ -418,6 +419,8 @@ MODAL_STAND_IN = r"""() => {
                 setTimeout(() => {
                     if (!el.classList.contains('show')) return;
                     el.focus({ preventScroll: true });
+                    const under = Array.from(document.querySelectorAll('.modal.show')).filter((m) => m !== el).pop();
+                    if (under) (under.querySelector('button:not([disabled]), input:not([type="hidden"]), select') || under).focus({ preventScroll: true });
                     fire('shown.bs.modal');
                     el.dataset.shown = '1';
                 }, 30);

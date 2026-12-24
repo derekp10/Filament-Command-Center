@@ -5,7 +5,9 @@
 - A plan (a place opened from its location window) knows a spool's label the print queue holds
   already: it said nothing, so Print now printed three where it said one, and Add said it added
   labels it hadn't.
-- The window of a place that is queued already says so, and that each change counts at once.
+- The window of a place that is queued already says so, that changes there immediately affect the
+  print queue, and its 🛒 Queue opens the print queue window (Derek, 2026-12-24: "a link to the
+  print queue from here might not be a bad idea if the button isn't accessible from here").
 
 The real page over FCC's real routes (label_board.py), so every test runs under --offline.
 """
@@ -15,9 +17,9 @@ import pytest
 
 import spoolman_api
 from label_board import (PLACE, board, client, clock, file_spool, hello, make, place_closed, place_foot,  # noqa: F401
-                         place_n, place_open, place_press, place_step, put, queue, queued, read, records, take, toasts,
-                         word)
-from print_queue_page_harness import no_errors, open_queue
+                         place_n, place_notice, place_open, place_press, place_step, put, queue, queued, read, records,
+                         take, toasts, word)
+from print_queue_page_harness import WINDOW, choose, close_queue, no_errors, open_queue
 
 LONG = "SHELF-1-UPSTAIRS-CLOSET-LEFT-HAND-SIDE-SECOND-FROM-THE-TOP"
 
@@ -265,16 +267,81 @@ def test_a_plan_follows_the_queue_while_it_is_up(board):
 
 # --- a queued place's window says it is live -------------------------------------------------------------
 
-def test_a_queued_places_window_says_each_change_counts_at_once(board):
-    page = board.page
+LIVE = f"{PLACE} [data-pl-live]"
+LINK = f"{PLACE} [data-pl-queue]"
+SAYS = "Already in the print queue: changes here immediately affect it."
+
+
+def _live(board):
+    """SHELF-1, queued, in its window over the location window."""
     put("location:SHELF-1", mode="set")
-    read(page)
-    place_open(page)
-    line = page.locator(f"{PLACE} [data-pl-live]")
-    assert line.inner_text() == "Already in the print queue: each change here counts at once. Print it from 🛒 Queue."
+    read(board.page)
+    place_open(board.page)
+
+
+def test_a_queued_places_window_says_changes_immediately_affect_the_print_queue(board):
+    page = board.page
+    _live(board)
+    assert page.locator(LIVE).inner_text() == f"{SAYS} Print it from 🛒 Queue."
     place_press(page, ".btn-close")
     place_closed(page)
     page.wait_for_timeout(720)
     place_open(page, "SHELF-1-S1")          # not queued: a plan, which says nothing of the sort
-    assert page.locator(f"{PLACE} [data-pl-live]").count() == 0 and page.locator(f"{PLACE} [data-pl-add]").count() == 1
+    assert page.locator(LIVE).count() == 0 and page.locator(f"{PLACE} [data-pl-add]").count() == 1
+    no_errors(page)
+
+
+def test_its_queue_link_opens_the_print_queue_over_the_location_window(board):
+    """The title bar's button is under this window. The keyboard comes back to Print labels…."""
+    page = board.page
+    _live(board)
+    page.click(LINK)
+    page.wait_for_selector(WINDOW + ".show[data-shown]")
+    assert page.locator(PLACE).count() == 0 and page.locator("#manageModal.show").count() == 1
+    assert queued() == {"location:SHELF-1": 1}
+    close_queue(page)
+    page.wait_for_function("() => document.activeElement && document.activeElement.id === 'manage-print-labels'")
+    no_errors(page)
+
+
+def test_a_double_enter_on_the_link_prints_nothing(board):
+    """The print queue window opens with the keyboard on 🖨️ Print: the second Enter isn't for it."""
+    page = board.page
+    _live(board)
+    page.focus(LINK)
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(WINDOW + ".show[data-shown]")
+    page.wait_for_function("() => document.activeElement && document.activeElement.id === 'btn-queue-print'")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert board.client.get("/api/label_jobs").get_json()["jobs"] == []
+    assert page.locator(PLACE).count() == 0, "the location window's button opened it again"
+    no_errors(page)
+
+
+def test_opened_from_the_print_queue_window_there_is_no_link(board):
+    """Done goes back to it."""
+    page = board.page
+    put("location:SHELF-1", mode="set")
+    read(page)
+    open_queue(page, 1)
+    page.click(choose("location:SHELF-1"))
+    page.wait_for_selector(LIVE)
+    assert page.locator(LIVE).inner_text() == SAYS and page.locator(LINK).count() == 0
+    place_press(page, "[data-pl-done]")
+    place_closed(page)
+    assert page.locator(WINDOW + ".show").count() == 1
+    no_errors(page)
+
+
+def test_a_place_taken_off_the_queue_says_only_that(board):
+    """Its window changes nothing then, so the first line goes."""
+    page = board.page
+    _live(board)
+    assert page.locator(LIVE).count() == 1
+    assert board.client.post("/api/state/queue/remove", json={"keys": ["location:SHELF-1"]}).status_code == 200
+    read(page)
+    page.wait_for_function("(s) => !document.querySelector(s)", arg=LIVE)
+    assert place_notice(page) == "SHELF-1 isn't in the print queue any more, so this window changes nothing."
     no_errors(page)
