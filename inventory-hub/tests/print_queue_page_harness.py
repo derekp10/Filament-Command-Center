@@ -459,10 +459,10 @@ def queue_page(isolated_page, queue=(), printers=(PRINTERS[0],), labels=None, jo
     for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     # inv_core.js draws toasts itself: each one is noted instead. The page follows a job
-    # every 40 ms here (2.5 s on a real page), and a press takes effect at once after the rows
-    # slid (400 ms later on a real page: a test of that deletes fccSlidMs).
+    # every 40 ms here (2.5 s on a real page). A press takes effect at once after the rows slid,
+    # where a real page waits 400 ms: conftest sets fccSlidMs, and a test of that wait deletes it.
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); "
-                  "window.fccLabelFollowMs = 40; window.fccSlidMs = 0; }")
+                  "window.fccLabelFollowMs = 40; }")
     page.evaluate(MODAL_STAND_IN)
     page.wait_for_function("(n) => window.labelQueue.length === n", arg=len(queue))
     if open_:
@@ -684,7 +684,7 @@ def real_queue_page(page, base_url, size=None, jobs=()):
     page.goto(base_url)
     page.wait_for_function("() => typeof window.openQueueModal === 'function' && window.fccPrintQueue"
                            " && typeof bootstrap !== 'undefined' && window.labelQueue.length === 5", timeout=30_000)
-    page.evaluate("() => { window.fccSlidMs = 0; window.openQueueModal(); }")   # see queue_page
+    page.evaluate("() => window.openQueueModal()")
     conftest.wait_modal_settled(page, "queueModal")
     page.wait_for_function("([s, n]) => document.querySelectorAll(s).length === n", arg=[ROWS, 5])
     drawn(page)
