@@ -224,8 +224,21 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
 - **Checked against the approved pictures:** a place's window is as P6 and P7 but for one thing ("🏷️ needs
   a new label" sits under a spool's label, not over it); ⚙️ Settings' 📍 Location label defaults and Edit
   Location's 📍 Label default are as W2, with his words since.
-- **Then:** the 70d agent review (ask his meter first; 70d.1's window, 70d.2's place window and their
-  server halves), the look's picks, the picture walk of the rest, the full dev run, the merge (his word).
+- **The 70d agent review (2026-12-23 to 24; his go: "Go ahead an do the review if it fits the window."):**
+  five reviewers and two checkers (3.1M tokens), each proving its findings on FCC's real routes with a
+  pretend label helper: 65 findings and 2 of the checkers', all confirmed (one red: 📄 Export wrote the
+  whole queue, never the ticked rows; 24 orange). Fixed solo in `6313af14` (the queue window), `cb38ca2d`
+  (presses and the keyboard), `2be9aa57` and `d147dbd8` (a place's window, Print now, the words), each
+  with tests red on `4cfb927d`: `tests/test_review_70d_queue.py`, `_keys.py`, `_place.py`, `_words.py`
+  and the board they run on, `tests/label_board.py`. The merged list with what became of each:
+  `.captures/g70d-review-2026-12-23/FIXES.md`. The whole offline suite is green on `d147dbd8` (14,951
+  tests, 0 red, 2026-12-24), and so are the two windows' fit and contrast tests on dev's page.
+- **Three of its findings add to the look he picked, so he sees them first:** built with tests on the side
+  branch `look/70d-review-notes` (`6b4fb85d`): (a) a plan knows a spool's label the print queue holds
+  already ("in the print queue already, ×3"; Print now printed 4 where it said 2); (b) a queued place's
+  window says so on its first line; (c) a row, and a place's tile, says when its label prints a letter as
+  ? or its words only just fit (none of dev's 568 labels does, 2026-12-24).
+- **Then:** his yes or no to those three, the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in
   `.captures/g70-review-2026-12-22/`).
