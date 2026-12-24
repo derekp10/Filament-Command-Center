@@ -796,9 +796,8 @@ def test_the_preview_draws_each_queued_label_as_it_prints(client):
         ("location:DRYBOX-1", "slot", "copy"), ("location:DRYBOX-1", "slot", "copy")]
     img = _png(body["labels"][0]["png"])
     assert img.size == (688, 340), "the whole label on 24 mm of tape, its dots square"
-    png = client.get("/api/labels/preview.png?key=spool:57&scale=2")
-    assert png.status_code == 200 and png.mimetype == "image/png"
-    assert _png(base64.b64encode(png.data)).size == (1376, 680)
+    twice = client.get("/api/labels/preview?key=spool:57&scale=2").get_json()["labels"]
+    assert _png(twice[0]["png"]).size == (1376, 680)
 
 
 def test_the_preview_refuses_what_it_cant_draw_in_words(client, records):
@@ -806,8 +805,7 @@ def test_the_preview_refuses_what_it_cant_draw_in_words(client, records):
                              ("/api/labels/preview?key=bin:1", 400, "bad_key"),
                              ("/api/labels/preview?key=spool:5x", 400, "bad_key"),
                              ("/api/labels/preview?key=spool:57&look=bold", 400, "bad_look"),
-                             ("/api/labels/preview?key=spool:57&scale=9", 400, "bad_scale"),
-                             ("/api/labels/preview.png?key=spool:57&n=3", 404, "no_label")):
+                             ("/api/labels/preview?key=spool:57&scale=9", 400, "bad_scale")):
         r = client.get(url)
         assert (r.status_code, r.get_json()["error"]) == (code, error), url
         assert r.get_json()["msg"]

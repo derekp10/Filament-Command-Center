@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -107,7 +106,6 @@ def board(isolated_page, client, queue, records, clock, monkeypatch):
     page = isolated_page
     page.set_default_timeout(15_000)
     page.expose_function("__fccServer", flask_server(client))
-    page.route("**/api/labels/preview.png*", lambda route: _picture(client, route))
     page.set_content(server_page_html())
     # The page has no address of its own (about:blank), so its pictures get one.
     page.evaluate("() => { const b = document.createElement('base'); b.href = 'http://fcc.test/'; document.head.prepend(b); }")
@@ -124,12 +122,6 @@ def board(isolated_page, client, queue, records, clock, monkeypatch):
     made = client.post("/api/label_printers", json={"name": "Computer room"})
     assert made.status_code == 200, made.get_json()
     return SimpleNamespace(page=page, client=client, printer=made.get_json()["printer"], clock=clock, records=records)
-
-
-def _picture(client, route):
-    url = urlsplit(route.request.url)
-    r = client.get(f"{url.path}?{url.query}")
-    route.fulfill(status=r.status_code, content_type=r.mimetype, body=r.data)
 
 
 # --- what a person's page does ------------------------------------------------------------------

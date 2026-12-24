@@ -20,7 +20,7 @@ today's answer.
 Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
 
-from flask import request, jsonify, Response  # type: ignore
+from flask import request, jsonify  # type: ignore
 
 import base64
 
@@ -582,29 +582,3 @@ def api_labels_preview():
             labels.append(dict(label_sources.describe(lab, label_render.preview_png(lab, scale)),
                                key=label_sources.key_of(item), **extra))
     return _answer(look=look, labels=labels, gone=[{"key": k, "why": w} for k, w in gone], sets=sets)
-
-
-@app.route('/api/labels/preview.png', methods=['GET'])
-def api_labels_preview_png():
-    """One label's picture as a PNG: the first key's label `n` (0 for its own; a location's
-    slot labels follow it)."""
-    try:
-        items, look, scale = _preview_request()
-        try:
-            n = int(request.args.get('n') or 0)
-        except ValueError:
-            n = -1
-        drawn, gone = label_sources.draw(items[:1], look)
-    except label_jobs.Refused as e:
-        return _refused(e)
-    except (label_render.Unavailable, label_sources.Unread) as e:
-        return _draw_refused(e)
-    if gone:
-        return jsonify({"success": False, "error": "gone",
-                        "msg": f"{gone[0][0]} is no longer in Spoolman, so FCC can't draw its label."}), 404
-    labs = drawn[0][1]
-    if not 0 <= n < len(labs):
-        return jsonify({"success": False, "error": "no_label",
-                        "msg": f"That key has {len(labs)} label{'s' if len(labs) != 1 else ''}: n is 0 "
-                               f"to {len(labs) - 1}."}), 404
-    return Response(label_render.preview_png(labs[n], scale), mimetype='image/png')

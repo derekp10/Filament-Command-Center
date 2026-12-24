@@ -352,7 +352,7 @@ from routes_label_jobs import (  # noqa: E402,F401
     api_label_printer_new_token, api_label_printer_remove, api_label_jobs,
     api_label_jobs_make, api_label_job_cancel, api_label_job_again,
     api_label_job_printed, api_label_jobs_next, api_label_job_report,
-    api_labels_preview, api_labels_preview_png, api_label_jobs_hello,
+    api_labels_preview, api_label_jobs_hello,
     api_label_job_progress,
     api_label_set_kinds, api_label_set_kind_set,  # Group 70c: Settings' kinds for label sets
     api_label_set_preview,  # Group 70c: a location's set before it is queued

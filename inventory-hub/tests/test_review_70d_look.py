@@ -160,7 +160,6 @@ def test_a_places_pictures_come_a_few_at_a_time_and_need_no_spoolman(board, monk
                            "return p.length === 34 && p.every((x) => x.querySelector('img')); }", arg=PLACE)
     asked = [r["u"].count("key=") for r in page.evaluate("window.__req") if r["u"].startswith("/api/labels/preview?")]
     assert asked == [24, 10]
-    assert not [r for r in page.evaluate("window.__req") if "preview.png" in r["u"]]
     no_errors(page)
 
 

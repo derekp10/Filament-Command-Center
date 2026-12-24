@@ -250,6 +250,8 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   hope that the fonts we used would fully support things like this ... So its a future safty feature."). The
   label font has every accent, ™ ® °, Greek and Cyrillic; it lacks emoji, ★ ✓ ✨ ♻ and Chinese / Japanese (a
   buglist idea: a second font for those).
+  All three are in the branch (`5fe8ac31`), with `/api/labels/preview.png` gone: no page asks for one picture any
+  more.
 - **Then:** the picture walk of the rest, the full dev run, the merge (his word).
 - **The 70-series agent review** (70c's `998b9bf1..d16ab476` and 70b's `0043bb6c`, `3e535df8`,
   `420e6b0e`, `007e5931`) ran on 2026-12-22: 26 findings, 25 confirmed, fixed in `bfe388e8` (its notes in

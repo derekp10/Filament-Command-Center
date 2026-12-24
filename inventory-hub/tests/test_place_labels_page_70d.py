@@ -20,12 +20,11 @@ Hermetic, the page and the server together, as test_location_label_sets_page_70c
 page modules in `isolated_page`, whose fetch reaches FCC's REAL routes (the queue, the label
 sets, a place's contents) through Flask's test client, on the made-up places of
 test_location_label_sets_70c.py. The label printers' list and a print job's answer are answered
-in the page, as test_label_print_page_70b.py does; a label's picture is a made-up PNG. So it
-runs under --offline.
+in the page, as test_label_print_page_70b.py does; FCC draws each label's picture. So it runs
+under --offline.
 """
 from __future__ import annotations
 
-import base64
 from types import SimpleNamespace
 
 import pytest
@@ -39,7 +38,6 @@ from print_queue_page_harness import (GLOBAL_CSS, MODULES, PRINTERS, QUEUE_MODUL
 from test_location_label_sets_70c import client, places, queue  # noqa: F401  (fixtures)
 
 W = "#fcc-place-labels"
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 # The harness's fetch to FCC's real routes, a place's contents forwarded too,
 # and the label printers' list and a print job answered in the page.
@@ -94,8 +92,6 @@ def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
 
     page = isolated_page
     page.expose_function("__fccServer", flask_server(client))
-    page.route("**/api/labels/preview.png*", lambda route: route.fulfill(
-        status=200, content_type="image/png", body=PNG))
     page.set_content(server_page_html())
     page.evaluate("() => { const b = document.createElement('base'); b.href = 'http://fcc.test/'; document.head.prepend(b); }")
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))

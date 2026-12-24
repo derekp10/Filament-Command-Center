@@ -816,6 +816,8 @@ https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/master/doc%2Fmetrics.md
 
 ## 🎟️ Print Queue, Labels & Filament Usage
 
+* **🔤 Labels: a second font for the symbols the label font lacks (Derek, 2026-12-24: "I'd hope that the fonts we used would fully support things like this. But, I don't see any filament manufacturers using emoji's yet.").** _(Standalone, small; nothing waits for it.)_ FCC's labels print in Liberation Sans, which has every accent, ™ ® °, Greek, Cyrillic, the arrows, ■ ● ▲ ♥; it lacks emoji, ★ ☆ ✓ ✨ ♻ and Chinese / Japanese, and prints each of those as ? (since Group 70d the queued row and a place's window say so). A free second font, read only for a character the first one lacks, would print most of them; candidates to check: Noto Emoji (one colour) for emoji and Noto Sans Symbols 2 for ★ ✓ ♻, both OFL; Chinese / Japanese needs a much bigger font. `label_render.py` draws each character with FreeType, so the second font is asked where `Label.missing` is filled today, and the warning stays for what neither has. None of dev's 568 labels needs it (2026-12-24).
+
 ## 🧪 Testing
 
 ## ⚙️ App Flow, Architecture & Database
