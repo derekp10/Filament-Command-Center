@@ -104,11 +104,26 @@ def test_the_print_queue_window_fits_every_screen(page, base_url, jobs):
     assert not wrong, _said(wrong)
 
 
-def test_a_places_window_fits_every_screen(page, base_url):
-    real_place_page(page, base_url, big_room(), contents=SPOOLS, size=(1600, 1300))
+# What FCC says of two of its labels, and #57's label in the print queue three times already.
+NOTES = {"location:ROOM-1-CART-1": {"missing": ["✨", "星"]},
+         "slot:ROOM-1-DRYBOX-1:1": {"cramped": "its words don't fit their space on this label, even at the smallest size"}}
+QUEUED = [{"id": 57, "type": "spool", "display": "#57 Example PLA (Blue)", "copies": 3}]
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["a plan", "a queued place"])
+def test_a_places_window_fits_every_screen(page, base_url, live):
+    real_place_page(page, base_url, big_room(), contents=SPOOLS, size=(1600, 1300), queued=QUEUED, notes=NOTES, live=live)
     page.click(PLACE_WINDOW + " [data-pl-spools]")
+    if live:
+        page.wait_for_selector(PLACE_WINDOW + " [data-pl-live]")
+    else:
+        page.click(PLACE_WINDOW + ' [data-pl-spadd="ROOM-1-DRYBOX-1"]')
+        page.wait_for_selector(PLACE_WINDOW + " [data-pl-in]")
+    page.wait_for_function("(s) => document.querySelectorAll(s).length === 2",
+                           arg=PLACE_WINDOW + " [data-pl-note]:not([hidden])")
     wrong = _every_screen(page, PLACE_WINDOW + " .fcc-pl-panel", PLACE_WINDOW + " .fcc-pl-body")
     assert not wrong, _said(wrong)
+    assert conftest.contrast_offenders(page.locator(PLACE_WINDOW)) == []
 
 
 FOOT_JS = """() => { const t = document.querySelector('.fcc-pl-foot .fcc-pl-total'), p = t.closest('.fcc-pl-panel');

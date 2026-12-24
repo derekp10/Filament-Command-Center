@@ -426,36 +426,30 @@ def test_a_picture_that_couldnt_be_drawn_says_so_and_comes_by_itself(board, monk
     no_errors(page)
 
 
-def _draw_unless(down):
+def _draw_unless(down, kind="spool"):
     import label_sources
     real = label_sources.draw
 
     def draw(items, look):
-        if down["on"] and any(i.get("type") == "spool" for i in items):
+        if down["on"] and any(i.get("type") == kind for i in items):
             raise label_sources.Unread("FCC couldn't read spools from Spoolman. Try again in a moment.")
         return real(items, look)
 
     return draw
 
 
-def test_a_places_own_picture_that_failed_comes_by_itself_too(board):
+def test_a_places_own_picture_that_failed_comes_by_itself_too(board, monkeypatch):
     page = board.page
     page.evaluate("() => { window.fccLabelDrawAgainMs = 300; }")
-    fails = {"n": 2}
-
-    def once(route):
-        if "SHELF-1-S2" in route.request.url and fails["n"]:
-            fails["n"] -= 1
-            route.fulfill(status=503, content_type="application/json", body="{}")
-        else:
-            route.fallback()
-
-    page.route("**/api/labels/preview.png*", once)
+    down = {"on": True}
+    monkeypatch.setattr("label_sources.draw", _draw_unless(down, kind="part"))
     place_open(page)
-    box = f'{PLACE} [data-pl-pic="location:SHELF-1-S2|0"]'
-    page.wait_for_selector(f"{box} .fcc-pl-nopic")
-    assert page.inner_text(box) == "FCC couldn't draw this label just now. It tries again by itself."
+    page.wait_for_function("(s) => document.querySelectorAll(s + ' .fcc-pl-nopic').length === 4", arg=PLACE)
+    box = f'{PLACE} [data-pl-pic="part:SHELF-1|location:SHELF-1-S2"]'
+    assert page.inner_text(box) == "FCC couldn't read spools from Spoolman. It tries again by itself."
+    down["on"] = False
     page.wait_for_function("(s) => { const i = document.querySelector(s + ' img'); return !!i && i.complete && i.naturalWidth > 1; }", arg=box)
+    assert page.locator(f"{PLACE} .fcc-pl-nopic").count() == 0
     no_errors(page)
 
 

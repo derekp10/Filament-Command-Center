@@ -97,8 +97,10 @@ def test_rows_read_like_the_backlog_once_the_live_data_lands(isolated_page):
     page.set_viewport_size({"width": 390, "height": 844})
     assert place.locator(".fcc-q-w").inner_text() == "CR-CT-2-R1 — Cart row 1"
     assert not place.locator(".fcc-q-t").is_visible()
-    # #58 was not in the live answer: its stored text, the leading "#58" stripped.
-    assert _words(page, "spool:58")[-1].endswith("#58 Prusament PLA (Galaxy Black)"), _words(page, "spool:58")
+    # #58 was not in the live answer: its stored text, the leading "#58" stripped; under it, what
+    # FCC says of its label (the review of Group 70d).
+    assert _words(page, "spool:58")[-2].endswith("#58 Prusament PLA (Galaxy Black)"), _words(page, "spool:58")
+    assert _words(page, "spool:58")[-1] == "⚠️ Prints “é” as ?."
     assert page.locator(row("spool:58") + " .fcc-queue-swatch").count() == 0
     assert [r["body"] for r in reqs(page, "POST", SPOOL_READS)] == [{"spools": [57, 58]}]
     assert [r["u"] for r in reqs(page, "GET", FILAMENT_READS)] == ["/api/filament_details?id=12"]
@@ -112,7 +114,7 @@ def test_a_failed_read_keeps_the_stored_text(isolated_page):
     page.evaluate("() => window.fccPrintQueue.redraw()")
     assert _words(page, "spool:57")[-1].endswith("#57 Spool #57")
     assert _words(page, "filament:12")[-1].endswith("#12 Filament #12")
-    assert _words(page, "spool:58")[-1].endswith("#58 Prusament PLA (Galaxy Black)")
+    assert _words(page, "spool:58")[-2].endswith("#58 Prusament PLA (Galaxy Black)")
     assert page.locator(LIST + " .fcc-queue-swatch").count() == 0
     no_errors(page)
 
@@ -140,7 +142,7 @@ def test_every_piece_of_text_is_escaped(isolated_page):
     _land(page)
     page.wait_for_selector(row("spool:57") + " .fcc-queue-swatch")
     page.wait_for_selector(row("filament:12") + " .fcc-queue-swatch")
-    assert _words(page, "spool:57") == [f"#57 {evil(5)} {evil(6)}", evil(7)]
+    assert _words(page, "spool:57") == [f"#57 {evil(5)} {evil(6)}", evil(7), "⚠️ Prints “<” as ?, and its words only just fit."]
     assert _words(page, "spool:59")[-1].endswith("#59 " + evil(2))
     assert _words(page, "filament:12") == ["#12 Prusament PETG", evil(8)]
     assert page.locator(row("location:CR-CT-2-R1") + " .fcc-q-sub").inner_text() == evil(4)

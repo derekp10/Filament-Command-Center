@@ -405,7 +405,8 @@ QUEUE_ROUTES = r"""() => {
 
 # A stand-in for Bootstrap 5.3's Modal on #queueModal (its script comes from the CDN): its
 # events in its order, `.show` on after `show.bs.modal`, `shown` and `hidden` a task later, the
-# window's element focused once its fade is over, right before `shown`; Escape, the ✕ and any
+# window's element focused once its fade is over, right before `shown` (with another window up,
+# that one's focus trap then pulls the keyboard to its first control); Escape, the ✕ and any
 # data-bs-dismiss close it. `data-shown` on it: `shown` has fired (open_queue waits for it).
 MODAL_STAND_IN = r"""() => {
     window.__bsModal = (id) => {
@@ -418,6 +419,8 @@ MODAL_STAND_IN = r"""() => {
                 setTimeout(() => {
                     if (!el.classList.contains('show')) return;
                     el.focus({ preventScroll: true });
+                    const under = Array.from(document.querySelectorAll('.modal.show')).filter((m) => m !== el).pop();
+                    if (under) (under.querySelector('button:not([disabled]), input:not([type="hidden"]), select') || under).focus({ preventScroll: true });
                     fire('shown.bs.modal');
                     el.dataset.shown = '1';
                 }, 30);
@@ -729,12 +732,16 @@ def big_room():
     return out
 
 
-def real_place_page(page, base_url, members, contents=None, size=None):
+def real_place_page(page, base_url, members, contents=None, size=None, queued=(), notes=None, live=False):
     """The dashboard as dev's container serves it, the window of a place's labels open on a plan
-    (`members`, the place itself first), one label printer known. The place, its spools
-    (`contents`: {place: [spools]}), the pictures and every write are made up in the browser:
-    nothing reaches dev."""
+    (`members`, the place itself first), one label printer known; `live`: on a place the print
+    queue holds. The place, its spools (`contents`: {place: [spools]}), the labels queued beside
+    it (`queued`: queue items), what FCC says of a label it draws (`notes`: {its member or spool
+    key: {"cramped": …, "missing": […]}}), the pictures and every write are made up in the
+    browser: nothing reaches dev."""
     import io
+    from urllib.parse import parse_qs, urlsplit
+
     import conftest
     from PIL import Image
     from test_text_size_guard import _read_only
@@ -752,14 +759,28 @@ def real_place_page(page, base_url, members, contents=None, size=None):
     })
     png = io.BytesIO()
     Image.new("RGB", (855, 256), "white").save(png, "PNG")          # a place's label, 60 x 18 mm
-    page.route("**/api/labels/preview.png**", lambda route: route.fulfill(
-        status=200, content_type="image/png", body=png.getvalue()))
-    conftest.own_the_queue(page, [])
+    picture = base64.b64encode(png.getvalue()).decode("ascii")
+
+    def pictures(route):
+        labels = [dict({"key": k, "png": picture, "length_mm": 60.4, "cramped": "", "missing": []},
+                       **(notes or {}).get(k.split("|")[-1], {}))
+                  for k in parse_qs(urlsplit(route.request.url).query).get("key", [])]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"success": True, "look": "r", "labels": labels, "gone": [], "server_now": 1000}))
+
+    page.route("**/api/labels/preview?**", pictures)
+    entry = [{"id": place, "type": "location", "display": members[0]["name"], "mode": "set"}] if live else []
+    conftest.own_the_queue(page, entry + list(queued))
+    if live:
+        page.route("**/api/state/queue/sets", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(
+                {"success": True, "rev": "x:1", "sets": {place: _view(n, f"{n} labels", members=members)}})))
     conftest.quiet_heartbeat(page)          # after: the newest route answers first
     page.goto(base_url)
-    page.wait_for_function("() => typeof window.openPlaceLabels === 'function' && typeof bootstrap !== 'undefined'"
-                           " && typeof state !== 'undefined' && state.locationsLoaded", timeout=30_000)
+    page.wait_for_function("(n) => typeof window.openPlaceLabels === 'function' && typeof bootstrap !== 'undefined'"
+                           " && typeof state !== 'undefined' && state.locationsLoaded && window.labelQueue.length === n",
+                           arg=len(entry) + len(queued), timeout=30_000)
     page.evaluate("(id) => window.openPlaceLabels({ id })", place)
     page.wait_for_selector(PLACE_WINDOW + " .fcc-pl-group")
-    page.wait_for_selector(PLACE_WINDOW + " [data-pl-now]")          # its printer is known
+    page.wait_for_selector(PLACE_WINDOW + (" [data-pl-done]" if live else " [data-pl-now]"))   # its printer is known
     return page

@@ -197,9 +197,9 @@ def test_a_place_opens_as_a_plan_on_what_prints_by_default(board):
     assert [_n(page, k) for k in ("location:BOX-1", "slot:BOX-1:1", "slot:BOX-1:2")] == ["×1"] * 3
     assert page.locator(f'{W} [data-pl-group="location:BOX-1"] [data-pl-open]').count() == 0
     assert page.inner_text(f'{W} [data-pl-group="location:BOX-1"] .fcc-pl-tcap') == "its own label"
-    # A slot's picture is its place's label n (label_sources' order: its own, then its slots).
-    src = page.get_attribute(f'{W} [data-pl-pic="location:BOX-1|1"] img', "src")
-    assert src.startswith("/api/labels/preview.png?scale=2&key=") and src.endswith("key=location%3ABOX-1&n=1")
+    # Each label's picture is FCC's drawing of that very label (its part key), a slot's included.
+    src = page.get_attribute(f'{W} [data-pl-pic="part:SHELF-1|slot:BOX-1:1"] img', "src")
+    assert src.startswith("data:image/png;base64,iVBOR")
     assert page.inner_text(f"{W} [data-pl-ups] summary") == "What SHELF-1 is part of (1)"
     assert page.evaluate("document.querySelector('#fcc-place-labels [data-pl-ups]').open") is False
     assert _foot(page) == "Prints 5 labels: 2 Sections, 1 Dryer Box and 2 Slots"
@@ -261,7 +261,7 @@ def test_show_the_other_one_unfolds_a_places_own_label_and_add_it_prints_it(boar
     _press(page, "[data-pl-every]")
     assert _n(page, "slot:BOX-1:1") == "×0" and _n(page, "location:BOX-1") is None
     assert "fcc-pl-off" in page.evaluate(
-        "document.querySelector('#fcc-place-labels [data-pl-pic=\"location:BOX-1|1\"]').closest('figure').className")
+        "document.querySelector('#fcc-place-labels [data-pl-pic=\"part:SHELF-1|slot:BOX-1:1\"]').closest('figure').className")
     assert "Its own label isn't printed" in page.inner_text(f'{W} [data-pl-group="location:BOX-1"] .fcc-pl-gsub')
     assert page.inner_text(f"{W} [data-pl-every]") == "Show only what prints"
     assert "Showing every label (6): 3 labels print." in page.inner_text(f"{W} .fcc-pl-intro")

@@ -359,6 +359,31 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return (c && c.gone) || '';
     };
 
+    // What a queued row says of the labels it prints, as FCC drew them: one that prints a letter
+    // as ?, or whose words only just fit (the review of 70d.1: only the preview of that very label
+    // said it, so Print went on unread). A place names which of its labels, three at most.
+    function noteOf(item) {
+        const say = typeof window.fccLabelNote === 'function' ? window.fccLabelNote : () => '';
+        const key = keyOf(item);
+        const c = S.cache.get(key);
+        const noted = (c && !c.gone && Array.isArray(c.labels) ? c.labels : []).map((l) => [l, say(l)]).filter(([, w]) => w);
+        if (!noted.length) return '';
+        const up = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+        if (typeOf(item) !== 'location') return `${up(noted[0][1])}.`;
+        const names = noted.map(([l]) => capOf(l, key).id);
+        if (noted.length === 1) return `${names[0]}: ${noted[0][1]}.`;
+        const top = names.slice(0, names.length > 3 ? 2 : 3);
+        const rest = names.length - top.length;
+        const list = rest ? `${top.join(', ')} and ${rest} more` : `${top.slice(0, -1).join(', ')} and ${top[top.length - 1]}`;
+        return `${noted.length} of its labels need a look: ${list}.`;
+    }
+
+    // A printed row keeps it: gone as its label printed, it took a line away from under the pointer.
+    const noteHtml = (item) => {
+        const words = goneOf(item) ? '' : noteOf(item);
+        return words ? `<span class="fcc-pq-line2 fcc-pq-warn" data-pq-note>⚠️ ${keepWhole(esc(words))}</span>` : '';
+    };
+
     // A queued row that prints nothing: a place whose every label is at ×0 or that left the
     // locations file, a spool or a filament no longer in Spoolman. Its row reads dimmed, and no
     // other does (Derek at 70c's picture walk, (b)).
@@ -383,7 +408,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const nameHtml = name ? esc(name) : '';
             return `<span class="fcc-q-words"><span class="fcc-q-pin" aria-hidden="true">📍</span><span class="fcc-queue-text">`
                 + `<span class="fcc-q-t"><span class="fcc-q-id">${idHtml}</span>${nameHtml ? `<span class="fcc-q-sub">${nameHtml}</span>` : ''}</span>`
-                + `<span class="fcc-q-w">${idHtml}${nameHtml ? ` — ${nameHtml}` : ''}</span></span></span>${placeLine(item, done)}`;
+                + `<span class="fcc-q-w">${idHtml}${nameHtml ? ` — ${nameHtml}` : ''}</span></span></span>${placeLine(item, done)}${noteHtml(item)}`;
         }
         const live = typeof window.queueLiveOf === 'function' ? window.queueLiveOf(key) : null;
         let swatch = '';
@@ -404,7 +429,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const icon = swatch || `<span class="fcc-q-pin" aria-hidden="true">${type === 'filament' ? '🧬' : '🧵'}</span>`;
         return `<span class="fcc-q-words">${icon}<span class="fcc-queue-text"><span class="text-info fw-bold">#${esc(item.id)}</span>`
             + `${head ? ` ${esc(head)}` : ''}</span></span>${sub ? `<span class="fcc-pq-line2">${esc(sub)}</span>` : ''}`
-            + `${!done && goneOf(item) ? `<span class="fcc-pq-line2 fcc-pq-warn">${esc(`It's ${goneOf(item)}, so it won't print.`)}</span>` : ''}`;
+            + `${!done && goneOf(item) ? `<span class="fcc-pq-line2 fcc-pq-warn">${esc(`It's ${goneOf(item)}, so it won't print.`)}</span>` : ''}`
+            + noteHtml(item);
     }
 
     function copiesHtml(item, name) {
@@ -1626,6 +1652,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (!e || !e.target || e.target.id !== 'queueModal' || !S.open) return;
             render();
             S.shown = true;
+            // Over another window (a place's 🛒 Open the queue opens it over the location window)
+            // that window's focus trap has just pulled the keyboard back to its first control, which
+            // this one covers.
+            const on = document.activeElement;
+            const under = on && on.closest ? on.closest('.modal') : null;
+            if (under && under !== modal()) focus(modal());
             // Bootstrap has just put the keyboard on the window itself: its labels are drawn by now as
             // a rule, so Print takes it here (the review of 70d.1: it was handed over only when FCC
             // was slower than the window's fade, and an Enter did nothing otherwise).

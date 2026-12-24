@@ -54,8 +54,9 @@ def key_of(item):
 
 
 def parse_key(key):
-    """A queue key ("spool:57", "filament:12", "location:SHELF-1") as a queue item, or None
-    for one that isn't."""
+    """A queue key ("spool:57", "filament:12", "location:SHELF-1"), or one label of a place
+    ("part:SHELF-1|slot:BOX-1:2", as its window asks for each it shows), as a queue item, or
+    None for one that isn't."""
     if not isinstance(key, str) or ":" not in key:
         return None
     kind, _, rid = key.partition(":")
@@ -63,6 +64,9 @@ def parse_key(key):
         if not rid.isdigit() or not rid.isascii():
             return None
         rid = int(rid)
+    elif kind == "part":
+        if label_sets.split_part(rid) is None:
+            return None
     elif kind != "location" or not rid.strip():
         return None
     return {"type": kind, "id": rid, "display": ""}
