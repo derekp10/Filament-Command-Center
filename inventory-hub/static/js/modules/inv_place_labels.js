@@ -15,11 +15,12 @@
    with Done; any other place is a plan at its defaults that queues nothing until 🖨️ Add N labels
    to the queue (or 🖨️ Print N labels now, with a label printer: the main one follows This
    Browser's Label print buttons). A place queued meanwhile from another window is refused in
-   words (the server's rule). A queued place's window says so on its first line, whose 🛒 Queue
-   opens the print queue window (the title bar's button is under this one). Spool labels a plan
-   adds join the queue as spool rows, after the place, in the window's order. A plan knows the spool labels the queue holds already: each says so on
+   words (the server's rule). Spool labels it adds join the queue as spool rows, after the place,
+   in the window's order. A plan knows the spool labels the queue holds already: each says so on
    its tile, stays there as it is at ×0, and starts at the queue's own count once picked (Add then
-   counts, and adds, only what is more).
+   counts, and adds, only what is more). A queued place's window says it is one on its first line,
+   and 🛒 Open the queue beside its Done opens the print queue window (the title bar's button is
+   under this one).
 
    It takes no scan: processScan closes it (window.closePlaceLabelsForScan) and the scan goes
    on, as the audit report's window does; a plan is quick to make again, and a live window's
@@ -598,9 +599,7 @@
             + (_w.shape.groups.some((g) => g.items.length > 1)
                 ? btn('data-pl-every', _w.every ? 'Show only what prints' : `Show every label (${every})`,
                     _w.every ? 'What prints' : `Every label (${every})`) : '');
-        // Opened from the print queue window, Done goes back to it: no link then.
-        const live = _w.live && !_w.gone ? '<p class="fcc-pl-live" data-pl-live>Already in the print queue: changes here immediately affect it.'
-            + (queueIsUp() ? '' : ' Print it from <button type="button" class="fcc-pl-link" data-pl-queue title="Close this and open the print queue">🛒 Queue</button>.') + '</p>' : '';
+        const live = _w.live && !_w.gone ? '<p class="fcc-pl-live" data-pl-live>Already in the print queue: changes here immediately affect it.</p>' : '';
         return `${live}<div class="fcc-pl-introline" tabindex="-1" data-pl-group="top"><p class="fcc-pl-intro">${esc(root.id)}${root.name && root.name !== root.id ? ` (${esc(root.name)})` : ''}${what}. `
             + `${showing(every)}</p>`
             + `<div class="fcc-pl-topbtns">${tops}</div></div>`;
@@ -610,8 +609,10 @@
         const t = totalWords();
         const off = _w.busy || _w.gone;
         if (_w.live) {
-            return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-acts">`
-                + '<button type="button" class="btn btn-primary" data-pl-done data-pl-main>Done</button></span>';
+            // Opened from the print queue window, Done goes back to it.
+            const queue = queueIsUp() ? '' : '<button type="button" class="btn btn-outline-warning" data-pl-queue title="Close this and open the print queue">🛒 Open the queue</button>';
+            return `<span class="fcc-pl-total">${t.words}</span><span class="fcc-pl-acts fcc-pl-twoacts">`
+                + `${queue}<button type="button" class="btn btn-primary" data-pl-done data-pl-main>Done</button></span>`;
         }
         const dis = off || !t.n ? OFF : '';
         // Add counts what is new: a spool's label the queue holds already is there.
@@ -946,9 +947,9 @@
 
     const queueIsUp = () => !!(window.fccPrintQueue && window.fccPrintQueue.isOpen());
 
-    // 🛒 Queue in a queued place's first line (Derek, 2026-12-24): this window closes, its changes
-    // being FCC's already, and the print queue's opens over the window under this one. Once that
-    // is closed, the keyboard goes back to the control this one was opened from.
+    // 🛒 Open the queue in a queued place's window (Derek, 2026-12-24): this window closes, its
+    // changes being FCC's already, and the print queue's opens over the window under this one.
+    // Once that is closed, the keyboard goes back to the control this one was opened from.
     function goToQueue() {
         const from = _w.from;
         const queue = document.getElementById('queueModal');
@@ -1261,8 +1262,6 @@
 .fcc-pl-acts { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.5rem; min-width:0; }
 .fcc-pl-sub { color:#ced4da; font-size:var(--fcc-fs-small); }
 .fcc-pl-live { margin:0 0 .5rem; color:#9eeaf9; }
-.fcc-pl-link { padding:0; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; white-space:nowrap; }
-.fcc-pl-link:hover { color:#fff; }
 .fcc-pl-introline { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; margin-bottom:.75rem; }
 .fcc-pl-intro { color:#dee2e6; margin:0; flex:1 1 24rem; }
 .fcc-pl-topbtns, .fcc-pl-gbtns { display:flex; flex-wrap:wrap; gap:.4rem; margin-left:auto; justify-content:flex-end; }
@@ -1297,7 +1296,6 @@
 .fcc-pl-narrow { display:none; }
 @media (pointer: coarse) {          /* a finger: 44 px, as the print queue's − and + */
     .fcc-pl-qty { gap:.15rem; } .fcc-pl-qty .btn { min-width:44px; min-height:44px; } .fcc-pl-n { min-width:1.7rem; }
-    .fcc-pl-link { padding:.65rem .4rem; margin:-.65rem -.4rem; }     /* a finger's room, the line as it was */
 }
 @media (max-width: 575.98px) {
     .fcc-pl-wide { display:none !important; } .fcc-pl-narrow { display:inline; }
@@ -1308,6 +1306,7 @@
     .fcc-pl-tile { padding:.3rem; }
     .fcc-pl-foot .fcc-pl-total, .fcc-pl-acts { flex:1 1 100%; } .fcc-pl-foot .btn { flex:1 1 0; }
     .fcc-pl-foot [data-pl-main] { flex-basis:100%; order:3; }
+    .fcc-pl-foot .fcc-pl-twoacts [data-pl-main] { flex-basis:0; }      /* Done beside 🛒 Open the queue */
 }
 `;
         document.head.appendChild(st);

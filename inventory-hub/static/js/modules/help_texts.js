@@ -372,7 +372,7 @@
             "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
             "A label another place in the print queue prints too says so (also ×1 with BOX-1's labels), so you can leave one of the two out.",
             "Its spools lists the spools filed there, each spool's own label at ×0 until you add it; one the print queue holds already says so, and at ×0 stays there as it is. What it is part of, at the end, lists the places above it.",
-            "A place in the print queue shows what the queue prints for it: changes affect it immediately, Done closes the window, and 🛒 Queue opens the print queue. For any other place, nothing is queued until 🖨️ Add to the queue or 🖨️ Print now.",
+            "A place in the print queue shows what the queue prints for it: changes affect it immediately, Done closes the window, and 🛒 Open the queue goes to print it. For any other place, nothing is queued until 🖨️ Add to the queue or 🖨️ Print now.",
             'A scan closes it, and the scan goes on as usual.',
         ],
         scopes: ['Labels of a Place'],

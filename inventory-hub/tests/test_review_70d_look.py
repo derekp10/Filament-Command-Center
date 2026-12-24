@@ -5,9 +5,9 @@
 - A plan (a place opened from its location window) knows a spool's label the print queue holds
   already: it said nothing, so Print now printed three where it said one, and Add said it added
   labels it hadn't.
-- The window of a place that is queued already says so, that changes there immediately affect the
-  print queue, and its 🛒 Queue opens the print queue window (Derek, 2026-12-24: "a link to the
-  print queue from here might not be a bad idea if the button isn't accessible from here").
+- The window of a place that is queued already says so, and that changes there immediately affect
+  the print queue; its 🛒 Open the queue opens the print queue window (Derek, 2026-12-24: a real
+  button, never a link in a line of text).
 
 The real page over FCC's real routes (label_board.py), so every test runs under --offline.
 """
@@ -268,7 +268,7 @@ def test_a_plan_follows_the_queue_while_it_is_up(board):
 # --- a queued place's window says it is live -------------------------------------------------------------
 
 LIVE = f"{PLACE} [data-pl-live]"
-LINK = f"{PLACE} [data-pl-queue]"
+TO_QUEUE = f"{PLACE} [data-pl-foot] button[data-pl-queue]"
 SAYS = "Already in the print queue: changes here immediately affect it."
 
 
@@ -282,20 +282,23 @@ def _live(board):
 def test_a_queued_places_window_says_changes_immediately_affect_the_print_queue(board):
     page = board.page
     _live(board)
-    assert page.locator(LIVE).inner_text() == f"{SAYS} Print it from 🛒 Queue."
+    assert page.locator(LIVE).inner_text() == SAYS
+    assert page.locator(f"{LIVE} button, {LIVE} a").count() == 0
+    assert page.locator(f"{PLACE} [data-pl-foot] button").all_inner_texts() == ["🛒 Open the queue", "Done"]
     place_press(page, ".btn-close")
     place_closed(page)
     page.wait_for_timeout(720)
     place_open(page, "SHELF-1-S1")          # not queued: a plan, which says nothing of the sort
     assert page.locator(LIVE).count() == 0 and page.locator(f"{PLACE} [data-pl-add]").count() == 1
+    assert page.locator(TO_QUEUE).count() == 0
     no_errors(page)
 
 
-def test_its_queue_link_opens_the_print_queue_over_the_location_window(board):
+def test_open_the_queue_opens_the_print_queue_over_the_location_window(board):
     """The title bar's button is under this window. The keyboard comes back to Print labels…."""
     page = board.page
     _live(board)
-    page.click(LINK)
+    page.click(TO_QUEUE)
     page.wait_for_selector(WINDOW + ".show[data-shown]")
     assert page.locator(PLACE).count() == 0 and page.locator("#manageModal.show").count() == 1
     assert queued() == {"location:SHELF-1": 1}
@@ -304,11 +307,11 @@ def test_its_queue_link_opens_the_print_queue_over_the_location_window(board):
     no_errors(page)
 
 
-def test_a_double_enter_on_the_link_prints_nothing(board):
+def test_a_double_enter_on_open_the_queue_prints_nothing(board):
     """The print queue window opens with the keyboard on 🖨️ Print: the second Enter isn't for it."""
     page = board.page
     _live(board)
-    page.focus(LINK)
+    page.focus(TO_QUEUE)
     page.keyboard.press("Enter")
     page.keyboard.press("Enter")
     page.wait_for_selector(WINDOW + ".show[data-shown]")
@@ -320,15 +323,14 @@ def test_a_double_enter_on_the_link_prints_nothing(board):
     no_errors(page)
 
 
-def test_opened_from_the_print_queue_window_there_is_no_link(board):
-    """Done goes back to it."""
+def test_opened_from_the_print_queue_window_done_goes_back_to_it(board):
     page = board.page
     put("location:SHELF-1", mode="set")
     read(page)
     open_queue(page, 1)
     page.click(choose("location:SHELF-1"))
     page.wait_for_selector(LIVE)
-    assert page.locator(LIVE).inner_text() == SAYS and page.locator(LINK).count() == 0
+    assert page.locator(LIVE).inner_text() == SAYS and page.locator(TO_QUEUE).count() == 0
     place_press(page, "[data-pl-done]")
     place_closed(page)
     assert page.locator(WINDOW + ".show").count() == 1

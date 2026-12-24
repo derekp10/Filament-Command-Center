@@ -1652,9 +1652,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (!e || !e.target || e.target.id !== 'queueModal' || !S.open) return;
             render();
             S.shown = true;
-            // Over another window (a place's 🛒 Queue link opens it over the location window) that
-            // window's focus trap has just pulled the keyboard back to its first control, which this
-            // one covers.
+            // Over another window (a place's 🛒 Open the queue opens it over the location window)
+            // that window's focus trap has just pulled the keyboard back to its first control, which
+            // this one covers.
             const on = document.activeElement;
             const under = on && on.closest ? on.closest('.modal') : null;
             if (under && under !== modal()) focus(modal());
