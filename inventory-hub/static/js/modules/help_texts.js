@@ -293,7 +293,7 @@
         match: { modal: 'queueModal' },
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
-            'Pick a row to see its labels, exactly as they print: on the right, or under the row on a phone. ‹ and › step through a place\'s labels. A note says when a label\'s words only just fit, or a character prints as ?. A row says when its label won\'t print.',
+            'Pick a row to see its labels, exactly as they print: on the right, or under the row on a phone. ‹ and › step through a place\'s labels. A row says when its label won\'t print, prints a character as ?, or has words that only just fit.',
             'Each row has a tick: 🖨️ Print and 📄 Export take the ticked rows, and the rest stay for later. Print sends them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers). Look: New look or Today\'s templates, for this print.',
             '− and + set how many copies of a label print, up to 10, and ❌ takes a label off after asking. A place\'s ✏️ Choose labels… opens its own window, to choose which of its labels print and how many.',
             'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label in a print job has no tick: Print leaves it out.',
@@ -367,11 +367,11 @@
         title: "A place's labels",
         match: { overlay: 'fcc-place-labels' },
         lines: [
-            "Every label a place can print, each drawn as it prints, with − ×N + under it: the place's own, its slots', and those of the places attached to it, a place's labels side by side under its line.",
+            "Every label a place can print, drawn as it prints, with − ×N + under it: its own, its slots', and those of the places attached to it, side by side under each place's line. A note says when one prints a character as ?, or its words only just fit.",
             "It opens on what prints. Show the other N or Show all N opens a line, Hide the rest folds it again, and Show every label opens them all. ＋ Add it prints a label that is left out. A label you set to ×0 stays there, dimmed, until its line is folded.",
             "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
             "A label another place in the print queue prints too says so (also ×1 with BOX-1's labels), so you can leave one of the two out.",
-            "Its spools lists the spools filed there, each spool's own label at ×0 until you add it. What it is part of, at the end, lists the places above it, to add their labels too.",
+            "Its spools lists the spools filed there, each spool's own label at ×0 until you add it; one the print queue holds already says so, and at ×0 stays there as it is. What it is part of, at the end, lists the places above it.",
             "A place in the print queue shows what the queue prints for it: each change is made at once, and Done closes the window. For any other place, nothing is queued until 🖨️ Add to the queue, or 🖨️ Print now on this browser's label printer.",
             'A scan closes it, and the scan goes on as usual.',
         ],

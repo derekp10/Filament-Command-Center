@@ -57,6 +57,17 @@ window.updateQueueUI = () => {
     document.dispatchEvent(new CustomEvent('inventory:queue-updated', { detail: { queue: labelQueue } }));
 };
 
+// What FCC says of a label it drew, in a few words, for a queued row or a place's tile: a letter
+// the label's font doesn't have, words that only just fit ('' when it has nothing to say). The
+// print queue's preview says it whole, with why.
+window.fccLabelNote = (lab) => {
+    const missing = lab && Array.isArray(lab.missing) ? lab.missing.map((ch) => `“${ch}”`) : [];
+    const out = [];
+    if (missing.length) out.push(`prints ${missing.length > 3 ? `${missing.length} letters` : missing.join(' ')} as ?`);
+    if (lab && lab.cramped) out.push(/^its words don't fit their space/.test(lab.cramped) ? "its words don't fit" : 'its words only just fit');
+    return out.join(', and ');
+};
+
 // How a toast names a queued label (Group 70.4 a): a spool "#57", a filament
 // "filament #12", a place its id.
 const _queueLabelName = (item) => {
