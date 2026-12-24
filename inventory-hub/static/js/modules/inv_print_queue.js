@@ -29,8 +29,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 //
 // Print sends the ticked rows' keys with what the window showed of each (`shown`): FCC prints
 // nothing the window didn't show (the review of the 70 series). A label a print job holds is
-// unticked, "printing now: Print leaves it out", and stays unticked once its job ends (Print
-// never grows by itself). Claude's calls (2026-12-22, for the picture walk): the window stays
+// unticked, "in a print job: Print leaves it out", and stays unticked once its job ends (Print
+// never grows by itself). 📄 Export writes the ticked rows too, and leaves the rest in the queue
+// (the review of 70d.1: it took every label, though each tick says it leaves one for later). Claude's calls (2026-12-22, for the picture walk): the window stays
 // up under a scan, as the queue window always did (the Stop question still closes on one);
 // Print no longer closes it; ↻ Print again puts a spool or filament back at ×1, and a place
 // back as it printed (its labels at the counts its job printed); a printed row stays while
@@ -46,7 +47,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const STYLE_ID = 'fcc-print-queue-style';
     const PREVIEW_TIMEOUT_MS = 60000;
     const PRINT_TIMEOUT_MS = 30000;
-    const MAX_PREVIEW = 200;            // label_sources.MAX_PREVIEW
+    const MAX_PREVIEW = 200;            // label_sources.MAX_PREVIEW, and the most labels of one print job
+    const DRAW_AGAIN_MS = 8000;         // a drawing that failed is asked for again, never faster than this
     const DOUBLE_PRESS_MS = 700;
     const SLID_MS = 400;                // a press this soon after the rows slid was aimed at another row
     const MAX_COPIES = 10;              // print_queue_store.MAX_COPIES
@@ -103,24 +105,30 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         printer: null,              // null: not chosen yet; '': none
         look: null,                 // null: FCC's Label look setting
         lookSeen: null,             // the look FCC drew in last
+        lookNow: null,              // the look this opening's labels are drawn in, when none was picked
         busy: false,                // a Print on its way
         cache: new Map(),           // key -> {sig, labels, gone, set}: what FCC drew
         keySeq: new Map(),          // key -> the draw that asked for it last
         drawSeq: 0,
         drawing: new Set(),
+        undrawn: new Set(),         // the keys FCC couldn't draw: asked for again by themselves
+        retrying: new Set(),        // ...and the ones being asked for again now (Print doesn't wait for them)
         drawError: '',
         drawFailed: '',             // the words the last failed drawing said, gone with the next that works
         drawTimer: null,
+        againTimer: null,
+        cantDraw: false,            // FCC can't draw labels at all there: nothing is asked for again
+        askedDraw: false,           // the opening's (or a Look's) drawing failed: Print has the keyboard once it works
         again: new Set(),           // keys put back while the job that printed them is still open
         againOut: new Set(),        // ↻ Print again presses on their way
         placeOf: {},                // type -> the keys in order, the ones that left kept in place
         quietUntil: 0,              // no person's Enter or Space on Print before this
         printPressAt: 0,
-        done: new Map(),            // key -> {item, jobId}: printed since the window opened
+        done: new Map(),            // key -> {item, jobId, job}: printed since the window opened
         lastItems: new Map(),       // key -> item, the queued rows drawn last
         drawnByType: {},            // type -> the keys drawn last, in order (a printed row keeps its place)
-        jobsAtOpen: null,           // the jobs that had ended when the window opened
-        awaitRead: false,
+        openedAt: null,             // FCC's clock at the opening's first good read of the jobs
+        awaitRead: false,           // that read hasn't come yet
         order: '',                  // the rows drawn, in order
         rowsHtml: new Map(),        // id -> the html drawn for it
         wasNarrow: null,
@@ -129,19 +137,35 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     const items = () => (Array.isArray(window.labelQueue) ? window.labelQueue : []).filter((i) => i && i.id != null);
     const keyOf = (item) => K().keyOf(item);
     const typeOf = (item) => (item && item.type) || 'spool';
-    const queuedKeys = () => {
-        const keys = [];
-        items().forEach((i) => { const k = keyOf(i); if (!keys.includes(k)) keys.push(k); });
-        return keys;
-    };
-    const drawnKeys = () => queuedKeys().slice(0, MAX_PREVIEW);
+    const queuedKeys = () => Array.from(new Set(items().map(keyOf)));
     const itemOf = (key) => items().find((i) => keyOf(i) === key) || null;
     const heldOf = (key) => (J() && typeof J().openJobFor === 'function' ? J().openJobFor(key) : null);
-    const heldKeys = () => new Set(drawnKeys().filter((k) => !!heldOf(k)));
+    const heldKeys = () => new Set(queuedKeys().filter((k) => !!heldOf(k)));
     const labelsOf = (key) => { const c = S.cache.get(key); return c && Array.isArray(c.labels) ? c.labels : []; };
     const copiesOfLabel = (lab) => K().copiesOfLabel(lab);
     const printCount = (labels) => (labels || []).reduce((s, l) => s + copiesOfLabel(l), 0);
-    const tickedKeys = () => { const held = heldKeys(); return drawnKeys().filter((k) => !S.off.has(k) && !held.has(k)); };
+    // The rows drawn ticked, every one of them: 📄 Export writes these. One 🖨️ Print takes the
+    // first MAX_PREVIEW (printKeys), and the rest wait for the next.
+    const tickedKeys = () => { const held = heldKeys(); return queuedKeys().filter((k) => !S.off.has(k) && !held.has(k)); };
+    const printKeys = () => tickedKeys().slice(0, MAX_PREVIEW);
+    // The rows FCC is asked to draw: all of them, or, in a print queue of more than MAX_PREVIEW,
+    // the ones the next Print takes, then the others in their order up to that many, and the row
+    // picked (the review of 70d.1: the queue's first 200 whatever their ticks, so with those
+    // printing, the rows past them could be neither printed nor looked at).
+    const drawKeys = () => {
+        const all = queuedKeys();
+        if (all.length <= MAX_PREVIEW) return all;
+        const some = new Set(printKeys());
+        all.forEach((k) => { if (some.size < MAX_PREVIEW) some.add(k); });
+        if (S.picked) some.add(S.picked);
+        return all.filter((k) => some.has(k));
+    };
+    const drawnAsNow = (k) => { const c = S.cache.get(k); return !!c && c.sig === sigOf(k); };
+    // "#57, #58 and 2 more".
+    const namesOf = (keys) => {
+        const names = keys.map((k) => K().nameOfKey(k));
+        return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
+    };
 
     // How a row names its label: "#57", "filament #12", a place's id.
     const nameOf = (item) => {
@@ -215,14 +239,57 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             }
         });
         const j = J();
-        if (!j || !S.jobsAtOpen) return;
-        j.jobs().forEach((job) => {
-            if (!job || OPEN_STATES.includes(job.state) || S.jobsAtOpen.has(job.id)) return;
-            jobLabelKeys(job).forEach(({ key, item }) => {
-                if (live.has(key) || S.done.has(key) || takenHere(key)) return;
-                S.done.set(key, { item: S.lastItems.get(key) || item, jobId: job.id });
+        // The jobs that ended since the window opened, by FCC's own clock. It went by the ids of the
+        // jobs that had ended then: a failed job sent again keeps its id, so the rows it printed
+        // vanished, and the older job that took its place in FCC's list of the newest ones came
+        // back as "✓ printed" rows, weeks later (the review of 70d.1).
+        if (j && typeof S.openedAt === 'number') {
+            j.jobs().forEach((job) => {
+                if (!job || jobIsOpen(job) || !(job.done_at > S.openedAt)) return;
+                jobLabelKeys(job).forEach(({ key, item }) => {
+                    if (live.has(key) || S.done.has(key) || takenHere(key)) return;
+                    S.done.set(key, { item: S.lastItems.get(key) || item, jobId: job.id, job });
+                });
             });
+        }
+        S.done.forEach((d, k) => {
+            const job = jobOfRow(d);
+            if (job) d.job = job;
+            // Kept while its label was in the printer, and its job has ended without printing any
+            // of it (a stop, then the tape ran out): it never printed, so its row goes.
+            const ds = jobIsOpen(job) ? [] : copiesIn(job, k);
+            if (ds.length && !ds.some((x) => Number(x.printed) > 0)) S.done.delete(k);
         });
+        // A label that left both the print queue and its printed row starts afresh if it is queued
+        // again: ticked, like any other just queued.
+        [S.off, S.again].forEach((set) => set.forEach((k) => { if (!live.has(k) && !S.done.has(k)) set.delete(k); }));
+    }
+
+    // What the job that printed a row says of its labels, copies counted (the review of 70d.1: a
+    // place stopped after 2 of its 4 labels read "✓ printed", and "As it printed." under the two
+    // that never came out). The job as FCC lists it, else as it was listed last: FCC lists only
+    // its newest ones.
+    const jobIsOpen = (job) => !!job && OPEN_STATES.includes(job.state);
+    const jobOfRow = (d) => {
+        if (!d) return null;
+        if (d.job && !jobIsOpen(d.job)) return d.job;       // as it ended: sent again, its id names another try
+        return (J() ? J().jobs().find((x) => x && x.id === d.jobId) : null) || d.job || null;
+    };
+    const copiesIn = (job, key) => (job && Array.isArray(job.done_copies) ? job.done_copies : []).filter((d) => {
+        const p = d ? K().partOf(d.key) : null;
+        return !!d && (p ? p.entry : d.key) === key;
+    });
+    // How many of a label's copies came out: one its printer is still cutting counts.
+    const cameOut = (job, d) => (Number(d.printed) || 0) + (jobIsOpen(job) ? Number(d.finishing) || 0 : 0);
+    // How many the job was to print: a copy left out because its count was lowered, or its place
+    // changed, was asked for no more; one left out because its label was taken off was.
+    const askedFor = (d) => Math.max(0, (Number(d.copies) || 0) - (d.why === 'removed' ? 0 : Number(d.left_out) || 0));
+    // {out, of} of a printed row, or null when its job says nothing of its copies (an older one).
+    function tallyOf(key) {
+        const job = jobOfRow(S.done.get(key));
+        const ds = copiesIn(job, key);
+        if (!ds.length) return null;
+        return { out: ds.reduce((n, d) => n + cameOut(job, d), 0), of: ds.reduce((n, d) => n + askedFor(d), 0) };
     }
 
     // The rows, grouped (Spools, Filaments, Places), each group in the queue's order, and a
@@ -246,12 +313,15 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return out;
     }
 
-    function markHtml(key, done) {
+    function markHtml(key, done, later) {
         let mark = null;
-        if (done) mark = { text: '✓ printed', tone: 'done' };
-        else {
+        if (done) {
+            const t = tallyOf(key);
+            mark = { text: t && t.out && t.out < t.of ? `✓ ${t.out} of ${t.of} printed` : '✓ printed', tone: 'done' };
+        } else {
             const job = typeof window.labelJobFor === 'function' ? window.labelJobFor(key) : null;
             if (job && job.mark) mark = job.mark;
+            else if (later) mark = { text: '⏳ waits for the next print', tone: 'wait' };
         }
         return mark ? `<span class="fcc-queue-mark" data-tone="${esc(mark.tone || '')}">${esc(mark.text)}</span>` : '';
     }
@@ -269,7 +339,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (view.gone) {
                 return `<span class="fcc-pq-line2 fcc-pq-warn">${esc(`${id} isn't in your locations file any more, so it prints nothing.`)}</span>`;
             }
-            return `<span class="fcc-pq-line2 fcc-pq-sum">${esc(view.summary || countWords(view.prints | 0))}</span>`;
+            // FCC couldn't read the locations file since: the last count it read, and why it may be
+            // out of date (the review of 70d.1: it read as if it were current).
+            const stale = typeof window.queueSetsUnread === 'function' ? window.queueSetsUnread() : '';
+            return `<span class="fcc-pq-line2 fcc-pq-sum">${esc(view.summary || countWords(view.prints | 0))}</span>`
+                + (stale ? `<span class="fcc-pq-line2 fcc-pq-warn">⚠️ ${esc(stale)}</span>` : '');
         }
         const slots = slotsOf(id);
         return `<span class="fcc-pq-line2 fcc-pq-sum">${esc(slots ? `Its label and its ${slots} slots' labels` : 'Its own label')}</span>`;
@@ -346,14 +420,16 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 
     function buttonsHtml(r, name, type) {
         if (r.done) {
-            const title = type === 'location' ? `Put ${name}'s labels back in the print queue, as they printed`
+            const t = type === 'location' ? tallyOf(r.key) : null;
+            const title = type === 'location'
+                ? `Put ${name}'s labels back in the print queue, ${t && t.out < t.of ? "the ones that didn't print too" : 'as they printed'}`
                 : `Put ${name}'s label back in the print queue, at ×1`;
             return `<button type="button" class="btn btn-sm btn-outline-light fcc-pq-again" data-pq-again="${esc(r.key)}"
                 title="${esc(title)}" aria-label="${esc(`Print ${name}'s ${type === 'location' ? 'labels' : 'label'} again`)}">↻ Print again</button>`;
         }
+        const off = `Take ${name}'s ${type === 'location' ? 'labels' : 'label'} off the print queue`;
         const remove = `<button type="button" class="btn btn-sm btn-outline-danger flex-shrink-0" data-queue-remove="1"
-            onclick="askRemoveFromQueue(${r.index}, this)" title="${esc(`Take ${name}'s label off the print queue`)}"
-            aria-label="${esc(`Take ${name}'s label off the print queue`)}">❌</button>`;
+            onclick="askRemoveFromQueue(${r.index}, this)" title="${esc(off)}" aria-label="${esc(off)}">❌</button>`;
         if (type !== 'location') return copiesHtml(r.item, name) + remove;
         // A place: its labels are chosen in its own window (Group 70d.2). One an older page
         // queued with no mode prints its own label and its slots' as one, at its copies.
@@ -362,8 +438,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             title="${esc(`Choose which of ${name}'s labels print, and how many`)}">✏️ Choose labels…</button>${remove}`;
     }
 
-    function rowHtml(r) {
+    function rowHtml(r, past) {
         const { key, item, done } = r;
+        const later = past.has(key);        // a ticked row past what one Print takes
         const type = typeOf(item);
         const name = nameOf(item);
         const held = !done && !!heldOf(key);
@@ -371,13 +448,15 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const picked = S.picked === key;
         const tick = done ? '<span class="fcc-pq-tick-gap" aria-hidden="true"></span>'
             : `<input type="checkbox" class="form-check-input fcc-pq-tick" data-pq-tick="${esc(key)}"${on ? ' checked' : ''}${held ? ' aria-disabled="true"' : ''}
-                aria-label="${esc(held ? `${name}: printing now, so Print leaves it out` : `Print ${name}'s ${type === 'location' ? 'labels' : 'label'}`)}"
-                title="${esc(held ? 'Printing now: Print leaves it out.' : 'Untick to leave it in the print queue for later.')}">`;
+                aria-label="${esc(held ? `${name}: in a print job, so Print leaves it out` : `Print ${name}'s ${type === 'location' ? 'labels' : 'label'}`)}"
+                title="${esc(held ? 'In a print job: Print leaves it out.'
+        : later ? `FCC prints ${MAX_PREVIEW} rows at a time: this one waits for the next print.`
+            : 'Untick to leave it in the print queue for later.')}">`;
         const pick = `<button type="button" class="fcc-pq-pick" data-pq-pick="${esc(key)}" aria-pressed="${picked ? 'true' : 'false'}"
             title="${esc(type === 'location' ? `Show ${name}'s labels` : `Show ${name}'s label`)}">${wordsHtml(item, key, done)}</button>`;
         const inline = picked && narrow() ? `<div class="fcc-pq-inline" data-pq-inline>${previewHtml(key, true)}</div>` : '';
         return `<li class="list-group-item fcc-queue-row" data-queue-key="${esc(key)}" data-pq-type="${esc(type)}"${done ? ' data-queue-done="1"' : ''}${picked ? ' data-pq-picked="1"' : ''}${held ? ' data-pq-held="1"' : ''}${!done && printsNothing(item) ? ' data-pq-nothing="1"' : ''}>
-            <div class="fcc-pq-row-main">${tick}<div class="fcc-pq-col">${pick}${markHtml(key, done)}</div>
+            <div class="fcc-pq-row-main">${tick}<div class="fcc-pq-col">${pick}${markHtml(key, done, later)}</div>
                 <div class="fcc-q-btnrow fcc-queue-hold">${buttonsHtml(r, name, type)}</div></div>${inline}
         </li>`;
     }
@@ -435,9 +514,10 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const aRow = a && list.contains(a) && a.closest ? a.closest('[data-queue-key]') : null;
         const keep = aRow ? { key: aRow.getAttribute('data-queue-key'), ctl: ctlOf(a, aRow) } : null;
         const parts = [];
+        const past = new Set(tickedKeys().slice(MAX_PREVIEW));
         groups.forEach(({ type, word, rows: rs }) => {
             parts.push({ id: `group:${type}`, html: `<li class="fcc-pq-group" role="presentation" data-pq-group="${type}">${esc(word)} (${rs.length})</li>` });
-            rs.forEach((r) => parts.push({ id: r.key, html: rowHtml(r) }));
+            rs.forEach((r) => parts.push({ id: r.key, html: rowHtml(r, past) }));
         });
         S.drawnByType = {};
         groups.forEach(({ type, rows: rs }) => { S.drawnByType[type] = rs.map((r) => r.key); });
@@ -476,6 +556,9 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
         paintTicks();
         paintPreview();
+        // Past MAX_PREVIEW rows, which of them are drawn moves with the ticks, the print jobs and
+        // the row picked.
+        if (queuedKeys().length > MAX_PREVIEW) askForMissing();
     }
 
     // An ID kept whole (fccKeepWhole) that is wider than its line breaks at its hyphens again,
@@ -495,9 +578,15 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 
     function paintTicks() {
         const held = heldKeys();
-        // A key a job held and holds no more stays unticked: Print never grows by itself.
-        S.wasHeld.forEach((k) => { if (!held.has(k) && !S.again.delete(k)) S.off.add(k); });
-        S.wasHeld = held;
+        // A key a job held and holds no more stays unticked: Print never grows by itself. Until the
+        // opening's first good read of the jobs the page knows only how they stood before: a job
+        // that failed while the window was closed left every row of it unticked as it opened (the
+        // review of 70d.1).
+        if (!S.awaitRead) {
+            const queued = new Set(queuedKeys());
+            S.wasHeld.forEach((k) => { if (!held.has(k) && !S.again.delete(k) && queued.has(k)) S.off.add(k); });
+            S.wasHeld = held;
+        }
         document.querySelectorAll('#queue-list-items [data-pq-tick]').forEach((c) => {
             const k = c.getAttribute('data-pq-tick');
             c.checked = !S.off.has(k) && !held.has(k);
@@ -506,7 +595,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         });
         const all = q('[data-pq-all]');
         if (all) {
-            const keys = drawnKeys().filter((k) => !held.has(k));
+            const keys = queuedKeys().filter((k) => !held.has(k));
             const on = keys.filter((k) => !S.off.has(k)).length;
             all.checked = !!keys.length && on === keys.length;
             all.indeterminate = on > 0 && on < keys.length;
@@ -520,18 +609,18 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     function paintSub() {
         const sub = q('[data-pq-sub]');
         if (!sub) return;
-        const keys = drawnKeys();
+        const keys = drawKeys();
         let tip = '';
-        const over = queuedKeys().length > MAX_PREVIEW
-            ? ` The print queue holds ${queuedKeys().length}: FCC draws ${MAX_PREVIEW} at a time, so Print prints the first ${MAX_PREVIEW}; print again for the rest.`
-            : '';
+        const wait = tickedKeys().length - MAX_PREVIEW;
+        let over = wait > 0
+            ? ` FCC prints ${MAX_PREVIEW} rows at a time: ${wait === 1 ? '1 more ticked row waits' : `${wait} more ticked rows wait`} for the next print.` : '';
         let words;
         if (!keys.length) words = 'Nothing to print.';
         else if (keys.some((k) => !S.cache.has(k)) && S.drawing.size) words = 'Drawing the labels as they print…';
         else {
             const held = heldKeys();
             const all = keys.flatMap(labelsOf);
-            const onLabels = keys.filter((k) => !S.off.has(k) && !held.has(k)).flatMap(labelsOf);
+            const onLabels = printKeys().flatMap(labelsOf);
             const allN = printCount(all);
             const onN = printCount(onLabels);
             // A label printed several times takes its tape that many times (Group 70b.6).
@@ -543,14 +632,22 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const tape = cm >= 100 ? `about ${(cm / 100).toFixed(1)} m of tape` : `about ${Math.max(1, Math.round(cm))} cm of tape`;
             const lead = `Plus the printer's blank lead-in${sizes > 1 ? ' (one for each label size when its helper prints through Windows)' : ''}.`;
             const heldN = printCount(keys.filter((k) => held.has(k)).flatMap(labelsOf));
-            if (!allN && S.drawError && keys.some((k) => !S.cache.has(k))) words = "The labels couldn't be drawn, so none can be printed yet.";
+            const undrawn = keys.filter((k) => !S.cache.has(k));
+            if (!allN && S.drawError && undrawn.length) words = "The labels couldn't be drawn, so none can be printed yet.";
             else if (!allN) words = 'Nothing to print.';
             else if (heldN === allN) words = allN === 1 ? 'The one label here is in a print job now.' : `All ${countWords(allN)} are in a print job now.`;
-            else if (onN === allN) { words = `${countWords(allN)}, ${tape}`; tip = lead; }
+            else if (queuedKeys().length > MAX_PREVIEW) {
+                // Not every row is drawn, so there is no count of them all to set it against.
+                words = onN ? `${countWords(onN)} ticked, ${tape}`
+                    : printKeys().length ? "The ticked labels aren't drawn yet." : 'No label is ticked: tick the ones to print.';
+                if (onN) tip = `${lead} The others stay in the print queue.`;
+            } else if (onN === allN) { words = `${countWords(allN)}, ${tape}`; tip = lead; }
             else if (onN) { words = `${onN} of ${countWords(allN)} ticked, ${tape}`; tip = `${lead} The others stay in the print queue.`; }
+            else if (printKeys().length) words = `${countWords(allN)} here.`;       // what is ticked isn't drawn yet
             else words = `None of the ${countWords(allN)} ticked: tick the ones to print.`;
+            if (allN && undrawn.length && !/drawn yet\.$/.test(words)) over = ` ${namesOf(undrawn)} ${undrawn.length === 1 ? "isn't" : "aren't"} drawn yet.${over}`;
         }
-        if (tip && over) words += '.';
+        if (over && !/[.!?…]$/.test(words)) words += '.';
         if (sub.title !== tip) sub.title = tip;
         if (sub.textContent === words + over) return;
         // The count stands out, the rest reads as the words beside it (only FCC's own numbers here).
@@ -566,7 +663,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
     function sync() {
         const go = q('[data-pq-print]');
         if (!go) return;
-        const keys = tickedKeys();
+        const keys = printKeys();
         const n = printCount(keys.flatMap(labelsOf));
         const text = n ? `🖨️ Print ${countWords(n)}` : '🖨️ Print';
         if (go.textContent !== text) go.textContent = text;
@@ -576,19 +673,22 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const off = S.busy || drawing || (!n && !goneOnly) || !S.printer;
         // aria-disabled, never disabled: the keyboard stays on it (a press does nothing).
         if (off) go.setAttribute('aria-disabled', 'true'); else go.removeAttribute('aria-disabled');
-        const allHeld = !!drawnKeys().length && heldKeys().size === drawnKeys().length;
+        const queued = queuedKeys().length;
+        const allHeld = !!queued && heldKeys().size === queued;
         go.title = S.busy ? 'Sending the labels to the printer…'
             : drawing ? 'Drawing the labels as they print…'
-            : (!drawnKeys().length ? 'Nothing to print yet.'
-                : (!n && !goneOnly ? (allHeld ? 'Every label here is being printed now.'
-                    : S.drawError && keys.some((k) => !S.cache.has(k)) ? "The labels couldn't be drawn yet." : 'Tick a label to print it.')
+            : (!queued ? 'Nothing to print yet.'
+                : (!n && !goneOnly ? (allHeld ? 'Every label here is in a print job now.'
+                    : keys.some((k) => !S.cache.has(k)) ? (S.drawError ? "The labels couldn't be drawn yet." : "The ticked labels aren't drawn yet.")
+                        : 'Tick a label to print it.')
                     : (!S.printer ? 'Pick a label printer first.' : 'Sends the ticked labels to the printer.')));
     }
 
     function say(text, tone) {
         const line = q('[data-pq-notice]');
         if (!line) return;
-        line.textContent = text || '';
+        // Said again only when it changed: a screen reader reads each change out.
+        if (line.textContent !== (text || '')) line.textContent = text || '';
         line.hidden = !text;
         if (tone) line.dataset.tone = tone; else delete line.dataset.tone;
     }
@@ -673,10 +773,11 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return shown;
     }
 
-    async function print() {
+    async function print(e) {
         const go = q('[data-pq-print]');
         if (!go || go.getAttribute('aria-disabled') === 'true' || S.busy || !S.printer) return;
-        if (tickedKeys().some((k) => S.drawing.has(k))) return;
+        const ticked = printKeys();
+        if (ticked.some((k) => S.drawing.has(k))) return;
         // The second press of a double press, after FCC refused the first as `changed` and the
         // labels were drawn again: nobody has read them yet.
         if (Date.now() - S.printPressAt < DOUBLE_PRESS_MS) return;
@@ -684,13 +785,18 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const j = J();
         if (!j) return;
         // The ticked keys FCC drew, and a key with no picture (its record is gone: FCC takes it
-        // off the print queue when the helper takes the job, as ever); never one a job holds.
-        const keys = tickedKeys().filter((k) => S.cache.has(k));
+        // off the print queue when the helper takes the job, as ever); never one a job holds. One
+        // FCC couldn't draw stays out, and is named once the others are sent.
+        const keys = ticked.filter((k) => S.cache.has(k));
+        const undrawn = ticked.filter((k) => !S.cache.has(k));
         const n = printCount(keys.flatMap(labelsOf));
         if (!keys.length || (!n && !keys.some((k) => { const c = S.cache.get(k) || {}; return c.gone || (c.set && c.set.gone); }))) return;
         const printer = S.printer;
         const pname = ((j.printers() || []).find((p) => p.id === printer) || {}).name || 'the label printer';
         const shown = shownOf(keys);
+        // Its job's line at the top moves the window's foot: the second press of a double click
+        // reaches nothing there (on a phone it pressed Multi-spool…: the review of 70d.1).
+        if (e && e.detail) shield();
         S.busy = true;
         sync();
         say(`Sending ${countWords(n)} to “${pname}”…`, 'busy');
@@ -698,7 +804,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         let answered = false;
         try {
             // In the look the window drew them in: FCC's Label look setting can have changed since.
-            const res = await post('/api/label_jobs', { printer, keys, shown, look: S.look || S.lookSeen || undefined }, PRINT_TIMEOUT_MS);
+            const res = await post('/api/label_jobs', { printer, keys, shown, look: S.look || S.lookNow || undefined }, PRINT_TIMEOUT_MS);
             answered = true;
             data = await res.json().catch(() => null);
         } catch (_) {
@@ -710,8 +816,17 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             keys.forEach((k) => S.again.delete(k));
             const clean = !(Array.isArray(data.not_queued) && data.not_queued.length)
                 && !(Array.isArray(data.in_job) && data.in_job.length);
-            toast(data.msg || `Sent to “${pname}”.`, clean ? 'success' : 'warning', clean ? 4000 : 7000);
-            say(clean ? '' : (data.msg || ''), 'warn');
+            // A ticked label FCC hasn't drawn (it couldn't, or it was queued a moment ago) is never
+            // left out unsaid (the review of 70d.1: a plain "2 labels sent", with #59 standing
+            // there ticked).
+            const left = undrawn.filter((k) => !!itemOf(k));
+            const leftWords = left.length ? `${namesOf(left)} ${left.length === 1 ? "wasn't" : "weren't"} sent: FCC hasn't drawn `
+                + `${left.length === 1 ? 'it yet. It stays' : 'them yet. They stay'} in the print queue.` : '';
+            const sent = data.msg || `Sent to “${pname}”.`;
+            const all = clean && !leftWords;
+            toast(leftWords ? `${sentence(sent)} ${leftWords}` : sent, all ? 'success' : 'warning', all ? 4000 : 7000);
+            say([clean ? '' : sent, leftWords].filter(Boolean).join(' '), 'warn');
+            S.drawFailed = clean ? leftWords : '';
             // The new jobs show at the top at once, and their labels are held by them.
             j.adopt(data.jobs);
             render();
@@ -768,27 +883,58 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         Array.from(S.cache.keys()).forEach((k) => { if (!S.done.has(k)) S.cache.delete(k); });
         S.keySeq.clear();
         S.drawing.clear();
+        S.undrawn.clear();
+        S.retrying.clear();
+        S.cantDraw = false;
     }
 
     function refreshSoon(ms) {
         clearTimeout(S.drawTimer);
-        S.drawTimer = setTimeout(() => { refresh(); }, ms == null ? 250 : ms);
+        S.drawTimer = setTimeout(() => { refresh(S.askedDraw); }, ms == null ? 250 : ms);
+    }
+
+    // The labels FCC couldn't draw are asked for again while the window is up: its words said to
+    // try again in a moment, and nothing did (the review of 70d.1: a window opened during a 3 s
+    // blip stayed blank, Print off). One asking at a time, DRAW_AGAIN_MS after the last answer
+    // (`window.fccLabelDrawAgainMs` when a number: the tests'), because each reads Spoolman's
+    // whole spool list; at once (`now`) when another drawing has just worked.
+    function drawAgainLater(now) {
+        if (!S.open || !S.undrawn.size || S.cantDraw || (S.againTimer && !now)) return;
+        clearTimeout(S.againTimer);
+        const ms = typeof window.fccLabelDrawAgainMs === 'number' ? window.fccLabelDrawAgainMs : DRAW_AGAIN_MS;
+        S.againTimer = setTimeout(() => {
+            S.againTimer = null;
+            const queued = new Set(queuedKeys());
+            S.undrawn.forEach((k) => { if (!queued.has(k)) S.undrawn.delete(k); });
+            if (!S.undrawn.size) drawnWell();
+            refresh(S.askedDraw, true);
+        }, now ? 0 : ms);
+    }
+
+    // No label here waits for a drawing any more: the words of the one that failed go.
+    function drawnWell() {
+        S.drawError = '';
+        const line = q('[data-pq-notice]');
+        if (S.drawFailed && line && line.textContent === S.drawFailed) say('');
+        S.drawFailed = '';
     }
 
     // `asked`: the window opened, a look picked, a refusal: Print has the keyboard once they are
-    // drawn. A label queued meanwhile is drawn without taking it.
-    async function refresh(asked) {
+    // drawn. A label queued meanwhile is drawn without taking it. `again`: the ones FCC couldn't
+    // draw, asked for by themselves (drawAgainLater), and any other asking leaves them to it.
+    async function refresh(asked, again) {
         if (!S.open) return;
-        const keys = drawnKeys();
-        const want = keys.filter((k) => { const c = S.cache.get(k); return !(c && c.sig === sigOf(k)) && !S.drawing.has(k); });
+        const want = drawKeys().filter((k) => !drawnAsNow(k) && !S.drawing.has(k) && !S.retrying.has(k)
+            && (again || !S.undrawn.has(k))).slice(0, MAX_PREVIEW);
         if (!want.length) { render(); return; }
         const seq = ++S.drawSeq;
         const sigs = new Map(want.map((k) => [k, sigOf(k)]));
-        want.forEach((k) => { S.drawing.add(k); S.keySeq.set(k, seq); });
-        S.drawError = '';
+        want.forEach((k) => { (S.undrawn.has(k) ? S.retrying : S.drawing).add(k); S.keySeq.set(k, seq); });
         render();
         const qs = want.map((k) => `key=${encodeURIComponent(k)}`).join('&');
-        const look = S.look ? `&look=${encodeURIComponent(S.look)}` : '';
+        // Every drawing of an opening is in one look: the one picked, else the one its first was
+        // drawn in (FCC's Label look setting may change meanwhile, and Print names one look).
+        const look = S.look || S.lookNow ? `&look=${encodeURIComponent(S.look || S.lookNow)}` : '';
         let data = null;
         let answered = false;
         try {
@@ -798,19 +944,25 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         } catch (_) {
             data = null;
         }
-        want.forEach((k) => { if (S.keySeq.get(k) === seq) S.drawing.delete(k); });
+        const mine = want.filter((k) => S.keySeq.get(k) === seq);
+        mine.forEach((k) => { S.drawing.delete(k); S.retrying.delete(k); });
         if (!S.open) return;
         if (data && data.success === true && Array.isArray(data.labels)) {
             // FCC's own look (the Label look setting) when the window named none.
+            if (!S.look && S.lookNow && data.look !== S.lookNow) {
+                // Two first drawings, and the setting changed between them: this one again.
+                S.askedDraw = S.askedDraw || !!asked;
+                refreshSoon(0);
+                return;
+            }
             if (data.look === 'r' || data.look === 'copy') {
                 S.lookSeen = data.look;
+                if (!S.look) S.lookNow = data.look;
                 const sel = q('[data-pq-look]');
                 if (sel && !S.look && document.activeElement !== sel) sel.value = data.look;
             }
-            // The words of a drawing that failed go with the next one that works.
-            const line = q('[data-pq-notice]');
-            if (S.drawFailed && line && line.textContent === S.drawFailed) say('');
-            S.drawFailed = '';
+            mine.forEach((k) => S.undrawn.delete(k));
+            if (!S.undrawn.size) drawnWell();
             const sets = data.sets && typeof data.sets === 'object' ? data.sets : {};
             const gone = Array.isArray(data.gone) ? data.gone : [];
             want.forEach((k) => {
@@ -825,17 +977,32 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             });
             // The stop line at the top can draw its picture now.
             if (J() && typeof J().repaint === 'function') J().repaint();
-        } else if (want.some((k) => S.keySeq.get(k) === seq)) {
-            S.drawError = (data && typeof data.msg === 'string' && data.msg)
-                || (answered ? "FCC's answer couldn't be read, so the labels couldn't be drawn. Close this window and open it again in a moment."
-                    : "FCC didn't answer, so the labels couldn't be drawn. Close this window and open it again in a moment.");
+        } else if (mine.length) {
+            const own = data && typeof data.msg === 'string' ? data.msg : '';
+            // FCC can't draw labels at all there (its drawing library is missing): asking again
+            // changes nothing.
+            S.cantDraw = !!data && data.error === 'labels_unavailable';
+            const why = own ? own.replace(/\s*Try again in a moment\.\s*$/, '')
+                : (answered ? "FCC's answer couldn't be read, so the labels couldn't be drawn." : "FCC didn't answer, so the labels couldn't be drawn.");
+            S.drawError = S.cantDraw ? why : `${sentence(why)} This window tries again by itself.`;
             S.drawFailed = S.drawError;
             say(S.drawError, 'warn');
+            mine.forEach((k) => S.undrawn.add(k));
+            S.askedDraw = S.askedDraw || !!asked;
         }
         render();
-        if (asked) focusPrint();
-        // A key that changed while it was being drawn is drawn again.
-        if (drawnKeys().some((k) => { const c = S.cache.get(k); return c && c.sig !== sigOf(k) && !S.drawing.has(k); })) refreshSoon();
+        if (S.undrawn.size) drawAgainLater(!!(data && data.success === true));
+        else {
+            if (asked) focusPrint();
+            S.askedDraw = false;
+        }
+        askForMissing();
+    }
+
+    // A row that has no drawing, or one of its labels as they were (its place changed while it
+    // was drawn; ticks moved in a print queue of more than MAX_PREVIEW): it is drawn now.
+    function askForMissing(ms) {
+        if (drawKeys().some((k) => !drawnAsNow(k) && !S.drawing.has(k) && !S.retrying.has(k) && !S.undrawn.has(k))) refreshSoon(ms);
     }
 
     // --- The preview of the row picked ----------------------------------------------------
@@ -864,12 +1031,13 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         return { id: type === 'filament' ? `filament #${key.slice(9)}` : `#${key.slice(6)}`, name };
     }
 
-    // How many of a printed row's label its job printed, or null when FCC doesn't say.
+    // How many of a printed row's label its job printed (0: none came out), or null when FCC
+    // doesn't say.
     function printedOf(key, lab) {
-        const job = J() ? J().jobs().find((x) => x && x.id === (S.done.get(key) || {}).jobId) : null;
+        const job = jobOfRow(S.done.get(key));
         if (!job) return null;
         const d = Array.isArray(job.done_copies) ? job.done_copies.find((x) => x && x.key === lab.key) : null;
-        if (d) return Number(d.printed) || null;
+        if (d) return cameOut(job, d);
         const l = (Array.isArray(job.labels) ? job.labels : []).find((x) => x && `${typeOf(x)}:${x.id}` === lab.key);
         return l ? (Number(l.copies) > 1 ? Number(l.copies) : 1) : null;
     }
@@ -910,6 +1078,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const mm = Number(lab.length_mm);
         const done = S.done.has(key);
         const n = done ? printedOf(key, lab) : copiesOfLabel(lab);
+        const didnt = done && n === 0;      // its job stopped before it
         const png = typeof lab.png === 'string' && PNG.test(lab.png) ? lab.png : '';
         const width = Number.isFinite(mm) && mm > 0 ? ` style="width:${(mm * MM_REM).toFixed(2)}rem"` : '';
         const img = png ? `<img src="data:image/png;base64,${png}" alt="${esc(`The label for ${cap.id}`)}"${width}>` : '';
@@ -927,7 +1096,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             + `${cap.name ? `<div class="fcc-pq-cap-name">${esc(cap.name)}</div>` : ''}`;
         // Under its own row on a phone, one line: the row over it names the label (Derek, 2026-12-23).
         const size = [Number.isFinite(mm) ? `${Math.round(mm)} mm` : '', n == null ? '' : `×${n}`].filter(Boolean).join(', ');
-        const oneLine = `<div class="fcc-pq-cap"><span class="fcc-pq-cap-one">${esc(`${done ? 'As it printed' : 'As it prints'}${size ? `: ${size}` : ''}${png ? '' : ` (${cap.id})`}`)}</span></div>`;
+        const said = didnt ? "Didn't print" : `${done ? 'As it printed' : 'As it prints'}${size ? `: ${size}` : ''}`;
+        const oneLine = `<div class="fcc-pq-cap"><span class="fcc-pq-cap-one">${esc(`${said}${png ? '' : ` (${cap.id})`}${didnt ? '.' : ''}`)}</span></div>`;
         const steps = labels.length > 1
             ? `<div class="fcc-pq-steps"><button type="button" class="btn btn-sm btn-outline-light" data-pq-step="-1" aria-label="The label before"${i === 0 ? ' aria-disabled="true"' : ''}>‹</button>`
               + `<span class="fcc-pq-step-n">${i + 1} of ${labels.length}</span>`
@@ -935,7 +1105,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             : '';
         const lookHint = type === 'location' && (S.look || S.lookSeen) === 'r'
             ? "<div class=\"fcc-pq-pv-hint\">Places and their slots print in today's look either way.</div>" : '';
-        const hint = inline ? '' : `<div class="fcc-pq-pv-hint">${esc(done ? 'As it printed.' : 'Exactly as it prints. Pick any row to see its labels.')}</div>`;
+        const hint = inline ? '' : `<div class="fcc-pq-pv-hint">${esc(didnt ? "Didn't print." : done ? 'As it printed.' : 'Exactly as it prints. Pick any row to see its labels.')}</div>`;
         return `<figure class="fcc-pq-pic${n === 0 ? ' fcc-pq-pic-zero' : ''}">${img}</figure>${inline ? oneLine : capHtml}`
             + notes.map((t) => `<div class="fcc-pq-pv-note">⚠️ ${esc(t)}</div>`).join('')
             + `${steps}${inline ? '' : lookHint}${hint}`;
@@ -1013,10 +1183,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (opened && e && e.detail) shield();
     }
 
-    // The labels a job printed of a place, {member: copies}, or null (printed whole).
+    // The labels a job was to print of a place, {counts: {member: copies}, missed: how many of them
+    // didn't come out}, or null (printed whole).
     function partsPrinted(job, id) {
         if (!job || !Array.isArray(job.labels)) return null;
-        const out = {};
+        const counts = {};
+        let missed = 0;
         let any = false;
         const dc = Array.isArray(job.done_copies) ? job.done_copies : null;
         job.labels.forEach((l) => {
@@ -1024,11 +1196,12 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             const p = K().partOf(`part:${l.id}`);
             if (!p || p.id !== String(id)) return;
             const d = dc ? dc.find((x) => x && x.key === `part:${l.id}`) : null;
-            const n = d && typeof d.printed === 'number' ? d.printed
+            const n = d && typeof d.printed === 'number' ? askedFor(d)
                 : (Number.isInteger(Number(l.copies)) && Number(l.copies) > 1 ? Number(l.copies) : 1);
-            if (n > 0) { out[p.member] = Math.min(MAX_COPIES, (out[p.member] || 0) + n); any = true; }
+            if (d) missed += Math.max(0, n - cameOut(job, d));
+            if (n > 0) { counts[p.member] = Math.min(MAX_COPIES, (counts[p.member] || 0) + n); any = true; }
         });
-        return any ? out : null;
+        return any ? { counts, missed } : null;
     }
 
     async function printAgain(key, btn) {
@@ -1047,8 +1220,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             return;
         }
         const id = String(item.id);
-        const job = J() ? J().jobs().find((x) => x && x.id === d.jobId) : null;
-        const parts = partsPrinted(job, id);
+        const parts = partsPrinted(jobOfRow(d), id);
         if (!parts) {
             // Printed whole (an older page's entry), or its job is gone: its window, as a plan.
             if (typeof window.openPlaceLabels === 'function') {
@@ -1056,8 +1228,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             }
             return;
         }
-        // Every label of the place (the plan's own list): the ones that printed at their count,
-        // the rest at ×0, so what goes back is what printed.
+        // Every label of the place (the plan's own list): the ones its job was to print at their
+        // count, the ones a stop left unprinted too, and the rest at ×0.
         let data = null;
         try {
             const res = await fetchT(`/api/label_sets/preview?id=${encodeURIComponent(id)}`, {}, 15000);
@@ -1074,7 +1246,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             return;
         }
         const counts = {};
-        data.members.forEach((m) => { if (m && m.key) counts[m.key] = Math.min(MAX_COPIES, parts[m.key] | 0); });
+        data.members.forEach((m) => { if (m && m.key) counts[m.key] = Math.min(MAX_COPIES, parts.counts[m.key] | 0); });
         const n = Object.values(counts).reduce((s, v) => s + v, 0);
         if (!n || typeof window.queueSend !== 'function') return;
         const lost = `FCC didn't answer, so ${id}'s labels may not be back in the print queue. Check this list before adding them again.`;
@@ -1087,7 +1259,8 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             say(words, 'warn');
             return;
         }
-        toast(`${id}'s ${countWords(n)} are back in the print queue, as they printed.`, 'success', 4000);
+        toast(`${id}'s ${countWords(n)} ${n === 1 ? 'is' : 'are'} back in the print queue, `
+            + `${parts.missed ? `the ${parts.missed === 1 ? 'one' : parts.missed} that didn't print too` : `as ${n === 1 ? 'it' : 'they'} printed`}.`, 'success', 4000);
     }
 
     // 🗑️ Clear asks first, opening on Cancel, its yes waiting out a double click (FCC's danger
@@ -1098,26 +1271,65 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         const its = items();
         if (!its.length) { toast('The print queue is empty already.', 'info', 4000); return; }
         if (typeof window.settingsDangerConfirm !== 'function') return;
-        const printing = its.some((i) => !!heldOf(keyOf(i)));
+        // The labels its question counts are the ones its yes takes off: one queued elsewhere while
+        // it is up stays (the review of 70d.1).
+        const keys = queuedKeys();
         asking = true;
         let yes = false;
         try {
             yes = await window.settingsDangerConfirm({
                 id: 'fcc-queue-clear-confirm', host: 'queueModal', arm: true,
-                title: 'Clear the print queue?',
-                lines: [
-                    its.length === 1 ? 'The one label in it leaves the print queue, and doesn\'t print.'
-                        : `All ${its.length} entries leave the print queue, and none of their labels print.`,
-                    printing ? 'A print job printing some of them now still prints the labels its printer has already.'
-                        : "A card's 🖨️ adds a label again.",
-                ],
-                yesLabel: 'Clear it',
+                title: 'Clear the print queue?', lines: clearLines(its), yesLabel: 'Clear it',
             });
         } finally {
             asking = false;
         }
-        if (yes) { if (typeof window.executeClearQueue === 'function') window.executeClearQueue(); return; }
+        if (yes) { if (typeof window.executeClearQueue === 'function') window.executeClearQueue(keys); return; }
         focus(btn && btn.isConnected ? btn : q('[data-pq-clear]'));
+    }
+
+    // How many labels a queued entry prints: a place's own count, or its label and its slots' for
+    // one queued whole (an older page's), its copies counted.
+    function labelsIn(item) {
+        if (typeOf(item) !== 'location') return K().copiesOfKey(keyOf(item));
+        const view = (window.labelSets || {})[String(item.id)];
+        if (item.mode) return view && typeof view === 'object' && !view.gone ? view.prints | 0 : 0;
+        return K().copiesOfKey(keyOf(item)) * (1 + slotsOf(item.id));
+    }
+
+    // What Clear does, in labels, and what the print jobs holding some of them print all the same
+    // (inv_label_print.js's fateOf, ❌'s question too). The review of 70d.1: over a job Windows had
+    // whole it said "none of their labels print", and a place's 5 labels were "the one label in it".
+    function clearLines(its) {
+        const total = its.reduce((n, i) => n + labelsIn(i), 0);
+        const fates = {};
+        its.forEach((i) => {
+            const f = J() && typeof J().fateOf === 'function' ? J().fateOf(keyOf(i)) : { kind: 'none', n: 0 };
+            // A place queued whole (an older page's) is one label to its job, and prints its slots' too.
+            const n = f.n && f.kind !== 'has' && f.kind !== 'starting' ? Math.max(f.n, i.mode ? 0 : labelsIn(i)) : f.n;
+            fates[f.kind] = (fates[f.kind] || 0) + n;
+        });
+        const some = ['windows', 'whole', 'has', 'starting', 'cancelling', 'unsure'].filter((k) => fates[k]);
+        const place = its.length === 1 && typeOf(its[0]) === 'location' ? String(its[0].id) : '';
+        const whose = place ? `${place}'s ` : '';
+        const all = total === 1 ? `${whose || 'The one '}label${whose ? '' : ' in it'} leaves the print queue`
+            : `${whose || 'All '}${countWords(total)} leave the print queue`;
+        if (!total) return ['Everything in it leaves the print queue. Nothing in it prints now.'];
+        const them = (n) => (n === 1 ? 'it' : 'them');
+        if (!some.length) {
+            return [`${all}, and ${total === 1 ? "doesn't print" : 'none of them prints'}.`,
+                place ? `🖨️ Print labels… in ${place}'s window adds ${them(total)} again.` : "A card's 🖨️ adds a label again."];
+        }
+        const verb = (n) => (n === 1 ? 'prints' : 'print');
+        const words = {
+            windows: (n) => `${countWords(n)} ${verb(n)} anyway: Windows has ${them(n)} already. Cancel that print job, at the top of the print queue, to stop ${them(n)}.`,
+            whole: (n) => `${countWords(n)} ${verb(n)} anyway: ${n === 1 ? 'its' : 'their'} printer's helper can't leave labels out of a print job.`,
+            has: (n) => `${countWords(n)} ${verb(n)} anyway: the printer has ${them(n)} already.`,
+            starting: () => 'A print job is starting now: its first labels may still print.',
+            cancelling: (n) => `${countWords(n)} may still print: ${n === 1 ? 'its' : 'their'} print job is being cancelled in Windows.`,
+            unsure: (n) => `${countWords(n)} may have printed already: answer that print job at the top of the print queue.`,
+        };
+        return [`${all}.`].concat(some.map((k) => words[k](fates[k])), total > some.reduce((n, k) => n + fates[k], 0) ? ["The others don't print."] : []);
     }
 
     // --- The dropdowns and the ticks ------------------------------------------------------
@@ -1143,17 +1355,23 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         if (t.matches('[data-pq-printer], [data-pq-look]')) { applySelect(t); return; }
         if (t.matches('[data-pq-tick]')) {
             const k = t.getAttribute('data-pq-tick');
-            // A label a job is printing now stays unticked (its title says why).
+            // A label in a print job stays unticked (its title says why).
             if (t.checked && heldOf(k)) { t.checked = false; return; }
             if (t.checked) S.off.delete(k); else S.off.add(k);
-            paintTicks();
+            ticksMoved();
             return;
         }
         if (t.matches('[data-pq-all]')) {
             S.off.clear();
-            if (!t.checked) drawnKeys().forEach((k) => S.off.add(k));
-            paintTicks();
+            if (!t.checked) queuedKeys().forEach((k) => S.off.add(k));
+            ticksMoved();
         }
+    }
+
+    // In a print queue of more than MAX_PREVIEW rows the ticks say which rows the next Print
+    // takes, so which are drawn and which wait.
+    function ticksMoved() {
+        if (queuedKeys().length <= MAX_PREVIEW) paintTicks(); else render();
     }
 
     function onClick(e) {
@@ -1180,7 +1398,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         }
         const ch = t.closest('[data-pq-choose]');
         if (ch) { choose(ch.getAttribute('data-pq-choose'), ch, e); return; }
-        if (t.closest('[data-pq-print]')) { print(); return; }
+        if (t.closest('[data-pq-print]')) { print(e); return; }
         const clr = t.closest('[data-pq-clear]');
         if (clr) { askClear(clr); }
     }
@@ -1262,8 +1480,15 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         S.look = null;
         S.busy = false;
         S.cache.clear();
+        S.lookNow = null;
         S.keySeq.clear();
         S.drawing.clear();
+        S.undrawn.clear();
+        S.retrying.clear();
+        S.askedDraw = false;
+        S.cantDraw = false;
+        clearTimeout(S.againTimer);
+        S.againTimer = null;
         S.drawSeq += 1;
         S.drawError = '';
         S.drawFailed = '';
@@ -1274,7 +1499,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
         S.placeOf = {};
         S.quietUntil = 0;
         S.printPressAt = 0;
-        S.jobsAtOpen = null;
+        S.openedAt = null;
         S.awaitRead = true;
         S.order = '';
         S.rowsHtml.clear();
@@ -1310,18 +1535,19 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             if (!e || !e.target || e.target.id !== 'queueModal') return;
             S.open = false;
             clearTimeout(S.drawTimer);
+            clearTimeout(S.againTimer);
             S.drawSeq += 1;
         });
         document.addEventListener('fcc:label-jobs-updated', () => { if (S.open) render(); });
-        // Each read of the print jobs: the printer's state, and the jobs that had ended when
-        // the window opened (the first good read after it opened).
+        // Each read of the print jobs: the printer's state, and FCC's clock as the window opened
+        // (at the first good read after it did).
         document.addEventListener('fcc:label-jobs-read', () => {
             if (!S.open) return;
             const j = J();
             let first = false;
             if (j && S.awaitRead && !j.readFailed() && j.printers() !== null) {
                 S.awaitRead = false;
-                S.jobsAtOpen = new Set(j.jobs().filter((x) => x && !OPEN_STATES.includes(x.state)).map((x) => x.id));
+                S.openedAt = typeof j.serverNow === 'function' ? j.serverNow() : null;
                 first = true;
             }
             paintPrinter();
@@ -1357,9 +1583,18 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
 
     window.fccPrintQueue = {
         isOpen: () => S.open,
-        redraw: () => { if (S.open) { render(); refreshSoon(); } },
+        redraw: () => {
+            if (!S.open) return;
+            // FCC couldn't draw labels at all: a change to the queue asks once more.
+            if (S.cantDraw) { S.cantDraw = false; S.undrawn.clear(); }
+            render();
+            refreshSoon();
+        },
         pictureOf,
         pick: (key) => { if (S.open) pick(String(key), { keep: true }); },
+        // The rows drawn ticked (📄 Export writes these), and the ones a print job holds.
+        tickedKeys: () => tickedKeys(),
+        heldKeys: () => Array.from(heldKeys()),
     };
 
     // --- Styles -------------------------------------------------------------------------------

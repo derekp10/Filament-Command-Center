@@ -1142,6 +1142,32 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             mark: _queueMark(j, d, mine),
         };
     };
+    // What becomes of a queued label's print job once the label leaves the print queue (❌'s and
+    // 🗑️ Clear's questions), as {kind, n: its labels, copies counted} (the review of 70d.1: each
+    // question knew part of it, and Clear said "none of their labels print" over a job Windows had
+    // whole):
+    //   none        no job holds it, or the job only waits for its printer: nothing of it prints
+    //   windows     Windows has the whole job: its labels print unless that job is cancelled
+    //   cancelling  a person cancelled that job already, and Windows may print it all the same
+    //   whole       its helper can't leave a label out of a job (an older one): its labels print
+    //   has         printed copy by copy: the n its printer has already print, and no more
+    //   starting    its helper has just taken the job, and its first labels may print
+    //   unsure      FCC can't tell whether it printed: it waits for the person's answer
+    function fateOf(key) {
+        const j = _openJobFor(key);
+        const d = j && j.state !== 'waiting' ? window.labelJobFor(key) : null;
+        if (!d) return { kind: 'none', n: 0 };
+        const n = Math.max(1, _num(d.copies) - _num(d.printed) - _num(d.left_out) - _num(d.taken_off));
+        if (j.state === 'unsure') return { kind: 'unsure', n };
+        if (_way(j) === 'commands' && _follows(j)) {
+            const has = Math.max(_num(d.finishing), d.flight ? 1 : 0);
+            return has ? { kind: 'has', n: has } : { kind: 'none', n: 0 };
+        }
+        if (_way(j) === 'commands') return _num(j.helper) >= 2 ? { kind: 'starting', n: 1 } : { kind: 'whole', n };
+        if (_way(j) === 'driver') return { kind: j.cancel_asked ? 'cancelling' : 'windows', n };
+        return { kind: 'whole', n };
+    }
+
     // Read the job list now (a copies change on a label a job holds moves the job's plan).
     window.readLabelJobs = () => _pollJobs();
 
@@ -1169,6 +1195,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         printers: () => (Array.isArray(_printers) ? _printers : null),
         jobs: () => (Array.isArray(_jobs) ? _jobs : []),
         readFailed: () => _readFailed,
+        // FCC's own clock at the last good read (seconds), or null: a job's done_at is on it.
+        serverNow: () => (typeof _serverNow === 'number' ? _serverNow : null),
+        fateOf: (key) => fateOf(key),
         startPrinter: (printers) => _startPrinter(Array.isArray(printers) ? printers : []),
         remember: (id) => _remember(id),
         helperState: (p) => helperState(p),

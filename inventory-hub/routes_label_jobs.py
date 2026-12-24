@@ -19,7 +19,6 @@ today's answer.
 
 Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
-import time
 
 from flask import request, jsonify, Response  # type: ignore
 
@@ -46,7 +45,7 @@ def _refused(e):
 
 def _answer(**body):
     body.setdefault("success", True)
-    body["server_now"] = time.time()
+    body["server_now"] = label_jobs._now()      # one clock with a job's done_at: the page compares them
     return jsonify(body)
 
 
@@ -303,16 +302,16 @@ def _take_job(printer, body):
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             if isinstance(e, label_render.Unavailable):
                 return jsonify({"success": False, "error": "labels_unavailable", "msg": words,
-                                "server_now": time.time()}), 503
+                                "server_now": label_jobs._now()}), 503
             if isinstance(e, label_sources.Unread):
                 return jsonify({"success": False, "error": "unread", "msg": words,
-                                "server_now": time.time()}), 502
+                                "server_now": label_jobs._now()}), 502
             # Anything else: in hub.log, as the words promise, and an answer in words (the
             # review of Group 70b: it was Flask's HTML 500, which the helper read as FCC not
             # answering, and hub.log had nothing).
             state.logger.exception(f"Labels: couldn't draw job {job['id']}'s labels")
             return jsonify({"success": False, "error": "draw_failed", "msg": words,
-                            "server_now": time.time()}), 500
+                            "server_now": label_jobs._now()}), 500
         if gone:
             job = label_jobs.drop_gone(printer, job["id"], gone)
             if job is None or job["state"] != "taken":
@@ -340,7 +339,7 @@ def _take_job(printer, body):
             words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             return jsonify({"success": False, "error": "unprintable", "msg": words,
-                            "server_now": time.time()}), 500
+                            "server_now": label_jobs._now()}), 500
         return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
     return _answer(printer=who, job=None, labels=[])
 

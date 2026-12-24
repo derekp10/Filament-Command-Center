@@ -268,7 +268,8 @@ return { said: said(), logs: logs() };
 """)
     words = "FCC didn't answer, so #57's label may not have another copy. Check the 🛒 Queue."
     assert res["said"] == [["⚠️ " + words, "warning", 7000]], res["said"]
-    assert res["logs"] == [["WARNING", "⚠️ Print Queue: " + words]], res["logs"]
+    # The Activity Log draws its lines as HTML: the page escapes its words there.
+    assert res["logs"] == [["WARNING", "⚠️ Print Queue: " + words.replace("'", "&#39;")]], res["logs"]
 
 
 def test_print_at_once_still_prints_each_press(tmp_path):

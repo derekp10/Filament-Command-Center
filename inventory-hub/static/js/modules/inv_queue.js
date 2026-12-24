@@ -532,7 +532,12 @@ window.openQueueModal = () => {
     _queueLive.clear();
     _fetchQueueLive();
     _loadSets();
-    if (modals.queueModal) modals.queueModal.show();
+    if (!modals.queueModal) return;
+    modals.queueModal.show();
+    // It opens under the pointer: the second press of a double click on 🛒 Queue reaches nothing
+    // (the review of 70d.1: on a phone it pressed a failed job's Send the job again, and beside
+    // the window on a desktop it closed it).
+    if (window.fccShieldNextPress) window.fccShieldNextPress();
 };
 
 // Group 70c (Derek, 2026-12-19: "Yes x on set asks first, opens cancel. We shoudl also
@@ -559,16 +564,22 @@ window.askRemoveFromQueue = async (index, btn) => {
         : [n > 1 ? `None of its ${n} copies will print.` : 'Its label won\'t print.',
            place ? `🖨️ Print labels… in ${name}'s window adds it again.` : 'Its card\'s 🖨️ adds it again.'];
     // A print job holding it prints what its printer has whatever the queue says (the review
-    // of the 70 series: the question said none of it would print).
-    const job = typeof window.labelJobFor === 'function' ? window.labelJobFor(key) : null;
-    if (job && job.state === 'taken' && job.way === 'driver') {
-        lines[0] = 'A print job is printing it through Windows, which has its labels already, so they print anyway: '
-            + 'Cancel that job, at the top of the print queue, to stop it.';
-    } else if (job && job.state === 'taken' && job.follows && Number(job.finishing) > 0) {
-        const f = Number(job.finishing);
-        lines[0] = `A print job is printing it now: the ${f === 1 ? 'label' : `${f} labels`} its printer has already `
-            + 'still print, and the rest won\'t.';
-    }
+    // of the 70 series: the question said none of it would print), by the job's state
+    // (inv_label_print.js's fateOf, 🗑️ Clear's question too).
+    const jobs = window.fccLabelJobs;
+    const fate = jobs && typeof jobs.fateOf === 'function' ? jobs.fateOf(key) : { kind: 'none', n: 0 };
+    const words = {
+        windows: () => 'A print job is printing it through Windows, which has its labels already, so they print anyway: '
+            + 'Cancel that job, at the top of the print queue, to stop it.',
+        whole: () => "A print job is printing it now, and its printer's helper can't leave labels out of a print job, so "
+            + `${fate.n === 1 ? 'it prints' : `its ${fate.n} labels print`} anyway.`,
+        has: () => `A print job is printing it now: the ${fate.n === 1 ? 'label' : `${fate.n} labels`} its printer has already `
+            + 'still print, and the rest won\'t.',
+        starting: () => 'A print job is starting on it now, so its first label may still print.',
+        cancelling: () => 'Its print job is being cancelled in Windows: it may still print.',
+        unsure: () => 'Its print job may have printed it already: answer that job at the top of the print queue.',
+    }[fate.kind];
+    if (words) lines[0] = words();
     _askingRemove = true;
     let yes = false;
     try {
@@ -609,13 +620,19 @@ window.removeFromQueue = (index, btn, named) => {
 };
 
 /* --- CLEAR --- (the window's 🗑️ Clear asks first: inv_print_queue.js) */
-window.executeClearQueue = () => {
-    labelQueue.forEach(i => _queueTakenOffHere.add(_queueKey(i)));
-    labelQueue.length = 0;
+// `keys`: the labels its question counted, and only those leave: one queued from elsewhere while
+// it was up stays (the review of 70d.1: it was cleared too, unsaid).
+window.executeClearQueue = (keys) => {
+    const off = new Set(Array.isArray(keys) ? keys.map(String) : labelQueue.map(_queueKey));
+    off.forEach(k => _queueTakenOffHere.add(k));
+    for (let i = labelQueue.length - 1; i >= 0; i--) {
+        if (off.has(_queueKey(labelQueue[i]))) labelQueue.splice(i, 1);
+    }
     window.updateQueueUI();
-    _queueOp('/api/state/queue/clear', {},
+    _queueOp('/api/state/queue/remove', { keys: Array.from(off) },
         "FCC didn't answer, so the print queue may not have been cleared. Check the 🛒 Queue.");
-    showToast("Queue Cleared");
+    const left = labelQueue.length;
+    showToast(left ? `Print queue cleared, but for ${left === 1 ? 'one label' : `${left} labels`} queued meanwhile.` : 'Queue Cleared');
 };
 
 // One send at a time (Group 62.3): the second press of a double click on 📄 Send, while
@@ -668,13 +685,27 @@ const _noAnswerWords = (mode, overwrite) => {
     const file = QUEUE_FILES[mode] || 'its file';
     const head = `FCC hasn't answered about the ${noun} labels yet: it may still be writing ${file}. Each label it writes leaves the queue by itself`;
     return overwrite
-        ? `${head}. With Overwrite on, the next send replaces ${file}, so print what it holds first.`
-        : `${head}, and sending again adds only the labels still in the queue.`;
+        ? `${head}. With Overwrite on, the next export replaces ${file}, so print what it holds first.`
+        : `${head}, and exporting again adds only the labels still in the queue.`;
 };
 
+// 📄 Export writes what the window shows ticked (the review of 70d.1: it wrote every label, and
+// took it off the queue, though each tick says it leaves one in the queue for later and the line
+// over the list says the others stay). A label a print job holds is drawn unticked, and stays.
 window.printQueueCSV = () => {
     if (labelQueue.length === 0 || _queueSending) return;
     if (_queueClock() - _queueSentAt < QUEUE_RESEND_MS) return;
+    const view = window.fccPrintQueue;
+    const ticked = view && typeof view.tickedKeys === 'function' && view.isOpen() ? new Set(view.tickedKeys()) : null;
+    if (ticked && !ticked.size) {
+        const held = typeof view.heldKeys === 'function' ? view.heldKeys().length : 0;
+        if (held >= labelQueue.length) {
+            showToast('Every label here is in a print job, so there is nothing to export. Cancel the job at the top first, then tick its labels.', 'warning', 7000);
+        } else {
+            showToast('Nothing is ticked, so nothing was exported: tick the labels to export.', 'info', 4000);
+        }
+        return;
+    }
     _queueSending = true;
     _paintSendButton(true);
     const overwrite = document.getElementById('chk-overwrite-csv').checked;
@@ -682,7 +713,7 @@ window.printQueueCSV = () => {
     const byKind = { spool: [], filament: [], location: [] };
     labelQueue.forEach(i => {
         const kind = i.type || 'spool';
-        if (byKind[kind]) byKind[kind].push(i.id);
+        if (byKind[kind] && (!ticked || ticked.has(_queueKey(i)))) byKind[kind].push(i.id);
     });
 
     // FCC reads each label from Spoolman before it writes (up to 3 s each), so a send
@@ -962,7 +993,7 @@ const _queueOp = (path, body, failWords, how) => {
             console.warn('Queue change failed', e);
             if (failWords) {
                 showToast(`⚠️ ${failWords}`, 'warning', 7000);
-                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${failWords}`, 'WARNING');
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${_queueEsc(failWords)}`, 'WARNING');
             }
             return null;
         })

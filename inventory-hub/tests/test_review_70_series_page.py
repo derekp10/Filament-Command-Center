@@ -74,8 +74,7 @@ def test_x_on_a_label_a_print_job_holds_says_what_still_prints(board):
     _read_queue(page, "spool:57")
     open_queue(page, 1)
     spool = row("spool:57")
-    page.evaluate("""() => { window.labelJobFor = (k) => (k === 'spool:57'
-        ? { state: 'taken', way: 'driver', follows: false, finishing: 0, mark: null } : null); }""")
+    page.evaluate("() => { window.fccLabelJobs.fateOf = () => ({ kind: 'windows', n: 1 }); }")
     page.locator(spool + " [data-queue-remove]").click()
     page.wait_for_selector(REMOVE_CONFIRM + " [data-dc='yes']")
     text = page.locator(REMOVE_CONFIRM).inner_text()
@@ -85,8 +84,7 @@ def test_x_on_a_label_a_print_job_holds_says_what_still_prints(board):
     page.keyboard.press("Escape")
     page.wait_for_selector(REMOVE_CONFIRM, state="detached")
     page.wait_for_timeout(750)                      # past the last press's shield
-    page.evaluate("""() => { window.labelJobFor = (k) => (k === 'spool:57'
-        ? { state: 'taken', way: 'commands', follows: true, finishing: 2, mark: null } : null); }""")
+    page.evaluate("() => { window.fccLabelJobs.fateOf = () => ({ kind: 'has', n: 2 }); }")
     page.locator(spool + " [data-queue-remove]").click()
     page.wait_for_selector(REMOVE_CONFIRM + " [data-dc='yes']")
     text = page.locator(REMOVE_CONFIRM).inner_text()

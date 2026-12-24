@@ -294,11 +294,11 @@
         lines: [
             'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
             'Pick a row to see its labels, exactly as they print: on the right, or under the row on a phone. ‹ and › step through a place\'s labels. A note says when a label\'s words only just fit, or a character prints as ?. A row says when its label won\'t print.',
-            'Each row has a tick: 🖨️ Print sends the ticked ones to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers), and the rest stay for later. Look: New look or Today\'s templates, for this print.',
+            'Each row has a tick: 🖨️ Print and 📄 Export take the ticked rows, and the rest stay for later. Print sends them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers). Look: New look or Today\'s templates, for this print.',
             '− and + set how many copies of a label print, up to 10, and ❌ takes a label off after asking. A place\'s ✏️ Choose labels… opens its own window, to choose which of its labels print and how many.',
-            'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label being printed has no tick: Print leaves it out.',
+            'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label in a print job has no tick: Print leaves it out.',
             'A 🖨️ on a spool or filament adds its label here, or prints it at once when the setting above says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
-            '📄 Export writes the labels into the CSV files P-touch Editor prints from, one each for spools, filament swatches and places. Overwrite on: each file holds only this batch. Off: the batch is added after what each file holds.',
+            '📄 Export writes the ticked labels into the CSV files P-touch Editor prints from (one each for spools, swatches and places), and takes them off the queue. Overwrite on: each file holds only this batch. Off: the batch is added after what it holds.',
             '🗑️ Clear takes every label off after asking (a copy being printed still finishes). 🧵 Multi-spool… offers every spool of each filament you have more than one of. A label queued here is also in the 🏷️ Label Backlog until its new label is scanned.',
         ],
         sections: [{
@@ -320,7 +320,7 @@
                 'Each label starts at its default: its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
                 'The labels follow the locations file: a place added inside it later joins them.',
                 'A print job stopped inside a place\'s labels keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.',
-                '↻ Print again on a place puts it back as it printed: the labels that printed, at their counts.',
+                'A place stopped part-way reads ✓ 2 of 4 printed, and its preview says which didn\'t print. ↻ Print again puts it back with the counts it was printed with, those labels too.',
             ],
         }, {
             title: '🖨️ Print jobs',

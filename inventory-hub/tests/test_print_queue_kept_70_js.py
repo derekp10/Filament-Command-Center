@@ -170,7 +170,8 @@ return { posts: posts(), fcc: fcc(), queue: queue() };
 """, fcc_queue=[S57])
     assert res["posts"] == [["/api/state/queue/add", {"items": [S58]}],
                             ["/api/state/queue/remove", {"keys": ["spool:57"]}],
-                            ["/api/state/queue/clear", {}]], res["posts"]
+                            # Clear takes the labels its question counted (the review of 70d.1).
+                            ["/api/state/queue/remove", {"keys": ["spool:58"]}]], res["posts"]
     assert res["fcc"] == [] and res["queue"] == []
 
 

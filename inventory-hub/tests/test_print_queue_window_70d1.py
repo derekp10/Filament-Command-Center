@@ -372,7 +372,7 @@ def test_a_label_a_job_held_and_holds_no_more_stays_unticked(isolated_page):
     page = queue_page(isolated_page, [S57, S58], jobs=[_job("j1", "waiting")])
     page.wait_for_selector(row("spool:57") + "[data-pq-held]")
     assert _ticks(page) == {"spool:57": False, "spool:58": True}
-    _fcc_says(page, [_job("j1", "cancelled", done_at=999)])
+    _fcc_says(page, [_job("j1", "cancelled", done_at=1001)])
     page.wait_for_selector(row("spool:57") + ":not([data-pq-held])")
     assert _ticks(page) == {"spool:57": False, "spool:58": True}
     assert page.locator(GO).inner_text() == "🖨️ Print 1 label"
@@ -470,7 +470,7 @@ def test_a_printed_row_stays_in_its_place_until_the_window_closes(isolated_page)
     page.wait_for_selector(row("spool:57") + "[data-queue-done]")
     assert keys_drawn(page) == ["spool:57", "spool:58", "spool:59"]
     ended = _follows("j1", [S57, S58], [{"key": "spool:57", "printed": 1}, {"key": "spool:58", "printed": 1}],
-                     st="printed", done_at=999)
+                     st="printed", done_at=1001)
     _fcc_says(page, [ended])
     _fcc_queue(page, [S59])
     page.wait_for_selector(row("spool:58") + "[data-queue-done]")
@@ -500,7 +500,7 @@ def _printed_page(isolated_page, item, labels, job_labels, sets=None, more=()):
     page.wait_for_selector(row(key) + "[data-pq-held]")
     _fcc_says(page, [_follows("j1", job_labels, [{"key": f"{lb['type']}:{lb['id']}", "copies": lb.get("copies", 1),
                                                   "printed": lb.get("copies", 1)} for lb in job_labels],
-                              st="printed", done_at=999)])
+                              st="printed", done_at=1001)])
     _fcc_queue(page, list(more))
     page.wait_for_selector(row(key) + "[data-queue-done]")
     return page
@@ -574,7 +574,7 @@ def test_clear_asks_first_opening_on_cancel_and_cancel_changes_nothing(isolated_
     page.locator(CLEAR).click()
     _asked(page, CLEAR_CONFIRM)
     text = page.locator(CLEAR_CONFIRM).inner_text()
-    assert "Clear the print queue?" in text and "All 3 entries leave the print queue" in text
+    assert "Clear the print queue?" in text and "All 3 labels leave the print queue, and none of them prints." in text
     page.keyboard.press("Enter")
     page.wait_for_selector(CLEAR_CONFIRM, state="detached")
     assert keys_drawn(page) == ["spool:57", "spool:58", "location:SHELF-1"]
@@ -599,7 +599,9 @@ def test_clears_yes_empties_the_queue_and_a_double_click_on_clear_never_reaches_
     page.keyboard.press("Enter")                                  # a key's press never waits
     page.wait_for_function("() => window.__serverQueue.length === 0")
     page.wait_for_function("(s) => document.querySelectorAll(s).length === 0", arg=ROWS)
-    assert [r["u"] for r in reqs(page, "POST", "/api/state/queue")] == ["/api/state/queue/clear"]
+    # The labels its question counted, and no other (the review of 70d.1).
+    assert [(r["u"], r["body"]) for r in reqs(page, "POST", "/api/state/queue")] == [
+        ("/api/state/queue/remove", {"keys": ["spool:57", "spool:58"]})]
     assert "Your print queue is empty." in page.locator(WINDOW).inner_text()
     assert page.locator(SUB).inner_text() == "Nothing to print." and _off(page)
     page.locator(CLEAR).click()                                   # nothing to ask about
@@ -846,7 +848,7 @@ def test_a_label_its_job_left_out_never_reads_printed(isolated_page):
     page.wait_for_function("(s) => document.querySelectorAll(s).length === 1", arg=ROWS)
     _fcc_says(page, [_follows("j1", [S57, S58], [{"key": "spool:57", "printed": 1},
                                                  {"key": "spool:58", "left_out": 1, "why": "removed"}],
-                              st="printed", done_at=999)])
+                              st="printed", done_at=1001)])
     _fcc_queue(page, [])
     page.wait_for_selector(row("spool:57") + "[data-queue-done]")
     assert keys_drawn(page) == ["spool:57"]
@@ -876,7 +878,7 @@ def test_a_printed_row_keeps_its_place_when_the_queue_is_read_before_the_jobs(is
     page.evaluate("(j) => { window.__ans.jobs = { network: true, status: 200, body: window.__ans.jobs.body }; }", None)
     _fcc_queue(page, [S58])
     page.evaluate("() => { window.__ans.jobs.network = false; }")
-    _fcc_says(page, [dict(job, state="printed", done_at=999, can_cancel=False)])
+    _fcc_says(page, [dict(job, state="printed", done_at=1001, can_cancel=False)])
     page.wait_for_selector(row("spool:57") + "[data-queue-done]")
     assert keys_drawn(page) == ["spool:57", "spool:58"]
     no_errors(page)
@@ -1063,7 +1065,7 @@ def test_a_printed_row_keeps_the_picture_it_printed_with_through_a_look_change(i
     page = queue_page(isolated_page, [S57, S58], labels=[_lab("spool:57"), _lab("spool:58", qr="ID:58")])
     _fcc_says(page, [_job("j1", "taken")])
     _fcc_queue(page, [S58])
-    _fcc_says(page, [_job("j1", "printed", done_at=999)])
+    _fcc_says(page, [_job("j1", "printed", done_at=1001)])
     page.wait_for_selector(again("spool:57"))
     page.locator(LOOK).select_option("copy")
     drawn(page)
@@ -1079,7 +1081,7 @@ def test_a_label_put_back_and_printed_again_by_a_job_that_is_stopped_comes_back_
     page = queue_page(isolated_page, [S57, S58], labels=[_lab("spool:57"), _lab("spool:58", qr="ID:58")])
     _fcc_says(page, [_job("j1", "taken")])
     _fcc_queue(page, [S58])
-    _fcc_says(page, [_job("j1", "printed", done_at=999)])
+    _fcc_says(page, [_job("j1", "printed", done_at=1001)])
     page.locator(again("spool:57")).click()
     page.wait_for_selector(tick("spool:57"))
     assert _ticks(page) == {"spool:57": True, "spool:58": True}
@@ -1089,7 +1091,7 @@ def test_a_label_put_back_and_printed_again_by_a_job_that_is_stopped_comes_back_
     page.wait_for_selector(GO + ":not([aria-disabled])")
     page.locator(GO).click()
     page.wait_for_selector(row("spool:57") + "[data-pq-held]")
-    _fcc_says(page, [_job("j2", "cancelled", done_at=1000)])
+    _fcc_says(page, [_job("j2", "cancelled", done_at=1001)])
     page.wait_for_selector(row("spool:57") + ":not([data-pq-held])")
     assert _ticks(page) == {"spool:57": False, "spool:58": False}
     no_errors(page)

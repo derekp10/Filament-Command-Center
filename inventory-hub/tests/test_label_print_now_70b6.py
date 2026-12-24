@@ -347,6 +347,7 @@ def test_the_help_says_the_setting(isolated_page):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser)" in js
     # The ticks (Group 70d.1: each queued row's own, in the window that prints them).
-    assert ("Each row has a tick: 🖨️ Print sends the ticked ones to the label printer chosen above (set one up in "
-            "⚙️ Settings, under 🏷️ Label Printers), and the rest stay for later.") in js
+    # Export takes them too since the review of 70d.1.
+    assert ("Each row has a tick: 🖨️ Print and 📄 Export take the ticked rows, and the rest stay for later. Print sends "
+            "them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers).") in js
     assert json.dumps("CMD:") not in js

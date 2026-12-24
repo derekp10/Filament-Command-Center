@@ -190,7 +190,7 @@ return { queue: queue(), toasts: toasts(), hidden: __rec.hidden,
     # writes off its queue itself, so the resend adds only what is still queued. (It said to
     # look in the file, which a slow send hadn't written yet, and the resend added it all twice.)
     spool_words = ("FCC hasn't answered about the spool labels yet: it may still be writing "
-                   "labels_spool.csv. Each label it writes leaves the queue by itself, and sending "
+                   "labels_spool.csv. Each label it writes leaves the queue by itself, and exporting "
                    "again adds only the labels still in the queue.")
     assert {"msg": "⚠️ " + spool_words, "type": "warning", "duration": 7000} in res["toasts"]
     assert {"msg": "⚠️ Print Queue: " + spool_words, "level": "WARNING"} in res["logs"]
@@ -205,7 +205,7 @@ return { toasts: toasts() };
 """, {"spool": "reject"}, queue=[{"id": 57, "type": "spool"}])
     assert res["toasts"] == [{"msg": "⚠️ FCC hasn't answered about the spool labels yet: it may still be "
                                      "writing labels_spool.csv. Each label it writes leaves the queue by "
-                                     "itself. With Overwrite on, the next send replaces labels_spool.csv, so "
+                                     "itself. With Overwrite on, the next export replaces labels_spool.csv, so "
                                      "print what it holds first.", "type": "warning", "duration": 7000}]
 
 

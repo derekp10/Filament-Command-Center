@@ -106,7 +106,8 @@ def test_print_sends_the_keys_it_drew_to_this_browsers_printer(isolated_page):
     # Its helper hasn't asked since FCC started: said, and printing is still allowed.
     assert "hasn't asked FCC for work since FCC started" in page.locator(STATE).inner_text()
     _makes(page)
-    # A label queued a moment ago, not drawn yet, is left for the next print.
+    # A label queued a moment ago, not drawn yet, is left for the next print, and named (the
+    # review of 70d.1: "4 labels sent", and nothing said of it).
     page.evaluate("() => window.labelQueue.push({ id: 99, type: 'spool', display: '#99' })")
     page.locator(GO).click()
     _wait_toasts(page, 1)
@@ -116,7 +117,8 @@ def test_print_sends_the_keys_it_drew_to_this_browsers_printer(isolated_page):
         {"printer": "p2", "keys": ["spool:57", "spool:58", "location:SHELF-1"],
          "shown": {"spool:57": 1, "spool:58": 1, "location:SHELF-1": 1}}]
     assert page.evaluate("localStorage.getItem('fcc.labels.printer')") == "p2"
-    assert _toasts(page) == [("4 labels sent to “Computer room”.", "success", 4000)]
+    assert _toasts(page) == [("4 labels sent to “Computer room”. #99 wasn't sent: FCC hasn't drawn it yet. "
+                              "It stays in the print queue.", "warning", 7000)]
     # The window stays up: the job shows at its top at once, and its labels are left out of
     # the next print, #99 waiting for it.
     assert page.locator(WINDOW).is_visible()
@@ -797,6 +799,6 @@ def test_a_list_fcc_couldnt_read_says_so_with_try_again(settings):
 def test_the_help_words_name_no_scan_code_and_the_queue_help_names_print(settings):
     js = (MODULES / "help_texts.js").read_text(encoding="utf-8")
     assert "key: 'print-queue'" in js and "match: { modal: 'queueModal' }" in js
-    assert "🖨️ Print sends the ticked ones to the label printer chosen above" in js
+    assert "🖨️ Print and 📄 Export take the ticked rows" in js
     assert "key: 'label-print'" not in js, "the old print window's help went with it"
     assert json.dumps("CMD:") not in js
