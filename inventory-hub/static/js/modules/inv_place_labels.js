@@ -857,21 +857,31 @@
             tell(w, words, !data);
             return;
         }
-        if (spools.length && typeof window.flagQueuedLabels === 'function') window.flagQueuedLabels(spools);
+        // What FCC's queue took: a spool's label it held already stays as it was, and a queue that is
+        // full takes no more (the review of 70d.1: all of them were said as added either way).
+        const has = (list, key) => Array.isArray(list) && list.includes(key);
+        const copies = (list) => list.reduce((s, it) => s + (it.copies || 1), 0);
+        const placeIn = placeN > 0 && has(data.added, `location:${root.id}`);
+        const fresh = spools.filter((it) => has(data.added, `spool:${it.id}`));
+        const already = spools.filter((it) => has(data.already, `spool:${it.id}`));
+        const added = (placeIn ? placeN : 0) + copies(fresh);
+        const out = total - added - copies(already);
+        const full = out > 0 ? `The print queue is full, so ${added || already.length ? `${labels(out)} of ${w.id}'s` : what} ${out === 1 ? "wasn't" : "weren't"} added.` : '';
+        if (fresh.length && typeof window.flagQueuedLabels === 'function') window.flagQueuedLabels(fresh);
+        if (!added && full && !already.length) { tell(w, full); return; }
         if (_w === w) close();
         if (now && typeof window.labelPrintKeys === 'function') {
-            const keys = (placeN ? [`location:${root.id}`] : []).concat(spools.map((it) => `spool:${it.id}`));
+            const keys = (placeIn ? [`location:${root.id}`] : []).concat(fresh.concat(already).map((it) => `spool:${it.id}`));
+            if (full) { toast(full, 'warning', 7000); logLine(full); }
             window.labelPrintKeys(keys, what, `${w.id}'s`);
             return;
         }
-        // What FCC's queue took: a spool's label it held already stays as it was.
-        const already = spools.filter((it) => (data.already || []).includes(`spool:${it.id}`));
-        const added = total - already.reduce((s, it) => s + (it.copies || 1), 0);
         const had = already.length ? ` ${join(already.slice(0, 3).map((it) => `#${it.id}'s`)
             .concat(already.length > 3 ? [`${already.length - 3} more`] : []))} ${already.length === 1 ? 'was' : 'were'} in it already.` : '';
-        const full = data.refused > 0 ? ` ${labels(data.refused)} didn't fit: the print queue is full.` : '';
-        if (!added) toast(`${what} ${total === 1 ? 'is' : 'are'} in the print queue already.`, 'info', 4000);
-        else toast(`Added ${w.id}'s ${labels(added)} to the print queue.${had}${full}`, full ? 'warning' : 'success', full ? 7000 : 4000);
+        const words = added ? `Added ${w.id}'s ${labels(added)} to the print queue.${had}${full ? ` ${full}` : ''}`
+            : (full || `${what} ${total === 1 ? 'is' : 'are'} in the print queue already.`);
+        toast(words, full ? 'warning' : (added ? 'success' : 'info'), full ? 7000 : 4000);
+        if (full) logLine(words);
     }
 
     // --- presses -----------------------------------------------------------------------------------

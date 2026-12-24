@@ -622,6 +622,32 @@ def test_a_label_another_print_job_has_is_said_and_not_counted(board):
     no_errors(page)
 
 
+def test_a_full_print_queue_never_reads_as_added(board, monkeypatch):
+    page = board.page
+    put("spool:200")
+    monkeypatch.setattr(print_queue_store, "MAX_ITEMS", 1)
+    place_open(page)
+    place_press(page, "[data-pl-add]")
+    _notice_has(page, "The print queue is full, so SHELF-1's 4 labels weren't added.")
+    assert queued() == {"spool:200": 1} and page.locator(PLACE).count() == 1
+    monkeypatch.setattr(print_queue_store, "MAX_ITEMS", 2)       # room for the place alone
+    _spools(board, "SHELF-1-S1", [101])
+    place_press(page, "[data-pl-cancel]")
+    place_closed(page)
+    page.wait_for_timeout(720)
+    place_open(page)
+    page.wait_for_selector(f"{PLACE} [data-pl-spools]")
+    place_press(page, "[data-pl-spools]")
+    place_press(page, '[data-pl-spadd="SHELF-1-S1"]')
+    place_press(page, "[data-pl-add]")
+    place_closed(page)
+    _said(page, "to the print queue.")
+    assert toasts(page)[-1] == ("Added SHELF-1's 4 labels to the print queue. The print queue is full, so 1 label of SHELF-1's "
+                                "wasn't added.", "warning")
+    assert queued() == {"spool:200": 1, "location:SHELF-1": 1}
+    no_errors(page)
+
+
 def test_added_labels_are_counted_as_fccs_queue_took_them(board):
     page = board.page
     put("spool:101", 3)
