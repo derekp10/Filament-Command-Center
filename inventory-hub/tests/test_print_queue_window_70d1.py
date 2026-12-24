@@ -277,6 +277,7 @@ def test_on_a_phone_a_picked_rows_labels_open_under_it_and_close_again(isolated_
     page.locator(pick("spool:57")).click()                        # one row's at a time
     assert page.locator(INLINE).count() == 1
     assert _pictured(page, row("spool:57") + " [data-pq-inline]") == "#57"
+    page.wait_for_timeout(750)                                    # not a double tap's second press
     page.locator(pick("spool:57")).click()
     assert page.locator(INLINE).count() == 0
     _double_click(page, pick("spool:58"))                         # a double tap opens it, once
@@ -580,6 +581,7 @@ def test_clear_asks_first_opening_on_cancel_and_cancel_changes_nothing(isolated_
     assert keys_drawn(page) == ["spool:57", "spool:58", "location:SHELF-1"]
     assert reqs(page, "POST", "/api/state/queue") == []
     assert page.evaluate("document.activeElement.hasAttribute('data-pq-clear')")
+    page.wait_for_timeout(750)                                    # not a double Enter's second press
     page.keyboard.press("Enter")                                  # asked again, Escape is Cancel, the window stays
     _asked(page, CLEAR_CONFIRM)
     page.keyboard.press("Escape")
