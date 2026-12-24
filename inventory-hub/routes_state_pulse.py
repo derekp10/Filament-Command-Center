@@ -338,11 +338,16 @@ def _plan_refusal(lid, what):
 
 @app.route('/api/state/queue/counts', methods=['POST'])
 def api_state_queue_counts():
-    """A place's window sets the counts of a queued place's labels (Group 70d.2: its − and +,
-    Only its own label, Leave these out, Back to the defaults): {key: "location:SHELF-1",
-    counts: {member: n}}, each n a whole number from 0 to MAX_COPIES, the rest of its labels
-    left as they are. Answers the queue, its sets, `prints` (how many labels the place prints
-    now) and `what` ('changed' or 'same'); 404 not_queued for a place the queue doesn't hold."""
+    """A place's window sets the counts of a queued place's labels (Group 70d.2: Only its own
+    label, Leave these out, Back to the defaults; its − and + step one label, the copies
+    route's `member`): {key: "location:SHELF-1", counts: {member: n}}, each n a whole number
+    from 0 to MAX_COPIES, the rest of its labels left as they are. Answers the queue, its sets,
+    `prints` (how many labels the place prints now), `what` ('changed' or 'same') and `changed`:
+    each label whose count moved, {member: {count, printing, printing_way, printing_follows,
+    printing_state, printing_helper}}, the copies answers' word of the open print job holding it
+    (the review of 70d.1: a label set to ×0 while Windows printed it printed all the same,
+    unsaid). 404 not_queued for a place the queue doesn't hold, 404 `gone` for one it holds that
+    left the locations file."""
     body = _queue_body()
     key = body.get('key') if body is not None else None
     wanted = body.get('counts') if body is not None else None
@@ -355,17 +360,30 @@ def api_state_queue_counts():
     if _whole_in_job(f"location:{lid}"):
         return _printing_whole(f"location:{lid}")
     try:
-        what, prints = label_sets.set_counts(lid, wanted)
+        what, prints, changed = label_sets.set_counts(lid, wanted)
     except label_sets.Unread as e:
         return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
     except ValueError:
         return jsonify({"success": False, "error": "bad_counts",
                         "msg": f"Each count is a whole number from 0 to {print_queue_store.MAX_COPIES}."}), 400
-    if what is None:
-        items, rev = print_queue_store.snapshot()
-        return jsonify({"success": False, "error": "not_queued",
-                        "msg": f"{lid} isn't in the print queue any more.", "queue": items, "rev": rev}), 404
-    return _queue_answer(key=key, what=what, prints=prints)
+    if what is None or what == 'gone':
+        return _no_such_label(lid, what)
+    return _queue_answer(key=key, what=what, prints=prints, changed={
+        m: dict(_printing_of(label_sets.part_key(lid, m)), count=n) for m, n in changed.items()})
+
+
+def _no_such_label(lid, what=None, member=None):
+    """A count change on a place that can't take it, 404 with the queue: one the print queue
+    doesn't hold, one it holds that the locations file no longer does (`what` 'gone'), or a
+    label the place no longer has."""
+    items, rev = print_queue_store.snapshot()
+    if what == 'gone':
+        error, msg = "gone", f"{lid} isn't in the locations file any more, so none of its labels print."
+    elif member is not None:
+        error, msg = "not_queued", f"{label_sets.member_word(member)} isn't one of {lid}'s labels any more."
+    else:
+        error, msg = "not_queued", f"{lid} isn't in the print queue any more."
+    return jsonify({"success": False, "error": error, "msg": msg, "queue": items, "rev": rev}), 404
 
 
 @app.route('/api/state/queue/remove', methods=['POST'])
@@ -481,10 +499,11 @@ def _set_step(key, entry, member, more, n):
     except label_sets.Unread as e:
         return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
     if got is None:
-        items, rev = print_queue_store.snapshot()
-        return jsonify({"success": False, "error": "not_queued",
-                        "msg": f"{label_sets.member_word(member)} isn't one of {lid}'s labels any more.",
-                        "queue": items, "rev": rev}), 404
+        try:
+            gone = label_sets.read()[0].row(lid) is None
+        except label_sets.Unread:
+            gone = False
+        return _no_such_label(lid, 'gone' if gone else None, member)
     before, now = got
     return _queue_answer(member=member, count=now, at_most=more > 0 and before >= most,
                          at_least=more < 0 and before + more < 0,

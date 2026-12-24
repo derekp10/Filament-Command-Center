@@ -20,10 +20,12 @@ Hermetic, the page and the server together, as test_location_label_sets_page_70c
 page modules in `isolated_page`, whose fetch reaches FCC's REAL routes (the queue, the label
 sets, a place's contents) through Flask's test client, on the made-up places of
 test_location_label_sets_70c.py. The label printers' list and a print job's answer are answered
-in the page, as test_label_print_page_70b.py does. So it runs under --offline.
+in the page, as test_label_print_page_70b.py does; a label's picture is a made-up PNG. So it
+runs under --offline.
 """
 from __future__ import annotations
 
+import base64
 from types import SimpleNamespace
 
 import pytest
@@ -37,6 +39,7 @@ from print_queue_page_harness import (GLOBAL_CSS, MODULES, PRINTERS, QUEUE_MODUL
 from test_location_label_sets_70c import client, places, queue  # noqa: F401  (fixtures)
 
 W = "#fcc-place-labels"
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 # The harness's fetch to FCC's real routes, a place's contents forwarded too,
 # and the label printers' list and a print job answered in the page.
@@ -91,10 +94,15 @@ def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
 
     page = isolated_page
     page.expose_function("__fccServer", flask_server(client))
+    page.route("**/api/labels/preview.png*", lambda route: route.fulfill(
+        status=200, content_type="image/png", body=PNG))
     page.set_content(server_page_html())
+    page.evaluate("() => { const b = document.createElement('base'); b.href = 'http://fcc.test/'; document.head.prepend(b); }")
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     page.evaluate(FETCH)
-    page.evaluate(LABEL_JOBS, _job("j1", "waiting", labels=[{"id": "SHELF-1", "type": "location", "display": "Shelf"}]))
+    page.evaluate(LABEL_JOBS, _job("j1", "waiting", labels=[
+        {"id": f"SHELF-1|{m}", "type": "part", "display": m} for m in (
+            "location:SHELF-1-S1", "location:BOX-1", "slot:BOX-1:1", "slot:BOX-1:2", "location:SHELF-1-S2")]))
     for name in QUEUE_MODULES:
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     page.evaluate("() => { window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms }); }")
@@ -393,8 +401,9 @@ def test_a_queued_place_opens_live_each_change_goes_to_fcc_at_once_and_done_clos
     assert page.locator(f"{W} [data-pl-add]").count() == 0 and page.locator(f"{W} [data-pl-cancel]").count() == 0
     _step(page, "location:SHELF-1-S2")
     page.wait_for_function("() => window.labelSets['SHELF-1'].prints === 6")
-    assert _posts(page, "/api/state/queue/counts") == [{"key": "location:SHELF-1",
-                                                       "counts": {"location:SHELF-1-S2": 2}}]
+    # One more of what FCC holds, never the count this page drew (the review of 70d.1).
+    assert _posts(page, "/api/state/queue/copies") == [{"key": "location:SHELF-1", "member": "location:SHELF-1-S2", "add": 1}]
+    assert _posts(page, "/api/state/queue/counts") == []
     assert _counts("SHELF-1")["location:SHELF-1-S2"] == 2
     assert _n(page, "location:SHELF-1-S2") == "×2"
     _press(page, "[data-pl-defaults]")

@@ -281,6 +281,12 @@ SET_STEPS = [
                                                  "counts": {}}]}, None),
     ("POST", "/api/state/queue/counts", {"key": "location:SHELF-1-S2", "counts": {"location:SHELF-1-S2": 1}}, None),
     ("UNREAD", False),
+    # A place the queue holds that the locations file doesn't (deleted since; an older page's
+    # add takes any place): its counts and its − / + say so, not "not in the print queue".
+    ("POST", "/api/state/queue/add", {"items": [{"id": "OLD-1", "type": "location", "display": "Old"}]}, None),
+    ("POST", "/api/state/queue/counts", {"key": "location:OLD-1", "counts": {"location:OLD-1": 1}}, None),
+    ("POST", "/api/state/queue/copies", {"key": "location:OLD-1", "member": "location:OLD-1", "add": 1}, None),
+    ("POST", "/api/state/queue/remove", {"keys": ["location:OLD-1"]}, None),
     ("POST", "/api/state/queue/remove", {"keys": ["location:BOX-1"]}, None),
     ("GET", "/api/state/queue/sets", None, None),
 ]

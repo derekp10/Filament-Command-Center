@@ -165,8 +165,8 @@ def test_a_spool_fcc_couldnt_read_writes_no_spool_label_and_keeps_them_all(clien
     assert body["written"] == [] and body["gone"] == []
     assert body["unread"] == [{"id": 58, "why": how}]
     assert body["msg"] == (f"Couldn't read spool #58 from Spoolman ({how}), so no spool labels "
-                           f"were written. They stay in the queue: send again in a moment, or take "
-                           f"#58 off the queue to send the rest.")
+                           f"were written. They stay in the queue: export again in a moment, or take "
+                           f"#58 off the queue to export the rest.")
     # Reading stops at the first label it couldn't read: #60 is never asked for.
     assert _spool_gets(sm) == ["/api/v1/spool/57", "/api/v1/spool/58"]
     # Overwrite on, and still nothing written: the file is as it was.
@@ -276,7 +276,7 @@ def test_a_locations_file_fcc_couldnt_read_writes_no_location_label(client, out,
     assert body["success"] is False and body["written"] == []
     assert [u["id"] for u in body["unread"]] == ["SHELF-1", "BOX-2"]
     assert body["msg"] == ("Couldn't read the locations file, so no location labels were written. "
-                           "They stay in the queue: send again in a moment.")
+                           "They stay in the queue: export again in a moment.")
     assert not (out / "labels_locations.csv").exists()
     assert any(t[1] == "WARNING" and "Couldn't read the locations file" in t[0] for t in logs)
 
@@ -362,7 +362,7 @@ def test_append_checks_every_file_before_writing_any(client, out, sm, monkeypatc
     assert body["written"] == []
     assert main.read_text(encoding="utf-8") == "LocationID,Name,Cleaned_Name,QR_Code\nOLD,Old,Old,LOC:OLD\n"
     assert body["msg"] == ("slots_to_print.csv is locked: P-touch or another program has it open, so "
-                           "no location labels were written. Close it there, then send again.")
+                           "no location labels were written. Close it there, then export again.")
     assert body["files"] == [{"name": "slots_to_print.csv", "written": False}]
     assert any(t[1] == "ERROR" and "slots_to_print.csv is locked" in t[0] for t in logs)
 
@@ -390,7 +390,7 @@ def _hold_at_replace(monkeypatch, name):
 
 
 HELD_SLOTS = ("slots_to_print.csv is locked: P-touch or another program has it open, so no "
-              "location labels were written. Close it there, then send again.")
+              "location labels were written. Close it there, then export again.")
 
 
 def test_overwrite_puts_back_the_file_written_before_a_held_one(client, out, sm, monkeypatch):

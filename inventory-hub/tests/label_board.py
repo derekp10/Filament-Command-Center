@@ -12,9 +12,12 @@ A test imports what it needs, the fixtures included:
   somewhere: `file_spool(board, 57, "SHELF-1-S1")`.
 - `put` queues a label in FCC's print queue; `read` has the page read the queue, the places and
   the print jobs, as its own polls do.
-- `make`, `take`, `word`, `report` are what a print and its printer's helper do: a job made, the
-  helper taking it, its word as it prints, and how the job ended. Each moves FCC's clock on by a
-  second, so a job always ends after what came before it.
+- `make`, `hello`, `take`, `word`, `report` are what a print and its printer's helper do: a job
+  made, the helper saying it is there, taking the job, its word as it prints, and how the job
+  ended. Each but `hello` moves FCC's clock on by a second, so a job always ends after what came
+  before it.
+- `place_open`, `place_press`, `place_step`, `place_n`, `place_foot`, `place_notice`: a place's
+  window (`PLACE`), its label pictures drawn by FCC's real preview routes.
 
 Written for the review of Group 70d (2026-12-24), from its reviewers' own probes.
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -42,6 +46,9 @@ ROWS = [
     {"LocationID": "SHELF-1-S2", "Name": "Middle", "Type": "Section", "parent_id": "SHELF-1"},
     {"LocationID": "SHELF-1-S3", "Name": "Bottom", "Type": "Section", "parent_id": "SHELF-1"},
 ]
+
+
+PLACE = "#fcc-place-labels"
 
 
 def _filament(fid):
@@ -100,7 +107,10 @@ def board(isolated_page, client, queue, records, clock, monkeypatch):
     page = isolated_page
     page.set_default_timeout(15_000)
     page.expose_function("__fccServer", flask_server(client))
+    page.route("**/api/labels/preview.png*", lambda route: _picture(client, route))
     page.set_content(server_page_html())
+    # The page has no address of its own (about:blank), so its pictures get one.
+    page.evaluate("() => { const b = document.createElement('base'); b.href = 'http://fcc.test/'; document.head.prepend(b); }")
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     # The print jobs' own routes, Export, Settings' printers and a place's contents reach FCC too.
     fetch = SERVER_FETCH.replace(r"label_jobs(\?|$)", r"label_jobs|print_batch_csv|label_printers|get_contents")
@@ -114,6 +124,12 @@ def board(isolated_page, client, queue, records, clock, monkeypatch):
     made = client.post("/api/label_printers", json={"name": "Computer room"})
     assert made.status_code == 200, made.get_json()
     return SimpleNamespace(page=page, client=client, printer=made.get_json()["printer"], clock=clock, records=records)
+
+
+def _picture(client, route):
+    url = urlsplit(route.request.url)
+    r = client.get(f"{url.path}?{url.query}")
+    route.fulfill(status=r.status_code, content_type=r.mimetype, body=r.data)
 
 
 # --- what a person's page does ------------------------------------------------------------------
@@ -191,6 +207,43 @@ def preview_walk(page):
         nxt.click()
 
 
+# --- a place's window -------------------------------------------------------------------------
+
+def place_open(page, lid="SHELF-1"):
+    """🖨️ Print labels… in the location window, on the place `lid`; its labels drawn."""
+    page.evaluate("(l) => { document.getElementById('manage-loc-id').value = l; }", lid)
+    page.click("#manage-print-labels")
+    page.wait_for_function("(s) => !!document.querySelector(s + ' [data-pl-main]')", arg=PLACE)
+
+
+def place_press(page, sel):
+    page.click(f"{PLACE} {sel}")
+
+
+def place_step(page, key, step=1):
+    place_press(page, f'[data-pl-step="{step}"][data-pl-key="{key}"]')
+
+
+def place_n(page, key):
+    """The count under a label's picture ("×1"), or None while it isn't drawn."""
+    return page.evaluate("""([s, k]) => {
+        const b = Array.from(document.querySelectorAll(s + ' [data-pl-step="1"]')).find((x) => x.getAttribute('data-pl-key') === k);
+        return b ? b.closest('figure').querySelector('.fcc-pl-n').textContent : null; }""", [PLACE, key])
+
+
+def place_foot(page):
+    return page.inner_text(f"{PLACE} .fcc-pl-total")
+
+
+def place_notice(page):
+    """The words on its line, '' while it says nothing."""
+    return page.evaluate("(s) => { const n = document.querySelector(s + ' [data-pl-notice]'); return !n || n.hidden ? '' : n.textContent; }", PLACE)
+
+
+def place_closed(page):
+    page.wait_for_function("(s) => !document.querySelector(s)", arg=PLACE)
+
+
 # --- what a printer's helper does ----------------------------------------------------------------
 
 def _auth(board):
@@ -203,6 +256,12 @@ def make(board, *keys):
     r = board.client.post("/api/label_jobs", json={"printer": board.printer["id"], "keys": list(keys)})
     assert r.status_code == 200, r.get_json()
     return r.get_json()["jobs"]
+
+
+def hello(board, says=""):
+    """The helper says it is there (`says`: why its printer isn't ready)."""
+    r = board.client.post("/api/label_jobs/hello", json={"printer_says": says}, headers=_auth(board))
+    assert r.status_code == 200, r.get_json()
 
 
 def take(board, commands=True, helper=2):

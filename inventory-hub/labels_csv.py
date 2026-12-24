@@ -622,7 +622,7 @@ def _print_batch(data, reserved=None):
             if why_unread:
                 unread.append(([rid for key in order for rid in sent_as[key]], why_unread))
                 msg = ("Couldn't read the locations file, so no location labels were written. "
-                       "They stay in the queue: send again in a moment.")
+                       "They stay in the queue: export again in a moment.")
                 state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
                 return _answer(False, msg)
             # 28.A8 — case-insensitive LocationID key access. One row stored with
@@ -737,11 +737,11 @@ def _print_batch(data, reserved=None):
             if how == "its record couldn't be made into a label":
                 msg = (f"Couldn't make {_KIND_ENTITY.get(mode, 'filament')} #{what}'s label from its record, so no "
                        f"{noun} labels were written. They stay in the queue: take #{what} off the queue "
-                       f"to send the rest.")
+                       f"to export the rest.")
             else:
                 msg = (f"Couldn't read {_KIND_ENTITY.get(mode, 'filament')} #{what} from Spoolman ({how}), so no "
-                       f"{noun} labels were written. They stay in the queue: send again in a moment, or take "
-                       f"#{what} off the queue to send the rest.")
+                       f"{noun} labels were written. They stay in the queue: export again in a moment, or take "
+                       f"#{what} off the queue to export the rest.")
             state.add_log_entry(f"⚠️ Label CSV ({state.esc(filename)}): {state.esc(msg)}", "WARNING", "ffaa00")
             if gone_words:
                 msg += " " + gone_words
@@ -888,7 +888,7 @@ def _print_batch(data, reserved=None):
         files.append({"name": locked_name, "written": False})
         files.extend({"name": n, "written": True} for n in kept)
         lock_msg = (f"{locked_name} is locked: P-touch or another program has it open, so no {noun} "
-                    f"labels were written. Close it there, then send again.")
+                    f"labels were written. Close it there, then export again.")
         if kept:
             lock_msg = (f"{locked_name} is locked: P-touch or another program has it open. "
                         + _kept_words(kept, noun, overwrite, locked_name))

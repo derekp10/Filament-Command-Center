@@ -2236,8 +2236,8 @@ def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID
                                  "printed again.")
                 _save_jobs()
                 _log(f"🖨️ Label printer “{pname}” printed {_count_labels(job['labels'])}: "
-                     f"{state.esc(_names(job['labels']))}. Its helper said so after you pressed Print again, so "
-                     f"they aren't printed again.", "SUCCESS", "00ff00")
+                     f"{state.esc(_names(job['labels']))}. Its helper said so after you pressed Send the job "
+                     f"again, so they aren't printed again.", "SUCCESS", "00ff00")
                 return public(job), removed
         elif job["state"] == "waiting" and attempt > 0 and printed is True:
             # A person pressed Print again on the job FCC was unsure of, and its helper's
@@ -2250,8 +2250,8 @@ def report(printer, jid, attempt, printed, words="", pages=None, printing=UNSAID
                              "printed again.")
             _save_jobs()
             _log(f"🖨️ Label printer “{pname}” printed {_count_labels(job['labels'])}: "
-                 f"{state.esc(_names(job['labels']))}. Its helper said so after you pressed Print again, so they "
-                 f"aren't printed again.{_left_words(left)}", "SUCCESS", "00ff00")
+                 f"{state.esc(_names(job['labels']))}. Its helper said so after you pressed Send the job again, "
+                 f"so they aren't printed again.{_left_words(left)}", "SUCCESS", "00ff00")
             return public(job), removed
         if job["state"] not in ("taken", "unsure"):
             if follows:
@@ -2479,8 +2479,8 @@ def again(jid):
         job = _job_or_refuse(jid)
         if job["state"] not in ("failed", "cancelled", "unsure"):
             raise Refused("not_again", _cant_words(job, "printed again"), 409)
-        _printer_or_refuse(job["printer"], "its labels are still in the print queue: print them from "
-                                           "🖨️ Print labels… on another printer.")
+        _printer_or_refuse(job["printer"], "its labels are still in the print queue: pick another printer at "
+                                           "the top of 🛒 Queue and print them from there.")
         if not print_queue_store.readable():
             raise Refused("queue_unread", QUEUE_UNREAD_AGAIN_WORDS, 503)
         # A copy whose every picture is out printed: it leaves the print queue now, once, and

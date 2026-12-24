@@ -115,7 +115,7 @@ CONFIG_SCHEMA = [
                "and colour told apart by size and weight. Today's templates: a copy of the "
                "P-touch labels, with their boxes and captions. Location and slot labels always "
                "print as today's templates. Labels already printed scan the same either way, "
-               "and 📄 Send to P-Touch is unchanged."),
+               "and 📄 Export in 🛒 Queue writes P-touch's files as before."),
     Field("fcc.weighEntry.defaultMode", "Default weigh-in mode", "select", "additive",
           section="client", scope="client",
           choices=["gross", "net", "additive", "set_used"],
@@ -204,7 +204,8 @@ CONFIG_SCHEMA = [
           section="client", scope="client",
           choices=["Add the label to the print queue", "Print the label at once"],
           help="What a spool or filament card's 🖨️ does, and the spool and filament windows' "
-               "➕ Queue Label and the location window's 🖨️ Print Location Label. Add the label "
+               "➕ Queue Label; in the window a place's 🖨️ Print labels… opens, which of its two "
+               "buttons is the main one. Add the label "
                "to the print queue: it waits in 🛒 Queue, to print several in one go (each print "
                "starts with a short blank piece of tape). Print the label at once: it prints "
                "straight away on this browser's label printer (the one it last printed on from "

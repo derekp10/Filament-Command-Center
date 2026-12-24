@@ -444,14 +444,16 @@
     [data-ls-kinds] .fcc-ls-kind { flex-direction:column; align-items:stretch; gap:.3rem; }
     [data-ls-kinds] .fcc-ls-pick { display:flex; justify-content:flex-end; }
 }
-.fcc-ls-panel { background:#181818; color:#fff; border:1px solid #6c757d; border-radius:6px; width:46rem;
+/* Its own window only: the Stop question's panel has the same class (inv_label_print.js), and this
+   cut it at 88% of the screen with no way to scroll it (the review of 70d.1). */
+#fcc-label-set-kinds .fcc-ls-panel { background:#181818; color:#fff; border:1px solid #6c757d; border-radius:6px; width:46rem;
     max-width:94vw; max-height:88vh; display:flex; flex-direction:column; }
-.fcc-ls-head { display:flex; align-items:center; gap:.5rem; padding:.5rem .75rem; background:#1a1a1a;
+#fcc-label-set-kinds .fcc-ls-head { display:flex; align-items:center; gap:.5rem; padding:.5rem .75rem; background:#1a1a1a;
     border-bottom:1px solid #6c757d; }
-.fcc-ls-title { color:#6edff6; font-weight:700; flex:1; }
-.fcc-ls-head .fcc-help-corner { position:static; }
-.fcc-ls-body { padding:.5rem .75rem; overflow-y:auto; min-height:0; }
-.fcc-ls-panel-foot { display:flex; justify-content:flex-end; padding:.5rem .75rem; border-top:1px solid #333; }
+#fcc-label-set-kinds .fcc-ls-title { color:#6edff6; font-weight:700; flex:1; }
+#fcc-label-set-kinds .fcc-ls-head .fcc-help-corner { position:static; }
+#fcc-label-set-kinds .fcc-ls-body { padding:.5rem .75rem; overflow-y:auto; min-height:0; }
+#fcc-label-set-kinds .fcc-ls-panel-foot { display:flex; justify-content:flex-end; padding:.5rem .75rem; border-top:1px solid #333; }
 #edit-label-set .fcc-ls-ed-note { color:#ced4da; font-size:var(--fcc-fs-small); }
 `;
     function _ensureStyle() {

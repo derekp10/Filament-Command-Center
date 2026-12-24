@@ -105,7 +105,7 @@ FILAMENT_UNREAD = {"success": False, "written": [], "count": 0, "file": "labels_
 LOCATIONS_LOCKED = {"success": False, "locked": True, "written": [], "count": 0, "file": "labels_locations.csv",
                     "gone": [], "unread": [], "files": [{"name": "labels_locations.csv", "written": False}],
                     "msg": "labels_locations.csv is locked: P-touch or another program has it open, so no "
-                           "location labels were written. Close it there, then send again."}
+                           "location labels were written. Close it there, then export again."}
 
 
 def _all_written(mode, ids):

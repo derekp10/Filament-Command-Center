@@ -1383,6 +1383,17 @@ def own_the_queue(page, initial=()):
                     "msg": f"Every one of {lid}'s labels is at ×0, so nothing was added."}, 400
         return None
 
+    def no_such_label(route, lid, what=None, member=None):
+        # routes_state_pulse._no_such_label.
+        if what == "gone":
+            error, msg = "gone", f"{lid} isn't in the locations file any more, so none of its labels print."
+        elif member is not None:
+            error, msg = "not_queued", f"{_ls.member_word(member)} isn't one of {lid}'s labels any more."
+        else:
+            error, msg = "not_queued", f"{lid} isn't in the print queue any more."
+        reply(route, {"success": False, "error": error, "msg": msg, "queue": list(held["queue"]), "rev": rev()},
+              status=404)
+
     def set_step(route, k, entry, member, more, n):
         # routes_state_pulse._set_step, on this queue.
         most = _pqs.MAX_COPIES
@@ -1424,9 +1435,7 @@ def own_the_queue(page, initial=()):
             change, got = built
             what, _entry = change_location(k, change)
         if what is None:
-            reply(route, {"success": False, "error": "not_queued",
-                          "msg": f"{_ls.member_word(member)} isn't one of {lid}'s labels any more.",
-                          "queue": list(held["queue"]), "rev": rev()}, status=404)
+            no_such_label(route, lid, "gone" if tree.row(lid) is None else None, member)
             return
         before, now = got["v"]
         answer(route, member=member, count=now, at_most=more > 0 and before >= most,
@@ -1560,12 +1569,11 @@ def own_the_queue(page, initial=()):
                               "msg": f"Each count is a whole number from 0 to {_pqs.MAX_COPIES}."}, status=400)
                 return
             what, _entry = change_location(k, change)
-            if what is None:
-                reply(route, {"success": False, "error": "not_queued",
-                              "msg": f"{lid} isn't in the print queue any more.",
-                              "queue": list(held["queue"]), "rev": rev()}, status=404)
+            if what is None or what == "gone":
+                no_such_label(route, lid, what)
                 return
-            answer(route, key=k, what=what, prints=got.get("prints"))
+            answer(route, key=k, what=what, prints=got.get("prints"),
+                   changed={m: dict(_NO_JOB, count=c) for m, c in (got.get("changed") or {}).items()})
         elif path.endswith("/api/state/queue/remove"):
             keys = data.get("keys") if data is not None else None
             if not isinstance(keys, list):

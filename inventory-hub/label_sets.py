@@ -761,33 +761,42 @@ def plan(lid, display, wanted):
 
 
 def counts_change(lid, wanted, tree, sett):
-    """What a place's window does to a place in the queue (Group 70d.2: a − or +, Only its
-    own label, Leave these out, Back to the defaults), the pure half conftest's stand-in
-    queue runs too: (change, got), the labels `wanted` names set to its counts and the rest
-    left as they are; `got["prints"]`. A place not queued: what None. Raises ValueError."""
+    """What a place's window does to a place in the queue (Group 70d.2: Only its own label,
+    Leave these out, Back to the defaults), the pure half conftest's stand-in queue runs too:
+    (change, got), the labels `wanted` names set to its counts and the rest left as they are;
+    `got["prints"]`, and `got["changed"]`: {member: its count now} of the labels whose count
+    moved. A place not queued: what None; one queued that the locations file no longer holds:
+    'gone' (the review of 70d.1: it read as not queued). Raises ValueError."""
     ms = members(tree, lid)
     want = _wanted_counts(ms, wanted)
     got = {}
 
     def change(item):
-        if item is None or not ms:
+        if item is None:
             return item, None
+        if not ms:
+            return item, "gone"
         item = _with_mode(item, tree, ms, sett)
         base = defaults(item, tree, ms, sett)
-        new = dict(item, counts=_changed_counts(item, dict(counts(item, tree, ms, sett), **want), base))
-        got["prints"] = sum(counts(new, tree, ms, sett).values())
+        before = counts(item, tree, ms, sett)
+        new = dict(item, counts=_changed_counts(item, dict(before, **want), base))
+        after = counts(new, tree, ms, sett)
+        got["prints"] = sum(after.values())
+        got["changed"] = {k: n for k, n in after.items() if n != before[k]}
         return new, ("changed" if new != item else "same")
 
     return change, got
 
 
 def set_counts(lid, wanted):
-    """counts_change on FCC's queue: (what, prints), `what` 'changed', 'same', or None when
-    the queue holds no entry of `lid`. Raises Unread, ValueError."""
+    """counts_change on FCC's queue: (what, prints, changed), `what` 'changed', 'same', 'gone'
+    (queued, and no longer in the locations file), or None when the queue holds no entry of
+    `lid`; `changed` {member: its count now} of the labels whose count moved. Raises Unread,
+    ValueError."""
     tree, sett = read()
     change, got = counts_change(lid, wanted, tree, sett)
     what, _entry = print_queue_store.change_location(entry_key(lid), change)
-    return what, got.get("prints")
+    return what, got.get("prints"), got.get("changed") or {}
 
 
 def take_parts(printed):

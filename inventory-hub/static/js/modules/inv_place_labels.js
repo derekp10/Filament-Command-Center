@@ -9,12 +9,14 @@
    and <ID>'s spools, folded at the end, offers the spools filed there, each spool's own
    label at ×0 until added (🏷️ Print the N that need a new label adds the flagged ones).
 
-   Two ways in: from the print queue (the place is queued), every change goes to FCC at once
-   and the window ends with Done; from the location window, it is a plan at the place's
-   defaults that queues nothing until 🖨️ Add N labels to the queue (or 🖨️ Print N labels now,
-   with a label printer: the main one follows This Browser's Label print buttons). A place
-   queued meanwhile from another window is refused in words (the server's rule). Spool labels
-   it adds join the queue as spool rows, after the place, in the window's order.
+   Two ways: a place the print queue holds, opened from there or from the location window, shows
+   FCC's counts and follows them (another browser's change, a place edited since), every change
+   goes to FCC at once, a − or + as one fewer or one more of what FCC holds, and the window ends
+   with Done; any other place is a plan at its defaults that queues nothing until 🖨️ Add N labels
+   to the queue (or 🖨️ Print N labels now, with a label printer: the main one follows This
+   Browser's Label print buttons). A place queued meanwhile from another window is refused in
+   words (the server's rule). Spool labels it adds join the queue as spool rows, after the place,
+   in the window's order.
 
    It takes no scan: processScan closes it (window.closePlaceLabelsForScan) and the scan goes
    on, as the audit report's window does; a plan is quick to make again, and a live window's
@@ -25,6 +27,10 @@
     const STYLE_ID = 'fcc-place-labels-style';
     const MAX = 10;                     // FCC's most copies of one label (print_queue_store.MAX_COPIES)
     const PIC = '/api/labels/preview.png?scale=2&key=';
+    const PICS = '/api/labels/preview?scale=2&';
+    const MOST_PICS = 200;              // label_sources.MAX_PREVIEW
+    const PIC_AGAIN_MS = 8000;          // a picture FCC couldn't draw is asked for again (the queue window's figure)
+    const READ_AGAIN_MS = 3000;         // and a queued place's counts it couldn't read
     const OFF = ' aria-disabled="true"';  // a button that does nothing now, and keeps the keyboard
     const DOUBLE_PRESS_MS = 700;
     // The buttons that show and hide: the second Enter of a double press would put it back.
@@ -36,6 +42,7 @@
         : String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
     const toast = (m, t, ms) => { if (typeof window.showToast === 'function') window.showToast(m, t, ms); };
+    const logLine = (words) => { if (typeof window.logClientEvent === 'function') window.logClientEvent(`⚠️ Print Queue: ${esc(words)}`, 'WARNING'); };
     const fetchT = (u, o, ms) => (typeof window.fetchT === 'function' ? window.fetchT(u, o, ms) : fetch(u, o));
     const uc = (s) => String(s == null ? '' : s).toUpperCase();
     const clamp = (n) => Math.max(0, Math.min(MAX, n | 0));
@@ -144,13 +151,18 @@
     const memberTotal = () => _w.ms.reduce((s, m) => s + count(m.key), 0);
     const spoolList = () => (_w.spools && _w.spools.groups ? _w.spools.groups.flatMap((g) => g.items) : []);
     const spoolTotal = () => spoolList().reduce((s, it) => s + count(`spool:${it.id}`), 0);
-    const changedFromDefaults = () => _w.ms.some((m) => count(m.key) !== (m.default | 0));
+    // A plan's spool labels start at ×0; a queued place's window leaves them alone (one may have
+    // been queued elsewhere).
+    const changedFromDefaults = () => _w.ms.some((m) => count(m.key) !== (m.default | 0))
+        || (!_w.live && spoolTotal() > 0);
 
     // --- changing counts ------------------------------------------------------------------
 
     // One change: {key: n}. A plan changes the window's own counts; a queued place sends each
-    // change to FCC, one request at a time, its counts shown as asked until FCC's answer.
-    function setCounts(changes) {
+    // change to FCC, one request at a time, its counts shown as asked until FCC's answer. A −
+    // or a + (`step`) goes as one fewer or one more of what FCC holds: the count shown can be a
+    // moment old, and sent whole it wrote over another browser's (the review of 70d.1).
+    function setCounts(changes, step) {
         if (!_w || _w.busy || _w.gone) return;
         const keys = Object.keys(changes).filter((k) => count(k) !== clamp(changes[k]));
         if (!keys.length) return;
@@ -166,7 +178,7 @@
         const seq = ++w.seq;
         const send = {};
         keys.forEach((k) => {
-            send[k] = { n: clamp(changes[k]), was: count(k) };
+            send[k] = { n: clamp(changes[k]), step: step || 0 };
             w.pending[k] = { n: send[k].n, seq };
         });
         render();
@@ -176,59 +188,184 @@
         });
     }
 
+    // The window's line while it is up; once it has closed, a toast and an Activity Log line: Done
+    // pressed right after a change FCC refused said it nowhere (the review of 70d.1). `said`: a
+    // toast said it already.
+    function tell(w, words, said) {
+        if (_w === w) { w.notice = words; render(); return; }
+        if (said) return;
+        toast(words, 'warning', 7000);
+        logLine(words);
+    }
+
+    // A label of this place in a print job: label_sets.part_key.
+    const partKey = (id, member) => `part:${String(id).replace(/%/g, '%25').replace(/\|/g, '%7C')}|${member}`;
+    // A label's name in a sentence: "SHELF-1-S2", "BOX-1 slot 2".
+    const memberName = (w, key) => { const m = (w.ms || []).find((x) => x.key === key); return m ? nameOf(m) : String(key).replace(/^[a-z]+:/, ''); };
+
     async function sendLive(w, send) {
         if (typeof window.queueSend !== 'function') return;
-        const say = (words) => { if (_w === w) { w.notice = words; } };
-        const members = {};
-        Object.keys(send).forEach((k) => { if (!isSpool(k)) members[k] = send[k].n; });
-        if (Object.keys(members).length) {
-            const data = await window.queueSend('/api/state/queue/counts', { key: `location:${w.id}`, counts: members },
-                `FCC didn't answer, so ${w.id}'s labels may not have changed. The window shows what FCC has.`);
-            if (data && data.success === false) say(data.msg || `${w.id}'s labels weren't changed.`);
-            else if (!data) say(`FCC didn't answer, so ${w.id}'s labels may not have changed.`);
+        const at = ++w.sends;
+        const entry = queuedEntry(w.id);
+        const id = entry ? entry.id : w.id;           // as the queue holds it
+        const list = w.spools && w.spools.groups ? w.spools.groups.flatMap((g) => g.items) : [];
+        let wrong = null;                             // the last change that didn't land: its words
+        const landed = [];                            // each label changed, with FCC's answer
+        const ask = async (path, body, lost) => {
+            const data = await window.queueSend(path, body, lost);
+            if (data && data.success !== false) return data;
+            // No answer: queueSend said it in a toast and the Activity Log already.
+            wrong = { words: (data && data.msg) || (data ? `${w.id}'s labels weren't changed.` : lost), said: !data };
+            return null;
+        };
+        const members = Object.keys(send).filter((k) => !isSpool(k));
+        const lost = `FCC didn't answer, so ${w.id}'s labels may not have changed.`;
+        if (members.length === 1 && send[members[0]].step) {
+            const k = members[0];
+            const name = memberName(w, k);
+            const data = await ask('/api/state/queue/copies', { key: `location:${id}`, member: k, add: send[k].step }, lost);
+            // (A step down that stopped at ×0 has no words of its own here.)
+            if (data) landed.push({ name, key: partKey(id, k), data: Object.assign({}, data, { copies: data.count, at_least: false }) });
+        } else if (members.length) {
+            const counts = {};
+            const names = {};
+            members.forEach((k) => { counts[k] = send[k].n; names[k] = memberName(w, k); });
+            const data = await ask('/api/state/queue/counts', { key: `location:${id}`, counts }, lost);
+            const moved = (data && data.changed && typeof data.changed === 'object') ? data.changed : {};
+            Object.keys(moved).forEach((k) => {
+                if (moved[k]) landed.push({ name: names[k] || memberName(w, k), key: partKey(id, k), data: Object.assign({}, moved[k], { copies: moved[k].count }) });
+            });
         }
-        for (const k of Object.keys(send)) {
-            if (!isSpool(k)) continue;
-            const { n } = send[k];
+        // The spools: those added in one request and one flag, those taken off in one, and a
+        // request of its own only for a label whose count changes (the review of 70d.1: Print
+        // these 24 sent 24 adds and 24 flags, each a read of Spoolman's whole spool list).
+        const ups = [], downs = [], more = [];
+        Object.keys(send).filter(isSpool).forEach((k) => {
             const was = queuedCopies(k);
-            const id = k.slice('spool:'.length);
-            const it = spoolList().find((s) => String(s.id) === id) || {};
-            let data;
-            if (n === was) continue;
-            if (n === 0) {
-                data = await window.queueSend('/api/state/queue/remove', { keys: [k] },
-                    `FCC didn't answer, so #${id}'s label may still be in the print queue.`);
-            } else if (was === 0) {
-                const item = { id: it.id != null ? it.id : id, type: 'spool', display: it.display || `#${id}` };
+            const n = send[k].step ? clamp(was + send[k].step) : send[k].n;
+            const sid = k.slice('spool:'.length);
+            if (n === was) return;
+            if (!n) downs.push(k);
+            else if (was) more.push({ k, sid, add: n - was });
+            else {
+                const it = list.find((s) => String(s.id) === sid) || {};
+                const item = { id: it.id != null ? it.id : sid, type: 'spool', display: it.display || `#${sid}` };
                 if (n > 1) item.copies = n;
-                data = await window.queueSend('/api/state/queue/add', { items: [item] },
-                    `FCC didn't answer, so #${id}'s label may not be in the print queue.`);
-                if (data && data.success !== false && typeof window.flagQueuedLabels === 'function') {
-                    window.flagQueuedLabels([item]);
-                }
-            } else {
-                data = await window.queueSend('/api/state/queue/copies', { key: k, add: n - was },
-                    `FCC didn't answer, so #${id}'s count may not have changed.`);
+                ups.push(item);
             }
-            if (data && data.success === false) say(data.msg || `#${id}'s label wasn't changed.`);
+        });
+        const these = (n, one) => (n === 1 ? `${one}'s label` : `these ${n} labels`);
+        if (downs.length) {
+            await ask('/api/state/queue/remove', { keys: downs },
+                `FCC didn't answer, so ${these(downs.length, `#${downs[0].slice('spool:'.length)}`)} may still be in the print queue.`);
+        }
+        if (ups.length) {
+            const data = await ask('/api/state/queue/add', { items: ups },
+                `FCC didn't answer, so ${these(ups.length, `#${ups[0].id}`)} may not be in the print queue.`);
+            if (data && typeof window.flagQueuedLabels === 'function') window.flagQueuedLabels(ups);
+            if (data && data.refused > 0) wrong = { words: `${labels(data.refused)} didn't fit in the print queue.` };
+        }
+        for (const s of more) {
+            const data = await ask('/api/state/queue/copies', { key: s.k, add: s.add }, `FCC didn't answer, so #${s.sid}'s count may not have changed.`);
+            if (data) landed.push({ name: `#${s.sid}`, key: s.k, data: Object.assign({}, data, { at_least: false }) });
+        }
+        if (wrong) { tell(w, wrong.words, wrong.said); return; }
+        if (_w === w) w.notice = '';                  // an earlier change's words are over
+        // What a print job that has these labels does with the change: a label set to ×0 while
+        // Windows prints it prints all the same, and nothing said so (the review of 70d.1).
+        if (landed.length && typeof window.queueChangeWords === 'function') {
+            window.queueChangeWords(`${w.id}'s`, landed).then((words) => { if (words && w.sends === at) tell(w, words); });
         }
     }
 
     // --- drawing ------------------------------------------------------------------------------
 
     // A label's picture is made once and moved into each redraw, so a change never loads it again.
-    function pic(picKey, alt) {
-        let img = _w.pics.get(picKey);
-        if (!img) {
-            const [key, n] = picKey.split('|');
-            img = document.createElement('img');
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            img.alt = alt;
-            img.src = `${PIC}${encodeURIComponent(key)}&n=${encodeURIComponent(n || '0')}`;
-            _w.pics.set(picKey, img);
-        }
+    // One of the place's own labels comes alone (the locations file, no Spoolman read); a spool's
+    // come together, one request for all that show (askPics): each alone, 24 of them read
+    // Spoolman's whole list of spools 24 times (the review of 70d.1). One that couldn't be drawn
+    // says so in its place and is asked for again, by itself.
+    function newPic(picKey, alt, src, lazy) {
+        const w = _w;
+        const img = document.createElement('img');
+        if (lazy) img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = alt;
+        img.addEventListener('error', () => {
+            if (w.pics.get(picKey) !== img) return;
+            w.pics.delete(picKey);
+            picFailed(w, [picKey], '');
+        });
+        img.src = src;
+        w.pics.set(picKey, img);
         return img;
+    }
+
+    function pic(picKey, alt) {
+        const have = _w.pics.get(picKey);
+        if (have) return have;
+        if (isSpool(picKey) || _w.picFailed.has(picKey)) return null;
+        const [key, n] = picKey.split('|');
+        return newPic(picKey, alt, `${PIC}${encodeURIComponent(key)}&n=${encodeURIComponent(n || '0')}`, true);
+    }
+
+    // The pictures of the labels on screen, each in its box; the spools' that aren't here yet are
+    // asked for.
+    function drawPics() {
+        const w = _w;
+        if (!w || !w.handle) return;
+        const want = [];
+        w.handle.panel.querySelectorAll('[data-pl-pic]').forEach((ph) => {
+            const k = ph.getAttribute('data-pl-pic');
+            const img = pic(k, ph.getAttribute('data-pl-alt') || '');
+            if (img) { if (img.parentNode !== ph) ph.replaceChildren(img); return; }
+            const why = w.picFailed.get(k);
+            ph.innerHTML = why ? `<span class="fcc-pl-nopic">${esc(why)}</span>` : '';
+            if (!why) want.push(k);
+        });
+        if (want.length) askPics(w, want);
+    }
+
+    async function askPics(w, keys) {
+        const ask = keys.filter((k) => !w.picOut.has(k)).slice(0, MOST_PICS);
+        if (!ask.length) return;
+        ask.forEach((k) => w.picOut.add(k));
+        let data = null;
+        try {
+            const res = await fetchT(`${PICS}${ask.map((k) => `key=${encodeURIComponent(k.split('|')[0])}`).join('&')}`, {}, 60000);
+            data = await res.json();
+        } catch (_) {
+            data = null;
+        }
+        ask.forEach((k) => w.picOut.delete(k));
+        if (_w !== w) return;
+        const got = new Map(((data && Array.isArray(data.labels)) ? data.labels : []).map((l) => [`${l && l.key}|0`, l]));
+        const gone = new Set(((data && Array.isArray(data.gone)) ? data.gone : []).map((g) => `${g && g.key}|0`));
+        const failed = [];
+        ask.forEach((k) => {
+            const l = got.get(k);
+            if (l && l.png) newPic(k, `#${k.split('|')[0].slice('spool:'.length)}`, `data:image/png;base64,${l.png}`);
+            else if (gone.has(k)) w.picFailed.set(k, "This spool isn't in Spoolman any more.");
+            else failed.push(k);
+        });
+        if (failed.length) picFailed(w, failed, data && typeof data.msg === 'string' ? data.msg : '');
+        drawPics();
+    }
+
+    // FCC couldn't draw these: said in their place, and asked for again PIC_AGAIN_MS later
+    // (`window.fccLabelDrawAgainMs` when a number: the tests') while the window is up.
+    function picFailed(w, keys, why) {
+        const own = String(why || '').replace(/\s*Try again in a moment\.\s*$/, '');
+        keys.forEach((k) => w.picFailed.set(k, `${own || "FCC couldn't draw this label just now."} It tries again by itself.`));
+        w.picAgain = w.picAgain.concat(keys);
+        if (_w === w) drawPics();
+        if (w.picTimer) return;
+        const ms = typeof window.fccLabelDrawAgainMs === 'number' ? window.fccLabelDrawAgainMs : PIC_AGAIN_MS;
+        w.picTimer = setTimeout(() => {
+            w.picTimer = null;
+            w.picAgain.splice(0).forEach((k) => w.picFailed.delete(k));
+            if (_w === w) drawPics();
+        }, ms);
     }
 
     const picKeyOf = (m) => (m.kind === 'slot' ? `location:${m.id}|${m.slot}` : `location:${m.id}|0`);
@@ -400,12 +537,15 @@
         return { n, words: n ? `Prints <b>${labels(n)}</b>: ${esc(join(words))}` : 'Nothing to print yet: every label is at ×0' };
     }
 
-    // "Showing what prints: 5 labels.", "Showing every label (6): 3 labels print."
+    // "Showing what prints: 5 labels.", "Showing every label (6): 3 labels print.", and the spool
+    // labels added here ("Showing what prints: 5 labels and 2 spool labels.").
     function showing(every) {
         const n = memberTotal();
-        if (!n) return _w.every ? `Showing every label (${every}): nothing prints yet.` : 'Nothing prints yet.';
-        return _w.every ? `Showing every label (${every}): <b>${labels(n)}</b> ${n === 1 ? 'prints' : 'print'}.`
-            : `Showing what prints: <b>${labels(n)}</b>.`;
+        const sp = spoolTotal();
+        if (!n && !sp) return _w.every ? `Showing every label (${every}): nothing prints yet.` : 'Nothing prints yet.';
+        const what = [n ? `<b>${labels(n)}</b>` : '', sp ? `<b>${sp} spool label${sp === 1 ? '' : 's'}</b>` : ''].filter(Boolean).join(' and ');
+        return _w.every ? `Showing every label (${every}): ${what} ${n + sp === 1 ? 'prints' : 'print'}.`
+            : `Showing what prints: ${what}.`;
     }
 
     function introHtml() {
@@ -478,11 +618,12 @@
         } else {
             body.innerHTML = introHtml() + _w.shape.groups.map(groupHtml).join('') + spoolsHtml() + upsHtml();
             foot.innerHTML = footHtml();
-            body.querySelectorAll('[data-pl-pic]').forEach((ph) => ph.appendChild(pic(ph.getAttribute('data-pl-pic'), ph.getAttribute('data-pl-alt') || '')));
+            drawPics();
         }
         if (notice) {
-            notice.textContent = _w.notice || '';
-            notice.hidden = !_w.notice;
+            const words = _w.ms ? (_w.gone || _w.notice || staleWords(_w)) : '';
+            notice.textContent = words;
+            notice.hidden = !words;
         }
         body.scrollTop = top;
         const again = pressedAt === null ? null : body.querySelector(_w.pressed);
@@ -512,14 +653,41 @@
     function takeMembers(ms) {
         _w.ms = ms;
         _w.shape = shape(ms);
-        ms.forEach((m) => { _w.also[m.key] = Array.isArray(m.also) ? m.also : []; });
+        takeCounts(ms);
+    }
+
+    function takeCounts(ms) {
         _w.counts = {};
-        ms.forEach((m) => { _w.counts[m.key] = m.count | 0; });
+        _w.also = {};
+        ms.forEach((m) => {
+            _w.counts[m.key] = m.count | 0;
+            _w.also[m.key] = Array.isArray(m.also) ? m.also : [];
+        });
+    }
+
+    // FCC's view of a queued place, taken into its window: its counts, and its labels when they
+    // changed (a slot added, a section renamed or deleted), what the person unfolded, took to ×0
+    // here or is changing now kept as it is.
+    function takeView(w, v) {
+        const was = w.ms;
+        const same = (a, b) => a && b && ['key', 'depth', 'name', 'type', 'default', 'rel'].every((x) => a[x] === b[x]);
+        if (was && was.length === v.members.length && was.every((m, i) => same(m, v.members[i]))) {
+            takeCounts(v.members);
+            return;
+        }
+        const places = was ? w.shape.places.join('\n') : null;
+        (was || []).forEach((m) => {                 // a renamed place's label is drawn again
+            const now = v.members.find((x) => x.key === m.key);
+            if (!now || now.name !== m.name || now.type !== m.type) { w.pics.delete(picKeyOf(m)); w.picFailed.delete(picKeyOf(m)); }
+        });
+        takeMembers(v.members);
+        if (places === null || w.shape.places.join('\n') !== places) readSpools(w);
     }
 
     async function readSpools(w) {
         const ids = w.shape.places;
         if (!ids.length) { w.spools = { groups: [] }; return; }
+        const read = ++w.spoolReads;
         let data = null;
         try {
             const res = await fetchT(`/api/get_contents?${ids.map((x) => `ids=${encodeURIComponent(x)}`).join('&')}`, {}, 30000);
@@ -527,9 +695,10 @@
         } catch (_) {
             data = null;
         }
-        if (_w !== w) return;
+        if (_w !== w || read !== w.spoolReads) return;
         if (!data || data.read_ok === false || !data.contents) {
-            w.spools = { unread: data && data.read_ok === false
+            // A list read before stays as it was (its places changed while the window was up).
+            if (!(w.spools && w.spools.groups)) w.spools = { unread: data && data.read_ok === false
                 ? "Spoolman didn't answer, so FCC couldn't read the spools filed here."
                 : "FCC didn't answer, so its spools couldn't be read." };
         } else {
@@ -538,8 +707,12 @@
                 return i >= 0 ? shortName(i) : '';
             };
             w.spools = { groups: ids.map((loc) => {
+                // FCC's list of a room or a printer also holds the spools of the places in it: each
+                // spool goes under its own location alone (the review of 70d.1: a room listed
+                // every spool twice, and every count of them was double).
                 const items = (Array.isArray(data.contents[loc]) ? data.contents[loc] : [])
-                    .filter((it) => it && it.id != null && !it.is_ghost && !it.archived)
+                    .filter((it) => it && it.id != null && !it.is_ghost && !it.archived
+                        && (it.location == null || uc(it.location).trim() === uc(loc).trim()))
                     .map((it) => ({ id: it.id, display: it.display || `#${it.id}`,
                         flagged: !!(it.details && it.details.needs_label_print === true) }));
                 return { loc, name: nameOfPlace(loc), items };
@@ -548,47 +721,57 @@
         render();
     }
 
-    async function load(w, mode) {
-        if (mode === 'live') {
-            let v = liveView(w.id);
-            if (!v && typeof window.readLabelSets === 'function') {
-                try { await window.readLabelSets(); } catch (_) { /* said below */ }
-                v = liveView(w.id);
-            }
-            if (_w !== w) return;
-            if (!v || !Array.isArray(v.members) || v.gone) {
-                w.error = v && v.gone ? `${w.id} isn't in the locations file any more, so none of its labels print.`
-                    : `FCC couldn't read ${w.id}'s labels just now. Close this and open it again in a moment.`;
-                render();
-                return;
-            }
-            takeMembers(v.members);
-        } else {
-            let data = null;
-            try {
-                const res = await fetchT(`/api/label_sets/preview?id=${encodeURIComponent(w.id)}`, {}, 15000);
-                data = await res.json();
-            } catch (_) {
-                data = null;
-            }
-            if (_w !== w) return;
-            if (!data || !Array.isArray(data.members) || !data.members.length) {
-                // A place the locations file doesn't hold (Unknown, Unassigned, a room FCC made up
-                // from Spoolman's locations) has no labels to draw, and nothing is queued.
-                w.error = data && data.error === 'not_found'
-                    ? `${w.id} isn't in your locations file, so FCC has no labels to draw for it.`
-                    : (data && data.msg) || `FCC didn't answer, so ${w.id}'s labels couldn't be read. Close this and try again in a moment.`;
-                render();
-                return;
-            }
-            takeMembers(data.members);
-            if (typeof window.labelPrinterFor === 'function') {
-                try { w.printer = await window.labelPrinterFor(); } catch (_) { w.printer = ''; }
-                if (_w !== w) return;
-            }
+    // A queued place's window reads FCC's counts as it opens: the page's can be from long before
+    // (the review of 70d.1: opened from the location window it showed ×1 where FCC held ×3). When
+    // they can't be read, it shows the ones the page has, saying so, and reads again by itself.
+    async function loadLive(w) {
+        let read = false;
+        if (typeof window.readLabelSets === 'function') {
+            try { read = (await window.readLabelSets()) === true; } catch (_) { read = false; }
+        }
+        if (_w !== w) return;
+        const queued = !!queuedEntry(w.id);
+        const v = liveView(w.id);
+        w.unread = !read && queued;
+        if (queued && v && !v.gone && Array.isArray(v.members) && v.members.length) {
+            w.error = '';
+            takeView(w, v);
+        } else if (!w.ms) {
+            w.error = v && v.gone ? leftTheFile(w.id)
+                : (queued ? `FCC couldn't read ${w.id}'s labels just now. This window shows them once it can.`
+                    : `${w.id} isn't in the print queue any more. Close this and open it again to choose its labels.`);
         }
         render();
-        if (mode !== 'live') handMain(w);
+        if (w.unread) setTimeout(() => { if (_w === w && w.unread) loadLive(w); }, READ_AGAIN_MS);
+    }
+
+    // Any other place opens as a plan: its labels at their defaults, and whether this browser has
+    // a label printer (Print now is offered only with one).
+    async function loadPlan(w) {
+        let data = null;
+        try {
+            const res = await fetchT(`/api/label_sets/preview?id=${encodeURIComponent(w.id)}`, {}, 15000);
+            data = await res.json();
+        } catch (_) {
+            data = null;
+        }
+        if (_w !== w) return;
+        if (!data || !Array.isArray(data.members) || !data.members.length) {
+            // A place the locations file doesn't hold (Unknown, Unassigned, a room FCC made up
+            // from Spoolman's locations) has no labels to draw, and nothing is queued.
+            w.error = data && data.error === 'not_found'
+                ? `${w.id} isn't in your locations file, so FCC has no labels to draw for it.`
+                : (data && data.msg) || `FCC didn't answer, so ${w.id}'s labels couldn't be read. Close this and try again in a moment.`;
+            render();
+            return;
+        }
+        takeMembers(data.members);
+        if (typeof window.labelPrinterFor === 'function') {
+            try { w.printer = await window.labelPrinterFor(); } catch (_) { w.printer = ''; }
+            if (_w !== w) return;
+        }
+        render();
+        handMain(w);
         readSpools(w);
     }
 
@@ -607,21 +790,31 @@
         try { main.focus({ preventScroll: true }); } catch (_) { /* noop */ }
     }
 
-    // A queued place's counts follow FCC's queue (another window's change, the poll).
+    const leftTheFile = (id) => `${id} isn't in the locations file any more, so none of its labels print.`;
+
+    // What a queued place's window says while the counts it shows may be old, '' otherwise: FCC
+    // can't read the locations file (its own words), or didn't answer as the window opened.
+    function staleWords(w) {
+        if (!w.live) return '';
+        const unread = typeof window.queueSetsUnread === 'function' ? window.queueSetsUnread() : '';
+        if (unread) return `FCC couldn't read the locations file just now, so ${w.id}'s counts may be a little old.`;
+        return w.unread ? `FCC didn't answer just now, so ${w.id}'s counts may be a little old.` : '';
+    }
+
+    // A queued place's window follows FCC's queue (another window's change, the poll). Its place
+    // taken off the queue, or gone from the locations file, it changes nothing until the place is
+    // back (the review of 70d.1: one word for both, and off until it was closed).
     document.addEventListener('inventory:queue-updated', () => {
-        if (!_w || !_w.live || !_w.ms) return;
-        const v = liveView(_w.id);
-        if (!v || v.gone || !queuedEntry(_w.id)) {
-            if (!_w.gone) {
-                _w.gone = true;
-                _w.notice = `${_w.id} isn't in the print queue any more, so this window changes nothing.`;
-            }
-        } else if (Array.isArray(v.members)) {
-            v.members.forEach((m) => {
-                _w.counts[m.key] = m.count | 0;
-                _w.also[m.key] = Array.isArray(m.also) ? m.also : [];
-            });
+        const w = _w;
+        if (!w || !w.live) return;
+        if (!w.ms) {                    // it opened on words alone: the place may be back
+            if (w.error && !w.unread) loadLive(w);
+            return;
         }
+        const v = liveView(w.id);
+        w.gone = !queuedEntry(w.id) ? `${w.id} isn't in the print queue any more, so this window changes nothing.`
+            : (v && v.gone ? `${leftTheFile(w.id)} This window changes nothing.` : '');
+        if (!w.gone && v && Array.isArray(v.members) && v.members.length) takeView(w, v);
         render();
     });
 
@@ -653,26 +846,41 @@
         render();
         const data = await window.queueSend('/api/state/queue/add', { items },
             `FCC didn't answer, so ${what} may not be in the print queue. Check the 🛒 Queue before adding them again.`);
-        if (_w !== w) return;
+        // The window may have closed meanwhile (Escape, a scan): what was asked goes on all the
+        // same, and its end is said (the review of 70d.1: the labels were queued, never printed,
+        // and nothing said so).
         w.busy = false;
         if (!data || data.success === false) {
-            w.notice = data ? (data.msg || `${what} weren't added to the print queue.`)
+            const words = data ? (data.msg || `${what} weren't added to the print queue.`)
                 : `FCC didn't answer, so ${what} may not be in the print queue. Check the 🛒 Queue before adding them again.`;
-            if (data && data.msg) toast(data.msg, 'warning', 7000);
-            render();
+            if (_w === w && data && data.msg) toast(data.msg, 'warning', 7000);
+            tell(w, words, !data);
             return;
         }
         if (spools.length && typeof window.flagQueuedLabels === 'function') window.flagQueuedLabels(spools);
-        close();
+        if (_w === w) close();
         if (now && typeof window.labelPrintKeys === 'function') {
             const keys = (placeN ? [`location:${root.id}`] : []).concat(spools.map((it) => `spool:${it.id}`));
-            window.labelPrintKeys(keys, what);
-        } else {
-            toast(`Added ${what} to the print queue.`, 'success', 4000);
+            window.labelPrintKeys(keys, what, `${w.id}'s`);
+            return;
         }
+        // What FCC's queue took: a spool's label it held already stays as it was.
+        const already = spools.filter((it) => (data.already || []).includes(`spool:${it.id}`));
+        const added = total - already.reduce((s, it) => s + (it.copies || 1), 0);
+        const had = already.length ? ` ${join(already.slice(0, 3).map((it) => `#${it.id}'s`)
+            .concat(already.length > 3 ? [`${already.length - 3} more`] : []))} ${already.length === 1 ? 'was' : 'were'} in it already.` : '';
+        const full = data.refused > 0 ? ` ${labels(data.refused)} didn't fit: the print queue is full.` : '';
+        if (!added) toast(`${what} ${total === 1 ? 'is' : 'are'} in the print queue already.`, 'info', 4000);
+        else toast(`Added ${w.id}'s ${labels(added)} to the print queue.${had}${full}`, full ? 'warning' : 'success', full ? 7000 : 4000);
     }
 
     // --- presses -----------------------------------------------------------------------------------
+
+    // A plan's spool labels go back to ×0 with the rest (the review of 70d.1: Only its own label
+    // left the ones added there printing); a queued place's window leaves the queue's alone.
+    function noSpools(ch) {
+        if (!_w.live) spoolList().forEach((it) => { ch[`spool:${it.id}`] = 0; });
+    }
 
     function groupOf(key) {
         return _w.shape.groups.find((g) => _w.ms[g.at].key === key) || null;
@@ -704,7 +912,7 @@
         if (b.hasAttribute('data-pl-step')) {
             const n = count(key) + Number(b.getAttribute('data-pl-step'));
             if (n <= 0) _w.kept.add(key);
-            setCounts({ [key]: n });
+            setCounts({ [key]: n }, Number(b.getAttribute('data-pl-step')));
             return;
         }
         if (b.hasAttribute('data-pl-set')) { setCounts({ [key]: Number(b.getAttribute('data-pl-set')) }); return; }
@@ -712,6 +920,7 @@
             _w.kept.clear();
             const ch = {};
             _w.ms.forEach((m, i) => { ch[m.key] = i === _w.shape.root ? 1 : 0; });
+            noSpools(ch);
             setCounts(ch);
             return;
         }
@@ -719,6 +928,7 @@
             _w.kept.clear();
             const ch = {};
             _w.ms.forEach((m) => { ch[m.key] = m.default | 0; });
+            noSpools(ch);
             setCounts(ch);
             return;
         }
@@ -882,8 +1092,9 @@
             back: opts && typeof opts.back === 'function' ? opts.back : null, ms: null, shape: null, counts: {},
             spoolCounts: {}, pending: {}, seq: 0, chain: Promise.resolve(), open: new Set(), every: false,
             kept: new Set(), also: {},      // labels taken to ×0 here with −; FCC's other places counting each
-            upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, printer: '', busy: false,
-            gone: false, notice: '', error: '', pics: new Map(), handle: null, quietUntil: 0,
+            upsOpen: false, spoolsOpen: false, spoolOpen: new Set(), spools: null, spoolReads: 0, printer: '',
+            busy: false, gone: '', notice: '', error: '', unread: false, sends: 0, handle: null, quietUntil: 0,
+            pics: new Map(), picOut: new Set(), picFailed: new Map(), picAgain: [], picTimer: null,
             down: false, late: false,       // a mouse button is down in it, and a drawing waits for it
             pressed: '', toggled: null };   // the button pressed last; the last Show or Hide pressed by a key
         const w = _w;
@@ -908,11 +1119,12 @@
         // Its host closing takes it away (mountOverlay's host cascade): forget it too.
         if (host && host.addEventListener) host.addEventListener('hidden.bs.modal', () => { if (_w === w) _w = null; }, { once: true });
         render();
-        load(w, live ? 'live' : 'plan');
+        if (live) loadLive(w); else loadPlan(w);
         return true;
     };
 
-    window.placeLabelsOpen = () => !!_w;
+    // A queued place's window is up: its counts follow FCC's queue (inv_queue.js reads them with it).
+    window.placeLabelsLive = () => !!(_w && _w.live);
 
     // Group 70d.3 (Derek, 2026-12-20, answer 6): the location window's one 🖨️ Print labels…
     // opens the window for the place it shows, over it (closed with it), the keyboard coming
@@ -970,7 +1182,8 @@
 .fcc-pl-tile { margin:0; display:flex; flex-direction:column; align-items:center; gap:.35rem; padding:.4rem;
     border:1px solid #3a4046; border-radius:.35rem; background:#1b1e21; }
 .fcc-pl-pic { display:block; width:100%; min-height:3rem; }
-.fcc-pl-pic img { display:block; width:100%; background:#fff; border-radius:.2rem; }
+.fcc-pl-pic img { display:block; width:100%; background:#fff; color:#212529; border-radius:.2rem; }
+.fcc-pl-nopic { display:block; padding:.4rem; color:#ffda6a; font-size:var(--fcc-fs-small); text-align:center; }
 .fcc-pl-off .fcc-pl-pic img { opacity:.35; }
 .fcc-pl-tcap { font-size:var(--fcc-fs-small); font-weight:700; color:#dee2e6; }
 .fcc-pl-also { font-size:var(--fcc-fs-small); color:#ffda6a; text-align:center; }

@@ -959,6 +959,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         });
         const q = { handle, jid, kind, opener: btn, quietUntil: byKey ? Date.now() + DOUBLE_PRESS_MS : 0, onKey: null };
         _stop = q;
+        _fitStop(q);
         const answer = (how, body) => (e) => {
             if (_stop !== q) return;
             // A pointer's press closes the question from under it: the second press of
@@ -1013,6 +1014,12 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // it (up, it promised copies that won't print, and its Stop was refused); the check of
     // that review: closed under the pointer, it handed a click meant for it to the print
     // queue window beneath, where a ❌ took a label off.
+    // Taller than the screen (a small phone at Extra Large, long place ids), the question scrolls:
+    // its last answers were drawn off it, the ones left to press both stops (the review of 70d.1).
+    const _fitStop = (q) => {
+        if (q.handle && q.handle.panel && typeof window.fccFitQuestion === 'function') window.fccFitQuestion(q.handle.panel);
+    };
+
     function _refreshStop() {
         const q = _stop;
         if (!q || q.dead) return;
@@ -1030,9 +1037,11 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const words = q.handle.panel.querySelector('[data-ls-words]');
         const line = q.handle.panel.querySelector('[data-ls-job]');
         const w = _stopWords(job, q.kind);
-        if (words && words.textContent !== w) words.textContent = w;
         const l = _stopJobLine(job);
-        if (line && line.textContent !== l) line.textContent = l;
+        const now = [words && words.textContent, line && line.textContent];
+        if (words && now[0] !== w) words.textContent = w;
+        if (line && now[1] !== l) line.textContent = l;
+        if (now[0] !== w || now[1] !== l) _fitStop(q);
     }
 
     // Nothing is left to stop: the question says so where its words were, its stops are
@@ -1331,10 +1340,12 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return printers ? _startPrinter(printers) : '';
     };
 
-    // Group 70d.2: print labels the queue holds now, in their order, as one job on this
-    // browser's printer, and follow it to a toast. `what` names them ("SHELF-1's 12 labels").
-    // Answers true when the job was made; a label that doesn't print stays in the queue.
-    window.labelPrintKeys = async function (keys, what) {
+    // Group 70d.2: print labels the queue holds now, in their order, on this browser's
+    // printer, and follow them to a toast. `what` names what was asked ("SHELF-1's 12 labels"),
+    // `whose` whose they are ("SHELF-1's"): what prints is counted from the print jobs FCC made
+    // of them, since one of them may be in a job already, or queued for more copies. Answers
+    // true when a job was made; a label that doesn't print stays in the queue.
+    window.labelPrintKeys = async function (keys, what, whose) {
         const list = (Array.isArray(keys) ? keys : []).map(String).filter(Boolean);
         if (!list.length) return false;
         await _pollJobs();
@@ -1361,21 +1372,20 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             const made = new Set(data.jobs.map((j) => j && j.id));
             _jobs = data.jobs.concat((Array.isArray(_jobs) ? _jobs : []).filter((j) => j && !made.has(j.id)));
             _paintJobs();
-            const many = list.length > 1;
-            toast(`Printing ${what} on “${pname}”.`, 'info', 4000);
-            _follow(data.jobs[0], what, pname, many ? list.length : 1, { what, ends: {
-                printed: (f, j) => {
-                    const d = _doneSum(j);
-                    if (d && d.left_out > 0) {
-                        return [`${d.printed ? `${d.printed} of ${f.what} printed` : `${_cap(f.what)} didn't print`} on `
-                            + `“${f.pname}”: FCC left ${d.printed ? 'the rest' : 'them'} out (their count was lowered, or `
-                            + 'they were taken off the print queue, while they waited).', 'info', 4000];
-                    }
-                    return [`${_cap(f.what)} printed on “${f.pname}”.`, 'success', 4000];
-                },
-                cancelled: (f) => [`The print of ${f.what} on “${f.pname}” was stopped: the labels that didn't print `
-                    + 'stay in the print queue.', 'info', 4000],
-            } });
+            const n = data.jobs.reduce((s, j) => s + countOf(j && j.labels), 0);
+            const prints = whose ? `${whose} ${countWords(n)}` : what;
+            // A label it left out (in a print job already, off the queue meanwhile, a place whose
+            // labels are all at ×0) is said in FCC's words, which count what it sent.
+            const out = data.sets_left_out && typeof data.sets_left_out === 'object' ? data.sets_left_out : {};
+            const left = [data.not_queued, data.in_job, out.empty, out.gone].some((x) => Array.isArray(x) && x.length);
+            // As a card's print at once: a helper that isn't running, or a printer that isn't
+            // ready, is said now (the review of 70d.1: "Printing…", and nothing did).
+            const s = helperState((Array.isArray(_printers) ? _printers : []).find((p) => p.id === printer));
+            const waits = s.tone === 'warn';
+            if (left && typeof data.msg === 'string' && data.msg) toast(`${sentence(data.msg)}${waits ? ` ${s.words}` : ''}`, 'warning', 7000);
+            else if (waits) toast(`${_cap(prints)} ${n === 1 ? 'waits' : 'wait'} for “${pname}”. ${s.words}`, 'warning', 7000);
+            else toast(`Printing ${prints} on “${pname}”.`, 'info', 4000);
+            _followPress(data.jobs, prints, pname, n);
             return true;
         }
         const words = data && typeof data.msg === 'string'
@@ -1529,15 +1539,104 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         },
     };
 
-    // `words` (Group 70d.2): a job of several labels names itself ({what, ends}): `what` its
-    // labels ("SHELF-1's 12 labels"), `ends` its own words for an end state the default's
-    // one-label words don't fit.
-    function _follow(job, name, pname, copies, words) {
+    // One label's job, or its copies' (a press that printed several labels: _followPress).
+    function _follow(job, name, pname, copies) {
         if (!job || !job.id) return;
         const n = copies > 1 ? copies : 1;
-        _followed.set(job.id, { name, pname, copies: n, what: (words && words.what) || _labelWhat(name, n),
-            ends: (words && words.ends) || null, since: clock() });
+        _followed.set(job.id, { name, pname, copies: n, what: _labelWhat(name, n), since: clock() });
         if (!_followTimer) _followTimer = setInterval(_followTick, _followEvery());
+    }
+
+    // A press that printed several labels is followed to the end of all of them (the review of
+    // 70d.1: only its first print job was, so "printed" was said with labels still waiting, and
+    // a later job's failure never was). Its jobs: the ones made of it, and one FCC split off as
+    // its printer took it (label_jobs._one_size_for_the_driver: the same printer, made at the
+    // same moment, holding some of the same labels). Its end is said once, when none of them
+    // waits or prints any more; the time the page follows it starts again at each sign of progress.
+    function _followPress(made, what, pname, n) {
+        const jobs = made.filter((j) => j && j.id);
+        if (!jobs.length) return;
+        const keys = new Set();
+        jobs.forEach((j) => (j.labels || []).forEach((l) => keys.add(keyOf(l))));
+        _followed.set(`press:${jobs[0].id}`, { press: true, what, pname, copies: n, printer: jobs[0].printer,
+            madeAt: jobs[0].made_at, ids: new Set(jobs.map((j) => j.id)), keys, sign: '', since: clock() });
+        if (!_followTimer) _followTimer = setInterval(_followTick, _followEvery());
+    }
+
+    const _jobsOfPress = (f, jobs) => {
+        const mine = jobs.filter((j) => j && (f.ids.has(j.id) || (j.printer === f.printer && j.made_at === f.madeAt
+            && (j.labels || []).some((l) => f.keys.has(keyOf(l))))));
+        mine.forEach((j) => f.ids.add(j.id));
+        return mine;
+    };
+    // How many labels of a job printed, copies counted, as FCC says it: one printing through
+    // Windows says how far it has got (`progress`) while it prints, and is counted whole at its end.
+    const _printedOf = (j) => {
+        const d = _doneSum(j);
+        if (d && d.printed) return d.printed;
+        if (j.state === 'printed') return d ? 0 : countOf(j.labels);
+        return j.state === 'taken' && j.progress ? _num(j.progress.printed) : 0;
+    };
+    // The words of a press's end: [words, type, ms]. FCC's own words say where the labels that
+    // didn't print are (a Stop can take them off the print queue).
+    function _pressEnd(f, mine) {
+        const printed = mine.reduce((s, j) => s + _printedOf(j), 0);
+        const on = `on “${f.pname}”`;
+        const some = `${printed} of ${f.what} printed ${on}`;
+        const bad = (state) => mine.find((j) => j.state === state);
+        const unsure = bad('unsure');
+        if (unsure) {
+            return [`FCC can't tell whether ${printed ? 'all of ' : ''}${f.what} printed ${on}${unsure.words ? `: ${sentence(unsure.words)}` : '.'} `
+                + "Answer it in 🛒 Queue's job list.", 'warning', 7000];
+        }
+        const failed = bad('failed');
+        if (failed) {
+            const why = failed.words ? `: ${sentence(failed.words)}` : '.';
+            // One job that stopped part-way counts its own labels in FCC's words.
+            const head = !printed ? `${_cap(f.what)} didn't print ${on}` : (mine.length === 1 ? `${_cap(f.what)} stopped part-way ${on}` : `${some}, and the rest didn't`);
+            const where = /print queue/.test(why) ? '' : ` ${printed ? "The ones that didn't are" : (f.copies === 1 ? "It's" : "They're")} still in the print queue.`;
+            return [`${head}${why}${where}`, 'error', 7000];
+        }
+        const off = bad('cancelled');
+        if (off) {
+            const words = String(off.words || 'Cancelled.');
+            const was = /^cancelled/i.test(words) ? `was ${words.charAt(0).toLowerCase()}${words.slice(1)}` : `was stopped. ${words}`;
+            return [mine.length === 1 || !printed ? `The print of ${f.what} ${on} ${sentence(was)}` : `${some}; the rest ${sentence(was)}`, 'info', 7000];
+        }
+        const left = mine.reduce((s, j) => { const d = _doneSum(j); return s + (d ? d.left_out : 0); }, 0);
+        if (left > 0) {
+            return [`${printed ? some : `${_cap(f.what)} didn't print ${on}`}: FCC left ${printed ? 'the rest' : (f.copies === 1 ? 'it' : 'them')} out `
+                + '(their count was lowered, or they were taken off the print queue, while they waited).', 'info', 4000];
+        }
+        return [`${_cap(f.what)} printed ${on}.`, 'success', 4000];
+    }
+
+    function _tickPress(id, f, jobs) {
+        const mine = _jobsOfPress(f, jobs);
+        const open = mine.filter((j) => j.state === 'waiting' || j.state === 'taken');
+        if (mine.length && !open.length && [...f.ids].every((jid) => mine.some((j) => j.id === jid))) {
+            _followed.delete(id);
+            toast(..._pressEnd(f, mine));
+            return;
+        }
+        const held = open.find((j) => _held(j));
+        if (held && !f.heldSaid) {
+            f.heldSaid = true;                   // said once: the job list follows it, with its Cancel
+            const them = f.copies > 1;
+            toast(`Windows is holding ${f.what} for “${f.pname}”: ${sentence(held.held)} `
+                + `${them ? 'They print' : 'It prints'} once the printer is ready, or cancel ${them ? 'them' : 'it'} `
+                + "in 🛒 Queue's job list.", 'warning', 7000);
+        }
+        const sign = JSON.stringify(mine.map((j) => [j.id, j.state, _printedOf(j), j.in_flight && j.in_flight.index]));
+        if (sign !== f.sign) { f.sign = sign; f.since = clock(); }
+        if (clock() - f.since <= _followFor()) return;
+        _followed.delete(id);
+        if (f.heldSaid) return;
+        const printed = mine.reduce((s, j) => s + _printedOf(j), 0);
+        toast(_readFailed
+            ? `FCC didn't answer just now, so the page can't tell whether ${f.what} printed: 🛒 Queue's job list shows what FCC has.`
+            : (printed ? `${printed} of ${f.what} printed so far: 🛒 Queue's job list follows the rest.`
+                : `${_cap(f.what)} ${f.copies > 1 ? "haven't" : "hasn't"} printed yet: 🛒 Queue's job list follows ${f.copies > 1 ? 'them' : 'it'}.`), 'info', 4000);
     }
 
     async function _followTick() {
@@ -1547,8 +1646,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         try { await _pollJobs(); } finally { _followBusy = false; }
         const jobs = Array.isArray(_jobs) ? _jobs : [];
         _followed.forEach((f, jid) => {
+            if (f.press) { _tickPress(jid, f, jobs); return; }
             const j = jobs.find((x) => x && x.id === jid);
-            const end = j && ((f.ends && f.ends[j.state]) || _ENDS[j.state]);
+            const end = j && _ENDS[j.state];
             if (end) {
                 _followed.delete(jid);
                 const [msg, type, ms] = end(f, j);

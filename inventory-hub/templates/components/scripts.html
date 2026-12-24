@@ -51,16 +51,16 @@
      editor in inv_details.js; it registers its keys at load (the registerShortcut shim above). -->
 <script src="{{ url_for('static', filename='js/modules/inv_vendor_merge.js') }}?v=1.8"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=1.9"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=2.0"></script>
 <!-- Group 70b.3: the label printers' print jobs (the list at the top of the print queue window,
      the Stop question), print at once and Settings' label printers. After inv_queue.js, whose
      window.labelQueue it reads at a press. -->
-<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=1.9"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=2.0"></script>
 <!-- Group 70c: 📍 Location label defaults (Settings' kinds list, Edit Location's own default). -->
-<script src="{{ url_for('static', filename='js/modules/inv_label_sets.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_label_sets.js') }}?v=1.2"></script>
 <!-- Group 70d.2: a place's window, 📍 <ID>'s labels (every label it can print, drawn as it
      prints). After inv_queue.js and inv_label_print.js, whose helpers it calls at a press. -->
-<script src="{{ url_for('static', filename='js/modules/inv_place_labels.js') }}?v=1.5"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_place_labels.js') }}?v=1.6"></script>
 <!-- Group 70d.1: the print queue window itself (🖨️ Labels to print: its list, the preview of a
      row's labels, Print). After inv_queue.js, inv_label_print.js and inv_place_labels.js, whose
      helpers it calls when the window opens. -->
@@ -104,7 +104,7 @@
 <script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.9"></script>
 <!-- Group 55.3: the in-app help's words, one entry per daily dialog. After
      shortcuts_registry.js, whose window.registerHelp each entry calls. -->
-<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=3.1"></script>
+<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=3.2"></script>
 <!-- Shared drag-to-park engine for the search FAB + Activity-Log pill. Must load
      before fab_drag.js, which wires both affordances to window.makeDraggablePill. -->
 <script src="{{ url_for('static', filename='js/modules/draggable_pill.js') }}?v=1.2"></script>

@@ -213,8 +213,9 @@ def test_each_label_of_a_queued_place_steps_its_own_count_through_fcc_and_its_ro
     assert page.evaluate("[document.activeElement.dataset.plStep, document.activeElement.dataset.plKey]") == [
         "-1", "location:SHELF-1-S1"]
     assert _reqs(page, "POST", "/api/state/queue/counts") == [
-        {"key": "location:SHELF-1", "counts": {"location:ROOM-1": 1}},
-        {"key": "location:SHELF-1", "counts": {"location:SHELF-1-S1": 0}}]
+        {"key": "location:SHELF-1", "counts": {"location:ROOM-1": 1}}]
+    assert _reqs(page, "POST", "/api/state/queue/copies") == [
+        {"key": "location:SHELF-1", "member": "location:SHELF-1-S1", "add": -1}]
     # The row under the window says what prints now, in FCC's words, and so does Print.
     _line_is(page, "SHELF-1", _view("SHELF-1")["summary"])
     _done(page)

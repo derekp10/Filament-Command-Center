@@ -411,23 +411,65 @@ window.queueCopiesStep = (btn, step) => {
 // (`printing`: the copies of it that job prints now; `printing_way`, `printing_follows`;
 // `at_least`: a step down that stopped at 1) and the job as the print queue window reads
 // it. An older FCC sends none of them, and nothing is said, as before.
-const _sayCopiesChange = (name, key, data) => {
-    const num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0);
-    const printing = num(data && data.printing);
-    const unsure = !!data && data.printing_state === 'unsure';
-    if ((!printing && !unsure) || typeof data.printing_way !== 'string') return;
+const _printJobHolds = (data) => {
+    const printing = data && typeof data.printing === 'number' && data.printing > 0;
+    return !!data && (printing || data.printing_state === 'unsure') && typeof data.printing_way === 'string';
+};
+// The print jobs as FCC has them now (a copy may have printed since the list was read), for at
+// most a moment and a half; then `say`, whose answer this promises.
+const _withJobsRead = (say) => {
     const read = typeof window.readLabelJobs === 'function' ? window.readLabelJobs() : null;
-    const say = () => {
+    if (!read || typeof read.then !== 'function') return Promise.resolve(say());
+    return Promise.race([read.catch(() => null), new Promise((r) => setTimeout(r, 1500))]).then(say);
+};
+const _sayCopiesChange = (name, key, data) => {
+    if (!_printJobHolds(data)) return;
+    _withJobsRead(() => {
         const words = _copiesChangeWords(name, data, _queueJobFor(key));
         if (words) showToast(words.text, words.type, words.ms);
-    };
-    // The job as FCC has it now (a copy may have printed since the list was read), for at
-    // most a moment and a half.
-    if (read && typeof read.then === 'function') {
-        Promise.race([read.catch(() => null), new Promise((r) => setTimeout(r, 1500))]).then(say);
-    } else {
-        say();
+    });
+};
+// The same words for a place's window (inv_place_labels.js), which says them on its own line: a
+// promise of the text, '' for nothing to say. `changes`: [{name, key, data}], each label a press
+// changed with what FCC answered of it (`printing` ...; `copies`, what the queue holds now); one
+// label in the words above, several in one sentence each (the review of 70d.1: a label set to ×0
+// in that window printed all the same, unsaid).
+window.queueChangeWords = (whose, changes) => {
+    const held = (Array.isArray(changes) ? changes : []).filter((c) => c && _printJobHolds(c.data));
+    if (!held.length) return Promise.resolve('');
+    return _withJobsRead(() => {
+        if (held.length === 1) {
+            const w = _copiesChangeWords(held[0].name, held[0].data, _queueJobFor(held[0].key));
+            return w ? w.text : '';
+        }
+        return _manyChangeWords(whose, held.map((c) => c.data));
+    });
+};
+const _manyChangeWords = (whose, all) => {
+    const num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    const labels = (n) => (n === 1 ? '1 label' : `${n} labels`);
+    const sum = (f) => all.reduce((s, d) => s + f(d), 0);
+    const out = [];
+    const unsure = all.filter((d) => d.printing_state === 'unsure').length;
+    if (unsure) {
+        out.push(`${whose} print job may have printed ${unsure === all.length ? 'these labels' : `${labels(unsure)} of these`} already: `
+            + 'answer it at the top of 🛒 Queue.');
     }
+    // What the queue holds no more, and prints all the same.
+    const over = sum((d) => (d.printing_state === 'unsure' ? 0 : Math.max(0, num(d.printing) - num(d.copies))));
+    const d = all.find((x) => x.printing_state !== 'unsure') || {};
+    if (over) {
+        const still = `${labels(over)} taken off here ${over === 1 ? 'prints' : 'print'} all the same`;
+        if (d.printing_way === 'driver') {
+            out.push(`${still}: Windows has the whole print job. To stop it, press Cancel… on the job at the top of 🛒 Queue.`);
+        } else if (d.printing_way === 'commands' && d.printing_follows === true) out.push(`${still}: the printer has ${over === 1 ? 'it' : 'them'} already.`);
+        else if (d.printing_way === 'commands' && num(d.printing_helper) < 2) {
+            out.push(`${still}: the printer's helper can't leave labels out of a print job (update the label helper).`);
+        } else if (d.printing_way !== 'commands') out.push(`${still}.`);
+    }
+    const more = sum((x) => (x.printing_state === 'unsure' ? 0 : Math.max(0, num(x.copies) - num(x.printing))));
+    if (more) out.push(`${labels(more)} more ${more === 1 ? 'waits' : 'wait'} in the print queue for the next print.`);
+    return out.join(' ');
 };
 
 const _copiesChangeWords = (name, data, job) => {
@@ -923,7 +965,7 @@ const _adoptQueue = (items, revText, setsFrom) => {
 
 // Group 70c: what each location set in the queue prints, as FCC works it out: the `sets` of
 // every queue answer, and GET /api/state/queue/sets while 🛒 Queue or a place's window is
-// up. A set's view: {mode, members: [{key, kind, id, slot, name, type, rel, depth, count,
+// up (`_setsWanted`). A set's view: {mode, members: [{key, kind, id, slot, name, type, rel, depth, count,
 // changed, also}], prints, gone, summary}. While FCC can't read the locations file its words
 // are shown (`_setsUnread`) and the last views kept. Answers true when anything changed.
 window.labelSets = {};
@@ -959,18 +1001,34 @@ window.queueSetCount = (entryKey, member) => {
     const m = view && Array.isArray(view.members) ? view.members.find((x) => x && x.key === member) : null;
     return m && Number.isInteger(m.count) ? m.count : null;
 };
-let _loadSetsInflight = false;
-const _loadSets = () => {
-    if (_loadSetsInflight || !labelQueue.some((i) => (i.type || 'spool') === 'location')) return null;
-    _loadSetsInflight = true;
-    return fetch('/api/state/queue/sets')
+let _setsRead = null;          // the read on its way, its promise
+let _opsWaiters = [];          // called once none of this page's changes is on its way
+const _opsDone = () => (_queueOpsOut === 0 ? Promise.resolve() : new Promise((r) => { _opsWaiters.push(r); }));
+// FCC's counts of each queued place now: a promise of true once the page has them (an answer that
+// came while a change of this page's was on its way is dropped, and they are read again once that
+// change is done), of false when they couldn't be read; null with no place queued. A read already
+// on its way is the same promise: a place's window opened during one said FCC couldn't read its
+// labels, though the answer came (the review of 70d.1).
+const _readSetsNow = () => {
+    const path = '/api/state/queue/sets';
+    return (window.fetchT ? window.fetchT(path, {}, 15000) : fetch(path))
         .then((r) => r.json())
-        .then((data) => { if (_queueOpsOut === 0 && _adoptSets(data)) window.updateQueueUI(); })
-        .catch((e) => console.warn("Queued places' labels: the read failed", e))
-        .finally(() => { _loadSetsInflight = false; });
+        .then((data) => {
+            if (_queueOpsOut > 0) return _opsDone().then(_readSetsNow);
+            if (_adoptSets(data)) window.updateQueueUI();
+            return !!(data && data.sets && typeof data.sets === 'object');
+        });
+};
+const _loadSets = () => {
+    if (_setsRead) return _setsRead;
+    if (!labelQueue.some((i) => (i.type || 'spool') === 'location')) return null;
+    _setsRead = _readSetsNow()
+        .catch((e) => { console.warn("Queued places' labels: the read failed", e); return false; })
+        .finally(() => { _setsRead = null; });
+    return _setsRead;
 };
 window.readLabelSets = _loadSets;
-const _setsWanted = () => _queueWindowOpen();
+const _setsWanted = () => _queueWindowOpen() || (typeof window.placeLabelsLive === 'function' && window.placeLabelsLive());
 
 
 // One change, sent to FCC. Its answer is FCC's queue as it is now. No answer leaves
@@ -1003,7 +1061,10 @@ const _queueOp = (path, body, failWords, how) => {
             }
             return null;
         })
-        .finally(() => { _queueOpsOut = Math.max(0, _queueOpsOut - 1); });
+        .finally(() => {
+            _queueOpsOut = Math.max(0, _queueOpsOut - 1);
+            if (_queueOpsOut === 0) _opsWaiters.splice(0).forEach((f) => f());
+        });
 };
 
 // Group 70d.2: a place's window (inv_place_labels.js) changes the queue through these.
