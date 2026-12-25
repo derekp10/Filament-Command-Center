@@ -18,7 +18,13 @@ console.log("🚀 Loaded Module: CONFIG");
     // things"). The browser's own confirm() opened on OK, and a held Enter
     // pressed the button AND that OK: once Enter presses a focused button, one
     // long press removed or purged a tag. Resolves true only for the yes.
-    const _dangerConfirm = ({ id, title, lines, yesLabel }) => new Promise((resolve) => {
+    // Group 70c: `host` names the window it is asked over (Settings when left out: the 🛒
+    // Queue's ❌ asks over its own window), and `arm` makes its yes wait out a double
+    // click (window.armedClick: the question can open with its yes under the pointer), and
+    // a pointer's yes shields the press after it (window.fccShieldNextPress). So does its
+    // Cancel, wherever it is asked (the review of 70d.1: on a phone the second tap on Cancel
+    // changed another label's count).
+    const _dangerConfirm = ({ id, title, lines, yesLabel, host: hostId, arm }) => new Promise((resolve) => {
         const body = `
             <div style="background:#181818; color:#fff; border:2px solid #dc3545; border-radius:6px;
                         width:32.5rem; max-width:92vw; display:flex; flex-direction:column;">
@@ -31,7 +37,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     <button type="button" class="btn btn-sm btn-danger fw-bold" data-dc="yes">${_esc(yesLabel)}</button>
                 </div>
             </div>`;
-        const host = document.getElementById('configModal');
+        const host = document.getElementById(hostId || 'configModal');
         let done = false;
         let handle = null;
         const onHostGone = () => answer(false);
@@ -51,9 +57,20 @@ console.log("🚀 Loaded Module: CONFIG");
             onEscape: () => answer(false),
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
-        handle.panel.querySelector('[data-dc="no"]').addEventListener('click', () => answer(false));
-        handle.panel.querySelector('[data-dc="yes"]').addEventListener('click', () => answer(true));
+        handle.panel.querySelector('[data-dc="no"]').addEventListener('click', (e) => {
+            if (e && e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            answer(false);
+        });
+        const yes = (e) => {
+            if (arm && e && e.detail !== 0 && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            answer(true);
+        };
+        handle.panel.querySelector('[data-dc="yes"]').addEventListener('click',
+            arm && typeof window.armedClick === 'function'
+                ? window.armedClick(yes, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : yes);
     });
+    // Group 70b.3: Settings' label printers ask the same way (New token…, Remove…).
+    window.settingsDangerConfirm = _dangerConfirm;
 
     window.openConfigModal = () => {
         const el = document.getElementById('configModal');
@@ -88,6 +105,10 @@ console.log("🚀 Loaded Module: CONFIG");
         if (window.renderConfigSettings) window.renderConfigSettings();
         // L18 Phase 3 — the printer_map (toolhead) editor.
         if (window.renderPrinterMap) window.renderPrinterMap();
+        // Group 70b.3 — the label printers (inv_label_print.js).
+        if (window.renderLabelPrinters) window.renderLabelPrinters();
+        // Group 70c — what a location's label set prints, kind by kind (inv_label_sets.js).
+        if (window.renderLabelSetKinds) window.renderLabelSetKinds();
         // L18 Phase 4 — wire the import/export controls (once).
         if (window.wireImportExport) window.wireImportExport();
         window.modals.configModal.show();
@@ -567,21 +588,36 @@ console.log("🚀 Loaded Module: CONFIG");
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
-            const d = await r.json();
-            if (!d.success) {
-                window.showToast && window.showToast(`Bulk-set failed: ${d.msg || 'unknown'}`, 'error', 7000);
+            let d = null;
+            try { d = await r.json(); } catch (_) { d = null; }
+            if (!d || !d.success) {
+                // Group 67.5: the server's words. When every filament failed it toasted
+                // "Bulk-set failed: unknown"; now its msg names them and says why.
+                const why = (d && d.msg)
+                    || (d && d.failed_words && `Couldn't change ${d.failed_words}.`)
+                    || `FCC answered HTTP ${r.status}, so no tag was changed.`;
+                window.showToast && window.showToast(why, 'error', 7000);
                 return;
             }
             const verb = which === 'add' ? 'added to' : 'removed from';
-            const errMsg = d.errors && d.errors.length ? ` — ${d.errors.length} error(s)` : '';
+            const errs = d.errors || [];
+            // Group 67.5: a partial names the filaments that failed and why (it only
+            // counted them).
+            const errMsg = errs.length
+                ? ` ⚠️ Couldn't change ${d.failed_words || `${errs.length} filament(s)`}.`
+                : '';
             window.showToast && window.showToast(
                 `"${choice}" ${verb} ${d.updated} filament(s)` + (d.unchanged ? `, ${d.unchanged} unchanged` : '') + errMsg,
-                d.errors && d.errors.length ? 'warning' : 'success',
-                d.errors && d.errors.length ? 7000 : 4000,
+                errs.length ? 'warning' : 'success',
+                errs.length ? 7000 : 4000,
             );
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Bulk-set error: ${e.message || e}`, 'error', 7000);
+            // No answer: FCC may have changed some filaments, so the list is read again.
+            window.showToast && window.showToast(
+                "FCC didn't answer the bulk change, so it can't say which filaments changed: the list is read again.",
+                'error', 7000);
+            window.configAttrsScan();
         }
     };
 
@@ -792,7 +828,17 @@ console.log("🚀 Loaded Module: CONFIG");
             });
             const d = await r.json();
             if (!d.success) {
-                window.showToast && window.showToast(`Remove failed: ${d.msg || 'unknown'}`, 'error', 7000);
+                // Group 67.5 (C8): Remove hides nothing while a filament still carries the
+                // tag. Took it off some but not all: its words name the ones that kept it,
+                // and the list is read again (some filaments changed). A second Remove
+                // takes it off those, then hides it.
+                if (d.mode === 'hidden' && (d.stripped || 0) > 0) {
+                    window.showToast && window.showToast(d.msg || `"${choice}" wasn't hidden.`, 'warning', 7000);
+                    window.configAttrsScan();
+                    return;
+                }
+                window.showToast && window.showToast(d.mode === 'hidden' && d.msg ? d.msg
+                    : `Remove failed: ${d.msg || 'unknown'}`, 'error', 7000);
                 return;
             }
             const stripped = d.stripped || 0;

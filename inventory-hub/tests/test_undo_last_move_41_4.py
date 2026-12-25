@@ -183,6 +183,42 @@ def test_a_rejected_restore_is_reported_not_logged_as_undone(client, logs):
     assert any(m.startswith("⚠️ Undo partly failed") and a[0] == "ERROR" for m, a in logs), logs
 
 
+def test_a_smart_loads_two_spools_wait_together_and_come_back_in_order(client, logs):
+    """Group 69.2: #57's restore is refused, so #57 still sits on XL-2 and #196 can't
+    go back onto it yet. It used to be final for both, the record gone; now both wait
+    on Undo, in the record's order (#57 off the head, then #196 onto it)."""
+    sm = _sm()
+    record = _swap(sm)
+    sm.reject_ids = {57}
+    done = _undo(sm, client, {"confirm": True, "undo_id": record["id"]})
+    assert done["success"] is False and done["retry"] == [57, 196], done
+    assert done["msg"] == ("Undo could not put back #57 (400: rejected by test), #196 (XL-2 holds #57, "
+                           "which has to go back first). Press Undo Last Move again to try them again."), done
+    assert sm.spools[57]["location"] == "XL-2" and sm.spools[196]["location"] == "LR-MDB-1"
+    (copy,) = state.UNDO_STACK
+    assert copy["id"] == record["id"] and list(copy["moves"]) == [57] and list(copy["ejections"]) == [196]
+
+    sm.reject_ids = set()
+    ask = _undo(sm, client)
+    assert ask["msg"] == QUESTION and ask["undo_id"] == record["id"], ask
+    done = _undo(sm, client, {"confirm": True, "undo_id": record["id"]})
+    assert done["success"] is True, done
+    assert sm.spools[57]["location"] == "LR-MDB-1" and sm.spools[196]["location"] == "XL-2"
+    assert state.UNDO_STACK == []
+
+
+def test_a_head_another_spool_holds_now_is_final_and_buries_nothing(client, logs):
+    """A spool loaded since by a writer that keeps no Undo (not one of this record's)
+    holds the head: that is final, and the record isn't put back."""
+    sm = _sm()
+    record = _swap(sm)
+    sm.spools[57]["location"] = "CR-CT-2-R1"
+    sm.spools[300] = {"location": "XL-2", "extra": {}}
+    done = _undo(sm, client, {"confirm": True, "undo_id": record["id"]})
+    assert done["success"] is False and "#196 (it holds #300)" in done["msg"], done
+    assert sm.direct_at("XL-2") == [300] and state.UNDO_STACK == []
+
+
 def test_the_ui_calls_it_undo_last_move():
     """Claude's call 8: the deck tile reads UNDO MOVE, and the shortcut list and
     tooltip say Undo Last Move (the scan code CMD:UNDO is unchanged, so printed

@@ -122,10 +122,12 @@ def test_failed_update_does_not_log_weight(monkeypatch):
     assert _weight_logs(calls) == []
 
 
-def test_empty_pre_snapshot_skips_weight_log(monkeypatch):
+def test_empty_pre_snapshot_says_before_not_read(monkeypatch):
     """Review finding 1 — if the pre-update snapshot is missing (a transient
-    get_spool blip) but the update still succeeds, skip the line rather than
-    log fabricated 0.0g 'before' values."""
+    get_spool blip) but the update still succeeds, never log fabricated 0.0g
+    'before' values. Group 67.1 changed the rest on purpose: the line used to be
+    skipped, so a save after a blip left no line at all; now it says what was
+    saved and that the before wasn't read."""
     client = app_module.app.test_client()
     post = {"id": 3, "archived": False, "initial_weight": 1000,
             "used_weight": 550, "remaining_weight": 450}
@@ -135,7 +137,9 @@ def test_empty_pre_snapshot_skips_weight_log(monkeypatch):
 
     r = client.post("/api/spool/update", json={"id": 3, "updates": {"used_weight": 550}})
     assert r.get_json()["status"] == "success"
-    assert _weight_logs(calls) == []
+    [line] = [c[0] for c in _weight_logs(calls)]
+    assert line == "✏️ Weight updated — Spool #3: 450.0g remaining (used 550.0g; before not read)", line
+    assert "0.0g ➔" not in line
 
 
 # --- wizard edit-spool funnel (/api/edit_spool_wizard) ----------------------

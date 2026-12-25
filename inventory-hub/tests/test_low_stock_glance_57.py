@@ -545,6 +545,19 @@ def test_a_spool_that_is_gone_is_answered_as_before(client):
     assert body["spools_refresh"] == _old_answer(ids)
 
 
+def test_a_gone_spool_draws_no_card_when_the_list_read_failed(client):
+    """Review of Group 67.1 (F3): the tick's list read failed, and a deleted spool's
+    own read answered Spoolman's 404, whose body was drawn as a card, "#? [No
+    Filament Data]". Only a spool's own record is drawn: the gone spool's card keeps
+    what it shows, and the spools after it are still refreshed. RED on 508843bc."""
+    ids = [999, 101]
+    sm = HttpSpoolman(down={SPOOL_LIST})
+    body = _pulse(client, sm, "printer_status", body={"refresh_spool_ids": ids})
+    assert sm.single_gets() == ["/api/v1/spool/999", "/api/v1/spool/101"], sm.gets
+    assert set(body["spools_refresh"]) == {"101"}, body["spools_refresh"]
+    assert body["spools_refresh"]["101"] == _old_answer([101])["101"]
+
+
 def test_the_refresh_route_keeps_one_read_per_spool(client):
     """/api/spools/refresh (a local "something moved" signal, no tick) is
     unchanged: one GET per id, no list read."""

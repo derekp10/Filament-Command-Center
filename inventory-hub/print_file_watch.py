@@ -90,7 +90,8 @@ _SAID_LOCK = threading.Lock()
 
 
 def _esc(text):
-    return html.escape(str(text), quote=False)
+    """state.esc, FCC's one escaper (Group 67.4)."""
+    return state.esc(text)
 
 
 def _and_list(items):

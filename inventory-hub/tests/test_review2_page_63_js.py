@@ -44,7 +44,7 @@ import json
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG, run_js
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON, run_js
 from test_head_load_confirm_js import PRELUDE as HEAD_PRELUDE
 from test_missing_tare_and_grams_63_7_9_js import PROMPT_ID, entry  # noqa: F401
 from test_missing_tare_and_grams_63_7_9_js import _prompt_up
@@ -59,7 +59,7 @@ from test_weigh_out_scan_focus_js import _saved, _toasts, _updates, wo  # noqa: 
 from test_wizard_extras_touched import wizard  # noqa: F401
 from test_wizard_location_save_js import WIZARD
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 ASK = {"place": "XL-3", "room": "LR", "held_by": []}
 

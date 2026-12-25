@@ -1,0 +1,14 @@
+# FCC's runtime libraries (Group 70b, D1).
+#
+# Dev's image installs them (inventory-hub/Dockerfile), and prod's TrueNAS app (the
+# stock python:3.11-slim image, which mounts this repo at /app) installs them at its
+# start, from this file, once its Command is edited at the release that brings it.
+#
+# Flask and requests stay unpinned, as they always were, until the dependency item
+# in the buglist pins them. Pillow and freetype-py draw the labels FCC prints, and are
+# pinned so the host's tests, dev and prod draw every label dot for dot alike; the
+# repo root's requirements-dev.txt pins the same two versions (keep them equal).
+flask
+requests
+Pillow==12.2.0
+freetype-py==2.5.1

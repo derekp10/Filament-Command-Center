@@ -514,7 +514,7 @@ def test_quickswap_button_shows_spool_info_when_slot_loaded(page: Page, base_url
     )
 
 
-@pytest.mark.usefixtures("require_server", "clean_buffer")
+@pytest.mark.usefixtures("require_server")
 def test_quickswap_button_disabled_when_slot_empty(
         page: Page, base_url: str, borrow_box_bindings):
     # Bind a slot that's pinned empty, verify the rendered button is

@@ -13,13 +13,17 @@ import spoolman_api
 import locations_db
 import stock_report
 import archive_takeoff  # Group 63.2: a stuck spool's take-off, tried before a move onto its place
+import weigh_stamps  # Group 69.1: a write-off of lost spools is FCC's own change of their used weight
 
 
 def _active_print_info_for_location(location_str, printer_map=None):
-    """If `location_str` is a toolhead whose printer is currently PRINTING/
-    PAUSED/BUSY, return {'printer_name', 'state', 'toolhead'} so a warning
-    can be surfaced. Returns None otherwise (not a toolhead, printer idle,
-    or probe failed — fail open, never block moves).
+    """If `location_str` is a toolhead whose printer is mid-print, return
+    {'printer_name', 'state', 'toolhead'} so a warning can be surfaced. Mid-print
+    is prusalink_api.get_printer_state's `is_active`: PRINTING, PAUSING or
+    RESUMING. PAUSED and BUSY are not (13.8: a pause is when a person swaps
+    filament). Returns None otherwise (not a toolhead, printer idle, or probe
+    failed — fail open, never block moves), except that a printer the page saw
+    printing still answers PRINTING when the probe fails (Group 40.3 review, C1).
 
     Used as a shared backend pre-flight so every spool-move surface
     (manage_contents add/remove, smart_move, identify_scan assignment,
@@ -975,6 +979,37 @@ def _resolve_legacy_spool_lookup(legacy_id):
     return {'type': 'ambiguous', 'legacy_id': str(legacy_id), 'candidates': candidates}
 
 
+# Group 67.6: the words for a check FCC couldn't make. hub.log keeps what went wrong
+# (the locations file's own error, or what Spoolman answered).
+LOCATIONS_UNREAD_SCAN = ("Couldn't read the locations file, so FCC couldn't check that scan. "
+                         "Scan it again in a moment.")
+LOCATIONS_UNREAD_SLOT_SCAN = ("Couldn't read the locations file, so nothing was moved. "
+                              "Scan it again in a moment.")
+LOCATIONS_UNREAD_MOVE = "Couldn't read the locations file, so nothing was moved. Try again in a moment."
+
+
+def _scan_text_for_log(text, most=80):
+    """A scan's text for an Activity Log line: one line, at most `most` characters,
+    escaped (the log is HTML)."""
+    t = " ".join(str(text).split())
+    return html.escape(t if len(t) <= most else t[:most] + "…", quote=False)
+
+
+def _scan_unread(shown, text):
+    """resolve_scan's answer when Spoolman couldn't say what a scanned id names
+    (Group 67.6): the read of a spool, a filament or a legacy id got no answer, or
+    one FCC couldn't use. It went on to the next guess, so a Spoolman that didn't
+    answer read as "ID Not Found", and a spool's number whose read failed could open
+    the filament of that number. `shown` names it in the words ("57", "legacy id
+    39", "that link"); one escaped WARNING Activity Log line."""
+    state.add_log_entry(
+        f"⚠️ A scan of {_scan_text_for_log(text)} did nothing: FCC couldn't check it "
+        f"with Spoolman.", "WARNING", "ffaa00")
+    return {'type': 'error',
+            'msg': f"Couldn't check {shown} with Spoolman, so FCC can't tell what it is. "
+                   f"Scan it again in a moment."}
+
+
 def resolve_scan(text):
     text = text.strip().strip('"').strip("'")
     decoded = urllib.parse.unquote(text)
@@ -1055,9 +1090,13 @@ def resolve_scan(text):
     # 4. EXPLICIT LEGACY ID (Manual Override)
     if upper_text.startswith("LEGACY:") or upper_text.startswith("LEG:") or upper_text.startswith("OLD:"):
         clean_id = upper_text.split(":")[-1].strip()
+        # Group 67.6: a lookup that couldn't read Spoolman says so (_scan_unread).
+        spoolman_api.forget_read_outcomes()
         result = _resolve_legacy_spool_lookup(clean_id)
         if result is not None:
             return result
+        if spoolman_api.couldnt_read('legacy', clean_id):
+            return _scan_unread(f"legacy id {clean_id}", text)
         # A legacy id can map to a FILAMENT that currently has no spools (e.g.
         # every spool used up + archived, or never created). Surface the
         # filament instead of dead-ending — mirrors the pure-number branch's
@@ -1065,6 +1104,8 @@ def resolve_scan(text):
         fid = spoolman_api.find_filament_by_legacy_id(clean_id)
         if fid:
             return {'type': 'filament', 'id': fid}
+        if spoolman_api.couldnt_read('legacy', clean_id):
+            return _scan_unread(f"legacy id {clean_id}", text)
         return {'type': 'error', 'msg': f'Legacy Spool ID {clean_id} not found'}
 
     # 5. DIRECT SPOOL ID
@@ -1108,15 +1149,22 @@ def resolve_scan(text):
 
     # 6. LEGACY / URL PARSING
     if any(x in text.lower() for x in ['http', 'www.', '.com', 'google', '/', '\\', '{', '}', '[', ']']):
+        # Group 67.6: a lookup that couldn't read Spoolman says so (_scan_unread),
+        # never "Unknown/Invalid Link".
+        spoolman_api.forget_read_outcomes()
         m = re.search(r'range=(\d+)', decoded, re.IGNORECASE)
         legacy_candidate = m.group(1) if m else None
         if legacy_candidate:
             result = _resolve_legacy_spool_lookup(legacy_candidate)
             if result is not None:
                 return result
+            if spoolman_api.couldnt_read('legacy', legacy_candidate):
+                return _scan_unread("that link", text)
         result = _resolve_legacy_spool_lookup(text)
         if result is not None:
             return result
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread("that link", text)
         # Spool lookup came up empty. A legacy id can map to a FILAMENT that
         # currently has no spools (Derek 2026-06-02 — a Google-Sheets `range=`
         # link dead-ended with "unknown error" because the filament had zero
@@ -1126,35 +1174,63 @@ def resolve_scan(text):
             fid = spoolman_api.find_filament_by_legacy_id(legacy_candidate)
             if fid:
                 return {'type': 'filament', 'id': fid}
+            if spoolman_api.couldnt_read('legacy', legacy_candidate):
+                return _scan_unread("that link", text)
         return {'type': 'error', 'msg': 'Unknown/Invalid Link'}
 
     # 7. PURE NUMBER SCAN (Priority Stack)
     if text.isdigit():
-        # Priority 1: Direct Spool ID
-        spool_check = spoolman_api.get_spool(text)
+        # Group 67.6: each guess whose read couldn't tell stops the scan with
+        # "couldn't check" (_scan_unread). Going on read a Spoolman that didn't
+        # answer as "ID Not Found", and a spool's number whose read failed could
+        # open the filament of that number. Spoolman's 404 goes on to the next.
+        spoolman_api.forget_read_outcomes()
+        # Priority 1: Direct Spool ID. Both reads are guesses (review of 67.1, F4):
+        # Spoolman's 404 for a wrong one is an INFO line in hub.log, not a WARNING.
+        with spoolman_api.guessing():
+            spool_check = spoolman_api.get_spool(text)
         if spool_check and spool_check.get('id'):
             return {'type': 'spool', 'id': int(text)}
+        if spoolman_api.couldnt_read('spool', text):
+            return _scan_unread(text, text)
 
         # Priority 2: Direct Filament ID
-        fil_check = spoolman_api.get_filament(text)
+        with spoolman_api.guessing():
+            fil_check = spoolman_api.get_filament(text)
         if fil_check and fil_check.get('id'):
             return {'type': 'filament', 'id': int(text)}
+        if spoolman_api.couldnt_read('filament', text):
+            return _scan_unread(text, text)
 
         # Priority 3: Legacy Spool
         result = _resolve_legacy_spool_lookup(text)
         if result is not None:
             return result
-        
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread(text, text)
+
         # Priority 4: Legacy Filament
         fid = spoolman_api.find_filament_by_legacy_id(text)
         if fid: return {'type': 'filament', 'id': fid}
-        
+        if spoolman_api.couldnt_read('legacy', text):
+            return _scan_unread(text, text)
+
         return {'type': 'error', 'msg': 'ID Not Found'}
-        
+
     # 8. LEGACY LOCATION FALLBACK (Len > 2)
     # Only accepts a "random string" if it matches a known location in DB.
     if len(text) > 2:
-        loc_list = locations_db.load_locations_list()
+        # Group 67.6: a file FCC couldn't read says so (one that isn't valid JSON
+        # answered an HTML 500, and one the disk refused read as no locations:
+        # "Unknown Code" for a place that exists), and a hand-edited row with no
+        # LocationID is skipped (it raised: an HTML 500 for any stray word).
+        loc_list, loc_unread = locations_db.load_locations_checked()
+        if loc_list is None:
+            state.logger.warning(f"Scan {text[:80]!r}: couldn't read the locations file: {loc_unread}")
+            state.add_log_entry(
+                f"⚠️ A scan of {_scan_text_for_log(text)} did nothing: FCC couldn't read the "
+                f"locations file to check it.", "WARNING", "ffaa00")
+            return {'type': 'error', 'msg': LOCATIONS_UNREAD_SCAN}
         valid_ids = {row['LocationID'].upper() for row in loc_list}
         valid_ids.add("UNASSIGNED") # [ALEX FIX] Allow the virtual Unassigned bucket
         valid_ids.add("UNKNOWN")    # 18.1 — virtual UNKNOWN bucket (physically lost)
@@ -1244,7 +1320,7 @@ def _ghost_trail_from(current_loc, current_extra, printer_map, loc_info_map):
     trail, the 13.6 reverse-binding and the eject's unassign prompt apply.
     """
     if (_is_single_occupancy(current_loc, printer_map, loc_info_map)
-            or str(current_loc or '').strip().strip('"').upper() == 'UNKNOWN'):
+            or locations_db.is_lost_trail(current_loc)):
         return "", ""
     return current_loc, current_extra.get('container_slot') or ""
 
@@ -1712,7 +1788,8 @@ def _move_write(sid, target, new_extra, unarchive=False):
                 != str(new_extra.get(k) or '').strip().strip('"')):
             return False
     state.add_log_entry(
-        f"⚠️ Spoolman answered an error moving Spool #{sid} -> {target or 'Unassigned'} ({err or 'no detail'}), "
+        f"⚠️ Spoolman answered an error moving Spool #{sid} -> {state.esc(target or 'Unassigned')} "
+        f"({state.esc(err or 'no detail')}), "
         f"but a re-read shows it there: counted as moved.", "WARNING", "ffaa00")
     return True
 
@@ -1969,8 +2046,20 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     picked_slot = _norm_slot(picked_slot) or None
     expected_feed = None if expected_feed is None else _feed_token(expected_feed)
     cfg = config_loader.load_config()
+    # Group 67.6: the locations file comes first, read so that a file FCC couldn't
+    # read refuses the move here, before any read or write (one the disk refused
+    # read as no locations, so a move onto a head went on as if it were a plain
+    # place; one that isn't valid JSON raised: an HTML 500), and a hand-edited row
+    # with no LocationID is skipped (it raised out of the map below on every move).
+    loc_list, loc_unread = locations_db.load_locations_checked()
+    if loc_list is None:
+        state.logger.warning(f"Move to {target}: couldn't read the locations file: {loc_unread}")
+        state.add_log_entry(
+            f"⚠️ Move to {html.escape(target or 'UNASSIGNED', quote=False)} refused: FCC couldn't "
+            f"read the locations file. Nothing was moved.", "WARNING", "ffaa00")
+        return {"status": "error", "blocked_reason": "locations_unread",
+                "msg": LOCATIONS_UNREAD_MOVE, "failures": {}}
     printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
-    loc_list = locations_db.load_locations_list()
     loc_info_map = {row['LocationID'].upper(): row for row in loc_list}
 
     # Group 41.9: a non-numeric item names a LOCATION and expands to its spools.
@@ -1982,7 +2071,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         name = str(item).strip().strip('"').upper()
         if not str(item).isdigit() and name in ('', 'UNASSIGNED', 'UNKNOWN'):
             state.add_log_entry(
-                f"⚠️ Move to {target or 'UNASSIGNED'} refused: {name or 'a blank'} isn't a "
+                f"⚠️ Move to {state.esc(target or 'UNASSIGNED')} refused: {state.esc(name or 'a blank')} isn't a "
                 f"spool or a place to move spools from. Nothing was moved.", "WARNING", "ffaa00")
             return {"status": "error",
                     "msg": f"{name or 'A blank item'} isn't a spool or a location to move from. Nothing was moved."}
@@ -2141,7 +2230,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 why = f"couldn't read {target} from Spoolman to pick a free slot ({_pick_err})"
                 for sid in spools:
                     failures[str(sid)] = why
-                state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {why}", "ERROR", "ff4444")
+                state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {state.esc(why)}", "ERROR", "ff4444")
                 return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
             # slot -> the other spools that hold it, directly or as the slot a
             # deployed spool came from. Its own slot: where it sits in the box,
@@ -2157,11 +2246,21 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # (Group 40 review): a blip turned "store it off its head" into a
             # silent load onto another head.
             mover = _spool_record(spools[0]) if box_feeds else None
+            if box_feeds and mover is None and spoolman_api.read_outcome('spool', spools[0]) == 'gone':
+                # The review of Group 67 (A1): a spool Spoolman answers 404 for is told as step
+                # 4 tells it (the review of 67.1, F2), never "couldn't read": that read will
+                # never work, and the words sent the person to try again.
+                g = spools[0]
+                failures[str(g)] = f"#{g} isn't in Spoolman any more: take it out of the scan buffer"
+                state.add_log_entry(f"⚠️ Not moved to <b>{state.esc(target)}</b>: #{g} isn't in Spoolman "
+                                    f"any more.", "WARNING", "ffaa00")
+                return {"status": "error", "failures": failures,
+                        "msg": f"Not moved: #{g} isn't in Spoolman any more. Take it out of the scan buffer."}
             if box_feeds and mover is None:
                 why = f"couldn't read #{spools[0]} from Spoolman to pick a slot in {target}"
                 for sid in spools:
                     failures[str(sid)] = why
-                state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {why}", "ERROR", "ff4444")
+                state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {state.esc(why)}", "ERROR", "ff4444")
                 return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
             moving_from = str((mover or {}).get('location') or '').strip().strip('"').upper()
 
@@ -2198,7 +2297,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                         why = f"{target} has no slot {picked_slot} any more, so nothing moved — try again"
                     for sid in spools:
                         failures[str(sid)] = why
-                    state.add_log_entry(f"⚠️ Not moved: {why}.", "WARNING", "ffaa00")
+                    state.add_log_entry(f"⚠️ Not moved: {state.esc(why)}.", "WARNING", "ffaa00")
                     return {"status": "error", "blocked_reason": "picked_slot_taken",
                             "msg": f"Not moved: {why}.", "failures": failures}
             else:
@@ -2207,7 +2306,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 except Exception as _pick_err:
                     for sid in spools:
                         failures[str(sid)] = str(_pick_err)
-                    state.add_log_entry(f"❌ Not moved to <b>{target}</b>: {_pick_err}", "ERROR", "ff4444")
+                    state.add_log_entry(f"❌ Not moved to <b>{state.esc(target)}</b>: {_pick_err}", "ERROR", "ff4444")
                     return {"status": "error", "msg": f"Not moved: {_pick_err}.", "failures": failures}
             if pick:
                 target_slot = pick
@@ -2259,11 +2358,21 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     moving_records: typing.Dict[str, typing.Any] = {}
     if not every_head_covered:
         unreadable = []
+        gone = []
         here_count = 0
+        spoolman_api.forget_read_outcomes()
         for sid in spools:
             rec = spoolman_api.get_spool(sid)
             if not rec:
-                unreadable.append(str(sid))
+                # Review of Group 67.1 (F2): a spool Spoolman answers 404 for is on no
+                # head, so it is no reason to hold back the rest. Before 67.1 its error
+                # body read as a record and the write loop failed it alone; read as
+                # "couldn't read", it refused every move of the scan buffer it sat in.
+                # Anything else that isn't the record still refuses the move.
+                if spoolman_api.read_outcome('spool', sid) == 'gone':
+                    gone.append(sid)
+                else:
+                    unreadable.append(str(sid))
                 continue
             moving_records[str(sid)] = rec
             here = str(rec.get('location') or '').strip().upper()
@@ -2271,17 +2380,37 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 here_count += 1
             if here and here != target and here in printer_map:
                 sources.setdefault(here, []).append(int(sid))
-        all_here = here_count == len(spools)
+        gone_words = {str(g): f"#{g} isn't in Spoolman any more: take it out of the scan buffer"
+                      for g in gone}
         if unreadable:
             names = ", ".join(f"#{u}" for u in unreadable)
             for sid in spools:
-                failures[str(sid)] = ("could not read the spool from Spoolman" if str(sid) in unreadable
-                                      else f"not moved: could not read {names} from Spoolman")
+                failures[str(sid)] = gone_words.get(str(sid)) or (
+                    "could not read the spool from Spoolman" if str(sid) in unreadable
+                    else f"not moved: could not read {names} from Spoolman")
             state.add_log_entry(
-                f"❌ Not moved to <b>{target}</b>: could not read {names} from Spoolman, so FCC "
+                f"❌ Not moved to <b>{state.esc(target)}</b>: could not read {names} from Spoolman, so FCC "
                 f"can't tell whether it is leaving a printing head", "ERROR", "ff4444")
             return {"status": "error", "msg": f"Not moved: could not read {names} from Spoolman.",
                     "failures": failures}
+        if gone:
+            failures.update(gone_words)
+            gone_names = _and_list(f"#{g}" for g in gone)
+            spools = [s for s in spools if str(s) not in gone_words]
+            where = html.escape(str(target or 'UNASSIGNED'), quote=False)
+            if not spools:
+                state.add_log_entry(
+                    f"⚠️ Not moved to <b>{where}</b>: {gone_names} "
+                    f"{'is' if len(gone) == 1 else 'are'}n't in Spoolman any more.", "WARNING", "ffaa00")
+                return {"status": "error", "failures": failures,
+                        "msg": (f"Not moved: {gone_names} {'is' if len(gone) == 1 else 'are'}n't in "
+                                f"Spoolman any more. Take {'it' if len(gone) == 1 else 'them'} out of "
+                                f"the scan buffer.")}
+            state.add_log_entry(
+                f"⚠️ {gone_names} {'is' if len(gone) == 1 else 'are'}n't in Spoolman any more, so "
+                f"{'it was' if len(gone) == 1 else 'they were'}n't moved to <b>{where}</b>; the "
+                f"rest go on.", "WARNING", "ffaa00")
+        all_here = here_count == len(spools)
 
     # Step 4 (Group 51 review, engine-1; Derek, 2026-10-20): an archived spool is
     # never left archived on a head. A move's write doesn't un-archive one (51.1),
@@ -2318,14 +2447,18 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     whys.append(f"#{sid} is archived and its record doesn't say how much filament is left, so it "
                                 f"was not loaded onto {target}: weigh it back into stock first")
                 elif left < UNARCHIVE_ON_LOAD_MIN_G:
-                    whys.append(f"#{sid} is archived with no filament left on its record ({max(left, 0.0):.0f} g), "
+                    # 2026-12-05 review (S4): grams above 0 but under the 1 g a load needs
+                    # read "no filament left on its record (1 g)" once rounded.
+                    have = ("no filament left on its record (0 g)" if left <= 0
+                            else f"less than {UNARCHIVE_ON_LOAD_MIN_G:g} g left on its record")
+                    whys.append(f"#{sid} is archived with {have}, "
                                 f"so it was not loaded onto {target}: weigh it back into stock first")
                 else:
                     whys.append(f"#{sid} is archived, so it was not loaded onto {target}: untick Archived to load it")
             why = "; ".join(whys)
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
             return {"status": "error", "blocked_reason": "archived", "msg": f"Not loaded: {why}.",
                     "failures": failures}
 
@@ -2346,7 +2479,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for sid in spools:
                 failures[str(sid)] = why
                 state.add_log_entry(
-                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {target} — {why}",
+                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {state.esc(target)} — {state.esc(why)}",
                     "ERROR", "ff4444")
             return None, {"status": "error", "msg": f"Not loaded: {why}.", "failures": failures}
         return residents_now, None
@@ -2370,7 +2503,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                f"pick again")
         for sid in spools:
             failures[str(sid)] = why
-        state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+        state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
         return {"status": "error", "blocked_reason": "residents_changed", "msg": f"Not loaded: {why}.",
                 "failures": failures}
 
@@ -2476,7 +2609,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for _sid in spools:
                 failures[str(_sid)] = why
             state.add_log_entry(
-                f"❌ Not moved to <b>{target}</b> slot {target_slot}: {why}, so FCC can't tell "
+                f"❌ Not moved to <b>{state.esc(target)}</b> slot {target_slot}: {state.esc(why)}, so FCC can't tell "
                 f"whether {bound_th} (the toolhead that slot feeds) runs a spool from elsewhere",
                 "ERROR", "ff4444")
             return {"status": "error", "msg": f"Not moved: {why}.", "failures": failures}
@@ -2579,7 +2712,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                                        printer_map, loc_info_map)
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"❌ Not moving {_and_list('#' + str(s) for s in spools)}: {why}",
+            state.add_log_entry(f"❌ Not moving {_and_list('#' + str(s) for s in spools)}: {state.esc(why)}",
                                 "ERROR", "ff4444")
             return {"status": "error", "blocked_reason": "slot_claimed", "msg": f"Not moved: {why}.",
                     "failures": failures}
@@ -2632,7 +2765,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     # and never a box the move did not release.
     # `displaced` (Swap option C): {sid: {"location", "extras"}} for each stored
     # spool a Swap took out of its slot, so Undo puts it back in that slot.
-    undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
+    # `idents` (Group 69's review, A1 / A2): {str(sid): _undo_ident(record)} for every
+    # spool of every group, from the read the move already made, so Undo can tell the
+    # spool it moved from a newer one on its number, and one archived since.
+    undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "idents": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
 
     # Step 6 opens with a fresh strict list of the head (review engine-2): the
     # step-4 list was read BEFORE the source reads and the printer probe, which
@@ -2682,7 +2818,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 why += f"To load it, use {target}'s Quick-Swap ({g_box} slot {g_slot})"
             for sid in spools:
                 failures[str(sid)] = why
-            state.add_log_entry(f"⚠️ Not loading onto {target}: {why}.", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Not loading onto {state.esc(target)}: {state.esc(why)}.", "WARNING", "ffaa00")
             return {"status": "error", "blocked_reason": "head_fed", "msg": f"Not loaded: {why}.",
                     "failures": failures}
 
@@ -2694,6 +2830,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     to_buffer: typing.List[typing.Dict[str, typing.Any]] = []
     # The archived spools the head write un-archived (step 4's rule), for the answer.
     unarchived: typing.List[typing.Dict[str, typing.Any]] = []
+    # The archived spools this move filed out of Unknown, still archived (W2), for the answer.
+    still_archived: typing.List[typing.Dict[str, typing.Any]] = []
     # The stored spools a Swap (`swap_out`) took out of the slot, in order.
     displaced_out: typing.List[typing.Any] = []
 
@@ -2750,6 +2888,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 k: before_extra.get(k, '') for k in spoolman_api.SYSTEM_MANAGED_EXTRAS
             }
             undo_record['ejection_released'][str(rid)] = list(_eject_report.get('released_boxes') or [])
+            undo_record['idents'][str(rid)] = _undo_ident(before)
             # perform_smart_eject has already logged where it went.
             if own_slot_swap:
                 # Undo takes it back out of the buffer when it puts it on the head.
@@ -2757,12 +2896,12 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 swapped_filed[str(rid)] = str(_eject_report.get('filed') or '')
                 _filed = swapped_filed[str(rid)]
                 state.add_log_entry(
-                    f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {target} into the scan buffer"
+                    f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {state.esc(target)} into the scan buffer"
                     f"{f' (filed back in {_filed})' if _filed else ''}: it came "
                     f"from {swap_slot[0]} slot {_norm_slot(swap_slot[1])}, which "
                     f"{_and_list('#' + str(s) for s in spools)} now takes", "WARNING")
             else:
-                state.add_log_entry(f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {target}", "WARNING")
+                state.add_log_entry(f"⚠️ <b>Smart Load:</b> unloaded #{rid} from {state.esc(target)}", "WARNING")
         if swapped_out:
             to_buffer, _added = _put_in_buffer(swapped_out, off_head=target, filed=swapped_filed)
             # Only what the move added (Group 40.2 review): a spool the user had
@@ -2773,7 +2912,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             for sid in spools:
                 failures[str(sid)] = f"{target} still holds {held}"
                 state.add_log_entry(
-                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {target} — it still holds {held}",
+                    f"❌ <b>Smart Load:</b> not loading Spool #{sid} onto {state.esc(target)} — it still holds {held}",
                     "ERROR", "ff4444")
             if undo_record['ejections']:
                 # Nothing was loaded, but some residents were unloaded: keep that
@@ -2804,7 +2943,9 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # request's) stale error to this one — reintroducing exactly the
             # mis-attribution this map exists to remove. The rule is "read it
             # ADJACENT to the failing call"; this call has no error channel.
-            failures[str(sid)] = "could not read the spool from Spoolman"
+            # Review of 67.1 (F2): Spoolman's 404 says so, from this read's outcome.
+            failures[str(sid)] = ("isn't in Spoolman any more" if spoolman_api.read_outcome('spool', sid) == 'gone'
+                                  else "could not read the spool from Spoolman")
             continue
         current_loc = spool_data.get('location', '').strip().upper()
         undo_record['moves'][sid] = current_loc
@@ -2819,6 +2960,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         # move log) so the Undo line can name the spool + source, not just a
         # count — see perform_undo's readable from→to rendering.
         undo_record['labels'][sid] = info['text']
+        undo_record['idents'][str(sid)] = _undo_ident(spool_data)
         
         new_extra: typing.Dict[str, typing.Any] = dict(current_extra)
         
@@ -2839,8 +2981,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 failures[str(sid)] = (f"couldn't read {target} from Spoolman to check slot "
                                       f"{target_slot} ({_slot_err})")
                 state.add_log_entry(
-                    f"❌ Not moving Spool #{sid} into {target} slot {target_slot}: couldn't read "
-                    f"{target} from Spoolman ({_slot_err})", "ERROR", "ff4444")
+                    f"❌ Not moving Spool #{sid} into {state.esc(target)} slot {target_slot}: couldn't read "
+                    f"{state.esc(target)} from Spoolman ({_slot_err})", "ERROR", "ff4444")
                 continue
             if expected_occupant is not None and not slot_was_picked:
                 # Group 51.7: the user chose Swap / Overwrite for the spool the
@@ -2939,7 +3081,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if _out is None:
                         unseat_failed = (f"couldn't read #{existing['id']} from Spoolman to swap it out of "
                                          f"slot {target_slot}")
-                        state.add_log_entry(f"❌ Not swapping #{existing['id']} out of {target} slot "
+                        state.add_log_entry(f"❌ Not swapping #{existing['id']} out of {state.esc(target)} slot "
                                             f"{target_slot}: couldn't read it from Spoolman", "ERROR", "ff4444")
                         break
                     _snap = {k: (_out.get('extra') or {}).get(k, '') for k in spoolman_api.SYSTEM_MANAGED_EXTRAS}
@@ -2948,15 +3090,16 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if not _landed_out:
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to swap Spool #{existing['id']} out of {target} slot {target_slot}: {err}",
+                            f"❌ Failed to swap Spool #{existing['id']} out of {state.esc(target)} slot {target_slot}: {state.esc(err)}",
                             "ERROR", "ff4444")
                         unseat_failed = f"couldn't swap #{existing['id']} out of slot {target_slot}: {err}"
                         break
                     undo_record['displaced'][str(existing['id'])] = {"location": target, "extras": _snap}
+                    undo_record['idents'][str(existing['id'])] = _undo_ident(_out)
                     _ftxt = _filed_text(_floc, _fslot, loc_info_map)
                     displaced_out.append((existing['id'], _ftxt))
                     state.add_log_entry(
-                        f"✋ Swapped #{existing['id']} out of {target} slot {target_slot} into the scan buffer; "
+                        f"✋ Swapped #{existing['id']} out of {state.esc(target)} slot {target_slot} into the scan buffer; "
                         + (f"FCC files it back in {_ftxt}, where it sat before that slot." if _ftxt else
                            "it is Unassigned until it is scanned somewhere (FCC has no record of where it "
                            "sat before that slot)."), "WARNING")
@@ -2973,7 +3116,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     if not spoolman_api.update_spool(existing['id'], {'extra': _merged_extra}):
                         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                         state.add_log_entry(
-                            f"❌ Failed to unseat Spool #{existing['id']} from slot: {err}",
+                            f"❌ Failed to unseat Spool #{existing['id']} from slot: {state.esc(err)}",
                             "ERROR", "ff4444"
                         )
                         unseat_failed = f"couldn't unseat #{existing['id']} from slot {target_slot}: {err}"
@@ -2981,7 +3124,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             if unseat_failed:
                 failures[str(sid)] = unseat_failed
                 state.add_log_entry(
-                    f"❌ Not moving Spool #{sid} into {target} slot {target_slot}: {unseat_failed}",
+                    f"❌ Not moving Spool #{sid} into {state.esc(target)} slot {target_slot}: {state.esc(unseat_failed)}",
                     "ERROR", "ff4444")
                 continue
 
@@ -3012,9 +3155,28 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         def _note_unarchived():
             _left = unarchive_on_load[str(sid)]
             unarchived.append({"id": sid, "left_g": round(_left, 1), "head": target})
+            # Group 69's check of the review fixes (U1): the move itself took the spool out
+            # of the archive, so its Undo record holds it in stock after the move; archived
+            # again later, it is one archived since, which Undo leaves where it is.
+            if str(sid) in undo_record['idents']:
+                undo_record['idents'][str(sid)]['archived'] = False
             state.add_log_entry(
                 f"📤 #{sid} was archived with {_left:.0f} g left on its record: FCC un-archived it to "
-                f"load it onto {target}. Weigh it if that's off.", "WARNING", "ffaa00")
+                f"load it onto {state.esc(target)}. Weigh it if that's off.", "WARNING", "ffaa00")
+
+        def _note_still_archived():
+            # The check of Group 69's review fixes (W2): a spool written off at Unknown
+            # (or archived there) that turned up is filed where it goes still archived,
+            # since a move is no refill (Group 51.1): out of that place's list and out of
+            # stock. The scan of it says to weigh it first; when it is filed all the same,
+            # the move says so too, in its answer (`still_archived`) and its line.
+            if (_unarchive or str(spool_data.get('archived')).strip().lower() != 'true'
+                    or not locations_db.names_unknown(current_loc)):
+                return
+            still_archived.append({"id": sid, "place": target})
+            state.add_log_entry(
+                f"📦 #{sid} is archived: it is filed in {state.esc(target)} but stays archived, out of "
+                f"{state.esc(target)}'s list and out of stock. Weigh it to bring it back.", "WARNING", "ffaa00")
 
         # PRINTER MOVE
         if target in printer_map:
@@ -3026,6 +3188,11 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             # to-Slot loses its home. Only overwrite physical_source when
             # the spool is genuinely arriving from somewhere else.
             existing_source = str(current_extra.get('physical_source', '') or '').strip().strip('"')
+            if locations_db.is_lost_trail(existing_source):
+                # Group 69.4: an old trail of Unknown is no trail to keep. A re-scan
+                # onto the head it runs on drops it (and the 13.6 reverse-binding
+                # below may record the one free slot feeding the head).
+                existing_source = ''
             is_already_here = (current_loc == target) and bool(existing_source)
             _recorded_here = None   # the feed slot 13.6 records (40.0d), reported once written
             # Group 42.6 (Derek's Q-A, 2026-09-18): head to head, a spool from a
@@ -3094,7 +3261,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                                       f"(the user's choice)")
                 else:
                     state.add_log_entry(
-                        f"⚠️ #{sid} -> {target}: not recorded as from {_r_box} slot {_r_slot}, which another "
+                        f"⚠️ #{sid} -> {state.esc(target)}: not recorded as from {_r_box} slot {_r_slot}, which another "
                         f"spool took meanwhile (or couldn't be read): no box slot recorded", "WARNING", "ffaa00")
             elif not current_source_meaningful:
                 # Group 40.0d (Derek's D3 rule, "one is pre-selected only when
@@ -3125,7 +3292,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     state.logger.info(f"🔗 Reverse-binding skipped for #{sid}: {_why_none}.")
 
             if _move_write(sid, target, new_extra, unarchive=_unarchive):
-                state.add_log_entry(f"🖨️ {info['text']} -> {target}", "INFO", info['color'])
+                state.add_log_entry(f"🖨️ {info['text']} -> {state.esc(target)}", "INFO", info['color'])
                 if _unarchive:
                     _note_unarchived()
                 if _recorded_here:
@@ -3137,7 +3304,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 try:
                     _att, _ad = locations_db.attach_single_slot_box_to_toolhead(current_loc, target)
                     if _att and _ad != "already attached":
-                        state.add_log_entry(f"🔗 Single-slot box auto-attached → {target} ({_ad})", "INFO")
+                        state.add_log_entry(f"🔗 Single-slot box auto-attached → {state.esc(target)} ({_ad})", "INFO")
                 except Exception as _ae:
                     state.logger.warning(f"20.2 box auto-attach skipped: {_ae}")
             else:
@@ -3148,7 +3315,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to slot Spool #{sid} -> {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to slot Spool #{sid} -> {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # DRYER MOVE
@@ -3163,12 +3330,13 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
 
             if _move_write(sid, target, new_extra):
                 slot_txt = f" [Slot {seat_slot}]" if seat_slot else ""
-                state.add_log_entry(f"📦 {info['text']} -> Dryer {target}{slot_txt}", "INFO", info['color'])
+                state.add_log_entry(f"📦 {info['text']} -> Dryer {state.esc(target)}{slot_txt}", "INFO", info['color'])
+                _note_still_archived()
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to move Spool #{sid} -> Dryer {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to move Spool #{sid} -> Dryer {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # GENERIC MOVE
@@ -3195,14 +3363,15 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     new_extra['fcc_pre_audit_location'] = ""
 
             if _move_write(sid, target, new_extra, unarchive=_unarchive):
-                state.add_log_entry(f"🚚 {info['text']} -> {target}", "INFO", info['color'])
+                state.add_log_entry(f"🚚 {info['text']} -> {state.esc(target)}", "INFO", info['color'])
                 if _unarchive:
                     _note_unarchived()
+                _note_still_archived()
             else:
                 err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
                 failures[str(sid)] = err
                 state.add_log_entry(
-                    f"❌ Failed to move Spool #{sid} -> {target}: {err}", "ERROR", "ff4444"
+                    f"❌ Failed to move Spool #{sid} -> {state.esc(target)}: {state.esc(err)}", "ERROR", "ff4444"
                 )
 
         # Group 42.1 (step 6 of the pre-write contract): a spool that left a head
@@ -3218,7 +3387,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 try:
                     _att, _ad = locations_db.attach_single_slot_box_to_toolhead(follow_box, target, steal=False)
                     if _att and _ad != "already attached":
-                        state.add_log_entry(f"🔗 {follow_box} follows its spool #{sid} to {target}", "INFO")
+                        state.add_log_entry(f"🔗 {follow_box} follows its spool #{sid} to {state.esc(target)}", "INFO")
                 except Exception as _fe:
                     state.logger.warning(f"42.6 box follow skipped: {_fe}")
 
@@ -3229,6 +3398,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     for _sid in [s for s in list(undo_record['moves']) if str(s) in failures]:
         for _key in ('moves', 'extras', 'labels'):
             undo_record[_key].pop(_sid, None)
+        undo_record['idents'].pop(str(_sid), None)
     if displaced_out:
         # Swap option C: the stored spools a Swap took out are in the user's
         # hand, so they join the scan buffer (behind the spools waiting there)
@@ -3277,7 +3447,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 f"{target} slot {target_slot} is bound to {bound_th}, which isn't a toolhead — "
                 f"fix it in {target}'s 🔗 Slot → Toolhead Feeds")
             state.add_log_entry(
-                f"⚠️ Spool #{sid} is in <b>{target}:SLOT:{target_slot}</b> but was NOT deployed → "
+                f"⚠️ Spool #{sid} is in <b>{state.esc(target)}:SLOT:{target_slot}</b> but was NOT deployed → "
                 f"<b>{bound_th}</b>: {auto_deploy_skipped[str(sid)]}", "WARNING", "ffaa00")
     if bound_toolhead:
         th = str(bound_toolhead).upper()
@@ -3343,19 +3513,26 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 undo_record['ejections'].update(chained_undo.get('ejections') or {})
                 undo_record['ejection_extras'].update(chained_undo.get('ejection_extras') or {})
                 undo_record['ejection_released'].update(chained_undo.get('ejection_released') or {})
+                for _k, _v in (chained_undo.get('idents') or {}).items():
+                    undo_record['idents'].setdefault(_k, _v)
                 if chained_undo.get('buffered'):
                     undo_record['buffered'] = list(undo_record.get('buffered') or []) + list(chained_undo['buffered'])
             # The slot's own spool the chain swapped out into the scan buffer.
             to_buffer = to_buffer + [i for i in (chained.get('to_buffer') or []) if isinstance(i, dict)]
             # An archived spool the chained load un-archived (step 4's rule).
             unarchived = unarchived + [u for u in (chained.get('unarchived') or []) if isinstance(u, dict)]
+            # (U1) The fold above keeps this record's own idents, read before the chain's
+            # load took the spool out of the archive: the record holds it in stock now.
+            for _u in (chained.get('unarchived') or []):
+                if isinstance(_u, dict) and str(_u.get('id')) in undo_record['idents']:
+                    undo_record['idents'][str(_u.get('id'))]['archived'] = False
             chained_failures = chained.get('failures') or {}
             for sid in to_deploy:
                 if chained.get('status') == 'success' and str(sid) not in chained_failures:
                     auto_deployed.append(sid)
                     state.add_log_entry(
                         f"⚡ Auto-deployed Spool #{sid}{_spool_brand_color_suffix(sid)} → <b>{th}</b> "
-                        f"(source: {target}:SLOT:{target_slot})",
+                        f"(source: {state.esc(target)}:SLOT:{target_slot})",
                         "SUCCESS", "00ff00"
                     )
                 else:
@@ -3363,8 +3540,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                         chained_failures.get(str(sid)) or chained.get('msg') or "not deployed")
         for sid, why in auto_deploy_skipped.items():
             state.add_log_entry(
-                f"⚠️ Spool #{sid} is in <b>{target}:SLOT:{target_slot}</b> but was NOT "
-                f"deployed → <b>{th}</b>: {why}",
+                f"⚠️ Spool #{sid} is in <b>{state.esc(target)}:SLOT:{target_slot}</b> but was NOT "
+                f"deployed → <b>{th}</b>: {state.esc(why)}",
                 "WARNING", "ffaa00"
             )
 
@@ -3401,6 +3578,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         # chained deploy) un-archived to load them, [{id, left_g, head}]; every
         # door warns about them (window.noteUnarchived).
         result["unarchived"] = unarchived
+    if still_archived:
+        # W2: the archived spools this move filed out of Unknown still archived,
+        # [{id, place}]; every door warns about them (window.noteStillArchived).
+        result["still_archived"] = still_archived
     if auto_deploy_skipped:
         # sid(str) -> why it stayed in the box. The box placement itself stands.
         result["auto_deploy_skipped"] = auto_deploy_skipped
@@ -4222,7 +4403,7 @@ def _eject_destination(spool_data, printer_map, homeless_destination=None):
             state.logger.info(
                 f"🛑 Stale ghost trail: #{spool_data.get('id')}'s saved source {_src} is a toolhead — not returning there.")
             saved_source = None
-        elif _src == 'UNKNOWN':
+        elif locations_db.is_lost_trail(_src):
             state.logger.info(f"🛑 Stale ghost trail: #{spool_data.get('id')}'s saved source is Unknown, "
                               f"the lost list, not a home — not returning there.")
             saved_source = None
@@ -4387,7 +4568,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
             f"❌ Failed to take Spool #{spool_id} off {current_location or 'its location'} "
-            f"into the scan buffer: {err}", "ERROR", "ff4444")
+            f"into the scan buffer: {state.esc(err)}", "ERROR", "ff4444")
         return False
 
     # Where it goes: its saved home, else the homeless fallback (Group 39.6's
@@ -4484,7 +4665,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
             return True
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
-            f"❌ Failed to return Spool #{spool_id} -> {saved_source}: {err}", "ERROR", "ff4444"
+            f"❌ Failed to return Spool #{spool_id} -> {saved_source}: {state.esc(err)}", "ERROR", "ff4444"
         )
     else:
         target_loc = dest['target']
@@ -4504,7 +4685,7 @@ def perform_smart_eject(spool_id, confirmed_unassign=False, confirm_active_print
             return True
         err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
         state.add_log_entry(
-            f"❌ Failed to eject Spool #{spool_id}: {err}", "ERROR", "ff4444"
+            f"❌ Failed to eject Spool #{spool_id}: {state.esc(err)}", "ERROR", "ff4444"
         )
     return False
 
@@ -4673,12 +4854,91 @@ def perform_force_unassign(spool_id, confirm_active_print=False):
         return True
     err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
     state.add_log_entry(
-        f"❌ Failed to force-unassign Spool #{spool_id}: {err}", "ERROR", "ff4444"
+        f"❌ Failed to force-unassign Spool #{spool_id}: {state.esc(err)}", "ERROR", "ff4444"
     )
     return False
 
 NOTHING_TO_UNDO_MSG = "Nothing to undo (Undo Last Move reverts spool moves only)."
 UNDO_SPOOL_UNREAD = "could not be read from Spoolman"
+
+# Group 69.3: an Undo's reads in a Spoolman outage. A read that gets no answer waits
+# out its own timeout (~3 s), so a 30-spool park's Undo took most of the page's 120 s
+# before it answered. After UNDO_UNANSWERED_CUTOFF reads in a row with no answer, the
+# rest of the request's spools count as unreadable without a read (they stay on the
+# retry copy, and the words don't change). Any answer starts the count again: a 5xx
+# or a body that isn't JSON too, since one broken record mustn't stop the reads of
+# the spools after it (get_live_spools_data's rule). One count per thread, which a
+# Flask request is; undo_confirm_answer and perform_undo each start it afresh, and
+# every spool read either makes goes through it (_undo_guard_read, _undo_read).
+UNDO_UNANSWERED_CUTOFF = 2
+_UNDO_READS = threading.local()
+
+
+def _undo_reads_begin():
+    """A new Undo step's reads: nothing has gone unanswered yet, nor been renumbered."""
+    _UNDO_READS.unanswered = 0
+    _UNDO_READS.renumbered = set()
+
+
+def _undo_outage():
+    """True once UNDO_UNANSWERED_CUTOFF reads in a row got no answer."""
+    return getattr(_UNDO_READS, 'unanswered', 0) >= UNDO_UNANSWERED_CUTOFF
+
+
+def _undo_note_read(answered):
+    _UNDO_READS.unanswered = 0 if answered else getattr(_UNDO_READS, 'unanswered', 0) + 1
+
+
+def _undo_ident(rec):
+    """What a record keeps of a spool to know it again (Group 69's review, A1 / A2):
+    Spoolman's `registered` time, which a newer spool given the same number (SQLite
+    hands a deleted highest id to the next record made) doesn't share, and whether it
+    was archived when the move read it."""
+    rec = rec if isinstance(rec, dict) else {}
+    return {"registered": str(rec.get('registered') or '').strip(), "archived": bool(rec.get('archived'))}
+
+
+def _undo_renumbered():
+    """The spools this request found on a newer spool's number (their words differ)."""
+    if not hasattr(_UNDO_READS, 'renumbered'):
+        _UNDO_READS.renumbered = set()
+    return _UNDO_READS.renumbered
+
+
+def _undo_read(sid, ident=None):
+    """A spool of an ordinary Undo record (no `only_if_at`), read for its question and
+    right before its restore (Group 69.2):
+      ('record', rec)       its own record;
+      ('deleted', None)     Spoolman's 404: there is nothing to put back, so the spool
+                            is dropped and named, never blocking Undo for good; and
+                            since Group 69's review (A1) a record whose `registered`
+                            isn't the one `ident` keeps: a newer spool has the number,
+                            and the spool the move moved is gone just the same;
+      ('archived', rec)     (A2) archived now, though the move read it in stock: Undo
+                            leaves it where it is (written back onto a head it would sit
+                            there archived, where every reader lists spools in stock);
+      ('unreadable', None)  anything else (a 5xx, no answer, the outage cutoff): it
+                            waits on the stack for a retry, nothing written.
+    A record with no `ident` (from before the review) is read as before. It reads
+    plain get_spool, which the tests that stand in for it intercept: a stand-in's
+    None reads as unreadable, Undo's old words."""
+    if _undo_outage():
+        return 'unreadable', None
+    spoolman_api.forget_read_outcomes()
+    rec = spoolman_api.get_spool(sid)
+    if isinstance(rec, dict) and rec.get('id') is not None:
+        _undo_note_read(True)
+        ident = ident if isinstance(ident, dict) else {}
+        was, now = str(ident.get('registered') or ''), str(rec.get('registered') or '').strip()
+        if was and now and was != now:
+            _undo_renumbered().add(str(sid))
+            return 'deleted', None
+        if ident.get('archived') is False and rec.get('archived'):
+            return 'archived', rec
+        return 'record', rec
+    outcome = spoolman_api.read_outcome('spool', sid)
+    _undo_note_read(outcome != 'none')
+    return ('deleted' if outcome == 'gone' else 'unreadable'), None
 
 
 def peek_undo():
@@ -4727,8 +4987,12 @@ def _undo_guard_read(sid, only_if_at):
                            list reads that check a slot can't see an archived spool;
       ('deleted', None)    Spoolman answered and has no such spool (its 404 body
                            is a truthy dict), so there is nothing to put back;
-      ('unreadable', None) no answer: nothing can be said, and nothing is written."""
+      ('unreadable', None) no answer: nothing can be said, and nothing is written.
+    Group 69.3: after two reads in a row with no answer, unreadable without a read."""
+    if _undo_outage():
+        return 'unreadable', None
     rec, answered = spoolman_api.get_spool_answer(sid)
+    _undo_note_read(answered)
     if not answered or not isinstance(rec, dict):
         return 'unreadable', None
     if rec.get('id') is None:
@@ -5036,6 +5300,70 @@ def _undo_names(sids):
     return f"{len(sids)} spools" if len(sids) > 3 else _and_list(f"#{sid}" for sid in sids)
 
 
+# A place Undo couldn't read, as perform_undo notes it: FCC's words, then requests' in
+# parentheses (which can name Spoolman's address).
+_UNDO_PLACE_UNREAD_RE = re.compile(r"\A(.+? could not be read from Spoolman) \(.*\)\Z", re.S)
+
+
+def _undo_why_words(why):
+    """A reason Undo couldn't put a spool back, as its answer says it (Group 69's review,
+    A5: the answer is the page's 7 s toast, and requests' words named Spoolman's
+    address there). A place that couldn't be read drops the error after it ("XL-1 could
+    not be read from Spoolman"); a write's error reads as refusal_words says it
+    ("Spoolman didn't answer in time"); FCC's own words stay as they are. The ERROR
+    line keeps the full text."""
+    why = str(why or '').strip()
+    m = _UNDO_PLACE_UNREAD_RE.match(why)
+    if m:
+        return m.group(1)
+    return spoolman_api.refusal_words(why).rstrip('.') or why
+
+
+def _undo_failed_words(failed, retry_why, raw=False):
+    """([sentences], retry ids) for an Undo that couldn't put every spool back, one
+    helper for an audit's park and an ordinary move (Group 69.2), so the two can't
+    drift: "Undo could not put back #57 (it holds #42), #58 (could not be read from
+    Spoolman). Press Undo Last Move again to try #58 again." `failed` is final ("#57
+    (it holds #42)"); `retry_why` ({why: [ids]}) stays on the stack, each reason said
+    once, however many spools it stopped. Each reason is said in words (_undo_why_words),
+    two that read alike as one; `raw` keeps them as they came, for the ERROR line."""
+    retry = [sid for sids in retry_why.values() for sid in sids]
+    grouped: typing.Dict[str, typing.List[typing.Any]] = {}
+    for why, sids in retry_why.items():
+        grouped.setdefault(str(why) if raw else _undo_why_words(why), []).extend(sids)
+    said = list(failed) + [f"{_undo_names(sids)} ({why})" for why, sids in grouped.items()]
+    words = [f"Undo could not put back {', '.join(said)}."]
+    if retry:
+        names = _undo_names(retry) if failed else ('it' if len(retry) == 1 else 'them')
+        words.append(f"Press Undo Last Move again to try {names} again.")
+    return words, retry
+
+
+def _undo_gone_words(dropped):
+    """"#57 is no longer in Spoolman.": a deleted spool Undo drops, said once. One whose
+    number a newer spool has now says so (Group 69's review, A1), since a person who
+    looks finds a #57 in Spoolman: "#57 is no longer in Spoolman (its number is a
+    newer spool's now)." """
+    names = _and_list(f"#{sid}" for sid in dropped)
+    words = f"{names} {'is' if len(dropped) == 1 else 'are'} no longer in Spoolman"
+    reused = [sid for sid in dropped if str(sid) in _undo_renumbered()]
+    if len(dropped) == 1 and reused:
+        words += " (its number is a newer spool's now)"
+    elif len(reused) == 1:
+        words += f" (#{reused[0]}'s number is a newer spool's now)"
+    elif reused:
+        words += f" (the numbers of {_and_list(f'#{sid}' for sid in reused)} are newer spools' now)"
+    return words + "."
+
+
+def _undo_archived_words(sids):
+    """"#42 was archived after the move, so Undo leaves it where it is." (Group 69's
+    review, A2): said once, however many."""
+    one = len(sids) == 1
+    return (f"{_undo_names(sids)} {'was' if one else 'were'} archived after the move, so Undo leaves "
+            f"{'it where it is' if one else 'them where they are'}.")
+
+
 def _undo_place_gone_words(record, sids):
     """"LR-MDB-1 is gone from Locations, so #1 and #2 stay at Unknown.": said once,
     however many spools it holds back."""
@@ -5085,19 +5413,66 @@ def _describe_guarded_undo(record, printer_map, guard):
     return " ".join([text] + tail)
 
 
-def describe_undo(record, printer_map, guard=None):
+def describe_undo(record, printer_map, guard=None, deleted=(), archived=(), held=()):
     """The question Undo Last Move asks: "Undo: put #57 back in LR-MDB-1 slot 2
     and #196 back on XL-2?" (Derek, 2026-10-13: it always asks first, naming
-    the move it will reverse)."""
+    the move it will reverse). Group 69.2: `deleted`, the ordinary record's spools
+    Spoolman has no record of now, aren't offered and are named after the question
+    ("#57 is no longer in Spoolman."); with nothing else left, the question offers
+    to clear the record. Group 69's review (A2): so are `archived`, the spools
+    archived since the move, which Undo leaves where they are, and (its check, U2)
+    `held`, archived spools due back onto a head, as (sid, head)."""
     if record.get('only_if_at'):
         return _describe_guarded_undo(record, printer_map, guard)
-    items = _undo_items(record, printer_map)
+    gone = {str(sid) for sid in deleted or ()}
+    kept = {str(sid) for sid in archived or ()}
+    onhead = {str(sid) for sid, _head in held or ()}
+    items = [(sid, place) for sid, place in _undo_items(record, printer_map)
+             if str(sid) not in gone | kept | onhead]
+    if gone or kept or onhead:
+        if not items:
+            held_ids = [sid for sid, _head in held]
+            why = ([_undo_gone_words(list(deleted))[:-1]] if gone else []) + (
+                [f"{_undo_names(list(archived))} {'was' if len(kept) == 1 else 'were'} archived after the move"]
+                if kept else []) + (
+                [f"{_undo_names(held_ids)} {'is' if len(onhead) == 1 else 'are'} archived and can't go back on "
+                 f"{_and_list(sorted({head for _sid, head in held}))}"] if onhead else [])
+            return f"Undo: {', and '.join(why)}, so nothing from this move can go back. Clear it from Undo?"
+        tail = ([_undo_gone_words(list(deleted))] if gone else []) + (
+            [_undo_archived_words(list(archived))] if kept else []) + (
+            [_undo_archived_head_words(list(held))] if onhead else [])
+        return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "? " + " ".join(tail)
     if not items:
         return f"Undo: {record.get('summary') or 'the last move'}?"
     return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "?"
 
 
-def _undo_current_heads(record, printer_map, guard=None):
+def _undo_onto_head(record, sid, printer_map):
+    """The head an ordinary record would put `sid` back on, or '' (Group 69's check of
+    the review fixes, U2): a moved spool going back to a head, or a Smart Load
+    resident going back onto its head."""
+    for group in ('moves', 'ejections'):
+        loc = _undo_get(record.get(group), sid)
+        if loc is not None:
+            lid = str(loc or '').strip().strip('"').upper()
+            return lid if lid in (printer_map or {}) else ''
+    return ''
+
+
+def _undo_archived_head_words(pairs):
+    """Group 69's check of the review fixes (U2): "#5 is archived, so Undo leaves it
+    where it is instead of putting it back on XL-1." An archived spool never goes back
+    on a head: every reader of a head lists spools in stock only (Derek's rule, the
+    Group 51 review), so it would sit there unseen."""
+    ids = [sid for sid, _head in pairs]
+    heads = _and_list(sorted({head for _sid, head in pairs}))
+    one = len(ids) == 1
+    return (f"{_undo_names(ids)} {'is' if one else 'are'} archived, so Undo leaves "
+            f"{'it' if one else 'them'} where {'it is' if one else 'they are'} instead of putting "
+            f"{'it' if one else 'them'} back on {heads}.")
+
+
+def _undo_current_heads(record, printer_map, guard=None, deleted=None, archived=None, held=None):
     """([(head, 'source', [sid])], unreadable ids): the printer heads the spools
     this undo would move sit on NOW, read from Spoolman. The record's target is
     not that: a box-slot move whose auto-deploy loaded the bound head keeps the
@@ -5106,16 +5481,35 @@ def _undo_current_heads(record, printer_map, guard=None):
     A guarded record's Undo moves only what is still at `only_if_at`, which is no
     head, so it changes no head: a spool that has since reached a printing head
     is left alone, and the question doesn't ask about it. A deleted spool isn't
-    unreadable, or it would block this record, and every older one, for good."""
+    unreadable, or it would block this record, and every older one, for good: since
+    Group 69.2 an ordinary record's deleted spools go into `deleted` (a list the
+    caller passes), read through _undo_read with the request's outage count.
+    Group 69's review: a spool on a newer spool's number counts as deleted (A1), and
+    one archived since the move goes into `archived` (A2): Undo leaves it where it
+    is, so its head isn't one this undo changes. Its check (U2): so does an archived
+    spool due back onto a head, into `held` as (sid, head)."""
     if record.get('only_if_at'):
         return [], list((guard or _undo_guard(record))['unreadable'])
     heads: typing.Dict[str, typing.List[typing.Any]] = {}
     unreadable = []
     for sid in (list((record.get('moves') or {}).keys()) + list((record.get('ejections') or {}).keys())
                 + list((record.get('displaced') or {}).keys())):
-        rec = spoolman_api.get_spool(sid)
-        if not isinstance(rec, dict) or rec.get('id') is None:
+        kind, rec = _undo_read(sid, _undo_get(record.get('idents'), sid))
+        if kind == 'deleted':
+            if deleted is not None:
+                deleted.append(sid)
+            continue
+        if kind == 'archived':
+            if archived is not None:
+                archived.append(sid)
+            continue
+        if kind != 'record':
             unreadable.append(sid)
+            continue
+        onto = _undo_onto_head(record, sid, printer_map) if rec.get('archived') else ''
+        if onto:
+            if held is not None:
+                held.append((sid, onto))
             continue
         here = str(rec.get('location') or '').strip().strip('"').upper()
         if here in (printer_map or {}):
@@ -5123,16 +5517,33 @@ def _undo_current_heads(record, printer_map, guard=None):
     return [(head, 'source', sids) for head, sids in heads.items()], unreadable
 
 
-def _undo_heads(record, printer_map, current_heads=()):
+def _undo_heads(record, printer_map, current_heads=(), skip=()):
     """[(head, role, [sid])] — every printer head this undo would change: where
     the moved spools are now (`current_heads`, from _undo_current_heads) and
-    every head it puts a spool back on."""
+    every head it puts a spool back on. `skip`: spools it won't put back (Group
+    69.2: one Spoolman has no record of)."""
     touched = list(current_heads)
+    gone = {str(sid) for sid in skip or ()}
     for sid, loc in list((record.get('moves') or {}).items()) + list((record.get('ejections') or {}).items()):
+        if str(sid) in gone:
+            continue
         lid = str(loc or '').strip().strip('"').upper()
         if lid in (printer_map or {}):
             touched.append((lid, 'destination', [sid]))
     return touched
+
+
+def _undo_restore_ids(record, printer_map, guard=None, skip=()):
+    """The spools a Yes to this question may put back, as text ids (Group 69's check of
+    the review fixes, U3): the page sends them with its Yes, and a spool that would go
+    back then without being in them (one archived after the move and weighed back while
+    the question was open) is asked about again, nothing written. A guarded record's:
+    the parked and filed spools still where Undo takes them from."""
+    if record.get('only_if_at'):
+        g = guard or {}
+        return [str(sid) for sid in list(g.get('here') or []) + list((g.get('filed') or {}).get('here') or [])]
+    gone = {str(sid) for sid in skip or ()}
+    return [str(sid) for sid, _place in _undo_items(record, printer_map) if str(sid) not in gone]
 
 
 def undo_confirm_answer(record, confirmed_heads=None):
@@ -5142,9 +5553,14 @@ def undo_confirm_answer(record, confirmed_heads=None):
     call-out. A PAUSED printer isn't active, so it gets the plain question.
     Where the spools are now is read first; a spool that can't be read asks
     nothing (an error answer), since which heads to ask about is unknown."""
+    _undo_reads_begin()
     printer_map = locations_db.get_active_printer_map()
     guard = _undo_guard(record) if record.get('only_if_at') else None
-    current, unreadable = _undo_current_heads(record, printer_map, guard)
+    deleted: typing.List[typing.Any] = []
+    archived: typing.List[typing.Any] = []
+    held: typing.List[typing.Any] = []
+    current, unreadable = _undo_current_heads(record, printer_map, guard, deleted=deleted, archived=archived,
+                                              held=held)
     if unreadable:
         names = _and_list(f"#{sid}" for sid in unreadable)
         doubt = "whether this undo changes a printing head"
@@ -5154,7 +5570,7 @@ def undo_confirm_answer(record, confirmed_heads=None):
         msg = f"Couldn't read {names} from Spoolman, so FCC can't tell {doubt}. Nothing was undone; try again in a moment."
         state.add_log_entry(f"❌ Undo not asked: {msg}", "ERROR", "ff4444")
         return {"success": False, "msg": msg}
-    question = describe_undo(record, printer_map, guard)
+    question = describe_undo(record, printer_map, guard, deleted=deleted, archived=archived, held=held)
     active = []
     _pa = None
     try:
@@ -5163,7 +5579,8 @@ def undo_confirm_answer(record, confirmed_heads=None):
     except Exception:
         _pa = None
     try:
-        active = _uncovered_active_heads(_undo_heads(record, printer_map, current),
+        active = _uncovered_active_heads(_undo_heads(record, printer_map, current,
+                                                     skip=deleted + archived + [sid for sid, _h in held]),
                                          confirmed_heads or [], printer_map)
     finally:
         if _pa is not None:
@@ -5179,7 +5596,9 @@ def undo_confirm_answer(record, confirmed_heads=None):
                f"to whatever spool ends up loaded. {question}")
     return {"success": False, "requires_confirm": True, "undo_id": record.get('id'),
             "confirm_type": "active_print" if active else "undo",
-            "active_prints": active, "msg": msg}
+            "active_prints": active, "msg": msg,
+            "restore": _undo_restore_ids(record, printer_map, guard,
+                                         skip=deleted + archived + [sid for sid, _h in held])}
 
 
 def _undo_extras(cur, snap):
@@ -5218,7 +5637,18 @@ def perform_undo(expected_id=None):
     next Undo Last Move offers exactly those. Ordinary records don't take this path.
     C5: a record whose audit also filed Extras here (`filed`, `filed_at`) puts that
     group back first, by the same rules from the other side (_undo_filed), and its
-    retries ride in the same copy."""
+    retries ride in the same copy.
+
+    Group 69.2: an ordinary record keeps what it couldn't put back the same way. A
+    spool that can't be read, a one-spool head or a slot that can't be read, a write
+    that failed and isn't proved landed (_move_write reads it back), and a spool whose
+    head or slot is held by a spool of this record that is itself waiting (Smart
+    Load's resident behind its incoming spool, a Swap's taken-out spool behind the
+    spool that took its slot) wait in a copy holding only them, with the same id, in
+    the record's own place, in the record's order. A head or slot held by any other
+    spool is final. A spool Spoolman has no record of is dropped and named. Group
+    69.3: two reads in a row with no answer stop the reads (_undo_outage)."""
+    _undo_reads_begin()
     if not state.UNDO_STACK:
         state.add_log_entry(f"↩️ {NOTHING_TO_UNDO_MSG}", "INFO")
         return {"success": False, "nothing": True, "msg": NOTHING_TO_UNDO_MSG}
@@ -5257,16 +5687,35 @@ def perform_undo(expected_id=None):
     place_gone: typing.List[typing.Any] = []
     retry: typing.Dict[typing.Any, typing.Any] = {}             # sid -> its place
     retry_why: typing.Dict[str, typing.List[typing.Any]] = {}   # each reason -> its spools
+    # Group 69.2: an ordinary record's other groups that wait for a retry.
+    retry_ejections: typing.Dict[typing.Any, typing.Any] = {}   # sid -> the head it goes back on
+    # Group 69's review: each spool as the move read it (A1 / A2), and the spools
+    # archived since, which Undo leaves where they are, said and never failed.
+    idents = last.get('idents') or {}
+    archived_since: typing.List[typing.Dict[str, typing.Any]] = []
+    # Group 69's check of the review fixes (U2): archived spools due back onto a head,
+    # left where they are: (sid, head) for the words, and their left_alone entries.
+    held_back: typing.List[typing.Any] = []
+    held_where: typing.List[typing.Dict[str, typing.Any]] = []
+    retry_displaced: typing.Dict[typing.Any, typing.Any] = {}   # sid -> its `displaced` entry
     box_reads: typing.Dict[str, typing.Any] = {}
     unread_places: typing.Dict[str, str] = {}                   # place -> why it couldn't be read
 
-    def _retry_later(sid, loc, why):
-        """A guarded spool not put back for a reason that says nothing about it: it
-        stays on the stack. Each reason is said once, in the answer and its one ERROR
-        line, however many of a batch it stopped: a box that can't be read is the same
-        sentence for all 30 of its spools, and the log keeps only 50 lines."""
-        retry[sid] = loc
-        retry_why.setdefault(why, []).append(sid)
+    def _retry_later(sid, loc, why, group=None):
+        """A spool not put back for a reason that says nothing about it: it stays on
+        the stack (`group`: the record's group it waits in, `moves` by default). Each
+        reason is said once, in the answer and its one ERROR line, however many of a
+        batch it stopped: a box that can't be read is the same sentence for all 30 of
+        its spools, and the log keeps only 50 lines."""
+        (retry if group is None else group)[sid] = loc
+        # A Swap's taken-out spool is keyed by its text id: said as the number it is.
+        retry_why.setdefault(why, []).append(int(sid) if str(sid).isdigit() else sid)
+
+    def _all_waiting(ids):
+        """True when every spool of `ids` is one of this record's, waiting to go back
+        (Group 69.2): the place it holds frees up once it has gone back."""
+        waiting = {str(k) for k in list(retry) + list(retry_ejections) + list(retry_displaced)}
+        return bool(ids) and all(str(i) in waiting for i in ids)
 
     def _unread(loc, why):
         """True when `why` is this Undo's read of `loc` having failed."""
@@ -5280,24 +5729,30 @@ def perform_undo(expected_id=None):
         spools on one head (2026-09-12 review for a Smart Load's resident;
         Group 42.3b, I5-10, for a moved spool). Logged at ERROR. One-spool is
         the engine's rule: a multi-head Printer row holds many (Group 42 review).
-        A guarded record asks a place that can't be read once, and says so once."""
+        A place that can't be read is asked once and said once (every record since
+        Group 69.2; it was a guarded record's rule). (why, kind): kind '' (free),
+        'unread' (it couldn't be read: the spool waits), 'wait' (Group 69.2: an
+        ordinary record's spool behind one of this record's own that is waiting, so
+        it waits too) or 'final' (any other spool holds it)."""
         if not loc or not _holds_one_spool(loc, printer_map, undo_rows):
-            return ""
+            return "", ""
         head = str(loc).strip().strip('"').upper()
-        if only_if_at and head in unread_places:
-            return unread_places[head]
+        if head in unread_places:
+            return unread_places[head], "unread"
         try:
             occupants = strict_direct_occupants(head, exclude=[sid])
-            why = ("it holds " + ", ".join(f"#{o}" for o in occupants)) if occupants else ""
         except Exception as _occ_err:
-            if only_if_at:
-                unread_places[head] = f"{head} could not be read from Spoolman ({_occ_err})"
-                return unread_places[head]
-            why = f"it could not be read from Spoolman ({_occ_err})"
-        if why:
-            line = f"❌ Undo: not putting Spool #{sid} back on {head} — {why}"
-            state.add_log_entry(_audit_esc(line) if only_if_at else line, "ERROR", "ff4444")
-        return why
+            unread_places[head] = f"{head} could not be read from Spoolman ({_occ_err})"
+            return unread_places[head], "unread"
+        if not occupants:
+            return "", ""
+        if not only_if_at and _all_waiting(occupants):
+            ids = _and_list(f"#{o}" for o in occupants)
+            return f"{head} holds {ids}, which {'has' if len(occupants) == 1 else 'have'} to go back first", "wait"
+        why = "it holds " + ", ".join(f"#{o}" for o in occupants)
+        line = f"❌ Undo: not putting Spool #{sid} back on {head} — {why}"
+        state.add_log_entry(_audit_esc(line), "ERROR", "ff4444")
+        return why, "final"
 
     released = last.get('released') or {}
     ejection_released = last.get('ejection_released') or {}
@@ -5392,28 +5847,46 @@ def perform_undo(expected_id=None):
             cur = rec
         if snap is not None:
             if not only_if_at:
-                cur = spoolman_api.get_spool(sid) or {}
+                # Group 69.2: read right before the write. A deleted spool is dropped
+                # and named; one that can't be read waits for a retry, nothing written.
+                read_kind, read_rec = _undo_read(sid, _undo_get(idents, sid))
+                if read_kind == 'deleted':
+                    dropped.append(sid)
+                    continue
+                if read_kind == 'archived':
+                    archived_since.append({"id": sid, "where": _undo_left_where(read_rec)})
+                    continue
+                if read_kind != 'record':
+                    _retry_later(sid, loc, UNDO_SPOOL_UNREAD)
+                    continue
+                _onto = str(loc or '').strip().strip('"').upper()
+                if read_rec.get('archived') and _onto in (printer_map or {}):
+                    held_back.append((sid, _onto))
+                    held_where.append({"id": sid, "where": _undo_left_where(read_rec)})
+                    continue
+                cur = read_rec
             was_at[str(sid)] = str(cur.get('location') or '').strip().strip('"').upper()
             payload["extra"] = _undo_extras(cur, snap)
-        why = _blocked(sid, loc)
-        if only_if_at and _unread(loc, why):
+        why, block = _blocked(sid, loc)
+        if block in ('unread', 'wait'):
             _retry_later(sid, loc, why)
             continue
         if why:
             failed.append(f"#{sid} ({why})")
             continue
         raised = None
-        if only_if_at:
-            # The park's own write, for the park's own reason: update_spool's timeout
-            # is a READ timeout, so a failed answer is re-read before it is believed,
-            # and a restore that landed isn't offered again (the retry would find it
-            # "moved on"). A raise here must not take the rest of the batch's Undo.
-            try:
+        # update_spool's timeout is a READ timeout, so a failed answer is re-read
+        # before it is believed (_move_write), and a restore that landed isn't offered
+        # again (the retry would find it "moved on"). A raise here must not take the
+        # rest of the batch's Undo. Every record since Group 69.2; a legacy record
+        # with no snapshot restores its location alone, as before.
+        try:
+            if only_if_at or 'extra' in payload:
                 landed = _move_write(sid, loc, payload.get('extra') or {})
-            except Exception as _w_err:
-                landed, raised = False, str(_w_err)
-        else:
-            landed = spoolman_api.update_spool(sid, payload)
+            else:
+                landed = bool(spoolman_api.update_spool(sid, payload))
+        except Exception as _w_err:
+            landed, raised = False, str(_w_err)
         if landed:
             restored.append(sid)
             # Group 42.1 / 42.3b: leaving a head releases its own single-slot
@@ -5423,13 +5896,8 @@ def perform_undo(expected_id=None):
                 _release_single_slot_box(sid, _now, cur.get('extra') or {}, printer_map)
             # ...and going back onto one brings back what the move released.
             _reattach(loc, released.get(str(sid)))
-        elif only_if_at:
-            _retry_later(sid, loc, raised or spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error")
         else:
-            err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
-            failed.append(f"#{sid} ({err})")
-            state.add_log_entry(f"❌ Undo: failed to restore Spool #{sid} → {loc or 'UNASSIGNED'}: {err}",
-                                "ERROR", "ff4444")
+            _retry_later(sid, loc, raised or spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error")
     # [ALEX FIX] Revert Smart Ejections — same canonical write surface so a
     # rejection is surfaced rather than silently dropped (a location-only PATCH
     # was always accepted, but consistency + failure-visibility matter here too).
@@ -5441,27 +5909,50 @@ def perform_undo(expected_id=None):
     ejection_extras = last.get('ejection_extras', {})
     restored_ejections = []
     for ejected_sid, original_loc in ejections.items():
-        why = _blocked(ejected_sid, original_loc)
-        if why:
-            failed.append(f"#{ejected_sid} ({why})")
-            continue
         eject_payload: typing.Dict[str, typing.Any] = {"location": original_loc}
         snap = ejection_extras.get(ejected_sid)
         if snap is None:
             snap = ejection_extras.get(str(ejected_sid))
+        cur = {}
         if snap is not None:
-            cur = spoolman_api.get_spool(ejected_sid) or {}
-            eject_payload["extra"] = _undo_extras(cur, snap)
-        if spoolman_api.update_spool(ejected_sid, eject_payload):
+            read_kind, read_rec = _undo_read(ejected_sid, _undo_get(idents, ejected_sid))
+            if read_kind == 'deleted':
+                dropped.append(ejected_sid)
+                continue
+            if read_kind == 'archived':
+                archived_since.append({"id": ejected_sid, "where": _undo_left_where(read_rec)})
+                continue
+            if read_kind != 'record':
+                _retry_later(ejected_sid, original_loc, UNDO_SPOOL_UNREAD, retry_ejections)
+                continue
+            _onto = str(original_loc or '').strip().strip('"').upper()
+            if read_rec.get('archived') and _onto in (printer_map or {}):
+                held_back.append((ejected_sid, _onto))
+                held_where.append({"id": ejected_sid, "where": _undo_left_where(read_rec)})
+                continue
+            cur = read_rec
+        why, block = _blocked(ejected_sid, original_loc)
+        if block in ('unread', 'wait'):
+            _retry_later(ejected_sid, original_loc, why, retry_ejections)
+            continue
+        if why:
+            failed.append(f"#{ejected_sid} ({why})")
+            continue
+        raised = None
+        try:
+            if snap is not None:
+                landed = _move_write(ejected_sid, original_loc, _undo_extras(cur, snap))
+            else:
+                landed = bool(spoolman_api.update_spool(ejected_sid, eject_payload))
+        except Exception as _w_err:
+            landed, raised = False, str(_w_err)
+        if landed:
             restored_ejections.append(ejected_sid)
             for _box in ejection_released.get(str(ejected_sid)) or ():
                 _reattach(original_loc, _box)
         else:
-            err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
-            failed.append(f"#{ejected_sid} ({err})")
-            state.add_log_entry(
-                f"❌ Undo: failed to restore ejected Spool #{ejected_sid} → "
-                f"{original_loc or 'UNASSIGNED'}: {err}", "ERROR", "ff4444")
+            _retry_later(ejected_sid, original_loc, raised or spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error",
+                         retry_ejections)
 
     # Swap option C: a stored spool a Swap took out of its slot (filed back where
     # it sat before, and put in the scan buffer) goes back into that slot, after
@@ -5469,34 +5960,56 @@ def perform_undo(expected_id=None):
     # it. Never on top of a spool that claims the slot now (read strictly).
     displaced = last.get('displaced') or {}
     restored_displaced = []
+    # Group 69.2: the spool is read first (a deleted one is dropped, one that can't be
+    # read waits, and a read past the outage cutoff costs nothing), then its slot.
     for d_sid, d in displaced.items():
         d_box = str((d or {}).get('location') or '').strip().strip('"').upper()
         d_snap = (d or {}).get('extras') or {}
         d_slot = _norm_slot(d_snap.get('container_slot'))
+        read_kind, d_cur = _undo_read(d_sid, _undo_get(idents, d_sid))
+        if read_kind == 'deleted':
+            dropped.append(int(d_sid) if str(d_sid).isdigit() else d_sid)
+            continue
+        if read_kind == 'archived':
+            archived_since.append({"id": int(d_sid) if str(d_sid).isdigit() else d_sid,
+                                   "where": _undo_left_where(d_cur)})
+            continue
+        if read_kind != 'record':
+            _retry_later(d_sid, d, UNDO_SPOOL_UNREAD, retry_displaced)
+            continue
         why = ""
         if d_box and d_slot:
-            try:
-                _items = spoolman_api.get_spools_at_location_detailed_strict(d_box) or []
-                _claims, _own, _ghost = box_slot_claims(undo_rows.get(d_box), d_box, _items, [d_sid])
-                _holders = _claims.get(d_slot) or []
-                if _holders:
-                    why = f"{d_box} slot {d_slot} holds " + ", ".join(f"#{h}" for h in _holders)
-            except Exception as _d_err:
-                why = f"{d_box} could not be read from Spoolman ({_d_err})"
+            if d_box not in unread_places:
+                try:
+                    _items = spoolman_api.get_spools_at_location_detailed_strict(d_box) or []
+                    _claims, _own, _ghost = box_slot_claims(undo_rows.get(d_box), d_box, _items, [d_sid])
+                    _holders = _claims.get(d_slot) or []
+                except Exception as _d_err:
+                    unread_places[d_box] = f"{d_box} could not be read from Spoolman ({_d_err})"
+            if d_box in unread_places:
+                _retry_later(d_sid, d, unread_places[d_box], retry_displaced)
+                continue
+            if _holders and _all_waiting(_holders):
+                _retry_later(d_sid, d, f"{d_box} slot {d_slot} holds {_and_list(f'#{h}' for h in _holders)}, "
+                                       f"which {'has' if len(_holders) == 1 else 'have'} to go back first",
+                             retry_displaced)
+                continue
+            if _holders:
+                why = f"{d_box} slot {d_slot} holds " + ", ".join(f"#{h}" for h in _holders)
         if why:
             failed.append(f"#{d_sid} ({why})")
-            state.add_log_entry(f"❌ Undo: not putting Spool #{d_sid} back in {d_box} slot {d_slot} — {why}",
+            state.add_log_entry(f"❌ Undo: not putting Spool #{d_sid} back in {d_box} slot {d_slot} — {state.esc(why)}",
                                 "ERROR", "ff4444")
             continue
-        d_cur = spoolman_api.get_spool(d_sid) or {}
-        d_merged = _undo_extras(d_cur, d_snap)
-        if spoolman_api.update_spool(d_sid, {"location": d_box, "extra": d_merged}):
+        raised = None
+        try:
+            landed = _move_write(d_sid, d_box, _undo_extras(d_cur, d_snap))
+        except Exception as _w_err:
+            landed, raised = False, str(_w_err)
+        if landed:
             restored_displaced.append(int(d_sid) if str(d_sid).isdigit() else d_sid)
         else:
-            err = spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error"
-            failed.append(f"#{d_sid} ({err})")
-            state.add_log_entry(f"❌ Undo: failed to put Spool #{d_sid} back in {d_box} slot {d_slot}: {err}",
-                                "ERROR", "ff4444")
+            _retry_later(d_sid, d, raised or spoolman_api.LAST_SPOOLMAN_ERROR or "unknown error", retry_displaced)
 
     # Group 40, the same-slot swap: a spool the move took off its head into the
     # scan buffer is back on that head now, so it leaves the buffer (only the
@@ -5588,15 +6101,53 @@ def perform_undo(expected_id=None):
         return _guarded_undo_answer(last, parts, failed, retry_why, left_alone, dropped, place_gone,
                                     filed_restored + restored + restored_ejections + restored_displaced, unbuffered,
                                     filed_gone=(filed_out or {}).get('place_gone') or [])
-    if parts:
-        state.add_log_entry(f"↩️ Undo: {'; '.join(parts)}", "WARNING")
-    if failed:
-        msg = f"Undo could not put back {', '.join(failed)}."
-        state.add_log_entry(f"⚠️ Undo partly failed: {msg}", "ERROR", "ff4444")
-        return {"success": False, "msg": msg, "restored": restored + restored_ejections + restored_displaced,
-                "unbuffered": unbuffered}
-    return {"success": True, "msg": f"↩️ Undo: {'; '.join(parts)}" if parts else "↩️ Undone",
-            "restored": restored + restored_ejections + restored_displaced, "unbuffered": unbuffered}
+    # Group 69.2: an ordinary record keeps what it couldn't put back, as a park does:
+    # a copy holding only the spools that wait, each group filtered to them, with the
+    # same id, back in the record's own place on the stack (under a move that landed
+    # while this Undo ran). A spool that failed for good (a head or slot another
+    # spool holds) stays out of it, or it would bury every older record.
+    restored_all = restored + restored_ejections + restored_displaced
+    waiting = {str(k) for k in list(retry) + list(retry_ejections) + list(retry_displaced)}
+    if waiting:
+        def _only(group):
+            return {k: v for k, v in (group or {}).items() if str(k) in waiting}
+
+        copy = dict(last, moves=dict(retry), extras=_only(last.get('extras')), labels=_only(last.get('labels')),
+                    ejections=dict(retry_ejections), ejection_extras=_only(last.get('ejection_extras')),
+                    ejection_released=_only(last.get('ejection_released')), released=_only(last.get('released')),
+                    displaced=dict(retry_displaced), idents=_only(last.get('idents')))
+        if 'buffered' in last:
+            copy['buffered'] = [sid for sid in (last.get('buffered') or []) if str(sid) in waiting]
+        state.UNDO_STACK.insert(stack_place, copy)
+    gone = [_undo_gone_words(dropped)] if dropped else []
+    if archived_since:
+        gone.append(_undo_archived_words([a["id"] for a in archived_since]))
+    if held_back:
+        gone.append(_undo_archived_head_words(held_back))
+    if failed or retry_why:
+        words, retry_ids = _undo_failed_words(failed, retry_why)
+        msg = " ".join(words + gone)
+        logged = " ".join(_undo_failed_words(failed, retry_why, raw=True)[0] + gone)
+        if parts:
+            state.add_log_entry(_audit_esc(f"↩️ Undo: {'; '.join(parts)}"), "WARNING")
+        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {logged}"), "ERROR", "ff4444")
+        answer = {"success": False, "msg": msg, "restored": restored_all, "unbuffered": unbuffered,
+                  "retry": retry_ids}
+    else:
+        if parts:
+            msg = f"↩️ Undo: {'; '.join(parts)}" + (f". {' '.join(gone)}" if gone else "")
+        elif gone:
+            msg = f"↩️ Undo: nothing went back. {' '.join(gone)}"
+        else:
+            msg = "↩️ Undone"
+        if parts or gone:
+            state.add_log_entry(_audit_esc(msg), "WARNING")
+        answer = {"success": True, "msg": msg, "restored": restored_all, "unbuffered": unbuffered}
+    if dropped:
+        answer["dropped"] = dropped
+    if archived_since or held_where:
+        answer["left_alone"] = archived_since + held_where       # the page's longer toast
+    return answer
 
 
 def _guarded_undo_answer(record, parts, failed, retry_why, left_alone, dropped, place_gone, restored, unbuffered,
@@ -5629,15 +6180,12 @@ def _guarded_undo_answer(record, parts, failed, retry_why, left_alone, dropped, 
               + [{"id": sid, "where": filed_at} for sid in filed_gone],
               "retry": retry}
     if failed or retry:
-        said = failed + [f"{_undo_names(sids)} ({why})" for why, sids in retry_why.items()]
-        words = [f"Undo could not put back {', '.join(said)}."]
-        if retry:
-            names = _undo_names(retry) if failed else ('it' if len(retry) == 1 else 'them')
-            words.append(f"Press Undo Last Move again to try {names} again.")
+        words, _retry = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + tail)
+        logged = " ".join(_undo_failed_words(failed, retry_why, raw=True)[0] + tail)
         if parts:
             state.add_log_entry(_audit_esc(f"↩️ Undo: {'; '.join(parts)}"), "WARNING")
-        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {msg}"), "ERROR", "ff4444")
+        state.add_log_entry(_audit_esc(f"⚠️ Undo partly failed: {logged}"), "ERROR", "ff4444")
         return {"success": False, "msg": msg, **extras}
     done = "; ".join(parts) or "nothing went back"
     msg = " ".join([f"↩️ Undo: {done}."] + tail)
@@ -5668,8 +6216,31 @@ AUDIT_GONE_WHY = "no longer in Spoolman"
 
 # How a spool was found (the session's `found_by`): by a real read of its label, or
 # by anything else (a typed id, an SPL: label, a bare number, a search card, a tile).
+# Group 69.6b: or by a scanner's read of its OLD label, a link to a row of Derek's old
+# spreadsheet (sheet_link_row), which is no FCC label read and writes nothing.
 AUDIT_FOUND_BY_LABEL = "label"
 AUDIT_FOUND_NO_LABEL = "no_label"
+AUDIT_FOUND_BY_OLD_LABEL = "old_label"
+AUDIT_OLD_LABEL_HOW = "by its old label"
+
+
+def sheet_link_row(text):
+    """The row a scan of an old spreadsheet label names, or None (Group 69.6b; Derek,
+    2026-12-09: "NO QR CODES EXIST WITH LEG:! ... Legacy QR codes will have a QR that
+    links to the old google Sheet Link, which contains the legacy ID in the link, because
+    it links to a row in the sheet, the RowID and the ID are the same"). resolve_scan's
+    link branch (6) reads such a link by its `range=<row>`; this is that one test, for
+    the audit's words. A typed LEG: / LEGACY: / OLD: is FCC's own shortcut for a legacy
+    id, never a label, so it is no old label read."""
+    raw = str(text or '').strip().strip('"').strip("'")
+    lower = raw.lower()
+    if not any(x in lower for x in ['http', 'www.', '.com', 'google', '/', '\\', '{', '}', '[', ']']):
+        return None
+    if re.search(r'prusament\.com/spool/', raw, re.IGNORECASE):
+        return None
+    m = re.search(r'range=(\d+)', urllib.parse.unquote(raw), re.IGNORECASE)
+    return m.group(1) if m else None
+
 
 # What other scans are told during an audit. A failed resolve_scan passes its own
 # words instead (`msg`). An ambiguous legacy label never gets here: it skips the
@@ -5713,8 +6284,9 @@ def new_audit_id():
 
 def _audit_esc(value):
     """Activity Log messages are HTML; every audit line carries outside text
-    (a place's id, a spool's name, Spoolman's words) through this."""
-    return html.escape(str(value), quote=False)
+    (a place's id, a spool's name, Spoolman's words) through this: state.esc, FCC's
+    one escaper (Group 67.4)."""
+    return state.esc(value)
 
 
 def audit_where(location, slot=''):
@@ -6373,6 +6945,8 @@ def _audit_found_words(sid, how):
     #57 (12 left)" (Derek, 2026-11-03: a find on screen must never pass for a label)."""
     if how is None:
         return f"Found #{sid}"
+    if how == AUDIT_OLD_LABEL_HOW:      # Group 69.6b: an old label was read, no FCC label
+        return f"Found #{sid} {AUDIT_OLD_LABEL_HOW}"
     return f"Found #{sid}{' ' + how if how else ''}, no label read"
 
 
@@ -7336,6 +7910,177 @@ def park_audit_missing(audit_id, ids, today=None, file_ids=None, file_where=None
         _AUDIT_END_LOCK.release()
 
 
+# --- Group 69.1: write off lost spools from the Unknown list -------------------------
+
+UNKNOWN_ARCHIVE_NONE_MSG = "No spools were named, so nothing was archived."
+UNKNOWN_ARCHIVE_UNREAD = "couldn't be read from Spoolman"
+
+
+def _write_off_where(rec):
+    """Why a ticked spool that left Unknown stays as it is: where FCC has it now."""
+    place = str((rec or {}).get('location') or '').strip().strip('"').strip()
+    return f"now at {place}" if place else "now Unassigned"
+
+
+def _words_bare(text):
+    """refusal_words' sentence, for inside a parenthesis: no full stop at its end."""
+    return str(text or '').strip().rstrip('.')
+
+
+def _write_off_one(sid, buffered):
+    """One ticked spool (Group 69.1), read strictly right before its write and written
+    off only while it is still lost: its own location Unknown, not archived, not in the
+    scan buffer, with a known total. Holds the spool's write lock from its read to its
+    write, as FCC's weight writes do (spoolman_api.spool_lock), so a charge can't land
+    between them. Answers ('archived', grams it had), ('stayed', why), ('failed', why,
+    raw error or None) or ('unsure', why, raw error): a write whose answer was lost and
+    whose read-back couldn't tell (update_spool's own, take_unanswered)."""
+    with spoolman_api.spool_lock(sid):
+        if _undo_outage():   # 69.3's rule: two reads with no answer, and the rest aren't tried
+            return 'failed', UNKNOWN_ARCHIVE_UNREAD, None
+        rec, answered = spoolman_api.get_spool_answer(sid)
+        _undo_note_read(answered)
+        if isinstance(rec, dict) and rec.get('id') is None:
+            return 'stayed', "no longer in Spoolman"
+        if not spoolman_api.is_record_of(rec, sid):
+            return 'failed', UNKNOWN_ARCHIVE_UNREAD, None
+        if str(rec.get('archived')).strip().lower() == 'true':
+            return 'stayed', "archived already"
+        if not stock_report.lost(rec):
+            return 'stayed', _write_off_where(rec)
+        if sid in buffered:
+            return 'stayed', "in the scan buffer"
+        cap = spoolman_api.effective_initial_weight(rec)
+        if cap is None:
+            return 'stayed', "no total on record to set to 0 g (archive it in its own window)"
+        try:
+            used = float(rec.get('used_weight') or 0)
+        except (TypeError, ValueError):
+            used = 0.0
+        had = stock_report.remaining_g(rec)
+        # Used up: 0 g left, archived where it is, at Unknown (the archive edge leaves a
+        # place the write names alone), its audit's note kept; an older pre-archive note
+        # cleared, so a weigh that brings it back keeps it at Unknown (63.1's rule).
+        payload = {"used_weight": cap, "archived": True, "location": "UNKNOWN"}
+        notes = spoolman_api._archive_note_extras(rec.get('extra'), "UNKNOWN")
+        if notes:
+            payload["extra"] = notes
+        sent_at = time.time()
+        if not spoolman_api.update_spool(sid, payload):
+            err = spoolman_api.LAST_SPOOLMAN_ERROR
+            told = spoolman_api.take_unanswered(sid)
+            if not (told and told.get('landed')):
+                words = _words_bare(spoolman_api.refusal_words(err or '')) or "Spoolman refused it"
+                if told and told.get('landed') is None:
+                    return 'unsure', words, err
+                return 'failed', words, err
+        weigh_stamps.note_own_change(sid, cap - used, at=sent_at)
+        return 'archived', max(0.0, had if had is not None else cap - used)
+
+
+def _write_off_groups(rows):
+    """{why: [ids]} in the order the reasons came, so each reason is said once."""
+    out = {}
+    for row in rows:
+        out.setdefault(row["why"], []).append(row["id"])
+    return out
+
+
+def _write_off_sentences(archived, stayed, failed, unsure, esc):
+    """The write-off's words, for its toast (`esc` passes text as it is) and its
+    Activity Log line (`esc` escapes it): what was archived, then what was left alone
+    and why, what failed and why, each reason once."""
+    out = []
+    if archived:
+        # The weigh sentence goes with them (the check of Group 69's review fixes, W3):
+        # last, its "it" read as the spool named just before, one left alone or not
+        # known to be archived.
+        ids_done = [a["id"] for a in archived]
+        out.append(f"Archived {_undo_names(ids_done)} at ❓ Unknown as used up: {_write_off_weigh(len(archived))}.")
+    for why, sids in _write_off_groups(stayed).items():
+        out.append(f"Left {_undo_names(sids)} alone: {esc(why)}.")
+    for why, sids in _write_off_groups(failed).items():
+        out.append(f"Couldn't archive {_undo_names(sids)} ({esc(why)}).")
+    for why, sids in _write_off_groups(unsure).items():
+        verb = "was" if len(sids) == 1 else "were"
+        out.append(f"FCC couldn't tell whether {_undo_names(sids)} {verb} archived ({esc(why)}): "
+                   f"look in the Unknown list.")
+    return out
+
+
+def _write_off_weigh(n):
+    """How a written-off spool comes back, for `n` spools archived."""
+    return "weigh it to bring it back" if n == 1 else "weigh one to bring it back"
+
+
+def archive_lost_spools(ids):
+    """Write off lost spools from the Unknown list (Group 69.1; POST /api/unknown/archive,
+    the window's 📦 Archive). Derek, 2026-12-09: written off as used up, "Set them to 0g.
+    Currently Archive is meant for spools that are used up": each spool's used weight goes
+    to its total, which archives it, and it stays at Unknown with its audit's note. Only a
+    spool still lost is written (`_write_off_one`); one that turned up, is in the scan
+    buffer, is archived already, has no known total or is gone from Spoolman stays as it
+    is, named with why. A weigh brings one back, at Unknown.
+
+      {success, archived: [{id, grams}], stayed: [{id, why}], failed: [{id, why}], msg}
+
+    `success` when nothing failed (`failed` holds a write FCC couldn't tell landed too,
+    `unsure: true`). One Activity Log line names every spool archived and the grams it
+    had, so a mistake can be put right by hand (update_spool writes its own 📦 line per
+    spool), one ERROR line per refusal and one WARNING line per write FCC couldn't tell
+    landed (never "Couldn't archive": it may have; the review of Group 69, D2), each
+    reason said once. The route refuses an empty list, and refuses while an audit runs
+    or a bulk move is armed, before this runs."""
+    _undo_reads_begin()
+    seen, order = set(), []
+    for raw in ids or []:
+        if isinstance(raw, bool):
+            continue
+        try:
+            sid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if sid in seen:
+            continue
+        seen.add(sid)
+        order.append(sid)
+    buffered = _scan_buffer_ids()
+    archived, stayed, failed, unsure = [], [], [], []
+    raw_errors, raw_unsure = {}, {}
+    for sid in order:
+        out = _write_off_one(sid, buffered)
+        if out[0] == 'archived':
+            archived.append({"id": sid, "grams": round(out[1], 1)})
+        elif out[0] == 'stayed':
+            stayed.append({"id": sid, "why": out[1]})
+        else:
+            (unsure if out[0] == 'unsure' else failed).append({"id": sid, "why": out[1]})
+            if out[2]:
+                (raw_unsure if out[0] == 'unsure' else raw_errors).setdefault(out[2], []).append(sid)
+    for err, sids in raw_errors.items():
+        state.add_log_entry(f"❌ Couldn't archive lost {_undo_names(sids)} at Unknown: {_audit_esc(err)}",
+                            "ERROR", "ff4444")
+    for err, sids in raw_unsure.items():
+        verb = "was" if len(sids) == 1 else "were"
+        state.add_log_entry(f"⚠️ FCC couldn't tell whether lost {_undo_names(sids)} {verb} archived at Unknown: "
+                            f"{_audit_esc(err)}", "WARNING", "ffaa00")
+    msg = " ".join(_write_off_sentences(archived, stayed, failed, unsure, lambda t: t)) or "Nothing was archived."
+    said = _write_off_sentences(archived, stayed, failed, unsure, _audit_esc)
+    if archived:
+        listed = _and_list(f"#{a['id']} ({a['grams']:.0f} g)" for a in archived)
+        noun = "spool" if len(archived) == 1 else "spools"
+        said[0] = (f"📦 Archived {len(archived)} lost {noun} at ❓ Unknown as used up (0 g left): {listed}. "
+                   f"{_write_off_weigh(len(archived)).capitalize()}.")
+    elif unsure:
+        said[0] = "📦 " + said[0]       # a write FCC couldn't tell landed: never "Nothing was archived"
+    else:
+        said.insert(0, "📦 Nothing was archived at ❓ Unknown.")
+    quiet = not (stayed or failed or unsure)
+    state.add_log_entry(" ".join(said), "INFO" if quiet else "WARNING", "00ccff" if quiet else "ffaa00")
+    return {"success": not (failed or unsure), "archived": archived, "stayed": stayed,
+            "failed": failed + [dict(u, unsure=True) for u in unsure], "msg": msg}
+
+
 def process_audit_scan(scan_result, how=None):
     """Handles scans when in Audit Mode: returns a bare dict, and only
     {"status": "error"} reaches the scanner as a refusal. An answer that ended the
@@ -7409,6 +8154,11 @@ def get_live_spools_data(spool_ids, spools=None):
                 spool_data, answered = spoolman_api.get_spool_answer(sid)
                 if not answered:
                     break
+                # Review of Group 67.1 (F3): only the spool's own record is drawn.
+                # Spoolman's 404 answers a dict with no id, which drew a deleted
+                # spool's card as "#? [No Filament Data]"; it keeps what it shows.
+                if not spoolman_api.is_record_of(spool_data, sid):
+                    continue
             elif spool_data is None:
                 spool_data = spoolman_api.get_spool(sid)
             if spool_data:
@@ -7418,6 +8168,8 @@ def get_live_spools_data(spool_ids, spools=None):
                 extra = spool_data.get('extra', {})
                 is_ghost = False
                 p_source = str(extra.get('physical_source', '')).strip().replace('"', '')
+                if locations_db.is_lost_trail(p_source):
+                    p_source = ''   # Group 69.4: Unknown is no trail, so no "at UNKNOWN" card
                 if p_source and sloc.upper() != p_source.upper():
                     is_ghost = True
                 ghost_slot = str(extra.get('physical_source_slot', '')).strip('"')

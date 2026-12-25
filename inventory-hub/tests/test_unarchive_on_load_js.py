@@ -76,3 +76,30 @@ def test_the_warning_is_a_seven_second_one():
     assert "'warning', 7000" in body, body
     tib = src[src.index("window.takeIntoBuffer = "):]
     assert "window.noteUnarchived(a)" in tib[:400], tib[:400]
+
+
+# --- the check of Group 69's review fixes (W2) ------------------------------------------------
+
+S = [{"id": 57, "place": "SHELF-1"}]
+STILL = ("⚠️ #57 is archived: it is filed in SHELF-1 but stays archived, out of SHELF-1's list and out of stock. "
+         "Weigh it to bring it back.")
+
+
+def test_a_spool_filed_still_archived_is_said_once_from_every_answer_shape(tmp_path):
+    """A spool written off at Unknown and found is filed still archived (a move is no
+    refill): every door says so, once, as a 7 s warning."""
+    res = _run(tmp_path, ["inv_core.js"], f"""
+const top = {{ status: 'success', failures: {{}}, still_archived: {_js(S)} }};
+window.takeIntoBuffer(top);
+window.takeIntoBuffer(top);          // the same answer again: no second warning
+const a = toasts().length;
+window.takeIntoBuffer({{ action: 'assignment_done', smart_move: {{ still_archived: {_js(S)} }} }});
+const b = toasts().length;
+window.takeIntoBuffer({{ success: true, location_result: {{ still_archived: {_js(S)} }} }});
+return {{ a, b, c: toasts().length, all: toasts() }};
+""")
+    assert (res["a"], res["b"], res["c"]) == (1, 2, 3), res
+    assert res["all"][0] == {"msg": STILL, "type": "warning"}, res["all"]
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    body = src[src.index("window.noteStillArchived = "):src.index("window.takeIntoBuffer = ")]
+    assert "'warning', 7000" in body, body

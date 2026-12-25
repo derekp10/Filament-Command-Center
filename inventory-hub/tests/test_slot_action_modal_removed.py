@@ -9,23 +9,34 @@ defaults to Pick Up, mirroring the new unslotted-card behavior (Task 1).
 This test drives `window.handleSlotInteraction` directly with a seeded
 currentGrid so it doesn't depend on a specific real spool living in a
 specific slot in dev.
+
+Group 68.7: each page owns its scan buffer, and its snapshot is taken once the
+page's first buffer load is in. Before, the snapshot could be taken before it,
+and the restore's renderBuffer saved that empty snapshot to dev's shared buffer,
+over whatever dev's held.
 """
 from __future__ import annotations
 
 import pytest
 from playwright.sync_api import Page
 
+from conftest import own_the_buffer
+
 
 def _wait_ready(page: Page, base_url: str) -> None:
     """handleSlotInteraction needs #manage-loc-id, state.currentGrid and, since
     2026-10-14, the Location Manager open (a CMD:SLOT scan with it closed moved
     the buffered spool to Unassigned). The tests mark #manageModal shown without
-    opening it for real, and restore it."""
-    page.goto(base_url)
+    opening it for real, and restore it. The page owns its buffer, and is ready
+    once its first buffer load is in."""
+    own_the_buffer(page, [])
+    with page.expect_response(lambda r: r.url.endswith("/api/state/buffer") and r.request.method == "GET"):
+        page.goto(base_url)
     page.wait_for_function(
         "() => typeof window.handleSlotInteraction === 'function' "
         "&& Array.isArray(state?.heldSpools) "
-        "&& !!document.getElementById('manage-loc-id')",
+        "&& !!document.getElementById('manage-loc-id') "
+        "&& window.isBufferSyncing === false",
         timeout=10000,
     )
 

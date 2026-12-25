@@ -22,3 +22,10 @@ services:
       # + Jinja TEMPLATES_AUTO_RELOAD (.html edits) so changes hot-reload without
       # a container restart. Prod on TrueNAS does not use this compose file.
       - FCC_DEV=1
+      # Dev-only (Group 68.6): dev's FCC watches the same printers as prod's, so it
+      # downloads no print file and charges no print (prod's downloads aren't slowed
+      # by a second one); its printer states and the print latch go on as before, and
+      # every print end says in the Activity Log that nothing was charged here. For a
+      # live check of print-end charging on dev, comment this line out, then run
+      # `docker compose up -d` from inventory-hub/ (put it back the same way after).
+      - FCC_PRINT_FILE_DOWNLOADS=off

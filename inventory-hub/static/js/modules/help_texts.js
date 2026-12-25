@@ -51,8 +51,8 @@
             'Scan a spool and it waits under READY TO SLOT (◀ PREV and NEXT ▶ pick another from your buffer). Click an empty slot, or ⬇️ DEPOSIT HERE, to put it here; a slot that feeds a toolhead loads it onto that toolhead too. A full slot asks first.',
             '⬇️ DEPOSIT HERE puts only the spool shown, clicked or its QR scanned. This place\'s own printed label puts your whole buffer here: a toolhead or other one-spool place takes only the top spool, and a box with slots or a printer asks where each spool goes.',
             'On a spool: ✋ PICK puts it in your buffer, ⏏️ EJECT or 🗑️ TRASH takes it out of this place after asking, ✏️ edits it, and 🖨️ adds its label to the print queue. A loaded spool\'s ↩️ RETURN SPOOL puts it back in its slot.',
-            'A dryer box has 🔗 Slot → Toolhead Feeds (press Show): choose which toolhead each slot feeds, then 💾 Save Feeds. 🖨️ Print Location Label adds this place\'s label to the print queue, and its small QR opens bigger, to scan from the screen.',
-            'Scans while it is open: the QR on a slot\'s tile does what clicking that slot does, DEPOSIT HERE\'s QR what clicking it does, and this place\'s own label puts your buffer here, as above.',
+            'A dryer box has 🔗 Slot → Toolhead Feeds (press Show): choose which toolhead each slot feeds, then 💾 Save Feeds. 🖨️ Print labels… opens this place\'s labels to queue or print, and the small QR beside the title opens bigger, to scan from the screen.',
+            'Scans while it is open: the QR on a slot\'s tile does what clicking that slot does, DEPOSIT HERE\'s QR what clicking it does, the QR under a spool\'s 🖨️ LABEL adds its label to the print queue, and this place\'s own label puts your buffer here, as above.',
             'In a box with slots, spools with no slot are under Unslotted Items. EJECT ALL in the ☢️ DANGER ZONE below them (or its QR) asks, then sends each back where it came from, or to Unassigned after one more question. A spool loaded on a toolhead stays.',
             '✅ Done / Sync closes the window, or goes back to the place you came from, and so does the QR beside it, whatever else is running.',
         ],
@@ -66,6 +66,21 @@
                 'A one-spool dryer marked 🔗 attached goes with its own spool from toolhead to toolhead.',
             ],
             scopes: ['Quick-Swap'],
+        }, {
+            title: '📦 Archive lost spools (the Unknown list)',
+            when: '[data-lost-archive-open]',
+            lines: [
+                'Unknown lists the spools FCC has lost track of, each marked ❓ Lost with the audit that lost it. Scan one where you find it, then the label of the place it goes.',
+                '📦 Archive lost spools… opens a list to tick the ones you have looked for everywhere: after one question they are written off as used up (0 g left) and archived, still at Unknown.',
+            ],
+        }, {
+            title: '🖨️ Labels',
+            lines: [
+                'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
+                '🖨️ Print labels… opens this place\'s labels: its own, its slots\', and those of the places attached to it, each drawn as it prints, at its default. Choose what prints, then add them to the print queue, or print them now on this browser\'s label printer.',
+                'If the print queue holds this place already, the same button opens it as queued, and each change is made at once.',
+                'Each label\'s default is its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
+            ],
         }],
     });
 
@@ -92,7 +107,8 @@
             'One spool: where it is, its filament, temperatures and slicer profile, and how much is used and left.',
             'Click the location badge to open that place. The ✏️ beside it moves the spool to a place you pick from a list, with no scanning.',
             '🧬 Swatch opens its filament, 🐑 Clone starts a new spool copied from this one, and ✏️ Edit opens it for editing.',
-            '➕ Queue Label adds its label to the print queue, and Spoolman ↗️ opens it in Spoolman. Its slicer profile comes from the filament: (from the filament) opens it there, to change it.',
+            '➕ Queue Label adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it reads 🖨️ Print Label and prints the label straight away.',
+            'Spoolman ↗️ opens it in Spoolman. Its slicer profile comes from the filament: (from the filament) opens it there, to change it.',
             '⚙️ holds Delete this spool…, which asks twice before it deletes anything.',
             'Scans still work here: a spool\'s label puts it in your buffer, and a place\'s label puts your buffer there.',
         ],
@@ -109,6 +125,7 @@
             'One filament, the brand, material and colour its spools share: its temperatures, weights, swatch and label status, and its spools.',
             'Associated Spools lists its spools and where each one is: 🔍 opens one, ✏️ edits it, 📥 puts it in your buffer, 🖨️ queues its label. Show Inactive adds the archived ones.',
             '➕ New Spool starts a spool of this filament, ✏️ Edit Filament changes the filament itself, and ➕ Queue Label adds its swatch label to the print queue.',
+            'With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), that button reads 🖨️ Print Label and prints the swatch label straight away.',
             'The ✏️ beside Swatch Printed or Slicer Profile changes it in place. The ✏️ beside Brand opens Edit Manufacturer, which changes the brand itself, for every filament of it.',
             '⚙️ holds Merge into another filament… (its spools move to the other one) and Delete this filament…, which deletes its spools too. Each asks first.',
             'Scans still work here: a spool\'s label puts it in your buffer, and another filament\'s label shows that filament instead.',
@@ -126,8 +143,8 @@
             "A Location that is a dryer box with slots, or a printer, asks which slot or toolhead first. A place's label scanned into Location picks that place.",
             'CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool\'s label. Anything that would lose unsaved changes asks first: Cancel, ✕, Esc, or starting over.',
             'When adding spools, scan a Prusament spool\'s QR into its Spool box under 📷 Per-spool Prusament scan in Step 3: that spool is created with the weights and date it reads.',
-            'When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool to it (its 📄 Product Link and blank Prusament details), unless another spool has that QR or it is a different product.',
-            "Its weights aren't saved there: Save and close, then scan the QR on the dashboard to check them. A QR scanned outside that box while editing asks first: link it to this spool, start an Add for a new one, or keep editing.",
+            "When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool, unless another spool has that QR or it's another product. A QR scanned outside that box asks first: link it, start an Add, or keep editing.",
+            "Under it, Prusament's values that differ: the filament's colour, temperatures, tags, Purchase Link and Original Color, and this spool's total (keep the grams used or the grams left) and empty weight. Tick them, Put ticked values in the form, then Save.",
         ],
         scopes: ['Wizard'],
     });
@@ -164,6 +181,22 @@
         scopes: ['Weigh window'],
     });
 
+    // Group 69.1: the Unknown list's 📦 Archive lost spools (inv_lost_archive.js), and its question.
+    help({
+        key: 'lost-archive',
+        title: 'Archive lost spools',
+        match: { overlay: ['fcc-lost-archive', 'fcc-lost-archive-confirm'] },
+        lines: [
+            "Unknown holds the spools FCC has lost track of: an audit puts each spool it expected and didn't find there, with a note saying which audit lost it.",
+            'Tick the spools you have looked for everywhere (Select all ticks them all), then press 📦 Archive. FCC asks first, listing every spool you ticked, and the question opens on Cancel.',
+            'Each spool is written off as used up: set to 0 g left and archived, still at Unknown with its note. The Activity Log names the grams each one had.',
+            "A spool that turned up meanwhile (FCC has it somewhere else now, or it is in your scan buffer) is left as it is, and FCC says so. A spool with no total on record can't be set to 0 g, so it can't be ticked: archive it in its own window.",
+            "There is no Undo. If a spool turns up later, weigh it first: it comes back at Unknown, its note kept, and scanning it then a place's label puts it there.",
+            'A scan closes this list and goes on as a scan. While the question is up, any other scan is ignored, and the question says so: scan it again once you have answered.',
+        ],
+        scopes: ['Archive Lost Spools'],
+    });
+
     // Group 63.1: a spool weighed back into stock after it left a toolhead.
     help({
         key: 'refill-place',
@@ -176,6 +209,24 @@
             "Leave it Unassigned (or its QR), or Esc, moves nothing: scan it to where you put it later. Scanning a place's label while this is open puts the spool there.",
             'A spool that came off a box, cart or shelf goes back there by itself, with no question.',
         ],
+    });
+
+    // Group 66.9: the manufacturer editor's 🔗 Merge… (inv_vendor_merge.js).
+    help({
+        key: 'vendor-merge',
+        title: 'Merge manufacturers',
+        match: { overlay: ['fcc-vendor-merge', 'fcc-vendor-merge-confirm'] },
+        lines: [
+            'Two manufacturers that are one maker (say Acme #3 and Acme #12) become one: every filament of the one merged moves to the one kept, its spools with it, and the merged one is deleted.',
+            'Possible duplicates come first: the same name (ignoring capitals, spaces and punctuation), then names that look alike. Each shows its filaments and its empty spool weight.',
+            'Below them is every manufacturer: type a name or #number in the box to find one, and pick it to merge it with the one open in the editor.',
+            'The question says which one is kept (by default the one with more filaments, then the one with an empty weight, then the older; ⇄ keeps the other one instead) and lists every filament that moves, each in its colour, so one that shouldn’t move stands out.',
+            "Where the one kept has a field blank (its empty weight, External ID, notes or website), it takes the merged one's; a field it has keeps its own.",
+            'When the two names are written differently, the moved filaments’ labels go on the 🏷️ Backlog for a reprint, since the Brand they print changed.',
+            "Nothing changes until you press Merge into … in the question, and a merge can't be undone. Cancel or Esc keeps both.",
+            'While the question is up, any other scan is ignored, and the question says so: scan it again once you have answered. With no question up, a scan (into the box too) closes this window and goes on as a scan, so you can see what it did.',
+        ],
+        scopes: ['Merge Manufacturers'],
     });
 
     help({
@@ -238,16 +289,110 @@
 
     help({
         key: 'print-queue',
-        title: 'Print Queue',
+        title: 'Labels to print',
         match: { modal: 'queueModal' },
         lines: [
-            'The labels waiting to be printed: spools, filaments and places you queued.',
-            '📄 Send to P-Touch CSV (Batch) writes them into the CSV files P-touch Editor prints from. When every file is written, the queue empties.',
-            'Overwrite CSV File (Clear Old) on: each file holds only this batch. Off: the batch is added after what each file already holds.',
-            '❌ takes one label off, and 🗑️ Clear Queue takes them all off after asking. 🧵 Find Multi-Spool Filaments offers every spool of each filament you have two or more spools of.',
-            'Queueing a label also lists it in the 🏷️ Label Backlog, and sending marks nothing printed: it stays there until its new label is scanned (or ✔️ Mark Printed there). Taking it off this queue leaves it there too.',
-            'When P-touch Editor (or another program) has a file open, that file can\'t be written and the queue stays: close it there, then send again. With Overwrite off, a file written the first time gets the batch twice.',
+            'The labels waiting to be printed: spools, filaments and places you queued. FCC keeps the queue, so every browser shows the same one, and it is still there after FCC restarts.',
+            'Pick a row to see its labels, exactly as they print: on the right, or under the row on a phone. ‹ and › step through a place\'s labels. A row says when its label won\'t print, prints a character as ?, or has words that only just fit.',
+            'Each row has a tick: 🖨️ Print and 📄 Export CSV take the ticked rows, and the rest stay for later. Print sends them to the label printer chosen above (set one up in ⚙️ Settings, under 🏷️ Label Printers). Layout is how spool and filament labels look.',
+            '− and + set how many copies of a label print, up to 10, and ❌ takes a label off after asking. A place\'s ✏️ Choose labels… opens its own window, to choose which of its labels print and how many.',
+            'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label in a print job has no tick: Print leaves it out.',
+            'A 🖨️ on a spool or filament adds its label here, or prints it at once when the setting above says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
+            '📄 Export CSV writes the ticked labels into the CSV files P-touch Editor prints from (one each for spools, swatches and places), and takes them off the queue. Overwrite on: each file holds only this batch. Off: the batch is added after what it holds.',
+            '🗑️ Clear takes every label off after asking (a copy being printed still finishes). 🧵 Multi-spool… offers every spool of each filament you have more than one of. A spool or filament queued here is also in the 🏷️ Label Backlog until its new label is scanned.',
         ],
+        sections: [{
+            title: '🔢 Copies',
+            when: '#queue-list-items .fcc-queue-copies',
+            lines: [
+                'A card\'s 🖨️ pressed again for a label in this queue adds a copy of it (a double click counts once).',
+                'While a print job prints a label, − leaves out a copy its printer hasn\'t started, and + adds one for the next print: a copy left out stays out of that job.',
+                'The copies its printer has already always finish (the one printing and the one sent after it), and a job printing through Windows prints all its copies.',
+                '❌ on a label a print job is printing takes off its copies not started yet, and the copies its printer has already still finish (through Windows, every copy prints).',
+                'A label a print job holds says how it goes: 🖨️ printing: 1 of 3, ⏳ waiting for its printer, or ❓ may have printed (answer it at the top).',
+            ],
+        }, {
+            title: '📍 A place\'s labels',
+            when: '#queue-list-items [data-pq-choose]',
+            lines: [
+                'A place you queued can print several labels: its own, its slots\', and those of the places attached to it. The line under its name says what prints, and the preview steps through them.',
+                '✏️ Choose labels… opens the place\'s window: each change there is made at once, and Done closes it.',
+                'Each label starts at its default: its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
+                'The labels follow the locations file: a place added inside it later joins them.',
+                'A print job stopped inside a place\'s labels keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.',
+                'A place stopped part-way reads ✓ 2 of 4 printed, and its preview says which didn\'t print. ↻ Print again puts it back with the counts it was printed with, those labels too.',
+            ],
+        }, {
+            title: '🖨️ Print jobs',
+            when: '#queue-label-jobs',
+            lines: [
+                'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Send the job again sends a failed one again.',
+                'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). Stop… on a job being printed asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
+                'A job printed label by label shows the label a stop starts at (A stop starts here): its printer finishes the labels it has already, the one printing and the one sent after it.',
+                'Cancel… on a job printing through Windows asks first: Windows may print its labels all the same, and FCC then asks you whether it printed.',
+                'A job whose helper can\'t stop it part-way says so, with no Cancel: update the label helper on the PC the printer is plugged into.',
+                'When FCC can\'t tell whether a job printed (its printer\'s helper took it and never said), say so: It printed, Send the job again, or It didn\'t print.',
+                'For a job printed label by label, It printed takes off every label FCC couldn\'t confirm (usually the one printing and the one sent after it), and the ones never sent stay.',
+            ],
+        }, {
+            title: '📄 When an export goes wrong',
+            when: '#btn-queue-send',
+            lines: [
+                'When P-touch Editor (or another program) has a file open, or a file can\'t be written, no label of that kind is written: FCC puts back any file of that kind the export had written, and the labels stay in the queue. Close it there, then export again.',
+                'When FCC is slow to answer, it may still be writing: each label it writes leaves the queue by itself, and exporting again writes only the labels still in the queue, so no label is added to a file twice.',
+                'A label whose spool or filament is no longer in Spoolman leaves the queue, and the message names it. When FCC can\'t read one from Spoolman, no label of that kind is written and they all stay: export again in a moment.',
+            ],
+        }],
+        scopes: ['Print Queue'],
+    });
+
+    // Group 70c: 📍 Location label defaults, opened over Edit Location (inv_label_sets.js).
+    help({
+        key: 'label-set-kinds',
+        title: 'Location label defaults',
+        match: { overlay: 'fcc-label-set-kinds' },
+        lines: [
+            'Each kind of place you have, under the kind most of them sit in, with how many there are and a few of their IDs.',
+            'Its dropdown says whether that kind\'s labels print by default when you open 🖨️ Print labels… for a place: Print by default (×1) or Leave out by default (×0). Slots are the numbered slots of a box.',
+            'This is the place for a pattern most of your places share. A pick applies at once, for every place of that kind, and says so under its line.',
+            'For a one-off, give that place a default of its own in Edit Location, under 📍 Label default: it overrides its kind\'s, for that place only.',
+            '🖨️ Print labels… can still change any count before you print. The same list is in ⚙️ Settings, under 📍 Location label defaults.',
+        ],
+        scopes: ['Location Label Defaults'],
+    });
+
+    // Group 70d.2: a place's window, 📍 <ID>'s labels (inv_place_labels.js).
+    help({
+        key: 'place-labels',
+        title: "A place's labels",
+        match: { overlay: 'fcc-place-labels' },
+        lines: [
+            "Every label a place can print, drawn as it prints, with − ×N + under it: its own, its slots', and those of the places attached to it, side by side under each place's line. A note says when one prints a character as ?, or its words only just fit.",
+            "It opens on what prints. Show the other N or Show all N opens a line, Hide the rest folds it again, and Show every label opens them all. ＋ Add it prints a label that is left out. A label you set to ×0 stays there, dimmed, until its line is folded.",
+            "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
+            "A label another place in the print queue prints too says so (also ×1 with BOX-1's labels), so you can leave one of the two out.",
+            "Its spools lists the spools filed there, each spool's own label at ×0 until you add it; one the print queue holds already says so, and at ×0 stays there as it is. What it is part of, at the end, lists the places above it.",
+            "A place in the print queue shows what the queue prints for it: changes affect it immediately, Done closes the window, and 🛒 Open the queue goes to print it. For any other place, nothing is queued until 🖨️ Add to the queue or 🖨️ Print now.",
+            'A scan closes it, and the scan goes on as usual.',
+        ],
+        scopes: ['Labels of a Place'],
+    });
+
+    // Group 70b.7: the question Cancel asks on a print job being printed (inv_label_print.js).
+    help({
+        key: 'label-stop',
+        title: 'Stop a print job',
+        match: { overlay: 'fcc-label-stop-question' },
+        lines: [
+            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
+            'Stop: keep them in the print queue stops the job once those are printed. The labels it doesn\'t print stay in the print queue for the next print.',
+            'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
+            'Don\'t stop (or Esc) lets the job print on.',
+            'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
+            'Don\'t cancel (or Esc) lets that job print on.',
+            'When the job has nothing left to stop (it is printing its last labels, say), the question says so, with its stops turned off: Close (or Esc) closes it.',
+        ],
+        scopes: ['Stop a Print Job'],
     });
 
     help({
@@ -260,6 +405,7 @@
             '✔️ Mark Printed takes a row off by hand. Click a row\'s colour, number or name to open it.',
             'Scan a new label to confirm it: its row leaves the list within a few seconds. A spool\'s label also puts that spool in your scan buffer, so a place\'s label scanned next files them all there.',
             'Keep this window open while you label a batch, and scan each label as it goes on.',
+            'Outside an audit, a label scanned anywhere confirms it, and the Activity Log says what a new label reads. If you scanned an old label by mistake, the 🏷️ Flag … again button on its line (it names the spool or filament) puts it back on this list.',
         ],
     });
 })();

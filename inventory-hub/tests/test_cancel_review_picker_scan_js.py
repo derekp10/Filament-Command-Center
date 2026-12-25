@@ -620,7 +620,8 @@ window.__respond = (url, method) => {
     const id = url.split('/').pop();
     if ((D.fail || []).includes(id)) return { fail: true };
     const hit = (D.spools || {})[id];
-    if (!hit) return { status: 404, body: { success: false, msg: 'Spool not found' } };
+    // The route's own 404 words (Group 67.1), which the box shows.
+    if (!hit) return { status: 404, body: { success: false, msg: `There is no spool #${id} in Spoolman.` } };
     return Object.assign({ delay: (D.delays || {})[id] || 0 }, hit);
   }
   return { body: {} };
@@ -797,13 +798,42 @@ def test_a_box_it_cannot_read_says_so_in_plain_words(tmp_path):
         colour = MUTED if got["input"] == "" else AMBER
         assert (got["said"], got["color"]) == (UNREAD[got["input"]], colour), got
     assert res["lookedForUnread"] == [], "nothing it can't read is looked up"
-    assert res["missing"] == {"said": "FCC couldn't find spool #999.", "color": AMBER}, res["missing"]
+    # Group 67.1: the route's own words, never "couldn't find" for every answer.
+    assert res["missing"] == {"said": "There is no spool #999 in Spoolman.", "color": AMBER}, res["missing"]
     assert res["failed"] == {"said": "Couldn't look up #77: FCC didn't answer.", "color": AMBER}, res["failed"]
     assert res["retried"] == 2, "an Enter after a lookup FCC didn't answer tries again"
     assert res["posted"] == [], res["posted"]
     assert res["afterApply"] == {"said": UNREAD["LOC:SHELF-1"], "color": AMBER}, res["afterApply"]
     warned = [t["msg"] for t in res["toasts"] if t["type"] == "warning"]
     assert any("#id" in m and "T4" in m for m in warned), warned
+
+
+RETRY_JS = r"""
+const c = cardOf('ns');
+const { sel, box, info } = lineOf(c, '4');
+pickIn(sel, 'other');
+const said = () => ({ said: info.textContent, color: info.style.color || '' });
+box.value = '78'; key(box, 'Enter'); await settle(20);
+const unread = said();
+key(box, 'Enter'); await settle(20);
+const retried = gets('/api/spools/78').length;
+box.value = '999'; key(box, 'Enter'); await settle(20);
+key(box, 'Enter'); await settle(20);
+return { unread, retried, goneAsked: gets('/api/spools/999').length };
+"""
+
+
+def test_a_lookup_that_couldnt_read_the_spool_is_tried_again_at_the_next_enter(tmp_path):
+    """Review of Group 67.1 (doors-F2): /api/spools/<id> answers a read that reached no
+    spool with a 502 and "Couldn't read spool #78 from Spoolman. Try again in a moment.",
+    and the box kept it as the answer, so the next Enter looked nothing up. Only
+    Spoolman's 404 is final (its Enter asks nothing more). RED on 508843bc: retried 1."""
+    unread = "Couldn't read spool #78 from Spoolman. Try again in a moment."
+    spools = dict(SPOOLS, **{"78": {"status": 502, "body": {"success": False, "msg": unread}}})
+    res = run(tmp_path, _scenario(RETRY_JS), {"pending": [NO_SPOOL], "spools": spools})
+    assert res["unread"] == {"said": unread, "color": AMBER}, res["unread"]
+    assert res["retried"] == 2, "an Enter after a read that couldn't tell tries again"
+    assert res["goneAsked"] == 1, "a spool Spoolman has no record of is asked about once"
 
 
 STALE_JS = r"""
@@ -1181,11 +1211,20 @@ BARE_LABEL_JS = r"""
 const c = cardOf('ns');
 const L = lineOf(c, '4');
 const out = {};
+// A fake clock, as tests/test_slow_scan_confirms_js.py types: each gap moves Date.now()
+// (the picker's clock, and the scan predicates') by exactly its ms, so a scanner's pace is
+// the same whatever the machine's load. On real timers a 70 ms gap ran past the 80 ms rule
+// under load (Group 68's offline run, 2026-12-08), and the case failed for no fault of the
+// code. The real timer still runs, so what the keys queued gets its turn.
+const realNow = Date.now;
+let clock = realNow();
+Date.now = () => clock;
+const pause = async (ms) => { clock += ms; await settle(0); };
 const typeOn = async (sel, text, gap) => {
   sel.focus();
-  for (const ch of text) { const ev = key(sel, ch); if (!ev.defaultPrevented) typeahead(sel, ch); if (gap) await settle(gap); }
+  for (const ch of text) { const ev = key(sel, ch); if (!ev.defaultPrevented) typeahead(sel, ch); if (gap) await pause(gap); }
   const enter = key(sel, 'Enter');
-  await settle(30);
+  await pause(30);
   return enter.defaultPrevented;
 };
 const one = async (name, text, gap) => {
@@ -1195,12 +1234,15 @@ const one = async (name, text, gap) => {
   const prevented = await typeOn(L.sel, text, gap);
   out[name] = { prevented, value: L.sel.value, box: L.box.value, info: L.info.textContent,
                 toProcessScan: window.__scans.slice(before) };
-  await settle(150);
+  await pause(150);
   state.scanBuffer = ''; state.scanStartTime = 0;
 };
 await one('bare2_fast', '57', 0);           // an old digits-only label, scanner speed
 await one('bare3_slow', '300', 70);         // three digits from a slower scanner, 70 ms a key
+await one('edge', '300', 80);               // 80 ms a key, the rule's own edge: still a scan
 await one('person', '#2', 90);              // a person's typeahead, 90 ms a key
+await one('slow_digits', '300', 81);        // digits 1 ms past the rule: a person's
+Date.now = realNow;
 return out;
 """
 
@@ -1219,9 +1261,14 @@ def test_a_bare_number_label_at_a_scanners_pace_picks_its_spool_on_the_line(tmp_
     assert f["info"] == "#57 Ocean Blue" and f["toProcessScan"] == [], f
     s = res["bare3_slow"]
     assert s["prevented"] and s["value"] == "other" and s["box"] == "300" and s["toProcessScan"] == [], s
+    e = res["edge"]
+    assert e["prevented"] and e["value"] == "other" and e["box"] == "300" and e["toProcessScan"] == [], e
     p = res["person"]
     assert not p["prevented"] and p["value"] != "other" and p["box"] == "", p
     assert p["toProcessScan"] == [["#2", "barcode"]], p
+    d = res["slow_digits"]
+    assert not d["prevented"] and d["value"] != "other" and d["box"] == "", d
+    assert d["toProcessScan"] == [["300", "barcode"]], d
 
 
 def test_every_grams_box_is_a_weight_box(tmp_path):

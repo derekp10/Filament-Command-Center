@@ -1,3 +1,4 @@
+import html
 import logging
 import sys
 import threading
@@ -109,7 +110,11 @@ logger.addHandler(c_handler)
 # longer"). It kept 6 of 1 MB, and from 2026-02-16 to 02-19 one repeated line
 # filled four of them and pushed out everything logged before. At today's rate
 # (~66 KB a month) 100 MB never fills; a burst like February's takes ~38 days.
-f_handler = RotatingFileHandler('hub.log', maxBytes=5_000_000, backupCount=19, delay=True)
+# encoding (Group 68.9): on a Windows host Python opens a file in the system's code page
+# (cp1252), which can't hold an emoji, so the first log line with one was lost and left a
+# 0-byte hub.log. The container's python:3.9-slim runs with a UTF-8 locale: the same bytes.
+f_handler = RotatingFileHandler('hub.log', maxBytes=5_000_000, backupCount=19, delay=True,
+                                encoding='utf-8')
 f_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
 logger.addHandler(f_handler)
 
@@ -120,6 +125,18 @@ def _next_log_ts():
     with _LOG_TS_LOCK:
         _LAST_LOG_TS = max(int(time.time() * 1000), _LAST_LOG_TS + 1)
         return _LAST_LOG_TS
+
+
+def esc(text):
+    """Outside text for an Activity Log line (Group 67.4, C10: FCC's one escaper).
+    add_log_entry's message is drawn into the dashboard's Activity Log as HTML, so a
+    filament named "Silk <Gold>", a place id holding '&' or a Spoolman refusal with a
+    '<' in it drew wrong or lost its words. Every module's own helper calls this
+    (print_deduct._esc, logic._audit_esc, routes_inventory._esc_log, routes_config_attrs._esc,
+    print_file_watch._esc), and tests/test_activity_log_escaped.py holds every log line
+    in every backend module to it. Quotes stay: a line is element text, never an
+    attribute (a value in an attribute is html.escape(..., quote=True)'s job)."""
+    return html.escape(str(text), quote=False)
 
 
 def add_log_entry(msg, category="INFO", color_hex=None, meta=None):

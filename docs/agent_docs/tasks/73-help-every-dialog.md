@@ -71,7 +71,7 @@
 - **The look.** `global.css:929–975`: `.fcc-help-btn`; dark on a `bg-warning`, `bg-info` or `bg-light` header (:948–953); placed in a `.modal-header` (:964–965); the corner ? (:969–970). Nothing places one in an `.offcanvas-header`.
 - **Load order.** `scripts.html:84` loads `shortcuts_registry.js` after the dialogs' modules (`inv_cmd.js`, `inv_details.js`, `inv_loc_mgr.js`, `inv_stock.js`, `cancel_review.js` and the rest), and `help_texts.js` follows at :87. Only `draggable_pill.js`, `fab_drag.js`, Settings' two modules, `text_size.js` and `titlebar_prefs.js` load after it (:90–105). A document key listener a module adds at load runs before the help's own; one added when a dialog opens runs after it.
 - **Stacking.**
-  - Each Bootstrap window, as it shows, gets an inline z-index of 1055 plus 10 for each window already open (`inv_core.js:3628-3632`, `!important`). That beats the stylesheet's own: `.fcc-modal-top`'s 2000 on Clear Queue? and Multi-Spool Search (`global.css:1458`), and the 1100 rule (`:1545-1553`).
+  - Each Bootstrap window, as it shows, gets an inline z-index of 1055 plus 10 for each window already open (`inv_core.js:3628-3632`, `!important`). That beat the stylesheet's own, which never applied and which Group 67.7 took out: `.fcc-modal-top`'s 2000 on Clear Queue? and Multi-Spool Search, and a 1100 rule for six windows.
   - The search offcanvas sits at z 1090 (`.fcc-offcanvas-search`, `global.css:1461`), above the first four windows open under it (a fifth would get 1095). Showing any Bootstrap window hides it first (`inv_core.js:3621-3626`), so no window ever opens over it; it can only be opened over one, as the wizard's 🔍 Advanced Search does.
   - `mountOverlay` at 20000 and 20100; the help at 20201.
 - **Its tests.**

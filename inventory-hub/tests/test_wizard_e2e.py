@@ -1,7 +1,8 @@
 import re
 
-import requests
 from playwright.sync_api import Page, expect
+
+import conftest
 
 
 def test_wizard_manual_creation(page: Page, dev_spoolman_url: str):
@@ -19,6 +20,10 @@ def test_wizard_manual_creation(page: Page, dev_spoolman_url: str):
     hard process kill could leak; a leaked record is still recoverable via
     `reset_dev.py --prune`. Deletes go straight to dev Spoolman, mirroring
     test_vendor_create_end_to_end.py's cleanup pattern.
+
+    Group 68.8: the filament is named by the Colour name box, so that box takes
+    the throwaway prefix ("__fcc_test_E2E Ruby Red_<hex>"): a killed run's
+    records are then found by the sweep. Its Material stays "Pytest-PLA".
     """
     created_filament_id = None
     created_spool_ids = []
@@ -44,7 +49,7 @@ def test_wizard_manual_creation(page: Page, dev_spoolman_url: str):
             " bootstrap.Collapse.getOrCreateInstance(el, {toggle:false}).show(); }"
         )
         page.fill("#wiz-fil-material", "Pytest-PLA")
-        page.fill("#wiz-fil-color_name", "E2E Ruby Red")
+        page.fill("#wiz-fil-color_name", conftest._make_test_name("E2E Ruby Red"))
 
         # Locate the first wizard color hex input
         page.locator("#wiz-fil-color_hex_0").fill("#FF0044")
@@ -94,17 +99,8 @@ def test_wizard_manual_creation(page: Page, dev_spoolman_url: str):
         expect(modal).not_to_be_visible()
     finally:
         # Clean up the records this test created so dev doesn't accumulate junk.
-        # Spools first (FK), then the filament. Best-effort / fail-quiet.
+        # Spools first (FK), then the filament. A delete that fails is a warning.
         for sid in created_spool_ids:
-            try:
-                requests.delete(f"{dev_spoolman_url}/api/v1/spool/{sid}", timeout=10)
-            except requests.RequestException:
-                pass
+            conftest._delete_record(dev_spoolman_url, "spool", sid)
         if created_filament_id is not None:
-            try:
-                requests.delete(
-                    f"{dev_spoolman_url}/api/v1/filament/{created_filament_id}",
-                    timeout=10,
-                )
-            except requests.RequestException:
-                pass
+            conftest._delete_record(dev_spoolman_url, "filament", created_filament_id)

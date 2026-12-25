@@ -10,11 +10,13 @@ is covered by the API-path test + the unit tests.
 Group 45 (2026-11-13): every test owns the page's buffer (conftest.own_the_buffer,
 an empty start), so nothing a test puts in the page's buffer (the bad-slot
 test's made-up #999, a spool the pickup test picks up) is saved to dev's shared
-one, and the page is closed before its routes come off. Only the pickup test
-still empties dev's SERVER buffer (clean_buffer): the server reads its own
-buffer to choose between loading a spool into the slot and a pickup, so a spool
-left there would be loaded into LR-MDB-1 slot 1. The bad-target and bad-slot
-scans are refused before the server reads its buffer.
+one, and the page is closed before its routes come off. The bad-target and
+bad-slot scans are refused before the server reads its buffer. Group 68.7: the
+pickup test's scan is answered in the page with the route's own "no buffer"
+answer (tests/slot_scan_answers.py, pinned by its offline twin), because the
+server reads its own buffer to choose between a load and a pickup: it emptied
+dev's server buffer (the clean_buffer fixture, since removed) so that a spool left there wasn't loaded into
+LR-MDB-1 slot 1.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PWTimeoutError
 
+import slot_scan_answers
 from conftest import own_the_buffer
 
 
@@ -91,16 +94,18 @@ def test_ui_slot_scan_bad_slot_shows_error_toast(page: Page, base_url: str, held
     expect(toast).to_contain_text("invalid")
 
 
-@pytest.mark.usefixtures("clean_buffer", "require_server")
+@pytest.mark.usefixtures("require_server")
 def test_ui_slot_scan_no_buffer_triggers_pickup_flow(page: Page, base_url: str):
     """With empty buffer, scanning a slot QR triggers the pickup lookup.
     The real behavior then depends on whether the slot has a spool in
     Spoolman, so we only assert the flow is triggered (manager opens or
     a toast appears) — not the specific outcome."""
+    # The server reads its own buffer to choose a load or a pickup, so its answer
+    # for an empty one is given here (Group 68.7). The page's buffer is its own
+    # and empty (own_the_buffer), so a spool picked up stays in this page.
+    answered = slot_scan_answers.answer_in_page(
+        page, "LOC:LR-MDB-1:SLOT:1", slot_scan_answers.no_buffer("LR-MDB-1", "1"), 200)
     _goto_and_wait(page, base_url)
-    # The SERVER's buffer is clean from the fixture (/api/buffer/clear): the
-    # server reads its own buffer to choose a load or a pickup. The page's is its
-    # own and empty (own_the_buffer), so a spool picked up stays in this page.
     # Stamp lastLocalBufferChange so a stray loadBuffer poll can't repopulate the
     # buffer between page-load and scan (which would push the scan down the LOAD
     # path instead of the empty-buffer PICKUP path we mean to exercise).
@@ -125,6 +130,7 @@ def test_ui_slot_scan_no_buffer_triggers_pickup_flow(page: Page, base_url: str):
         "Expected at least one of: toast, manage modal open — got neither. "
         "Pickup flow did not trigger."
     )
+    assert answered == ["LOC:LR-MDB-1:SLOT:1"], answered
 
 
 @pytest.mark.usefixtures("require_server")

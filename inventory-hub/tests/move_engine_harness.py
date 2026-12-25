@@ -24,6 +24,8 @@ import logic
 import spoolman_extra_fake
 
 REAL_UPDATE_SPOOL = logic.spoolman_api.update_spool
+# Group 67.1: the real reader, for a spool whose read gets Spoolman's own error answer.
+REAL_GET_SPOOL = logic.spoolman_api.get_spool
 
 
 class FakeSpoolman:
@@ -36,10 +38,16 @@ class FakeSpoolman:
     '-'-segment (direct), else its physical_source does (ghost). Assertions use
     direct_at(), which counts only spools really AT a location. Ids in
     `unreadable` read as None, like get_spool on a Spoolman timeout.
+
+    `error_answers` ({id: (status, body)} or {id: exception}, Group 67.1): that
+    spool's read gets Spoolman's own answer, and the REAL get_spool reads it,
+    so a test sees what the engine makes of a 5xx's JSON body.
     """
 
-    def __init__(self, spools, reject_locations=(), unreadable=(), reject_ids=(), landed_but_failed=()):
+    def __init__(self, spools, reject_locations=(), unreadable=(), reject_ids=(), landed_but_failed=(),
+                 error_answers=None):
         self.spools = {int(k): copy.deepcopy(v) for k, v in spools.items()}
+        self.error_answers = {int(k): v for k, v in (error_answers or {}).items()}
         self.reject_locations = {str(r).upper() for r in reject_locations}
         self.unreadable = {int(u) for u in unreadable}
         # Group 41.2: Spoolman rejects every write to these spools.
@@ -57,6 +65,14 @@ class FakeSpoolman:
         self.writes = []
 
     def get_spool(self, sid):
+        answer = self.error_answers.get(int(sid))
+        if answer is not None:
+            def _get(url, *a, **k):
+                if isinstance(answer, BaseException):
+                    raise answer
+                return spoolman_extra_fake._Resp(*answer)
+            with patch.object(logic.spoolman_api.requests, "get", side_effect=_get):
+                return REAL_GET_SPOOL(sid)
         rec = self.spools.get(int(sid))
         if rec is None or int(sid) in self.unreadable:
             return None

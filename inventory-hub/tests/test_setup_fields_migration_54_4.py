@@ -542,8 +542,10 @@ def test_setup_fields_goes_on_past_a_field_list_it_cant_read():
     field list answering a 200 that isn't JSON: every field after the migration is
     still set up, the vendor's last. RED on 7c831c6: the ValueError stopped the
     script at the migration, so the spool type, every filament field and the
-    vendor's website were never set up. (The three legacy fields setup_fields
-    retires are DELETEd on every deploy; the migration deletes nothing here.)"""
+    vendor's website were never set up. (Since Group 68.11 setup_fields deletes no
+    field at a deploy, and the migration deletes nothing here. Since Group 68's review,
+    B5, the spool fields aren't sent while their list can't be read, since a POST
+    without a field's settings resets them, and the run counts it as a problem.)"""
     calls = []
 
     def get(url, *a, **k):
@@ -567,9 +569,10 @@ def test_setup_fields_goes_on_past_a_field_list_it_cant_read():
          patch("requests.patch", side_effect=record("PATCH", 200, {})):
         spec.loader.exec_module(mod)
     posted = [path for verb, path in calls if verb == "POST"]
-    assert "/api/v1/field/spool/container_slot" in posted, calls
-    assert "/api/v1/field/spool/spool_type" in posted, calls
+    assert not [p for p in posted if p.startswith("/api/v1/field/spool/")], calls
+    assert "/api/v1/field/filament/filament_attributes" in posted, calls
     assert posted[-1] == "/api/v1/field/vendor/website", calls
+    assert any(p.startswith("Spoolman's spool field list couldn't be read") for p in mod.PROBLEMS), mod.PROBLEMS
     assert ("DELETE", "/api/v1/field/spool/container_slot") not in calls, calls
     assert not [c for c in calls if c[0] == "PATCH"], calls
 

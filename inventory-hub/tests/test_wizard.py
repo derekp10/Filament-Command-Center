@@ -430,6 +430,14 @@ def test_ensure_required_extras_registers_spool_side(monkeypatch):
         'ensure_extra_field',
         lambda entity, key, name, ftype: calls.append((entity, key)),
     )
+    # Group 67's D1: the start reads Spoolman's field lists first. Stood in for here, every
+    # one of FCC's fields listed: the real read reached dev's Spoolman on a plain run, and
+    # under --offline it read nothing, so nothing was tried (the review of D1).
+    monkeypatch.setattr(
+        spoolman_api, '_read_field_keys',
+        lambda entity, quiet=False: (set(spoolman_api._FCC_EXTRA_FIELD_TYPES.get(entity, {})), None),
+    )
+    monkeypatch.setattr(spoolman_api, '_FIELD_RECHECK', {"started": False, "unchecked": [], "missing": []})
     spoolman_api.ensure_required_extras()
     spool_keys = {key for entity, key in calls if entity == 'spool'}
     assert 'prusament_manufacturing_date' in spool_keys

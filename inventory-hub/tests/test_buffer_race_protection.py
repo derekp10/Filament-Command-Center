@@ -14,15 +14,19 @@ Fix in inv_cmd.js:
 
 These tests probe each of those guarantees directly via page.evaluate, which
 keeps them fast and deterministic without needing to seed real spools or
-race actual network timing.
+race actual network timing. Each page owns its scan buffer (Group 68.7: each
+test's restore saved its snapshot to dev's shared one).
 """
 from __future__ import annotations
 
 import pytest
 from playwright.sync_api import Page
 
+from conftest import own_the_buffer
+
 
 def _wait_app_ready(page: Page, base_url: str) -> None:
+    own_the_buffer(page, [])
     page.goto(base_url)
     page.wait_for_function(
         "() => typeof window.processScan === 'function' && typeof loadBuffer === 'function' && Array.isArray(state?.heldSpools)",

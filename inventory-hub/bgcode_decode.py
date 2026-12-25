@@ -28,6 +28,7 @@ COMPRESSED file) can be translated to the matching offset in the decoded G-code.
 """
 from __future__ import annotations
 
+import math
 import re
 import struct
 import zlib
@@ -44,10 +45,16 @@ _BT_PRINT_META = 4
 _BT_THUMBNAIL = 5
 _META_TYPES = (_BT_FILE_META, _BT_SLICER_META, _BT_PRINTER_META, _BT_PRINT_META)
 # Group 64.6: the slicer settings the G-code walk needs for an MMU print's count
-# (prusalink_api._mmu_rule), read from the Slicer-Metadata block's `key=value` lines.
+# (prusalink_api._mmu_rule), read from the Slicer-Metadata block's `key=value` lines
+# (_SETTING_KEY_RE, which reads the compensation below too).
 _MMU_KEYS = ("single_extruder_multi_material", "wipe_tower", "parking_pos_retraction",
              "extra_loading_move", "nozzle_diameter")
-_MMU_KEY_RE = re.compile(r"(?m)^[ \t]*(" + "|".join(_MMU_KEYS) + r")[ \t]*=[ \t]*(.*?)[ \t\r]*$")
+# 2026-12-04: PrusaSlicer 2.9.7's "Used filament compensation", which scales the
+# footer the 2% check compares the walk with (prusalink_api._filament_compensation).
+# Prusa's profiles set it on every XL print since their 2.5.14 bundle (0.95).
+_COMPENSATION_KEY = "used_filament_compensation"
+_SETTING_KEY_RE = re.compile(r"(?m)^[ \t]*(" + "|".join(_MMU_KEYS + (_COMPENSATION_KEY,))
+                             + r")[ \t]*=[ \t]*(.*?)[ \t\r]*$")
 # Compression
 _COMP_NONE = 0
 _COMP_DEFLATE = 1
@@ -66,7 +73,46 @@ _MAX_BLOCK_OUTPUT = 64 * 1024 * 1024
 # PrusaSlicer time-progress markers: `M73 P{percent} R{minutes}`. The printer's
 # reported `progress` is this time-based value, so inverting it through these
 # markers (percent -> reached byte) is exact; a raw byte mapping over-counts.
+# Matched on a line's command only (m73_markers), never in a comment.
 _M73_RE = re.compile(r'\bM73\b[^\n]*?\bP(\d+)')
+
+
+def m73_markers(gcode: str) -> List[Tuple[int, int]]:
+    """``[(percent, byte)]``: every progress marker the printer runs, ``M73 P<percent>``,
+    and the byte of `gcode` (as UTF-8) its line starts at, in file order. For a
+    .bgcode's decoded text and a plain .gcode alike.
+
+    Only a command is a marker: an M73 in a comment (after a line's ';') is never run
+    (2026-12-05 review). A plain file's config block holds the profile's custom G-code
+    as comments, and an M73 there became the file's last marker, where every later
+    percent is clamped (_m73_byte_for_percent)."""
+    out = []
+    bpos = 0
+    for line in gcode.splitlines(keepends=True):
+        mk = _M73_RE.search(line.split(";", 1)[0])
+        if mk:
+            out.append((int(mk.group(1)), bpos))
+        bpos += len(line.encode("utf-8"))
+    return out
+
+
+def _compensation_matters(value: str) -> bool:
+    """Whether the walk would read a factor other than 1 for some tool number from a
+    Used filament compensation value, by its own rule (prusalink_api._filament_compensation):
+    one value is every tool's, a list is read tool by tool, and a part that isn't a
+    positive finite number gives no factor. A list once read as one number gave the
+    walk nothing (2026-12-05 review). A list whose only such part names a tool the
+    print doesn't use is appended too, and the walk reads no factor from it: only the
+    end of the file moves (2026-12-05 check). PrusaSlicer 2.9.7 writes one number
+    (the setting is a coFloat), so every file on hand has one value."""
+    for part in value.split(","):
+        try:
+            v = float(part)
+        except ValueError:
+            continue
+        if math.isfinite(v) and v > 0 and v != 1.0:
+            return True
+    return False
 
 
 def is_bgcode(data) -> bool:
@@ -254,7 +300,7 @@ def decode_bgcode(raw: bytes) -> Dict:
     mp_no_spaces = False
     footer_g = ""
     footer_mm = ""
-    mmu_cfg: Dict[str, str] = {}
+    slicer_cfg: Dict[str, str] = {}
     while off < n:
         bg_start = off
         if off + 8 > n:
@@ -311,8 +357,8 @@ def decode_bgcode(raw: bytes) -> Dict:
                     if mm:
                         footer_mm = mm.group(1).strip()
                 if btype == _BT_SLICER_META:
-                    for key in _MMU_KEY_RE.finditer(ini):
-                        mmu_cfg.setdefault(key.group(1), key.group(2))
+                    for key in _SETTING_KEY_RE.finditer(ini):
+                        slicer_cfg.setdefault(key.group(1), key.group(2))
         except Exception:
             continue  # skip this block; offsets already advanced
 
@@ -328,25 +374,27 @@ def decode_bgcode(raw: bytes) -> Dict:
     # from the slicer's settings. A plain .gcode carries them in its config block at
     # its end; a .bgcode keeps them in the Slicer-Metadata block, so the keys the walk
     # reads are appended in the plain file's own form, past all the moves like the
-    # footer (no E, so the byte map holds), and only for such a print: every other
-    # file decodes exactly as before.
-    if mmu_cfg.get("single_extruder_multi_material") == "1":
-        gcode += ("; prusaslicer_config = begin\n"
-                  + "".join(f"; {k} = {mmu_cfg[k]}\n" for k in _MMU_KEYS if k in mmu_cfg)
-                  + "; prusaslicer_config = end\n")
+    # footer (no E, so the byte map holds), and only for such a print. The slicer's
+    # Used filament compensation goes in the same block when it isn't 1 (2026-12-04):
+    # the footer is scaled by it, so the walk's 2% check reads it. PrusaSlicer 2.9.7
+    # writes the setting into every file, as 1 when the profile leaves it unset, so a
+    # file with neither an MMU print's keys nor a factor other than 1 decodes exactly
+    # as before (the setting goes in when some part of it would give some tool a
+    # factor other than 1: _compensation_matters).
+    settings = []
+    if slicer_cfg.get("single_extruder_multi_material") == "1":
+        settings += [f"; {k} = {slicer_cfg[k]}\n" for k in _MMU_KEYS if k in slicer_cfg]
+    if _compensation_matters(slicer_cfg.get(_COMPENSATION_KEY, "1")):
+        settings.append(f"; {_COMPENSATION_KEY} = {slicer_cfg[_COMPENSATION_KEY]}\n")
+    if settings:
+        gcode += "; prusaslicer_config = begin\n" + "".join(settings) + "; prusaslicer_config = end\n"
     # M73 progress markers: PrusaSlicer emits `M73 P{percent} R{minutes}` lines
     # throughout, and the printer's reported `progress` IS this time-based value
     # (NOT a byte position). Capture each marker's (percent, decoded-byte-pos) so
     # progress_to_decoded_fraction can invert progress -> the exact byte reached;
     # a gcode-byte mapping over-counts because progress is time-based, not linear
     # in bytes (validated 2026-06-12 against scale ground truth).
-    m73 = []
-    bpos = 0
-    for line in gcode.splitlines(keepends=True):
-        mk = _M73_RE.search(line)
-        if mk:
-            m73.append((int(mk.group(1)), bpos))
-        bpos += len(line.encode("utf-8"))
+    m73 = m73_markers(gcode)
     return {"gcode": gcode, "gmap": gmap, "filesize": n, "m73": m73,
             "filament_g": footer_g, "filament_mm": footer_mm}
 
@@ -354,7 +402,14 @@ def decode_bgcode(raw: bytes) -> Dict:
 def _m73_byte_for_percent(m73: List[Tuple[int, int]], pct: float) -> int:
     """Interpolate the decoded-byte position for a progress percent from the
     M73 markers ``[(percent, byte_pos)]`` (in file order, percent non-decreasing).
-    Linear between bracketing markers; clamps to the ends."""
+    Linear between bracketing markers; clamps to the ends.
+
+    A whole percent lands on its FIRST marker, where the printer starts reporting it.
+    A percent between two whole ones brackets from the LAST marker of the lower one, so
+    progress 7.0001 is cut up to that percent's whole stretch past 7.0. Only whole
+    percents reach this: the printer reports a whole percent, and every caller passes
+    one (the 2026-12-05 review's C5); a review card's decimal percent is interpolated
+    between whole-percent figures instead (print_deduct._grams_at_basis)."""
     if pct <= m73[0][0]:
         return m73[0][1]
     if pct >= m73[-1][0]:
@@ -371,25 +426,37 @@ def _m73_byte_for_percent(m73: List[Tuple[int, int]], pct: float) -> int:
 
 
 def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
-    """Map a `.bgcode` print-progress fraction (0..1) to the equivalent fraction
-    of the DECODED G-code, so `parse_partial_filament_usage` slices at the right
-    point.
+    """Map a print-progress fraction (0..1) to the equivalent fraction of the
+    DECODED G-code (a .bgcode's decoded text, or a plain .gcode's own text with its
+    m73_markers: prusalink_api.fetch_cancel_gcode), so
+    prusalink_api.measure_filament_usage cuts at the right point.
 
     PRIMARY (PrusaSlicer files): the printer's reported ``progress`` is the M73
     TIME-based value the slicer embeds (`M73 P{percent}`), NOT a byte position —
     so invert it through the file's own M73 markers (percent -> reached decoded
-    byte). This is exact to the slicer's time model: validated 2026-06-12 against
+    byte: a whole percent's FIRST marker, where the printer starts reporting it,
+    so a cancel is charged what the print had surely reached; a percent the file
+    has no marker for is interpolated between its neighbours, and the printer
+    never reports one while its M73 data is current). This is exact to the
+    slicer's time model: validated 2026-06-12 against
     physical scale weights (51% -> 1.08 g, 76% -> 1.49 g, each matching the
     weighed part + a constant ~0.23 g of startup skirt/prime the spool really
     loses). A raw byte mapping over-counts because progress is time-, not
-    byte-, linear.
+    byte-, linear. The printer reports that percent only while its M73 data is
+    current (Prusa-Firmware-Buddy: 5 minutes of print time after its last M73, 10
+    on the XL); after that it reports its position in the file, and in Stealth mode
+    its M73 Q percent. FCC doesn't tell those apart yet and places them here as P
+    percents (2026-12-05 check; Feature-Buglist.md's 🟠 on the printer's progress).
 
     FALLBACK (no M73 markers — non-PrusaSlicer gcode): span ``progress`` across
     the G-code blocks' COMPRESSED byte range ``[gmap[0][0], gmap[-1][1]]`` and map
     through the block table. (NOT ``progress * filesize`` — the incompressible PNG
     thumbnail occupies the front of the file, so a whole-file offset collapsed
     every sub-~52% cancel to decoded 0.0, a silent 0 g under-deduction; fixed
-    2026-06-12.)"""
+    2026-06-12.) The printer's percent for such a file is its position in the
+    DECODED text over an estimate made from the first two G-code blocks' packed
+    size, 1.4 to 2 times too small, so this cut lands 12 to 36% of the print late
+    (2026-12-05 check; latent: every .bgcode on hand has markers; the same 🟠)."""
     gcode = decoded.get("gcode") or ""
     declen = len(gcode.encode("utf-8"))
     if not gcode or declen <= 0:
@@ -405,7 +472,16 @@ def progress_to_decoded_fraction(decoded: Dict, progress01: float) -> float:
         return 1.0
 
     if len(m73) >= 2:
-        return min(1.0, _m73_byte_for_percent(m73, p * 100.0) / declen)
+        # Rounded first (2026-12-05): p * 100 is a hair off the whole percent for some
+        # p. Over it (0.07 * 100 = 7.000000000000001: 7, 14, 28, 55 and 56) the lookup
+        # ran past every marker of that percent and cut at its LAST one: where the
+        # percent has two markers or more (the minutes left changed within it), a
+        # cancel there was charged up to 1.8% of the print more than at its first
+        # marker (0.73% on average over the 272 such cuts in 71 of the 79 .bgcode
+        # files on hand; 3.37 g at most, on a 346 g print). Under it (0.29 * 100
+        # = 28.999999999999996: 29, 57 and 58) it could cut a byte or two before the
+        # first marker, which on every real file left out only a blank line.
+        return min(1.0, _m73_byte_for_percent(m73, round(p * 100.0, 6)) / declen)
 
     if not gmap:
         return 0.0

@@ -111,7 +111,7 @@ def hermetic_grid(page: Page):
         try:
             answer = grid_stub_response(route.request.method, route.request.url)
             if answer is None:
-                route.continue_()
+                route.fallback()
                 return
             status, payload = answer
             route.fulfill(status=status, content_type="application/json", body=json.dumps(payload))
@@ -126,11 +126,9 @@ def hermetic_grid(page: Page):
     # fraction of a pixel; installed after the catch-all, so it answers first.
     import conftest   # local: keeps this file's header out of other branches' merges
     conftest.quiet_heartbeat(page)
+    # The routes come off in the page fixture's teardown, once the page is closed.
+    # Taken off here, first, the open page's next request reached dev (Group 68.9).
     yield
-    try:
-        page.unroute_all(behavior="ignoreErrors")
-    except PlaywrightError:
-        pass
 
 
 def _open_hermetic_grid(page: Page, open_manage_modal) -> None:

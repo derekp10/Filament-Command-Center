@@ -214,10 +214,19 @@ class TestMigrationSnapshotsAndRestoresValues:
 # create_field error_check parameter — Phase C.3
 # ---------------------------------------------------------------------------
 
+def _no_fields():
+    """Spoolman's field list, read before a field is set up (Group 68.11), answering none: the
+    field goes out. A list FCC couldn't read sends nothing since Group 68's review (B5)."""
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = []
+    return resp
+
+
 class TestCreateFieldErrorCheck:
     def test_raises_on_post_failure_when_error_check_true(self, setup_fields_mod):
         bad_resp = MagicMock(status_code=500, text="server crashed")
-        with patch.object(setup_fields_mod.requests, "post", return_value=bad_resp):
+        with patch.object(setup_fields_mod.requests, "get", return_value=_no_fields()), \
+                patch.object(setup_fields_mod.requests, "post", return_value=bad_resp):
             with pytest.raises(RuntimeError) as excinfo:
                 setup_fields_mod.create_field(
                     "spool", "container_slot", "X", "text", error_check=True
@@ -228,7 +237,8 @@ class TestCreateFieldErrorCheck:
         """Default behavior preserved — silent failures keep deploys
         going on a flaky Spoolman, matching the pre-Phase-C semantics."""
         bad_resp = MagicMock(status_code=500, text="server crashed")
-        with patch.object(setup_fields_mod.requests, "post", return_value=bad_resp):
+        with patch.object(setup_fields_mod.requests, "get", return_value=_no_fields()), \
+                patch.object(setup_fields_mod.requests, "post", return_value=bad_resp):
             # Should not raise.
             setup_fields_mod.create_field(
                 "spool", "container_slot", "X", "text"
@@ -238,7 +248,8 @@ class TestCreateFieldErrorCheck:
         """The 'already exists' 400 is a legitimate idempotent-create
         signal — must NOT raise even when error_check=True."""
         already_resp = MagicMock(status_code=400, text="field already exists")
-        with patch.object(setup_fields_mod.requests, "post", return_value=already_resp):
+        with patch.object(setup_fields_mod.requests, "get", return_value=_no_fields()), \
+                patch.object(setup_fields_mod.requests, "post", return_value=already_resp):
             setup_fields_mod.create_field(
                 "spool", "container_slot", "X", "text", error_check=True
             )

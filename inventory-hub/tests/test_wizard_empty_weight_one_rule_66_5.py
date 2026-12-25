@@ -93,6 +93,7 @@ def test_a_clones_own_weight_stays_through_new_manual_form(wiz):
     _manual(wiz)
     wiz.locator(FIL).fill("210")
     assert _value(wiz, EMPTY) == "196"
+    wiz.locator("#wiz-fil-material").fill("PLA")      # Group 66.10 fold (i): Create waits for one
     assert _save(wiz, CREATE)["spool_data"]["spool_weight"] == 196
 
 

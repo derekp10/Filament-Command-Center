@@ -215,7 +215,7 @@ def test_report_filament_list_exception(client, monkeypatch):
     r = client.get("/api/filament_attributes/report")
     assert r.status_code == 200
     assert r.get_json() == {"success": False,
-                            "msg": "Spoolman filament list error: conn boom"}
+                            "msg": "Couldn't read Spoolman's filament list: conn boom"}  # Group 67.5
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +283,7 @@ def test_bulk_set_per_id_error_surface_and_warning_log(client, monkeypatch):
     assert body["errors"] == [
         {"id": "abc", "msg": "not an integer id"},
         {"id": 999, "msg": "filament not found"},
-        {"id": 5, "msg": "HTTP 422: nope"},
+        {"id": 5, "msg": "Spoolman refused it: nope"},   # Group 67.5: in words
     ]
     assert [c[0] for c in update_calls] == [5, 7]
     assert len(logs) == 1
@@ -315,7 +315,8 @@ def test_bulk_set_all_errored_reports_success_false(client, monkeypatch):
 
 def test_bulk_set_null_last_error_falls_back_to_unknown(client, monkeypatch):
     """update_filament None while LAST_SPOOLMAN_ERROR is unset -> the per-id
-    msg falls back to 'unknown error' (the `or` guard)."""
+    msg falls back to words saying no reason was given (Group 67.5: it was
+    'unknown error')."""
     monkeypatch.setattr(app_module.spoolman_api, "get_filament_answer",
                         lambda fid: ({"id": fid, "extra": {}}, True))
     monkeypatch.setattr(app_module.spoolman_api, "update_filament",
@@ -325,7 +326,7 @@ def test_bulk_set_null_last_error_falls_back_to_unknown(client, monkeypatch):
 
     body = client.post("/api/filament_attributes/bulk_set",
                        json={"filament_ids": [3], "add": ["X"]}).get_json()
-    assert body["errors"] == [{"id": 3, "msg": "unknown error"}]
+    assert body["errors"] == [{"id": 3, "msg": "it wasn't saved, and no reason was given"}]
 
 
 def test_bulk_set_partial_success_counts_and_merge_order(client, monkeypatch):

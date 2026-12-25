@@ -36,6 +36,9 @@ import prusalink_api  # type: ignore
 import routes_locations  # type: ignore
 import routes_print_queue  # type: ignore
 import stock_report  # type: ignore
+import label_sets  # type: ignore
+import print_queue_store  # type: ignore
+import label_jobs  # type: ignore
 
 from app_core import app
 
@@ -54,7 +57,8 @@ def api_audit_session():
     doesn't check.
 
     Group 58.2: each row says `label_status` (True, False or None), `label_read`
-    (it was found by a real read of its label) and `flagged_here` (it was marked
+    (it was found by a real read of its label), `old_label` (Group 69.6b: by a
+    scanner's read of its old label, a link to the old sheet) and `flagged_here` (it was marked
     as needing a label in this audit, so it can be undone). `last_found` is the
     row of the spool "Needs a label" acts on, or None.
 
@@ -104,6 +108,8 @@ def api_audit_session():
     def _row(sid):
         row = dict(stored.get(str(sid)) or _enrich(sid))
         row['label_read'] = found_by.get(str(sid)) == logic.AUDIT_FOUND_BY_LABEL
+        # Group 69.6b: found by a scanner's read of its old label (a link to the old sheet).
+        row['old_label'] = found_by.get(str(sid)) == logic.AUDIT_FOUND_BY_OLD_LABEL
         row['flagged_here'] = str(sid) in flagged
         return row
 
@@ -158,14 +164,357 @@ def api_state_buffer():
 
 @app.route('/api/state/queue', methods=['GET', 'POST'])
 def api_state_queue():
+    # Group 70's review: FCC keeps the queue (print_queue_store, data/print_queue.json),
+    # across restarts. GET still answers the bare list, and says its revision and
+    # whether FCC keeps a queue file in two headers, which the page reads. The whole-
+    # list POST is a page from before the review's, taken as it always was; today's
+    # page sends each change to the three routes below.
     if request.method == 'POST':
         # 29.C1 — same list-validation guard as the buffer above.
         q = (request.json or {}).get('queue', [])
         if not isinstance(q, list):
             return jsonify({"error": "queue must be a list"}), 400
-        state.GLOBAL_QUEUE = q
+        print_queue_store.replace(q)
         return jsonify({"success": True})
-    return jsonify(state.GLOBAL_QUEUE)
+    items, rev = print_queue_store.snapshot()
+    resp = jsonify(items)
+    resp.headers['X-FCC-Queue-Rev'] = rev
+    resp.headers['X-FCC-Queue-Kept'] = 'yes' if print_queue_store.kept() else 'no'
+    return resp
+
+
+def _set_views(items):
+    """(views, unread words): label_sets.views of the queue's location entries (Group 70c),
+    or ({}, words) while the locations file can't be read."""
+    views = label_sets.views(items)
+    if isinstance(views.get("unread"), str):
+        return {}, views["unread"]
+    return views, None
+
+
+def _printing_whole(key):
+    """A count change refused while an open print job holds the place as one label (a job
+    made before the review of the 70 series): the change would turn it into a set that job
+    can't follow, and copies would be lost from the queue."""
+    lid = key.partition(':')[2]
+    items, rev = print_queue_store.snapshot()
+    return jsonify({"success": False, "error": "printing_whole", "queue": items, "rev": rev,
+                    "msg": f"A print job is printing {lid}'s labels now: change its counts once it is done."}), 409
+
+
+def _whole_in_job(key):
+    """Whether `key` is a location queued with no mode that an open print job holds as one
+    label (label_jobs.holds_whole)."""
+    entry = print_queue_store.location(key)
+    return entry is not None and not label_sets.mode_of(entry) and label_jobs.holds_whole(key)
+
+
+def _queue_answer(**more):
+    label_sets.settle_marked()
+    items, rev = print_queue_store.snapshot()
+    body = {"success": True, "queue": items, "rev": rev}
+    # What each location set prints (Group 70c), so the queue window draws a change at once.
+    body["sets"], unread = _set_views(items)
+    if unread:
+        body["sets_unread"] = unread
+    body.update(more)
+    return jsonify(body)
+
+
+@app.route('/api/state/queue/sets', methods=['GET'])
+def api_state_queue_sets():
+    """What each location the print queue holds prints (Group 70c): {sets: {LocationID:
+    view}}, a view being label_sets.view's {mode, members, prints, summary, gone}, each member
+    with its count. 503 in words while the locations file can't be read."""
+    label_sets.settle_marked()
+    items, rev = print_queue_store.snapshot()
+    views, unread = _set_views(items)
+    if unread:
+        return jsonify({"success": False, "error": "locations_unread", "msg": unread, "rev": rev}), 503
+    return jsonify({"success": True, "sets": views, "rev": rev})
+
+
+def _set_press_refusal(item):
+    """Why a location's 🖨️ press can't be taken, or None (Group 70c)."""
+    lid = item.get('id')
+    if item.get('mode') not in label_sets.MODES:
+        return "A location's print button says mode 'label' or 'set'."
+    if not isinstance(lid, str) or not lid.strip() or len(lid) > print_queue_store.MAX_ID:
+        return "Name the location to print."
+    return None
+
+
+def _queue_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else None
+
+
+@app.route('/api/state/queue/add', methods=['POST'])
+def api_state_queue_add():
+    """Add labels to the print queue: {items: [{id, type, display}]}. Each label not
+    queued yet joins the end; one queued already stays where it is. Answers the queue
+    as it is now, its revision, and the keys added and already there."""
+    body = _queue_body()
+    items = body.get('items') if body is not None else None
+    if not isinstance(items, list):
+        return jsonify({"success": False, "error": "items must be a list"}), 400
+    # Group 70c: a location's 🖨️ says which button it was (`mode`: 'label' for Print Location
+    # Label, 'set' for Print its label set). A location queued already then counts the press
+    # (label_sets.press): its own label one more, or its set's labels at ×0 raised.
+    presses = [i for i in items if isinstance(i, dict) and (i.get('type') or 'spool') == 'location'
+               and i.get('mode') is not None]
+    plain = [i for i in items if not any(i is p for p in presses)]
+    for p in presses:
+        why = _set_press_refusal(p)
+        if why:
+            return jsonify({"success": False, "error": "bad_mode", "msg": why}), 400
+    # Group 70d.3: a place's window adds its plan whole ({..., mode: 'set', counts: {member:
+    # n}}), before the rest of the request: a plan refused adds nothing else.
+    plans = [p for p in presses if 'counts' in p]
+    presses = [p for p in presses if 'counts' not in p]
+    planned = []
+    for p in plans:
+        if p.get('mode') != 'set':
+            return jsonify({"success": False, "error": "bad_mode", "msg": "A place's plan says mode 'set'."}), 400
+        lid = p['id']
+        try:
+            what, prints = label_sets.plan(lid, str(p.get('display') or ''), p.get('counts'))
+        except label_sets.Unread as e:
+            return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+        except ValueError:
+            return jsonify({"success": False, "error": "bad_counts",
+                            "msg": f"Each count is a whole number from 0 to {print_queue_store.MAX_COPIES}."}), 400
+        refusal = _plan_refusal(lid, what)
+        if refusal:
+            return refusal
+        planned.append({"key": f"location:{lid}", "what": what, "prints": prints})
+    added, already, refused = print_queue_store.add(plain) if plain else ([], [], 0)
+    for pl in planned:
+        if pl["what"] == "added":
+            added.append(pl["key"])
+        else:
+            refused += 1
+    pressed = []
+    for p in presses:
+        key = f"location:{p['id']}"
+        if _whole_in_job(key):
+            return _printing_whole(key)
+        try:
+            got = label_sets.press(p['id'], str(p.get('display') or ''), p['mode'])
+        except label_sets.Unread as e:
+            return jsonify({"success": False, "error": "locations_unread", "msg": e.words,
+                            "added": added, "pressed": pressed}), 503
+        if got["what"] is None:
+            refused += 1
+            continue
+        if got["what"] == "gone":
+            # A place the locations file doesn't hold has no labels to draw (the review of the
+            # 70 series: it was said as added, and printed nothing).
+            items_, rev_ = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "gone", "queue": items_, "rev": rev_,
+                            "msg": f"{p['id']} isn't in your locations file, so FCC has no labels to draw for it. "
+                                   f"Add it in the Location Manager first."}), 404
+        (added if got["what"] == "added" else already).append(key)
+        pressed.append({"key": key, "what": got["what"], "prints": got["prints"], "added": got["added"]})
+    return _queue_answer(added=added, already=already, refused=refused, pressed=pressed, planned=planned)
+
+
+def _plan_refusal(lid, what):
+    """A place's plan that wasn't added, in words (Group 70d.3), or None: one queued
+    meanwhile from another window (409), one the file no longer holds (404), one that prints
+    nothing (400). A full queue (what None) is counted as refused, as any add is."""
+    if what == 'queued':
+        return jsonify({"success": False, "error": "queued_meanwhile",
+                        "msg": f"{lid} is in the print queue already (added from another window), so nothing was "
+                               f"added. Open it from 🛒 Queue to change its labels."}), 409
+    if what == 'gone':
+        return jsonify({"success": False, "error": "gone",
+                        "msg": f"{lid} isn't in the locations file any more, so nothing was added."}), 404
+    if what == 'nothing':
+        return jsonify({"success": False, "error": "nothing",
+                        "msg": f"Every one of {lid}'s labels is at ×0, so nothing was added."}), 400
+    return None
+
+
+@app.route('/api/state/queue/counts', methods=['POST'])
+def api_state_queue_counts():
+    """A place's window sets the counts of a queued place's labels (Group 70d.2: Only its own
+    label, Leave these out, Back to the defaults; its − and + step one label, the copies
+    route's `member`): {key: "location:SHELF-1", counts: {member: n}}, each n a whole number
+    from 0 to MAX_COPIES, the rest of its labels left as they are. Answers the queue, its sets,
+    `prints` (how many labels the place prints now), `what` ('changed' or 'same') and `changed`:
+    each label whose count moved, {member: {count, printing, printing_way, printing_follows,
+    printing_state, printing_helper}}, the copies answers' word of the open print job holding it
+    (the review of 70d.1: a label set to ×0 while Windows printed it printed all the same,
+    unsaid). 404 not_queued for a place the queue doesn't hold, 404 `gone` for one it holds that
+    left the locations file."""
+    body = _queue_body()
+    key = body.get('key') if body is not None else None
+    wanted = body.get('counts') if body is not None else None
+    lid = key.partition(':')[2] if isinstance(key, str) and key.startswith('location:') else ''
+    if not lid.strip() or len(lid) > print_queue_store.MAX_ID:
+        return jsonify({"success": False, "error": "bad_key", "msg": "Name the place: location:SHELF-1."}), 400
+    if not isinstance(wanted, dict) or not wanted:
+        return jsonify({"success": False, "error": "bad_counts",
+                        "msg": "Say which labels to set: {member: count}."}), 400
+    if _whole_in_job(f"location:{lid}"):
+        return _printing_whole(f"location:{lid}")
+    try:
+        what, prints, changed = label_sets.set_counts(lid, wanted)
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_counts",
+                        "msg": f"Each count is a whole number from 0 to {print_queue_store.MAX_COPIES}."}), 400
+    if what is None or what == 'gone':
+        return _no_such_label(lid, what)
+    return _queue_answer(key=key, what=what, prints=prints, changed={
+        m: dict(_printing_of(label_sets.part_key(lid, m)), count=n) for m, n in changed.items()})
+
+
+def _no_such_label(lid, what=None, member=None):
+    """A count change on a place that can't take it, 404 with the queue: one the print queue
+    doesn't hold, one it holds that the locations file no longer does (`what` 'gone'), or a
+    label the place no longer has."""
+    items, rev = print_queue_store.snapshot()
+    if what == 'gone':
+        error, msg = "gone", f"{lid} isn't in the locations file any more, so none of its labels print."
+    elif member is not None:
+        error, msg = "not_queued", f"{label_sets.member_word(member)} isn't one of {lid}'s labels any more."
+    else:
+        error, msg = "not_queued", f"{lid} isn't in the print queue any more."
+    return jsonify({"success": False, "error": error, "msg": msg, "queue": items, "rev": rev}), 404
+
+
+@app.route('/api/state/queue/remove', methods=['POST'])
+def api_state_queue_remove():
+    """Take labels off the print queue: {keys: ["spool:57", "location:SHELF-1"]}."""
+    body = _queue_body()
+    keys = body.get('keys') if body is not None else None
+    if not isinstance(keys, list):
+        return jsonify({"success": False, "error": "keys must be a list"}), 400
+    return _queue_answer(removed=print_queue_store.remove(keys))
+
+
+@app.route('/api/state/queue/clear', methods=['POST'])
+def api_state_queue_clear():
+    """Empty the print queue (its 🗑️ Clear Queue)."""
+    return _queue_answer(cleared=print_queue_store.clear())
+
+
+@app.route('/api/state/queue/copies', methods=['POST'])
+def api_state_queue_copies():
+    """How many of one queued label print (Group 70b.6; Derek, 2026-12-16: "I printed 1,
+    2, or 3 of the same label at any one time to use in different locations"): {key,
+    add: 1} adds one to what FCC holds, at most print_queue_store.MAX_COPIES (a card's 🖨️
+    pressed again, Derek 2026-12-17: "pressing multiple times could queue up multiple"), so
+    two browsers' presses both count; its answer says `at_most` when FCC held that many
+    already, and nothing changed. Group 70b.7: `add` steps by -(MAX_COPIES - 1) to
+    MAX_COPIES, never 0 (the queue window's − and + send -1 and 1), never below 1 (the answer
+    says `at_least` when a step down stopped there: ❌ takes a label off), and works on what
+    FCC holds, so a − pressed while a print job takes the label's copies off one by one as
+    they print lowers what is left to print. {key, copies: 2} sets the count outright, an
+    older page's way, refused (409 `stale_page`) while a print job its printer has taken, or
+    one FCC is unsure of, holds the label: such a page's count may be from before copies left
+    the queue. Answers the queue as it is now; a label the queue no longer holds is a 404 in
+    words, with the queue. `printing` says how many copies of it an open print job will still
+    print, `printing_way` how that job prints ('commands', 'driver', or '' while it waits),
+    `printing_follows` whether it leaves out copies the queue's count no longer wants,
+    `printing_state` the job's state (None for none: 'unsure' prints nothing until a person
+    answers it) and `printing_helper` the version of the helper that took it (0 for none),
+    the review of Group 70b.7."""
+    body = _queue_body()
+    key = body.get('key') if body is not None else None
+    n = body.get('copies') if body is not None else None
+    more = body.get('add') if body is not None else None
+    most = print_queue_store.MAX_COPIES
+    if not isinstance(key, str) or not key.strip():
+        return jsonify({"success": False, "error": "bad_key", "msg": "Name the queued label to change."}), 400
+    member = body.get('member')
+    entry = print_queue_store.location(key) if key.startswith('location:') else None
+    if member is not None or (entry is not None and label_sets.mode_of(entry)):
+        return _set_step(key, entry, member, more, n)
+    if more is not None:
+        if n is not None:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": "Send copies (how many print) or add (how many more), not both."}), 400
+        if isinstance(more, bool) or not isinstance(more, int) or not -(most - 1) <= more <= most or more == 0:
+            return jsonify({"success": False, "error": "bad_copies",
+                            "msg": f"Add is a whole number from -{most - 1} to {most}, never 0."}), 400
+        got = print_queue_store.add_copies(key, more)
+        if got is None:
+            items, rev = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "not_queued",
+                            "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+        before, held = got
+        return _queue_answer(copies=held, at_most=more > 0 and before >= most, at_least=more < 0 and before + more < 1,
+                             **_printing_of(key))
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": f"Copies is a whole number from 1 to {most}."}), 400
+    if label_jobs.printing_info(key)["state"] in ("taken", "unsure"):
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "stale_page",
+                        "msg": "This page is older than FCC: reload it (Ctrl+F5) to change a label's copies "
+                               "while it prints.", "queue": items, "rev": rev}), 409
+    held = print_queue_store.set_copies(key, n)
+    if held is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": "That label isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    return _queue_answer(copies=held, **_printing_of(key))
+
+
+def _set_step(key, entry, member, more, n):
+    """The copies route's step for a location's set (Group 70c): {key, member, add} moves one
+    of its labels by `add`, within 0 and MAX_COPIES ({key, add} with no member, its own
+    label). Answers the queue with `member`, its `count` now, `at_most` and `at_least` (a
+    step down stopped at 0)."""
+    most = print_queue_store.MAX_COPIES
+    if n is not None:
+        if member is None:
+            items, rev = print_queue_store.snapshot()
+            return jsonify({"success": False, "error": "stale_page",
+                            "msg": "This page is older than FCC: reload it (Ctrl+F5) to change how many of a "
+                                   "location's labels print.", "queue": items, "rev": rev}), 409
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": "Send add (how many more) for one of a location's labels."}), 400
+    if isinstance(more, bool) or not isinstance(more, int) or not -most <= more <= most or more == 0:
+        return jsonify({"success": False, "error": "bad_copies",
+                        "msg": f"Add is a whole number from -{most} to {most}, never 0."}), 400
+    lid = key.partition(':')[2]
+    if _whole_in_job(key):
+        return _printing_whole(key)
+    if member is None:
+        member = label_sets.loc_member(lid)
+    if not isinstance(member, str) or label_sets.parse_member(member) is None:
+        return jsonify({"success": False, "error": "bad_member",
+                        "msg": "Name the label to change: location:SHELF-1 or slot:BOX-1:2."}), 400
+    if entry is None:
+        items, rev = print_queue_store.snapshot()
+        return jsonify({"success": False, "error": "not_queued",
+                        "msg": "That location isn't in the print queue any more.", "queue": items, "rev": rev}), 404
+    try:
+        got = label_sets.step(lid, member, more)
+    except label_sets.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+    if got is None:
+        try:
+            gone = label_sets.read()[0].row(lid) is None
+        except label_sets.Unread:
+            gone = False
+        return _no_such_label(lid, 'gone' if gone else None, member)
+    before, now = got
+    return _queue_answer(member=member, count=now, at_most=more > 0 and before >= most,
+                         at_least=more < 0 and before + more < 0,
+                         **_printing_of(label_sets.part_key(lid, member)))
+
+
+def _printing_of(key):
+    """The copies answers' word of the open print job holding the label (Group 70b.7)."""
+    info = label_jobs.printing_info(key)
+    return {"printing": info["printing"], "printing_way": info["way"], "printing_follows": info["follows"],
+            "printing_state": info["state"], "printing_helper": info["helper"]}
 
 @app.route('/api/spools/refresh', methods=['POST'])
 def api_spools_refresh():
@@ -245,10 +594,16 @@ def api_get_logs_route():
     # frontend sees audit_active=True and auto-opens the panel.
     _check_audit_idle_timeout()
     _check_bulk_move_idle_timeout()
-    sm_url, _ = config_loader.get_api_urls()
     sm_ok = False
-    try: sm_ok = requests.get(f"{sm_url}/api/v1/health", timeout=3).ok
-    except: pass
+    try:
+        # Group 68's review (A1): on dev, with a config naming prod's Spoolman, get_api_urls
+        # refuses (config_loader.DevRefusesProdSpoolman). This route serves the Activity Log,
+        # where the refusal says why (and the heartbeat's logs section calls it), so it answers
+        # with Spoolman down: it used to answer an HTML 500, and the line was never shown.
+        sm_url, _ = config_loader.get_api_urls()
+        sm_ok = requests.get(f"{sm_url}/api/v1/health", timeout=3).ok
+    except Exception:
+        pass
 
     return jsonify({
         "logs": state.RECENT_LOGS,
@@ -632,12 +987,13 @@ def api_dashboard_pulse():
                     'audit_location': logs_payload.get('audit_location', ''),
                     'audit_end': logs_payload.get('audit_end'),
                     'undo_available': logs_payload.get('undo_available', False),
-                    # L298 Phase 3 — the bulk-move signal must ride the DERIVED
-                    # status section too. A paused Activity Log swaps 'logs' out
-                    # for 'status' (inv_core.js _dashboardPulseTick), so without
-                    # these two keys a paused tab got NO bulk-move signal at all:
-                    # the idle watchdog could cancel the session server-side
-                    # while the deck kept painting a live SCAN DEST / COMMIT tile.
+                    # L298 Phase 3 — the bulk-move signal rides the DERIVED status
+                    # section too, so a caller that asks for 'status' without 'logs'
+                    # still hears it. When this was written a paused Activity Log
+                    # asked for 'status' instead of 'logs'; since 2026-08-05 a pause
+                    # freezes only the drawing and the page always asks for 'logs'
+                    # (inv_core.js _dashboardPulseTick), so no page asks for
+                    # 'status' alone today (Group 67.7).
                     'bulk_move_active': logs_payload.get('bulk_move_active', False),
                     'bulk_move_stage': logs_payload.get('bulk_move_stage', 'idle'),
                 }

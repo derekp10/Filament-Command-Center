@@ -303,7 +303,8 @@ def test_q_under_the_help_moves_nothing(page: Page, base_url: str):
     assert page.evaluate("() => document.getElementById('fcc-shortcuts-overlay').contains(document.activeElement)")
     assert page.evaluate("() => !document.querySelector('#quickswap-grid .fcc-qs-slot.kb-active')")
     # The help for a toolhead's window shows its Quick-Swap part and keys.
-    expect(page.locator(f"{HELP} .fcc-help-sub")).to_contain_text("Quick-Swap")
+    # (Its 🖨️ Labels part shows too: the window has a section per part on screen.)
+    expect(page.locator(f"{HELP} .fcc-help-sub", has_text="Quick-Swap")).to_be_visible()
 
 
 def test_the_help_closes_when_another_window_opens_over_its_window(page: Page, base_url: str):

@@ -36,6 +36,27 @@ def _dev_like_rows():
         yield
     save.assert_not_called()
 
+@contextmanager
+def _no_connections():
+    """Fails the test if anything in it opens a network connection, even one the code under
+    test catches and reads as an empty answer (Group 68.9: the home-slot eject below read the
+    box from dev's Spoolman, and a read that failed answered [], so the test passed either way)."""
+    import socket
+    tried = []
+    real_connect = socket.socket.connect
+
+    def _refuse(sock, address, *args, **kwargs):
+        tried.append(address)
+        raise ConnectionRefusedError(f"this test opens no connection (it tried {address!r})")
+
+    socket.socket.connect = _refuse
+    try:
+        yield
+    finally:
+        socket.socket.connect = real_connect
+    assert not tried, f"the test tried to connect to {tried}: patch the read that does it"
+
+
 def test_get_live_spools_data_retains_ghost_context():
     """Verify get_live_spools_data correctly infers and attaches ghost slot context."""
     
@@ -88,8 +109,10 @@ def test_smart_eject_restores_home_slot():
         assert data['extra']['physical_source_slot'] == ""
         return True
 
-    with _dev_like_rows(), patch('spoolman_api.get_spool', return_value=mock_db):
-        with patch('spoolman_api.update_spool', side_effect=fake_update):
+    # The home slot's check reads the box (Group 68.9: unpatched, it read dev's Spoolman).
+    with _no_connections(), _dev_like_rows(), patch('spoolman_api.get_spool', return_value=mock_db):
+        with patch('spoolman_api.update_spool', side_effect=fake_update), \
+             patch('spoolman_api.get_spools_at_location_detailed', return_value=[]):
             with patch('state.add_log_entry'):
                 res = logic.perform_smart_eject(1)
                 assert res is True

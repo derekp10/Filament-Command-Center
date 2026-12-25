@@ -454,7 +454,7 @@ Every new test is shown red on `95531a6` first (`git archive` into a scratch fol
   - the write-surface table's `_apply_usage_to_printer` row: 72b's charge, with the per-spool helper's name as its anchor.
 - **Feature-Buglist.md, ⏸️ PENDING DEREK:**
   - **The mid-print session (`:120-151`).** Checks 1, 4, 5, 6 and 9 load a head, so this question now follows their prompt ("No second prompt" and "Exactly one prompt" change). Checks 2, 3, 7, 8, 10 and 11 take spools off a head, and 12 puts one back through Undo, which never asks, so those stand as written. Add one check: at a pause, load a spool onto a head and answer each of the three, then let the print finish.
-  - **56.7's run-out item (`:214-219`):** "once the print ends, 🛑 Review should show a 'spool changed mid-print' card" changes per call 2.
+  - **56.7's run-out item:** closed 2026-12-13 (XL job 738, in completed-archive.md), so there is nothing to change there.
   - **Group 22's M600 item (`:327-330`):** each colour change now asks; answer "came off here".
 - **The ✨ item** is archived.
 

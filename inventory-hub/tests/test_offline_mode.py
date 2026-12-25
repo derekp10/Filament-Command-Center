@@ -40,8 +40,7 @@ class TestContainerFixtureCoverage:
 
     def test_data_mutating_fixtures_are_covered(self):
         """These write to real dev inventory; offline must never select them."""
-        for name in ("clean_buffer", "with_held_spool", "seed_dryer_box",
-                     "seed_via_ui", "scan", "borrow_box_bindings"):
+        for name in ("seed_dryer_box", "seed_via_ui", "scan", "borrow_box_bindings"):
             assert name in conftest.CONTAINER_FIXTURES, (
                 f"{name} mutates dev data but is not gated by --offline"
             )
@@ -318,6 +317,9 @@ class TestIsolatedBrowser:
         """The dead proxy is the layer that stops WebSockets. Prove it holds on
         its own, so losing the context route could not open a hole either."""
         context = _isolated_chromium.new_context()
+        # conftest gives every context a buffer route at its birth: take it off, so
+        # this one has none.
+        context.unroute_all()
         try:
             _assert_nothing_escaped(_probe_every_channel(context.new_page()))
         finally:

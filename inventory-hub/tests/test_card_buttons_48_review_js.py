@@ -85,10 +85,10 @@ def test_a_loaded_spools_pencil_opens_on_its_head_not_unassigned(tmp_path):
 
 
 @pytest.mark.parametrize("details", [
-    {"status": 502, "body": {"error": "Spoolman timed out"}},
+    {"status": 502, "body": {"error": "Couldn't read spool #57 from Spoolman. Try again in a moment."}},
     {"body": None},
-    {"body": {"message": "Item not found"}},      # get_spool answers Spoolman's 404 body
-], ids=["spoolman-down", "no-record", "spoolman-404"])
+    {"body": {"message": "Item not found"}},      # a 200 that isn't the spool's record
+], ids=["spoolman-down", "no-record", "not-the-spool"])
 def test_a_pencil_whose_spool_cant_be_read_opens_nothing(tmp_path, details):
     # Without inv_core.js, so the driver's own showToast / logClientEvent record
     # each call (the real ones draw into the DOM and POST to /api/log_event).
@@ -99,11 +99,23 @@ def test_a_pencil_whose_spool_cant_be_read_opens_nothing(tmp_path, details):
     assert any(lg["level"] == "WARNING" and "✏️ on #57" in lg["msg"] for lg in res["logs"]), res["logs"]
 
 
+def test_a_pencil_on_a_spool_spoolman_has_no_record_of_says_so(tmp_path):
+    """Review of Group 67.1 (tests-T6): /api/spool_details answers Spoolman's 404 with a
+    404 and its words (Group 67.1); the pencil said "Couldn't read #57 from Spoolman
+    ... try again" of a spool that is gone. RED on 508843bc."""
+    gone = "There is no spool #57 in Spoolman."
+    res = _pencil(tmp_path, {"status": 404, "body": {"error": gone}}, modules=["ui_builder.js", "inv_details.js"])
+    assert not res["opened"] and res["posts"] == [], res
+    assert [(t["msg"], t["type"], t["duration"]) for t in res["toasts"]] == [
+        (f"⚠️ {gone} Nothing was opened.", "warning", 7000)], res["toasts"]
+    assert any(lg["level"] == "WARNING" and lg["msg"] == f"⚠️ ✏️ on #57: {gone}" for lg in res["logs"]), res["logs"]
+
+
 DISPLAY = "#57 FCC Test PLA (Robin's Egg Blue) \"Big\" <b>&amp;"
 QUEUE = """
 const got = [];
-window.addToQueue = (o) => { got.push(o); return true; };
-globalThis.addToQueue = window.addToQueue;
+// Group 70b.6: a card's 🖨️ calls labelPrintPress (queue, or print at once).
+window.labelPrintPress = (o) => { got.push(o); };
 window.processScan = () => {};
 const item = __ITEM__;
 const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
@@ -113,7 +125,7 @@ for (const mode of ['search', 'loc_list', 'loc_grid', 'quickswap', 'buffer']) {
   const html = window.SpoolCardBuilder.buildCard(Object.assign({}, item), mode,
     { index: 0, locId: 'LR-MDB-1', slotNum: 2, isFirst: true });
   const handlers = [...html.matchAll(/onclick="([^"]*)"/g)].map(m => decode(m[1]))
-    .filter(code => code.includes('addToQueue('));
+    .filter(code => code.includes('labelPrintPress('));
   out[mode] = handlers.map(code => {
     const before = got.length;
     try { new Function('event', code)({ stopPropagation() {} }); }

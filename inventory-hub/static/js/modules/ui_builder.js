@@ -3,6 +3,11 @@
  * Generates Spool and Filament cards matching the "Search Function Gold Standard".
  * Adaptable to Buffer, Location Managers (List & Grid), and custom contexts.
  */
+// Group 70b.6: a card's 🖨️ says in its title what a press does (Settings → 🖥️ This
+// Browser → Label print buttons; inv_label_print.js), read when the card is drawn.
+const _fccLabelPrintTitle = () => (typeof window.labelPrintTitle === 'function'
+    ? window.labelPrintTitle() : 'Add to the print queue (press again for another copy)');
+
 const SpoolCardBuilder = {
 
     /**
@@ -166,7 +171,7 @@ const SpoolCardBuilder = {
                         ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan('ID:${item.id}', 'search')" title="Add to Buffer/Manage">📥</div>` : ''}
                         <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ${isFil ? `openFilamentDetails(${item.id})` : `openSpoolDetails(${item.id})`}" title="View Details">🔍</div>
                         ${!isFil ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${item.id});" title="Edit Spool">✏️</div>` : ''}
-                        ${window.addToQueue ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: '${isFil ? 'filament' : 'spool'}', display: ${queueDisplay} }); showToast('Added to Print Queue');" title="Add to Print Queue">🖨️</div>` : ''}
+                        ${window.labelPrintPress ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: '${isFil ? 'filament' : 'spool'}', display: ${queueDisplay} });" title="${_fccLabelPrintTitle()}">🖨️</div>` : ''}
                         ${labelStateIcon}
                     </div>
                 `;
@@ -201,14 +206,14 @@ const SpoolCardBuilder = {
             // Unslotted items: primary card-body click = Pick Up (adds to buffer). Details stays on the 🔍 button.
             actionTarget = `ejectSpool(${item.id}, '${locId}', true)`;
 
-            const printHoverClick = window.addToQueue ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
             
             // Add top-right fast-actions (Always attached for both ghosts and slotted array)
             navActionsHTML = `
                 <div class="d-flex gap-3 align-items-center" style="z-index: 10; margin-right: 5px;">
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
                 </div>
             `;
 
@@ -265,7 +270,7 @@ const SpoolCardBuilder = {
             outerClasses += 'slot-btn full ';
             actionTarget = `handleSlotInteraction(${options.slotNum})`;
             
-            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
             
             if (item.is_ghost) {
                 // Small variant of deployed block (Return block)
@@ -292,7 +297,7 @@ const SpoolCardBuilder = {
                             <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); returnDeployedSpool('${ownBoxId}', ${item.id}, ${options.slotNum}, '${deployedId}', '${viewId}')" title="Return Spool (off ${deployedId || 'its toolhead'} and back into a slot; FCC asks first when that printer is printing)">↩️</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
-                            <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="Add to Print Queue">🖨️</div>
+                            <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
@@ -318,7 +323,7 @@ const SpoolCardBuilder = {
                             <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', true)" title="Pick Up Spool">✋</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
-                            <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="Add to Print Queue">🖨️</div>
+                            <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
@@ -432,8 +437,8 @@ const SpoolCardBuilder = {
             const thLine = options.showToolhead && toolhead
                 ? `<div class="text-warning small text-end" style="font-size:var(--fcc-fs-small);">→ ${toolhead}</div>`
                 : '';
-            const printHover = window.addToQueue
-                ? `event.stopPropagation(); window.addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');`
+            const printHover = window.labelPrintPress
+                ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });`
                 : '';
             // Compact name: prefer color name, falling back to display minus #ID.
             const compactName = info.line3
@@ -470,7 +475,7 @@ const SpoolCardBuilder = {
                              style="border-top: 1px solid rgba(255,255,255,0.18); gap:4px;">
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
-                            <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="${printHover}" title="Add to Print Queue">🖨️</div>
+                            <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="${printHover}" title="${_fccLabelPrintTitle()}">🖨️</div>
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); typeof ejectSpool !== 'undefined' && ejectSpool(${item.id}, '${box}', false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
@@ -481,13 +486,13 @@ const SpoolCardBuilder = {
             outerClasses += `buffer-item ${options.isFirst ? 'active-item' : ''} `;
             actionTarget = `openSpoolDetails(${item.id})`;
             
-            const printHoverClick = typeof addToQueue !== 'undefined' ? `event.stopPropagation(); addToQueue({ id: ${item.id}, type: 'spool', display: ${queueDisplay} }); showToast('Added to Print Queue');` : '';
+            const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
             
             navActionsHTML = `
                 <div class="d-flex gap-3 align-items-center" style="z-index: 10; margin-right: 5px;">
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
                 </div>
                 <div class="d-flex align-items-center gap-2 ms-2 ps-2 border-start border-secondary">
                     <div id="qr-buf-${i}" class="bg-white p-1 rounded d-flex align-items-center justify-content-center" style="min-width: 74px; min-height: 74px;"></div>

@@ -118,7 +118,8 @@ window.updateManageTitle = (loc, itemArray = null) => {
             🔀 Move all →
         </button>`);
 
-    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center">📍 ${loc.LocationID} ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
+    // The place's id stays on one line (Group 70c's picture walk: "LR-MDB-" over "1").
+    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center"><span class="text-nowrap">📍 ${loc.LocationID}</span> ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
 };
 
 // Group 38.1 — two SEPARATE generation counters for in-flight `openManage`
@@ -831,17 +832,39 @@ window.saveFeedsSection = () => {
     // Sequencing slot_order AFTER the bindings write settles removes the
     // interleave: it now always reads a row that already contains the new
     // slot_targets, so writing the whole extra back is a no-op for them.
+    // Group 67.3: a refused slot order used to read as saved. This never read
+    // the answer (a 400 changed the cached order just the same) and swallowed a
+    // request that got no answer, so the box looked turned until a reload. Now a
+    // refusal keeps the cached order, and says why under the Feeds buttons
+    // (beneath what the bindings save said) and in a 7 s toast; the server
+    // writes the refusal's Activity Log line. No answer is said the same way,
+    // with a log line from here.
+    const slotOrderNotSaved = (why) => {
+        if (!status.className.includes('text-danger')) status.className = 'flex-grow-1 fw-bold text-warning';
+        const before = status.innerText && status.innerText !== 'Saving…' ? `${status.innerText}\n` : '';
+        status.innerText = `${before}⚠️ ${why}`;
+        showToast(`❌ ${why}`, 'error', 7000);
+    };
     const putSlotOrder = () => fetch(`/api/dryer_box/${encodeURIComponent(locId)}/slot_order`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order }),
-    }).then(() => {
+    }).then(async (r) => {
+        let body = null;
+        try { body = await r.json(); } catch (e) { body = null; }
+        if (!r.ok) {
+            const words = body && typeof body.msg === 'string' && body.msg.trim() ? body.msg.trim()
+                : `FCC answered HTTP ${r.status}, so ${locId}'s slot order wasn't saved.`;
+            slotOrderNotSaved(words);
+            return;
+        }
         // Update the cached location so next renderGrid tick picks up the new order
         // without a full reload.
+        const saved = body && (body.order === 'ltr' || body.order === 'rtl') ? body.order : order;
         const locRow = state.allLocations.find(l => l.LocationID === locId);
         if (locRow) {
             locRow.extra = locRow.extra || {};
-            locRow.extra.slot_order = order;
+            locRow.extra.slot_order = saved;
         }
         // Bust the anti-wiggle content-hash cache so refreshManageView actually
         // rerenders — the location's contents haven't changed, only its render
@@ -849,14 +872,27 @@ window.saveFeedsSection = () => {
         // LTR/RTL layout on screen until the user closed and reopened the modal.
         state.lastLocRenderHash = null;
         if (window.refreshManageView) window.refreshManageView(locId);
-    }).catch(() => { /* non-fatal */ });
+    }, () => {
+        // Only the request itself: an error drawing the saved order isn't "no answer". The
+        // review of Group 67 (B5): with no answer FCC can't tell whether it was saved, and
+        // saving it again is safe (it sets the order, whatever it was); (B3) the place id is
+        // outside text in an Activity Log line, which draws as HTML.
+        const why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again.";
+        slotOrderNotSaved(why);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');
+    }).catch((e) => { console.error(e); });
 
     fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_targets }),
     })
-        .then(async r => ({ ok: r.ok, body: await r.json() }))
+        // Group 67.3: an answer that isn't JSON (an error page) is no "network error".
+        .then(async r => {
+            try { return { ok: r.ok, body: await r.json() }; } catch (e) {
+                return { ok: false, body: { error: `FCC answered HTTP ${r.status}, so the feeds weren't saved.` } };
+            }
+        })
         .then(({ ok, body }) => {
             if (ok) {
                 const count = Object.keys(body.slot_targets || {}).length;
@@ -865,7 +901,7 @@ window.saveFeedsSection = () => {
                     status.className = 'flex-grow-1 fw-bold text-warning';
                     const wTxt = warnings.map(w => `⚠️ Slot ${w.slot} → ${w.target}: ${w.reason}`).join('\n');
                     status.innerText = `Saved ${count} binding(s) — ${warnings.length} warning(s)\n${wTxt}`;
-                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 5000);
+                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 7000);
                 } else {
                     status.className = 'flex-grow-1 fw-bold text-success';
                     status.innerText = `✅ Saved ${count} binding(s)`;
@@ -875,16 +911,21 @@ window.saveFeedsSection = () => {
                 status.className = 'flex-grow-1 fw-bold text-danger';
                 const errs = (body.errors || []).map(e => `Slot ${e.slot}: ${e.reason}`).join('; ');
                 status.innerText = errs || body.error || 'Save failed';
-                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 5000);
+                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 7000);
             }
         })
         .catch(e => {
             console.error(e);
             status.className = 'flex-grow-1 fw-bold text-danger';
-            status.innerText = 'Network error';
-            showToast('Feeds save — network error', 'error', 5000);
+            // The review of Group 67 (B5): with no answer FCC can't tell whether they were
+            // saved, and saving again is safe (the Save sends every slot's feed); (B3) the
+            // place id and the error's words escaped for the Activity Log.
+            status.innerText = "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.";
+            showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. Save again to send them again.`, 'error', 7000);
+            const _e = window.escHtml || String;
             if (window.logClientEvent) window.logClientEvent(
-                `❌ Feeds save network error for ${locId}: ${e && e.message ? e.message : 'connection failed'}`,
+                `❌ Feeds for ${_e(locId)}: FCC didn't answer, so it can't tell whether they were saved `
+                + `(${_e(e && e.message ? e.message : 'connection failed')}).`,
                 'ERROR'
             );
         })
@@ -1029,7 +1070,7 @@ const renderManagerNav = () => {
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.removeBufferItem(${curItem.id});" title="Drop from Buffer">❌</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${curItem.id});" title="View Details">🔍</div>
                     <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${curItem.id});" title="Edit Spool">✏️</div>
-                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.addToQueue({ id: ${curItem.id}, type: 'spool', display: '${curItem.display ? curItem.display.replace(/[\'"]/g, '') : ''}' }); showToast('Added to Print Queue');" title="Add to Print Queue">🖨️</div>
+                    <div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${curItem.id}, type: 'spool', display: ${window.SpoolCardBuilder.jsArg(curItem.display || '')} });" title="${typeof window.labelPrintTitle === 'function' ? window.labelPrintTitle() : 'Add to the print queue'}">🖨️</div>
                 </div>
                 <div class="nav-label">READY TO SLOT</div>
                 ${(curItem.archived === true || String(curItem.archived).toLowerCase() === 'true') ? `<div class="badge text-bg-danger mb-2" style="font-size: 0.9rem;">📦 ARCHIVED</div>` : ''}
@@ -1052,11 +1093,6 @@ const renderManagerNav = () => {
         n.style.display = 'none';
         n.innerHTML = "";
     }
-};
-
-window.handleLabelClick = (e, id, display) => {
-    e.stopPropagation();
-    window.addToQueue({ id: id, type: 'spool', display: display });
 };
 
 // --- YELLOW ZONE: SLOT GRID RENDERER ---
@@ -1263,6 +1299,33 @@ const _doubledHeadBanner = (data, locId) => {
 };
 window._doubledHeadBanner = _doubledHeadBanner;   // for the node tests
 
+// Group 69.1 (Derek, 2026-12-09): the Unknown view's 📦 Archive lost spools…, above its
+// cards. It opens a tick list of the spools filed there (window.openLostArchive); nothing
+// is written until its question is answered.
+const _lostArchiveBar = (rows, locId) => {
+    const bar = document.createElement('div');
+    bar.className = 'fcc-lost-archive-bar d-flex align-items-center flex-wrap gap-2 mb-2';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-outline-warning btn-sm fw-bold';
+    btn.setAttribute('data-lost-archive-open', '');
+    btn.textContent = '📦 Archive lost spools…';
+    btn.title = 'Write off the spools you have looked for everywhere: each is set to 0 g and archived, still at Unknown. It asks first.';
+    btn.addEventListener('click', (e) => {
+        if (typeof window.openLostArchive !== 'function') return;
+        // byKey: a click with no pointer press behind it (Enter or Space): the window
+        // shields a pointer's double click, and holds a key's second press a moment.
+        window.openLostArchive({ rows, place: locId, host: document.getElementById('manageModal'), opener: btn, byKey: !(e && e.detail) });
+    });
+    const note = document.createElement('span');
+    note.className = 'text-light';
+    note.style.fontSize = 'var(--fcc-fs-small)';
+    note.textContent = 'For spools you have looked for everywhere.';
+    bar.appendChild(btn);
+    bar.appendChild(note);
+    return bar;
+};
+
 const renderList = (data, locId) => {
     const list = document.getElementById('manage-contents-list');
     const emptyMsg = document.getElementById('manage-empty-msg');
@@ -1282,6 +1345,13 @@ const renderList = (data, locId) => {
         } else {
             if (emptyMsg) emptyMsg.style.display = 'none';
         }
+    }
+
+    // Group 69.1: the Unknown list writes off the spools FCC has lost (inv_lost_archive.js),
+    // from the spools filed at Unknown itself in this very read.
+    if (String(locId).toUpperCase() === 'UNKNOWN' && typeof window.lostArchiveRows === 'function') {
+        const lost = window.lostArchiveRows(data);
+        if (lost.length) list.appendChild(_lostArchiveBar(lost, locId));
     }
 
     // 2. Existing Items
@@ -1464,7 +1534,11 @@ window.handleSlotInteraction = (slot) => {
         const why = `Spoolman didn't answer for ${locId}, so FCC can't tell what's in slot ${slot}: `
             + `nothing was moved. Try again in a few seconds`;
         showToast(`⚠️ ${why}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot ${slot} of ${locId} ignored: ${why}`, 'WARNING');
+        // The review of Group 67 (B3): the place id is outside text in an Activity Log line.
+        if (window.logClientEvent) {
+            window.logClientEvent(`⚠️ Slot ${slot} of ${(window.escHtml || String)(locId)} ignored: `
+                + (window.escHtml || String)(why), 'WARNING');
+        }
         return;
     }
     if (state.heldSpools.length > 0) {
@@ -1761,8 +1835,9 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
         setProcessing(false);
         settle();
         showToast(`❌ #${spoolIdStr} → ${loc} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-        if (window.logClientEvent) window.logClientEvent(
-            `❌ Assign #${spoolIdStr} → ${loc} got no answer: ${(e && e.message) || 'network error'}`, 'ERROR');
+        if (window.logClientEvent) window.logClientEvent(      // the review of Group 67 (B3): escaped
+            `❌ Assign #${spoolIdStr} → ${(window.escHtml || String)(loc)} got no answer: `
+            + (window.escHtml || String)((e && e.message) || 'network error'), 'ERROR');
     };
     const _postManageAdd = (payload, prior) => window.fetchT('/api/manage_contents', {
         method: 'POST',
@@ -1861,7 +1936,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                       + `another spool holds it now (or the box has no such slot). Scan #${spoolIdStr}, then the label `
                       + `of where it really is, to fix its record`
                     : null;
-                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${why}.`, 'WARNING');
+                if (why && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(why)}.`, 'WARNING');
                 if (res.blocked_reason === 'occupant_changed' || filledMeanwhile) {
                     // Group 51.7: the slot holds another spool than the Swap /
                     // Overwrite prompt named (or than the empty tile showed: none).
@@ -1872,7 +1947,7 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
                           + `moved: the slots have been redrawn`
                         : (failedWhy || res.msg || `${loc} slot ${finalSlot} holds another spool now`);
                     showToast(`⚠️ ${msg}`, 'warning', 7000);
-                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${msg}.`, 'WARNING');
+                    if (filledMeanwhile && window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(msg)}.`, 'WARNING');
                     refreshManageView((document.getElementById('manage-loc-id') || {}).value || loc);
                 } else {
                     showToast(why ? `❌ ${why}`
@@ -1913,6 +1988,11 @@ window.ejectSpool = (sid, loc, pickup) => {
                         if (window.renderBuffer) window.renderBuffer();
                         renderManagerNav();
                     }
+                } else if (res && res.type === 'error') {
+                    // Review of Group 67.1 (doors-F4): the scan's own words ("There is
+                    // no spool #57 in Spoolman.", "Couldn't read spool #57 ...") were
+                    // dropped, and the press did nothing visible.
+                    showToast(res.msg || `#${sid} couldn't be picked up.`, 'error', 7000);
                 }
             })
             .catch((e) => { console.error(e); showToast("Pickup failed", "error", 7000); })
@@ -2054,9 +2134,21 @@ window.manualAddSpool = () => {
     }
     setProcessing(true);
     window.fetchT('/api/identify_scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: val, source: 'keyboard' }) })
-        .then(r => r.json())
+        // The review of Group 67 (A6): only a request that got no answer is "FCC didn't
+        // answer". An answer that isn't JSON (an error page) came from FCC or a proxy, and
+        // an error in this page's own handling comes after the lookup (the spool may be in
+        // the buffer already). Either of the first two keeps what was typed, to try again.
+        .then(async (r) => {
+            try { return await r.json(); } catch (e) {
+                return { __notRead: `FCC answered HTTP ${r.status}, so ${val} wasn't looked up. Try again in a moment.` };
+            }
+        }, () => ({ __notRead: `FCC didn't answer, so ${val} wasn't looked up. Try again in a moment.` }))
         .then(res => {
             setProcessing(false);
+            if (res && res.__notRead) {
+                showToast(res.__notRead, 'error', 7000);
+                return;
+            }
             document.getElementById('manual-spool-id').value = "";
             document.getElementById('manual-spool-id').focus();
             if (res.type === 'spool') {
@@ -2068,9 +2160,18 @@ window.manualAddSpool = () => {
                     showToast("Added to Buffer");
                 }
             } else if (res.type === 'filament') openFilamentDetails(res.id);
-            else showToast(res.msg || "Invalid Code", 'warning');
+            // Review of Group 67.1 (doors-F4): a scan's error ("There is no spool #57 in
+            // Spoolman.", "Couldn't read spool #57 ...") is an error toast that stays
+            // 7 s, not a 2 s warning.
+            else if (res.type === 'error') showToast(res.msg || "Invalid Code", 'error', 7000);
+            else showToast(res.msg || "Invalid Code", 'warning', 7000);
         })
-        .catch(() => setProcessing(false));
+        .catch((e) => {
+            console.error(e);
+            setProcessing(false);
+            showToast(`FCC answered, but this page hit an error showing what it found for ${val}: check the `
+                + 'scan buffer before adding it again.', 'error', 7000);
+        });
 };
 
 // L298 Phase 2 — the Location-Manager entry into Bulk Moves. ARMS a session
@@ -2205,11 +2306,8 @@ const _runEjectAll = (target, opts) => {
         .catch(() => { setProcessing(false); showToast("Eject-all failed", "error", 7000); });
 };
 
-window.printCurrentLocationLabel = () => {
-    const locId = document.getElementById('manage-loc-id').value;
-    if (!locId) return;
-    window.addToQueue({ id: locId, type: 'location', display: `Location: ${locId}` });
-};
+// Group 70d.3: the location window's one 🖨️ Print labels… is inv_place_labels.js's
+// window.printCurrentLocationLabels (it opens the place's window).
 
 // L271 Phase 5 — explicit Parent selector helpers. The hierarchy used to be
 // implicit in the LocationID; the Edit modal now exposes parent_id directly.
@@ -2460,6 +2558,8 @@ window.openEdit = (id) => {
         document.getElementById('edit-max').value = i['Max Spools'];
         // L271 Phase 5 — populate the explicit Parent selector + breadcrumb.
         _populateParentSelect(_locUC(id), ('parent_id' in i) ? i.parent_id : undefined);
+        // Group 70c: its own choice in a label set (inv_label_sets.js).
+        if (window.fillLabelSetEditor) window.fillLabelSetEditor(i);
         modals.locModal.show();
         // 8.1 — auto-focus the Friendly Name field (the ID is rarely
         // edited; matches vendorEditModal pattern). Select-all so the
@@ -2508,6 +2608,8 @@ window.saveLocation = () => {
         Type: _typeVal,
         "Max Spools": document.getElementById('edit-max').value
     };
+    // Group 70c: its own choice in a label set ('' follows its kind).
+    if (window.labelSetEditorValues) Object.assign(new_data, window.labelSetEditorValues());
     // L271 Phase 5 parent contract: Auto → omit parent_id (backend derives /
     // preserves); Top level → explicit null; otherwise the chosen LocationID.
     const pv = (document.getElementById('edit-parent') || {}).value;
@@ -2591,14 +2693,10 @@ window.saveLocation = () => {
 // through #locModal; it neutralises its own Enter.
 // Do these keys, typed on a dropdown, jump to one of its options? The start of
 // an option's text, or one letter again and again (which steps through the
-// options starting with it), as the browser's typeahead reads them.
-const _locTypeaheadMatches = (sel, typed) => {
-    const t = String(typed || '').trim().toLowerCase();
-    if (!t) return false;
-    const texts = Array.from(sel.options || []).map(o => String(o.textContent || '').trim().toLowerCase());
-    if (texts.some(x => x.startsWith(t))) return true;
-    return /^(.)\1+$/.test(t) && texts.some(x => x.startsWith(t[0]));
-};
+// options starting with it), as the browser's typeahead reads them. The dropdown
+// helpers live in inv_core.js since Group 70.4 (d), shared with the Label Backlog
+// (window.fccSelectScan); read when the code runs, never while this file loads.
+const _locTypeaheadMatches = (sel, typed) => window.fccSelectScan.matches(sel, typed);
 const _installLocEditorEnterToSave = () => {
     const modalEl = document.getElementById('locModal');
     if (!modalEl || modalEl._fccEnterToSave) return;
@@ -2612,8 +2710,12 @@ const _installLocEditorEnterToSave = () => {
     }
     const scanState = () => ((typeof state !== 'undefined') ? state : window.state) || null;
     const scanBuf = () => { const st = scanState(); return st && typeof st.scanBuffer === 'string' ? st.scanBuffer : ''; };
-    const payload = (txt) => !!(txt && window.looksLikeScanPayload && window.looksLikeScanPayload(txt));
-    const BURST_MS = 150, IN_FLIGHT_MS = 500, TYPEAHEAD_MS = 1000, RESET_MS = 2000;
+    // The dropdown helpers (inv_core.js's window.fccSelectScan) are read at each
+    // key, never here: this runs while the file loads, and a harness that loads
+    // this file without inv_core.js has none.
+    const S = () => window.fccSelectScan;
+    const payload = (text) => S().payload(text);
+    const IN_FLIGHT_MS = 500, RESET_MS = 2000;
     const PERSON_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
     // The keys typed on the dropdown or button that has the focus, each with
@@ -2621,57 +2723,30 @@ const _installLocEditorEnterToSave = () => {
     let run = null;   // { el, keys: [{ k, t, before }] }
     const keysOn = (el, now) => (run && run.el === el && run.keys.length
         && now - run.keys[run.keys.length - 1].t <= RESET_MS) ? run.keys : [];
-    const textOf = (keys) => keys.map((x) => x.k).join('');
+    const textOf = (keys) => S().textOf(keys);
     // A burst at the end of the keys: 3 or more inside 150 ms of the first of
     // them, the Enter (now) included (the accumulator's 'barcode' test).
-    const burstAt = (keys, now) => {
-        let i = keys.length - 1;
-        while (i > 0 && keys[i].t - keys[i - 1].t < BURST_MS) i--;
-        return keys.length - i >= 3 && now - keys[i].t < BURST_MS;
-    };
+    const burstAt = (keys, now) => S().burstAt(keys, now);
     // The search the browser's typeahead holds after keys[end - 1]: the keys
     // since its own 1 s reset.
-    const searchOf = (keys, end) => {
-        let i = end - 1;
-        while (i > 0 && keys[i].t - keys[i - 1].t <= TYPEAHEAD_MS) i--;
-        return textOf(keys.slice(Math.max(0, i), end));
-    };
+    const searchOf = (keys, end) => S().searchOf(keys, end);
     // Where a scan starts among a dropdown's keys: after a pause (longer than
     // the scan's own keys, twice over, and than a burst's 150 ms) that ends a
     // person's jump to an option, else at the first of them.
-    const scanFrom = (sel, keys) => {
-        for (let k = keys.length - 1; k > 0; k--) {
-            let pace = 0;
-            for (let j = k + 1; j < keys.length; j++) pace = Math.max(pace, keys[j].t - keys[j - 1].t);
-            if (keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
-            const theirs = searchOf(keys, k);
-            if (!payload(theirs) && _locTypeaheadMatches(sel, theirs)) return k;
-        }
-        return 0;
-    };
-    const putSelectBack = (sel, value) => {
-        if (sel.value === value) return;
-        sel.value = value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));   // the breadcrumb, a suggested id
-        const opt = sel.options[sel.selectedIndex];
-        const what = sel.id === 'edit-parent' ? 'Parent' : (sel.id === 'edit-type' ? 'Type' : 'The dropdown');
-        if (window.showToast) window.showToast(
-            `${what} is back to "${opt ? opt.textContent.trim() : value}": the scan's letters had changed it`, 'info', 4000);
-    };
+    const scanFrom = (sel, keys) => S().scanFrom(sel, keys);
+    // Its `change` updates the breadcrumb and a suggested id.
+    const SELECT_NAMES = { 'edit-parent': 'Parent', 'edit-type': 'Type',
+        'edit-label-set-own': 'Its own label', 'edit-label-set-slots': 'Its slots' };
+    const putSelectBack = (sel, value) => S().putBack(sel, value, SELECT_NAMES[sel.id] || 'The dropdown');
     // The scan the accumulator sends at this Enter is the control's own keys
     // from `from`: keys typed on another control first, or a person's jump
     // just before the scan, are no part of it.
-    const scanIsOnly = (keys, from) => {
-        const st = scanState();
-        const own = textOf(keys.slice(from));
-        if (!st || typeof st.scanBuffer !== 'string' || st.scanBuffer === own || !st.scanBuffer.endsWith(own)) return;
-        st.scanBuffer = own;
-        st.scanStartTime = keys[from].t;
-    };
+    const scanIsOnly = (keys, from) => S().scanIsOnly(keys, from);
     modalEl.addEventListener('keydown', (e) => {
         if (e.isComposing) return;
         const tag = ((e.target && e.target.tagName) || '').toUpperCase();
         const ctl = tag === 'SELECT' || tag === 'BUTTON';
+        if (ctl && !S()) return;   // no inv_core.js: nothing to judge a dropdown's keys with
         const now = Date.now();
         if (e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'Enter' && (e.repeat || PERSON_KEYS.includes(e.key)))) {
             if (ctl) run = null;
@@ -2702,6 +2777,17 @@ const _installLocEditorEnterToSave = () => {
             run = null;
             let scan;
             if (!keys.length) {
+                // A scanner set to end with CR LF sends a second Enter right after the
+                // scan's, which the accumulator marked (state.lastScanEnterAt, the 100 ms of
+                // window.enterIsAScan): it is the scan's too, and presses nothing. Nothing was
+                // typed on the control since and the buffer is empty, so it read as a
+                // person's: it saved the form, or pressed the focused Cancel (the check of
+                // Group 66.10's review fixes, round 4; older, Group 61's rule).
+                const st = scanState();
+                if (st && st.lastScanEnterAt && now - st.lastScanEnterAt < 100) {
+                    e.preventDefault();
+                    return;
+                }
                 scan = (window.isScannerBurst && window.isScannerBurst()) || payload(scanBuf().trim());
             } else if (tag === 'SELECT') {
                 scan = burstAt(keys, now) || payload(textOf(keys))
@@ -2810,6 +2896,8 @@ const _openLocModalForCreate = ({ parentId, type, max, suggestId }) => {
     document.getElementById('edit-max').value = max;
     _populateTypeSelect(type);
     _populateParentSelect('', parentId);   // undefined → Auto; a LocationID → pre-selected
+    // Group 70c: a new location follows its kind in a label set (inv_label_sets.js).
+    if (window.fillLabelSetEditor) window.fillLabelSetEditor(null);
 
     // Regenerate the suggested id when the Type changes — but ONLY in Add-child
     // mode with an untouched autogen id (never clobber a hand-typed id or an

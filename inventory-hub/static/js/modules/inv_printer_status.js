@@ -221,9 +221,10 @@
                 // Include the unbound flag so binding a/unbinding a slot while a
                 // spool stays loaded still re-renders the 🔗 hint (occupancy no
                 // longer toggles with binding now that contents are ungated).
-                // 24.K — include rounded initial_weight so a correction that
-                // changes the bar's denominator (e.g. an L200 weight fix) still
-                // re-renders even if remaining happens to round the same.
+                // 24.K — include the rounded total (66.10: the server's capacity,
+                // `_capacity`) so a correction that changes the bar's denominator
+                // (e.g. an L200 weight fix) still re-renders even if remaining
+                // happens to round the same.
                 // 30.4 — include material so a material-only change (e.g. a
                 // material correction, or a same-color/same-weight swap) still
                 // repaints the new material line.
@@ -231,7 +232,7 @@
                 // reads-1: "? not read" and "empty" are different tiles.
                 // 50.4: a spool stored for the head, or loaded from its slot, repaints it.
                 const waiting = (th.waiting || []).map(w => `${w.id}@${w.box}:${w.slot}`).join('/');
-                return th.id + (th.unbound ? '!u' : '') + (th.unread ? '!r' : '') + ((th.loaded_count || 0) > 1 ? `!n${th.loaded_count}` : '') + (waiting ? `!w${waiting}` : '') + ':' + (it ? `${it.id}:${it.color || ''}:${(it.details && it.details.material) || ''}:${Math.round(it.remaining_weight || 0)}/${Math.round(it.initial_weight || 0)}` : 'empty');
+                return th.id + (th.unbound ? '!u' : '') + (th.unread ? '!r' : '') + ((th.loaded_count || 0) > 1 ? `!n${th.loaded_count}` : '') + (waiting ? `!w${waiting}` : '') + ':' + (it ? `${it.id}:${it.color || ''}:${(it.details && it.details.material) || ''}:${Math.round(it.remaining_weight || 0)}/${_capacityKey(it)}` : 'empty');
             }).join(','));
         });
         return parts.join('||');
@@ -244,6 +245,50 @@
         if (weight <= 0) return '#ff6b6b';
         if (weight < 100) return '#ffc107';
         return '#0dcaf0';
+    };
+
+    // Group 66.10 fold (iii): the weight bar's whole is the spool's total by the
+    // server's rule (spoolman_api.effective_initial_weight: its own total, else its
+    // filament's net), which the head's item carries as `capacity`; an item without
+    // the key (from an older FCC) reads its own total. null when no total is known:
+    // the bar then shows no fill and says why, never a share of 1000 g (24.K's
+    // fallback, which read a 750 g spool's 300 g as 30%).
+    const _capacityRaw = (it) => {
+        if (!it) return NaN;
+        const raw = Object.prototype.hasOwnProperty.call(it, 'capacity') ? it.capacity : it.initial_weight;
+        return (raw === null || raw === undefined || raw === '') ? NaN : Number(raw);
+    };
+    const _capacity = (it) => {
+        const n = _capacityRaw(it);
+        return (isFinite(n) && n > 0) ? n : null;
+    };
+    // The total is the filament's net weight: the item says so by a null `initial_weight`
+    // beside its `capacity` (an older FCC's item has no `capacity`, and reads its own).
+    const _capacityFromFilament = (it) => !!it && Object.prototype.hasOwnProperty.call(it, 'capacity')
+        && (it.initial_weight === null || it.initial_weight === undefined || it.initial_weight === '');
+    // The render hash's part: a total of 0 g and no total draw different titles (D6), and so
+    // does a total that is the filament's (Group 66.10's picture walk).
+    const _capacityKey = (it) => {
+        const n = _capacityRaw(it);
+        return isFinite(n) ? String(Math.round(n * 10) / 10) + (_capacityFromFilament(it) ? 'f' : '') : 'none';
+    };
+    // Group 66.10's picture walk (Derek, 2026-12-06: "it should be noted somewhere that the
+    // progress bar on those are based on total weight, and if it isn't available, it should
+    // mention that"): what the bar is a share of, in its hover and its tile's.
+    const _grams = (n) => `${Math.round(Number(n) * 10) / 10} g`;
+    // The walk check (D4): the grams left whole, as the tile's chip shows them and the render
+    // hash counts them, so the words never go stale between redraws; the tile's own hover
+    // says them only here (it said "250g remaining." before them too).
+    const _gramsLeft = (n) => `${Math.round(Number(n))} g`;
+    const _barWords = (it, weight, capacity, rawCap) => {
+        if (capacity !== null) {
+            return _capacityFromFilament(it)
+                ? `The bar shows ${_gramsLeft(weight)} left of ${_grams(capacity)}, its filament's net weight (the spool has no total of its own).`
+                : `The bar shows ${_gramsLeft(weight)} left of its ${_grams(capacity)} total.`;
+        }
+        return isFinite(rawCap)
+            ? `The bar can't show how much is left: this spool's total is ${_grams(rawCap)}. Set its total in Edit Spool.`
+            : "The bar can't show how much is left: FCC doesn't know this spool's total (it has none of its own, and its filament has no net weight). Set its total in Edit Spool.";
     };
 
     // Group 42.4 — a toolhead holds one spool (Derek: "If looking at the
@@ -373,14 +418,21 @@
         }
         const weight = (it.remaining_weight !== undefined && it.remaining_weight !== null)
             ? Number(it.remaining_weight) : 0;
-        // 24.K — scale the bar to the spool's OWN initial_weight (a 500g spool
-        // full at 500g should read 100%, not 50%). Fall back to 1000g when
-        // initial_weight is missing / zero / invalid so behavior is unchanged
-        // for spools without it. The 100% cap keeps an over-measured spool
-        // (remaining > initial) from overflowing the bar.
-        const initial = (it.initial_weight !== undefined && it.initial_weight !== null && Number(it.initial_weight) > 0)
-            ? Number(it.initial_weight) : 1000;
-        const pct = Math.max(0, Math.min(100, (weight / initial) * 100));
+        // 24.K — scale the bar to the spool's own capacity (a 500g spool full at
+        // 500g reads 100%, not 50%); 66.10: by the server's rule (`_capacity`),
+        // and with no total known no fill, its tooltip saying why. The 100% cap
+        // keeps an over-measured spool (remaining > total) from overflowing it.
+        const capacity = _capacity(it);
+        const pct = capacity === null ? 0 : Math.max(0, Math.min(100, (weight / capacity) * 100));
+        // Review of Group 66.10 (D6): a total of 0 g is a total (the server's rule keeps an
+        // own 0), and its title says so, never that the spool has none of its own. Group
+        // 66.10's picture walk (Derek: "Leaving it blank just reads that it's full, and
+        // nothing is wrong"): a bar FCC can't fill is striped orange (global.css,
+        // .fcc-ps-th-bar[data-capacity]), and every bar says what it is a share of.
+        const rawCap = _capacityRaw(it);
+        const barWords = _barWords(it, weight, capacity, rawCap);
+        const barAttrs = (capacity !== null ? '' : ` data-capacity="${isFinite(rawCap) ? 'zero' : 'unknown'}"`)
+            + ` title="${_esc(barWords)}"`;
         const barColor = _weightPalette(weight);
         const chipHtml = window.SpoolCardBuilder
             ? window.SpoolCardBuilder.buildCard(it, 'printer-status', {})
@@ -404,8 +456,8 @@
             <div class="fcc-ps-th${unboundCls}" ${positionAttr}
                  data-spool-id="${it.id}"
                  style="cursor:pointer;${unboundBorder}"
-                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${Math.round(weight)}g remaining. Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
-                <div class="fcc-ps-th-bar">
+                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${_esc(barWords)} Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
+                <div class="fcc-ps-th-bar"${barAttrs}>
                     <div class="fcc-ps-th-bar-fill" style="width:${pct}%; background:${barColor};"></div>
                 </div>
                 <div class="fcc-ps-th-body" style="background:${bodyBg};">

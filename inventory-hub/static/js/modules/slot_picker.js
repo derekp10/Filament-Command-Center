@@ -808,7 +808,8 @@
                 if (s.settled || gen !== s.loadGen) return;
                 if (!ok) {
                     const why = (body && body.msg) || 'The slot picker could not open here.';
-                    if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${s.location}: ${why}`, 'WARNING');
+                    const _e = window.escHtml || String;      // the review of Group 67 (B3): outside text
+                    if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_e(s.location)}: ${_e(why)}`, 'WARNING');
                     s.model = body || {};
                     s.view = 'message';
                     _renderMessage(s, why, false);
@@ -817,8 +818,9 @@
                 }
                 s.model = body || {};
                 if (s.model.read_ok === false) {
+                    const _e = window.escHtml || String;      // the review of Group 67 (B3): outside text
                     if (window.logClientEvent) window.logClientEvent(
-                        `⚠️ Slot picker for ${s.location}: ${s.model.read_error || "couldn't read Spoolman"}`, 'WARNING');
+                        `⚠️ Slot picker for ${_e(s.location)}: ${_e(s.model.read_error || "couldn't read Spoolman")}`, 'WARNING');
                     s.view = 'message';
                     _renderMessage(s, `⚠️ Couldn't read Spoolman, so FCC can't tell which places are free. Retry in a moment, or cancel.`, true);
                     _applyPendingScan(s, false);
@@ -831,7 +833,8 @@
             .catch((e) => {
                 if (s.settled || gen !== s.loadGen) return;
                 const why = (e && e.message) || 'network error';
-                if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${s.location} didn't load: ${why}`, 'WARNING');
+                const _e = window.escHtml || String;      // the review of Group 67 (B3): outside text
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_e(s.location)} didn't load: ${_e(why)}`, 'WARNING');
                 s.model = { read_ok: false };
                 s.view = 'message';
                 _renderMessage(s, `⚠️ The slot picker couldn't load (${why}). Retry, or cancel.`, true);

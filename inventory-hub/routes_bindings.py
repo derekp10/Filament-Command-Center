@@ -19,6 +19,7 @@ Preserved semantics (see the carve plan):
 
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
+import html
 import re
 
 from flask import request, jsonify  # type: ignore
@@ -61,15 +62,24 @@ def api_dryer_box_slot_order_put(loc_id):
     Pure UI preference — doesn't touch bindings or any Spoolman data.
     """
     data = request.get_json(silent=True) or {}
-    order = data.get('order')
+    order = data.get('order') if isinstance(data, dict) else None
     ok, msg = locations_db.set_dryer_box_slot_order(loc_id, order)
+    where = html.escape(str(loc_id), quote=False)
     if not ok:
+        # Group 67.3: a refusal was a 400 with no line anywhere, and the page
+        # didn't read it, so the box looked turned until a reload. The page shows
+        # `msg`; this line keeps it. The id comes from the URL and the words echo
+        # the request, so both are escaped.
+        state.add_log_entry(
+            f"⚠️ Slot order for <b>{where}</b> wasn't saved: {html.escape(str(msg), quote=False)}",
+            "WARNING", "ffaa00",
+        )
         return jsonify({"error": "invalid_request", "location": loc_id, "msg": msg}), 400
     # Read back the stored (normalized) value so the response + log entry
     # reflect exactly what's on disk, not the caller's input casing.
     normalized = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
     state.add_log_entry(
-        f"🔁 Slot order for <b>{loc_id}</b> set to {normalized.upper()}",
+        f"🔁 Slot order for <b>{where}</b> set to {normalized.upper()}",
         "INFO", "00d4ff",
     )
     return jsonify({"location": loc_id, "order": normalized})
@@ -295,11 +305,11 @@ def api_put_printer_creds():
         rows, changed = locations_db.set_printer_credentials(rows, name, ip, api_key)
         if changed:
             if not locations_db.save_locations_list(rows):
-                state.add_log_entry(f"🔐 Printer connection save FAILED for {name}", "ERROR", "ff4444")
+                state.add_log_entry(f"🔐 Printer connection save FAILED for {state.esc(name)}", "ERROR", "ff4444")
                 return jsonify({"ok": False, "error": "could not persist printer connection"}), 500
             # 29.B2 — only log the "updated" INFO line on an ACTUAL change; a no-op
             # PUT with identical creds no longer emits a misleading "updated" entry.
-            state.add_log_entry(f"🔐 Printer connection updated for {name}", "INFO")
+            state.add_log_entry(f"🔐 Printer connection updated for {state.esc(name)}", "INFO")
     return jsonify({"ok": True, "error": None})
 
 
@@ -320,9 +330,9 @@ def _put_printer_creds_by_id(rows, loc_id, ip, api_key_in):
     rows, changed = locations_db.set_printer_credentials_by_id(rows, loc_id, ip, api_key)
     if changed:
         if not locations_db.save_locations_list(rows):
-            state.add_log_entry(f"🔐 Printer connection save FAILED for {label}", "ERROR", "ff4444")
+            state.add_log_entry(f"🔐 Printer connection save FAILED for {state.esc(label)}", "ERROR", "ff4444")
             return jsonify({"ok": False, "error": "could not persist printer connection"}), 500
-        state.add_log_entry(f"🔐 Printer connection updated for {label}", "INFO")
+        state.add_log_entry(f"🔐 Printer connection updated for {state.esc(label)}", "INFO")
     return jsonify({"ok": True, "error": None})
 
 
@@ -763,7 +773,11 @@ def _return_plan(rows, loc_list, printer_map, head, sid, spool_data, read):
     `read(box)` raises _ReturnReadError when Spoolman can't say."""
     extra = (spool_data or {}).get('extra') or {}
     src = _u(extra.get('physical_source'))
-    src_slot = logic._norm_slot(extra.get('physical_source_slot'))
+    # Group 69.4: a trail of Unknown is no trail ("#57 has no recorded slot"), never
+    # "came from UNKNOWN, which isn't in the location list any more".
+    if locations_db.is_lost_trail(src):
+        src = ''
+    src_slot = logic._norm_slot(extra.get('physical_source_slot')) if src else ''
     src_row = rows.get(src) if src else None
     plan = {"box": None, "slot": None, "source": None, "mode": None, "needs_choice": False,
             "send_slot": None, "taken_by": [], "note": "", "occupancy": None,
@@ -886,7 +900,9 @@ def _return_choice(rows, loc_list, head, sid, spool_data, box, choice, read):
     box = _u(box)
     extra = (spool_data or {}).get('extra') or {}
     src = _u(extra.get('physical_source'))
-    src_slot = logic._norm_slot(extra.get('physical_source_slot'))
+    if locations_db.is_lost_trail(src):
+        src = ''   # Group 69.4, as _return_plan
+    src_slot = logic._norm_slot(extra.get('physical_source_slot')) if src else ''
     items = read(box)
     mx = placement._max_slots(row)
     dest = {"box": box, "slot": None, "source": 'physical_source' if box == src else 'chosen',
@@ -1181,14 +1197,14 @@ def api_quickswap_return():
                 dest = _return_choice(rows, loc_list, head, spool_id, spool_data, box, choice, read)
     except _ReturnReadError as e:
         msg = f"couldn't read {e.box} from Spoolman ({e.err}), so nothing was moved — try again"
-        state.add_log_entry(f"❌ Return: Spool #{spool_id} off <b>{head}</b>: {msg}", "ERROR", "ff4444")
+        state.add_log_entry(f"❌ Return: Spool #{spool_id} off <b>{head}</b>: {state.esc(msg)}", "ERROR", "ff4444")
         return jsonify({"action": "return_failed", **keys, "spool": spool_id, "box": e.box,
                         "error": msg}), 409
 
     if dest.get('no_binding'):
         why = dest.get('note') or ''
         state.add_log_entry(
-            f"⚠️ Return: Spool #{spool_id} off <b>{head}</b> not moved: {why}" if why else
+            f"⚠️ Return: Spool #{spool_id} off <b>{head}</b> not moved: {state.esc(why)}" if why else
             f"⚠️ Return: {head} has no bound dryer box slot and no physical_source — can't return",
             "WARNING", "ffaa00"
         )

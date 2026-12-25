@@ -105,11 +105,11 @@ class Recorder:
 
     def _handle(self, route, request):
         if request.method.upper() in ("GET", "HEAD", "OPTIONS"):
-            route.continue_()
+            route.fallback()
             return
         path = request.url.split("://", 1)[-1].split("/", 1)[-1].split("?")[0]
         if "/" + path in self.READS:
-            route.continue_()
+            route.fallback()
             return
         try:
             body = json.loads(request.post_data or "null")
@@ -222,7 +222,7 @@ QUEUE_SEND = "#queueModal button[onclick*='printQueueCSV']"
 
 @pytest.mark.parametrize("answer_ms", [0, 400], ids=["fast-answer", "slow-answer"])
 def test_a_double_click_on_the_queues_send_sends_once_and_presses_nothing_behind(page: Page, base_url: str, answer_ms):
-    """The Print Queue's 📄 Send closes its window once its files are written. A double
+    """The Print Queue's 📄 Export (📄 Send before Group 70d.1) closes its window once its files are written. A double
     click: while the first send is out, the second sends nothing more (slow answer); once
     the window has closed under the pointer, the second press reaches nothing behind it
     (fast answer: the deck's DROP tile is laid under Send, as something lies there on the

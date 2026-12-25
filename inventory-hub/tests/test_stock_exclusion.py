@@ -262,14 +262,17 @@ def test_a_refused_write_says_why_and_logs_it(env):
     assert r.status_code == 502
     body = r.get_json()
     assert body["error"] == "write_failed" and "Unknown extra field fcc_stock_excluded" in body["msg"]
-    assert [c for _, c, _ in env["logs"]] == ["ERROR"]
-    assert env["logs"][0][0].startswith("❌ Couldn't exclude Prusament PLA Galaxy Black from Low and Out: ")
-    assert "Unknown extra field fcc_stock_excluded" in env["logs"][0][0]
+    # Group 67's D1: update_filament's red line names the field first, then the route's own.
+    assert [c for _, c, _ in env["logs"]] == ["ERROR", "ERROR"]
+    assert env["logs"][0][0].startswith(
+        "🛑 Spoolman refused a save: FCC's field “Excluded From Low Stock” isn't set up in Spoolman")
+    assert env["logs"][1][0].startswith("❌ Couldn't exclude Prusament PLA Galaxy Black from Low and Out: ")
+    assert "Unknown extra field fcc_stock_excluded" in env["logs"][1][0]
     assert "fcc_stock_excluded" not in env["fake"].decoded(7)
 
 
 def test_a_write_reported_failed_that_landed_counts(env):
-    """update_filament's PATCH has a 2 s read timeout: it can land and still
+    """update_filament's PATCH has a read timeout: it can land and still
     report failure. Read back, it counts (no ERROR, no second write)."""
     env["fake"].add(7)
     env["fake"].patch_lands_then_times_out = True

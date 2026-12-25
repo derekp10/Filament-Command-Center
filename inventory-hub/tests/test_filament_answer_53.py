@@ -312,7 +312,10 @@ def test_a_remove_over_a_filament_spoolman_has_no_record_of_is_an_error_not_unch
     fake = wire(_attrs_fake())
     body = _bulk(client, {"filament_ids": [99], "remove": ["Matte"]})
     assert body == {"success": False, "updated": 0, "unchanged": 0,
-                    "errors": [{"id": 99, "msg": "filament not found"}]}
+                    "errors": [{"id": 99, "msg": "filament not found"}],
+                    # Group 67.5: the failures named in words, and a top-level msg
+                    "failed_words": "#99 (filament not found)",
+                    "msg": "Couldn't change filament #99 (filament not found)."}
     assert fake.patches == []
 
 
@@ -320,7 +323,8 @@ def test_a_mixed_remove_counts_the_missing_filament_as_an_error(client, wire, lo
     fake = wire(_attrs_fake())
     body = _bulk(client, {"filament_ids": [5, 99], "remove": ["Matte"]})
     assert body == {"success": True, "updated": 1, "unchanged": 0,
-                    "errors": [{"id": 99, "msg": "filament not found"}]}
+                    "errors": [{"id": 99, "msg": "filament not found"}],
+                    "failed_words": "#99 (filament not found)"}   # Group 67.5
     assert [(entity, fid) for entity, fid, _body in fake.patches] == [("filament", 5)]
     assert _attrs(fake, 5) == []
     [(line, level)] = logs
@@ -331,7 +335,10 @@ def test_an_add_over_a_filament_spoolman_has_no_record_of_is_not_found_and_tries
     fake = wire(_attrs_fake())
     body = _bulk(client, {"filament_ids": [99], "add": ["Silk"]})
     assert body == {"success": False, "updated": 0, "unchanged": 0,
-                    "errors": [{"id": 99, "msg": "filament not found"}]}
+                    "errors": [{"id": 99, "msg": "filament not found"}],
+                    # Group 67.5: the failures named in words, and a top-level msg
+                    "failed_words": "#99 (filament not found)",
+                    "msg": "Couldn't change filament #99 (filament not found)."}
     assert fake.patches == []
     # One read: no write was tried, so no pre-merge read of it either.
     assert fake.gets.count("/api/v1/filament/99") == 1
@@ -351,7 +358,9 @@ def test_a_filament_spoolman_couldnt_send_is_an_error_and_nothing_is_written(cli
     fake.canned["/api/v1/filament/5"] = [answer]
     body = _bulk(client, dict({"filament_ids": [5]}, **op))
     assert body == {"success": False, "updated": 0, "unchanged": 0,
-                    "errors": [{"id": 5, "msg": NOT_READ}]}
+                    "errors": [{"id": 5, "msg": NOT_READ}],
+                    # Group 67.5: the failure named in words, and a top-level msg
+                    "failed_words": f"#5 ({NOT_READ})", "msg": f"Couldn't change filament #5 ({NOT_READ})."}
     assert fake.patches == []
     assert _attrs(fake, 5) == ["Matte"]
 
@@ -377,7 +386,9 @@ def test_a_record_of_another_filament_is_couldnt_read_and_nothing_is_written(cli
     body = _bulk(client, dict({"filament_ids": [5]}, **op))
 
     assert body == {"success": False, "updated": 0, "unchanged": 0,
-                    "errors": [{"id": 5, "msg": NOT_READ}]}
+                    "errors": [{"id": 5, "msg": NOT_READ}],
+                    # Group 67.5: the failure named in words, and a top-level msg
+                    "failed_words": f"#5 ({NOT_READ})", "msg": f"Couldn't change filament #5 ({NOT_READ})."}
     assert fake.patches == []
     assert _attrs(fake, 5) == ["Matte"]
 

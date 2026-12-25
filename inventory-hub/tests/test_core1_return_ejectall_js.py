@@ -24,8 +24,14 @@ real browser shows is covered by test_core1_return_ejectall_e2e.py (deferred).
 Needs node (Node.js) on PATH, see CLAUDE.md "Testing". These are the only
 hermetic proofs of the frontend fixes above, so a missing node is not silent:
   - by default the module skips AND emits a PytestWarning, which shows in the
-    run's warnings summary;
-  - with FCC_REQUIRE_NODE=1 a missing node is a collection error instead.
+    run's warnings summary. Every node-vm file imports this module, so the
+    warning comes once a run, and it names every test file with checks that
+    run FCC's page code under node (node_vm_files: this one and each one that
+    imports from a node harness), since all of them went unrun (Group 68.10:
+    it named only the CORE1 checks);
+  - with FCC_REQUIRE_NODE=1 a missing node is a collection error instead,
+    with the same words.
+A file's own skip reason is the short NODE_SKIP_REASON.
 """
 from __future__ import annotations
 
@@ -40,16 +46,54 @@ from pathlib import Path
 import pytest
 
 NODE = shutil.which("node")
-NODE_MISSING_MSG = (
-    "node is not on PATH: the hermetic checks of the CORE1 Return and Eject All "
-    "frontend fixes (test_core1_return_ejectall_js.py) did NOT run. Install "
-    "Node.js (see CLAUDE.md Testing), or set FCC_REQUIRE_NODE=1 to fail instead of skipping."
-)
+TESTS = Path(__file__).resolve().parent
+# The modules a test file imports to run FCC's page code under node: this one
+# (run_js, NODE, pytestmark), the round-trip harness and Group 52's driver.
+NODE_HARNESSES = ("test_core1_return_ejectall_js", "roundtrip_harness", "test_spoolman_read_load_52_js")
+_IMPORTS_A_HARNESS = re.compile(
+    r"^[ \t]*(?:from[ \t]+(?:{0})[ \t]+import\b|import[ \t]+(?:{0})\b)".format("|".join(NODE_HARNESSES)),
+    re.M)
+
+
+def node_vm_files(tests: Path = TESTS) -> list:
+    """Every test file with checks that run FCC's page code under node: this
+    one, and each test_*.py that imports from a node harness (a line that
+    starts `from <harness> import` or `import <harness>`)."""
+    found = []
+    for f in sorted(tests.glob("test_*.py")):
+        if f.name == Path(__file__).name:
+            found.append(f.name)
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if _IMPORTS_A_HARNESS.search(text):
+            found.append(f.name)
+    return found
+
+
+def node_missing_message(files: list) -> str:
+    """What a run without node says once: which checks didn't run."""
+    return (f"node is not on PATH, so the checks that run FCC's page code under node did NOT run. They are in "
+            f"these {len(files)} test files: {', '.join(files)}. Some of those files have other checks, which "
+            f"still ran. Install Node.js (see CLAUDE.md Testing), or set FCC_REQUIRE_NODE=1 to fail instead of "
+            f"skipping.")
+
+
+# Each file's own skip reason: short, since -rs prints it once a test.
+NODE_SKIP_REASON = (
+    "node is not on PATH, so this check that runs FCC's page code under node did NOT run (the run's "
+    "warnings summary names every file with such checks). Install Node.js (see CLAUDE.md Testing), or set "
+    "FCC_REQUIRE_NODE=1 to fail instead of skipping.")
+# The warning, and FCC_REQUIRE_NODE=1's failure: every node-vm file. Worked out
+# only when node is missing (it reads every test file).
+NODE_MISSING_MSG = node_missing_message(node_vm_files()) if NODE is None else NODE_SKIP_REASON
 if NODE is None:
     if os.environ.get("FCC_REQUIRE_NODE", "").strip() not in ("", "0"):
         pytest.fail(NODE_MISSING_MSG, pytrace=False)
     warnings.warn(NODE_MISSING_MSG, pytest.PytestWarning)
-pytestmark = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+pytestmark = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 MODULES = Path(__file__).resolve().parent.parent / "static" / "js" / "modules"
 RESULT_MARK = "__FCC_RESULT__"
@@ -77,6 +121,21 @@ def toolhead_types_block() -> str:
             f"window.isHeadOrPrinterType (found {len(begins)} and {len(ends)}). The node harnesses "
             "and tests/test_toolhead_types_one_list.py read the page's toolhead-Type list from there.")
     return "".join(lines[begins[0] + 1:ends[0]])
+
+
+def esc_html_js() -> str:
+    """inv_core.js's own `const escHtml = ...;` statement, FCC's one HTML escaper
+    (window.escHtml). The driver's prelude defines window.escHtml from it, as the
+    page has it before any module loads, so a scenario that loads a module without
+    inv_core.js escapes as the page does (Group 70.4 (c): the Label Backlog's rows
+    escape through it). Fails loudly when the statement can't be found."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = re.findall(r"^const escHtml = .*?\)\);$", src, re.S | re.M)
+    if len(found) != 1:
+        raise AssertionError(
+            f"inv_core.js must hold one `const escHtml = ...));` statement (found {len(found)}): "
+            "the node driver defines window.escHtml from it.")
+    return found[0]
 
 # The driver. `prelude` and `scenario` are stringified and evaluated INSIDE the
 # vm context, so every object they build belongs to the modules' realm.
@@ -168,7 +227,29 @@ function prelude() {
     let body = null;
     if (o.body) { try { body = JSON.parse(o.body); } catch (e) { body = o.body; } }
     rec.fetches.push({ url: u, method, body });
-    const r = globalThis.__respond(u, method, body) || {};
+    let r = globalThis.__respond(u, method, body) || {};
+    // FCC keeps the print queue (Group 70's review): a change to it is answered with the
+    // queue as FCC holds it. With no answer of the scenario's own, FCC's queue is this
+    // page's (one page, one FCC), so the answer changes nothing on the page: a label's
+    // copies included, and a copies change (Group 70b.6) answers the count the page holds
+    // now (it draws its own change first), or FCC's 404 for a label it doesn't hold.
+    if (r.body === undefined && method === 'POST' && /^\/api\/state\/queue\/(add|remove|clear|copies)$/.test(u)) {
+      const q = Array.isArray(globalThis.labelQueue) ? globalThis.labelQueue : [];
+      const items = q.map(i => Object.assign({
+        id: i.id, type: i.type || 'spool', display: i.display == null ? '' : String(i.display) },
+        Number.isInteger(i.copies) && i.copies > 1 ? { copies: Math.min(i.copies, 10) } : {}));
+      r = { body: { success: true, rev: null, queue: items } };
+      if (u.endsWith('/copies')) {
+        const held = items.find(i => `${i.type}:${i.id}` === (body && body.key));
+        if (!held) {
+          r = { status: 404, body: { success: false, error: 'not_queued',
+            msg: "That label isn't in the print queue any more.", queue: items, rev: null } };
+        } else {
+          r.body.copies = held.copies || 1;
+          if (body && body.add != null) r.body.at_most = false;
+        }
+      }
+    }
     const status = r.status || 200;
     const payload = r.body === undefined ? {} : r.body;
     return Promise.resolve({
@@ -218,6 +299,14 @@ __SCENARIO__
   process.exit(3);
 });
 """
+
+# window.escHtml, as inv_core.js defines it (esc_html_js()), in the prelude: every
+# driver built on DRIVER_JS has it, the harnesses that import it included.
+_FETCHT_LINE = "  globalThis.fetchT = (url, opts) => globalThis.fetch(url, opts);\n"
+assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anchor the escHtml line"
+DRIVER_JS = DRIVER_JS.replace(
+    _FETCHT_LINE,
+    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n", 1)
 
 
 def run_js(tmp_path: Path, modules: list[str], scenario: str) -> dict:
@@ -688,6 +777,31 @@ def test_undo_asks_first_and_the_yes_quotes_the_record(tmp_path):
     assert res["posts"] == [{}, {"confirm": True, "undo_id": 7, "confirmed_toolheads": []}], res["posts"]
     assert [(t["msg"], t["type"]) for t in res["toasts"]] == [(DONE["msg"], "success")], res["toasts"]
     assert res["unhandled"] == []
+
+
+def test_the_yes_sends_the_spools_its_question_offered(tmp_path):
+    """Group 69's check of the review fixes (U3): the Yes names the spools its question
+    offered to put back, so the server asks again, writing nothing, when one more would
+    go back (one archived after the move and weighed back while the question was open)."""
+    ask = dict(ASK, restore=["57", "196"])
+    res = _undo_js(tmp_path, [ask, DONE], yes=True)
+
+    assert res["posts"] == [{}, {"confirm": True, "undo_id": 7, "confirmed_toolheads": [],
+                                 "restore": ["57", "196"]}], res["posts"]
+    assert res["unhandled"] == []
+
+
+def test_a_question_asked_again_at_the_yes_is_shown_again(tmp_path):
+    """U3: the server's new question, answered to the Yes, is shown as a question, and
+    nothing is toasted as done."""
+    ask = dict(ASK, restore=[], msg="Undo: #5 was archived after the move, so nothing from this move can go "
+                                    "back. Clear it from Undo?")
+    again = dict(ASK, restore=["5"], msg="Undo: put #5 back in CR-CT-1-R1?")
+    res = _undo_js(tmp_path, [ask, again, DONE], yes=True)
+
+    assert res["confirms"] == [ask["msg"], again["msg"]], res
+    assert res["posts"] == [{}, {"confirm": True, "undo_id": 7, "confirmed_toolheads": [], "restore": []}], res
+    assert res["toasts"] == [] and res["unhandled"] == []
 
 
 def test_a_no_to_the_question_changes_nothing(tmp_path):

@@ -63,8 +63,9 @@ def _esc(text):
     """Free text for an Activity Log line: a print's filename, an exception. The
     log's lines land in the page's innerHTML (CLAUDE.md "Activity Log messages are
     HTML"), so a filename with `<` or `&` drew wrong (Group 56.4). Escaped where
-    each line is built; what the ledger and review records store stays raw."""
-    return html.escape(str(text), quote=False)
+    each line is built; what the ledger and review records store stays raw. Since
+    Group 67.4 it is state.esc, FCC's one escaper."""
+    return state.esc(text)
 
 
 class CompletionMayHaveCharged(Exception):
@@ -124,12 +125,15 @@ def _resolve_active_locs_for_printer(printer_map, printer_name, filabridge_url):
 # --- REPLACED: Multi-Spool Logic instead of Multi-Color ---
 @app.route('/api/get_multi_spool_filaments', methods=['GET'])
 def api_get_multi_spool_filaments():
-    sm_url, _ = config_loader.get_api_urls()
+    # Group 70.4 (b): the spool list is read strictly. One FCC couldn't read answered
+    # [] and the page said "No Multi-Spool Filaments Found", the words of a good read
+    # that found none; it now answers 502 {read_ok: false, error} and the page says
+    # it couldn't look. A good read still answers the bare list.
+    all_spools, why = spoolman_api.read_spool_list()
+    if all_spools is None:
+        state.logger.warning(f"Multi-Spool: couldn't read the spool list from Spoolman: {why}")
+        return jsonify({"read_ok": False, "error": why}), 502
     try:
-        # 1. Get ALL active spools
-        resp = requests.get(f"{sm_url}/api/v1/spool", timeout=10)
-        if not resp.ok: return jsonify([])
-        all_spools = resp.json()
         
         # 2. Group by Filament ID
         fil_counts = {}
@@ -185,33 +189,30 @@ def api_get_multi_spool_filaments():
         return jsonify(candidates)
     except Exception as e:
         state.logger.error(f"Multi-Spool Error: {e}")
-        return jsonify([])
+        return jsonify({"read_ok": False, "error": f"FCC couldn't sort the spool list ({e})"}), 500
 
 # --- NEW ROUTE: Fetch Active Spools for a specific Filament ---
 @app.route('/api/spools_by_filament', methods=['GET'])
 def api_get_spools_by_filament():
-    fid = request.args.get('id')
-    if not fid: return jsonify([])
-    
+    """Every spool of filament `id` (archived ones too with `allow_archived=true`),
+    as a bare list. Group 67.2: a list FCC couldn't read answers 502
+    {read_ok: false, error: <words>}, never [] (the filament window said "No
+    spools found" with a count of 0, and Delete this filament… lost its "will also
+    delete N spools" line), through the one strict per-filament read
+    (spoolman_api.read_filament_spools: by `filament.id`, every entry a spool of
+    this filament)."""
+    fid = str(request.args.get('id') or '').strip()
     allow_archived = request.args.get('allow_archived', 'false').lower() == 'true'
-    
-    sm_url, _ = config_loader.get_api_urls()
-    try:
-        # Get spools filtered by filament_id
-        # We ask Spoolman directly: "Give me all spools for Filament ID X"
-        sm_req_url = f"{sm_url}/api/v1/spool?filament_id={fid}"
-        if allow_archived:
-            sm_req_url += "&allow_archived=true"
-        resp = requests.get(sm_req_url, timeout=5)
-        if resp.ok:
-            if allow_archived:
-                spools = resp.json()
-            else:
-                spools = [s for s in resp.json() if not s.get('archived')]
-            return jsonify(spools)
-        return jsonify([])
-    except:
-        return jsonify([])
+    if not fid:
+        return jsonify({"read_ok": False, "error": "No filament was named."}), 400
+    spools, why = spoolman_api.read_filament_spools(fid, allow_archived=allow_archived)
+    if why:
+        if why['kind'] == 'bad_id':
+            return jsonify({"read_ok": False, "error": why['words'], "why": why['words']}), 400
+        # `why`, the reason alone, for a page that says whose spools itself.
+        return jsonify({"read_ok": False, "why": why['words'],
+                        "error": f"Couldn't read filament #{fid}'s spools: {why['words']}"}), 502
+    return jsonify(spools)
 
 
 @app.route('/api/backfill_spool_weights/<int:fid>', methods=['POST'])
@@ -223,8 +224,15 @@ def api_backfill_spool_weights(fid):
     included so old empty-weight references stay accurate.
     """
     try:
+        # Group 67.1: only Spoolman's 404 is "not found"; a read that reached no
+        # filament says so, before anything else is read or written.
+        spoolman_api.forget_read_outcomes()
         fil = spoolman_api.get_filament(fid)
         if not fil:
+            if spoolman_api.couldnt_read('filament', fid):
+                return jsonify({"success": False,
+                                "msg": f"Couldn't read filament #{fid} from Spoolman, so no spool was changed. "
+                                       "Try again in a moment."}), 502
             return jsonify({"success": False, "msg": f"Filament #{fid} not found."}), 404
 
         def _positive(v):
@@ -244,11 +252,15 @@ def api_backfill_spool_weights(fid):
                 "msg": "No inheritable empty-spool weight on this filament or its vendor — set one on the filament or the vendor first."
             }), 400
 
-        sm_url, _ = config_loader.get_api_urls()
-        resp = requests.get(f"{sm_url}/api/v1/spool?filament_id={fid}&allow_archived=true", timeout=5)
-        if not resp.ok:
-            return jsonify({"success": False, "msg": "Failed to fetch spools from Spoolman."}), 502
-        spools = resp.json() or []
+        # Group 67.2: the one strict per-filament read (by `filament.id`, never the
+        # deprecated `filament_id` alias, which Spoolman answers with every spool once
+        # it stops knowing it; every entry a spool of this filament), so this writes
+        # to no other filament's spool and a list FCC couldn't read writes nothing.
+        spools, why = spoolman_api.read_filament_spools(fid, allow_archived=True)
+        if why:
+            return jsonify({"success": False,
+                            "msg": (f"Couldn't list filament #{fid}'s spools: {why['words']} No spool was "
+                                    + ("changed; try again in a moment." if why['retry'] else "changed."))}), 502
 
         updated_ids = []
         skipped = 0
@@ -574,10 +586,17 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
                         # and heads, "Auto-deducted 7.4g from Spool #96" didn't say where.
                         state.add_log_entry(
                             f"✔️ {printer_name} {str(loc_id).upper()}: auto-deducted {actual_g:.1f}g "
-                            f"from Spool #{sid} ({label}) {tail}",
+                            f"from Spool #{sid} ({_esc(label)}) {tail}",
                             "SUCCESS", info['color'])
                         details.append({"sid": sid, "grams": actual_g, "remaining": new_remaining,
-                                        "toolhead": str(loc_id).upper(), "position": toolhead_idx})
+                                        "toolhead": str(loc_id).upper(), "position": toolhead_idx,
+                                        # Group 69's review (B1): the spool as read under its
+                                        # lock, before this charge. Since the 2026-11-11 hotfix a
+                                        # completion charges the print-end spool wherever it is
+                                        # now: archived by hand, or at ❓ Unknown, it was no
+                                        # stock, and one the charge empties leaves Unknown.
+                                        "was_archived": bool(spool_data.get('archived')),
+                                        "was_lost": stock_report.lost(spool_data)})
                     else:
                         state.add_log_entry(
                             f"❌ {printer_name} {str(loc_id).upper()}: failed to auto-deduct from "
@@ -2097,15 +2116,20 @@ def _weighed_info(sid, then, now, end_at, source=None):
     """Decision 1's verdict on one head spool: None when its used weight `now` is
     the print-end read's `then` plus FCC's own charges since (Group 64 review, S1:
     another print's charge, landed after this print's end read, is no weighing;
-    weigh_stamps.charged_after), else {sid, then, now, ours, stamp, ended, source},
-    `ours` being those charges' grams and `source` where the heads were read
-    (print_end, park, restart, …), which the words name (Group 64 full review, WD2)."""
+    weigh_stamps.charged_after), else {sid, then, now, ours, charged, moved, stamp, ended,
+    source}, `ours` being those charges' grams (FCC's own moves of the used weight
+    included: a Prusament total corrected keeping the grams left, Group 66.10), `charged`
+    and `moved` the two apart for the words (Group 66.10 review, A6), and `source` where
+    the heads were read (print_end, park, restart, …), which the words name (Group 64
+    full review, WD2)."""
     if abs(now - then) <= _WRITE_EPS:
         return None
     ours = weigh_stamps.charged_after(sid, end_at)
     if abs(now - then - ours) <= _WRITE_EPS:
         return None
+    charged, moved = weigh_stamps.split_after(sid, end_at)
     return {"sid": sid, "then": round(then, 2), "now": round(now, 2), "ours": round(ours, 2),
+            "charged": round(charged, 2), "moved": round(moved, 2),
             "stamp": weigh_stamps.weighed_after(sid, end_at), "ended": end_at, "source": source}
 
 
@@ -2744,14 +2768,33 @@ def _weighed_words(info, grams):
     if stamp:
         return (f"#{sid} on {head} was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, "
                 f"{after}{ended}, so the scale already counted its {grams:.2f} g")
-    try:
-        ours = float(info.get('ours') or 0)
-    except (TypeError, ValueError):
-        ours = 0.0
-    by_fcc = f", {ours:.2f} g of it charged by FCC since" if ours > _WRITE_EPS else ""
+    by_fcc = _fcc_changes_words(info)
     return (f"#{sid} on {head} changed weight {after}{ended} ({info.get('then'):.2f} g "
             f"used then, {info.get('now'):.2f} g now{by_fcc}), and FCC can't tell whether the scale "
             f"counted this print's {grams:.2f} g")
+
+
+def _fcc_changes_words(info):
+    """", 12.40 g of it charged by FCC since" and / or ", FCC itself moved its used weight
+    65.00 g up since" for a held spool's line: FCC's charges and its own moves of the used
+    weight since the print's end read, each named for what it is (Group 66.10 review, A6:
+    a Prusament total corrected keeping the grams left read as a charge, and a move down
+    wasn't said). An info from before kept them together in `ours`, read as charges."""
+    def num(key):
+        try:
+            return float(info.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    if 'charged' in info or 'moved' in info:
+        charged, moved = num('charged'), num('moved')
+    else:
+        charged, moved = num('ours'), 0.0
+    parts = []
+    if charged > _WRITE_EPS:
+        parts.append(f"{charged:.2f} g of it charged by FCC since")
+    if abs(moved) > _WRITE_EPS:
+        parts.append(f"FCC itself moved its used weight {abs(moved):.2f} g {'up' if moved > 0 else 'down'} since")
+    return (", " + ", and ".join(parts)) if parts else ""
 
 
 def _unseen_stretch(lost_contact):
@@ -3198,10 +3241,10 @@ def _compute_cancel_usage(printer_name, filename, job_id, reached_fraction,
     so the cancel's "weigh the spool" line is skipped here.
 
     fetch_cancel_gcode transparently decodes binary G-code (.bgcode — Derek's
-    whole fleet) and remaps the progress fraction from compressed-file space to
-    the decoded text, so the prefix-parse runs correctly on real prints. The
-    decoded text also carries the footer, so use_footer reads it from the same
-    download.
+    whole fleet) and places the printer's progress (an M73 percent) in the decoded
+    text through the file's M73 markers, so the prefix-parse runs correctly on
+    real prints. The decoded text also carries the footer, so use_footer reads it
+    from the same download.
 
     `swap_points` (hotfix 2026-11-11, scope B): the progress of each swap the
     print's swap log recorded (_swap_points), passed only when there are any.
@@ -3459,6 +3502,7 @@ def _warn_parse_gap(printer_name, filename, measured, sole_position=None, charge
             if info.get('printer_name') == printer_name:
                 heads_at.setdefault(info.get('position', 0), []).append(str(loc_id).upper())
         over = []
+        over_tools = []
         for tool in tools:
             want = float(footer.get(tool) or 0)
             if want <= 0:
@@ -3469,6 +3513,7 @@ def _warn_parse_gap(printer_name, filename, measured, sole_position=None, charge
                 continue
             pos = sole_position if sole_position is not None else tool
             over.append(("/".join(sorted(heads_at.get(pos, []))) or f"T{tool}", got, want, gap))
+            over_tools.append(tool)
         if completion:
             if not over:
                 return
@@ -3484,22 +3529,44 @@ def _warn_parse_gap(printer_name, filename, measured, sole_position=None, charge
                 fates.append("would be charged wrong")
             if unseen:
                 fates.append(f"would charge {_esc(_and_list(unseen))} nothing")
+            scaled = [(tool, head) for (head, got, _w, _g), tool in zip(over, over_tools) if got > 0]
             state.add_log_entry(
-                f"⚠️ {_esc(printer_name)}: FCC's G-code walk of '{_esc(filename)}' came to {figures}. This "
+                f"⚠️ {_esc(printer_name)}: FCC's G-code walk of '{_esc(filename)}'"
+                f"{_compensation_words(measured, scaled)} came to {figures}. This "
                 f"finished print was charged the slicer's figures, so its charge stands, but FCC reads "
                 f"this file differently from the slicer: a cancelled print like it "
                 f"{' and '.join(fates)}.", "WARNING", "ffaa00")
             return
-        for head, got, want, gap in over:
+        for (head, got, want, gap), tool in zip(over, over_tools):
             then = ("The cancel charge is scaled to the slicer's figure, but a gap over "
                     f"{_PARSE_GAP_PCT:.0f}% means FCC may be misreading this file."
                     if charged else "Nothing was charged from this file: FCC can't read its moves.")
             state.add_log_entry(
-                f"⚠️ {_esc(printer_name)} {_esc(head)}: FCC's G-code walk of '{_esc(filename)}' came to "
+                f"⚠️ {_esc(printer_name)} {_esc(head)}: FCC's G-code walk of '{_esc(filename)}'"
+                f"{_compensation_words(measured, [(tool, head)] if got > 0 else [])} came to "
                 f"{got:.2f}g for this head against the slicer's {want:.2f}g ({gap:+.1f}%). {then}",
                 "WARNING", "ffaa00")
     except Exception as e:
         state.logger.debug(f"56.2 parse-gap check skipped for {printer_name}: {e}")
+
+
+def _compensation_words(measured, heads):
+    """", times the file's Used filament compensation (0.95)," when the slicer scaled the
+    footer of any of `heads` (``[(tool, head name)]``: the figures the line gives that
+    the walk found something for, since 0.00g is scaled by nothing) by its Used
+    filament compensation (2026-12-04: Prusa's printer profiles since their 2.5.14
+    bundle), which scales the walk's figure the line gives too
+    (prusalink_api.measure_filament_usage's `compensation`), else ''. Heads whose
+    factors differ are named with theirs ("0.95 for XL-1 and 1 for XL-2"): PrusaSlicer
+    writes one number, but the reader takes a list tool by tool."""
+    comp = (measured or {}).get("compensation") or {}
+    factors = [comp.get(tool, 1.0) for tool, _head in heads]
+    if all(f == 1.0 for f in factors):
+        return ""
+    if len(set(factors)) == 1:
+        return f", times the file's Used filament compensation ({factors[0]:g}),"
+    each = _and_list(f"{f:g} for {_esc(head)}" for f, (_tool, head) in zip(factors, heads))
+    return f", times the file's Used filament compensation ({each}),"
 
 
 def deduct_cancelled_print(printer_name, filename, job_id, reached_fraction,
@@ -5154,6 +5221,11 @@ def retry_fetch_now(printer_name, job_id):
             cancel_review_store.has_pending(printer_name, job_id):
         return False, (f"Job {job_id} on {printer_name} is settled already: its deduct is "
                        f"recorded, or its review is waiting in 🛑 Review.")
+    if not prusalink_api.print_file_downloads_on():
+        # Group 68.6: the queue downloads nothing while they are off, so nothing would
+        # try it "as soon as the printer is idle". The record is left as it is.
+        return False, (f"Print-file downloads are off on this FCC (its FCC_PRINT_FILE_DOWNLOADS "
+                       f"setting), so job {job_id} on {printer_name} can't be tried again here.")
     found = []
 
     def _reset(rec):
@@ -7118,7 +7190,10 @@ def api_cancel_deduct_confirm():
                             "remaining": None if remaining is None else round(remaining, 1),
                             # Group 49.2b: a spool archived by hand (43.2) was no stock
                             # before this charge, so it can't be what ran a filament out.
-                            "was_archived": bool(spool.get('archived'))})
+                            "was_archived": bool(spool.get('archived')),
+                            # Group 69.6c: nor was a pick at ❓ Unknown (a charge that
+                            # empties it takes it off Unknown, so only this says so).
+                            "was_lost": stock_report.lost(spool)})
 
     if errors:
         # Re-queue ONLY the spools that DIDN'T apply, so a retry can't double-

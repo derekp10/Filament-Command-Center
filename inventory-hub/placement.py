@@ -555,7 +555,19 @@ def build_placement_options(location, spool=None, toolhead=None, mode=None):
     location, 400 for a location no picker opens on (a toolhead, a single-slot
     box, a shelf) or a return without a multi-slot box."""
     loc = _u(location)
-    loc_list = locations_db.load_locations_list() or []
+    # The review of Group 67 (A4): a locations file FCC couldn't read is no "isn't in the
+    # location list" (and one that isn't valid JSON raised out of here, an HTML 500).
+    locations_db.forget_read_failure()
+    try:
+        loc_list = locations_db.load_locations_list() or []
+        unread = "its read failed (hub.log's line before this says why)" if locations_db.last_read_failed() else None
+    except Exception as e:
+        loc_list, unread = [], " ".join(f"{type(e).__name__}: {e}".split())
+    if unread:
+        state.logger.warning(f"Slot picker for {loc}: FCC couldn't read locations.json: {unread}")
+        return {"error": "locations_unread", "location": loc,
+                "msg": "Couldn't read the locations file, so the picker can't show where this goes. "
+                       "Try again in a moment."}, 502
     loc_info_map = {_u(r.get('LocationID')): r for r in loc_list if isinstance(r, dict)}
     printer_map = locations_db.get_active_printer_map(loc_list)
     row = loc_info_map.get(loc)

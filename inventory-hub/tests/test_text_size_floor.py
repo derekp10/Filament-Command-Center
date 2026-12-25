@@ -58,8 +58,8 @@ SOURCES = (sorted((HUB / "static" / "css").glob("*.css"))
 
 # (path relative to inventory-hub, why its small sizes are not screen text)
 ALLOWED = {
-    "templates/components/label_spool.html":
-        "the printed spool label: sized in pt for the physical P-touch label, never read on screen",
+    # (Group 70.3 removed templates/components/label_spool.html, the one entry: the
+    # printed spool label of February 2026's browser print.)
 }
 
 USE_A_NAME = "use a named size"

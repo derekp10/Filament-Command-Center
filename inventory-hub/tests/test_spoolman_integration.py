@@ -52,18 +52,42 @@ def _get_filament_raw(spoolman_url: str, fid: int) -> dict:
 
 def _ensure_extra_field(spoolman_url: str, entity: str, key: str, name: str,
                         ftype: str = "text") -> None:
-    """Idempotently register an extra-field schema. Tests need this because
-    Spoolman 400s on PATCHes that include unknown extra keys; the local
-    Flask app calls setup_fields.py at boot to register them, but tests
-    that pre-seed extras directly via the Spoolman API need the schema
-    registered too."""
-    payload = {"name": name, "field_type": ftype}
+    """Make sure Spoolman has the extra field `key` on `entity`: a test that seeds
+    an extra straight through Spoolman's API needs it, since Spoolman refuses a
+    PATCH carrying a field it doesn't know.
+
+    A field that is there is left exactly as it is, with no POST (the review of
+    Group 68, Y4: Spoolman 0.27 replaces a field's whole definition at a POST, so
+    the blind POST of {name, field_type} this helper used to send relabelled dev's
+    real fields with test labels, "Spool Temp" for FCC's "Temp Resistance" and
+    "Prusament Length M" for "Length (m)", and reset each one's order, unit and
+    default). A missing field is set up as FCC sets it up: FCC's own label and type
+    where FCC has the field (spoolman_api._FCC_EXTRA_FIELD_LABELS / _TYPES), else
+    the test's, through spoolman_api.field_post_payload (68.11). A missing choice
+    field isn't made up here, since its choices are setup_fields.py's, and a field
+    list that can't be read is no reason to POST blind: either fails the test,
+    saying what to do."""
+    import spoolman_api
+
     try:
-        requests.post(
-            f"{spoolman_url}/api/v1/field/{entity}/{key}", json=payload, timeout=5
-        )
-    except requests.RequestException:
-        pass
+        r = requests.get(f"{spoolman_url}/api/v1/field/{entity}", timeout=5)
+        fields = r.json() if r.ok else None
+    except (requests.RequestException, ValueError) as exc:
+        fields, r = None, exc
+    if not isinstance(fields, list):
+        pytest.fail(f"Couldn't read the {entity} fields of the Spoolman at {spoolman_url} "
+                    f"({getattr(r, 'status_code', r)}), so the test can't tell whether `{key}` is "
+                    f"set up. Nothing was posted.")
+    if any(isinstance(f, dict) and f.get("key") == key for f in fields):
+        return
+    field_type = spoolman_api._FCC_EXTRA_FIELD_TYPES.get(entity, {}).get(key) or ftype
+    label = spoolman_api._FCC_EXTRA_FIELD_LABELS.get(entity, {}).get(key) or name
+    if field_type == "choice":
+        pytest.fail(f"FCC's {entity} field `{key}` isn't set up in the Spoolman at {spoolman_url}. "
+                    f"Run setup_fields.py (FCC's update runs it), then run this again.")
+    body = spoolman_api.field_post_payload(None, name=label, field_type=field_type)
+    made = requests.post(f"{spoolman_url}/api/v1/field/{entity}/{key}", json=body, timeout=5)
+    assert made.ok, f"Couldn't set up the {entity} field `{key}`: HTTP {made.status_code} {made.text[:200]}"
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +249,10 @@ def test_slot_assignment_succeeds_with_prusament_extras_loaded(
     is added that stores numeric-looking strings, this test will fail
     until JSON_STRING_FIELDS is updated."""
     text_extras = {
-        "spool_type": "PETG",
+        # A single choice field (Cardboard, NFC Plastic, Plastic): "PETG" was never one of its
+        # choices, so Spoolman refused the spool and the test skipped (found by Group 68's
+        # review run, 2026-12-08).
+        "spool_type": "Plastic",
         "container_slot": "STAGING",
         "physical_source": "PM-DB-XL-L",
         "physical_source_slot": "1",

@@ -13,17 +13,17 @@ Two layers of coverage:
    path still contains its dispatch. If someone refactors one out, this
    test fails loud instead of silently breaking the refresh chain.
 2. **E2E spy** — navigates to the dashboard, attaches a CustomEvent spy,
-   pushes a spool into the buffer via `/api/identify_scan`, and asserts
-   `inventory:buffer-updated` fires. Confirms the event system is wired
-   live (not just present in source).
+   scans a made-up spool into the page's own buffer (its scan answered in
+   the page), and asserts `inventory:buffer-updated` fires when the page adds
+   it. Confirms the event system is wired live (not just present in source).
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
-import requests
 
 JS_DIR = Path(__file__).resolve().parents[1] / "static" / "js" / "modules"
 
@@ -101,43 +101,60 @@ def test_buffer_assign_dispatches_buffer_updated():
 # 2. E2E spy — confirm buffer-updated actually fires on a live scan
 # ---------------------------------------------------------------------------
 
+# A made-up spool, as the route answers a spool scan (routes_scan.py's spool branch).
+_SPOOL = 868072
+_SPOOL_ANSWER = {
+    "type": "spool", "id": _SPOOL, "display": "Test Spool", "color": "ff0000",
+    "color_direction": "longitudinal", "remaining_weight": 500.0, "details": {},
+    "archived": False, "location": "", "is_ghost": False, "slot": "", "deployed_to": None,
+    "label_already_verified": False,
+}
+
+
 @pytest.mark.usefixtures("require_server")
-def test_scan_fires_buffer_updated_event(page, api_base_url, clean_buffer, dev_spoolman_url, scan):
-    """Live end-to-end check: scan something into the buffer, observe
-    the CustomEvent on the page, and verify at least one fired."""
-    page.goto(api_base_url)
-    page.wait_for_selector("#buffer-zone, #command-buffer", timeout=10_000)
+def test_scan_fires_buffer_updated_event(page, base_url):
+    """Live end-to-end check: a spool scan the page adds to its buffer fires
+    `inventory:buffer-updated` there. Group 68.7: the page owns its buffer and
+    its scan of a made-up spool is answered in the page, so nothing reaches
+    dev. Before, the test emptied dev's shared buffer, read dev's whole spool
+    list for an id, and passed on the heartbeat's own sync-pulse whatever the
+    scan did (an `ID:` scan hasn't put a spool in the server's buffer for a
+    long time: the page adds it, then saves its buffer)."""
+    import conftest
+    held = conftest.own_the_buffer(page, [])
+
+    def answer(route):
+        try:
+            sent = str((route.request.post_data_json or {}).get("text", ""))
+        except ValueError:
+            sent = ""
+        if sent == f"ID:{_SPOOL}":
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(_SPOOL_ANSWER))
+        else:
+            route.fallback()
+    page.route("**/api/identify_scan", answer)
+    # The buffer's live refresh would ask dev for the made-up spool.
+    page.route("**/api/spools/refresh", lambda route: route.fulfill(
+        status=200, content_type="application/json", body="{}"))
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.processScan === 'function' && Array.isArray(state?.heldSpools)",
+                           timeout=15_000)
 
     # Install a counter — each fire bumps window.__ev_count.
     page.evaluate(
         """() => {
-            window.__ev_count = { 'inventory:buffer-updated': 0,
-                                  'inventory:sync-pulse': 0,
-                                  'inventory:locations-changed': 0 };
-            for (const name of Object.keys(window.__ev_count)) {
-                document.addEventListener(name, () => { window.__ev_count[name]++; });
-            }
+            window.__ev_count = { 'inventory:buffer-updated': 0 };
+            document.addEventListener('inventory:buffer-updated', () => {
+                window.__ev_count['inventory:buffer-updated']++;
+            });
         }"""
     )
-
-    # Pick any existing spool to scan. If Spoolman has nothing, skip.
-    try:
-        sr = requests.get(f"{dev_spoolman_url}/api/v1/spool", timeout=5)
-    except requests.RequestException:
-        pytest.skip("Spoolman dev instance unreachable")
-    if not sr.ok or not sr.json():
-        pytest.skip("no spool available to scan")
-    spool_id = sr.json()[0]["id"]
-    scan(f"ID:{spool_id}")
-
-    # The scan writes to server state; the frontend picks it up on the
-    # next poll tick (inv_core.js), which then fires both buffer-updated
-    # and sync-pulse. Allow one poll window.
-    page.wait_for_function(
-        "() => window.__ev_count && ("
-        "window.__ev_count['inventory:buffer-updated'] > 0 || "
-        "window.__ev_count['inventory:sync-pulse'] > 0)",
-        timeout=10_000,
-    )
-    counts = page.evaluate("() => window.__ev_count")
-    assert counts["inventory:sync-pulse"] > 0 or counts["inventory:buffer-updated"] > 0, counts
+    page.evaluate("(text) => window.processScan(text, 'test')", f"ID:{_SPOOL}")
+    page.wait_for_function("() => window.__ev_count['inventory:buffer-updated'] > 0", timeout=10_000)
+    assert page.evaluate("() => state.heldSpools.map(s => s.id)") == [_SPOOL]
+    # The page saved its buffer, with the spool, to its own endpoint.
+    for _ in range(50):
+        if [s.get("id") for s in held["buffer"]] == [_SPOOL]:
+            break
+        page.wait_for_timeout(100)
+    assert [s.get("id") for s in held["buffer"]] == [_SPOOL], held["buffer"]

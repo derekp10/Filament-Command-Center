@@ -116,11 +116,12 @@ def test_multi_spool_grouping_count_filter_and_shape(monkeypatch):
         'spool_ids': [101, 102],
     }]
 
-    # Outbound fetch: full unfiltered spool list, 10s timeout.
+    # Outbound fetch: full unfiltered spool list, through spoolman_api.read_spool_list
+    # since Group 70.4 (b) (its 5 s timeout; it was a 10 s GET of its own).
     assert len(calls) == 1
     args, kwargs = calls[0]
     assert args == ('http://mock/api/v1/spool',)
-    assert kwargs.get('timeout') == 10
+    assert kwargs.get('timeout') == 5
 
 
 def test_multi_spool_display_fallbacks(monkeypatch):
@@ -171,32 +172,32 @@ def test_multi_spool_display_preserves_content_hyphens(monkeypatch):
     assert by_id[11]['display'] == '-X-'
 
 
-def test_multi_spool_spoolman_not_ok_returns_empty_list(monkeypatch):
-    """A non-ok Spoolman response degrades to HTTP 200 + [] (no error status,
-    no error body) — the frontend picker just shows nothing."""
+def test_multi_spool_spoolman_not_ok_answers_couldnt_read(monkeypatch):
+    """Group 70.4 (b): a non-ok Spoolman response is a list FCC couldn't read, 502
+    {read_ok: false, error}, never 200 + [] (which the page read as "none found")."""
     _mock_urls(monkeypatch)
     _fake_requests_get(monkeypatch, None, ok=False)
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
+    assert res.status_code == 502
+    body = res.get_json()
+    assert body['read_ok'] is False and body['error'].startswith('Spoolman answered HTTP')
 
 
-def test_multi_spool_non_list_payload_returns_empty_list(monkeypatch):
-    """A non-list JSON payload (e.g. a Spoolman error object) is guarded by
-    the isinstance check → 200 + [] with no exception."""
+def test_multi_spool_non_list_payload_answers_couldnt_read(monkeypatch):
+    """A non-list JSON payload (e.g. a Spoolman error object) is a list FCC couldn't
+    read (Group 70.4 b): 502 with no exception."""
     _mock_urls(monkeypatch)
     _fake_requests_get(monkeypatch, {'detail': 'boom'})
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
+    assert res.status_code == 502
+    assert res.get_json() == {'read_ok': False, 'error': "Spoolman's answer wasn't a list"}
 
 
-def test_multi_spool_exception_swallowed_to_empty_list(monkeypatch):
-    """A raising requests.get is swallowed by the blanket except: the endpoint
-    still returns 200 + [] and logs 'Multi-Spool Error' via state.logger.error
-    (NOT the Activity Log)."""
+def test_multi_spool_no_answer_says_it_couldnt_read(monkeypatch):
+    """A raising requests.get is a list FCC couldn't read (Group 70.4 b): 502 with
+    Spoolman's words, and a hub.log WARNING naming the feature (NOT the Activity Log)."""
     _mock_urls(monkeypatch)
     mock_logger = _capture_logger(monkeypatch)
 
@@ -206,10 +207,10 @@ def test_multi_spool_exception_swallowed_to_empty_list(monkeypatch):
     monkeypatch.setattr(app_module.requests, 'get', raising_get)
 
     res = _client().get('/api/get_multi_spool_filaments')
-    assert res.status_code == 200
-    assert res.get_json() == []
-    mock_logger.error.assert_called_once()
-    assert 'Multi-Spool Error' in mock_logger.error.call_args[0][0]
+    assert res.status_code == 502
+    assert res.get_json() == {'read_ok': False, 'error': "Spoolman didn't answer (connection exploded)"}
+    said = [c.args[0] for c in mock_logger.warning.call_args_list]
+    assert any(w.startswith("Multi-Spool: couldn't read the spool list from Spoolman") for w in said), said
 
 
 def test_multi_spool_malformed_spool_is_skipped_valid_candidates_survive(monkeypatch):
@@ -267,14 +268,14 @@ def test_backfill_filament_weight_wins_updates_payload_and_url(monkeypatch):
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250,
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250,
                      'vendor': {'empty_spool_weight': 180}},
     )
     fetch_calls = _fake_requests_get(monkeypatch, [
-        {'id': 1, 'spool_weight': 0},
-        {'id': 2, 'spool_weight': 200},               # positive → skipped
-        {'id': 3, 'spool_weight': None},
-        {'id': 4, 'spool_weight': -5, 'archived': True},  # archived still fixed
+        {'id': 1, 'filament': {'id': 7}, 'spool_weight': 0},
+        {'id': 2, 'filament': {'id': 7}, 'spool_weight': 200},               # positive → skipped
+        {'id': 3, 'filament': {'id': 7}, 'spool_weight': None},
+        {'id': 4, 'filament': {'id': 7}, 'spool_weight': -5, 'archived': True},  # archived still fixed
     ])
     update_calls = _record_update_spool(monkeypatch)
 
@@ -301,7 +302,8 @@ def test_backfill_filament_weight_wins_updates_payload_and_url(monkeypatch):
     # Spool fetch includes archived spools, 5s timeout.
     assert len(fetch_calls) == 1
     args, kwargs = fetch_calls[0]
-    assert args == ('http://mock/api/v1/spool?filament_id=7&allow_archived=true',)
+    # Group 67.2: by `filament.id`, never the deprecated `filament_id` alias.
+    assert args == ('http://mock/api/v1/spool?filament.id=7&allow_archived=true',)
     assert kwargs.get('timeout') == 5
 
 
@@ -313,10 +315,10 @@ def test_backfill_vendor_fallback_when_filament_weight_not_positive(monkeypatch,
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': fil_weight,
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': fil_weight,
                      'vendor': {'empty_spool_weight': 180}},
     )
-    _fake_requests_get(monkeypatch, [{'id': 1, 'spool_weight': 0}])
+    _fake_requests_get(monkeypatch, [{'id': 1, 'filament': {'id': 7}, 'spool_weight': 0}])
     update_calls = _record_update_spool(monkeypatch)
 
     body = _client().post('/api/backfill_spool_weights/7').get_json()
@@ -334,7 +336,7 @@ def test_backfill_no_inheritable_weight_400(monkeypatch, vendor):
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 0, 'vendor': vendor},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 0, 'vendor': vendor},
     )
     fetch = MagicMock()
     monkeypatch.setattr(app_module.requests, 'get', fetch)
@@ -361,12 +363,13 @@ def test_backfill_unknown_filament_404(monkeypatch):
 
 
 def test_backfill_spool_fetch_failure_502(monkeypatch):
-    """A non-ok spool-list response from Spoolman maps to 502 with the fixed
-    'Failed to fetch spools from Spoolman.' message and no writes."""
+    """A non-ok spool-list response from Spoolman maps to 502 and no writes.
+    Group 67.2 changed its words on purpose: they say what FCC couldn't do and
+    that nothing was changed (it was 'Failed to fetch spools from Spoolman.')."""
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250, 'vendor': None},
     )
     _fake_requests_get(monkeypatch, None, ok=False)
     update_calls = _record_update_spool(monkeypatch)
@@ -375,7 +378,8 @@ def test_backfill_spool_fetch_failure_502(monkeypatch):
     assert res.status_code == 502
     body = res.get_json()
     assert body['success'] is False
-    assert body['msg'] == 'Failed to fetch spools from Spoolman.'
+    assert body['msg'].startswith("Couldn't list filament #7's spools: "), body['msg']
+    assert 'No spool was changed' in body['msg'], body['msg']
     assert update_calls == []
 
 
@@ -387,12 +391,12 @@ def test_backfill_per_spool_failure_collected_loop_continues(monkeypatch):
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250, 'vendor': None},
     )
     _fake_requests_get(monkeypatch, [
-        {'id': 1, 'spool_weight': 0},
-        {'id': 2, 'spool_weight': 0},   # this one gets rejected
-        {'id': 3, 'spool_weight': None},
+        {'id': 1, 'filament': {'id': 7}, 'spool_weight': 0},
+        {'id': 2, 'filament': {'id': 7}, 'spool_weight': 0},   # this one gets rejected
+        {'id': 3, 'filament': {'id': 7}, 'spool_weight': None},
     ])
     update_calls = _record_update_spool(
         monkeypatch, result_for=lambda sid: None if sid == 2 else {'id': sid})
@@ -409,46 +413,47 @@ def test_backfill_per_spool_failure_collected_loop_continues(monkeypatch):
     assert [c[0] for c in update_calls] == [1, 2, 3]
 
 
-def test_backfill_malformed_spool_no_id_skipped(monkeypatch):
+def test_backfill_malformed_spool_no_id_writes_nothing(monkeypatch):
     """29.N2 FIX — a spool list entry with no 'id' (only reachable with
-    malformed Spoolman data) is now SKIPPED (logged) instead of issuing a
-    PATCH aimed at /spool/None. Valid spools in the same batch are still
-    updated and update_spool is never called with a None id."""
+    malformed Spoolman data) never issues a PATCH aimed at /spool/None.
+    Group 67.2 changed this on purpose: the strict per-filament read refuses a
+    list holding an entry that isn't a spool record, so nothing is written
+    (it skipped the entry and wrote the rest), and hub.log says what came back."""
     _mock_urls(monkeypatch)
     mock_logger = _capture_logger(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250, 'vendor': None},
     )
     _fake_requests_get(monkeypatch, [
-        {'id': 1, 'spool_weight': 0},
+        {'id': 1, 'filament': {'id': 7}, 'spool_weight': 0},
         {'spool_weight': 0},            # malformed: no 'id' → skipped
-        {'id': 3, 'spool_weight': None},
+        {'id': 3, 'filament': {'id': 7}, 'spool_weight': None},
     ])
     update_calls = _record_update_spool(monkeypatch)
 
     res = _client().post('/api/backfill_spool_weights/7')
-    assert res.status_code == 200
+    assert res.status_code == 502
     body = res.get_json()
-    assert body['success'] is True
-    assert body['updated'] == 2
-    assert body['updated_ids'] == [1, 3]
-    assert body['errors'] == []
-    # update_spool was NEVER called with a None id.
-    assert [c[0] for c in update_calls] == [1, 3]
-    # The malformed entry was logged as a warning naming the missing id.
+    assert body['success'] is False
+    assert body['msg'] == ("Couldn't list filament #7's spools: Spoolman's answer couldn't be read. "
+                           "No spool was changed; try again in a moment.")
+    # update_spool was NEVER called.
+    assert update_calls == []
+    # The malformed entry was logged as a warning saying what came back.
     mock_logger.warning.assert_called_once()
-    assert 'no id' in mock_logger.warning.call_args[0][0]
+    assert "isn't a spool record" in mock_logger.warning.call_args[0][0]
 
 
-@pytest.mark.parametrize('spool_payload', [[], None])
+@pytest.mark.parametrize('spool_payload', [[]])
 def test_backfill_empty_filament_no_spools(monkeypatch, spool_payload):
-    """A filament with zero spools (empty list, or a null JSON body which the
-    `or []` guard normalizes) succeeds with all-zero counters and no writes."""
+    """A filament with zero spools succeeds with all-zero counters and no
+    writes. Group 67.2 took the null JSON body out on purpose: it is no list,
+    so the strict read refuses it (test_backfill_null_spool_list_writes_nothing)."""
     _mock_urls(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250, 'vendor': None},
     )
     _fake_requests_get(monkeypatch, spool_payload)
     update_calls = _record_update_spool(monkeypatch)
@@ -469,6 +474,23 @@ def test_backfill_empty_filament_no_spools(monkeypatch, spool_payload):
     assert update_calls == []
 
 
+def test_backfill_null_spool_list_writes_nothing(monkeypatch):
+    """Group 67.2: a null JSON body is no list of spools. It read as "no spools"
+    (`or []`), so a body that wasn't the list answered success with nothing done."""
+    _mock_urls(monkeypatch)
+    monkeypatch.setattr(
+        app_module.spoolman_api, 'get_filament',
+        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+    )
+    _fake_requests_get(monkeypatch, None)
+    update_calls = _record_update_spool(monkeypatch)
+
+    res = _client().post('/api/backfill_spool_weights/7')
+    assert res.status_code == 502
+    assert res.get_json()['success'] is False
+    assert update_calls == []
+
+
 def test_backfill_unexpected_exception_500(monkeypatch):
     """An unexpected exception inside the handler (here: update_spool raising)
     maps to 500 with msg == str(exc), and state.logger.error names the
@@ -477,9 +499,9 @@ def test_backfill_unexpected_exception_500(monkeypatch):
     mock_logger = _capture_logger(monkeypatch)
     monkeypatch.setattr(
         app_module.spoolman_api, 'get_filament',
-        lambda fid: {'id': 7, 'spool_weight': 250, 'vendor': None},
+        lambda fid: {'id': 7, 'filament': {'id': 7}, 'spool_weight': 250, 'vendor': None},
     )
-    _fake_requests_get(monkeypatch, [{'id': 1, 'spool_weight': 0}])
+    _fake_requests_get(monkeypatch, [{'id': 1, 'filament': {'id': 7}, 'spool_weight': 0}])
 
     def raising_update(sid, payload):
         raise RuntimeError('kaboom')

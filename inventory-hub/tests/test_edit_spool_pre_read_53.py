@@ -145,7 +145,7 @@ def test_a_read_spoolman_didnt_answer_after_a_refused_create_never_blames_the_cr
     fake = wire(_stocked())
     fake.post_answer = _Resp(400, {"message": "Unknown extra field 'colour_family'"})
     created = client.post("/api/create_filament", json={"data": {"material": "PLA", "name": "x"}})
-    assert created.status_code == 500 and "Unknown extra field" in created.get_json()["msg"]
+    assert created.status_code == 500 and "colour_family" in created.get_json()["msg"]
     assert "Unknown extra field" in spoolman_api.LAST_SPOOLMAN_ERROR      # left there, as in the app
 
     fake.canned[SPOOL_PATH] = [TIMEOUT]

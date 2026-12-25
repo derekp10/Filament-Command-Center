@@ -53,7 +53,7 @@ def _find_spool_for_buffer(api_base_url):
 # Empty-slot deposit affordance
 # ---------------------------------------------------------------------------
 
-@pytest.mark.usefixtures("require_server", "clean_buffer")
+@pytest.mark.usefixtures("require_server")
 def test_empty_slot_disabled_when_buffer_empty(page: Page, open_manage_modal, api_base_url):
     hit = _find_empty_bound_slot(api_base_url)
     if not hit:

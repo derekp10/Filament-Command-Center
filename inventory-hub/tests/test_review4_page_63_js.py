@@ -31,7 +31,7 @@ import json
 
 import pytest
 
-from test_core1_return_ejectall_js import NODE, NODE_MISSING_MSG
+from test_core1_return_ejectall_js import NODE, NODE_SKIP_REASON
 from test_missing_tare_and_grams_63_7_9_js import PROMPT_ID, entry  # noqa: F401
 from test_missing_tare_and_grams_63_7_9_js import _prompt_up
 from test_missing_tare_and_grams_63_7_9_js import _saved as _entry_saved
@@ -41,7 +41,7 @@ from test_review2_page_63_js import ASK, _question_up, _real, _two_questions, _w
 from test_review3_page_63_js import QUICK_WEIGH_SAVE, REFILL_THEN_PROMPT, _err, _filament_writes, _focus_on
 from test_weigh_out_scan_focus_js import wo  # noqa: F401
 
-needs_node = pytest.mark.skipif(NODE is None, reason=NODE_MISSING_MSG)
+needs_node = pytest.mark.skipif(NODE is None, reason=NODE_SKIP_REASON)
 
 HEADS = [{"LocationID": "HEAD-1", "Name": "Head one", "Type": "Tool Head"},
          {"LocationID": "HEAD-2", "Name": "Head two", "Type": "Tool Head"},

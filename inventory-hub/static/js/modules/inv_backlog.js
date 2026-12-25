@@ -7,6 +7,11 @@ window.openBacklogModal = () => {
 };
 
 let lastBacklogHash = "";
+// Group 70's review (r3-1): each list read is numbered, and only the newest one sent is
+// drawn. Two reads could land the other way round (a dropdown put back after a scan
+// read twice), and the older one, drawn last, showed the list the scan's way under the
+// dropdown that had been put back.
+let _backlogSeq = 0;
 // Group 52.1a: set once a heartbeat has delivered the count (label_backlog).
 let _backlogCountFed = false;
 // The count the button shows, once one is known.
@@ -161,17 +166,19 @@ window.fetchBacklog = () => {
     // nothing else).
     const sentAt = _backlogNow();
     const whole = filter === 'all';
+    const seq = ++_backlogSeq;
     fetch(`/api/print_queue/pending?filter=${filter}&sort=${sort}`)
         .then(r => r.json())
         .then(data => {
             if (!data.success) {
                 _backlogAnswer(sentAt, null, 'spoolman');
-                _backlogReadFailed(`Error loading backlog: ${data.msg}`);
+                if (seq === _backlogSeq) _backlogReadFailed(`Error loading backlog: ${data.msg}`);
                 return;
             }
-            _backlogNotice('');
             const items = data.items;
             if (whole) _backlogAnswer(sentAt, items.length, null);
+            if (seq !== _backlogSeq) return;     // a newer read is out: it draws the list
+            _backlogNotice('');
 
             // --- HASH COMPARISON TO PREVENT UI WIGGLE ---
             const newHash = JSON.stringify(items);
@@ -205,6 +212,12 @@ window.fetchBacklog = () => {
                 const brand = f?.vendor?.name || 'Unknown';
                 const colorOrName = f?.name || f?.color_name || f?.extra?.original_color || 'Unknown';
                 const name = `${material} - ${colorOrName}`.trim();
+                // Group 70.4 (c): Spoolman's names are free text, and these went into
+                // the row's HTML raw: a name holding markup ("Robin's <Egg> & Blue")
+                // made real elements and lost its words. Escaped where they are put
+                // in; the browser decodes data-display when Queue Selected reads it,
+                // so the queue gets the whole name (and escapes it as it draws it).
+                const labelHtml = window.escHtml(`${brand} - ${name}`);
                 const date = item.registered ? new Date(item.registered).toLocaleDateString() : 'Unknown Date';
 
                 // Color Logic Matching inv_details.js Priority
@@ -223,7 +236,7 @@ window.fetchBacklog = () => {
                     <div class="cham-body d-flex justify-content-between align-items-center w-100 p-2" style="background: ${styles.inner}; border-radius: 8px; min-height: 75px;">
                         
                         <div class="d-flex align-items-center flex-grow-1" style="min-width: 0;">
-                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${brand} - ${name}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
+                            <input class="form-check-input mx-3 bg-dark shadow-sm border-secondary backlog-chk flex-shrink-0" style="transform: scale(1.5); cursor: pointer;" type="checkbox" value="${item.id}" data-type="${item.type}" data-display="${labelHtml}" onchange="window.updateBacklogQueueBtn()" ${isCheckedAttr}>
                             
                             <div class="d-flex align-items-center cursor-pointer flex-grow-1 text-truncate" onclick="window.openBacklogDetail(${item.id}, ${isSpool})" style="padding-left: 5px;">
                                 <div class="rounded-circle flex-shrink-0 me-3 shadow" style="min-width: 32px; height: 32px; background: ${styles.frame}; box-shadow: ${styles.border ? 'inset 0 0 0 2px #555' : 'none'}; border: 2px solid rgba(255,255,255,0.2);"></div>
@@ -242,8 +255,8 @@ window.fetchBacklog = () => {
                                             <span style="color:#aaa;">Added:</span> <strong style="color:#ccc;">${date}</strong>
                                         </div>
                                     </div>
-                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${brand} - ${name}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
-                                        ${brand} - ${name}
+                                    <div class="cham-text text-white text-truncate mt-1 w-100 text-pop" title="${labelHtml}" style="font-weight: 800; font-size: 1.15rem; line-height: 1.2;">
+                                        ${labelHtml}
                                     </div>
                                 </div>
                             </div>
@@ -268,7 +281,7 @@ window.fetchBacklog = () => {
         })
         .catch(e => {
             console.error(e);
-            _backlogReadFailed('Connection error fetching backlog.');
+            if (seq === _backlogSeq) _backlogReadFailed('Connection error fetching backlog.');
         });
 };
 
@@ -300,30 +313,21 @@ window.queueSelectedBacklog = () => {
     const checked = document.querySelectorAll('.backlog-chk:checked');
     if (checked.length === 0) return;
 
-    let added = 0;
-    checked.forEach(chk => {
-        const id = parseInt(chk.value);
-        const type = chk.getAttribute('data-type');
-        const display = chk.getAttribute('data-display');
-
-        // This relies on the updated addToQueue which safely skips duplicates
-        const wasAdded = window.addToQueue({ id: id, type: type, display: display });
-        if (wasAdded) added++;
-    });
+    // Every checked label in one go (Group 70.4 f): one flag request for them all,
+    // and these rows are flagged already, so the server writes nothing for them.
+    const items = Array.from(checked).map(chk => ({
+        id: parseInt(chk.value),
+        type: chk.getAttribute('data-type'),
+        display: chk.getAttribute('data-display'),
+    }));
+    const { added, already } = window.addManyToQueue(items);
 
     // Uncheck everything
     document.querySelectorAll('.backlog-chk').forEach(c => c.checked = false);
     document.getElementById('backlog-select-all').checked = false;
     window.updateBacklogQueueBtn();
 
-    if (added > 0) {
-        showToast(`Added ${added} items to Print Queue`, "success");
-        // Optionally open the print queue immediately?
-        // modals.backlogModal.hide();
-        // setTimeout(window.openQueueModal, 300);
-    } else {
-        showToast("Selected items are already in the Print Queue", "info");
-    }
+    window.queueSummaryToast(added, already, 'label');
 };
 
 window.markPrinted = (id, type) => {
@@ -353,6 +357,48 @@ window.markPrinted = (id, type) => {
         });
 };
 
+// Group 70.4 (d): a scan's letters on the Backlog's Type or Sort dropdown. The window
+// is kept open while each new label is scanned on (its help asks for that), and the
+// scan accumulator skips only text fields, so with the keyboard on a dropdown a scan's
+// letters moved it by the browser's typeahead ("ID:57" set Sort to "ID Descending",
+// "FIL:12" Type to "Filaments Only"), and the list was read again that way. Group 61's
+// rule for the location editor's dropdowns, through the same helpers
+// (window.fccSelectScan, inv_core.js): the keys typed on the focused dropdown are
+// noted, each with its value before it. At the Enter they are a scan when they hold a
+// ':' or '/' (no typeahead produces one), end in a burst, or jump to none of its
+// options; the dropdown then goes back to what it held before the scan's own first key,
+// with one toast, and the scan goes out without a person's jump just before it glued in
+// front. That is decided at the Enter, with every key in: before it, a slow scanner's
+// first letters look like a person's jump. From a ':' or a '/' on (no typeahead
+// produces one), the keys move the dropdown no more (the scan accumulator still reads
+// them: a prevented key is still its key). A person's jump and Enter stay a person's:
+// that Enter is kept from the accumulator, which would read the letters as a scan
+// ("Unknown code").
+//
+// Group 70's review: a burst is judged at the Enter, with the Enter's time, as the
+// location editor judges it (r3-2: three keys inside 150 ms were marked a scan as they
+// came, so a fast person's "spo" and Enter was put back, toasted and sent as a scan).
+// An Enter on a dropdown with no keys typed on it is the accumulator's only when it is
+// a scan (a scanner's burst, or a buffer that reads as one); a person's Enter after an
+// arrow or a held key is kept from it (r3-3: it sent the person's letters as a scan).
+// And the list isn't read for a change those keys make until they are judged (r3-1): a
+// scan's letters read the list their way and back, and the filtered read dropped the
+// ticks of the rows it left out. A person's pick is read once it is judged: at their
+// Enter, at a key that ends the run (an arrow, Tab), when the dropdown loses the
+// keyboard, or 2 s after their last key.
+const BACKLOG_SELECT_NAMES = { 'backlog-filter': 'Type', 'backlog-sort': 'Sort' };
+const _installBacklogSelectGuard = () => {
+    const modal = document.getElementById('backlogModal');
+    if (!modal || typeof window.fccGuardDropdowns !== 'function') return;
+    // The guard is shared (inv_core.js, Group 70d.1): a judged change reads the list.
+    window.fccGuardDropdowns(modal, BACKLOG_SELECT_NAMES, () => window.fetchBacklog());
+};
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _installBacklogSelectGuard);
+} else {
+    _installBacklogSelectGuard();
+}
+
 // Initial count: the first heartbeat (100 ms after load) brings it. Fetch it here
 // only if no heartbeat has by then (Group 52.1a; it used to fetch the whole
 // backlog 1.5 s after every load, two more whole-list reads).
@@ -374,3 +420,71 @@ document.addEventListener('inventory:sync-pulse', () => {
     // most 5 s later while you're active, instead of re-reading Spoolman's whole
     // spool and filament lists for every one of them.
 });
+
+// Group 69.6a: the 🏷️ Flag #57 again button (its words name what it flags, Group 69's
+// review, C4) on the Activity Log line a label read
+// writes when it cleared a "needs a new label" flag (routes_scan._label_cleared_words;
+// Derek, 2026-12-09: keep the rule, say so, and give a way back). The line holds the
+// button itself (the audit report's 📝 pattern), so it is in #live-logs and in the
+// 📡 pill's list alike: one delegated click posts /api/print_queue/set_flag
+// {id, type, say: true}, which flags the label again and writes its own line, and
+// toasts the answer's words, which the pill's list also shows on its own line (its
+// overlay covers the toast layer). A press while one is out for that record asks
+// nothing, and neither does the second click of a double click (`detail` 2), nor a press
+// under 700 ms after the last one for that record: a key's click carries no `detail`, and
+// the answer is back in a moment, so the second press of a double Enter or Space flagged
+// it again (Claude's check of the group, 2026-12-10). A real
+// <button>: a person's Enter or Space presses it by the scan accumulator's rules
+// (personMayPress). The click is window.fccReflagClick, so a hermetic harness can
+// press it (tests/test_label_scan_says_69_6a_js.py).
+(() => {
+    const out = new Set();
+    const pressedAt = new Map();     // the last press for each record: a double press asks once
+    const say = (msg, ok, fromPill) => {
+        showToast(msg, ok ? 'success' : 'warning', ok ? 4000 : 7000);
+        if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice(msg);
+    };
+    window.fccReflagClick = (e) => {
+        const t = e.target && e.target.closest ? e.target : null;
+        const btn = t ? t.closest('.fcc-reflag-btn') : null;
+        if (!btn || !btn.closest('#live-logs, #fcc-log-pill-overlay')) return;
+        e.preventDefault();
+        if (e.detail > 1) return;
+        const type = btn.getAttribute('data-reflag-type') === 'filament' ? 'filament' : 'spool';
+        const id = parseInt(btn.getAttribute('data-reflag-id'), 10);
+        const key = `${type}:${id}`;
+        if (!Number.isFinite(id) || out.has(key)) return;
+        const now = Date.now();
+        if (now - (pressedAt.get(key) || 0) < 700) return;
+        pressedAt.set(key, now);
+        out.add(key);
+        const fromPill = !!btn.closest('#fcc-log-pill-overlay');
+        if (fromPill && typeof window.logPillNotice === 'function') window.logPillNotice('');
+        const noun = type === 'filament' ? 'Filament' : 'Spool';
+        const button = type === 'filament' ? `Flag filament #${id} again` : `Flag #${id} again`;
+        // The record's own time (the check of Group 69's review fixes, L7): Spoolman gives
+        // a deleted highest id to the next record made, and the server flags nothing on a
+        // record of this number registered at another time.
+        const registered = btn.getAttribute('data-reflag-registered');
+        const body = { id, type, say: true };
+        if (registered) body.registered = registered;
+        (window.fetchT || fetch)('/api/print_queue/set_flag', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+            .then((r) => r.json())
+            .then((res) => {
+                if (res && res.success) say(String(res.msg || `${noun} #${id} needs a new label again.`), true, fromPill);
+                // Group 69's review (C6): an answer that was lost may have landed: its words alone,
+                // as a newer record's of this number (L7) are.
+                else if (res && (res.unsure || res.newer) && res.msg) say(String(res.msg), false, fromPill);
+                else say(`Couldn't flag ${noun} #${id} for a new label again: `
+                    + String((res && res.msg) || 'FCC gave no reason.'), false, fromPill);
+            }, () => say(`FCC didn't answer, so ${noun} #${id} may not be flagged for a new label again. `
+                + `Press 🏷️ ${button} in a moment.`, false, fromPill))
+            .catch((err) => console.error(err))
+            .finally(() => out.delete(key));
+    };
+    document.addEventListener('click', (e) => window.fccReflagClick(e));
+})();

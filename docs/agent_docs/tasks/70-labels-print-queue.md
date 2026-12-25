@@ -9,7 +9,7 @@
 - 70.4 (d) shares Group 61's dropdown rule with the location editor;
 - 70.5 touches Derek's PC, and only with his OK.
 
-> **Status: TODO, filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Status: DONE, merged to `dev` `083ed8ad` 2026-12-14** (built 2026-12-13/14 on `feature/group-70-labels-print-queue`, deleted at the merge; 70.5 answered, its build filed as Group 70b). **Filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Place in the recommended order:** step 5, beside 69 and 71 (62 → 63 → 64 and 65 → 66, 67, 68 → 69, 70, 71). **70.1 is built after 67.1** (the same root: Spoolman's error body read as a record). If 67 hasn't merged when this group starts, build 70.2–70.5 first and leave 70.1 for last.
 > **Starts:** ready. 70.1–70.4 need nothing from Derek. 70.5 starts with two questions for him, asked cold and one at a time (see Decisions). Its experiment needs him at the printer, and it never holds the merge.
 > **Grounded on `dev` @ `95531a6` (2026-11-17)**, read-only. Every member is live. 70.4's "added" toast is at ten doors, not the three the item names. Grounding also found three siblings, now folded in:
@@ -55,6 +55,7 @@ Ask D1, wait for the answer, then ask D2. Nothing is built or installed for 70.5
   - (g) I don't remember.
 - **Recommendation.** Answer with whatever you remember; (g) is a fine answer. The first try then prints the same spool's label both ways, side by side, and you compare them.
 - **If you don't answer:** nothing is installed or changed for 70.5. It goes back to the buglist as its own item, and the rest of the group goes ahead.
+- **Answered 2026-12-13.** Before asking, February's code was searched for (`wf_0ed8699f-786`, 2.6M tokens; `.captures/g70-label-archaeology-2026-12-13/`: the tuned one-label print is `d339e692`), and the ways to print were researched (`wf_71855bd5-e09`, 7 agents, 2.26M; `.captures/g70-label-print-research-2026-12-14/`), so the question was asked as "what's wrong with the labels P-touch prints today?". Derek: *"the printing being off was mostly the chrome print issue you mentioned I believe. The ptouch labels printed today using the ptouch software are fine, except that it falls to e in your list"* (e: the chore). He wants one press: no CSV export, no opening P-touch Editor, no checking the CSV link and the field mapping (*"sure that a field unmapping caused the laps in correct hex values on some spools/filaments a month or two ago"*), and quick one-off labels of the item in hand.
 
 **D2 (70.5, after D1). Which way to try first?**
 - **What it is.** FCC runs on the NAS (and dev runs in Docker on your PC), while your PT-P710BT is plugged into your PC by USB. So something on your PC has to do the printing. There are two ways to do it.
@@ -77,6 +78,8 @@ Ask D1, wait for the answer, then ask D2. Nothing is built or installed for 70.5
   - **(c) Not now.** Keep the CSVs as they are.
 - **Recommendation: (a)**, unless your D1 answer points at something b-PAC can't fix. It reuses the layout you have already tuned, and Brother's own software places it on the tape.
 - **If you don't answer:** (c). Nothing is installed on your PC without your OK.
+- **Asked as, after the research** (2026-12-13): (a) FCC draws the label itself and a small script on the PC prints it through Brother's driver (nothing installed, no field mapping to come loose, a preview, later from a phone); (b) Brother's b-PAC prints his own templates (an admin install after registering; Editor 6 templates unproven); (c) not now. Chrome printing was dropped: it can't be made reliable from a page.
+- **Answered: (a).** Derek: *"A, device support (phone, PC, what ever the ptouch connects to) is also a nice thing in case I start using a tablet or phone, and want to move the printer off my pc and somewhere else. It also makes it easier for other users to use with out needing another PC in the mix."* He asked for the build as its own group, **70b** (`70b-fcc-prints-labels.md`), whose first step is a test strip he prints and measures (⏸️ PENDING DEREK). He reads QR codes with his phone's camera (no scanner).
 
 ### Claude's calls (for veto)
 
@@ -93,6 +96,7 @@ Ask D1, wait for the answer, then ask D2. Nothing is built or installed for 70.5
 - **C3 (70.3) The 🖨️ LABEL QR queues the label, as the click does, and February's browser-print code goes:** `printLabel`, `/api/print_label` and `label_spool.html`.
   - Git keeps that code (`687f580`). If D2 picks (b), the print view is built fresh from the queue.
   - **Veto option:** keep that code until 70.5 is decided. It is broken either way.
+  - **Done 2026-12-14**, after the archaeology showed git keeps every version (`d339e692` the tuned one-label print, `4e3148fe` its split into `label_spool.html`, `687f5802` the batch print and `printQueueBrowser`), with Derek's OK the night before. The unused `/api/print_location_label` went too (C3's 70.3 list; only its own tests called it).
   - The audit still refuses the QR while its panel covers the window, as it does today.
 - **C4 (70.4 a) `addToQueue` says what it did.**
   - `window.addToQueue(item, {say: true})` toasts by its own answer: "Added #57's label to the print queue." or "#57's label is already in the print queue."
@@ -392,6 +396,8 @@ Line numbers drift, so re-grep before editing.
   - check that `.githooks/README.md` still reads true.
 
 ### 70.5 — printing straight to the P-touch: an experiment, after D1 and D2
+> **Settled 2026-12-13:** D1 and D2 are answered (Decisions above): FCC draws the labels itself, and the build is **Group 70b** (`70b-fcc-prints-labels.md`). Nothing below was built; it is kept as the plan at the time.
+
 - **First, ask D1, then D2,** before anything is built (Decisions above). Record both answers in the buglist item, whatever they are.
 - **If D2 is (a), the b-PAC helper:**
   1. Check Brother's b-PAC supported-model list for the PT-P710BT. If it isn't there, tell Derek, and offer (b) or (c).
@@ -496,7 +502,7 @@ Every new test must fail on the group's base commit (check with `git archive` in
 - Find Multi-Spool says "couldn't read" when it couldn't.
 - The Backlog's rows are escaped, and a scan never leaves its Type or Sort moved.
 - The sample locations file is made up and current, and its README says what it holds.
-- **70.5:** D1 and D2 are answered and recorded. Then either the experiment has run (kept behind a per-browser setting, or written down as not working), or 70.5 is back in the buglist with his answers.
+- **70.5:** D1 and D2 are answered and recorded. Then either the experiment has run (kept behind a per-browser setting, or written down as not working), or 70.5 is back in the buglist with his answers. **Done:** answered and recorded; the build is Group 70b, and its test strip is ready.
 - The help, the shortcut list and CLAUDE.md say what the code does.
 
 ## Risks

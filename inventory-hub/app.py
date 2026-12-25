@@ -152,10 +152,27 @@ from app_core import app, add_header  # noqa: E402
 # FilaBridge credentials seed that also used it went in Group 56.5.)
 import startup_migrations  # noqa: E402
 from startup_migrations import MAX_LOCATIONS_BACKUPS, _prune_locations_backups  # noqa: E402
-startup_migrations.run_startup_migrations()
-startup_migrations.resurface_pending_cancel_reviews()
-startup_migrations.resurface_pending_archive_takeoffs()
-startup_migrations.resurface_pending_attr_migrations()
+
+
+def _skip_startup_on_this_host():
+    """True for an ad-hoc `import app` on a Windows host (Group 68.9): `python -c "import app"`,
+    or a script that imports it, with no FCC_DATA_DIR. The start-up migrations, the backup prune
+    and the re-surfaces would then work on the data/ folder of whatever the working folder is
+    (from inventory-hub/, dev's live data) and log into its hub.log. FCC never starts that way:
+    dev's and prod's containers run Linux and start app.py as __main__, and a host test run sets
+    FCC_DATA_DIR. `python app.py` on Windows still runs them."""
+    return os.name == 'nt' and not os.environ.get('FCC_DATA_DIR') and __name__ != '__main__'
+
+
+if _skip_startup_on_this_host():
+    print("FCC: an import of app on Windows with no FCC_DATA_DIR skips the start-up migrations and "
+          "re-surfaces, which would work on the working folder's data/. Run app.py itself, or set "
+          "FCC_DATA_DIR, to run them.")
+else:
+    startup_migrations.run_startup_migrations()
+    startup_migrations.resurface_pending_cancel_reviews()
+    startup_migrations.resurface_pending_archive_takeoffs()
+    startup_migrations.resurface_pending_attr_migrations()
 
 # [ALEX FIX] Suppress Werkzeug Console Spam (Fixes Infinite Log Growth)
 log = logging.getLogger('werkzeug')
@@ -199,19 +216,20 @@ def dashboard():
     )
 
 # --- HELPER FUNCTIONS ---
-# L316 step 3: label/text helpers + the three label endpoints live in
+# L316 step 3: label/text helpers + the label endpoint live in
 # labels_csv.py (imported here both to register its routes on the shared app
 # object and to re-export every moved symbol for app.<name> compatibility).
 from labels_csv import (  # noqa: E402,F401
     clean_string, hex_to_rgb, get_smart_type, get_color_name, get_best_hex,
     sanitize_label_text, flatten_json, _write_label_csv,
-    api_print_label, api_print_batch_csv, api_print_location_label,
+    api_print_batch_csv,
 )
 
 # (_resolve_active_locs_for_printer moved to print_deduct.py — L316 step 10)
 
 
-# (flatten_json + /api/print_label moved to labels_csv.py — L316 step 3)
+# (flatten_json moved to labels_csv.py — L316 step 3; /api/print_label and
+# /api/print_location_label removed by Group 70.3)
 
 # L316 step 5: the wizard/vendor/CRUD/search inventory routes live in
 # routes_inventory.py (imported to register on the shared app + re-export for
@@ -242,7 +260,7 @@ from routes_scan import (  # noqa: E402,F401
     api_prusament_apply_weights, _format_filament_edit_log, api_update_filament,
     api_manage_contents, api_bulk_move, api_bulk_move_session_action, _pm_norm,
     _PM_TEMP_LABELS, _PM_WEIGHT_TOL,
-    _pm_num, _pm_first_pos, _compute_prusament_spool_weight_diff,
+    _pm_num, _pm_first_pos, _compute_prusament_spool_weight_diff, api_prusament_weights,
     _handle_prusament_url_scan, _prusament_needles, _spools_linked_to, api_prusament_linked_spools,
     api_identify_scan, api_buffer_clear, api_audit_park,
     api_audit_report, api_audit_found, api_audit_needs_label, api_audit_needs_label_undo,
@@ -260,6 +278,10 @@ from routes_locations import (  # noqa: E402,F401
     api_delete_spool, api_delete_filament, api_merge_filament,
     api_undo, api_get_contents_route, api_spool_details, api_filament_details,
     api_loose_spools,
+    # Group 69.1: write off lost spools from the Unknown list.
+    api_unknown_archive,
+    # Group 66.9: Merge manufacturer (its possible-duplicates read and the merge).
+    api_vendor_merge_options, api_merge_vendor,
 )
 
 # (scan pipeline + update_filament + manage_contents moved to routes_scan.py — L316 step 6)
@@ -279,9 +301,8 @@ from routes_bindings import (  # noqa: E402,F401
 # L316 step 8: print-queue + label-flag routes live in routes_print_queue.py.
 from routes_print_queue import (  # noqa: E402,F401
     api_print_queue_pending, api_print_queue_mark_printed,
-    api_print_queue_set_flag, api_flag_spool_labels,
+    api_print_queue_set_flag, api_print_queue_set_flags, api_flag_spool_labels,
 )
-# (/api/print_location_label moved to labels_csv.py — L316 step 3)
 
 # L316 step 10: the FCC-native deduct engine (cancel/completion deducts,
 # review pipeline, smart_move + the adjacent spool read endpoints, and
@@ -315,10 +336,26 @@ from routes_config_attrs import (  # noqa: E402,F401
 # watchdog + /api/logs + the dashboard pulse live in routes_state_pulse.py.
 from routes_state_pulse import (  # noqa: E402,F401
     api_audit_session, api_state_buffer, api_state_queue, api_spools_refresh,
+    api_state_queue_add, api_state_queue_remove, api_state_queue_clear,  # Group 70's review: FCC keeps the queue
+    api_state_queue_copies,  # Group 70b.6: copies of a queued label
+    api_state_queue_counts,  # Group 70d.2: a place's window sets its labels' counts
+    api_state_queue_sets,  # Group 70c: what each location set in the queue prints
     api_log_event, _check_audit_idle_timeout, api_get_logs_route,
     api_bulk_move_session, _check_bulk_move_idle_timeout,
     _VALID_PULSE_SECTIONS, _pulse_section_logs, _pulse_section_locations,
     _pulse_section_manage, _pulse_section_printer_status, api_dashboard_pulse,
+)
+# Group 70b.3: the label printers and their print jobs (the page's and the helper's
+# routes) live in routes_label_jobs.py; the work and its stores in label_jobs.py.
+from routes_label_jobs import (  # noqa: E402,F401
+    api_label_printers, api_label_printer_add, api_label_printer_rename,
+    api_label_printer_new_token, api_label_printer_remove, api_label_jobs,
+    api_label_jobs_make, api_label_job_cancel, api_label_job_again,
+    api_label_job_printed, api_label_jobs_next, api_label_job_report,
+    api_labels_preview, api_label_jobs_hello,
+    api_label_job_progress,
+    api_label_set_kinds, api_label_set_kind_set,  # Group 70c: Settings' kinds for label sets
+    api_label_set_preview,  # Group 70c: a location's set before it is queued
 )
 # L316 step 11: the print-edge tracker + cancel-monitor daemon live in
 # print_monitor.py. Monitor tests patch/assign these symbols on
@@ -344,29 +381,15 @@ from print_monitor import (  # noqa: E402,F401
 
 
 if __name__ == '__main__':
+    # Group 68.4: dev's FCC never starts against prod's Spoolman (it exits with status 2 and says
+    # why, before anything below reads or writes Spoolman).
+    config_loader.refuse_dev_start()
     state.logger.info(f"🛠️ Server {VERSION} Started")
-    # Register required Spoolman extras (max-temps etc.) so saves from the
-    # Edit Filament modal don't hit "Unknown extra field" errors on prod
-    # instances that haven't run setup_fields.py since the new fields
-    # were added. Idempotent — skips fields that already exist.
-    try:
-        spoolman_api.ensure_required_extras()
-    except Exception as _e:
-        state.logger.warning(f"ensure_required_extras failed at startup: {_e}")
-    # Derek 2026-05-19: auto-clean the filament_attributes dropdown so we
-    # never have to find + run the standalone migration script manually.
-    # Idempotent — first boot does the cleanup; subsequent boots are a
-    # cheap field-definition GET + early-return. Failures log and move
-    # on, never block startup.
-    try:
-        spoolman_api.ensure_filament_attributes_cleaned()
-    except Exception as _e:
-        state.logger.warning(f"ensure_filament_attributes_cleaned failed at startup: {_e}")
     # L293 — opt-in dev-mode auto-reload. Set `FCC_DEV=1` (or `true`) in
     # the dev environment to have werkzeug watch files and restart the
     # server on edits. Defaults to off so the TrueNAS prod image keeps
     # its current behavior (one long-lived process, no reload churn).
-    _dev = str(os.environ.get('FCC_DEV', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+    _dev = config_loader.dev_mode()
     # ALSO opt into Jinja2 template auto-reload in dev — without this,
     # `use_reloader=True` only re-execs the Python process on .py edits;
     # template (.html) edits stay cached by Jinja2 for the lifetime of the
@@ -378,11 +401,30 @@ if __name__ == '__main__':
     # template through a 3-day uptime; this prevents that footgun.
     if _dev:
         app.config['TEMPLATES_AUTO_RELOAD'] = True
-    # Start the dashboard-independent cancelled-print monitor in the SERVING
-    # process only: with the dev reloader that's the child (WERKZEUG_RUN_MAIN);
-    # without it (prod) this single process. The reloader PARENT skips it so dev
-    # doesn't run two pollers.
+    # The SERVING process only: with the dev reloader that's the child (WERKZEUG_RUN_MAIN);
+    # without it (prod) this single process. The reloader PARENT skips all of it, so dev
+    # doesn't run two cancelled-print pollers, and FCC's lines about its Spoolman fields go
+    # to the Activity Log the pages read (the review of Group 67's D1: run in the parent too,
+    # they went to a log no page reads, and every server-log line about a field was written
+    # twice). The child runs them at every reload.
     if (not _dev) or os.environ.get('WERKZEUG_RUN_MAIN', '').lower() == 'true':
+        # Register required Spoolman extras (max-temps etc.) so saves from the
+        # Edit Filament modal don't hit "Unknown extra field" errors on prod
+        # instances that haven't run setup_fields.py since the new fields
+        # were added. Idempotent — skips fields that already exist.
+        try:
+            spoolman_api.ensure_required_extras()
+        except Exception as _e:
+            state.logger.warning(f"ensure_required_extras failed at startup: {_e}")
+        # Derek 2026-05-19: auto-clean the filament_attributes dropdown so we
+        # never have to find + run the standalone migration script manually.
+        # Idempotent — first boot does the cleanup; subsequent boots are a
+        # cheap field-definition GET + early-return. Failures log and move
+        # on, never block startup.
+        try:
+            spoolman_api.ensure_filament_attributes_cleaned()
+        except Exception as _e:
+            state.logger.warning(f"ensure_filament_attributes_cleaned failed at startup: {_e}")
         # Name any Printer row with no PrusaLink IP before the cancel monitor
         # starts (Group 56.5: this was the FilaBridge creds seed; FilaBridge is
         # gone, so it reads locations.json only and writes nothing). 27.2 —
@@ -394,5 +436,17 @@ if __name__ == '__main__':
             state.logger.warning(
                 f"printer-creds check raised at boot (monitor still starting): "
                 f"{_creds_boot_err}")
+        # Group 68.6: dev's FCC downloads no print file (FCC_PRINT_FILE_DOWNLOADS=off in
+        # docker-compose.yml), and its start says so in hub.log. Never stops the start.
+        try:
+            print_monitor._note_print_file_downloads_off()
+        except Exception as _downloads_boot_err:
+            state.logger.warning(f"print-file downloads check raised at boot: {_downloads_boot_err}")
         print_monitor._start_cancel_monitor()
+        # Group 67's D1 (Derek, 2026-12-07): a field ensure_required_extras couldn't check
+        # (Spoolman wasn't answering yet) is checked again once Spoolman answers, and said.
+        try:
+            spoolman_api.start_field_recheck()
+        except Exception as _recheck_err:
+            state.logger.warning(f"FCC's re-check of its Spoolman fields didn't start: {_recheck_err}")
     app.run(host='0.0.0.0', port=8000, use_reloader=_dev, debug=False)

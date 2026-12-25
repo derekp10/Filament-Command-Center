@@ -65,7 +65,7 @@ class FakeBackend:
             if path == "/api/locations" and self.locations is not None:
                 self._json(route, self.locations)
                 return
-            route.continue_()
+            route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         try:
             body = json.loads(req.post_data or "{}")

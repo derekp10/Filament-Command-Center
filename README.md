@@ -43,7 +43,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ### Labels
 
-🖨️ on a spool, a filament or a place adds its label to the **Queue**. The queue writes CSV files, and P-touch Editor prints from them: its label templates read the CSVs as their database. **🏷️ Backlog** lists what still needs a label, and scanning a printed label confirms it.
+🖨️ on a spool or a filament adds its label to the **Queue**, or prints it at once when you set this browser to (⚙️ Settings, **This Browser**). A place's **🖨️ Print labels…** opens a window of every label it can print, to choose which ones and how many. In the queue, **🖨️ Print** sends the ticked labels to a label printer FCC prints on (set one up in ⚙️ Settings, **Label Printers**), and **📄 Export** writes them into CSV files that P-touch Editor's label templates read as their database. **🏷️ Backlog** lists what still needs a label, and scanning a printed label confirms it.
 
 ![A spool's window](docs/images/readme/spool-window.png)
 
@@ -65,7 +65,7 @@ Most everyday windows have a **?** button beside their ✕, and a question has o
 
 - **Dev:** in `inventory-hub/`, `docker compose up -d`, then open http://localhost:8000. It needs `config.json` one folder up (copy `config.json.example`: Spoolman's address and port, and the label CSVs' folder) and `inventory-hub/.env` (copy `.env.example`: `LABEL_OUTPUT_PATH`, the folder the container sees as `/output`, where the label CSVs go).
 - **A new install** has no places: add them from **LOCATIONS** with **➕ Add Location**. A printer's toolheads, and its PrusaLink address and API key, go in the title bar's ⚙️ window under **🖨️ Printers & Toolheads**.
-- **Live (TrueNAS):** a release is `dev` merged into `main`. `update.sh` runs on the TrueNAS server: it backs up Spoolman, pulls `main`, runs `setup-and-rebuild/setup_fields.py` (Spoolman's extra fields) and restarts the app. It stops, and sends an email, when the Spoolman backup fails.
+- **Live (TrueNAS):** a release is `dev` merged into `main`. `update.sh` runs on the TrueNAS server: it backs up Spoolman, pulls `main`, runs `setup-and-rebuild/setup_fields.py` (Spoolman's extra fields) and restarts the app. It stops, and sends an email, when the Spoolman backup, the pull or the checkout fails. When the field setup or the restart fails, it carries on, emails what failed and ends "FINISHED WITH ERRORS" instead of "COMPLETE".
 - **Tests:** see the Testing section of [CLAUDE.md](CLAUDE.md) (pytest and Playwright on the host; `--offline` for a run that writes nothing).
 
 ## Where things are

@@ -302,15 +302,18 @@ def test_a_spool_whose_check_failed_can_be_read_again(env, monkeypatch):
 # on a copy with _verify_spool_label broken
 # ---------------------------------------------------------------------------
 
+# PIN UPDATED DELIBERATELY (Group 69.6a, Derek's call 1, 2026-12-09: keep the rule, say
+# so): a read that clears a flag still clears it, and its line says so, naming what a new
+# label reads, with Flag it again (tests/test_label_scan_says_69_6a.py).
 @pytest.mark.parametrize("flag, wrote, line", [
     ({}, "false", "✔️ Spool #5 Label Verified"),
-    ({LABEL: True}, "false", "✔️ Spool #5 Label Verified"),
+    ({LABEL: True}, "false", "🏷️ Confirmed Spool #5's label, so its “needs a new label” flag is cleared."),
 ])
 def test_outside_an_audit_a_label_read_still_clears_a_flag(env, flag, wrote, line):
     add_spool(env, 5, "LR-MDB-1", **flag)
     ans = scan(env, "ID:5", source="barcode")
     assert ans["type"] == "spool" and ans["label_already_verified"] is False
-    assert wire(env, 5) == wrote and line in log_text(env)
+    assert wire(env, 5) == wrote and any(m.startswith(line) for m in log_text(env)), log_text(env)
 
 
 def test_outside_an_audit_a_confirmed_label_still_says_so(env):

@@ -684,6 +684,40 @@ def test_a_persons_enter_on_an_editor_button_presses_it(page61):
     assert _ids(page61) == [] and _buffer(page61) == ""
 
 
+@pytest.mark.parametrize("target, label", [("#edit-type", "57"), ("#edit-parent", "LOC:B1"),
+                                           ("#edit-type", "ID:57"), ("#loc-cancel", "ID:57")])
+def test_a_crlf_scanners_second_enter_saves_and_presses_nothing(page61, target, label):
+    """The check of Group 66.10's review fixes, round 4 (older, Group 61's rule): a scanner
+    set to end with CR LF sends a second Enter right after the scan's. The editor's own
+    Enter handler (a listener on #locModal, which hears a key before the accumulator's on
+    the document) found no keys typed on the control and the buffer empty, and read it as
+    a person's: on a dropdown it saved the form, on a button it pressed it (Cancel threw
+    the edits away). RED on 4648d264 (and on 072fee6b): one save, or one Cancel."""
+    _clock(page61)
+    page61.focus(target)
+    _type(page61, label, 1)
+    _type(page61, [], 5)            # the LF: a second Enter 5 ms later
+    page61.wait_for_function("() => window.__ids.length === 1")
+    page61.wait_for_timeout(100)
+    assert page61.evaluate("() => [window.__saves, window.__clicks.cancel]") == [0, 0]
+    assert [text for text, _ in _ids(page61)] == [label]
+
+
+@pytest.mark.parametrize("target, gap", [("#edit-type", 100), ("#edit-type", 400), ("#loc-cancel", 100),
+                                         ("#loc-cancel", 400)])
+def test_a_persons_enter_after_a_scans_100_ms_still_saves_or_presses(page61, target, gap):
+    """Guard: only an Enter under 100 ms after a scan's is the scan's. A person's Enter after
+    that, with nothing typed on the control, saves on a dropdown and presses a button, as
+    before."""
+    _clock(page61)
+    page61.focus(target)
+    _type(page61, "ID:57", 1)
+    page61.wait_for_function("() => window.__ids.length === 1")
+    _later(page61, gap)
+    _type(page61, [], 0)
+    assert page61.evaluate("() => window.__saves + window.__clicks.cancel") == 1
+
+
 @pytest.mark.parametrize("ms", [1, 150])
 def test_a_space_inside_a_scan_presses_no_editor_button(page61, ms):
     """A LocationID may hold a Space ("LOC:GARAGE SHELF"): the real Space key

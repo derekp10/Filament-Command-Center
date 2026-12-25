@@ -74,10 +74,10 @@ def _read_only(page: Page, extra_get=None):
             if u.path in served:
                 route.fulfill(status=200, content_type="application/json", body=_json.dumps(served[u.path]))
                 return
-            route.continue_()
+            route.fallback()
             return
         if method == "POST" and u.path in READ_POSTS:
-            route.continue_()
+            route.fallback()
             return
         route.fulfill(status=200, content_type="application/json", body="{}")
 
@@ -767,6 +767,20 @@ def test_settings_and_list_windows_text_is_readable(page: Page, base_url: str, a
         _hide(page, modal)
 
 
+@pytest.mark.parametrize("size", [(1600, 1300), (390, 844)], ids=["desktop", "phone"])
+def test_the_print_queue_windows_text_is_readable(page: Page, base_url: str, assert_text_size, size):
+    """Group 70d.1: every kind of row, the print jobs, the preview, and Clear's question."""
+    from print_queue_page_harness import CLEAR, CLEAR_CONFIRM, S58, WINDOW, _job, pick, real_queue_page
+    from test_label_one_at_a_time_page_70b import _t1
+    real_queue_page(page, base_url, size, [_t1(), _job("j2", "unsure", labels=[dict(S58)], words="The printer stopped answering.")])
+    for key in ("spool:57", "filament:12", "location:SHELF-1", "location:BOX-9"):
+        page.locator(pick(key)).evaluate("(el) => el.click()")
+        assert_text_size(page.locator(WINDOW + " .modal-content"))
+    page.locator(CLEAR).evaluate("(el) => el.click()")
+    page.wait_for_selector(CLEAR_CONFIRM)
+    assert_text_size(page.locator(CLEAR_CONFIRM))
+
+
 SAMPLE_LOOSE = {"read_ok": True, "read_error": None, "count": 3, "places": [
     {"id": "ZQ", "name": "A Room", "type": "Room", "spools": [
         {"id": 1, "display": "#1 Some Brand PLA (Gold)", "color": "F9E352", "color_direction": "longitudinal",
@@ -800,6 +814,44 @@ def test_loose_spools_list_text_is_readable(page: Page, base_url: str, assert_te
     page.evaluate("() => { window.openLooseList(); }")
     page.wait_for_selector("#fcc-loose-list [data-loose-notice]")
     assert_text_size(panel)
+
+
+def test_the_unknown_lists_archive_window_text_is_readable(page: Page, base_url: str, assert_text_size):
+    """Group 69.1: the Unknown view's 📦 Archive lost spools window and its question, drawn
+    from made-up spools (/api/get_contents answered in the browser, every write too, and the
+    heartbeat stopped, so nothing redraws the list)."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    rows = [{"id": 901 + i, "display": f"#{901 + i} Some Brand PLA ({c})", "color": h, "color_direction": "longitudinal",
+             "slot": "", "location": "UNKNOWN", "archived": False, "is_ghost": False, "deployed_to": None,
+             "remaining_weight": g, "initial_weight": cap, "capacity": cap,
+             "details": {"lost_from": {"place": "SHELF-1", "slot": "2", "on": "2026-11-01"}}}
+            for i, (c, h, g, cap) in enumerate([("Gold", "F9E352", 600.0, 1000.0), ("Red", "BA0C2F", 120.5, 1000.0),
+                                                ("White", "FFFFFF", None, None)])]
+    _read_only(page, extra_get={"/api/get_contents": rows})
+    conftest.quiet_heartbeat(page)      # after: the newest route answers first
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openLostArchive === 'function' && typeof state !== 'undefined'")
+    assert page.evaluate("() => parseFloat(getComputedStyle(document.documentElement).fontSize)") == 16
+    page.evaluate("""() => {
+        if (!state.allLocations.some((l) => l.LocationID === 'UNKNOWN')) {
+            state.allLocations.push({ LocationID: 'UNKNOWN', Name: 'Unknown', Type: 'Unknown' });
+        }
+        state.locationsLoaded = true;
+        state.heldSpools = [];
+        window.openManage('UNKNOWN');
+    }""")
+    page.locator("#manage-contents-list [data-lost-archive-open]").click()
+    panel = page.locator("#fcc-lost-archive .fcc-la-panel")
+    page.wait_for_function("() => document.querySelectorAll('#fcc-lost-archive .fcc-la-row').length === 3")
+    assert_text_size(panel)
+    # A spool's name is what the rule calls a list row: --fcc-fs-row, 14.4 px at Standard.
+    assert page.evaluate("() => parseFloat(getComputedStyle(document.querySelector("
+                         "'#fcc-lost-archive .fcc-spool-tile-name')).fontSize)") == pytest.approx(14.4)
+    panel.locator('.fcc-la-row[data-la-id="901"] .fcc-la-chk').click()
+    panel.locator("[data-la-go]").click()
+    question = page.locator("#fcc-lost-archive-confirm .fcc-apc-panel")
+    question.wait_for()
+    assert_text_size(question)
 
 
 # ---------------------------------------------------------------------------
@@ -985,3 +1037,60 @@ def test_qr_codes_take_their_buttons_colour(page: Page, base_url: str, dev_ids):
                             {"confirm": "#fcc-quickswap-yes", "cancel": "#fcc-quickswap-no"}, "Quick-Swap")
     page.keyboard.press("Escape")
     assert not wrong, "QR codes that don't match their buttons:\n  " + "\n  ".join(wrong)
+
+
+def _merge_page_66_9(page, base_url):
+    """Group 66.9's manufacturer editor, merge window and question on the dev container,
+    every answer served in this browser (read-only: nothing is merged, nothing written).
+    The dry run answers a plan with every kind of line; the merge itself a refusal."""
+    import json as _json
+    from conftest import quiet_heartbeat
+    from test_text_size_guard import _read_only
+    from test_vendor_merge_page_66_9 import PARTIAL, PLAN, VENDORS, options
+    plan = dict(PLAN, plan=dict(
+        PLAN["plan"], label_change=True,
+        kept_own_words=["Sunlu #35's notes “old notes” isn't kept: Sunlu #4 has its own (“new notes”)."],
+        weight_note={"moved_without_own": [160], "from_g": None, "to_g": 167.0, "kept_without_own": [101]}))
+    _read_only(page, extra_get={"/api/vendors": VENDORS, "/api/vendors/35/merge_options": options(35)})
+
+    def merge(route, request):
+        body = _json.loads(request.post_data or "{}")
+        if body.get("dry_run"):
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps(plan))
+        else:
+            route.fulfill(status=502, content_type="application/json", body=_json.dumps(PARTIAL))
+    page.route("**/api/vendors/35/merge_into/4", merge)
+    quiet_heartbeat(page)               # after: the newest route answers first
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.wait_for_function("() => typeof window.openVendorEditModal === 'function'"
+                           " && typeof window.openVendorMerge === 'function'", timeout=45_000)
+    page.evaluate("() => { window.fccQuestionArmMs = 0; window.openVendorEditModal(35); }")
+    page.wait_for_selector("#vendoredit-twin-note:not(.d-none)")
+
+
+def test_the_manufacturer_merge_text_is_readable(page: Page, base_url: str, assert_text_size):
+    """Group 66.9: the merge window (its rows, tags and foot) and its question (each kind of
+    line and a refusal), at Standard. Read-only: every answer is served in this browser."""
+    _merge_page_66_9(page, base_url)
+    assert_text_size(page.locator("#vendoredit-twin-note").locator(".."))
+    page.click("#vendoredit-merge")
+    page.wait_for_selector("#fcc-vendor-merge [data-vm-body][data-vm-state='ready']")
+    assert_text_size(page.locator("#fcc-vendor-merge"))
+    page.wait_for_timeout(800)          # past the double-click shield
+    page.locator("#fcc-vendor-merge button.fcc-vm-row").first.click()
+    page.wait_for_function("() => { const y = document.querySelector('#fcc-vendor-merge-confirm [data-vmq=\"yes\"]');"
+                           " return !!y && !y.disabled; }")
+    assert_text_size(page.locator("#fcc-vendor-merge-confirm"))
+    page.click('#fcc-vendor-merge-confirm [data-vmq="yes"]')
+    page.wait_for_function("() => document.querySelector('#fcc-vendor-merge-confirm [data-vmq-flash]').textContent"
+                           ".includes('still holds')")
+    assert_text_size(page.locator("#fcc-vendor-merge-confirm"))
+    # The question's plan that failed (review round 1, T4).
+    page.route("**/api/vendors/35/merge_into/4", lambda route, request: route.fulfill(
+        status=502, content_type="application/json",
+        body='{"success": false, "msg": "Couldn\'t read manufacturer #35 from Spoolman. Try again in a moment."}'))
+    page.click('#fcc-vendor-merge-confirm [data-vmq="swap"]')
+    page.wait_for_selector('#fcc-vendor-merge-confirm [data-vmq="retry"]')
+    assert_text_size(page.locator("#fcc-vendor-merge-confirm"))
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")

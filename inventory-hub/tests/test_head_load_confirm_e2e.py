@@ -63,7 +63,7 @@ def dialog_page(page: Page, base_url):
             elif req.method not in ("GET", "HEAD", "OPTIONS"):
                 route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True}))
             else:
-                route.continue_()
+                route.fallback()
         except PlaywrightError as e:
             if "closed" not in str(e).lower():
                 raise

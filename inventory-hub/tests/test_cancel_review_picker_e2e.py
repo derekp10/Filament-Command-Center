@@ -95,7 +95,7 @@ class FakeBackend:
                 else:
                     self._json(route, {"success": False, "msg": "Spool not found"}, status=404)
             else:
-                route.continue_()
+                route.fallback()    # never continue_(): the routes registered before this one come first (Group 68.7)
             return
         try:
             body = json.loads(req.post_data or "{}")

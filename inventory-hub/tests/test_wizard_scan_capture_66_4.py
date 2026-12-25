@@ -109,7 +109,8 @@ def test_a_label_over_a_tab_selected_bed_min_leaves_it_and_its_touch(scanning):
     _scan_into(scanning, "#wiz-fil-settings_bed_temp", "ID:57")
     assert (_value(scanning, "#wiz-fil-settings_bed_temp"), _touched(scanning)) == ("60", [])
     assert _scans(scanning) == ["ID:57"] and _dirty(scanning) is False
-    assert _save(scanning, EDIT)["filament_data"]["settings_bed_temp"] == 60
+    # unchanged, so not sent (Group 66.10 fold (ii); it was sent as 60)
+    assert "settings_bed_temp" not in _save(scanning, EDIT)["filament_data"]
 
 
 def test_a_label_leaves_an_inherited_empty_weight_marked_and_unsent(scanning):
@@ -144,7 +145,7 @@ def test_a_label_in_the_vendor_box_keeps_the_manufacturer_it_held(scanning):
     _open_edit_with(scanning, {"success": True, "vendors": [_brand(1), _brand(2)]})
     _scan_into(scanning, "#wiz-fil-vendor-search", "ID:57")
     assert (_value(scanning, "#wiz-fil-vendor-search"), _value(scanning, "#wiz-fil-vendor-sel")) == ("Some Brand", "2")
-    assert _save(scanning, EDIT)["filament_data"]["vendor_id"] == 2
+    assert _save(scanning, EDIT)["filament_data"].get("vendor_id") is None  # unchanged: left out (Group 66.9 review: Edit Spool sends a manufacturer only when it changed), so the filament keeps #2
 
 
 def test_a_label_in_scale_gross_works_out_no_used_weight(scanning):

@@ -4,6 +4,8 @@ Moved here from the legacy project-root `tests/` directory (2026-05-12, Group
 16.1) so the regression sweep actually covers it. Covers UNDO_STACK origin
 tracking, buffer-origin restoration, and the live-spool fetch path.
 """
+import html
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -76,8 +78,14 @@ def mock_locations():
         # one-spool head.
         import locations_db as _real_locations_db
         for _name in ("norm_slot", "box_slot_claims", "place_capacity", "holds_one_spool_place",
-                      "head_holds_one_spool", "known_room_of"):
+                      "head_holds_one_spool", "known_room_of", "usable_rows"):
             setattr(mock_db, _name, getattr(_real_locations_db, _name))
+        # Group 67.6: the engine reads the file through load_locations_checked
+        # ((rows, None), or (None, why) for a file it couldn't read). A mock's answer
+        # unpacked to nothing; this one answers the stand-in's rows, as the real one
+        # answers load_locations_list's.
+        mock_db.load_locations_checked.side_effect = lambda: (
+            _real_locations_db.usable_rows(mock_db.load_locations_list()), None)
         yield mock_db
 
 @pytest.fixture
@@ -369,9 +377,12 @@ def test_undo_empty_moves_record_no_double_moved(mock_state):
         res = logic.perform_undo()
 
     assert res['success'] is True
+    assert res['msg'] == "↩️ Undo: Moved 1 -> CR"      # the toast's words stay raw
     logged = [c.args[0] for c in state.add_log_entry.call_args_list if c.args]
     line = [m for m in logged if isinstance(m, str) and m.startswith("↩️ Undo:")][-1]
-    assert line == "↩️ Undo: Moved 1 -> CR", f"unexpected legacy render: {line!r}"
+    # Group 69.2: the Activity Log line is HTML, escaped like every other Undo line
+    # (a label holds a filament's name), so it reads as the log shows it.
+    assert html.unescape(line) == "↩️ Undo: Moved 1 -> CR", f"unexpected legacy render: {line!r}"
     assert "moved Moved" not in line
 
 

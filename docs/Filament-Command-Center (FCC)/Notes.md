@@ -1,5 +1,7 @@
 # ** update_from_csv.py **
 
+Since Group 68.1 (2026-12-08): it reads the CSV `export_to_csv.py` makes, after an edit (`python utilities/update_from_csv.py <the CSV>`), and does a dry run that says what it would write unless it is given `--apply`. It writes only a spool's comment, its used weight and the extra fields the sheet changed. A changed location or archived flag is listed for you to change in FCC, never written (FCC keeps slots, trails and single-slot boxes right). It writes dev's Spoolman unless told another, and never prod's.
+
 Will add a new option in a multi-select "Choice" column that's in spoolman already? So adding a new filament type to the types choice list?
 
 "No, it will not. And if you try, Spoolman will likely shout at us with a 400 Bad Request error."

@@ -69,6 +69,27 @@ EXPECTED_ROUTES = [
     ("/api/get_contents", "GET", "api_get_contents_route"),
     ("/api/get_multi_spool_filaments", "GET", "api_get_multi_spool_filaments"),
     ("/api/identify_scan", "POST", "api_identify_scan"),
+    # Group 70b.3: label printers and their print jobs (routes_label_jobs.py).
+    ("/api/label_jobs", "GET", "api_label_jobs"),
+    ("/api/label_jobs", "POST", "api_label_jobs_make"),
+    ("/api/label_jobs/<jid>/again", "POST", "api_label_job_again"),
+    ("/api/label_jobs/<jid>/cancel", "POST", "api_label_job_cancel"),
+    ("/api/label_jobs/<jid>/printed", "POST", "api_label_job_printed"),
+    ("/api/label_jobs/<jid>/progress", "POST", "api_label_job_progress"),  # the helper's (70b.5 fix)
+    ("/api/label_jobs/<jid>/report", "POST", "api_label_job_report"),  # the helper's
+    ("/api/label_jobs/hello", "POST", "api_label_jobs_hello"),  # the helper's
+    ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's
+    # Group 70b.2: the labels drawn as they print (routes_label_jobs.py).
+    ("/api/labels/preview", "GET", "api_labels_preview"),
+    # Group 70c: Settings' kinds of location for label sets (routes_label_jobs.py).
+    ("/api/label_sets/kinds", "GET", "api_label_set_kinds"),
+    ("/api/label_sets/kinds", "POST", "api_label_set_kind_set"),
+    ("/api/label_sets/preview", "GET", "api_label_set_preview"),
+    ("/api/label_printers", "GET", "api_label_printers"),
+    ("/api/label_printers", "POST", "api_label_printer_add"),
+    ("/api/label_printers/<pid>", "DELETE", "api_label_printer_remove"),
+    ("/api/label_printers/<pid>", "PATCH", "api_label_printer_rename"),
+    ("/api/label_printers/<pid>/new_token", "POST", "api_label_printer_new_token"),
     ("/api/locations", "DELETE", "api_delete_location"),
     ("/api/locations", "GET", "api_get_locations"),
     ("/api/locations", "POST", "api_save_location"),
@@ -80,11 +101,10 @@ EXPECTED_ROUTES = [
     ("/api/materials", "GET", "api_materials"),
     ("/api/placement_options", "GET", "api_placement_options"),  # Group 40.1 slot picker model
     ("/api/print_batch_csv", "POST", "api_print_batch_csv"),
-    ("/api/print_label", "POST", "api_print_label"),
-    ("/api/print_location_label", "POST", "api_print_location_label"),
     ("/api/print_queue/mark_printed", "POST", "api_print_queue_mark_printed"),
     ("/api/print_queue/pending", "GET", "api_print_queue_pending"),
     ("/api/print_queue/set_flag", "POST", "api_print_queue_set_flag"),
+    ("/api/print_queue/set_flags", "POST", "api_print_queue_set_flags"),  # Group 70.4 (f) bulk flag
     ("/api/printer_creds", "PUT", "api_put_printer_creds"),
     ("/api/printer_map", "GET", "api_printer_map"),
     ("/api/printer_map", "PUT", "api_put_printer_map"),
@@ -97,6 +117,7 @@ EXPECTED_ROUTES = [
     ("/api/spool/<int:sid>", "DELETE", "api_delete_spool"),
     ("/api/spool/archive_takeoff", "POST", "api_spool_archive_takeoff"),
     ("/api/spool/prusament_apply_weights", "POST", "api_prusament_apply_weights"),
+    ("/api/spool/prusament_weights", "GET", "api_prusament_weights"),  # Group 66.10, call 1: Edit Spool's list
     ("/api/spool/update", "POST", "api_spool_update"),
     ("/api/spool_details", "GET", "api_spool_details"),
     ("/api/spoolman/restore_field_order", "POST", "api_spoolman_restore_field_order"),
@@ -107,11 +128,21 @@ EXPECTED_ROUTES = [
     ("/api/filament/<int:fid>/stock_exclusion", "DELETE,POST", "api_filament_stock_exclusion"),  # Low stock: Excluded (2026-10-20)
     ("/api/state/buffer", "GET,POST", "api_state_buffer"),
     ("/api/state/queue", "GET,POST", "api_state_queue"),
+    ("/api/state/queue/add", "POST", "api_state_queue_add"),  # Group 70's review: FCC keeps the queue
+    ("/api/state/queue/clear", "POST", "api_state_queue_clear"),  # Group 70's review
+    ("/api/state/queue/copies", "POST", "api_state_queue_copies"),  # Group 70b.6
+    ("/api/state/queue/counts", "POST", "api_state_queue_counts"),  # Group 70d.2
+    ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
+    ("/api/state/queue/sets", "GET", "api_state_queue_sets"),  # Group 70c: what each location set prints
     ("/api/undo", "POST", "api_undo"),
+    ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),
     ("/api/vendors", "GET", "api_vendors"),
     ("/api/vendors", "POST", "api_create_vendor"),
     ("/api/vendors/<int:vid>", "PATCH", "api_update_vendor"),
+    # Group 66.9: Merge manufacturer.
+    ("/api/vendors/<int:vid>/merge_options", "GET", "api_vendor_merge_options"),
+    ("/api/vendors/<int:src_vid>/merge_into/<int:dst_vid>", "POST", "api_merge_vendor"),
     ("/static/<path:filename>", "GET", "static"),
 ]
 

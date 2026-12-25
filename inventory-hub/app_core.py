@@ -9,7 +9,9 @@ identical). app.py re-exports ``app`` so ``from app import app`` and
 
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
-from flask import Flask  # type: ignore
+from flask import Flask, jsonify  # type: ignore
+
+import config_loader
 
 app = Flask(__name__)
 
@@ -18,3 +20,13 @@ app = Flask(__name__)
 def add_header(r):
     r.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return r
+
+
+@app.errorhandler(config_loader.DevRefusesProdSpoolman)
+def dev_refuses_prod_spoolman(e):
+    """Group 68's review (A1): dev's FCC whose config names prod's Spoolman refuses every Spoolman
+    address (config_loader.get_api_urls raises DevRefusesProdSpoolman), so nothing is sent there. A
+    route that doesn't catch the refusal answers it here, as JSON in words (503), where it answered
+    an HTML 500 its page couldn't read. The Activity Log has said why already (at most once a
+    minute)."""
+    return jsonify({"success": False, "error": "dev_refuses_prod_spoolman", "msg": str(e)}), 503

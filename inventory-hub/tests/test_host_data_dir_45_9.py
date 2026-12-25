@@ -43,6 +43,8 @@ import cancel_review_store
 import conftest
 import locations_db
 import print_deduct_ledger
+import print_queue_store
+import label_jobs
 import print_tracker_store
 import state
 
@@ -94,6 +96,9 @@ def test_every_data_path_was_set_inside_the_runs_folder_at_import(monkeypatch):
             ("print_tracker_store._STORE_PATH", os.path.dirname(print_tracker_store._STORE_PATH)),
             ("archive_takeoff._STORE_PATH", os.path.dirname(archive_takeoff._STORE_PATH)),
             ("weigh_stamps._STORE_PATH", os.path.dirname(weigh_stamps._STORE_PATH)),
+            ("print_queue_store._STORE_PATH", os.path.dirname(print_queue_store._STORE_PATH)),
+            ("label_jobs._PRINTERS_PATH", os.path.dirname(label_jobs._PRINTERS_PATH)),
+            ("label_jobs._JOBS_PATH", os.path.dirname(label_jobs._JOBS_PATH)),
             ("attr_migration._DATA_DIR", attr_migration._DATA_DIR),
             ("attr_migration._HIDDEN_PATH", os.path.dirname(attr_migration._HIDDEN_PATH))):
         assert os.path.normcase(os.path.abspath(path)) == os.path.normcase(d), (name, path, d)
@@ -338,12 +343,16 @@ def test_the_reset_fixture_checks_the_files_reset_dev_restores_from():
 # --- the backend's paths, with and without FCC_DATA_DIR ----------------------
 
 # Imports ONLY the modules that read FCC_DATA_DIR, plus state; never app, and it
-# calls nothing that reads a data file.
+# calls nothing that reads a data file. Two imports read some: print_queue_store reads
+# its queue at import (Group 70's review), and label_jobs its printers and jobs (Group
+# 70b.3), only reads, which write nothing even when a file can't be read (a WARNING
+# line, and the file is set aside at the next save).
 _PATHS_SCRIPT = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import locations_db, cancel_fetch_store, cancel_review_store, print_deduct_ledger
-import print_tracker_store, attr_migration, archive_takeoff, weigh_stamps, state
+import print_tracker_store, attr_migration, archive_takeoff, weigh_stamps, print_queue_store, state
+import label_jobs
 print("@@" + json.dumps({
     "locations_db._DATA_DIR": locations_db._DATA_DIR,
     "locations_db.JSON_FILE": locations_db.JSON_FILE,
@@ -355,6 +364,9 @@ print("@@" + json.dumps({
     "print_tracker_store._STORE_PATH": print_tracker_store._STORE_PATH,
     "archive_takeoff._STORE_PATH": archive_takeoff._STORE_PATH,
     "weigh_stamps._STORE_PATH": weigh_stamps._STORE_PATH,
+    "print_queue_store._STORE_PATH": print_queue_store._STORE_PATH,
+    "label_jobs._PRINTERS_PATH": label_jobs._PRINTERS_PATH,
+    "label_jobs._JOBS_PATH": label_jobs._JOBS_PATH,
     "attr_migration._DATA_DIR": attr_migration._DATA_DIR,
     "attr_migration._HIDDEN_PATH": attr_migration._HIDDEN_PATH,
     "state.f_handler.baseFilename": state.f_handler.baseFilename,
@@ -378,7 +390,8 @@ def _paths(env):
                           cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=120)
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@")]
-    assert proc.returncode == 0 and lines, (proc.returncode, proc.stdout[-3000:], proc.stderr[-3000:])
+    assert proc.returncode == 0 and lines, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}")
     got = json.loads(lines[-1][2:])
     assert got.pop("app imported") is False
     return got
@@ -400,6 +413,9 @@ def test_with_fcc_data_dir_unset_every_path_is_todays():
         "print_tracker_store._STORE_PATH": HUB + sep + "data" + sep + "print_tracker_latch.json",
         "archive_takeoff._STORE_PATH": HUB + sep + "data" + sep + "pending_archive_takeoffs.json",
         "weigh_stamps._STORE_PATH": HUB + sep + "data" + sep + "weigh_stamps.json",
+        "print_queue_store._STORE_PATH": HUB + sep + "data" + sep + "print_queue.json",
+        "label_jobs._PRINTERS_PATH": HUB + sep + "data" + sep + "label_printers.json",
+        "label_jobs._JOBS_PATH": HUB + sep + "data" + sep + "label_jobs.json",
         "attr_migration._DATA_DIR": HUB + sep + "data",
         "attr_migration._HIDDEN_PATH": HUB + sep + "data" + sep + "attr_hidden_choices.json",
     }
@@ -425,6 +441,9 @@ def test_with_fcc_data_dir_set_every_data_path_moves_into_it(tmp_path):
         "print_tracker_store._STORE_PATH": j(d, "print_tracker_latch.json"),
         "archive_takeoff._STORE_PATH": j(d, "pending_archive_takeoffs.json"),
         "weigh_stamps._STORE_PATH": j(d, "weigh_stamps.json"),
+        "print_queue_store._STORE_PATH": j(d, "print_queue.json"),
+        "label_jobs._PRINTERS_PATH": j(d, "label_printers.json"),
+        "label_jobs._JOBS_PATH": j(d, "label_jobs.json"),
         "attr_migration._DATA_DIR": d,
         "attr_migration._HIDDEN_PATH": j(d, "attr_hidden_choices.json"),
     }
@@ -500,7 +519,8 @@ def test_a_host_import_of_app_leaves_the_working_directorys_data_folder_alone(tm
                           cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=300)
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("@@")]
-    assert proc.returncode == 0 and lines, (proc.returncode, proc.stdout[-3000:], proc.stderr[-3000:])
+    assert proc.returncode == 0 and lines, (
+        f"exit status {proc.returncode}\nstdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}")
     after = _snapshot(decoy)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     assert changed == [], f"importing app changed the working directory's data folder: {changed}"
@@ -532,7 +552,7 @@ def test_offline_with_a_reset_is_refused(args, env_extra):
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "can't be combined" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
     assert "[reset-dev]" not in out
@@ -549,7 +569,8 @@ def test_offline_with_a_reset_is_refused(args, env_extra):
     ("http://192.168.1.29:7913", False),            # dev Spoolman
     ("http://localhost:8000", False),
     ("http://192.168.1.29", False),
-    ("http://192.168.1.29:notaport", False),        # requests can't reach it either
+    ("http://192.168.1.29:notaport", True),         # Group 68.4: one rule with the scripts and
+                                                    # the dev tools, which refuse what they can't read
 ])
 def test_prod_spoolmans_port_is_told_apart_from_devs(url, prod):
     names = getattr(conftest, "names_prod_spoolman", None)
@@ -571,12 +592,24 @@ def test_a_dev_spoolman_url_on_prods_port_is_refused():
         cwd=HUB, env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, (proc.returncode, out[-3000:])
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "prod Spoolman's" in out and "http://192.168.1.29:07912" in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"
 
 
 # --- the page fixture's teardown ----------------------------------------------
+
+class _TeardownContext:
+    """The stand-in page's context: logs a route put on it, and keeps its handler."""
+
+    def __init__(self, page):
+        self.page = page
+        self.handlers = []
+
+    def route(self, url, handler):
+        self.page.done.append(f"context.route({url})")
+        self.handlers.append(handler)
+
 
 class _TeardownPage:
     """Stands in for a Playwright page at conftest.page's teardown: logs what
@@ -587,6 +620,7 @@ class _TeardownPage:
         self.done = []
         self.closed = False
         self.browser_gone = browser_gone
+        self.context = _TeardownContext(self)
 
     def on(self, event, handler):
         pass
@@ -610,9 +644,11 @@ class _TeardownPage:
 @pytest.mark.parametrize("screenshot,expected", [
     # Closed first: an un-routed live page's buffer poll or save could reach dev.
     ("off", ["close", "unroute_all(ignoreErrors)"]),
-    # pytest-playwright takes its screenshots from the open page as the context closes.
-    ("only-on-failure", ["unroute_all(ignoreErrors)"]),
-    ("on", ["unroute_all(ignoreErrors)"]),
+    # pytest-playwright takes its screenshots from the open page as the context closes:
+    # the page stays open, and a catch-all on its context aborts every request from
+    # before its routes come off (Group 68.9).
+    ("only-on-failure", ["context.route(**/*)", "unroute_all(ignoreErrors)"]),
+    ("on", ["context.route(**/*)", "unroute_all(ignoreErrors)"]),
 ])
 def test_the_page_fixture_closes_its_page_before_the_routes_come_off(screenshot, expected):
     import inspect
@@ -627,6 +663,38 @@ def test_the_page_fixture_closes_its_page_before_the_routes_come_off(screenshot,
     with pytest.raises(StopIteration):
         next(gen)          # the teardown, raising nothing
     assert page.done == expected
+
+
+def test_under_screenshot_what_the_open_page_sends_is_aborted_quietly():
+    """The context's catch-all aborts a request, and an abort that raises (the
+    context closing) raises nothing out of the handler, where it would surface
+    at the next test's setup (Group 68.9). RED before 68.9: no catch-all."""
+    import inspect
+    import types
+
+    class _Route:
+        def __init__(self, fails):
+            self.fails, self.aborted = fails, False
+
+        def abort(self):
+            self.aborted = True
+            if self.fails:
+                raise RuntimeError("Target page, context or browser has been closed")
+
+    page = _TeardownPage()
+    request = types.SimpleNamespace(
+        node=types.SimpleNamespace(),
+        config=types.SimpleNamespace(getoption=lambda name, default=None: "on" if name == "--screenshot" else default))
+    gen = inspect.unwrap(conftest.page)(page, request)
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(page.context.handlers) == 1, page.done
+    handler = page.context.handlers[0]
+    for fails in (False, True):
+        route = _Route(fails)
+        handler(route)
+        assert route.aborted
 
 
 def test_the_page_fixture_takes_the_routes_off_when_the_close_fails():
@@ -678,7 +746,7 @@ def test_a_plugin_that_imported_the_backend_first_is_refused(tmp_path, module, w
         cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=300)
     out = proc.stdout + proc.stderr
-    assert proc.returncode != 0, (proc.returncode, out[-3000:])
+    assert proc.returncode != 0, f"exit status {proc.returncode}:\n{out[-3000:]}"
     assert "was imported before tests/conftest.py could set FCC_DATA_DIR" in out, out[-3000:]
     assert words in out, out[-3000:]
     assert "test_offline_mode.py::" not in out, "it collected: the refusal came too late"

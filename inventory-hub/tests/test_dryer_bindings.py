@@ -264,10 +264,13 @@ def test_load_locations_list_returns_empty_for_missing_file(tmp_locations_file):
 
 def test_load_locations_list_returns_empty_for_non_list_root(tmp_locations_file):
     """A valid JSON file whose root is not a list (schema mismatch) is
-    also treated as empty rather than raising — preserves prior behavior
-    for that specific case."""
+    also answered as [] rather than raising — preserves prior behavior
+    for that specific case. Since the review of Group 67 (A2) it is a failed
+    read (last_read_failed), never "no locations": a save built from it is
+    refused (tests/test_stray_scan_67_6.py)."""
     tmp_locations_file.write_text('{"unexpected": "shape"}', encoding="utf-8")
     assert locations_db.load_locations_list() == []
+    assert locations_db.last_read_failed() is True
 
 
 # ---------------------------------------------------------------------------

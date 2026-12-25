@@ -145,6 +145,51 @@ def test_amazon_parser_weight_is_default_when_title_omits_weight():
     assert spool["weight"] == 1000.0          # silent fallback
     assert spool["weight_is_default"] is True  # ...but flagged as a guess
 
+AMAZON_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "amazon")
+
+
+def _amazon_search(url, html):
+    """AmazonParser.search over a page as ScraperAPI would answer it: a key read from no real
+    config, and no request sent."""
+    with patch('config_loader.load_config', return_value={"SCRAPER_API_KEY": "test-key"}),          patch('requests.get') as mock_get:
+        mock_get.return_value = Mock(ok=True, text=html)
+        return AmazonParser.search(url)
+
+
+def test_amazon_parser_reads_a_real_search_page():
+    """Group 68.1: a real Amazon search page (tests/fixtures/amazon/README.md) gives its product."""
+    url = "https://www.amazon.com/dp/B0FCF11L7Q"
+    with open(os.path.join(AMAZON_FIXTURES, "search_B0FCF11L7Q.html"), encoding="utf-8") as f:
+        res = _amazon_search(url, f.read())
+    assert len(res) == 1
+    spool = res[0]
+    assert spool["vendor"]["name"] == "SUNLU"
+    assert spool["material"] == "PETG"
+    assert spool["weight"] == 4000.0 and spool["weight_is_default"] is False
+    assert spool["name"].startswith("SUNLU PETG Filament Refill")
+    assert spool["external_link"] == url
+
+
+def test_amazon_parser_stops_at_amazons_bot_check():
+    """Amazon's page for a client it takes for a bot gives no product, never a made-up one."""
+    with open(os.path.join(AMAZON_FIXTURES, "bot_check.html"), encoding="utf-8") as f:
+        res = _amazon_search("https://www.amazon.com/dp/B0FCF11L7Q", f.read())
+    assert res == []
+
+
+def test_amazon_parser_reads_a_refills_total_weight_before_its_per_roll_weight():
+    """The title test_ddg.py tried by hand (deleted in Group 68.1): a "4KG" bundle of "1KG/Roll"
+    refills is 4000 g, its total, never 1000 g a roll."""
+    url = "https://www.amazon.com/dp/B0FCF11L7Q"
+    title = ("SUNLU PETG Filament Refill 1.75mm 4KG, High Speed 3D Printer Filament Matte PETG Refill, "
+             "No-Spool Filament Bundles for Reusable Spools Compatible with Bambu Labs, "
+             "Pink/Orange/Yellow/Green 1KG/Roll")
+    html = '<html><body><div data-asin="B0FCF11L7Q"><h2>%s</h2></div></body></html>' % title
+    res = _amazon_search(url, html)
+    assert len(res) == 1
+    assert res[0]["weight"] == 4000.0 and res[0]["weight_is_default"] is False
+
+
 def test_amazon_parser_invalid_query():
     # Should ignore non-amazon URLs to prevent accidental scraping loops
     res = AmazonParser.search("PLA Black")

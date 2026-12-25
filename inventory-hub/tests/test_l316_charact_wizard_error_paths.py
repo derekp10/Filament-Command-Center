@@ -95,7 +95,10 @@ def test_wizard_update_spool_rejection_surfaces_spoolman_error(monkeypatch):
 
 def test_wizard_update_spool_rejection_fallback_message(monkeypatch):
     """When LAST_SPOOLMAN_ERROR is unset (None) the rejection branch falls back
-    to the generic 'Spoolman rejected the update' text in msg AND error."""
+    to the generic 'Spoolman rejected the update' text in `error`. Nothing says
+    Spoolman refused it, so since Group 66.10 (the check of its review fixes, [7])
+    the write may have landed, and since that check's round 2 (F1) `msg` says so
+    in the filament half's words."""
     pre = {"id": 42, "archived": False, "used_weight": 200}
     monkeypatch.setattr(app_module.spoolman_api, "get_spool", lambda sid: pre)
     monkeypatch.setattr(app_module.spoolman_api, "update_spool", lambda sid, data: None)
@@ -108,13 +111,16 @@ def test_wizard_update_spool_rejection_fallback_message(monkeypatch):
     })
     body = r.get_json()
     assert body["success"] is False
-    assert body["msg"] == "Failed to update Spool 42: Spoolman rejected the update"
+    assert body["msg"] == ("FCC couldn't tell whether Spool #42's changes saved: Spoolman's answer "
+                           "couldn't be read. Save again to send them again.")
+    assert body["may_have_saved"] is True
     assert body["error"] == "Spoolman rejected the update"
 
 
 def test_wizard_update_filament_rejection_surfaces_spoolman_error(monkeypatch):
-    """update_filament -> None returns the filament-flavored rejection
-    ('Filament update rejected: <LAST_SPOOLMAN_ERROR>') with the error key."""
+    """update_filament -> None returns the filament-flavored rejection in words
+    ("Filament #5's changes weren't saved: <refusal_words>", Group 66.9 review round 3),
+    with the raw LAST_SPOOLMAN_ERROR under `error`."""
     monkeypatch.setattr(app_module.spoolman_api, "update_filament", lambda fid, data: None)
     monkeypatch.setattr(app_module.spoolman_api, "LAST_SPOOLMAN_ERROR",
                         "HTTP 422: bad density", raising=False)
@@ -128,8 +134,11 @@ def test_wizard_update_filament_rejection_surfaces_spoolman_error(monkeypatch):
     })
     body = r.get_json()
     assert body["success"] is False
-    assert body["msg"] == "Filament update rejected: HTTP 422: bad density"
+    # PIN UPDATED DELIBERATELY (Group 66.9 review round 3, R3S3 / R3W9): the words a
+    # person reads come through refusal_words; the raw text stays in `error`.
+    assert body["msg"] == "Filament #5's changes weren't saved: Spoolman refused it: bad density."
     assert body["error"] == "HTTP 422: bad density"
+    assert body["filament_may_have_saved"] is False
 
 
 def test_wizard_spool_committed_before_filament_rejection(monkeypatch):
@@ -162,7 +171,8 @@ def test_wizard_spool_committed_before_filament_rejection(monkeypatch):
     assert spool_writes[0][0] == 77
     assert body["success"] is False
     assert body["spool_saved"] is True
-    assert body["msg"] == "Spool saved, but filament update rejected: HTTP 422: nope"
+    # PIN UPDATED DELIBERATELY (Group 66.9 review round 3, R3S3 / R3W9).
+    assert body["msg"] == "Spool saved, but filament #5's changes weren't saved: Spoolman refused it: nope."
 
 
 def test_wizard_extras_diff_uses_system_managed_guard(monkeypatch):
@@ -303,12 +313,14 @@ def test_create_filament_rejection_surfaces_last_spoolman_error(monkeypatch):
     body = r.get_json()
     assert r.status_code == 500
     assert body["success"] is False
-    assert body["msg"] == "HTTP 400: vendor_id unknown"  # Spoolman body surfaced
+    # Group 67.5: Spoolman's refusal in words (refusal_words), never its raw answer
+    assert body["msg"] == "Couldn't create the filament: Spoolman refused it: vendor_id unknown."
     assert calls == []  # no SUCCESS log on rejection
 
 
 def test_create_filament_exception_returns_500_with_str(monkeypatch):
-    """An exception inside the create maps to HTTP 500 with msg == str(e)."""
+    """An exception inside the create maps to HTTP 500, its text in a sentence
+    (Group 67.5: it was str(e) alone)."""
     def _boom(data):
         raise RuntimeError("kaput")
 
@@ -319,7 +331,7 @@ def test_create_filament_exception_returns_500_with_str(monkeypatch):
                        json={"data": {"material": "PLA"}})
     assert r.status_code == 500
     body = r.get_json()
-    assert body == {"success": False, "msg": "kaput"}
+    assert body == {"success": False, "msg": "Couldn't create the filament: kaput."}
 
 
 # ============================================================================

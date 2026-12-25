@@ -18,6 +18,8 @@ import io
 import pytest
 from playwright.sync_api import Page
 
+import conftest
+
 from test_audit_double_click_58_e2e import BODY, START, Sweep, _session, board  # noqa: F401  (board: the fixture)
 
 pytestmark = pytest.mark.usefixtures("require_server")
@@ -120,6 +122,9 @@ def sharp(browser, base_url, require_server):
     context = browser.new_context(viewport={"width": 1366, "height": 768}, device_scale_factor=SCALE)
     page = context.new_page()
     server = Sweep(page)
+    # A context made here has no buffer of its own (conftest's context fixture never ran),
+    # and Sweep passes every GET on: the page read dev's shared buffer (Group 68's review, Y2).
+    conftest.own_the_buffer(page, [])
     page.goto(base_url, wait_until="domcontentloaded")
     page.wait_for_function("() => typeof window.openAuditPanel === 'function' && typeof window.openConfigModal === 'function'",
                            timeout=45_000)

@@ -241,8 +241,10 @@ def test_every_question_an_entry_matches_draws_its_help_button(entries):
         for oid in _overlay_ids(e):
             if oid == "fcc-active-print-confirm-overlay":       # confirmActivePrint's own
                 continue
+            # fccCornerHelpHtml's optional second argument names what the ? explains
+            # ('window': Group 66.9's merge window), so it counts as drawn either way.
             drawn = [name for name, src in js.items()
-                     if f"fccCornerHelpHtml('{oid}')" in src
+                     if re.search(r"fccCornerHelpHtml\('" + re.escape(oid) + r"'\s*[,)]", src)
                      or re.search(r"\boverlay:\s*'" + re.escape(oid) + "'", src)]
             assert drawn, (
                 f"{e['key']}: the overlay {oid!r} draws no ? (pass it to confirmActivePrint as "
@@ -283,6 +285,19 @@ SCRIPT_DRAWN = {
     "swap-question": ("inv_quickswap.js", "fccCornerHelpHtml('fcc-quickswap-confirm-overlay')"),
     # Group 63.1: the refill question's ? is its overlay's help, the same way.
     "refill-place": ("inv_details.js", "fccCornerHelpHtml('fcc-refill-place')"),
+    # Group 66.9: the merge window's ? and its question's, through window.fccCornerHelpHtml.
+    "vendor-merge": ("inv_vendor_merge.js", "fccCornerHelpHtml('fcc-vendor-merge'"),
+    # Group 69.1: the Unknown list's Archive lost spools window, the same way (its question's
+    # ? is confirmActivePrint's, for its ids.overlay).
+    "lost-archive": ("inv_lost_archive.js", "fccCornerHelpHtml('fcc-lost-archive'"),
+    # Group 70b.3's Print labels window is part of the print queue window since Group 70d.1,
+    # whose ? is in its template (data-fcc-help="print-queue").
+    # Group 70b.7: the question Cancel asks on a print job being printed, the same way.
+    "label-stop": ("inv_label_print.js", "fccCornerHelpHtml('fcc-label-stop-question'"),
+    # Group 70c: the kinds list opened over Edit Location, the same way.
+    "label-set-kinds": ("inv_label_sets.js", "fccCornerHelpHtml('fcc-label-set-kinds'"),
+    # Group 70d.2: a place's window, the same way.
+    "place-labels": ("inv_place_labels.js", "fccCornerHelpHtml('fcc-place-labels'"),
 }
 
 

@@ -287,14 +287,38 @@ def test_undo_puts_the_swapped_spool_back_in_its_slot_and_out_of_the_buffer():
 
 
 def test_undo_never_puts_the_swapped_spool_on_top_of_one_that_holds_its_slot():
+    """PIN UPDATED DELIBERATELY (Group 69.2): #57 is this record's own spool, waiting
+    to go back, so #77 waits for it on Undo ("which has to go back first") instead of
+    failing for good with the record gone."""
     sm = _swap_setup("CR-CT-2-R1")
     store = LocationsStore(ROWS)
     _move(sm, "LR-MDB-1", [57], slot="4", swap_out=True, store=store)
+    record = state.UNDO_STACK[-1]
     sm.reject_ids = {57}   # #57's own restore fails, so it still holds slot 4
     res = _call(sm, logic.perform_undo, store=store)
     assert res["success"] is False, res
-    assert "#77 (LR-MDB-1 slot 4 holds #57)" in res["msg"], res
+    assert "#77 (LR-MDB-1 slot 4 holds #57, which has to go back first)" in res["msg"], res
     assert _where(sm, 77)[0] == "CR-CT-2-R1"
+    (copy,) = state.UNDO_STACK
+    assert copy["id"] == record["id"] and list(copy["moves"]) == [57] and list(copy["displaced"]) == ["77"]
+
+    sm.reject_ids = set()   # the retry: #57 leaves slot 4, then #77 goes back into it
+    res = _call(sm, logic.perform_undo, store=store)
+    assert res["success"] is True, res
+    assert _where(sm, 57)[:2] == ("CR-SHELF", "") and _where(sm, 77)[:2] == ("LR-MDB-1", "4")
+    assert state.UNDO_STACK == []
+
+
+def test_undo_never_puts_the_swapped_spool_on_top_of_a_spool_from_elsewhere():
+    """A spool that isn't this record's claims the slot now: final, nothing waits."""
+    sm = _swap_setup("CR-CT-2-R1")
+    store = LocationsStore(ROWS)
+    _move(sm, "LR-MDB-1", [57], slot="4", swap_out=True, store=store)
+    sm.spools[57] = _sp("CR-SHELF")          # #57 left the slot by hand
+    sm.spools[88] = _sp("LR-MDB-1", slot="4")  # and #88 went into it
+    res = _call(sm, logic.perform_undo, store=store)
+    assert res["success"] is False and "#77 (LR-MDB-1 slot 4 holds #88)" in res["msg"], res
+    assert _where(sm, 77)[0] == "CR-CT-2-R1" and state.UNDO_STACK == []
 
 
 # ---- the same-slot swap: one rule ---------------------------------------------------------------------
