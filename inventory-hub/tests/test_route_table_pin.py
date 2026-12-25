@@ -77,6 +77,7 @@ EXPECTED_ROUTES = [
     ("/api/label_jobs/<jid>/printed", "POST", "api_label_job_printed"),
     ("/api/label_jobs/<jid>/progress", "POST", "api_label_job_progress"),  # the helper's (70b.5 fix)
     ("/api/label_jobs/<jid>/report", "POST", "api_label_job_report"),  # the helper's
+    ("/api/label_jobs/goodbye", "POST", "api_label_jobs_goodbye"),  # the helper's, taken off its PC (Group 70e)
     ("/api/label_jobs/hello", "POST", "api_label_jobs_hello"),  # the helper's
     ("/api/label_jobs/next", "POST", "api_label_jobs_next"),  # the helper's
     # Group 70b.2: the labels drawn as they print (routes_label_jobs.py).
@@ -90,6 +91,12 @@ EXPECTED_ROUTES = [
     ("/api/label_printers/<pid>", "DELETE", "api_label_printer_remove"),
     ("/api/label_printers/<pid>", "PATCH", "api_label_printer_rename"),
     ("/api/label_printers/<pid>/new_token", "POST", "api_label_printer_new_token"),
+    # Group 70e: the label helper's set-up, handed out by FCC (routes_label_jobs.py).
+    ("/api/label_helper/files", "GET", "api_label_helper_files"),
+    ("/api/label_helper/files/<name>", "GET", "api_label_helper_file"),
+    ("/api/label_printers/<pid>/claim", "POST", "api_label_printer_claim"),
+    ("/label-helper/<which>", "GET", "label_helper_set_up"),
+    ("/label-helper/<which>/file", "GET", "label_helper_set_up_file"),
     ("/api/locations", "DELETE", "api_delete_location"),
     ("/api/locations", "GET", "api_get_locations"),
     ("/api/locations", "POST", "api_save_location"),

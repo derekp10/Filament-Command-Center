@@ -68,4 +68,7 @@ config.json.*.bak
 !/docs/readme-demo/config.json
 
 # The label helper's own settings hold its printer's token (Group 70b.4)
-label-helper/fcc-label-helper.json
+fcc-label-helper.json
+inventory-hub/label_helper/helper*.log
+inventory-hub/label_helper/*.ico
+inventory-hub/label_helper/fcc-label-helper.version

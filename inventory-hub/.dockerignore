@@ -38,5 +38,9 @@ data/*
 !data/README.md
 !data/locations.json.example
 
+# The label helper's files ship with FCC, never a settings file (its printer's token) nor its log
+label_helper/fcc-label-helper.json
+label_helper/helper*.log
+
 # Docs / dev scripts that don't need to ship
 debug_*.py

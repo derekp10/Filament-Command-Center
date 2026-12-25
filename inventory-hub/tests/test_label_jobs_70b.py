@@ -207,7 +207,7 @@ def test_a_helper_with_no_token_or_one_fcc_doesnt_know_gets_nothing(client):
     assert r.status_code == 401, "only a Bearer token counts"
     r = client.post("/api/label_jobs/next", json={}, headers={"Authorization": "Bearer not-a-token-fcc-made"})
     assert r.status_code == 403 and r.get_json()["error"] == "bad_token"
-    assert "Copy the token again from FCC's Settings" in r.get_json()["msg"]
+    assert "Set this PC up again from FCC's Settings, Label Printers." in r.get_json()["msg"]
     assert client.post("/api/label_jobs/next", json={}, headers=_auth(printer)).status_code == 200
 
     made = client.post(f"/api/label_printers/{printer['id']}/new_token").get_json()["printer"]

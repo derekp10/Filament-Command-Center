@@ -572,7 +572,8 @@ def test_print_now_with_no_helper_running_says_the_labels_wait(board):
     _print_now(board)
     _said(page, "SHELF-1's 4 labels wait")
     assert toasts(page)[-1] == (f"SHELF-1's 4 labels wait for {P}. Its helper hasn't asked FCC for work since FCC started: "
-                                "start it on the PC this printer is plugged into. The labels wait for it.", "warning")
+                                "start it on the PC this printer is plugged into, or set that PC up in ⚙️ Settings, "
+                                "🏷️ Label Printers. The labels wait for it.", "warning")
     no_errors(page)
 
 
