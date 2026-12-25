@@ -134,7 +134,7 @@ def _take(client, printer, commands=True, helper=2):
 
 class Helper:
     """A helper printing one job one copy at a time: its words and its report, as the
-    helper sends them (label-helper/fcc-label-helper.ps1)."""
+    helper sends them (label_helper/fcc-label-helper.ps1)."""
 
     def __init__(self, client, printer, answer):
         self.client, self.printer, self.answer = client, printer, answer
