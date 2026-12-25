@@ -135,7 +135,7 @@ def test_a_helper_that_names_no_pc_is_asked_about_before_its_printer_is_taken(cl
     clock["t"] += 5
     r = _claim(client, p["id"], "ANOTHER-PC")
     assert (r.status_code, r.get_json()["error"]) == (409, "elsewhere")
-    assert r.get_json()["msg"] == ("The Computer room printer has a helper running now, an older one that doesn't say which PC it "
+    assert r.get_json()["msg"] == ("The Computer room printer has a helper already, an older one that doesn't say which PC it "
                                    "is on. If you set it up here, that helper no longer prints for it.")
     assert _row(client, p["id"])["token"] == p["token"], "nothing changed"
     # The set-up that found it running on its own PC says so, and asks nobody.
@@ -257,6 +257,23 @@ def _queue_line(board):  # noqa: F811
     board.page.evaluate("() => window.readLabelJobs()")
     board.page.wait_for_function("(s) => document.querySelector(s) && document.querySelector(s).textContent.trim()", arg=STATE)
     return board.page.inner_text(STATE)
+
+
+def test_a_helper_quiet_for_half_a_minute_isnt_said_to_have_asked_just_now(board):  # noqa: F811
+    """"last asked FCC for work just now, so it may not be running", in Settings and beside the print queue, while a
+    set-up on another PC heard that it "is running there now"."""
+    pid = board.printer["id"]
+    _set_up(board.client, pid, "DEN-PC")
+    page = settings(board)
+    for ago, says in ((29, "✓ Its helper is running on DEN-PC, and the label printer is on."),
+                      (2, "⚠️ Its helper on DEN-PC hasn't asked FCC for work for half a minute, so it may not be running: open the Start menu "
+                          "there and type FCC label helper. The labels wait for it."),
+                      (30, "⚠️ Its helper on DEN-PC last asked FCC for work 1 min ago, so it may not be running: open the Start menu there and "
+                           "type FCC label helper. The labels wait for it.")):
+        board.clock["t"] += ago
+        assert said(page, says) == says
+        refused = _claim(board.client, pid, "STUDY-PC").get_json()
+        assert refused["error"] == "elsewhere" and ("its helper is running there now" in refused["msg"]) == says.startswith("✓")
 
 
 def test_a_pc_reads_as_being_set_up_until_its_helper_asks(board):  # noqa: F811

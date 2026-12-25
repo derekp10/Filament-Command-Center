@@ -9,7 +9,8 @@
 #   - puts the helper in %LOCALAPPDATA%\FCC label helper, with its settings,
 #   - adds "FCC label helper" to the Start menu, to what starts when you log in and to Windows'
 #     list of installed apps,
-#   - ends an older helper for the same label printer, and starts this one.
+#   - ends any other helper of yours that may print on the same label printer (one that prints for
+#     something else only once you said so), and starts this one.
 #
 #   fcc-label-setup.ps1 -Fcc http://192.168.1.20:8000 -Printer lp-0123456789    set this PC up
 #   fcc-label-setup.ps1 -Update     put FCC's newer helper in this one's place (the icon's menu)

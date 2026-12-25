@@ -5,6 +5,8 @@
 # {{FCC}}, into a folder for temporary files, and runs its set-up from there, which
 #   - puts the helper in a folder of yours: %LOCALAPPDATA%\FCC label helper
 #   - adds it to your Start menu, and starts it when you log in
+#   - takes the place of the label helper this PC has, if any (it asks first when that one prints
+#     for something else)
 #   - starts it: a label icon by the clock
 # It needs no administrator, installs no driver and changes nothing else. To take it off again,
 # right-click its icon and choose Remove it from this PC, or use Windows Settings, Apps.

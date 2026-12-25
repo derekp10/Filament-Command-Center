@@ -221,7 +221,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             };
         }
         if (age > HELPER_QUIET_S) {
-            return { words: `Its helper${on} last asked FCC for work ${_agoWords(age)}, so it may not be running${p.pc ? `: ${start}` : ''}. The labels wait for it.`, tone: 'warn' };
+            const quiet = age < 60 ? "hasn't asked FCC for work for half a minute" : `last asked FCC for work ${_agoWords(age)}`;
+            return { words: `Its helper${on} ${quiet}, so it may not be running${p.pc ? `: ${start}` : ''}. The labels wait for it.`, tone: 'warn' };
         }
         return { words: `Its helper is running: it asked FCC for work ${_agoWords(age)}.`, tone: 'ok' };
     }

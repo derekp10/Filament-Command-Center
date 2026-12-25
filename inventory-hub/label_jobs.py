@@ -146,7 +146,8 @@ MAX_PRINTERS = 20
 MAX_NAME = 40
 MAX_PC = 64             # a PC's name, as its helper says it
 KEEP_RETIRED = 10       # a printer's earlier tokens, by fingerprint
-HEARD_LATELY_S = 60     # a helper asks every few seconds: one heard this lately is running
+HEARD_LATELY_S = 60     # a helper asks every few seconds: one heard this lately has its printer
+RUNNING_S = 30          # one heard this lately is said to be running (the page's HELPER_QUIET_S)
 RETIRED_WHYS = ("moved", "new_token", "removed")   # set up again (here or on another PC), New token…, the helper taken off its PC
 # Why no helper has asked yet with a printer's present token (`waits`, kept with it): just added, a set-up
 # took it, New token…, its helper taken off its PC. Nothing once one has asked, and for a printer in a
@@ -696,13 +697,14 @@ def claim(pid, pc, sure=False):
         job = next((j for j in _JOBS if j["printer"] == p["id"] and j["state"] == "taken"), None)
         if job is not None:
             raise Refused("printing", _printing_words(p, job), 409)
-        lately = _SEEN.get(p["id"]) is not None and _now() - _SEEN[p["id"]] < HEARD_LATELY_S
+        seen = _SEEN.get(p["id"])
+        quiet = _now() - seen if seen is not None else None
         if before and before != pc and not sure:
-            now = ", and its helper is running there now" if lately else ""
+            now = ", and its helper is running there now" if quiet is not None and quiet <= RUNNING_S else ""
             raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} is set up on {before}{now}. If you set it up "
                                        f"here, the helper on {before} no longer prints for it.", 409)
-        if not before and lately and not sure:
-            raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} has a helper running now, an older one that doesn't "
+        if not before and quiet is not None and quiet < HEARD_LATELY_S and not sure:
+            raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} has a helper already, an older one that doesn't "
                                        f"say which PC it is on. If you set it up here, that helper no longer prints for it.", 409)
         _give_token(p, "moved", "set_up")
         p["pc"] = pc

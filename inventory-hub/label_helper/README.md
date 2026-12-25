@@ -26,6 +26,9 @@ What the set-up puts on the PC, for you alone:
 - **FCC label helper** in your Start menu, and in Windows' list of installed apps;
 - a shortcut that starts it when you log in (its window and its menu turn that off).
 
+It takes the place of a label helper you have there already. When that one prints for another label
+printer, or for another FCC, it asks first.
+
 A new icon often starts behind the **^** by the clock: drag it out from there to keep it in view.
 
 ## The icon
@@ -104,7 +107,7 @@ Windows driver.
      the other's doesn't share. `-Check` lists the paths.
    - `printer`: the printer's name in Windows' Printers & scanners. `driver` needs it. With
      `commands` leave it out: the helper finds it by the USB port.
-   - `ask_every_seconds`: how often it asks FCC for work.
+   - `ask_every_seconds`: how often it asks FCC for work, 2 to 20.
 
    The file holds the token, so git never keeps it.
 3. Check it, printing nothing:

@@ -593,6 +593,44 @@ def test_whatever_stops_it_before_its_icon_shows_is_said(alone):  # noqa: F811
     assert [l for l in alone.log() if l.startswith("! ") and "[Newer]" in l]
 
 
+@pytest.mark.parametrize("send", ["commands", "driver"])
+def test_a_helper_while_windows_print_service_is_down(alone, send):  # noqa: F811
+    """The person's own settings name the printer beside its own commands, which need no print service: it couldn't
+    start, and said to set the PC up again. One that prints through Windows waits for it, then says what is wrong."""
+    helper = alone.folder / "fcc-label-helper.ps1"
+    _shorter(helper, spoolerS=1)
+    opens = b"New-Object System.Printing.LocalPrintServer"
+    assert opens in helper.read_bytes()
+    helper.write_bytes(helper.read_bytes().replace(opens, b"$(throw (New-Object Exception 'The RPC server is unavailable.'))"))
+    file = alone.folder / "fcc-label-helper.json"
+    file.write_text(json.dumps({**json.loads(file.read_text(encoding="utf-8")), "send": send, "printer": "Label printer"}), encoding="utf-8")
+    p = _start(alone)
+    try:
+        if send == "commands":
+            _until(lambda: alone.heard or p.poll() is not None, 40)
+            assert p.poll() is None and alone.asked() == []
+        else:
+            assert p.wait(60) == 2 and alone.asked() == [
+                "The label helper can't start\nWindows' print service (Print Spooler) isn't answering, and this helper prints through it. "
+                "Restart this PC, then start the helper again.\nOK"]
+    finally:
+        p.kill()
+
+
+def test_it_asks_often_enough_to_be_said_to_be_running(tmp_path):
+    """FCC says that a helper it hasn't heard for half a minute may not be running: with 45 seconds between two asks,
+    a helper that ran read so for part of every round."""
+    (tmp_path / "every.ps1").write_text(r"""param([string]$Helper)
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Helper, [ref]$null, [ref]$null)
+$line = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$every' }, $true))[0].Extent.Text
+$got = foreach ($s in 1, 5, 45, $null) { $cfg = [pscustomobject]@{ ask_every_seconds = $s }; . ([scriptblock]::Create($line)); $every }
+$got -join ' '
+""", encoding="ascii")
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "every.ps1"), "-Helper", HELPER],
+                       capture_output=True, text=True, timeout=60)
+    assert r.stdout.split() == ["2", "5", "20", "5"], r.stdout + r.stderr
+
+
 def test_two_starts_at_once_leave_one_helper_and_ask_nothing(alone):  # noqa: F811
     """The first has its name before it can answer: the second said it may be stuck."""
     both = [_start(alone), _start(alone, None, "-Show")]

@@ -129,7 +129,7 @@ catch {
 $fcc = ([string]$cfg.fcc_url).TrimEnd('/')
 $token = [string]$cfg.token
 $printerName = [string]$cfg.printer
-$every = if ($cfg.ask_every_seconds) { [Math]::Max(2, [int]$cfg.ask_every_seconds) } else { 5 }
+$every = if ($cfg.ask_every_seconds) { [Math]::Min(20, [Math]::Max(2, [int]$cfg.ask_every_seconds)) } else { 5 }      # quiet for 30, FCC says it may not be running
 $send = if ($cfg.send) { ([string]$cfg.send).Trim().ToLower() } else { 'driver' }
 $usbDevice = [string]$cfg.usb_device
 $files = ''      # which of FCC's files this helper is, written by the set-up; '' for a copy put here by hand
@@ -155,6 +155,8 @@ $settleS = 1
 # How long a second start waits for the one that runs to show its window, or to be gone, before it
 # asks whether that one is stuck.
 $otherS = 20
+# How long a helper that prints through Windows waits for Windows' print service as it starts.
+$spoolerS = 20
 if ($send -ne 'driver' -and $send -ne 'commands') {
   Stop-Starting "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)." 2
 }
@@ -391,12 +393,23 @@ public static class FccUsbPrint {
 
 $queue = $null
 if ($printerName) {
-  $server = New-Object System.Printing.LocalPrintServer
-  try { $queue = $server.GetPrintQueue($printerName) }
-  catch {
-    if ($send -eq 'driver') { Stop-Starting ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName) 2 }
-    Say ("Windows has no printer named '{0}', so the helper can't see whether Windows is printing on it." -f $printerName)
+  # Windows' print service may be down, or not up yet at log-in. The printer's own commands need none:
+  # that helper goes on (Get-WindowsQueues finds the printer by its USB port once the service is back).
+  $server = $null
+  $until = (Get-Date).AddSeconds($spoolerS)
+  while (-not $server) {
+    try { $server = New-Object System.Printing.LocalPrintServer }
+    catch { if ($send -ne 'driver' -or (Get-Date) -ge $until) { break }; Start-Sleep -Seconds 1 }
   }
+  if ($server) {
+    try { $queue = $server.GetPrintQueue($printerName) }
+    catch {
+      if ($send -eq 'driver') { Stop-Starting ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName) 2 }
+      Say ("Windows has no printer named '{0}', so the helper can't see whether Windows is printing on it." -f $printerName)
+    }
+  } elseif ($send -eq 'driver') {
+    Stop-Starting "Windows' print service (Print Spooler) isn't answering, and this helper prints through it. Restart this PC, then start the helper again." 2
+  } else { Say "Windows' print service isn't answering, so the helper can't see yet whether Windows is printing on its printer." }
 }
 
 # --- the printer ------------------------------------------------------------------

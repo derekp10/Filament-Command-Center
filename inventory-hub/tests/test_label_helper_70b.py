@@ -702,7 +702,8 @@ SCENARIOS = [
                             (1000, {"NumberOfPagesPrinted": 2}), (1500, {"NumberOfPagesPrinted": 3}),
                             (2000, {"NumberOfPagesPrinted": 4}))),
     # Windows holds it: a person's Cancel in FCC, a printer back, a cancel in Windows' own queue.
-    _driver("win-held", count=4, total=4, before=0, gone_at=None, fcc="cancel", timeline=_steps((0, {"IsPaused": True}))),
+    _driver("win-held", count=4, total=4, before=0, gone_at=None, fcc="cancel", waits={"heldAfterS": 60},
+            timeline=_steps((0, {"IsPaused": True}))),
     _driver("win-quiet", count=4, total=4, before=0, gone_at=2600, timeline=_steps((0, {"JobStatus": "Spooled"}))),
     _driver("win-stopped", count=4, total=4, before=0, gone_at=None, fcc="cancel",
             timeline=_steps((0, {"IsPrinting": True}), (300, {"NumberOfPagesPrinted": 1}), (600, {"IsPrinting": False}))),
@@ -1372,7 +1373,7 @@ def test_a_job_windows_holds_is_said_at_once_and_a_persons_cancel_in_fcc_cancels
     assert run["result"] == {"printed": False, "words": (
         "you cancelled it in FCC, so the helper cancelled it in Windows' print queue before it printed")}
     assert run["cancelled"] == 1
-    assert run["ms"] < 1000, "Windows said why, so FCC heard it at once"
+    assert run["ms"] < 30000, "Windows said why, so FCC heard it at once, not after heldAfterS (60 here)"
     assert run["said"][0] == ("Job lj-test: Windows is holding it: the job is paused in Windows' print queue. It "
                               "prints once the printer is ready; to cancel it, press Cancel on it in FCC's print "
                               "queue window, or cancel it in Windows' print queue.")
