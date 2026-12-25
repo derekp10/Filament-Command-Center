@@ -157,6 +157,13 @@
 > Derek's standing ask: *surface this section whenever he asks what's pending, even if he's asked
 > about something else.* He'll get to it; he doesn't know when.
 
+* **⏸️ PENDING DEREK — once Group 70e is on prod: set your PC up again for the label printer, from prod's Settings.** _(Added 2026-12-24.)_
+  In prod's ⚙️ Settings, 🏷️ Label Printers, press Set up another PC… beside Computer room, copy the line, paste it into PowerShell
+  (Start menu, PowerShell, right-click) and press Enter, while no label prints. The label icon by the clock takes the old window's
+  place, and `C:\Users\Derek\FCC label helper\` can then be deleted. Until then the old helper goes on printing as it does now.
+* **⏸️ PENDING DEREK — Windows' firewall lets Python in, from Claude's test of 2026-12-24.** The prompt you approved that evening
+  left two allow rules for `C:\python314\python.exe` (Private and Public networks). Nothing needs them. To take them off: Windows
+  Security, Firewall & network protection, Allow an app through firewall, untick python; or tell Claude to, with your administrator OK.
 * **⏸️ PENDING DEREK — once Group 65 is on prod, the first time a printer drops off the network: read its 📡 line.** _(Group 65 is on prod since 2026-11-30, `7844ae5a`.)_ _(Added 2026-11-23, Derek: "IF there's a follow up here, I'll need to be aware of it to try and remember to keep an eye out for it.")_ Since Group 65.1 FCC says when it loses contact with a printer ("📡 Lost contact with XL …"), and then pings the printer to tell PrusaLink being stuck from the printer being off. Whether prod's container may send a ping is the one thing not checked (dev's can, checked 2026-11-23; Derek expects prod's can too, as nothing on his network blocks it). If that line goes on with "… is on the network, but PrusaLink isn't answering …" or "… doesn't answer at all …", prod can ping: nothing to do. If it says only "Lost contact with …" (with no second sentence), prod's container can't ping: tell Claude (the read-only TrueNAS checks are in the Group 65 task file, "A prod fact"). Nothing breaks either way: without a ping FCC keeps today's words. Claude takes this off once either line is seen.
 * **⏸️ PENDING DEREK — if the Activity Log ever shows "FCC's G-code walk of … came to … against the slicer's …",
   "… uses a slicer tag FCC doesn't know …" or "… without the ';' that makes it a slicer tag …", tell Claude: FCC
