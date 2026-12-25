@@ -148,11 +148,8 @@ public static class FccTray {
     bool back;
     lock (gate) { if (leaving) return; back = asked.WaitOne(0); if (back) { asked.Reset(); changes++; } }
     if (back) Say("Started again before it had stopped, so it runs on.", false);
-    ShowWindow(); shownNow.Set();
+    ShowWindow(); Answer("-shown");
   }
-  // Its answer to a second start is its own event: one an administrator's window made (the set-up
-  // pasted there), this helper, which runs as the person does every day, may not set.
-  static EventWaitHandle shownNow;
 
   // --- its thread --------------------------------------------------------------------------
   static NotifyIcon icon;
@@ -217,7 +214,6 @@ public static class FccTray {
       busyNow = new EventWaitHandle(false, EventResetMode.ManualReset, OwnName(me, "-busy"));
       lock (gate) if (busy) busyNow.Set();
       Hear(OwnName(me, "-quit"), delegate { AskedToQuit(); });
-      shownNow = new EventWaitHandle(false, EventResetMode.AutoReset, signal + "-shown");
       Hear(signal + "-show", delegate { StartedAgain(); });
       if (Unseen) Hear(signal + "-describe", delegate { File.WriteAllText(Path.Combine(folder, "described.txt"), Describe()); Answer("-described"); });
     }
@@ -251,12 +247,10 @@ public static class FccTray {
   // A second copy asks the one that runs to show its window: true when it did, within `ms`.
   public static bool ShowOther(string signalName, int ms) {
     try { Native.AllowSetForegroundWindow(-1); } catch (Exception) { }
-    try {
-      using (var shown = EventWaitHandle.OpenExisting(signalName + "-shown")) {
-        shown.Reset();                                       // an answer nobody waited for
-        return Tell(signalName, "-show") && shown.WaitOne(ms);
-      }
-    } catch (Exception) { return false; }                    // its icon isn't up yet, or it has none
+    using (var shown = new EventWaitHandle(false, EventResetMode.AutoReset, signalName + "-shown")) {
+      if (!Tell(signalName, "-show")) return false;
+      return shown.WaitOne(ms);
+    }
   }
   // The set-up asks the one that runs as `process` to quit, once what it prints is done; false when
   // that one has no icon.

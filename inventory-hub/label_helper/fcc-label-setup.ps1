@@ -517,13 +517,10 @@ try {
   exit 4
 }
 # One set-up at a time. -Over runs in -Update's turn.
-$one = $null
+$one = New-Object Threading.Mutex($false, [FccTray]::SignalFor('set-up', '', ''))
 if (-not $Over) {
   $turn = $false
-  try {
-    $one = New-Object Threading.Mutex($false, [FccTray]::SignalFor('set-up', '', ''))
-    $turn = $one.WaitOne($turnS * 1000)
-  } catch [Threading.AbandonedMutexException] { $turn = $true } catch { }      # an administrator's window has it: not even to be looked at
+  try { $turn = $one.WaitOne($turnS * 1000) } catch [Threading.AbandonedMutexException] { $turn = $true }
   if (-not $turn) {
     Tell 'FCC label helper' 'Another set-up of the label helper is open on this PC. Answer its question first, then run this again. Nothing was changed.'
     exit 1

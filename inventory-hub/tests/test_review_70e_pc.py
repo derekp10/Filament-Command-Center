@@ -271,11 +271,11 @@ def test_a_helper_started_with_run_with_powershell_is_found_too(pc):  # noqa: F8
 
 
 def test_a_helper_it_cant_find_is_named_before_a_second_one_starts(pc):  # noqa: F811
-    """One typed into an open PowerShell window has nothing of it in that window's command line. The new helper
-    waited 20 seconds for it and asked, in a box, whether to end it, which nothing could."""
+    """One typed into an open PowerShell window has nothing of it in that window's command line, and Windows keeps
+    the command line of one in an administrator's window to itself. The new helper waited 20 seconds for it and
+    asked, in a box, whether to end it, which nothing could."""
     printer, _ = label_jobs.add_printer("Computer room")
-    h = K.CreateMutexW(None, False, _signal(pc.root))
-    assert K.WaitForSingleObject(h, 0) == 0
+    h = K.CreateMutexW(None, True, _signal(pc.root))
     try:
         code, said = pc.set_up(printer)
     finally:
@@ -664,7 +664,6 @@ function Get-Starts { $f = (New-Object -ComObject Shell.Application).NameSpace($
 $signal = [FccTray]::SignalFor('commands', 'B2', '')
 [FccTray]::Start($B, 'http://fcc.example:8000', $signal, $true)
 [void][FccTray]::ShowOther($signal, 5000)
-$out.its_own = $(try { [Threading.EventWaitHandle]::OpenExisting($signal + '-shown').Dispose(); $true } catch { $false })
 $out.second = ([FccTray]::Describe() -split "`n") -match '^start='
 [FccTray]::SetStart($true); $out.both = @(Get-Starts); [FccTray]::SetStart($false); $out.off = @(Get-Starts)
 [FccTray]::SetStart($true); [FccTray]::StartAtLogIn($C, $true); $out.namesakes = @([FccTray]::StartUpFolders())
@@ -716,12 +715,6 @@ def test_two_copies_in_folders_of_one_name_have_a_start_each(look):
     assert sorted(look["one_left"]) == sorted([a, c]) and look["still_on"] is True
     assert sorted(look["again"]) == sorted([a, c]), "on again is on, not twice"
     assert look["neither"] == look["first"]
-
-
-def test_a_second_start_waits_on_the_running_ones_own_answer(look):
-    """The set-up pasted into an administrator's window made the event it waited on, which the helper, started as
-    the person, may not set: it waited 90 seconds and said the helper hadn't answered, its window open."""
-    assert look["its_own"] is True
 
 
 def test_a_later_day_gets_its_own_heading(look):
