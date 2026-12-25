@@ -48,7 +48,8 @@ public static class FccTray {
   static readonly string testRoot = (Unseen ? Environment.GetEnvironmentVariable("FCC_LABEL_HELPER_ROOT") : null) ?? "";
 
   // The name one helper goes by on this PC: one runs for one label printer. Its mutex has this name,
-  // and its events this and an ending (fcc-label-helper.ps1's Get-SignalName, the same rule).
+  // and the event by which a second start reaches it this and an ending (fcc-label-helper.ps1's
+  // Get-SignalName, the same rule). The set-up, which finds it as a process, reaches it by that (OwnName).
   public static string SignalFor(string send, string usbDevice, string printerName) {
     send = (send ?? "").Trim(); if (send.Length == 0) send = "driver";
     var id = (send + "|" + usbDevice + "|" + printerName + (testRoot.Length > 0 ? "|" + testRoot : "")).ToLowerInvariant();
@@ -57,6 +58,18 @@ public static class FccTray {
     return b.ToString();
   }
 
+  static string OwnName(int process, string name) { return @"Local\FccLabelHelper-pid-" + process + name; }
+  // Whether no helper goes by `signalName` now.
+  public static bool Free(string signalName) {
+    using (var m = new Mutex(false, signalName)) {
+      try { if (!m.WaitOne(0)) return false; } catch (AbandonedMutexException) { }
+      m.ReleaseMutex();
+      return true;
+    }
+  }
+
+  // Its log's folder, before its icon is up: what stops it from starting is written there too.
+  public static void LogIn(string helperFolder) { folder = helperFolder; }
   public static string LogPath { get { return Path.Combine(folder, "helper.log"); } }
   public static string OldLogPath { get { return Path.Combine(folder, "helper.old.log"); } }
 
@@ -127,6 +140,16 @@ public static class FccTray {
   // Waits up to `ms` for a person's Quit; true once it was asked for.
   public static bool Wait(int ms) { return asked.WaitOne(ms); }
   public static bool Quitting { get { return asked.WaitOne(0); } }
+  // The helper stops now, if it was asked to: from here on it answers no second start, which waits
+  // for its turn instead. Until here one takes the Quit back (StartedAgain).
+  public static bool Leave() { lock (gate) { if (asked.WaitOne(0)) leaving = true; return leaving; } }
+  static bool leaving;
+  static void StartedAgain() {
+    bool back;
+    lock (gate) { if (leaving) return; back = asked.WaitOne(0); if (back) { asked.Reset(); changes++; } }
+    if (back) Say("Started again before it had stopped, so it runs on.", false);
+    ShowWindow(); Answer("-shown");
+  }
 
   // --- its thread --------------------------------------------------------------------------
   static NotifyIcon icon;
@@ -138,11 +161,12 @@ public static class FccTray {
   static readonly Dictionary<string, Icon> icons = new Dictionary<string, Icon>();
   static readonly List<object> held = new List<object>();     // kept from the collector while it runs
   static int drawn = -1;
+  static DateTime drawnOn;                                    // the day: its window's list has days
   static float scale = 1f;
 
   // Brings the icon up. `helperFolder` holds the helper (its log goes there), `fccUrl` is what Open
-  // FCC opens, `signalName` names the events by which a second copy, or the set-up, reaches this one
-  // ("" for none), `show` opens its window at once.
+  // FCC opens, `signalName` names the event by which a second start reaches this one ("" for none),
+  // `show` opens its window at once.
   public static void Start(string helperFolder, string fccUrl, string signalName, bool show) {
     folder = helperFolder; fcc = fccUrl; signal = signalName;
     installed = File.Exists(Path.Combine(folder, "fcc-label-helper.version"));
@@ -186,10 +210,12 @@ public static class FccTray {
     timer.Tick += delegate { Draw(false); };
     timer.Start();
     if (signal.Length > 0) {
-      busyNow = new EventWaitHandle(false, EventResetMode.ManualReset, signal + "-busy");
-      Hear("-show", delegate { ShowWindow(); Answer("-shown"); });
-      Hear("-quit", delegate { AskedToQuit(); });
-      if (Unseen) Hear("-describe", delegate { File.WriteAllText(Path.Combine(folder, "described.txt"), Describe()); Answer("-described"); });
+      int me = Process.GetCurrentProcess().Id;
+      busyNow = new EventWaitHandle(false, EventResetMode.ManualReset, OwnName(me, "-busy"));
+      lock (gate) if (busy) busyNow.Set();
+      Hear(OwnName(me, "-quit"), delegate { AskedToQuit(); });
+      Hear(signal + "-show", delegate { StartedAgain(); });
+      if (Unseen) Hear(signal + "-describe", delegate { File.WriteAllText(Path.Combine(folder, "described.txt"), Describe()); Answer("-described"); });
     }
     if (show) ShowWindow();
     up.Set();
@@ -207,7 +233,7 @@ public static class FccTray {
   }
 
   static void Hear(string name, Action act) {
-    var ev = new EventWaitHandle(false, EventResetMode.AutoReset, signal + name);
+    var ev = new EventWaitHandle(false, EventResetMode.AutoReset, name);
     held.Add(ev);
     held.Add(ThreadPool.RegisterWaitForSingleObject(ev, delegate {
       try { pump.BeginInvoke(act); } catch (Exception) { }
@@ -226,11 +252,12 @@ public static class FccTray {
       return shown.WaitOne(ms);
     }
   }
-  // The set-up asks the one that runs to quit, once a label it is printing is done.
-  public static bool QuitOther(string signalName) { return Tell(signalName, "-quit"); }
+  // The set-up asks the one that runs as `process` to quit, once what it prints is done; false when
+  // that one has no icon.
+  public static bool QuitOther(int process) { return Tell(OwnName(process, ""), "-quit"); }
   // Whether that one prints now.
-  public static bool OtherIsBusy(string signalName) {
-    try { using (var ev = EventWaitHandle.OpenExisting(signalName + "-busy")) return ev.WaitOne(0); } catch (Exception) { return false; }
+  public static bool OtherIsBusy(int process) {
+    try { using (var ev = EventWaitHandle.OpenExisting(OwnName(process, "-busy"))) return ev.WaitOne(0); } catch (Exception) { return false; }
   }
   static bool Tell(string signalName, string name) {
     try { using (var ev = EventWaitHandle.OpenExisting(signalName + name)) { ev.Set(); return true; } }
@@ -241,10 +268,10 @@ public static class FccTray {
   static void Draw(bool all) {
     string m, h, d, p; bool u; Line[] ls;
     lock (gate) {
-      if (!all && changes == drawn) return;
-      drawn = changes; m = mood; h = head; d = detail; p = printer; u = update; ls = lines.ToArray();
+      if (!all && changes == drawn && drawnOn == DateTime.Today) return;
+      drawn = changes; drawnOn = DateTime.Today; m = mood; h = head; d = detail; p = printer; u = update; ls = lines.ToArray();
     }
-    if (asked.WaitOne(0)) { h = "Stopping"; d = busy ? "It stops once the label it is printing is done." : ""; }
+    if (asked.WaitOne(0)) { h = "Stopping"; d = busy ? "It stops once the labels it is printing are done." : ""; }
     icon.Icon = IconFor(m);
     icon.Text = Clip("FCC label helper: " + h, 63);      // Windows' limit
     mName.Text = Clip(Amp(NameOf(p)), 60);
@@ -367,26 +394,63 @@ public static class FccTray {
   }
   public static string StartUpLink { get { return LinkIn("Startup", Environment.SpecialFolder.Startup); } }
   public static string StartMenuLink { get { return LinkIn("Start menu", Environment.SpecialFolder.Programs); } }
+  const string LinkName = "FCC label helper.lnk";
+  static bool Same(string a, string b) { return a.Length > 0 && string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
+  // The folder of the helper a shortcut starts, '' when there is none (or Windows can't read it).
+  public static string FolderOf(string link) {
+    if (!File.Exists(link)) return "";
+    try {
+      var l = (IShellLinkW)new ShellLink(); var b = new StringBuilder(1024);
+      ((System.Runtime.InteropServices.ComTypes.IPersistFile)l).Load(link, 0);
+      l.GetWorkingDirectory(b, b.Capacity);
+      return b.ToString().TrimEnd('\\');
+    } catch (Exception) { return ""; }
+  }
+  // The helpers that start at log-in, by their folders.
+  public static string[] StartUpFolders() {
+    var found = new List<string>();
+    try { foreach (var f in Directory.GetFiles(Path.GetDirectoryName(StartUpLink), "FCC label helper*.lnk")) { var at = FolderOf(f); if (at.Length > 0) found.Add(at); } }
+    catch (IOException) { } catch (UnauthorizedAccessException) { }
+    return found.ToArray();
+  }
+  // The shortcut that starts the helper in `helperFolder` at log-in, or would: "FCC label helper" is
+  // the installed one's, and one from before had it too; a copy put there by hand has a name of its
+  // own, since two label printers on one PC have a copy each (a review: one shortcut stood for both).
+  static string StartUpLinkOf(string helperFolder) {
+    if (File.Exists(Path.Combine(helperFolder, "fcc-label-helper.version")) || Same(FolderOf(StartUpLink), helperFolder)) return StartUpLink;
+    return OwnLink(helperFolder);
+  }
+  static string OwnLink(string helperFolder) {
+    return Path.Combine(Path.GetDirectoryName(StartUpLink), "FCC label helper (" + Path.GetFileName(helperFolder.TrimEnd('\\')) + ").lnk");
+  }
+  // The set-up is about to write the plain name: another helper that has it, and stays, gets its own.
+  public static void KeepStart(string helperFolder) {
+    if (Same(FolderOf(StartUpLink), helperFolder) && !SwitchedOff(StartUpLink)) File.Copy(StartUpLink, OwnLink(helperFolder), true);
+  }
   // Windows keeps a switch of its own for what starts at log-in (its Settings, Apps, Startup): off
   // there is off here, and switched on here it is on there.
-  const string LinkName = "FCC label helper.lnk";
   static string SwitchKey {
     get {
       if (Unseen) return testRoot.Length > 0 ? @"Software\FCC label helper tests\" + Path.GetFileName(testRoot) + @"\Startup" : "";
       return @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
     }
   }
-  static bool SwitchedOff() {
-    try { using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey)) { var v = k == null ? null : k.GetValue(LinkName) as byte[]; return v != null && v.Length > 0 && (v[0] & 1) == 1; } }
+  static bool SwitchedOff(string link) {
+    try { using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey)) { var v = k == null ? null : k.GetValue(Path.GetFileName(link)) as byte[]; return v != null && v.Length > 0 && (v[0] & 1) == 1; } }
     catch (Exception) { return false; }
   }
-  public static bool StartsAtLogIn() { return File.Exists(StartUpLink) && !SwitchedOff(); }
+  public static bool StartsAtLogIn() { return StartsAtLogIn(folder); }
+  public static bool StartsAtLogIn(string helperFolder) {
+    var link = StartUpLinkOf(helperFolder);
+    return Same(FolderOf(link), helperFolder) && !SwitchedOff(link);
+  }
 
   public static void StartAtLogIn(string helperFolder, bool on) {
-    if (!on) { File.Delete(StartUpLink); return; }
-    Directory.CreateDirectory(Path.GetDirectoryName(StartUpLink));
-    Link(StartUpLink, helperFolder, false);
-    if (SwitchedOff()) using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey, true)) k.DeleteValue(LinkName, false);
+    var link = StartUpLinkOf(helperFolder);
+    if (!on) { if (Same(FolderOf(link), helperFolder)) File.Delete(link); return; }
+    Directory.CreateDirectory(Path.GetDirectoryName(link));
+    Link(link, helperFolder, false);
+    if (SwitchedOff(link)) using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey, true)) k.DeleteValue(Path.GetFileName(link), false);
   }
 
   public static void SetStart(bool on) {
@@ -404,8 +468,10 @@ public static class FccTray {
   static string LaunchWords(string helperFolder, bool show) {
     return "\"" + PowerShell + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(helperFolder, "fcc-label-helper.ps1") + "\" -Tray" + (show ? " -Show" : "");
   }
-  public static void Launch(string helperFolder, bool show) {
-    Process.Start(new ProcessStartInfo(conhost, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = Unseen ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
+  public static Process Launch(string helperFolder, bool show) {
+    var exe = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess      // a 32-bit program's System32 is another folder, with no conhost
+      ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Sysnative\conhost.exe") : conhost;
+    return Process.Start(new ProcessStartInfo(exe, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = Unseen ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
   }
 
   // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in. Through
@@ -422,7 +488,11 @@ public static class FccTray {
 
   // The set-up script does what outlives this helper: it removes it, puts the newer one in its place,
   // or ends a stuck one and starts it again.
-  static void SetUp(string what) { SetUp(folder, what); }
+  static void SetUp(string what) {
+    if ((DateTime.Now - setUpAt).TotalSeconds < 3) return;      // a double click is one press
+    setUpAt = DateTime.Now; SetUp(folder, what);
+  }
+  static DateTime setUpAt;
   public static void SetUp(string helperFolder, string what) {
     try {
       var i = new ProcessStartInfo(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(helperFolder, "fcc-label-setup.ps1") + "\" " + what);
@@ -526,6 +596,7 @@ public class HelperWindow : Form {
   readonly PictureBox tag; readonly Label head, detail, title, foot; readonly Panel back; readonly RichTextBox list;
   readonly CheckBox start; readonly Button update, open, quit;
   bool setting; string moodShown = ""; FccTray.Line[] shown = new FccTray.Line[0];
+  DateTime day;                           // the day its list was drawn for: Yesterday is another line's tomorrow
   bool unseen;
 
   public HelperWindow(float scale, bool installed) {
@@ -588,14 +659,15 @@ public class HelperWindow : Form {
     if (mood != moodShown) { var was = tag.Image; tag.Image = FccTray.Tag(N(44), mood); if (was != null) was.Dispose(); moodShown = mood; }
     head.Text = newHead; head.ForeColor = Look.Of(mood);
     if (detail.Text != newDetail || updateOn != newer) { detail.Text = newDetail; updateOn = newer; update.Visible = newer; Place(); }
-    if (lines.Length == shown.Length && (lines.Length == 0 || object.ReferenceEquals(lines[lines.Length - 1], shown[shown.Length - 1]))) return;
-    shown = lines;
+    var today = DateTime.Today;
+    if (day == today && lines.Length == shown.Length && (lines.Length == 0 || object.ReferenceEquals(lines[lines.Length - 1], shown[shown.Length - 1]))) return;
+    shown = lines; day = today;
     list.SuspendLayout(); list.Clear();
-    var day = DateTime.MinValue;
+    var on = DateTime.MinValue;
     foreach (var l in lines) {
-      if (l.At.Date != day) {
-        day = l.At.Date;
-        if (day != DateTime.Today || list.TextLength > 0) Add(NewLine + (day == DateTime.Today ? "Today" : day == DateTime.Today.AddDays(-1) ? "Yesterday" : day.ToString("dddd, MMMM d", CultureInfo.CurrentCulture)), Look.Title);
+      if (l.At.Date != on) {
+        on = l.At.Date;
+        if (on != today || list.TextLength > 0) Add(NewLine + (on == today ? "Today" : on == today.AddDays(-1) ? "Yesterday" : on.ToString("dddd, MMMM d", CultureInfo.CurrentCulture)), Look.Title);
       }
       Add(NewLine + l.At.ToString("t", CultureInfo.CurrentCulture) + "   ", Look.Time); Add(l.Words, l.Warn ? Look.Warn : Look.Text);
     }

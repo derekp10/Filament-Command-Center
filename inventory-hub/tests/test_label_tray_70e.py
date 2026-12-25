@@ -172,13 +172,15 @@ OFF = "stand|off|The label printer is off|Turn it on, and check its USB cable. L
     ("fewer than it was sent", ["busy|False", "say|Printed 1 of 3 labels: the others were taken off FCC's print queue."]),
     ("needs a look", ["stand|look|The label printer needs a look|The cover is open.",
                       "warn|The label printer needs a look: The cover is open."]),
-    ("Windows prints", ["stand|off|Windows is printing on it|The labels wait until Windows has finished.",
+    ("Windows prints", ["stand|off|Windows is printing on it|The labels wait until Windows has finished. If nothing prints, look at the "
+                        "printer's own print queue in Windows.",
                         "say|Windows is printing on the label printer, so the labels wait."]),
     ("FCC silent a moment", []),                                   # an update of FCC restarts it in less
     ("FCC silent", ["stand|look|FCC isn't answering|The helper keeps trying at http://fcc.example:8000. Labels wait there until it answers.",
                     "warn|FCC isn't answering at http://fcc.example:8000. Trying again."]),
     ("FCC back", ["say|FCC is answering again.",
-                  "stand|off|Windows is printing on it|The labels wait until Windows has finished."]),
+                  "stand|off|Windows is printing on it|The labels wait until Windows has finished. If nothing prints, look at the "
+                  "printer's own print queue in Windows."]),
     ("the same files", ["printer|Computer room", "update|False"]),
     ("newer files", ["printer|Computer room", "update|True", "say|FCC has a newer label helper: right-click the icon, then Update it.",
                      "printer|Computer room", "update|True"]),
@@ -218,17 +220,17 @@ $out.before = [FccTray]::Describe()
 $out.shown = [FccTray]::ShowOther($signal, 5000); $out.ready = [FccTray]::Describe()
 [FccTray]::Update($true); [FccTray]::Stand('print', 'Printing', 'Label 1 of 2: #57 and #58'); $out.printing = [FccTray]::Describe()
 [FccTray]::CloseWindow(); $out.closed = ([FccTray]::Describe() -split "`n") -match '^window='
-$out.busy = @([FccTray]::OtherIsBusy($signal)); [FccTray]::Busy($true); $out.busy += [FccTray]::OtherIsBusy($signal)
+$out.busy = @([FccTray]::OtherIsBusy($PID)); [FccTray]::Busy($true); $out.busy += [FccTray]::OtherIsBusy($PID)
 [FccTray]::SetStart($true); $out.start = @([FccTray]::StartsAtLogIn(), [FccTray]::StartUpLink)
 [Question]::Script('Keep it running'); [FccTray]::AskQuit()
-[FccTray]::Busy($false); $out.busy += [FccTray]::OtherIsBusy($signal)
+[FccTray]::Busy($false); $out.busy += [FccTray]::OtherIsBusy($PID)
 $key = 'HKCU:\Software\FCC label helper tests\' + (Split-Path -Leaf $env:FCC_LABEL_HELPER_ROOT) + '\Startup'
 [void](New-Item -Path $key -Force); [void](New-ItemProperty -Path $key -Name 'FCC label helper.lnk' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0)))
 $out.switchedOff = @([FccTray]::StartsAtLogIn()); [FccTray]::SetStart($true); $out.switchedOff += [FccTray]::StartsAtLogIn()
 Remove-Item -Path (Split-Path -Parent $key) -Recurse -Force
 [FccTray]::SetStart($false); [Question]::Script('Keep it running'); [FccTray]::AskQuit(); $out.start += [FccTray]::StartsAtLogIn()
 $out.quitting = @([FccTray]::Quitting)
-[void][FccTray]::QuitOther($signal); $out.quitting += [FccTray]::Wait(5000); $out.stopping = [FccTray]::Describe()
+[void][FccTray]::QuitOther($PID); $out.quitting += [FccTray]::Wait(5000); $out.stopping = [FccTray]::Describe()
 $out.asked = @([Question]::Asked)
 # An error on its own thread, twice (a script has no runspace there), and what it shows after it.
 $pump = [FccTray].GetField('pump', [Reflection.BindingFlags]'NonPublic, Static').GetValue($null)
@@ -255,8 +257,8 @@ def tray(tmp_path_factory):
     (folder / "fcc-label-helper.version").write_text("aaa")
     (root / "tray.ps1").write_text(TRAY_PS, encoding="ascii")
     r = subprocess.run([POWERSHELL, "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(root / "tray.ps1"),
-                        "-Source", SOURCE, "-Folder", str(folder)], capture_output=True, text=True, timeout=90,
-                       env={**os.environ, "FCC_LABEL_HELPER_UNSEEN": "1", "FCC_LABEL_HELPER_ROOT": str(root)})
+                        "-Source", SOURCE, "-Folder", str(folder)], capture_output=True, text=True, timeout=90, encoding="utf-8",
+                       errors="replace", env={**os.environ, "FCC_LABEL_HELPER_UNSEEN": "1", "FCC_LABEL_HELPER_ROOT": str(root)})
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
     got = json.loads((folder / "out.json").read_text(encoding="utf-8"))
     got["folder"], got["root"] = folder, root
@@ -621,8 +623,13 @@ def alone(place):
     srv.shutdown()
 
 
-def _tell(place, name, answer=""):
-    """Sets one of the running helper's events, and waits for its answer when one is named."""
+def _tell(place, name, answer="", pid=None):
+    """Sets one of the running helper's events, and waits for its answer when one is named. `pid`: the
+    set-up's own way to one helper, by its process."""
+    if pid is not None:
+        code, out = place.ps("-Command", f"[void][Threading.EventWaitHandle]::OpenExisting('Local\\FccLabelHelper-pid-{pid}{name}').Set()")
+        assert code == 0, out
+        return
     script = (f"$n = 'Local\\FccLabelHelper-'; $id = ('commands||' + '|' + $env:FCC_LABEL_HELPER_ROOT).ToLowerInvariant(); "
               f"$sha = [Security.Cryptography.SHA1]::Create(); "
               f"$n += -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object {{ $_.ToString('x2') }}); "
@@ -648,7 +655,7 @@ def test_started_twice_it_shows_the_one_that_runs_and_quit_ends_it(alone):
     # A copy put there by hand: no Remove or Update of its own, and the way to start it is its folder's.
     assert not [m for m in now["menu"] if m.startswith(("Remove", "Update"))]
     assert now["foot"].endswith("After Quit, start it again with FCC label helper.cmd, in its folder.")
-    _tell(alone, "-quit")
+    _tell(alone, "-quit", pid=first.pid)
     assert first.wait(20) == 0
     assert [l for l in alone.log() if not l.startswith(". ")] == [
         f"Started. It prints labels for FCC at {alone_url(alone)}.", "The label printer is off. Labels wait in FCC until it's on.", "Stopped."]

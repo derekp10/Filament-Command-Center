@@ -29,7 +29,9 @@
     [void](New-Item -ItemType Directory -Path $folder)
     foreach ($f in $got.files) { [IO.File]::WriteAllBytes((Join-Path $folder $f.name), [Convert]::FromBase64String($f.body)) }
     [IO.File]::WriteAllText((Join-Path $folder 'fcc-label-helper.version'), $got.version)
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $folder 'fcc-label-setup.ps1') -Fcc '{{FCC}}' -Printer '{{PRINTER}}'
+    # From the 32-bit PowerShell (x86) too, in the 64-bit one: Sysnative is Windows' name there for the real System32.
+    $system = Join-Path $env:SystemRoot $(if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'Sysnative')) { 'Sysnative' } else { 'System32' })
+    & "$system\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $folder 'fcc-label-setup.ps1') -Fcc '{{FCC}}' -Printer '{{PRINTER}}'
   } catch {
     Write-Host ("The label helper couldn't be fetched from FCC at {0}, so nothing was changed: {1}" -f '{{FCC}}', $_.Exception.Message) -ForegroundColor Yellow
   } finally {
