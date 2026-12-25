@@ -230,6 +230,10 @@ Remove-Item -Path (Split-Path -Parent $key) -Recurse -Force
 $out.quitting = @([FccTray]::Quitting)
 [void][FccTray]::QuitOther($signal); $out.quitting += [FccTray]::Wait(5000); $out.stopping = [FccTray]::Describe()
 $out.asked = @([Question]::Asked)
+# An error on its own thread, twice (a script has no runspace there), and what it shows after it.
+$pump = [FccTray].GetField('pump', [Reflection.BindingFlags]'NonPublic, Static').GetValue($null)
+[void]$pump.BeginInvoke([Action]{ 1 }); [void]$pump.BeginInvoke([Action]{ 1 })
+$out.trouble = @([FccTray]::Describe(); [IO.File]::ReadAllLines($log) | Where-Object { $_ -like '*met an error*' })
 [FccTray]::SaveIcon((Join-Path $Folder 'FCC label helper.ico'))
 [FccTray]::Link((Join-Path $Folder 'one.lnk'), $Folder, $true); [FccTray]::Link((Join-Path $Folder 'two.lnk'), $Folder, $false)
 # Read back by Windows' own shell: the script host's reader (WScript.Shell) loses letters outside the PC's code page.
@@ -318,6 +322,13 @@ def test_starting_at_log_in_is_a_shortcut_in_the_startup_folder(tray):
     assert one[1].endswith(f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}" -Tray -Show')
     assert two[1].endswith("-Tray"), "at log-in: its icon alone"
     assert one[2] == str(tray["folder"]) and one[3].startswith(str(tray["folder"] / "FCC label helper.ico")) and one[4] == 7
+
+
+def test_an_error_in_its_window_goes_to_its_log_once_and_it_runs_on(tray):
+    """Windows' own box for one would come back at every tick of its timer."""
+    still, *said = tray["trouble"]
+    assert _said(still)["window"] in ("open", "closed"), "it answers after it"
+    assert len(said) == 1 and "  . Its icon or window met an error and went on: " in said[0], said
 
 
 def test_its_icon_file_holds_every_size_windows_shows(tray):

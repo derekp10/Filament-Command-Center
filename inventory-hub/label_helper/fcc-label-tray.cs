@@ -174,6 +174,7 @@ public static class FccTray {
     try { Native.SetCurrentProcessExplicitAppUserModelID("FCC.LabelHelper"); } catch (Exception) { }
     Application.EnableVisualStyles();
     using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
+    Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Trouble(e.Exception); };
     pump = new Control(); pump.CreateControl(); var made = pump.Handle;
     MakeMenu();
     icon = new NotifyIcon { ContextMenuStrip = menu, Text = "FCC label helper" };
@@ -193,6 +194,16 @@ public static class FccTray {
     if (show) ShowWindow();
     up.Set();
     Application.Run();
+  }
+
+  // An error of its icon or window goes to its log, once, and it runs on: Windows' own box for one
+  // would come back at every tick of the timer.
+  static string trouble = "";
+  static void Trouble(Exception e) {
+    var words = e.GetType().Name + ": " + e.Message;
+    if (words == trouble) return;
+    trouble = words;
+    Note("Its icon or window met an error and went on: " + e);
   }
 
   static void Hear(string name, Action act) {
