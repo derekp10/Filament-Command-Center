@@ -46,16 +46,17 @@ carries the label before it to the cutter (test prints, 2026-12-19). Fed and cut
 printing), the closing page came out as a blank piece of its own, one more for each
 stopped job (2026-12-18).
 
-Which pin is which, and which end of a label comes first: Brother's own figures
-disagree (section 2.3.5 puts pin 0 in the last byte of a line, the TIFF figure in the
-first). Two projects tested on a PT-P710BT on 24 mm tape agree once each is read
-whole: pin 0 is the least significant bit of a line's last byte and prints the top
-edge of upright text, and the first raster line is the label's right end as read
-(fjanicki/ptouch's protocol notes, from Brother's SDK and an orientation test label
-on the printer, 2026-10-08). So row 0 of a label's picture (its top) goes to pin 0,
-and its columns go last first. A mix-up on one axis only would print the label
-mirrored, which the first real print shows at once; both axes the other way round
-would print it turned half round, which reads the same once the label is turned.
+Which pin is which, and which end of a label comes first: a label goes out as Brother's own
+driver and P-touch Editor send it, its left end first (as read) and the top of its text on
+pin 127, the most significant bit of a line's first byte (the driver's bytes for a marked
+picture, printed to a file on 2026-12-24; the pins as two projects tested on a PT-P710BT name
+them, Brother's own figures disagreeing). Turned half round (its right end first, the top on
+pin 0: FCC's way until that day) a label reads the same, but it sits otherwise on its piece
+of tape: asked for 2 mm at both ends, this printer leaves about 3 mm at the end that comes out
+first and about 1.4 mm at the other (ten labels measured from Derek's photos, four of them
+printed by Brother's software), so the wider white was on the right, after the words (Derek,
+2026-12-24: "theres a tiny bit of space on the right sides"). Now it is on the left, before
+the code, where a scanner wants it. A mix-up on one axis only would print the label mirrored.
 `decode` reads a stream back into pictures, as the printer lays its dots, and the
 tests hold every label to it.
 
@@ -163,24 +164,25 @@ def _packed_line(line):
 
 def _line_bytes(canvas, x):
     """Column `x` of a label's print area as the 16 bytes of its raster line: row y (0 at
-    the top of upright text) is pin y, pin 0 the least significant bit of the last byte."""
+    the top of upright text) is pin 127 - y, pin 0 the least significant bit of the last
+    byte (the docstring above says why)."""
     bits = canvas.bits
     w = canvas.w
     v = 0
     for y in range(min(canvas.h, PINS)):
         if bits[y * w + x]:
-            v |= 1 << y
+            v |= 1 << (PINS - 1 - y)
     return v.to_bytes(LINE_BYTES, "big")
 
 
 def page_lines(label):
-    """A label's raster lines, in the order they go to the printer (its right end first),
+    """A label's raster lines, in the order they go to the printer (its left end first),
     each a G command with its PackBits data, or Z for a blank line."""
     canvas = label.canvas
     if canvas.h != PINS:
         raise Unprintable(f"A label for this printer is {PINS} dots across, not {canvas.h}.")
     out = []
-    for x in range(canvas.w - 1, -1, -1):
+    for x in range(canvas.w):
         line = _line_bytes(canvas, x)
         if not any(line):
             out.append(ZERO_LINE)
@@ -367,9 +369,9 @@ def decode(stream, strict=False):
     for p in pages:
         if len(p["lines"]) != p["lines_said"]:
             raise ValueError("a page's line count isn't the one its print information said")
-        # The first line is the label's right end: the picture reads them back to front.
-        cols = list(reversed(p["lines"]))
-        p["rows"] = [[(int.from_bytes(c, "big") >> y) & 1 for c in cols] for y in range(PINS)]
+        # The first line is the label's left end, the top of its text on pin 127.
+        cols = [int.from_bytes(c, "big") for c in p["lines"]]
+        p["rows"] = [[(c >> (PINS - 1 - y)) & 1 for c in cols] for y in range(PINS)]
         p["blank"] = not any(any(c) for c in p["lines"])
     return pages
 
