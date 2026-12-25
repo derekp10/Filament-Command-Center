@@ -5,9 +5,9 @@ every command: a job is invalidate, initialize and raster mode; each label a pag
 information for 24 mm tape with its line count, auto cut, no chain printing and high
 resolution, a 2 mm margin, TIFF compression), one raster line per dot along its print area,
 PackBits-compressed or Z when blank; FF between labels and Control-Z after the last. Which pin
-is which and which end comes first are pinned here as the two projects tested on a PT-P710BT
-read them (the module's docstring): row 0 of a picture (the top of upright text) on pin 0,
-the least significant bit of a line's last byte, and its right end as read first.
+is which and which end comes first are pinned here as Brother's own driver sends a label (since
+2026-12-24; the module's docstring says why): its left end first, row 0 of a picture (the top of
+upright text) on pin 127, the most significant bit of a line's first byte.
 
 Every kind of label FCC draws is encoded and read back (`decode`, the printer's own layout)
 to its exact dots. Offline: no printer, no Spoolman, no browser. Nothing is sent anywhere.
@@ -140,27 +140,41 @@ def _raw_lines(stream):
     return page["lines"]
 
 
-def test_the_top_left_dot_is_pin_0_of_the_last_line_sent():
-    """Row 0 (the top of upright text) is pin 0, the least significant bit of a line's last
-    byte; the label's right end goes first, so its left end is the last line sent."""
+def test_the_top_left_dot_is_pin_127_of_the_first_line_sent():
+    """The label's left end goes first, row 0 (the top of upright text) on pin 127, the most
+    significant bit of a line's first byte. Until 2026-12-24 its right end went first, which
+    reads the same but put the printer's wider margin on the label's right (Derek: "theres a
+    tiny bit of space on the right sides")."""
     lines = _raw_lines(LR.job_bytes([_dot_label([(0, 0)])]))
+    assert lines[0] == b"\x80" + bytes(15)
+    assert all(line == bytes(16) for line in lines[1:])
+
+
+def test_the_bottom_right_dot_is_pin_0_of_the_last_line_sent():
+    lines = _raw_lines(LR.job_bytes([_dot_label([(39, 127)])]))
     assert lines[-1] == bytes(15) + b"\x01"
     assert all(line == bytes(16) for line in lines[:-1])
 
 
-def test_the_bottom_right_dot_is_pin_127_of_the_first_line_sent():
-    lines = _raw_lines(LR.job_bytes([_dot_label([(39, 127)])]))
-    assert lines[0] == b"\x80" + bytes(15)
-    assert all(line == bytes(16) for line in lines[1:])
+def test_a_label_goes_out_as_brothers_own_driver_sends_it():
+    """A 632 x 128 picture with a block at its top left corner (60 dots along, 32 across),
+    printed to a file through Brother's Windows driver on 2026-12-24: 632 lines, the block on
+    the first 60, each of them ffffffff and 12 zero bytes. FCC's lines for that picture are the
+    same, so its labels sit on the tape as P-touch's do."""
+    label = _dot_label([(x, y) for x in range(60) for y in range(32)], w=632)
+    lines = _raw_lines(LR.job_bytes([label]))
+    assert len(lines) == 632
+    assert {line.hex() for line in lines[:60]} == {"ffffffff" + "00" * 12}
+    assert not any(any(line) for line in lines[60:])
 
 
 def test_a_blank_line_is_a_z_and_a_drawn_one_a_g():
     stream = LR.job_bytes([_dot_label([(5, 64)], w=8)])
     body = stream[stream.index(b"\x4d\x02") + 2:-1]
-    # Columns 7, 6 blank; column 5 drawn; 4 to 0 blank.
-    line = (1 << 64).to_bytes(16, "big")
+    # Columns 0 to 4 blank; column 5 drawn, its row 64 on pin 63; 6 and 7 blank.
+    line = (1 << 63).to_bytes(16, "big")
     packed = LR._packed_line(line)
-    assert body == b"\x5a\x5a" + b"\x47" + struct.pack("<H", len(packed)) + packed + b"\x5a" * 5
+    assert body == b"\x5a" * 5 + b"\x47" + struct.pack("<H", len(packed)) + packed + b"\x5a\x5a"
 
 
 def test_a_picture_the_printer_cant_take_is_refused_in_words():
