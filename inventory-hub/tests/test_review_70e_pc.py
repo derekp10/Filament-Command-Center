@@ -42,6 +42,8 @@ if os.name == "nt":
     K.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
     K.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
                               wintypes.HANDLE)
+    K.CreateEventW.restype = wintypes.HANDLE
+    K.CreateEventW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR)
     K.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     K.ReleaseMutex.argtypes = K.CloseHandle.argtypes = (wintypes.HANDLE,)
 
@@ -313,6 +315,19 @@ def test_another_label_printers_older_helper_is_asked_about_by_name(pc):  # noqa
     assert f"Ended the helper in {old.folder}." in said and "You can delete that folder" not in said, "never FCC's own copy of the files"
 
 
+def test_a_helper_this_fcc_refuses_is_no_question(pc):  # noqa: F811
+    """Its label printer is set up on another PC now, so "The label helper on this PC prints for the Office
+    printer in FCC" was false. It goes, and that printer stays with the PC that has it."""
+    office, _ = label_jobs.add_printer("Office")
+    shed, _ = label_jobs.add_printer("Shed")
+    old = _by_hand(pc, fcc_url=pc.fcc.url, token=office["token"], label_printer=office["id"], label_printer_name="Office", **OLD_SETTINGS)
+    label_jobs.claim(office["id"], "OTHER-PC")
+    _until(lambda: len(pc.running()) == 1)
+    code, said = pc.set_up(shed)
+    assert code == 0 and pc.asked() == [] and _ended(old), said
+    assert _name_of(office["id"])["pc"] == "OTHER-PC" and pc.settings()["label_printer"] == shed["id"]
+
+
 def test_two_label_printers_helpers_leave_each_other_alone(pc):  # noqa: F811
     """What must stay: a copy by hand that names another USB device, its log-in start included."""
     printer, _ = label_jobs.add_printer("Computer room")
@@ -326,6 +341,37 @@ def test_two_label_printers_helpers_leave_each_other_alone(pc):  # noqa: F811
     assert _ended(first) and other.poll() is None
     assert sorted(os.listdir(pc.root / "Startup")) == ["FCC label helper (another printer).lnk", "FCC label helper.lnk"], \
         "the other one still starts at log-in, by a shortcut of its own"
+
+
+def test_a_set_up_cut_short_while_it_waits_leaves_a_helper_for_the_next_log_in(pc):  # noqa: F811
+    """It waits for the older helper's print to end, and the power goes, or the person closes its window. The
+    new helper, its settings and its start at log-in are there by then (they came after the older one's end)."""
+    printer, _ = label_jobs.add_printer("Computer room")
+    old = _by_hand(pc, fcc_url=pc.fcc.url, token=printer["token"], **OLD_SETTINGS)
+    (pc.root / "Startup").mkdir()
+    link = pc.root / "Startup" / "FCC label helper.lnk"
+    _make_link(pc, link, old.folder)
+    _until(lambda: len(pc.running()) == 1)
+    name = f"Local\\FccLabelHelper-pid-{old.pid}"       # stands for its icon: it hears the Quit, and prints on
+    asked, busy = K.CreateEventW(None, False, False, name + "-quit"), K.CreateEventW(None, True, True, name + "-busy")
+    p = subprocess.Popen([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(pc.fcc.served / "fcc-label-setup.ps1"),
+                          "-Fcc", pc.fcc.url, "-Printer", printer["id"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         encoding="utf-8", errors="replace", env=pc.env, cwd=str(pc.root))
+    late = threading.Timer(90, p.kill)
+    late.start()
+    try:
+        waits = next((l for l in p.stdout if "printing" in l), "")
+        assert waits.strip() == "The helper that runs now is printing: this goes on once it is done."
+        assert str(pc.folder).encode("utf-16-le") in link.read_bytes(), "at the next log-in the new one starts"
+        assert pc.settings()["token"] == _row()["token"] and set(PROGRAM) <= set(os.listdir(pc.folder))
+        assert old.poll() is None
+    finally:
+        old.kill()
+        rest = p.stdout.read()
+        late.cancel()
+        K.CloseHandle(asked), K.CloseHandle(busy)
+    assert p.wait(30) == 0 and "Done: its window is open" in rest, rest
+    assert os.listdir(pc.root / "Startup") == [link.name] and len(pc.running()) == 1
 
 
 # --- a set-up that can't go on, or finds another -------------------------------------------------------------
@@ -439,7 +485,8 @@ def test_whatever_stops_it_before_its_icon_shows_is_said(alone):  # noqa: F811
     helper.write_bytes(helper.read_bytes().replace(b"if ($Tray) { Enter-OnlyHelper }", b"if ($Tray) { Enter-OnlyHelper }\r\n[Newer]::Hello()"))
     assert _start(alone).wait(40) == 5
     title, words, _ = alone.asked()[0].split("\n")
-    assert title == "The label helper can't start" and "[Newer]" in words and words.endswith("helper.log, in its folder, has this too.")
+    assert title == "The label helper can't start" and "[Newer]" in words
+    assert words.endswith("Set this PC up again from FCC's Settings, Label Printers. helper.log, in its folder, has this too.")
     assert [l for l in alone.log() if l.startswith("! ") and "[Newer]" in l]
 
 

@@ -50,9 +50,9 @@ when it is running already, so you never have to hunt for the icon.
 
 - **FCC has a newer helper:** the icon's menu and window offer **Update it**. Nothing updates by
   itself. An older helper goes on printing.
-- **The label printer moves to another PC:** in FCC's Settings, press **Set up another PC…** beside
-  it, and follow the same steps on the new PC. The helper on the old one stops printing for it and
-  says so; right-click its icon there and choose **Remove it from this PC…**.
+- **The label printer moves to another PC:** in FCC's Settings, press **Set up its PC…** beside it,
+  and follow the same steps on the new PC. The helper on the old one stops printing for it and says
+  so; right-click its icon there and choose **Remove it from this PC…**.
 - **The label printer goes:** **Remove it from this PC…**, then **Remove…** beside it in FCC's
   Settings. P-touch Editor can still print the CSV files FCC writes (📄 Export in 🛒 Queue).
 
@@ -72,10 +72,13 @@ sends them straight to the printer over USB.
 - **It never guesses.** A label the printer didn't confirm is one FCC asks you about. If the printer
   stopped with a label inside it, FCC says so: open its cover and take it out.
 - **No tape, the cover open, the wrong tape:** it takes no job, and FCC says why.
+- **A print you start in Windows goes first,** from P-touch Editor, say: the helper waits until
+  Windows has finished with the label printer. Other printers on the PC are left alone.
 
 ## When something is wrong
 
 - **It didn't start, or something odd happened:** `helper.log`, in its folder, has everything it did.
+  Pasting the line from FCC's Settings again puts everything back in its place.
 - **"FCC isn't answering":** open FCC in a browser on that PC. If it opens at another address than
   the one the helper says, set the helper up again from there.
 - **"FCC doesn't know this helper":** its printer was set up on another PC, given a new token, or
@@ -97,17 +100,17 @@ Windows driver.
    - `fcc_url`: FCC's address, as you open it in your browser.
    - `token`: the label printer's token, from FCC's Settings, **Set it up by hand…**.
    - `send`: `commands` (straight to the printer over USB) or `driver` (through its Windows driver).
-   - `usb_device`: with two Brother printers plugged in, which one: any part of its device path the
-     other's doesn't share. `-Check` lists the paths.
+   - `usb_device`: with two Brother label printers plugged in, which one: any part of its device path
+     the other's doesn't share. `-Check` lists the paths.
    - `printer`: the printer's name in Windows' Printers & scanners. `driver` needs it. With
-     `commands` it is optional, and then a print you start in Windows goes first.
+     `commands` leave it out: the helper finds it by the USB port.
    - `ask_every_seconds`: how often it asks FCC for work.
 
    The file holds the token, so git never keeps it.
 3. Check it, printing nothing:
    `powershell -NoProfile -ExecutionPolicy Bypass -File fcc-label-helper.ps1 -Check`
-4. Double-click `FCC label helper.cmd`. Its window has **Start when I log in**. To update a copy like
-   this one, copy the newer files over it.
+4. Double-click `FCC label helper.cmd`. Its window has **Start when I log in**, for this copy alone. To
+   update a copy like this one, copy the newer files over it.
 
 Through the Windows driver a job goes to Windows whole: FCC can't leave labels out of it once it
 prints, a Cancel may come too late, and its labels leave the print queue together. When Windows holds

@@ -305,7 +305,8 @@ function Get-Kept($cfg) {
 
 function Confirm-Going($one, [string]$at) {
   # A person says whether this set-up may take the place of a helper that prints for something else, or
-  # one it can't place. Two helpers on one label printer would spoil each other's labels.
+  # one it can't place. Two helpers on one label printer would spoil each other's labels. One this FCC
+  # gives no labels any more is no question.
   $wait = " If it is printing now, wait until it's done."
   $leave = 'Leave it as it is'
   $title = ''
@@ -315,13 +316,12 @@ function Confirm-Going($one, [string]$at) {
     $what = if ($one.folder) { "The label helper in {0} runs, but its settings can't be read, so" -f $one.folder } else { 'A label helper started by hand runs in a PowerShell window on this PC, and' }
     $words = "$what the set-up can't tell which label printer it prints on. Two helpers on one label printer spoil each other's labels, so it has to end first.$wait"
     $yes = 'End it'
-  } elseif ($one.who -or ([string]$one.cfg.fcc_url).TrimEnd('/') -eq $at) {
-    $name = if ($one.who) { [string]$one.who.name } else { [string]$one.cfg.label_printer_name }
-    if (-not $one.who -and (-not $one.cfg.label_printer -or [string]$one.cfg.label_printer -eq $Printer)) { return }      # FCC gives it no labels any more
+  } elseif ($one.who) {
     $title = 'Set this PC up for another label printer?'
-    $words = "The label helper on this PC prints for {0} in FCC. From now on it would print for the one you picked in FCC instead.$wait" -f $(if ($name) { Get-The $name } else { 'another label printer' })
+    $words = "The label helper on this PC prints for {0} in FCC. From now on it would print for the one you picked in FCC instead.$wait" -f (Get-The ([string]$one.who.name))
     $yes = 'Set it up'
-  } else {
+  } elseif (([string]$one.cfg.fcc_url).TrimEnd('/') -eq $at) { return }
+  else {
     $title = 'Switch this PC to this FCC?'
     $words = "The label helper on this PC prints labels for the FCC at {0}. One helper prints for one FCC, so from now on it would print for the FCC at {1} instead.$wait" -f ([string]$one.cfg.fcc_url).TrimEnd('/'), $at
     $yes = 'Switch it'
@@ -357,6 +357,18 @@ function Install-Helper {
     if (-not $got.printer) { Stop-SetUp ([string]$got.msg) }
   } catch { Clear-Newer; if ($new) { Remove-Empty }; throw }
   Say ("  Setting this PC up for {0}, for the FCC at {1}." -f (Get-The ([string]$got.printer.name)), $at)
+  # On the disk first: the helper that runs has read its own settings and files, and goes on until these are there.
+  $now = [ordered]@{ fcc_url = $at; token = [string]$got.printer.token; label_printer = [string]$got.printer.id; label_printer_name = [string]$got.printer.name }
+  foreach ($k in $values.Keys) { $now[$k] = $values[$k] }
+  try { Write-File 'fcc-label-helper.json' (($now | ConvertTo-Json) + "`r`n") }
+  catch { Stop-SetUp ("FCC gave this PC the label printer, but Windows didn't let the set-up write the helper's settings ({0}), so it can't print yet. Run this again in a few minutes." -f $_.Exception.GetBaseException().Message) }
+  $held = Switch-Program
+  if ($held -and -not (Test-Path -LiteralPath (Join-Path $folder 'fcc-label-helper.version'))) { Stop-SetUp ("Windows didn't let the set-up write {0}. Run this again in a few minutes." -f $held) }
+  # Its places in Windows before the older ones go: cut short here, this PC still starts one at log-in.
+  $entries = Write-Entries
+  foreach ($h in $all) { if ($going -notcontains $h -and $h.folder) { try { [FccTray]::KeepStart($h.folder) } catch { } } }
+  $login = ''
+  try { [FccTray]::StartAtLogIn($folder, $true) } catch { $login = $_.Exception.Message }
   foreach ($h in $going) {
     Stop-Running $h
     if ($h.folder -and $h.folder -ne $folder) {
@@ -371,21 +383,13 @@ function Install-Helper {
       if ($where) { try { [void](Invoke-Fcc $where '/api/label_jobs/goodbye' @{ pc = [string]$env:COMPUTERNAME } ([string]$h.cfg.token) 6) } catch { } }
     }
   }
-  $now = [ordered]@{ fcc_url = $at; token = [string]$got.printer.token; label_printer = [string]$got.printer.id; label_printer_name = [string]$got.printer.name }
-  foreach ($k in $values.Keys) { $now[$k] = $values[$k] }
-  Write-File 'fcc-label-helper.json' (($now | ConvertTo-Json) + "`r`n")
-  $held = Switch-Program
-  if ($held -and -not (Test-Path -LiteralPath (Join-Path $folder 'fcc-label-helper.version'))) { Stop-SetUp ("Windows didn't let the set-up write {0}. Run this again in a few minutes." -f $held) }
-  $entries = Write-Entries
-  foreach ($h in $all) { if ($going -notcontains $h -and $h.folder) { try { [FccTray]::KeepStart($h.folder) } catch { } } }
-  $login = ''
-  try { [FccTray]::StartAtLogIn($folder, $true) } catch { $login = $_.Exception.Message }
   Say ("  The helper is in {0}." -f $folder)
   if (-not $entries -and -not $login) { Say '  It is in the Start menu as FCC label helper, and it starts when you log in.' }
   elseif ($entries) { Say ("  Windows didn't let the set-up add it to the Start menu and the list of apps ({0})." -f $entries) 'Yellow' }
   if ($login) { Say ("  Windows didn't let it start when you log in ({0})." -f $login) 'Yellow' }
   if ($held) { Say ("  Another program is using {0}, so the helper's older files stay for now: choose Update it from its icon in a few minutes." -f $held) 'Yellow' }
   if ($got.warning) { Say ("  {0}" -f $got.warning) 'Yellow' }
+  Say '  Starting it now.'
   $how = Start-Helper ([pscustomobject]$now)
   if ($how -eq 'up') {
     Say "Done: its window is open, and its label icon is by the clock. If you don't see the icon, press the ^ there and drag it beside the clock." 'Green'
@@ -458,7 +462,9 @@ function Restart-Helper {
   # One the set-up can't place (started inside its folder, or its settings can't be read) may be it.
   foreach ($h in $all) { if (-not $h.cfg -and -not [FccTray]::Free($signal)) { Stop-Running $h -Now } }
   if (-not [FccTray]::Free($signal)) { Stop-SetUp ("The one that runs was started by hand in a PowerShell window, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt) }
-  if ((Start-Helper $cfg) -eq 'ended') { Stop-SetUp ('The label helper did not start again. O' + $startIt + $logSays) }
+  $how = Start-Helper $cfg
+  if ($how -eq 'slow') { Stop-SetUp ('The label helper was ended and is starting again.' + $slowWords) }
+  if ($how -ne 'up') { Stop-SetUp ('The label helper did not start again. O' + $startIt + $logSays) }
 }
 
 # --- taking it off -------------------------------------------------------------------

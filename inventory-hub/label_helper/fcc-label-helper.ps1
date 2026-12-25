@@ -80,7 +80,7 @@ function Stop-Starting([string]$words, [int]$code) {
 # word. (Its rounds catch their own.)
 trap {
   if (-not $Tray -or -not ('FccTray' -as [type])) { break }
-  Stop-Starting ("Something went wrong as it started: {0} helper.log, in its folder, has this too." -f ($_.Exception.GetBaseException().Message.Trim() -replace '[^.!?]$', '$0.')) 5
+  Stop-Starting ("Something went wrong as it started: {0} Set this PC up again from FCC's Settings, Label Printers. helper.log, in its folder, has this too." -f ($_.Exception.GetBaseException().Message.Trim() -replace '[^.!?]$', '$0.')) 5
 }
 
 # How it stands, for its icon and window (-Tray). $stood is the last one it stood at while not
@@ -1180,10 +1180,10 @@ function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
 $pendingReports = New-Object System.Collections.ArrayList   # reports FCC hasn't heard yet
 $settleUntil = [DateTime]::MinValue                         # no status request before this
 
-function Send-Reports {
+function Send-Reports([int]$seconds = 60) {
   while ($pendingReports.Count -gt 0) {
     $r = $pendingReports[0]
-    try { [void](Invoke-Fcc ("/api/label_jobs/{0}/report" -f $r.id) $r.body) }
+    try { [void](Invoke-Fcc ("/api/label_jobs/{0}/report" -f $r.id) $r.body $seconds) }
     catch {
       $words = [string]$_
       if ($words -like "FCC didn't answer*") { return $false }                 # try again later
@@ -1516,8 +1516,8 @@ while ($true) {
   if ($Tray) { [void][FccTray]::Wait($every * 1000) } else { Start-Sleep -Seconds $every }
 }
 if ($Tray) {
-  # Quit: FCC hears a report it hasn't yet, and the icon goes.
-  try { [void](Send-Reports) } catch { }
+  # Quit: FCC hears a report it hasn't yet, and the icon goes. Soon: a second start waits for its name.
+  try { [void](Send-Reports 10) } catch { }
   [FccTray]::Say('Stopped.', $false)
   [FccTray]::Stop()
 }

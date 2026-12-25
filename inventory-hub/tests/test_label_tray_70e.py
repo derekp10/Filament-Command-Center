@@ -443,6 +443,7 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
         f"Setting this PC up for the Computer room printer, for the FCC at {fcc.url}.",
         f"The helper is in {place.folder}.",
         "It is in the Start menu as FCC label helper, and it starts when you log in.",
+        "Starting it now.",
         "Done: its window is open, and its label icon is by the clock. If you don't see the icon, press the ^ there and drag it "
         "beside the clock."]
     assert sorted(os.listdir(place.folder)) == ["FCC label helper.ico", "fcc-label-helper.json", "fcc-label-helper.ps1",
@@ -523,12 +524,13 @@ def test_nothing_changes_until_a_person_says_so(place, fcc):
         f"Switch this PC to this FCC?\nThe label helper on this PC prints labels for the FCC at http://other.example:8000. One helper prints "
         f"for one FCC, so from now on it would print for the FCC at {fcc.url} instead. If it is printing now, wait until it's done.\n"
         f"Switch it / Leave it as it is")
-    file.write_text(json.dumps({"fcc_url": fcc.url, "token": "t", "send": "commands", "label_printer": "lp-other",
+    office, _ = label_jobs.add_printer("Office")
+    file.write_text(json.dumps({"fcc_url": fcc.url, "token": office["token"], "send": "commands", "label_printer": office["id"],
                                 "label_printer_name": "Office"}), encoding="utf-8")
     code, said = place.script(set_up, *args, answers=["Leave it as it is"])
     assert code == 1 and place.asked()[-1].startswith("Set this PC up for another label printer?\nThe label helper on this PC prints for the "
                                                       "Office printer in FCC.")
-    assert json.loads(file.read_text(encoding="utf-8"))["token"] == "t" and _row()["token"] == den["token"]
+    assert json.loads(file.read_text(encoding="utf-8"))["token"] == office["token"] and _row()["token"] == den["token"]
     assert os.listdir(place.folder) == ["fcc-label-helper.json"] and place.running() == {}
 
 
