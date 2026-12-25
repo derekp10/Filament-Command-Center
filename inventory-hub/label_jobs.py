@@ -2235,14 +2235,15 @@ def _one_size_for_the_driver(job, labels):
     return mine
 
 
-def hello(printer, says=""):
+def hello(printer, says="", look=False):
     """The helper of this printer says it is there, without taking a job: `says` is why
     its printer isn't ready ("it is off or unplugged"), '' when it is. Answers how many
-    jobs wait for it."""
+    jobs wait for it. `look`: only that, for one that isn't the helper."""
     with _LOCK:
         _ready("jobs")
-        _SEEN[printer["id"]] = _now()
-        _HELPER_SAYS[printer["id"]] = _clean_words(says)
+        if not look:
+            _SEEN[printer["id"]] = _now()
+            _HELPER_SAYS[printer["id"]] = _clean_words(says)
         _sweep()
         return sum(1 for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting")
 

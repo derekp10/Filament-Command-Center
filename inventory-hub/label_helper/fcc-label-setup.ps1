@@ -83,9 +83,9 @@ function Invoke-Fcc([string]$at, [string]$path, $body, [string]$token = '', [int
 function Get-Who([string]$at, $cfg) {
   # The label printer the FCC at `at` gave this helper's token for, its id and name; $null for one it
   # doesn't take (another FCC's, or a printer's older one). Whatever address the helper's settings
-  # have for FCC: one FCC has several names.
+  # have for FCC: one FCC has several names. A look: FCC doesn't take this for the helper itself.
   if (-not $cfg -or -not $cfg.token) { return $null }
-  return (Invoke-Fcc $at '/api/label_jobs/hello' @{ printer_says = '' } ([string]$cfg.token)).printer
+  return (Invoke-Fcc $at '/api/label_jobs/hello' @{ look = $true } ([string]$cfg.token)).printer
 }
 
 function Get-Claim([string]$at, [bool]$sure) {
@@ -476,9 +476,7 @@ function Remove-Helper {
   # What goes with it, by FCC's own word: a helper FCC no longer gives labels to loses nothing.
   $o = $null
   $at = if ($cfg) { ([string]$cfg.fcc_url).TrimEnd('/') } else { '' }
-  $files = ''
-  try { $files = ([string](Get-Content -Raw -LiteralPath (Join-Path $folder 'fcc-label-helper.version') -ErrorAction Stop)).Trim() } catch { }
-  if ($at -and $cfg.token) { try { $o = Invoke-Fcc $at '/api/label_jobs/hello' @{ printer_says = ''; pc = [string]$env:COMPUTERNAME; files = $files } ([string]$cfg.token) 6 } catch { } }
+  if ($at -and $cfg.token) { try { $o = Invoke-Fcc $at '/api/label_jobs/hello' @{ look = $true; pc = [string]$env:COMPUTERNAME } ([string]$cfg.token) 6 } catch { } }
   $words = if ($o -and $o.printer) { "Labels you print$for $wait" }
     elseif ($o -and $o.error -eq 'bad_token') { "{0} Taking it off this PC loses nothing." -f (([string]$o.msg) -replace " (Set this PC up again|Set a PC up again) from FCC's Settings, Label Printers\.$", '') }
     else { "FCC isn't answering now, so the set-up can't tell whether it still sends this PC labels. If it does, labels you print$for " + $wait.Substring(5) }

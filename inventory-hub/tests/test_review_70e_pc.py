@@ -306,7 +306,8 @@ def test_another_label_printers_older_helper_is_asked_about_by_name(pc):  # noqa
     assert pc.asked() == ["Set this PC up for another label printer?\nThe label helper on this PC prints for the Office printer in FCC. "
                           "From now on it would print for the one you picked in FCC instead. If it is printing now, wait until it's done.\n"
                           "Set it up / Leave it as it is"]
-    assert _name_of(office["id"])["token"] == office["token"]
+    row = _name_of(office["id"])
+    assert row["token"] == office["token"] and row["seen_at"] is None, "asked whose it is, FCC doesn't take the set-up for its helper"
     code, said = pc.set_up(shed, "Set it up")
     assert code == 0 and _ended(old), said
     row = _name_of(office["id"])
@@ -469,6 +470,14 @@ def test_a_helper_that_cant_read_its_settings_says_so(alone, state):  # noqa: F8
     assert title == "The label helper can't start" and words.startswith(f"Its settings can't be read ({file}): ")
     assert words.endswith("Put that file right, or set this PC up again from FCC's Settings, Label Printers.")
     assert [l for l in alone.log() if l.startswith("! ") and "Its settings can't be read" in l]
+
+
+def test_a_check_by_hand_changes_nothing_in_fcc(alone):  # noqa: F811
+    """Before the helper is ever started: the check looks, and isn't the helper that runs."""
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(alone.folder / "fcc-label-helper.ps1"), "-Check"],
+                       env=alone.env, capture_output=True, encoding="utf-8", errors="replace", timeout=90)
+    assert r.returncode == 0 and "FCC knows this helper as the label printer 'Computer room'" in r.stdout, r.stdout + r.stderr
+    assert [(path, body.get("look")) for path, body in alone.heard] == [("/api/label_jobs/hello", True)]
 
 
 def test_settings_another_program_holds_are_waited_for(alone):  # noqa: F811

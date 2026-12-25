@@ -69,6 +69,24 @@ def test_fcc_keeps_why_no_helper_has_asked_with_the_printers_token(client, clock
     assert row()["waits"] == "removed" and row()["pc"] == ""
 
 
+def test_a_look_says_whose_the_token_is_and_changes_nothing(client, clock):  # noqa: F811
+    """The set-up asks FCC whose helper it found, and a check by hand asks whether FCC knows its token. Each
+    counted as the helper itself: Settings said "Its helper is running" for a minute, with none there."""
+    pid = _add(client)["id"]
+    token = _claim(client, pid, "STUDY-PC").get_json()["printer"]["token"]
+    before = _row(client, pid)
+    clock["t"] += 5
+    said = _ask(client, token, look=True, printer_says="it is off or unplugged", pc="DEN-PC", files="bbb")
+    assert said.status_code == 200 and said.get_json()["printer"] == {"id": pid, "name": "Computer room"}
+    assert said.get_json()["waiting"] == 0 and _row(client, pid) == before and before["seen_at"] is None
+    said = _ask(client, token, look=True, printer_says="", printer_status="80204230" + "00" * 28).get_json()
+    assert "printer_ok" in said and "printer_says" in said, "the check by hand reads FCC's words for its printer's status"
+    assert _row(client, pid) == before
+    assert _ask(client, "x" * 24, look=True).get_json()["error"] == "bad_token"
+    _ask(client, token, printer_says="", pc="STUDY-PC", files="aaa")
+    assert _row(client, pid)["seen_at"] == clock["t"], "the helper's own word still counts"
+
+
 def test_a_list_from_before_says_nothing_of_it(client):  # noqa: F811
     """Prod's own list, the day this lands: its printer has printed for days."""
     p = _add(client)

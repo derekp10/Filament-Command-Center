@@ -66,9 +66,9 @@ def _not_saved(saved):
             "restarts. The server log (hub.log) says why.")
 
 
-def _helper(names_itself=False):
+def _helper(names_itself=False, look=False):
     """The printer whose token the request carries, or Refused (401 / 403). `names_itself`: one of
-    the two asks that say which helper it is (`pc`, `files`)."""
+    the two asks that say which helper it is (`pc`, `files`). `look`: not the helper that runs."""
     auth = request.headers.get('Authorization', '')
     token = auth[7:].strip() if auth[:7].lower() == 'bearer ' else ''
     if not token:
@@ -78,7 +78,8 @@ def _helper(names_itself=False):
     printer = label_jobs.printer_for_token(token)
     if printer is None:
         raise label_jobs.Refused('bad_token', _why_refused(label_jobs.refused_token(token)), 403)
-    label_jobs.heard(printer, _body() if names_itself else None)
+    if not look:
+        label_jobs.heard(printer, _body() if names_itself else None)
     return printer
 
 
@@ -493,19 +494,23 @@ def api_label_jobs_hello():
     """A helper says it is there without taking a job: {printer_says: why its printer
     isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait.
     A go-between that sends the printer's own commands may send `printer_status` (its 32
-    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`."""
+    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`.
+    `look: true` asks the same without being the helper that runs (the set-up, asking whose
+    helper it found; a check by hand): FCC keeps nothing of it (the review of Group 70e:
+    Settings said "Its helper is running" for a minute after each)."""
+    body = _body()
+    look = body.get('look') is True
     try:
-        printer = _helper(names_itself=True)
+        printer = _helper(names_itself=True, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
-    body = _body()
     says = body.get('printer_says')
     says = says if isinstance(says, str) else ""
     said = _status_said(body)
     if said is not None and not said[0]:
         says = said[1]
     try:
-        waiting = label_jobs.hello(printer, says)
+        waiting = label_jobs.hello(printer, says, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
     extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}

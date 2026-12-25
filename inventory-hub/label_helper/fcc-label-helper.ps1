@@ -1421,7 +1421,7 @@ if ($Check -and $send -eq 'commands') {
   if (-not $problem) { $problem = Get-QueueBusy }
   if ($problem) { Say ("The printer: {0}" -f $problem) }
   try {
-    $body = @{ printer_says = $problem }
+    $body = @{ printer_says = $problem; look = $true }      # a look: this isn't the helper that runs
     if ($hex) { $body.printer_status = $hex }
     $hello = Invoke-Fcc '/api/label_jobs/hello' $body
     if ($hex) { Say ("FCC reads its status as: {0}" -f $(if ($hello.printer_ok) { 'ready' } else { $hello.printer_says })) }
@@ -1441,7 +1441,7 @@ if ($Check) {
     Say ("The driver's page for {0}: {1}" -f $size[1], $(if ($p) { $p } else { 'fits' }))
   }
   try {
-    $hello = Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem }
+    $hello = Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem; look = $true }
     Say ("FCC knows this helper as the label printer '{0}'; jobs waiting for it: {1}" -f $hello.printer.name, $hello.waiting)
   } catch { Say ("FCC: {0}" -f $_) }
   Say 'Nothing was printed.'
