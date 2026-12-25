@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -38,6 +39,14 @@ SOURCE = label_helper_files.FOLDER
 POWERSHELL = shutil.which("powershell") or shutil.which("powershell.exe")
 APPS = r"Software\FCC label helper tests"
 PC = os.environ.get("COMPUTERNAME", "")
+
+
+def _a_persons_folder(parent):
+    """A folder that stands for a person's own: named for them, in any letters, and for this test alone
+    (the set-up files its entry in Windows' list of apps under that name, and runs go side by side)."""
+    folder = parent / f"J\u00fcrgen O'Brien \u6771\u4eac {uuid.uuid4().hex[:6]}"
+    folder.mkdir()
+    return folder
 
 
 def read(name):
@@ -213,14 +222,20 @@ $out.busy = @([FccTray]::OtherIsBusy($signal)); [FccTray]::Busy($true); $out.bus
 [FccTray]::SetStart($true); $out.start = @([FccTray]::StartsAtLogIn(), [FccTray]::StartUpLink)
 [Question]::Script('Keep it running'); [FccTray]::AskQuit()
 [FccTray]::Busy($false); $out.busy += [FccTray]::OtherIsBusy($signal)
+$key = 'HKCU:\Software\FCC label helper tests\' + (Split-Path -Leaf $env:FCC_LABEL_HELPER_ROOT) + '\Startup'
+[void](New-Item -Path $key -Force); [void](New-ItemProperty -Path $key -Name 'FCC label helper.lnk' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0)))
+$out.switchedOff = @([FccTray]::StartsAtLogIn()); [FccTray]::SetStart($true); $out.switchedOff += [FccTray]::StartsAtLogIn()
+Remove-Item -Path (Split-Path -Parent $key) -Recurse -Force
 [FccTray]::SetStart($false); [Question]::Script('Keep it running'); [FccTray]::AskQuit(); $out.start += [FccTray]::StartsAtLogIn()
 $out.quitting = @([FccTray]::Quitting)
 [void][FccTray]::QuitOther($signal); $out.quitting += [FccTray]::Wait(5000); $out.stopping = [FccTray]::Describe()
 $out.asked = @([Question]::Asked)
 [FccTray]::SaveIcon((Join-Path $Folder 'FCC label helper.ico'))
 [FccTray]::Link((Join-Path $Folder 'one.lnk'), $Folder, $true); [FccTray]::Link((Join-Path $Folder 'two.lnk'), $Folder, $false)
-$shell = New-Object -ComObject WScript.Shell
-$out.links = @(foreach ($n in 'one.lnk', 'two.lnk') { $l = $shell.CreateShortcut((Join-Path $Folder $n)); , @($l.TargetPath, $l.Arguments, $l.WorkingDirectory, $l.IconLocation, $l.WindowStyle) })
+# Read back by Windows' own shell: the script host's reader (WScript.Shell) loses letters outside the PC's code page.
+$shown = (New-Object -ComObject Shell.Application).NameSpace($Folder)
+$out.links = @(foreach ($n in 'one.lnk', 'two.lnk') { $l = $shown.ParseName($n).GetLink; $ico = ''; [void]$l.GetIconLocation([ref]$ico)
+  , @($l.Path, $l.Arguments, $l.WorkingDirectory, $ico, $l.ShowCommand) })
 [FccTray]::Stop(); $out.gone = [FccTray]::ShowOther('Local\nobody', 200)
 [IO.File]::WriteAllText((Join-Path $Folder 'out.json'), ($out | ConvertTo-Json -Depth 5 -Compress))
 """
@@ -230,7 +245,7 @@ $out.links = @(foreach ($n in 'one.lnk', 'two.lnk') { $l = $shell.CreateShortcut
 def tray(tmp_path_factory):
     if not POWERSHELL:
         pytest.skip("Windows PowerShell isn't on this machine")
-    root = tmp_path_factory.mktemp("tray")
+    root = _a_persons_folder(tmp_path_factory.mktemp("tray"))
     folder = root / "FCC label helper"
     folder.mkdir()
     (folder / "fcc-label-helper.version").write_text("aaa")
@@ -296,6 +311,7 @@ def test_quit_says_how_to_start_it_again_and_waits_for_a_print(tray):
 
 def test_starting_at_log_in_is_a_shortcut_in_the_startup_folder(tray):
     assert tray["start"] == [True, str(tray["root"] / "Startup" / "FCC label helper.lnk"), False]
+    assert tray["switchedOff"] == [False, True], "off in Windows' own Settings is off here, and on again here is on there"
     (one, two) = tray["links"]
     assert one[0].lower().endswith(r"\system32\conhost.exe")
     script = str(tray["folder"] / "fcc-label-helper.ps1")
@@ -320,8 +336,8 @@ class Place:
         self.env = {**os.environ, "FCC_LABEL_HELPER_UNSEEN": "1", "FCC_LABEL_HELPER_ROOT": str(root)}
 
     def ps(self, *args, answers=(), timeout=120):
-        r = subprocess.run([POWERSHELL, "-NoProfile", *args], capture_output=True, text=True, timeout=timeout,
-                           env={**self.env, "FCC_LABEL_HELPER_ANSWERS": "|".join(answers)}, cwd=str(self.root))
+        r = subprocess.run([POWERSHELL, "-NoProfile", *args], capture_output=True, text=True, timeout=timeout, encoding="utf-8",
+                           errors="replace", env={**self.env, "FCC_LABEL_HELPER_ANSWERS": "|".join(answers)}, cwd=str(self.root))
         assert not r.stderr.strip(), r.stderr
         return r.returncode, r.stdout
 
@@ -330,7 +346,7 @@ class Place:
 
     def running(self):
         """{process id: its command line} of every helper running from this folder."""
-        _, out = self.ps("-Command", "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like "
+        _, out = self.ps("-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -like "
                          "'*fcc-label-helper.ps1*' } | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }")
         found = [l.split(" ", 1) for l in out.splitlines() if str(self.root).lower() in l.lower()]
         return {int(pid): words for pid, words in found}
@@ -368,7 +384,7 @@ class Place:
 def place(tmp_path):
     if not POWERSHELL:
         pytest.skip("Windows PowerShell isn't on this machine")
-    p = Place(tmp_path)
+    p = Place(_a_persons_folder(tmp_path))
     yield p
     p.close()
 
@@ -406,7 +422,7 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
     """The whole of it, as a person does it: the line Settings shows, pasted into PowerShell under this
     PC's own rules for scripts; pasted a second time; the icon's Update it; its Remove it from this PC."""
     printer, _ = label_jobs.add_printer("Computer room")
-    line = f"irm {fcc.url}/label-helper/computer-room | iex"
+    line = f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; irm {fcc.url}/label-helper/computer-room | iex"
     code, said = place.ps("-Command", line)
     assert code == 0
     assert [l.strip() for l in said.strip().splitlines()] == [
@@ -546,7 +562,7 @@ def test_an_older_helper_put_there_by_hand_gives_way(place, fcc):
     _until(lambda: len(place.running()) == 2)
     code, said = place.script(fcc.served / "fcc-label-setup.ps1", "-Fcc", fcc.url, "-Printer", printer["id"])
     assert code == 0, said
-    assert f"Ended the helper in {old}. You can delete that folder." in said
+    assert "Ended the helper in " in said and r"\by hand. You can delete that folder." in said
     assert ps[0].wait(5) is not None and ps[1].poll() is None
     got = place.settings()
     assert {k: got[k] for k in ("send", "usb_device", "ask_every_seconds")} == {

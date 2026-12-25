@@ -154,7 +154,7 @@ function Write-Program {
   try { $version = ([string](Get-Content -Raw -LiteralPath (Join-Path $here 'fcc-label-helper.version') -ErrorAction Stop)).Trim() } catch { }
   [IO.File]::WriteAllText((Join-Path $folder 'fcc-label-helper.version'), $version)
   [FccTray]::SaveIcon((Join-Path $folder 'FCC label helper.ico'))
-  foreach ($link in [FccTray]::StartMenuLink, [FccTray]::StartUpLink) { [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link)) }
+  [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([FccTray]::StartMenuLink)))
   [FccTray]::Link([FccTray]::StartMenuLink, $folder, $true)
   [void](New-Item -Path $appsKey -Force)
   $remove = '"{0}\System32\conhost.exe" "{1}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{2}" -Remove' -f $env:SystemRoot, $powershell, (Join-Path $folder 'fcc-label-setup.ps1')
@@ -233,7 +233,7 @@ function Install-Helper {
   foreach ($k in $values.Keys) { $all[$k] = $values[$k] }
   Write-Settings $all
   Write-Program
-  [FccTray]::Link([FccTray]::StartUpLink, $folder, $false)
+  [FccTray]::StartAtLogIn($folder, $true)
   Say ("  The helper is in {0}." -f $folder)
   Say '  It is in the Start menu as FCC label helper, and it starts when you log in.'
   if ($got.warning) { Say ("  {0}" -f $got.warning) 'Yellow' }
@@ -278,10 +278,10 @@ function Install-Over {
   $cfg = Read-Settings (Join-Path $folder 'fcc-label-helper.json')
   if (-not $cfg) { Stop-SetUp "The helper's settings can't be read, so it wasn't updated. Set this PC up again from FCC's Settings, Label Printers." }
   foreach ($r in @(Get-Running)) { if ($r.folder -eq $folder) { Stop-Running $r } }
-  $atLogIn = Test-Path -LiteralPath ([FccTray]::StartUpLink)
+  $atLogIn = [FccTray]::StartsAtLogIn()
   Write-Program
   Add-Log "Updated: FCC's newer label helper is in its place."
-  if ($atLogIn) { [FccTray]::Link([FccTray]::StartUpLink, $folder, $false) }
+  if ($atLogIn) { [FccTray]::StartAtLogIn($folder, $true) }
   if (-not (Start-Helper $cfg)) { Stop-SetUp 'The helper was updated, but it did not start again. Open the Start menu, type FCC label helper and press Enter.' }
 }
 

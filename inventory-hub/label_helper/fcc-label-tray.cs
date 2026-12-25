@@ -18,12 +18,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 public static class FccTray {
   // --- what the helper tells it, from any thread -------------------------------------------
@@ -352,17 +352,35 @@ public static class FccTray {
   }
 
   static string LinkIn(string test, Environment.SpecialFolder real) {
-    return Path.Combine(Unseen ? Path.Combine(testRoot.Length > 0 ? testRoot : folder, test) : Environment.GetFolderPath(real), "FCC label helper.lnk");
+    return Path.Combine(Unseen ? Path.Combine(testRoot.Length > 0 ? testRoot : folder, test) : Environment.GetFolderPath(real), LinkName);
   }
   public static string StartUpLink { get { return LinkIn("Startup", Environment.SpecialFolder.Startup); } }
   public static string StartMenuLink { get { return LinkIn("Start menu", Environment.SpecialFolder.Programs); } }
-  public static bool StartsAtLogIn() { return File.Exists(StartUpLink); }
+  // Windows keeps a switch of its own for what starts at log-in (its Settings, Apps, Startup): off
+  // there is off here, and switched on here it is on there.
+  const string LinkName = "FCC label helper.lnk";
+  static string SwitchKey {
+    get {
+      if (Unseen) return testRoot.Length > 0 ? @"Software\FCC label helper tests\" + Path.GetFileName(testRoot) + @"\Startup" : "";
+      return @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
+    }
+  }
+  static bool SwitchedOff() {
+    try { using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey)) { var v = k == null ? null : k.GetValue(LinkName) as byte[]; return v != null && v.Length > 0 && (v[0] & 1) == 1; } }
+    catch (Exception) { return false; }
+  }
+  public static bool StartsAtLogIn() { return File.Exists(StartUpLink) && !SwitchedOff(); }
+
+  public static void StartAtLogIn(string helperFolder, bool on) {
+    if (!on) { File.Delete(StartUpLink); return; }
+    Directory.CreateDirectory(Path.GetDirectoryName(StartUpLink));
+    Link(StartUpLink, helperFolder, false);
+    if (SwitchedOff()) using (var k = Registry.CurrentUser.OpenSubKey(SwitchKey, true)) k.DeleteValue(LinkName, false);
+  }
 
   public static void SetStart(bool on) {
-    try { if (on) { Directory.CreateDirectory(Path.GetDirectoryName(StartUpLink)); Link(StartUpLink, folder, false); } else File.Delete(StartUpLink); }
-    catch (Exception e) {
-      Question.Tell(window, "Start when I log in", "Windows didn't let the helper change that: " + e.Message, scale);
-    }
+    try { StartAtLogIn(folder, on); }
+    catch (Exception e) { Question.Tell(window, "Start when I log in", "Windows didn't let the helper change that: " + e.Message, scale); }
     if (window != null && !window.IsDisposed) window.SetStart(StartsAtLogIn());
   }
 
@@ -379,19 +397,16 @@ public static class FccTray {
     Process.Start(new ProcessStartInfo(conhost, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = Unseen ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
   }
 
-  // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in.
+  // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in. Through
+  // Windows' own interface: the script host's (WScript.Shell) loses letters outside the PC's code
+  // page, and a person's folder is named for them.
   public static void Link(string path, string helperFolder, bool show) {
-    var shell = Type.GetTypeFromProgID("WScript.Shell");
-    object s = Activator.CreateInstance(shell);
-    object link = shell.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, s, new object[] { path });
-    var set = new Dictionary<string, object> {
-      { "TargetPath", conhost }, { "Arguments", LaunchWords(helperFolder, show) },
-      { "WorkingDirectory", helperFolder }, { "WindowStyle", 7 },
-      { "Description", "Prints the labels FCC sends to the label printer on this PC." } };
+    var link = (IShellLinkW)new ShellLink();
+    link.SetPath(conhost); link.SetArguments(LaunchWords(helperFolder, show)); link.SetWorkingDirectory(helperFolder);
+    link.SetShowCmd(7); link.SetDescription("Prints the labels FCC sends to the label printer on this PC.");
     var ico = Path.Combine(helperFolder, "FCC label helper.ico");
-    if (File.Exists(ico)) set["IconLocation"] = ico + ",0";
-    foreach (var p in set) link.GetType().InvokeMember(p.Key, BindingFlags.SetProperty, null, link, new[] { p.Value });
-    link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+    if (File.Exists(ico)) link.SetIconLocation(ico, 0);
+    ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, true);
   }
 
   // The set-up script does what outlives this helper: it removes it, puts the newer one in its place,
@@ -405,7 +420,7 @@ public static class FccTray {
     } catch (Exception e) { Question.Tell(window, "FCC label helper", "Windows didn't start the helper's set-up: " + e.Message, scale); }
   }
 
-  public static void DoUpdate() { SetUp("-Update"); }
+  public static void DoUpdate() { Say("Getting FCC's newer label helper. This window closes and opens again.", false); SetUp("-Update"); }
 
   // Quit says how to start it again. While a label prints, it offers to let it finish first: a
   // helper gone part-way leaves FCC unable to tell whether the label printed.
@@ -686,6 +701,19 @@ class DarkMenu : ToolStripProfessionalRenderer {
     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
     using (var p = new Pen(Look.Text, 2f * u)) e.Graphics.DrawLines(p, new[] { new PointF(r.X + 3 * u, r.Y + 8 * u), new PointF(r.X + 7 * u, r.Y + 12 * u), new PointF(r.X + 13 * u, r.Y + 4 * u) });
   }
+}
+
+[ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink { }
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+interface IShellLinkW {
+  void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int most, IntPtr found, uint flags);
+  void GetIDList(out IntPtr list); void SetIDList(IntPtr list);
+  void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder words, int most); void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string words);
+  void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int most); void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+  void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder words, int most); void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string words);
+  void GetHotkey(out short key); void SetHotkey(short key); void GetShowCmd(out int show); void SetShowCmd(int show);
+  void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int most, out int index); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+  void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved); void Resolve(IntPtr window, uint flags); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
 }
 
 static class Native {
