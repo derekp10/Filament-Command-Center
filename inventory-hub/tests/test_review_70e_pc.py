@@ -867,6 +867,10 @@ def test_only_a_label_printer_is_the_label_printer_and_windows_goes_first(tmp_pa
         assert r.returncode == 0 and not r.stderr.strip(), r.stderr
     finally:
         _drop(winreg, key)
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, os.path.dirname(key))
+        except OSError:
+            pass      # it still holds another run's
     got = json.loads((tmp_path / "out.json").read_text(encoding="utf-8-sig"))
     assert got["beside_a_laser"] == ["1"] or got["beside_a_laser"] == "1"
     assert (got["idle"], got["windows_prints"]) == ("", "2 print job(s) are waiting in its Windows queue")
