@@ -65,11 +65,25 @@
 - Bugs of its own found and fixed on the way: setting up one of a PC's two label printers would have ended both helpers; the shortcuts lost letters outside the PC's code page; the window's list opened away from its last line.
 - Not tried: **a real label with the new helper** (the tests never reach the printer; its printing code is unchanged), Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
 
+## The agent review (2026-12-25, the night of the merge)
+
+Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 orange, 18 yellow); each was seen red in a test, then fixed on `fix/label-helper-review`. A third agent checked the fixed code: all 30 hold, and it found two small older things, fixed too. The brief, the notes, the findings and a picture of what changed to look at are in `.captures/g70e-review-2026-12-25/` (git-ignored). About 1.4 million tokens (a million was what Derek had been told).
+
+- **An update or a set-up never leaves the PC without its helper.** The newer files, the settings and the start at log-in are in place, all of them or none, before the helper that runs is ended; what goes wrong is said where the person can read it, and holds nothing else up. (An update that couldn't finish asked in a box nobody saw, and Update, Remove and the line did nothing from then on.)
+- **Never two helpers on one label printer.** The set-up finds every helper the person has (running or only started at log-in, with settings it can't read, started by hand in a PowerShell window or with Run with PowerShell), asks FCC whose each one is, ends this printer's own, and asks before it ends any other that may share the printer.
+- **A helper FCC refuses leaves the printer alone**: it asks FCC before it first reaches for the printer, and again after each refusal. (It sent the printer a status request every 5 seconds, also while the helper that took its place printed.)
+- **Only the label printer is the label printer**: a Brother laser on USB is left alone, and a print started in Windows goes first without naming the printer.
+- **Settings' card tells the truth at each step**: being set up, a set-up that hasn't finished, a new token its helper doesn't have, a PC that is off, a helper quiet for half a minute, FCC not answering (dashed). The button is Set up its PC….
+- **It says why it can't start**, in a box and in its log; two starts within a moment leave one helper; each copy put there by hand has a log-in start of its own, two in folders of one name included; the line works from the 32-bit PowerShell and behind a proxy that names the port.
+- **It starts while Windows' print service is down** when it sends the printer's own commands; one that prints through Windows waits for the service, then says what is wrong.
+
+Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_review_70e_fcc.py` (FCC's half and the card). The whole offline suite after it: 15,142 tests, 0 failed on `4635eda7`. Not tried: the set-up's questions on a real screen, and still no real label.
+
 ## Left
 
 1. ~~His merge word~~: given and merged, 2026-12-25.
-2. A small agent review before prod (two reviewers and a checker, on his word): started 2026-12-25, its brief, notes and findings in `.captures/g70e-review-2026-12-25/` (git-ignored); the fixes go on a branch of their own.
-3. One real label from dev with the new helper, with him at the PC (the installed one stopped meanwhile: one runs for a printer).
+2. ~~A small agent review before prod~~: done, above. Its fixes are on `fix/label-helper-review` and wait for his word to go into `dev`.
+3. One real label from dev with the new helper, with him at the PC: run by hand from the repo's `label_helper` folder, with the installed helper quit meanwhile (dev's pasted line would switch his PC from prod to dev, and asks first).
 4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
 
