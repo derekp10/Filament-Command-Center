@@ -11,7 +11,10 @@ are filled in, so the line is right wherever FCC is installed. The same as a fil
 set_up_cmd().
 
 - Only the files in FILES are ever handed out: label_helper/ may also hold a settings file with a
-  printer's token (a copy run by hand, git-ignored), which never is.
+  printer's token (a copy run by hand, git-ignored), which never is. Each can be read as text
+  first (as_text), since a line a web page asks a person to paste is how much malware arrives
+  (Derek: "if people aren't ok with that (a lot of malware happens this way.), the file mentiod is
+  below available").
 - The text holds no token: the set-up asks FCC for one as it installs (label_jobs.claim), so
   reading the text changes nothing.
 - version() is a short name for the files' contents. A helper the set-up put on a PC says its own
@@ -32,10 +35,10 @@ import threading
 import unicodedata
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "label_helper")
-FILES = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1", "FCC label helper.cmd")
+FILES = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1")
 GET = "get.ps1"             # the text the pasted line fetches, with {{FCC}}, {{PRINTER}} and {{NAME}} to fill in
 CMD_NAME = "Set up FCC label printing.cmd"
-_URL = re.compile(r"^https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?$|^https?://\[[0-9A-Fa-f:.]+\](?::[0-9]{1,5})?$")
+_URL = re.compile(r"^https?://[A-Za-z0-9._\-]+(?::[0-9]{1,5})?$|^https?://\[[0-9A-Fa-f:.]+\](?::[0-9]{1,5})?$")
 
 _LOCK = threading.Lock()
 _KEPT = {"at": None, "version": "", "files": ()}
@@ -97,6 +100,12 @@ def as_json():
             "files": [{"name": n, "body": base64.b64encode(data).decode("ascii")} for n, data in now["files"]]}
 
 
+def as_text(name):
+    """One of FILES as text, for a person to read before they run the set-up; None for any other
+    name."""
+    return _read(name).decode("utf-8") if name in FILES else None
+
+
 def slug(name):
     """A label printer's name as an address can hold it: "Computer room" is "computer-room"; ''
     when nothing of it can."""
@@ -134,11 +143,11 @@ def _fill(text, **words):
     return text
 
 
-def set_up_script(printer, fcc):
-    """The text the pasted line runs, for this label printer of the FCC at `fcc` (fcc_address's).
-    The printer's name stands only in a comment, on one line."""
+def set_up_script(printer, fcc, path):
+    """The text the pasted line runs, for this label printer of the FCC at `fcc` (fcc_address's),
+    fetched from `path` there. The printer's name stands only in a comment, on one line."""
     text = _read(GET).decode("utf-8")
-    return _fill(text, FCC=fcc, PRINTER=printer["id"], NAME=" ".join(str(printer["name"]).split()))
+    return _fill(text, FCC=fcc, PRINTER=printer["id"], NAME=" ".join(str(printer["name"]).split()), WHERE=path)
 
 
 def say_script(words):

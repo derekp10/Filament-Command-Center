@@ -20,6 +20,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -39,9 +40,22 @@ public static class FccTray {
   public const int KeepLines = 200;       // the window's list: the newest ones
   const int LogMax = 400 * 1024;          // the log file, before it is put aside as helper.old.log
 
-  // Tests set it (FCC_LABEL_HELPER_UNSEEN=1): the icon stays out of the taskbar and the window out of
-  // view, so a test run never shows anything on the screen of the person using the PC.
+  // Tests set FCC_LABEL_HELPER_UNSEEN=1: the icon stays out of the taskbar and the window out of
+  // view, so a test run never shows anything on the screen of the person using the PC, and
+  // FCC_LABEL_HELPER_ROOT, a folder that stands for this person's own: a test never touches the
+  // Start menu, what starts at log-in, or a helper that really runs here.
   public static bool Unseen = Environment.GetEnvironmentVariable("FCC_LABEL_HELPER_UNSEEN") == "1";
+  static readonly string testRoot = (Unseen ? Environment.GetEnvironmentVariable("FCC_LABEL_HELPER_ROOT") : null) ?? "";
+
+  // The name one helper goes by on this PC: one runs for one label printer. Its mutex has this name,
+  // and its events this and an ending (fcc-label-helper.ps1's Get-SignalName, the same rule).
+  public static string SignalFor(string send, string usbDevice, string printerName) {
+    send = (send ?? "").Trim(); if (send.Length == 0) send = "driver";
+    var id = (send + "|" + usbDevice + "|" + printerName + (testRoot.Length > 0 ? "|" + testRoot : "")).ToLowerInvariant();
+    var b = new StringBuilder(@"Local\FccLabelHelper-");
+    using (var sha = SHA1.Create()) foreach (var x in sha.ComputeHash(Encoding.UTF8.GetBytes(id))) b.Append(x.ToString("x2"));
+    return b.ToString();
+  }
 
   public static string LogPath { get { return Path.Combine(folder, "helper.log"); } }
   public static string OldLogPath { get { return Path.Combine(folder, "helper.old.log"); } }
@@ -59,7 +73,11 @@ public static class FccTray {
   public static void Printer(string name) { lock (gate) { if (printer != name) { printer = name; changes++; } } }
 
   // A label is printing: Quit then offers to wait for it.
-  public static void Busy(bool now) { lock (gate) { if (busy != now) { busy = now; changes++; } } }
+  public static void Busy(bool now) {
+    lock (gate) { if (busy != now) { busy = now; changes++; } }
+    if (busyNow != null) { if (now) busyNow.Set(); else busyNow.Reset(); }
+  }
+  static EventWaitHandle busyNow;         // the same, for the set-up: it never ends a helper that prints
 
   // FCC has a newer helper than this one.
   public static void Update(bool there) { lock (gate) { if (update != there) { update = there; changes++; } } }
@@ -167,6 +185,7 @@ public static class FccTray {
     timer.Tick += delegate { Draw(false); };
     timer.Start();
     if (signal.Length > 0) {
+      busyNow = new EventWaitHandle(false, EventResetMode.ManualReset, signal + "-busy");
       Hear("-show", delegate { ShowWindow(); Answer("-shown"); });
       Hear("-quit", delegate { AskedToQuit(); });
       if (Unseen) Hear("-describe", delegate { File.WriteAllText(Path.Combine(folder, "described.txt"), Describe()); Answer("-described"); });
@@ -198,6 +217,10 @@ public static class FccTray {
   }
   // The set-up asks the one that runs to quit, once a label it is printing is done.
   public static bool QuitOther(string signalName) { return Tell(signalName, "-quit"); }
+  // Whether that one prints now.
+  public static bool OtherIsBusy(string signalName) {
+    try { using (var ev = EventWaitHandle.OpenExisting(signalName + "-busy")) return ev.WaitOne(0); } catch (Exception) { return false; }
+  }
   static bool Tell(string signalName, string name) {
     try { using (var ev = EventWaitHandle.OpenExisting(signalName + name)) { ev.Set(); return true; } }
     catch (Exception) { return false; }
@@ -328,9 +351,11 @@ public static class FccTray {
     catch (Exception e) { Question.Tell(window, "Open FCC", "Windows couldn't open " + fcc + " (" + e.Message + ").", scale); }
   }
 
-  public static string StartUpLink {
-    get { return Path.Combine(Unseen ? Path.Combine(folder, "Startup") : Environment.GetFolderPath(Environment.SpecialFolder.Startup), "FCC label helper.lnk"); }
+  static string LinkIn(string test, Environment.SpecialFolder real) {
+    return Path.Combine(Unseen ? Path.Combine(testRoot.Length > 0 ? testRoot : folder, test) : Environment.GetFolderPath(real), "FCC label helper.lnk");
   }
+  public static string StartUpLink { get { return LinkIn("Startup", Environment.SpecialFolder.Startup); } }
+  public static string StartMenuLink { get { return LinkIn("Start menu", Environment.SpecialFolder.Programs); } }
   public static bool StartsAtLogIn() { return File.Exists(StartUpLink); }
 
   public static void SetStart(bool on) {
@@ -343,16 +368,24 @@ public static class FccTray {
 
   static string PowerShell { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
 
-  // A shortcut that starts the helper in `helperFolder` with no window but its icon (`show`: its own
-  // window as well). conhost, by name: Windows Terminal, where it is the default, would put the
-  // helper in a tab of its own window. Minimized, then hidden by PowerShell itself.
+  // What starts the helper in `helperFolder` with no window but its icon (`show`: its own window as
+  // well): conhost, by name, since Windows Terminal, where it is the default, would put the helper in
+  // a tab of its own window. Minimized, then hidden by PowerShell itself.
+  static readonly string conhost = Path.Combine(Environment.SystemDirectory, "conhost.exe");
+  static string LaunchWords(string helperFolder, bool show) {
+    return "\"" + PowerShell + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(helperFolder, "fcc-label-helper.ps1") + "\" -Tray" + (show ? " -Show" : "");
+  }
+  public static void Launch(string helperFolder, bool show) {
+    Process.Start(new ProcessStartInfo(conhost, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
+  }
+
+  // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in.
   public static void Link(string path, string helperFolder, bool show) {
     var shell = Type.GetTypeFromProgID("WScript.Shell");
     object s = Activator.CreateInstance(shell);
     object link = shell.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, s, new object[] { path });
     var set = new Dictionary<string, object> {
-      { "TargetPath", Path.Combine(Environment.SystemDirectory, "conhost.exe") },
-      { "Arguments", "\"" + PowerShell + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(helperFolder, "fcc-label-helper.ps1") + "\" -Tray" + (show ? " -Show" : "") },
+      { "TargetPath", conhost }, { "Arguments", LaunchWords(helperFolder, show) },
       { "WorkingDirectory", helperFolder }, { "WindowStyle", 7 },
       { "Description", "Prints the labels FCC sends to the label printer on this PC." } };
     var ico = Path.Combine(helperFolder, "FCC label helper.ico");
@@ -361,10 +394,12 @@ public static class FccTray {
     link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
   }
 
-  // The set-up script does what outlives this helper: it removes it, or puts the newer one in its place.
-  static void SetUp(string what) {
+  // The set-up script does what outlives this helper: it removes it, puts the newer one in its place,
+  // or ends a stuck one and starts it again.
+  static void SetUp(string what) { SetUp(folder, what); }
+  public static void SetUp(string helperFolder, string what) {
     try {
-      var i = new ProcessStartInfo(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(folder, "fcc-label-setup.ps1") + "\" " + what);
+      var i = new ProcessStartInfo(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(helperFolder, "fcc-label-setup.ps1") + "\" " + what);
       i.UseShellExecute = false; i.CreateNoWindow = true; i.WorkingDirectory = Path.GetTempPath();
       Process.Start(i).Dispose();
     } catch (Exception e) { Question.Tell(window, "FCC label helper", "Windows didn't start the helper's set-up: " + e.Message, scale); }
@@ -421,6 +456,9 @@ public static class FccTray {
       Draw(true); mStart.Checked = StartsAtLogIn(); menu.CreateControl(); menu.PerformLayout(); menu.Size = menu.GetPreferredSize(Size.Empty);
       using (var b = new Bitmap(menu.Width, menu.Height)) { menu.DrawToBitmap(b, new Rectangle(0, 0, menu.Width, menu.Height)); b.Save(path, ImageFormat.Png); }
     }));
+  }
+  public static void TestNote(string words) {
+    if (testRoot.Length > 0) try { File.AppendAllText(Path.Combine(testRoot, "asked.txt"), words + "\n\n"); } catch (Exception) { }
   }
   public static void CloseWindow() { pump.Invoke(new Action(delegate() { if (window != null) window.Close(); })); }
 }
@@ -570,7 +608,8 @@ public class HelperWindow : Form {
 public class Question : Form {
   int answer;
   static Question open;                       // the one on the screen: a second waits for its answer
-  static readonly Queue<string> scripted = new Queue<string>();      // the tests' answers
+  // The tests' answers, in order (FCC_LABEL_HELPER_ANSWERS, one | between two), and what was asked.
+  static readonly Queue<string> scripted = new Queue<string>(FccTray.Unseen ? (Environment.GetEnvironmentVariable("FCC_LABEL_HELPER_ANSWERS") ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries) : new string[0]);
   public static readonly List<string> Asked = new List<string>();
 
   Question(string title, string words, string[] answers, int keyboard, int leave, float k) {
@@ -602,6 +641,7 @@ public class Question : Form {
 
   public static int Ask(Form over, string title, string words, string[] answers, int keyboard, int leave, float k) {
     Asked.Add(title + "\n" + words + "\n" + string.Join(" / ", answers));
+    FccTray.TestNote(Asked[Asked.Count - 1]);
     if (scripted.Count > 0) return Array.IndexOf(answers, scripted.Dequeue());
     if (FccTray.Unseen) return leave;
     if (open != null) { open.Activate(); return leave; }

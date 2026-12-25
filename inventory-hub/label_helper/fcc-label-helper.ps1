@@ -139,9 +139,12 @@ if (-not $fcc -or -not $token -or $token -like '*paste*' -or ($send -eq 'driver'
 
 function Get-SignalName {
   # What the one copy of the helper for this printer is known by on this PC: its mutex, and the
-  # events by which a second copy and the set-up reach it (fcc-label-setup.ps1 makes it alike).
+  # events by which a second copy and the set-up reach it (fcc-label-tray.cs's SignalFor, the same
+  # rule, for the runs that build no icon). A test's helper is never taken for a real one.
   $sha = [System.Security.Cryptography.SHA1]::Create()
-  $id = ('{0}|{1}|{2}' -f $send, $usbDevice, $printerName).ToLowerInvariant()
+  $id = ('{0}|{1}|{2}' -f $send, $usbDevice, $printerName)
+  if ($env:FCC_LABEL_HELPER_UNSEEN -eq '1' -and $env:FCC_LABEL_HELPER_ROOT) { $id += '|' + $env:FCC_LABEL_HELPER_ROOT }
+  $id = $id.ToLowerInvariant()
   $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object { $_.ToString('x2') })
   return ('Local\FccLabelHelper-' + $hash)
 }
@@ -150,26 +153,21 @@ function Enter-OnlyHelper {
   # One copy of the helper for one printer on this PC (the review of Group 70b): two would
   # share its USB device, and one's status request could land in the other's job. Exits with
   # words when another copy runs. The name comes from the settings that pick the printer. With
-  # -Tray the running copy shows its window instead; one that doesn't answer can be replaced.
+  # -Tray the running copy shows its window instead; one that doesn't answer can be ended and
+  # started again, by the set-up beside this script, which finds the right one.
   $name = Get-SignalName
   $script:onlyHelper = New-Object System.Threading.Mutex($false, $name)
-  for ($try = 0; $try -lt 2; $try++) {
-    $mine = $false
-    try { $mine = $script:onlyHelper.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
-    if ($mine) { return }
-    if (-not $Tray) {
-      Say 'Another copy of the helper is running for this printer on this PC: stop it first (Ctrl+C in its window, or Quit in the menu of its icon by the clock), then run this one again.'
-      exit 3
-    }
-    if ([FccTray]::ShowOther($name, 8000)) { exit 0 }
-    $others = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
-      $_.ProcessId -ne $PID -and $_.CommandLine -match 'fcc-label-helper\.ps1' -and $_.CommandLine -notmatch '\s-(Check|DryRun|Once)\b' })
-    $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may be one started by hand in a PowerShell window. Stopping it while a label prints leaves FCC asking whether that label printed.", @('Stop it and start again', 'Leave it running'), 1, 1)
-    if ($a -ne 0) { exit 3 }
-    foreach ($p in $others) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
-    Start-Sleep -Seconds 2
+  $mine = $false
+  try { $mine = $script:onlyHelper.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+  if ($mine) { return }
+  if (-not $Tray) {
+    Say 'Another copy of the helper is running for this printer on this PC: stop it first (Ctrl+C in its window, or Quit in the menu of its icon by the clock), then run this one again.'
+    exit 3
   }
-  Stop-Starting 'Another copy of the helper is still running for this printer, and Windows would not stop it. Restart the PC, or end it in Task Manager (it is a Windows PowerShell there).' 3
+  if ([FccTray]::ShowOther($name, 8000)) { exit 0 }
+  $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may be one started by hand in a PowerShell window. Ending it while a label prints leaves FCC asking whether that label printed.", @('End it and start again', 'Leave it running'), 1, 1)
+  if ($a -eq 0) { [FccTray]::SetUp($here, '-Restart') }
+  exit 3
 }
 if ($Tray) { Enter-OnlyHelper }
 
@@ -656,8 +654,8 @@ function Get-QueueBusy {
 
 function Open-UsbPrinter {
   # The printer's USB device, opened; throws with why not, in words that follow "the printer
-  # isn't ready:".
-  $paths = @([FccUsbPrint]::Paths() | Where-Object { $_ -match 'vid_04f9' })
+  # isn't ready:". A test's helper (tests/test_label_tray_70e.py) never reaches the real one.
+  $paths = @(if ($env:FCC_LABEL_HELPER_UNSEEN -ne '1') { [FccUsbPrint]::Paths() | Where-Object { $_ -match 'vid_04f9' } })
   if ($usbDevice) { $paths = @($paths | Where-Object { $_ -like ('*' + $usbDevice + '*') }) }
   if ($paths.Count -eq 0) { throw $notThere }
   if ($paths.Count -gt 1) {
@@ -1423,7 +1421,8 @@ while ($true) {
   } catch {
     $said = [string]$_
     if ($script:fccError -eq 'bad_token') {
-      Set-Stand 'look' "FCC doesn't know this helper" ("{0} If this PC doesn't print FCC's labels any more, remove the helper: right-click its icon." -f $said) "FCC doesn't know this helper any more, so it prints nothing."
+      $off = $(if ($files) { 'remove the helper: right-click its icon.' } else { "take off Start when I log in, quit it, and delete its folder ($here)." })
+      Set-Stand 'look' "FCC doesn't know this helper" ("{0} If this PC doesn't print FCC's labels any more, {1}" -f $said, $off) "FCC doesn't know this helper any more, so it prints nothing."
       $said += " If this PC doesn't print FCC's labels any more, turn this helper off: Windows Settings, Apps, Startup, FCC label helper."
     } elseif ($said -notlike "FCC didn't answer*") {
       Set-Stand 'look' 'Something is wrong' $said $said

@@ -145,6 +145,7 @@ MAX_PRINTERS = 20
 MAX_NAME = 40
 MAX_PC = 64             # a PC's name, as its helper says it
 KEEP_RETIRED = 10       # a printer's earlier tokens, by fingerprint
+HEARD_LATELY_S = 60     # a helper asks every few seconds: one heard this lately is running
 RETIRED_WHYS = ("moved", "new_token", "removed")   # set up again (here or on another PC), New token…, the helper taken off its PC
 _HELPER_FILES = {}      # printer id -> which of FCC's helper files its helper last said it is ('' for one put there by hand)
 MAX_WORDS = 500
@@ -547,6 +548,10 @@ def the_printer(name):
     return the + n + ("" if re.search(r"\bprinter\b", n, re.I) else " printer")
 
 
+def _capital(words):
+    return words[:1].upper() + words[1:]
+
+
 def _count_labels(labels):
     """How many labels these queued labels print, their copies counted (Group 70b.6)."""
     return _count(sum(print_queue_store.copies_of(i) for i in labels))
@@ -659,16 +664,28 @@ def refused_token(token):
     return None
 
 
-def claim(pid, pc):
+def claim(pid, pc, sure=False):
     """A PC sets its label helper up for this printer (Group 70e.2): the printer gets a new token,
     its helper's, and FCC keeps the PC's name. A helper that ran for it before, here or on
-    another PC, is refused from now on, and hears where the printer is set up now. Answers
-    (printer with its token, saved)."""
+    another PC, is refused from now on, and hears where the printer is set up now. Refused with
+    nothing changed: `printing` while its helper prints a job (a new token would lose how it
+    went), and `elsewhere`, until the set-up asked its person (`sure`), when it is set up on
+    another PC. Answers (printer with its token, saved)."""
     with _LOCK:
-        _ready("printers")
+        _ready("printers", "jobs")
         p = _printer_or_refuse(pid, "add it in FCC's Settings, Label Printers, and set this PC up from there")
         pc = _clean_pc(pc)
         before = p.get("pc", "")
+        _sweep()
+        job = next((j for j in _JOBS if j["printer"] == p["id"] and j["state"] == "taken"), None)
+        if job is not None:
+            raise Refused("printing", f"{_capital(the_printer(p['name']))} is printing now ({_names(job['labels'])}), so nothing "
+                                      f"was changed. Set this PC up once it's done.", 409)
+        if before and before != pc and not sure:
+            seen = _SEEN.get(p["id"])
+            now = ", and its helper is running there now" if seen and _now() - seen < HEARD_LATELY_S else ""
+            raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} is set up on {before}{now}. If you set it up "
+                                       f"here, the helper on {before} no longer prints for it.", 409)
         _retire(p, "moved")
         p["token"] = _new_token()
         p["token_at"] = _now()
