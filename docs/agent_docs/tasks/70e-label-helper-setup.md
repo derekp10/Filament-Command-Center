@@ -79,6 +79,12 @@ Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 o
 
 Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_review_70e_fcc.py` (FCC's half and the card). The whole offline suite after it: 15,142 tests, 0 failed on `4635eda7`. Not tried: the set-up's questions on a real screen, and still no real label.
 
+### His look at it (2026-12-25)
+
+- *"First is the setup by hand. I feel like we should call it some other way"*, and of the set-up's question about a helper "started by hand": *"does this by hand method also start up the TSR, or is it just the PowerShell version?"* The words meant two things: a helper whose files a person copies there (it runs as the icon too), and one started by typing its script in a PowerShell window (no icon). **His pick: A, Manual set-up…** The other one is now "running in a PowerShell window on this PC, with no icon by the clock".
+- *"The PowerShell method requires you to download files already and then have them in the right spot. Or like I'm not certain how installation works"*. The card's step 3 now says it (Claude's words): "The line does the rest: it downloads the label helper from this FCC, installs it and connects it to this printer." The helper's README says what the token is for.
+- Pictures: `.captures/g70e-review-2026-12-25/names_sheet.png` (the names) and `two_ways.png` (as built). Tests: 1,468 label and page tests, 1 failed: a race in one of the review's own new tests (a read on its way as the test moved the clock), put right and run again.
+
 ## Left
 
 1. ~~His merge word~~: given and merged, 2026-12-25.

@@ -380,8 +380,12 @@ def test_a_reading_drawn_again_is_as_old_as_it_was(board):  # noqa: F811
     _set_up(board.client, board.printer["id"])
     page = settings(board)
     said(page, "running")
-    page.evaluate("""() => { window.fetch = () => new Promise(() => {}); const real = performance.now.bind(performance);
-        performance.now = () => real() + 3600 * 1000; }""")
+    # No read answers from here on, and the one on its way has landed (the page reads one at a time): one that landed
+    # an hour later would be a fresh reading.
+    page.evaluate("""() => { window.__held = 0;
+        window.fetch = (u) => { if (String(u) === '/api/label_printers') window.__held += 1; return new Promise(() => {}); }; }""")
+    page.wait_for_function("() => window.__held > 0")
+    page.evaluate("() => { const real = performance.now.bind(performance); performance.now = () => real() + 3600 * 1000; }")
     page.click(LPS + " [data-lps-act='hand']")
     assert said(page, "ago").startswith("⚠️ Its helper on STUDY-PC last asked FCC for work 60 min ago")
 
