@@ -1,7 +1,7 @@
 # Group 70e — 🖨️ The Label Helper: an Icon by the Clock, and a Set-up Anyone Can Do
 
-> **Status: BUILT 2026-12-24** on `feature/label-helper-set-up` (from dev `cd593585`), the evening the label release went to prod. Left: his merge word, a release, then his PC switched over (see "Left").
-> **Place in the recommended order:** next (before 71).
+> **Status: DONE, merged to `dev` `095612c3` 2026-12-25** (Derek: *"Yes, merge it into dev and start the review"*). Built 2026-12-24, the evening the label release went to prod. Left before prod: see "Left".
+> **Place in the recommended order:** 71 is next.
 > **Pictures:** `.captures/g70e-2026-12-24/` (git-ignored): the helper on the PC and the two ways to set it up, drawn first, then the built ones.
 
 ## What Derek asked (2026-12-24)
@@ -67,8 +67,8 @@
 
 ## Left
 
-1. His merge word.
-2. A small agent review before prod, once his meter has room (asked first): no agent has read this code.
+1. ~~His merge word~~: given and merged, 2026-12-25.
+2. A small agent review before prod (two reviewers and a checker, on his word): started 2026-12-25, its brief, notes and findings in `.captures/g70e-review-2026-12-25/` (git-ignored); the fixes go on a branch of their own.
 3. One real label from dev with the new helper, with him at the PC (the installed one stopped meanwhile: one runs for a printer).
 4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
