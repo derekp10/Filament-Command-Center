@@ -648,9 +648,10 @@ def _described(place):
 
 def test_started_twice_it_shows_the_one_that_runs_and_quit_ends_it(alone):
     first = alone.start()
-    _until(lambda: alone.heard)
-    assert alone.heard[0] == ("/api/label_jobs/hello", {
-        "printer_says": "no Brother label printer is on and plugged into this PC by USB", "pc": PC}), "no USB printer is ever reached here"
+    _until(lambda: len(alone.heard) > 1)
+    # FCC first, whether it takes its token; then its printer.
+    assert alone.heard[:2] == [("/api/label_jobs/hello", {"printer_says": "", "pc": PC}), ("/api/label_jobs/hello", {
+        "printer_says": "no Brother label printer is on and plugged into this PC by USB", "pc": PC})], "no USB printer is ever reached here"
     assert alone.start("-Show").wait(30) == 0, "the second leaves"
     now = _described(alone)
     assert now["window"] == "open" and (now["mood"], now["head"]) == ("off", "The label printer is off")

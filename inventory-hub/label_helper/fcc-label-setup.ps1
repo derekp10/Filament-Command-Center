@@ -164,6 +164,7 @@ function Stop-Running($one, [switch]$Now) {
       }
       $quiet = [Math]::Max(0, $quiet) + 1
       if ($quiet -ge 20) { break }
+      [void][FccTray]::QuitOther($one.id)      # a person who started it again meanwhile took the first one back
     }
   }
   if (-not $p.HasExited) {
@@ -179,13 +180,13 @@ function Write-Whole([string]$file, [byte[]]$bytes) {
   try { $s.Write($bytes, 0, $bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
 }
 
-function Switch-File([string]$file, [string]$keep = '') {
-  # Puts `file`.new in `file`'s place in one step, the one there kept as `keep`. Another program may be
-  # reading it: tried again for $swapS seconds.
+function Switch-File([string]$file, [string]$keep = '', [string]$from = '.new') {
+  # Puts `file`.new (`from`) in `file`'s place in one step, the one there kept as `keep`. Another program
+  # may be reading it: tried again for $swapS seconds.
   $until = (Get-Date).AddSeconds($swapS)
   while ($true) {
     try {
-      if (Test-Path -LiteralPath $file) { [IO.File]::Replace("$file.new", $file, $(if ($keep) { $keep } else { [NullString]::Value })) } else { [IO.File]::Move("$file.new", $file) }
+      if (Test-Path -LiteralPath $file) { [IO.File]::Replace("$file$from", $file, $(if ($keep) { $keep } else { [NullString]::Value })) } else { [IO.File]::Move("$file$from", $file) }
       return
     } catch { if ((Get-Date) -ge $until) { throw }; Start-Sleep -Milliseconds 400 }
   }
@@ -230,7 +231,7 @@ function Switch-Program {
     foreach ($name in $in) {
       $file = Join-Path $folder $name
       if (-not (Test-Path -LiteralPath "$file.old")) { continue }
-      try { if (Test-Path -LiteralPath $file) { [IO.File]::Replace("$file.old", $file, [NullString]::Value) } else { [IO.File]::Move("$file.old", $file) } } catch { }
+      try { Switch-File $file '' '.old' } catch { }      # it stays newer: FCC still offers Update it, which puts all of them in
     }
   } else {
     $version = 'copied'                      # run from a copy of FCC's own folder: FCC's files are always the newer ones

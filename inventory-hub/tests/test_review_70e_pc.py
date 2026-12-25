@@ -253,6 +253,31 @@ def test_an_older_helper_is_found_and_ended(pc, which):  # noqa: F811
         assert {k: pc.settings()[k] for k in OLD_SETTINGS} == OLD_SETTINGS
 
 
+def test_an_update_that_goes_back_waits_for_the_files_it_puts_back(pc):  # noqa: F811
+    """One file is held, so the others go back, and a scanner is reading one of those: it stayed the newer one, and
+    a helper of two halves has nothing to say when it can't start."""
+    _installed(pc)
+    before = _files(pc)
+    _newer(pc)
+    _shorter(pc.fcc.served / "fcc-label-setup.ps1", swapS=4)
+    first, last = pc.folder / PROGRAM[0], pc.folder / PROGRAM[2]
+    scans = []
+
+    def scan():                                   # the first file, from its newer one's arrival until past the going back
+        _until(lambda: first.read_bytes() != before[PROGRAM[0]], 60)
+        with held(first):
+            scans.append(time.monotonic())
+            time.sleep(6)
+
+    t = threading.Thread(target=scan, daemon=True)
+    with held(last):
+        t.start()
+        code, _ = pc.script(pc.folder / "fcc-label-setup.ps1", "-Update")
+    t.join(30)
+    assert code == 1 and scans and _files(pc) == before
+    assert len(pc.running()) == 1
+
+
 def test_settings_windows_wont_let_it_write_leave_no_token_behind(pc):  # noqa: F811
     """Another program holds the settings: they stay the old ones, whole, and the new ones aren't left beside them
     in a file nothing takes away."""
@@ -388,6 +413,26 @@ def test_a_set_up_cut_short_while_it_waits_leaves_a_helper_for_the_next_log_in(p
         K.CloseHandle(asked), K.CloseHandle(busy)
     assert p.wait(30) == 0 and "Done: its window is open" in rest, rest
     assert os.listdir(pc.root / "Startup") == [link.name] and len(pc.running()) == 1
+
+
+def test_a_helper_started_again_while_a_set_up_ends_it_is_asked_again(pc):  # noqa: F811
+    """A person's second start takes the set-up's Quit back. It was asked once, and ended by force 20 seconds
+    later, whatever it had begun by then."""
+    printer, _ = label_jobs.add_printer("Computer room")
+    old = _by_hand(pc, fcc_url=pc.fcc.url, token=printer["token"], **OLD_SETTINGS)
+    _until(lambda: len(pc.running()) == 1)
+    asked = K.CreateEventW(None, False, False, f"Local\\FccLabelHelper-pid-{old.pid}-quit")
+    done = []
+    t = threading.Thread(target=lambda: done.append(pc.set_up(printer)), daemon=True)
+    t.start()
+    try:
+        assert K.WaitForSingleObject(asked, 60000) == 0
+        assert K.WaitForSingleObject(asked, 8000) == 0, "asked again"
+    finally:
+        old.kill()
+        t.join(120)
+        K.CloseHandle(asked)
+    assert done[0][0] == 0, done
 
 
 # --- a set-up that can't go on, or finds another -------------------------------------------------------------
