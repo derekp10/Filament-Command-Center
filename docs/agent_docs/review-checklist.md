@@ -71,3 +71,14 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - The container runs Python 3.11: no 3.12+ syntax.
 - New modules stay flat. Update `tests/test_route_table_pin.py` deliberately.
 - The write-surface table in CLAUDE.md lists every write path.
+
+## 10. A program on a person's PC
+From the review of Group 70e (the label helper and its set-up, 2026-12-25: 32 findings).
+- **Find it by what runs,** never by a folder or a shortcut's name: a copy started by hand in a window, with Run with PowerShell, from a folder moved, renamed or sharing another's name, or with settings that can't be read. Say in words what can't be found.
+- **An update is whole or not at all.** The newer files, their settings and their log-in start are on the disk before what runs is ended; a step that fails puts the old ones back and starts them, waiting for a file something holds.
+- **What must be alone asks first.** Two programs on one device spoil each other's work, so ask the server whose it is before touching the device, at the start and after a refusal.
+- **A look is no ask.** A set-up or a check that asks the server must not read there as the program running.
+- **What isn't there yet at log-in, or at all:** the network, the server, the print service, a file a backup holds. Wait, go on without it, or say what to do; never tell the person to set it up again.
+- **Never end or take away what may be something else's.** Ask, and open the question on the answer that changes nothing.
+- **Prove how Windows behaves before writing for it:** a fix for an administrator's window went in on a guess and came out again once the access list was read.
+- **Its tests never reach the real one:** a stand-in root and an unseen mode, both set in every test, and a look afterwards that the person's own still runs.
