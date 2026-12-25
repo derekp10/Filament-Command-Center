@@ -118,13 +118,16 @@ function Get-Helpers {
   # The label helpers this person has on this PC, each @{ id; folder; cfg }: the ones that run now (`id`,
   # its process), then those that only start at log-in and the one the set-up put here (`id` 0). `cfg` is
   # $null when its settings can't be read. One started by hand inside its folder doesn't say where that
-  # is: its `folder` is ''. Read it as @(Get-Helpers): one is then a list of one, and none an empty list.
+  # is: its `folder` is ''. One typed into an open PowerShell window isn't found: only its name is taken
+  # (Install-Helper). Read it as @(Get-Helpers): one is then a list of one, and none an empty list.
   $found = @()
   $session = (Get-Process -Id $PID).SessionId
   foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'")) {
     $line = [string]$p.CommandLine
-    if ($p.SessionId -ne $session -or $line -notmatch '\s[-/]f(?:i|il|ile)?\s+(?:"([^"]*fcc-label-helper\.ps1)"|(\S*fcc-label-helper\.ps1))') { continue }
-    $script = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    if ($p.SessionId -ne $session) { continue }
+    # With -File, as its .cmd and its shortcuts start it, or as Explorer's Run with PowerShell does.
+    if ($line -match '\s[-/]f(?:i|il|ile)?\s+(?:"([^"]*fcc-label-helper\.ps1)"|(\S*fcc-label-helper\.ps1))') { $script = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+    elseif ($line -match "&\s*'([^']*fcc-label-helper\.ps1)'") { $script = $Matches[1] } else { continue }
     if ($line -match '\s-Check\b') { continue }        # it only looks, and is over in a moment
     if ($testRoot -and $line.IndexOf($testRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
     $at = if ([IO.Path]::IsPathRooted($script)) { Split-Path -Parent $script } else { '' }
@@ -394,6 +397,9 @@ function Install-Helper {
   if ($login) { Say ("  Windows didn't let it start when you log in ({0})." -f $login) 'Yellow' }
   if ($held) { Say ("  Another program is using {0}, so the helper's older files stay for now: choose Update it from its icon in a few minutes." -f $held) 'Yellow' }
   if ($got.warning) { Say ("  {0}" -f $got.warning) 'Yellow' }
+  if (-not [FccTray]::Free((Get-Signal ([pscustomobject]$now)))) {
+    Stop-SetUp ("The helper is set up, but one that was started by hand in a PowerShell window still runs, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt)
+  }
   Say '  Starting it now.'
   $how = Start-Helper ([pscustomobject]$now)
   if ($how -eq 'up') {
@@ -511,10 +517,13 @@ try {
   exit 4
 }
 # One set-up at a time. -Over runs in -Update's turn.
-$one = New-Object Threading.Mutex($false, [FccTray]::SignalFor('set-up', '', ''))
+$one = $null
 if (-not $Over) {
   $turn = $false
-  try { $turn = $one.WaitOne($turnS * 1000) } catch [Threading.AbandonedMutexException] { $turn = $true }
+  try {
+    $one = New-Object Threading.Mutex($false, [FccTray]::SignalFor('set-up', '', ''))
+    $turn = $one.WaitOne($turnS * 1000)
+  } catch [Threading.AbandonedMutexException] { $turn = $true } catch { }      # an administrator's window has it: not even to be looked at
   if (-not $turn) {
     Tell 'FCC label helper' 'Another set-up of the label helper is open on this PC. Answer its question first, then run this again. Nothing was changed.'
     exit 1

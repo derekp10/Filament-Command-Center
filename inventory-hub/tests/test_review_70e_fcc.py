@@ -204,6 +204,9 @@ def test_a_helper_taken_off_its_pc_leaves_no_print_going(client, clock):  # noqa
     ("127.0.0.1:8000", {}, "http://127.0.0.1:8000"),            # nginx with a bare proxy_pass
     ("fcc.home.example", {"X-Forwarded-Proto": "https"}, "https://fcc.home.example"),
     ("fcc.home.example", {"X-Forwarded-Proto": "https, http"}, "https://fcc.home.example"),     # two proxies, each adding theirs
+    ("fcc.home.example:443", {"X-Forwarded-Proto": "https"}, "https://fcc.home.example"),       # one that names the port a browser leaves out
+    ("nas:80", {}, "http://nas"),
+    ("nas:443", {}, "http://nas:443"),
 ])
 def test_the_page_hears_which_address_the_set_up_is_told(client, host, headers, want):  # noqa: F811
     _add(client)

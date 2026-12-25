@@ -253,6 +253,39 @@ def test_an_older_helper_is_found_and_ended(pc, which):  # noqa: F811
         assert {k: pc.settings()[k] for k in OLD_SETTINGS} == OLD_SETTINGS
 
 
+def test_a_helper_started_with_run_with_powershell_is_found_too(pc):  # noqa: F811
+    """Explorer's right-click on the script: Windows' own command line for it has no -File."""
+    printer, _ = label_jobs.add_printer("Computer room")
+    folder = pc.root.parent / "by hand"           # an apostrophe in its path breaks that verb of Windows' own
+    folder.mkdir()
+    (folder / "fcc-label-helper.ps1").write_text(BY_HAND, encoding="ascii")
+    (folder / "fcc-label-helper.json").write_text(json.dumps({"fcc_url": pc.fcc.url, "token": printer["token"], **OLD_SETTINGS}), encoding="utf-8")
+    old = subprocess.Popen([POWERSHELL, "-Command", "if((Get-ExecutionPolicy ) -ne 'AllSigned') { Set-ExecutionPolicy -Scope Process Bypass }; "
+                            f"& '{folder / 'fcc-label-helper.ps1'}' # {pc.root}"], env=pc.env)
+    pc.by_hand.append(old)
+    time.sleep(1.5)
+    code, said = pc.set_up(printer)
+    assert code == 0 and pc.asked() == [] and _ended(old), said
+    assert f"Ended the helper in {folder}. You can delete that folder." in said
+    assert {k: pc.settings()[k] for k in OLD_SETTINGS} == OLD_SETTINGS
+
+
+def test_a_helper_it_cant_find_is_named_before_a_second_one_starts(pc):  # noqa: F811
+    """One typed into an open PowerShell window has nothing of it in that window's command line. The new helper
+    waited 20 seconds for it and asked, in a box, whether to end it, which nothing could."""
+    printer, _ = label_jobs.add_printer("Computer room")
+    h = K.CreateMutexW(None, False, _signal(pc.root))
+    assert K.WaitForSingleObject(h, 0) == 0
+    try:
+        code, said = pc.set_up(printer)
+    finally:
+        K.ReleaseMutex(h), K.CloseHandle(h)
+    assert code == 1 and said.strip().splitlines()[-1] == (
+        "The helper is set up, but one that was started by hand in a PowerShell window still runs, and the set-up can't find it. Close that "
+        "window (its title is FCC label helper), then open the Start menu, type FCC label helper and press Enter.")
+    assert pc.asked() == [] and pc.running() == {} and pc.settings()["token"] == _row()["token"]
+
+
 def test_an_update_that_goes_back_waits_for_the_files_it_puts_back(pc):  # noqa: F811
     """One file is held, so the others go back, and a scanner is reading one of those: it stayed the newer one, and
     a helper of two halves has nothing to say when it can't start."""
@@ -620,7 +653,7 @@ def test_a_copy_in_a_folder_with_brackets_finds_its_settings(alone):  # noqa: F8
 # --- its icon and its window ------------------------------------------------------------------------------------------
 
 LOOK = r"""
-param([string]$Source, [string]$A, [string]$B)
+param([string]$Source, [string]$A, [string]$B, [string]$C)
 $ErrorActionPreference = 'Stop'
 Add-Type -Path (Join-Path $Source 'fcc-label-tray.cs') -ReferencedAssemblies System.Windows.Forms, System.Drawing
 $out = [ordered]@{}
@@ -631,8 +664,12 @@ function Get-Starts { $f = (New-Object -ComObject Shell.Application).NameSpace($
 $signal = [FccTray]::SignalFor('commands', 'B2', '')
 [FccTray]::Start($B, 'http://fcc.example:8000', $signal, $true)
 [void][FccTray]::ShowOther($signal, 5000)
+$out.its_own = $(try { [Threading.EventWaitHandle]::OpenExisting($signal + '-shown').Dispose(); $true } catch { $false })
 $out.second = ([FccTray]::Describe() -split "`n") -match '^start='
 [FccTray]::SetStart($true); $out.both = @(Get-Starts); [FccTray]::SetStart($false); $out.off = @(Get-Starts)
+[FccTray]::SetStart($true); [FccTray]::StartAtLogIn($C, $true); $out.namesakes = @([FccTray]::StartUpFolders())
+[FccTray]::SetStart($false); $out.one_left = @([FccTray]::StartUpFolders()); $out.still_on = [FccTray]::StartsAtLogIn($C)
+[FccTray]::StartAtLogIn($C, $true); $out.again = @([FccTray]::StartUpFolders()); [FccTray]::StartAtLogIn($C, $false); $out.neither = @(Get-Starts)
 [FccTray]::Say('Printed 1 label: #108.', $false); $out.today = @(([FccTray]::Describe() -split "`n") -match '^line=')
 $lines = [FccTray].GetField('lines', [Reflection.BindingFlags]'NonPublic, Static').GetValue($null)
 foreach ($l in $lines) { $l.At = $l.At.AddDays(-1) }
@@ -653,14 +690,14 @@ $out.stopping = ([FccTray]::Describe() -split "`n") -match '^detail='
 def look(tmp_path_factory):
     from test_label_tray_70e import _a_persons_folder
     root = _a_persons_folder(tmp_path_factory.mktemp("look"))
-    a, b = root / "printer one", root / "printer two"
-    a.mkdir(), b.mkdir()
+    a, b, c = root / "printer one", root / "printer two", root / "elsewhere" / "printer two"
+    a.mkdir(), b.mkdir(), c.mkdir(parents=True)
     (root / "look.ps1").write_text(LOOK, encoding="ascii")
     r = subprocess.run([POWERSHELL, "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(root / "look.ps1"), "-Source", SOURCE,
-                        "-A", str(a), "-B", str(b)], capture_output=True, text=True, timeout=90, encoding="utf-8", errors="replace",
+                        "-A", str(a), "-B", str(b), "-C", str(c)], capture_output=True, text=True, timeout=90, encoding="utf-8", errors="replace",
                        env={**os.environ, "FCC_LABEL_HELPER_UNSEEN": "1", "FCC_LABEL_HELPER_ROOT": str(root)})
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
-    return json.loads((b / "out.json").read_text(encoding="utf-8"))
+    return {**json.loads((b / "out.json").read_text(encoding="utf-8")), "folders": [str(f) for f in (a, b, c)]}
 
 
 def test_each_copys_start_at_log_in_is_its_own(look):
@@ -670,6 +707,21 @@ def test_each_copys_start_at_log_in_is_its_own(look):
     assert look["second"] in ("start=off", ["start=off"])
     assert look["both"] == ["FCC label helper (printer one).lnk > printer one", "FCC label helper (printer two).lnk > printer two"]
     assert look["off"] == look["first"], "off there leaves the other one's alone"
+
+
+def test_two_copies_in_folders_of_one_name_have_a_start_each(look):
+    """"Copy this folder ... one copy for each label printer": each is then called label_helper, somewhere else."""
+    a, b, c = look["folders"]
+    assert sorted(look["namesakes"]) == sorted([a, b, c])
+    assert sorted(look["one_left"]) == sorted([a, c]) and look["still_on"] is True
+    assert sorted(look["again"]) == sorted([a, c]), "on again is on, not twice"
+    assert look["neither"] == look["first"]
+
+
+def test_a_second_start_waits_on_the_running_ones_own_answer(look):
+    """The set-up pasted into an administrator's window made the event it waited on, which the helper, started as
+    the person, may not set: it waited 90 seconds and said the helper hadn't answered, its window open."""
+    assert look["its_own"] is True
 
 
 def test_a_later_day_gets_its_own_heading(look):

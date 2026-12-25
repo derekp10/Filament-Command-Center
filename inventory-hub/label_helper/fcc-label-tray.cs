@@ -148,8 +148,11 @@ public static class FccTray {
     bool back;
     lock (gate) { if (leaving) return; back = asked.WaitOne(0); if (back) { asked.Reset(); changes++; } }
     if (back) Say("Started again before it had stopped, so it runs on.", false);
-    ShowWindow(); Answer("-shown");
+    ShowWindow(); shownNow.Set();
   }
+  // Its answer to a second start is its own event: one an administrator's window made (the set-up
+  // pasted there), this helper, which runs as the person does every day, may not set.
+  static EventWaitHandle shownNow;
 
   // --- its thread --------------------------------------------------------------------------
   static NotifyIcon icon;
@@ -214,6 +217,7 @@ public static class FccTray {
       busyNow = new EventWaitHandle(false, EventResetMode.ManualReset, OwnName(me, "-busy"));
       lock (gate) if (busy) busyNow.Set();
       Hear(OwnName(me, "-quit"), delegate { AskedToQuit(); });
+      shownNow = new EventWaitHandle(false, EventResetMode.AutoReset, signal + "-shown");
       Hear(signal + "-show", delegate { StartedAgain(); });
       if (Unseen) Hear(signal + "-describe", delegate { File.WriteAllText(Path.Combine(folder, "described.txt"), Describe()); Answer("-described"); });
     }
@@ -247,10 +251,12 @@ public static class FccTray {
   // A second copy asks the one that runs to show its window: true when it did, within `ms`.
   public static bool ShowOther(string signalName, int ms) {
     try { Native.AllowSetForegroundWindow(-1); } catch (Exception) { }
-    using (var shown = new EventWaitHandle(false, EventResetMode.AutoReset, signalName + "-shown")) {
-      if (!Tell(signalName, "-show")) return false;
-      return shown.WaitOne(ms);
-    }
+    try {
+      using (var shown = EventWaitHandle.OpenExisting(signalName + "-shown")) {
+        shown.Reset();                                       // an answer nobody waited for
+        return Tell(signalName, "-show") && shown.WaitOne(ms);
+      }
+    } catch (Exception) { return false; }                    // its icon isn't up yet, or it has none
   }
   // The set-up asks the one that runs as `process` to quit, once what it prints is done; false when
   // that one has no icon.
@@ -420,8 +426,17 @@ public static class FccTray {
     if (File.Exists(Path.Combine(helperFolder, "fcc-label-helper.version")) || Same(FolderOf(StartUpLink), helperFolder)) return StartUpLink;
     return OwnLink(helperFolder);
   }
+  // The one that starts it already, else the first free name made of its folder's: two copies may both
+  // be called label_helper, in different places.
   static string OwnLink(string helperFolder) {
-    return Path.Combine(Path.GetDirectoryName(StartUpLink), "FCC label helper (" + Path.GetFileName(helperFolder.TrimEnd('\\')) + ").lnk");
+    var place = Path.GetDirectoryName(StartUpLink);
+    if (Directory.Exists(place)) foreach (var f in Directory.GetFiles(place, "FCC label helper (*.lnk")) if (Same(FolderOf(f), helperFolder)) return f;
+    var name = Path.GetFileName(helperFolder.TrimEnd('\\'));
+    foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, ' ');      // "E:"
+    for (int n = 1; ; n++) {
+      var link = Path.Combine(place, "FCC label helper (" + name.Trim() + (n > 1 ? " " + n : "") + ").lnk");
+      if (!File.Exists(link)) return link;
+    }
   }
   // The set-up is about to write the plain name: another helper that has it, and stays, gets its own.
   public static void KeepStart(string helperFolder) {
