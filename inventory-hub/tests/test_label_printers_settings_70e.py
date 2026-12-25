@@ -4,7 +4,7 @@ printer is plugged into (static/js/modules/inv_label_print.js).
 Derek's pick of 2026-12-24, of the two ways drawn for him: "I'd say go with a first, the powershell,
 methiod, but if people aren't ok with that (a lot of malware happens this way.), the file mentiod is
 below available." So: the line to paste first, the file below it, and what it runs to be read. The
-token is only for a set-up by hand. A printer turns green by itself once its PC is set up.
+token is only for a manual set-up. A printer turns green by itself once its PC is set up.
 
 Hermetic: the real module and Settings' real markup on print_queue_page_harness.py's page, opened at
 an address of its own (http://fcc.example:8000, answered in the browser), since the line is made of
@@ -88,15 +88,23 @@ def test_a_printer_with_no_pc_set_up_shows_the_line_first_and_the_file_below(car
     assert _row(page).locator("[data-lps-line]").inner_text() == LINE
     assert steps.nth(1).inner_text().endswith("Open the Start menu, type PowerShell and press Enter. Right-click in its window to paste "
                                               "the line, then press Enter.")
-    assert steps.nth(2).inner_text().endswith("Done: the label icon shows by the clock, and this turns green.")
+    # Derek, 2026-12-25, of this card: "The PowerShell method requires you to download files already and then have them
+    # in the right spot." It needs none, and says so.
+    assert steps.nth(2).inner_text().endswith("The line does the rest: it downloads the label helper from this FCC, installs it and connects "
+                                              "it to this printer. The label icon shows by the clock, and this turns green.")
     assert "A lot of malware arrives as a line to paste, so read this one first if you like." in _row(page).inner_text()
-    assert _buttons(page) == ["⬇️ Download it as a file instead", "📄 Read what it runs", "Set it up by hand…", "Remove…"]
+    assert _buttons(page) == ["⬇️ Download it as a file instead", "📄 Read what it runs", "Manual set-up…", "Remove…"]
     # A printer that prints already shows none of it, and its token to nobody.
     assert _state(page, "p1") == "✓ Its helper is running on DEN-PC, and the label printer is on."
     assert _row(page, "p1").locator(".fcc-lps-step").count() == 0
-    assert _buttons(page, "p1") == ["Set up its PC…", "Set it up by hand…", "Remove…"]
+    assert _buttons(page, "p1") == ["Set up its PC…", "Manual set-up…", "Remove…"]
     assert "tok-p" not in page.locator(LPS).inner_text()
     _press(page, "hand")
+    # The other way, and it ends in the same icon (Derek: "does this by hand method also start up the TSR").
+    hand = " ".join(_row(page).locator("[data-lps-hand]").inner_text().split())
+    assert hand.startswith("For what the set-up doesn't do, such as two label printers on one PC: you put the helper's files there yourself. ")
+    assert "then double-click FCC label helper.cmd: the same label icon shows by the clock." in hand
+    assert "Hide manual set-up" in _buttons(page)
     _press(page, "move", "p1")
     assert contrast_offenders(page.locator("#configModal")) == []
     no_errors(page)
@@ -131,6 +139,7 @@ def test_the_file_instead_and_back_again(card):
     _press(page, "way_file")
     text = _row(page).inner_text()
     assert "If the browser asks about the file, choose Keep." in text and "press More info, then Run anyway." in text
+    assert "The file does the rest: it downloads the label helper from this FCC, installs it and connects it to this printer." in text
     assert _row(page).locator("[data-lps-line]").count() == 0 and page.evaluate("window.__got") == []
     assert _buttons(page)[0] == "📋 Paste a line into PowerShell instead" and _focus(page) == "file"
     page.wait_for_timeout(750)                      # a double click's second press downloads nothing

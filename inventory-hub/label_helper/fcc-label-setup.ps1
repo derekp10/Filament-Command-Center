@@ -319,7 +319,7 @@ function Confirm-Going($one, [string]$at) {
   if ($null -eq $one.cfg) {
     if ($one.folder -eq $folder) { return }
     $title = 'End the label helper that runs?'
-    $what = if ($one.folder) { "The label helper in {0} runs, but its settings can't be read, so" -f $one.folder } else { 'A label helper started by hand runs in a PowerShell window on this PC, and' }
+    $what = if ($one.folder) { "The label helper in {0} runs, but its settings can't be read, so" -f $one.folder } else { 'A label helper is running in a PowerShell window on this PC, with no icon by the clock, and' }
     $words = "$what the set-up can't tell which label printer it prints on. Two helpers on one label printer spoil each other's labels, so it has to end first.$wait"
     $yes = 'End it'
   } elseif ($one.who) {
@@ -399,7 +399,7 @@ function Install-Helper {
   if ($held) { Say ("  Another program is using {0}, so the helper's older files stay for now: choose Update it from its icon in a few minutes." -f $held) 'Yellow' }
   if ($got.warning) { Say ("  {0}" -f $got.warning) 'Yellow' }
   if (-not [FccTray]::Free((Get-Signal ([pscustomobject]$now)))) {
-    Stop-SetUp ("The helper is set up, but one that was started by hand in a PowerShell window still runs, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt)
+    Stop-SetUp ("The helper is set up, but another one still runs in a PowerShell window, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt)
   }
   Say '  Starting it now.'
   $how = Start-Helper ([pscustomobject]$now)
@@ -416,7 +416,7 @@ function Add-Log([string]$words) {
 }
 
 function Assert-Installed {
-  if (-not (Test-Path -LiteralPath (Join-Path $folder 'fcc-label-helper.version'))) { Stop-SetUp ("The label helper in {0} was put there by hand, so its set-up can't change it. Nothing was changed." -f $folder) }
+  if (-not (Test-Path -LiteralPath (Join-Path $folder 'fcc-label-helper.version'))) { Stop-SetUp ("The files in {0} were copied there (a manual set-up), so this can't change them. Nothing was changed." -f $folder) }
 }
 
 function Update-Helper {
@@ -473,7 +473,7 @@ function Restart-Helper {
   foreach ($h in $all) { if ($h.folder -eq $folder -or ($h.cfg -and (Get-Signal $h.cfg) -eq $signal)) { Stop-Running $h -Now } }
   # One the set-up can't place (started inside its folder, or its settings can't be read) may be it.
   foreach ($h in $all) { if (-not $h.cfg -and -not [FccTray]::Free($signal)) { Stop-Running $h -Now } }
-  if (-not [FccTray]::Free($signal)) { Stop-SetUp ("The one that runs was started by hand in a PowerShell window, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt) }
+  if (-not [FccTray]::Free($signal)) { Stop-SetUp ("The one that runs is in a PowerShell window, and the set-up can't find it. Close that window (its title is FCC label helper), then o" + $startIt) }
   $how = Start-Helper $cfg
   if ($how -eq 'slow') { Stop-SetUp ('The label helper was ended and is starting again.' + $slowWords) }
   if ($how -ne 'up') { Stop-SetUp ('The label helper did not start again. O' + $startIt + $logSays) }

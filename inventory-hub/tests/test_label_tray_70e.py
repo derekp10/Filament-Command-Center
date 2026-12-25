@@ -551,7 +551,7 @@ def test_a_set_up_that_cant_go_on_says_why_and_changes_nothing(place, fcc, monke
     for what in ("-Remove", "-Update"):
         code, _ = place.script(set_up, what)
         assert code == 1 and place.asked()[-1] == (
-            f"FCC label helper\nThe label helper in {fcc.served} was put there by hand, so its set-up can't change it. Nothing was "
+            f"FCC label helper\nThe files in {fcc.served} were copied there (a manual set-up), so this can't change them. Nothing was "
             f"changed.\nOK")
     assert sorted(os.listdir(fcc.served)) == sorted(label_helper_files.FILES + (label_helper_files.GET,))
     assert not place.folder.exists() and place.apps() is None
@@ -715,7 +715,8 @@ def test_a_stuck_helper_can_be_ended_and_started_again(alone):
     assert alone.start("-Show").wait(40) == 3
     _until(lambda: alone.heard, 30)
     assert ps[0].wait(5) is not None and ps[1].poll() is None
-    assert alone.asked()[0].startswith("The label helper is already running\nThe one that is running didn't answer: it may be stuck")
+    assert alone.asked()[0].startswith("The label helper is already running\nThe one that is running didn't answer: it may be stuck, or "
+                                       "it may run in a PowerShell window, with no icon by the clock. ")
     assert _described(alone)["head"] == "The label printer is off"
 
 

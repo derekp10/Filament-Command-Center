@@ -44,7 +44,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 //    calls it): each label printer with how its PC stands and, until one is set up, the
 //    steps that set it up (Group 70e, Derek's pick of 2026-12-24: a line to paste into
 //    PowerShell first, a file to download below it, for whoever would rather not paste one,
-//    and Read what it runs). By hand: its token (shown on asking, copied with a button) and
+//    and Read what it runs). Manual set-up…: its token (shown on asking, copied with a button) and
 //    New token…. New token… and Remove… ask first, opening on Cancel
 //    (window.settingsDangerConfirm). While it is in view the printers are read again every
 //    few seconds, so one turns green by itself once its PC is set up. A box adds one.
@@ -1854,7 +1854,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         if (_hidden()) {
             return `<div class="fcc-lps-small fcc-lps-hidden">This page is ${esc(_origin())}, but ${_fccAddress ? `the proxy in front of FCC tells it
                 ${esc(_fccAddress)}, so the set-up would look for FCC there` : 'FCC can\'t tell its own address from what the proxy in front of it sends'}.
-                Have the proxy pass on the Host and X-Forwarded-Proto headers as they came, or set the PC up by hand.</div>`;
+                Have the proxy pass on the Host and X-Forwarded-Proto headers as they came, or use Manual set-up… below.</div>`;
         }
         const id = esc(p.id);
         const step = (n, html) => `<li class="fcc-lps-step"><b aria-hidden="true">${n}</b><div>${html}</div></li>`;
@@ -1874,18 +1874,21 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const why = way === 'file'
             ? 'Windows warns because it doesn\'t know the file.'
             : 'A lot of malware arrives as a line to paste, so read this one first if you like.';
-        return `<ol class="fcc-lps-steps">${step(1, first)}${step(2, second)}${step(3, 'Done: the label icon shows by the clock, and this turns green.')}</ol>
-            <div class="fcc-lps-small">${why} It fetches the label helper from this FCC (${esc(window.location.host)}) and sets it up for
-                you alone. It needs no administrator and installs no driver.</div>`;
+        // Derek, 2026-12-25: "I'm not certain how installation works". Nothing is downloaded first.
+        const rest = `The ${way === 'file' ? 'file' : 'line'} does the rest: it downloads the label helper from this FCC, installs it and
+                connects it to this printer. The label icon shows by the clock, and this turns green.`;
+        return `<ol class="fcc-lps-steps">${step(1, first)}${step(2, second)}${step(3, rest)}</ol>
+            <div class="fcc-lps-small">${why} Everything comes from this FCC (${esc(window.location.host)}), and it is set up for you
+                alone. It needs no administrator and installs no driver.</div>`;
     }
 
     function _handHtml(p) {
         const id = esc(p.id);
         return `<div class="fcc-lps-hand" data-lps-hand>
-            <div class="fcc-lps-small">By hand, for what the set-up doesn't cover (two label printers on one PC, say): copy the folder
-                label_helper, in FCC's inventory-hub folder, to that PC. There, copy fcc-label-helper.example.json as
-                fcc-label-helper.json and put FCC's address (${esc(_origin())}) and this token in it, then double-click
-                FCC label helper.cmd. The README in that folder says more.</div>
+            <div class="fcc-lps-small">For what the set-up doesn't do, such as two label printers on one PC: you put the helper's files
+                there yourself. Copy the folder label_helper, in FCC's inventory-hub folder, to that PC. In it, copy
+                fcc-label-helper.example.json as fcc-label-helper.json and put FCC's address (${esc(_origin())}) and this token in
+                it, then double-click FCC label helper.cmd: the same label icon shows by the clock. The README in that folder says more.</div>
             <div class="fcc-lps-row">
                 <label class="fcc-lps-label" for="lps-token-${id}">Token</label>
                 <input type="text" readonly class="form-control form-control-sm" id="lps-token-${id}" value="${MASK}"
@@ -1922,7 +1925,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 ${ways}
                 ${way && !_hidden() ? button('read', '📄 Read what it runs', 'light') : ''}
                 ${s.steps ? '' : button('move', way ? 'Hide the steps' : SET_UP, 'light', ` aria-expanded="${way ? 'true' : 'false'}"`)}
-                ${button('hand', view.hand ? 'Hide by hand' : 'Set it up by hand…', 'light', ` aria-expanded="${view.hand ? 'true' : 'false'}"`)}
+                ${button('hand', view.hand ? 'Hide manual set-up' : 'Manual set-up…', 'light', ` aria-expanded="${view.hand ? 'true' : 'false'}"`)}
                 ${button('remove', 'Remove…', 'danger')}
             </div>
             ${view.hand ? _handHtml(p) : ''}

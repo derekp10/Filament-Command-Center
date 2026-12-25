@@ -13,7 +13,8 @@ no driver, and it never changes the printer's saved settings.
    where it is.
 2. On the PC it is plugged into, open that page and copy the line it shows. Open the Start menu,
    type **PowerShell**, press Enter, right-click in its window to paste the line, and press Enter.
-3. The helper's window opens, its icon shows by the clock, and the printer turns green in FCC.
+3. The line does the rest: it downloads the helper from your FCC, installs it and connects it to that
+   printer. The helper's window opens, its icon shows by the clock, and the printer turns green in FCC.
 
 **Rather not paste a line?** A lot of malware arrives that way, so it is a fair question to ask.
 **📄 Read what it runs** shows the text first, and the text says what it does and where to read the
@@ -62,7 +63,8 @@ when it is running already, so you never have to hunt for the icon.
 ## What it does while it runs
 
 Every few seconds it asks FCC for work, and tells FCC when its printer can't print, so FCC says why
-wherever you print. FCC draws each label and turns it into the printer's own commands; the helper
+wherever you print. With each ask it shows its token, a secret key FCC made for that label printer, so
+FCC knows whose labels to hand it. FCC never reaches into the PC. FCC draws each label and turns it into the printer's own commands; the helper
 sends them straight to the printer over USB.
 
 - **One label at a time.** The printer says it has printed a label before the next one is sent, and
@@ -92,16 +94,17 @@ sends them straight to the printer over USB.
   set-up says so and changes nothing. Set the printer up on another PC, or export the labels for
   P-touch Editor.
 
-## Setting it up by hand
+## Manual set-up
 
-For what the set-up doesn't cover: two label printers on one PC, or printing through the printer's
-Windows driver.
+For what the set-up doesn't do: two label printers on one PC, or printing through the printer's
+Windows driver. You put the files in place yourself, and the helper then runs as the same icon by the
+clock.
 
 1. Copy this folder (`inventory-hub/label_helper` in FCC's code) to the PC, one copy for each label
    printer.
 2. In it, copy `fcc-label-helper.example.json` as `fcc-label-helper.json` and fill it in:
    - `fcc_url`: FCC's address, as you open it in your browser.
-   - `token`: the label printer's token, from FCC's Settings, **Set it up by hand…**.
+   - `token`: the label printer's token, from FCC's Settings, **Manual set-up…**.
    - `send`: `commands` (straight to the printer over USB) or `driver` (through its Windows driver).
    - `usb_device`: with two Brother label printers plugged in, which one: any part of its device path
      the other's doesn't share. `-Check` lists the paths.

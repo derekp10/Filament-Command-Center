@@ -241,7 +241,7 @@ def test_an_older_helper_is_found_and_ended(pc, which):  # noqa: F811
         assert code == 1 and "Nothing was changed." in said and old.poll() is None and not pc.folder.exists()
         title, words, answers = pc.asked()[0].split("\n")
         assert (title, answers) == ("End the label helper that runs?", "End it / Leave it as it is")
-        assert words.startswith({"started inside its folder": "A label helper started by hand runs in a PowerShell window on this PC, ",
+        assert words.startswith({"started inside its folder": "A label helper is running in a PowerShell window on this PC, with no icon by the clock, ",
                                  "its settings can't be read": f"The label helper in {old.folder} runs, "}[which])
         assert words.endswith("If it is printing now, wait until it's done.")
     asked = len(pc.asked())
@@ -281,8 +281,8 @@ def test_a_helper_it_cant_find_is_named_before_a_second_one_starts(pc):  # noqa:
     finally:
         K.ReleaseMutex(h), K.CloseHandle(h)
     assert code == 1 and said.strip().splitlines()[-1] == (
-        "The helper is set up, but one that was started by hand in a PowerShell window still runs, and the set-up can't find it. Close that "
-        "window (its title is FCC label helper), then open the Start menu, type FCC label helper and press Enter.")
+        "The helper is set up, but another one still runs in a PowerShell window, and the set-up can't find it. Close that window (its title "
+        "is FCC label helper), then open the Start menu, type FCC label helper and press Enter.")
     assert pc.asked() == [] and pc.running() == {} and pc.settings()["token"] == _row()["token"]
 
 

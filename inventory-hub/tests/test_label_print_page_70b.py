@@ -667,7 +667,7 @@ def _settings(page, printers=SETTINGS_PRINTERS):
 
 
 def _by_hand(page, pid):
-    """A printer's token is under Set it up by hand… (Group 70e): FCC's own set-up needs none."""
+    """A printer's token is under Manual set-up… (Group 70e): FCC's own set-up needs none."""
     page.locator(f'{LPS} [data-lps-id="{pid}"] [data-lps-act="hand"]').click()
     page.wait_for_selector(f'{LPS} [data-lps-id="{pid}"] [data-lps-token-box]')
 

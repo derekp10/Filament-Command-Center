@@ -198,7 +198,7 @@ function Enter-OnlyHelper {
     if ([FccTray]::ShowOther($name, 1500)) { exit 0 }
     if ((Get-Date) -ge $until) { break }
   }
-  $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may be one started by hand in a PowerShell window. Ending it while a label prints leaves FCC asking whether that label printed.", @('End it and start again', 'Leave it running'), 1, 1)
+  $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may run in a PowerShell window, with no icon by the clock. Ending it while a label prints leaves FCC asking whether that label printed.", @('End it and start again', 'Leave it running'), 1, 1)
   if ($a -eq 0) { [FccTray]::SetUp($here, '-Restart') }
   exit 3
 }
@@ -751,7 +751,7 @@ function Open-UsbPrinter {
   $paths = @(Get-LabelPrinters)
   if ($paths.Count -eq 0) { throw $notThere }
   if ($paths.Count -gt 1) {
-    $how = $(if ($files) { "unplug the others, or set the helper up by hand for each one (its README says how)" }
+    $how = $(if ($files) { "unplug the others, or use a manual set-up for each one (the helper's README says how)" }
       else { "name the one to use in the usb_device setting, by any part of its device path that the others' don't share: {0}" -f ($paths -join '; ') })
     throw ("{0} Brother label printers are plugged in: {1}" -f $paths.Count, $how)
   }

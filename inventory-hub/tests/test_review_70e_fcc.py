@@ -441,6 +441,6 @@ def test_a_proxy_that_hides_fccs_address_is_said_in_place_of_the_steps(board):  
     row = page.locator(LPS + " .fcc-lps-printer")
     assert _steps(page) == 0
     assert ("This page is https://fcc.home.example, but the proxy in front of FCC tells it http://127.0.0.1:8000, so the set-up would look for "
-            "FCC there. Have the proxy pass on the Host and X-Forwarded-Proto headers as they came, or set the PC up by hand.") in \
+            "FCC there. Have the proxy pass on the Host and X-Forwarded-Proto headers as they came, or use Manual set-up… below.") in \
         " ".join(row.inner_text().split())
     assert contrast_offenders(page.locator(LPS)) == []
