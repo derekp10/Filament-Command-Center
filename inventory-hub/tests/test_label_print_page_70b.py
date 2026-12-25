@@ -666,18 +666,25 @@ def _settings(page, printers=SETTINGS_PRINTERS):
     page.wait_for_selector(LPS + " .fcc-lps-add")
 
 
+def _by_hand(page, pid):
+    """A printer's token is under Set it up by hand… (Group 70e): FCC's own set-up needs none."""
+    page.locator(f'{LPS} [data-lps-id="{pid}"] [data-lps-act="hand"]').click()
+    page.wait_for_selector(f'{LPS} [data-lps-id="{pid}"] [data-lps-token-box]')
+
+
 def test_settings_lists_each_printer_with_its_token_hidden_until_asked(settings):
     page = settings
     _settings(page)
     rows = page.locator(LPS + " [data-lps-id]")
-    assert rows.count() == 2
+    assert rows.count() == 2 and page.locator(LPS + " [data-lps-token-box]").count() == 0
+    _by_hand(page, "p1")
     token = rows.nth(0).locator("[data-lps-token-box]")
     assert "tok-aaaa" not in token.input_value()
     rows.nth(0).locator('[data-lps-act="show"]').click()
     assert token.input_value() == "tok-aaaa"
     assert rows.nth(0).locator('[data-lps-act="show"]').inner_text() == "Hide"
     assert "Its helper is running" in rows.nth(0).inner_text()
-    assert "hasn't asked FCC for work since FCC started" in rows.nth(1).inner_text()
+    assert "Not set up yet. On the Windows PC this printer is plugged into:" in rows.nth(1).inner_text()
     assert contrast_offenders(page.locator("#configModal")) == []
     no_errors(page)
 
@@ -699,6 +706,7 @@ def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_setting
         window.addEventListener('copy', (e) => window.__copied.push(e.clipboardData.getData('text/plain')));
     }""")
     _settings(page)
+    _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
     page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
     assert page.evaluate("window.__copied") == ["tok-aaaa"]
@@ -714,6 +722,7 @@ def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(settings):
         document.execCommand = () => false;
     }""")
     _settings(page)
+    _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
     page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
     assert "press Ctrl+C" in page.locator(LPS + " [data-lps-notice]").inner_text()
@@ -735,7 +744,7 @@ def test_settings_adds_a_printer_and_puts_the_keyboard_on_its_copy(settings):
     page.wait_for_selector(LPS + ' [data-lps-id="p9"]')
     assert reqs(page, "POST", "/api/label_printers")[-1]["body"] == {"name": "Garage"}
     assert page.locator(LPS + " [data-lps-notice]").inner_text().startswith("Added “Garage”.")
-    assert page.evaluate("document.activeElement.dataset.lpsAct") == "copy"
+    assert page.evaluate("document.activeElement.dataset.lpsAct") == "copy_line"
 
 
 def test_a_scanned_label_never_becomes_a_printers_name(settings):

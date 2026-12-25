@@ -356,6 +356,8 @@ from routes_label_jobs import (  # noqa: E402,F401
     api_label_job_progress,
     api_label_set_kinds, api_label_set_kind_set,  # Group 70c: Settings' kinds for label sets
     api_label_set_preview,  # Group 70c: a location's set before it is queued
+    label_helper_set_up, label_helper_set_up_file,  # Group 70e: the label helper's set-up
+    api_label_helper_files, api_label_helper_file, api_label_printer_claim, api_label_jobs_goodbye,
 )
 # L316 step 11: the print-edge tracker + cancel-monitor daemon live in
 # print_monitor.py. Monitor tests patch/assign these symbols on

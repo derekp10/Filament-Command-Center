@@ -200,7 +200,8 @@ def test_at_once_with_several_printers_it_prints_on_this_browsers_and_with_none_
     # p2's helper hasn't asked since FCC started: said at the press.
     assert _toasts(page)[1] == (
         "#58's label waits for the Living room printer. Its helper hasn't asked FCC for work since FCC started: start "
-        "it on the PC this printer is plugged into. The labels wait for it.", "warning", 7000)
+        "it on the PC this printer is plugged into, or set that PC up in ⚙️ Settings, 🏷️ Label Printers. The labels wait "
+        "for it.", "warning", 7000)
 
 
 def test_at_once_a_double_press_prints_once(isolated_page):

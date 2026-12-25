@@ -193,9 +193,10 @@ def api_label_printer_remove(pid):
 
 # --- the helper's set-up (Group 70e.2) ---------------------------------------------
 
-def _script(words, **headers):
-    """A text for PowerShell, never kept by a browser or a proxy: it holds this FCC's address."""
-    return Response(words, mimetype='text/plain', headers={"Cache-Control": "no-store", **headers})
+def _script(words):
+    """A text for PowerShell, or for a person to read (app_core keeps every answer out of caches: it
+    holds this FCC's address)."""
+    return Response(words, mimetype='text/plain')
 
 
 def _set_up_for(which):
@@ -206,9 +207,10 @@ def _set_up_for(which):
     if printer is None:
         raise label_jobs.Refused('no_printer', "FCC has no such label printer any more: open its Settings, Label "
                                                "Printers, and copy the line shown there.", 404)
-    # Behind a proxy that speaks https to the person, FCC itself is asked over http.
+    # Behind a proxy that speaks https to the person, FCC itself is asked over http. The Host as it
+    # was sent: Werkzeug's own reading of it is '' for a name with an underscore (my_nas).
     scheme = 'https' if request.headers.get('X-Forwarded-Proto', '').strip().lower() == 'https' else request.scheme
-    fcc = label_helper_files.fcc_address(scheme, request.host)
+    fcc = label_helper_files.fcc_address(scheme, request.headers.get('Host', '').strip())
     if fcc is None:
         raise label_jobs.Refused('bad_address', "FCC couldn't tell its own address from this request, so it can't "
                                                 "hand out the set-up.", 400)
@@ -240,8 +242,7 @@ def label_helper_set_up_file(which):
     except label_helper_files.Missing as e:
         return jsonify({"success": False, "error": "no_files", "msg": e.words}), 503
     return Response(label_helper_files.set_up_cmd(fcc + path), mimetype='application/octet-stream',
-                    headers={"Cache-Control": "no-store",
-                             "Content-Disposition": f'attachment; filename="{label_helper_files.CMD_NAME}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{label_helper_files.CMD_NAME}"'})
 
 
 @app.route('/api/label_helper/files', methods=['GET'])
