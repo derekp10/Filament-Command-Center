@@ -768,7 +768,7 @@ console.log("🚀 Loaded Module: PRINT QUEUE WINDOW");
             words = failed ? "Couldn't read FCC's label printers: FCC didn't answer. It asks again in a moment." : '';
             tone = failed ? 'warn' : '';
         } else if (!list.length) {
-            words = 'No label printer is set up yet. Add one in ⚙️ Settings, under 🏷️ Label Printers, then start its helper on the PC the printer is plugged into. 📄 Export still writes the labels for P-touch.';
+            words = 'No label printer is set up yet. Add one in ⚙️ Settings, under 🏷️ Label Printers, which shows how to set up the PC it is plugged into. 📄 Export still writes the labels for P-touch.';
             tone = 'warn';
         } else if (!S.printer) {
             words = 'Pick the label printer to print on. This browser remembers it for next time.';

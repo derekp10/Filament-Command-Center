@@ -263,6 +263,17 @@ def test_a_printer_taken_off_the_list_cant_be_set_up(client):
                                    "and set this PC up from there")
 
 
+@pytest.mark.parametrize("body", [{}, {"pc": "  "}, {"pc": 7}])
+def test_a_claim_that_names_no_pc_changes_nothing(client, body):
+    """Only the set-up claims, and it always says where it runs: a stray request never takes a
+    working helper's token away."""
+    p = _add(client)
+    r = client.post(f"/api/label_printers/{p['id']}/claim", json=body)
+    assert r.status_code == 400 and r.get_json()["error"] == "no_pc"
+    assert client.post(f"/api/label_printers/{p['id']}/claim", data='{"pc": "DEN-PC"}', content_type="text/plain").status_code == 400
+    assert _printer(client, p["id"])["token"] == p["token"]
+
+
 def test_a_new_token_and_a_token_fcc_never_gave_say_what_to_do(client):
     p = _add(client)
     client.post(f"/api/label_printers/{p['id']}/new_token")

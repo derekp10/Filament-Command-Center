@@ -11,7 +11,7 @@ Filament Command Center (FCC) keeps track of every spool of 3D-printer filament:
 - **Spoolman**, which holds the spools, filaments and brands (FCC runs against 0.27). FCC keeps its own list of places, boxes and printers in `inventory-hub/data/locations.json`.
 - **Docker**: FCC is one container (Python and Flask). The live copy runs on a TrueNAS server.
 - **A barcode scanner** that types like a keyboard. Every label FCC makes is a QR code.
-- Optional: **Prusa printers with PrusaLink**, for each printer's state and the filament each print used, and a **Brother P-touch** label printer with P-touch Editor.
+- Optional: **Prusa printers with PrusaLink**, for each printer's state and the filament each print used, and a **Brother P-touch label printer**. FCC prints its own labels on a PT-P710BT plugged into a Windows PC, and writes CSV files for P-touch Editor for any other.
 
 ## Everyday use
 
@@ -65,6 +65,7 @@ Most everyday windows have a **?** button beside their ✕, and a question has o
 
 - **Dev:** in `inventory-hub/`, `docker compose up -d`, then open http://localhost:8000. It needs `config.json` one folder up (copy `config.json.example`: Spoolman's address and port, and the label CSVs' folder) and `inventory-hub/.env` (copy `.env.example`: `LABEL_OUTPUT_PATH`, the folder the container sees as `/output`, where the label CSVs go).
 - **A new install** has no places: add them from **LOCATIONS** with **➕ Add Location**. A printer's toolheads, and its PrusaLink address and API key, go in the title bar's ⚙️ window under **🖨️ Printers & Toolheads**.
+- **Label printing:** add your label printer in ⚙️ Settings, **Label Printers**. It shows how to set up the Windows PC the printer is plugged into: one line to paste into PowerShell, or a file to double-click. That puts a small helper there, a label icon by the clock, which prints what you send from any device. [More about the label helper](inventory-hub/label_helper/README.md).
 - **Live (TrueNAS):** a release is `dev` merged into `main`. `update.sh` runs on the TrueNAS server: it backs up Spoolman, pulls `main`, runs `setup-and-rebuild/setup_fields.py` (Spoolman's extra fields) and restarts the app. It stops, and sends an email, when the Spoolman backup, the pull or the checkout fails. When the field setup or the restart fails, it carries on, emails what failed and ends "FINISHED WITH ERRORS" instead of "COMPLETE".
 - **Tests:** see the Testing section of [CLAUDE.md](CLAUDE.md) (pytest and Playwright on the host; `--offline` for a run that writes nothing).
 

@@ -376,7 +376,7 @@ public static class FccTray {
     return "\"" + PowerShell + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(helperFolder, "fcc-label-helper.ps1") + "\" -Tray" + (show ? " -Show" : "");
   }
   public static void Launch(string helperFolder, bool show) {
-    Process.Start(new ProcessStartInfo(conhost, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
+    Process.Start(new ProcessStartInfo(conhost, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = Unseen ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
   }
 
   // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in.
@@ -588,6 +588,7 @@ public class HelperWindow : Form {
     if (unseen) return;
     if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
     Activate(); Native.SetForegroundWindow(Handle);
+    TopMost = true; TopMost = false;      // Windows may refuse the foreground to a program just started: on top all the same
   }
   protected override bool ShowWithoutActivation { get { return unseen; } }
   protected override CreateParams CreateParams {

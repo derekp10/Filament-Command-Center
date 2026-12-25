@@ -458,8 +458,12 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
     # Remove it from this PC asks first, opening on Keep it.
     code, _ = place.script(place.folder / "fcc-label-setup.ps1", "-Remove")
     assert code == 0 and place.running().keys() == third.keys(), "Keep it kept it"
-    code, _ = place.script(place.folder / "fcc-label-setup.ps1", "-Remove", answers=["Remove it"])
-    assert code == 0 and place.running() == {}
+    # Confirmed, as Windows' list of installed apps runs it.
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+    subprocess.Popen(apps["UninstallString"], env={**place.env, "FCC_LABEL_HELPER_ANSWERS": "Remove it"}, startupinfo=hidden,
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _until(lambda: not place.folder.exists() and len(place.asked()) == 3)
+    assert place.running() == {}
     assert not place.folder.exists() and os.listdir(place.root / "Start menu") == [] and place.apps() is None
     assert (_row()["pc"], _row()["seen_at"]) == ("", None), "FCC knows it is gone"
     question = ("Remove the label helper from this PC?\nLabels you print for the Computer room printer then wait in FCC until a PC is "
@@ -549,6 +553,9 @@ def test_an_older_helper_put_there_by_hand_gives_way(place, fcc):
         "send": "commands", "usb_device": "A1", "ask_every_seconds": 7}
     assert got["token"] == _row()["token"] != printer["token"]
     assert (place.folder / "fcc-label-helper.version").read_text() == "copied", "run from a copied folder: FCC's files are the newer ones"
+    code, _ = place.script(place.folder / "fcc-label-setup.ps1", "-Remove", answers=["Remove it"])
+    assert code == 0 and not place.folder.exists()
+    assert ps[1].poll() is None and list(place.running()) == [ps[1].pid], "only its own helper is ended"
 
 
 # --- the helper alone, against an FCC that answers what a test says --------------------------------------
@@ -644,6 +651,35 @@ def test_a_helper_fcc_no_longer_takes_says_what_to_do(alone):
                              f"folder ({alone.folder}).")
     assert "FCC doesn't know this helper any more, so it prints nothing." in [re.sub(r"^\S+ \S+\s+", "", l) for l in now["line"]]
     assert alone.log().count("! FCC doesn't know this helper any more, so it prints nothing.") == 1, "said once, not at every ask"
+
+
+def test_a_stuck_helper_can_be_ended_and_started_again(alone):
+    """Derek: "making sure I can find and start it again if I do need to kill it for whatever reason". A
+    second start gets no answer from the one that runs, says so, and with a person's yes it is ended
+    and started again. Another label printer's helper on this PC is left alone."""
+    hold = ("$n = 'Local\\FccLabelHelper-'; $sha = [Security.Cryptography.SHA1]::Create(); "
+            "$id = ('commands||' + '|' + $env:FCC_LABEL_HELPER_ROOT).ToLowerInvariant(); "
+            "$n += -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object { $_.ToString('x2') }); "
+            "$m = New-Object Threading.Mutex($true, $n); Set-Content -Path (Join-Path $PSScriptRoot 'held.txt') -Value $PID; "
+            "Start-Sleep -Seconds 120\r\n")
+    ps = []
+    for name, more in (("stuck", {}), ("another printer", {"usb_device": "B2"})):
+        d = alone.root / name
+        d.mkdir()
+        (d / "fcc-label-helper.ps1").write_text(hold if name == "stuck" else "Start-Sleep -Seconds 120\r\n", encoding="ascii")
+        (d / "fcc-label-helper.json").write_text(json.dumps({"fcc_url": alone_url(alone), "token": "t", "send": "commands", **more}),
+                                                 encoding="utf-8")
+        ps.append(subprocess.Popen([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(d / "fcc-label-helper.ps1")],
+                                   env=alone.env))
+    _until(lambda: (alone.root / "stuck" / "held.txt").exists())
+    assert alone.start("-Show").wait(40) == 3, "left as it is without a yes"
+    assert ps[0].poll() is None and not alone.heard
+    alone.env["FCC_LABEL_HELPER_ANSWERS"] = "End it and start again"
+    assert alone.start("-Show").wait(40) == 3
+    _until(lambda: alone.heard, 30)
+    assert ps[0].wait(5) is not None and ps[1].poll() is None
+    assert alone.asked()[0].startswith("The label helper is already running\nThe one that is running didn't answer: it may be stuck")
+    assert _described(alone)["head"] == "The label printer is off"
 
 
 def test_a_helper_with_no_settings_says_where_they_come_from(alone):

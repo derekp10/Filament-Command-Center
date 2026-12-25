@@ -1824,8 +1824,8 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             ? 'Windows warns because it doesn\'t know the file.'
             : 'A lot of malware arrives as a line to paste, so read this one first if you like.';
         return `<ol class="fcc-lps-steps">${step(1, first)}${step(2, second)}${step(3, 'Done: the label icon shows by the clock, and this turns green.')}</ol>
-            <div class="fcc-lps-small">${why} It fetches FCC's label helper from this FCC (${esc(window.location.host)}) and sets it up for you
-                alone: no administrator, no driver.</div>`;
+            <div class="fcc-lps-small">${why} It fetches the label helper from this FCC (${esc(window.location.host)}) and sets it up for
+                you alone. It needs no administrator and installs no driver.</div>`;
     }
 
     function _handHtml(p) {
@@ -1977,7 +1977,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // While Settings shows them, the printers are read again every few seconds, so one turns
     // green by itself once its PC is set up. Only a change is drawn, and words alone are
     // changed in place: a redraw under a person's hands loses a press.
-    const WATCH_MS = 3000;
+    const WATCH_MS = 3000;                  // window.fccLabelWatchMs on a test page
     let _watch = null;
     const _inView = (box) => !!(box && box.isConnected && box.offsetParent !== null);
     function _watchPrinters() {
@@ -1990,7 +1990,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             if (seq !== _settingsSeq) return;               // a press drew them meanwhile, and watches on
             if (read.data && _inView(box)) _showChanges(box, read.data);
             _watchPrinters();
-        }, WATCH_MS);
+        }, typeof window.fccLabelWatchMs === 'number' ? window.fccLabelWatchMs : WATCH_MS);
     }
     function _showChanges(box, data) {
         const shape = (ps, files) => JSON.stringify(ps.map((p) => [p.id, p.name, p.token, p.set_up, _pcState(p).kind, _pcState(p).more, p.pc, files]));

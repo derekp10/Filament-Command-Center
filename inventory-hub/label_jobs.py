@@ -675,6 +675,8 @@ def claim(pid, pc, sure=False):
         _ready("printers", "jobs")
         p = _printer_or_refuse(pid, "add it in FCC's Settings, Label Printers, and set this PC up from there")
         pc = _clean_pc(pc)
+        if not pc:
+            raise Refused("no_pc", "The set-up didn't say which PC it runs on, so nothing was changed.")
         before = p.get("pc", "")
         _sweep()
         job = next((j for j in _JOBS if j["printer"] == p["id"] and j["state"] == "taken"), None)
@@ -694,9 +696,8 @@ def claim(pid, pc, sure=False):
         _HELPER_SAYS.pop(p["id"], None)
         _HELPER_FILES.pop(p["id"], None)
         saved = _save_printers()
-        on = f" on {state.esc(pc)}" if pc else ""
-        moved = f" The helper on {state.esc(before)} no longer prints for it." if before and pc and before != pc else ""
-        _log(f"🖨️ The label helper was set up{on} for the label printer “{state.esc(p['name'])}”.{moved}")
+        moved = f" The helper on {state.esc(before)} no longer prints for it." if before and before != pc else ""
+        _log(f"🖨️ The label helper was set up on {state.esc(pc)} for the label printer “{state.esc(p['name'])}”.{moved}")
         return dict(p), saved
 
 

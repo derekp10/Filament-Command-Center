@@ -82,7 +82,8 @@ function Get-Signal($cfg) {
 }
 
 function Get-Running {
-  # The label helpers running now as this person: @{ id; folder; cfg; signal }.
+  # The label helpers running now as this person, each @{ id; folder; cfg; signal }. Read it as
+  # @(Get-Running): one helper is then a list of one, and none an empty list.
   $found = @()
   foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'")) {
     if ([string]$p.CommandLine -notmatch '-File\s+(?:"([^"]*fcc-label-helper\.ps1)"|(\S*fcc-label-helper\.ps1))') { continue }
@@ -96,7 +97,7 @@ function Get-Running {
     if ($null -eq $cfg) { continue }
     $found += @{ id = [int]$p.ProcessId; folder = $at; cfg = $cfg; signal = (Get-Signal $cfg) }
   }
-  return ,$found
+  return $found
 }
 
 function Stop-Running($one, [switch]$Now) {
@@ -185,7 +186,7 @@ function Install-Helper {
   $pc = [string]$env:COMPUTERNAME
   Say ''
   Say 'FCC label helper' 'Cyan'
-  $running = Get-Running
+  $running = @(Get-Running)
   $installed = Read-Settings (Join-Path $folder 'fcc-label-helper.json')
   $mine = $null           # the running helper this set-up replaces, for this label printer in this FCC
   foreach ($r in $running) {
@@ -276,7 +277,7 @@ function Install-Over {
   # log-in stay as they are.
   $cfg = Read-Settings (Join-Path $folder 'fcc-label-helper.json')
   if (-not $cfg) { Stop-SetUp "The helper's settings can't be read, so it wasn't updated. Set this PC up again from FCC's Settings, Label Printers." }
-  foreach ($r in Get-Running) { if ($r.folder -eq $folder) { Stop-Running $r } }
+  foreach ($r in @(Get-Running)) { if ($r.folder -eq $folder) { Stop-Running $r } }
   $atLogIn = Test-Path -LiteralPath ([FccTray]::StartUpLink)
   Write-Program
   Add-Log "Updated: FCC's newer label helper is in its place."
@@ -289,7 +290,7 @@ function Restart-Helper {
   $cfg = Read-Settings (Join-Path $folder 'fcc-label-helper.json')
   if (-not $cfg) { Stop-SetUp "The helper's settings can't be read, so nothing was changed. Set this PC up again from FCC's Settings, Label Printers." }
   $signal = Get-Signal $cfg
-  foreach ($r in Get-Running) { if ($r.signal -eq $signal) { Stop-Running $r -Now } }
+  foreach ($r in @(Get-Running)) { if ($r.signal -eq $signal) { Stop-Running $r -Now } }
   if (-not (Start-Helper $cfg)) { Stop-SetUp 'The label helper did not start again. Restart the PC, then open the Start menu and type FCC label helper.' }
 }
 
@@ -300,7 +301,7 @@ function Remove-Helper {
   $name = if ($cfg -and $cfg.label_printer_name) { " for " + (Get-The ([string]$cfg.label_printer_name)) } else { '' }
   $a = [Question]::Alone('Remove the label helper from this PC?', ("Labels you print{0} then wait in FCC until a PC is set up for it again, from FCC's Settings, Label Printers." -f $name), @('Remove it', 'Keep it'), 1, 1)
   if ($a -ne 0) { return }
-  foreach ($r in Get-Running) { if ($r.folder -eq $folder) { Stop-Running $r } }
+  foreach ($r in @(Get-Running)) { if ($r.folder -eq $folder) { Stop-Running $r } }
   $heard = $false
   if ($cfg -and $cfg.token) {
     try { $o = Invoke-Fcc (([string]$cfg.fcc_url).TrimEnd('/')) '/api/label_jobs/goodbye' @{ pc = [string]$env:COMPUTERNAME } ([string]$cfg.token); $heard = ($o.success -eq $true -or $o.error -eq 'bad_token') } catch { }
