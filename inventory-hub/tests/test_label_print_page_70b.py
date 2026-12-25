@@ -684,7 +684,7 @@ def test_settings_lists_each_printer_with_its_token_hidden_until_asked(settings)
     assert token.input_value() == "tok-aaaa"
     assert rows.nth(0).locator('[data-lps-act="show"]').inner_text() == "Hide"
     assert "Its helper is running" in rows.nth(0).inner_text()
-    assert "Not set up yet. On the Windows PC this printer is plugged into:" in rows.nth(1).inner_text()
+    assert "Its helper hasn't asked FCC for work since FCC started" in rows.nth(1).inner_text()
     assert contrast_offenders(page.locator("#configModal")) == []
     no_errors(page)
 
@@ -738,7 +738,7 @@ def test_settings_adds_a_printer_and_puts_the_keyboard_on_its_copy(settings):
     assert "No label printer yet." in page.locator(LPS).inner_text()
     page.evaluate("""() => { window.__ans.printerChange.body.printer = { id: 'p9', name: 'Garage', token: 'tok-9' };
         window.__ans.printers.body.printers = [{ id: 'p9', name: 'Garage', made_at: 1000, seen_at: null,
-                                                  helper_says: '', token: 'tok-9' }]; }""")
+                                                  helper_says: '', token: 'tok-9', waits: 'added' }]; }""")
     page.locator(LPS + " [data-lps-new]").fill("Garage")
     page.locator(LPS + " [data-lps-new]").press("Enter")
     page.wait_for_selector(LPS + ' [data-lps-id="p9"]')

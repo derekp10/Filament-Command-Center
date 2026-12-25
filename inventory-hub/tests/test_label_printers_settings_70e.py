@@ -23,10 +23,11 @@ LINE = f"irm {FCC}/label-helper/workshop | iex"
 
 def _p(pid, name, **more):
     return {"id": pid, "name": name, "token": f"tok-{pid}", "made_at": 1, "seen_at": None, "helper_says": "", "pc": "",
-            "files": None, "set_up": f"/label-helper/{name.lower()}", **more}
+            "files": None, "set_up": f"/label-helper/{name.lower()}", "waits": "", "by_hand": False, "token_at": 1, **more}
 
 
-NEW = _p("p2", "Workshop")
+NEW = _p("p2", "Workshop", waits="added")
+SHOP = dict(NEW, waits="", pc="SHOP-PC", seen_at=999, files="aaa")     # its set-up is done
 UP = _p("p1", "Den", pc="DEN-PC", seen_at=999, files="aaa")
 
 
@@ -93,7 +94,7 @@ def test_a_printer_with_no_pc_set_up_shows_the_line_first_and_the_file_below(car
     # A printer that prints already shows none of it, and its token to nobody.
     assert _state(page, "p1") == "✓ Its helper is running on DEN-PC, and the label printer is on."
     assert _row(page, "p1").locator(".fcc-lps-step").count() == 0
-    assert _buttons(page, "p1") == ["Set up another PC…", "Set it up by hand…", "Remove…"]
+    assert _buttons(page, "p1") == ["Set up its PC…", "Set it up by hand…", "Remove…"]
     assert "tok-p" not in page.locator(LPS).inner_text()
     _press(page, "hand")
     _press(page, "move", "p1")
@@ -167,16 +168,16 @@ def test_it_turns_green_by_itself_once_its_pc_is_set_up(card):
     page = card
     _settings(page, [UP, NEW])
     _row(page).locator('[data-lps-act="copy_line"]').focus()
-    _fcc_has(page, [UP, dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa")])
+    _fcc_has(page, [UP, SHOP])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="ok"]')
     assert _state(page) == "✓ Its helper is running on SHOP-PC, and the label printer is on."
     assert _notice(page, "SHOP-PC") == "SHOP-PC is set up: the Workshop printer's helper runs there now."
     assert _row(page).locator(".fcc-lps-step").count() == 0
     assert _focus(page) == "move", "the button it was on is gone: the keyboard stays on this printer"
     # Its label printer goes off: said in place.
-    _fcc_has(page, [UP, dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa", helper_says="it is off or unplugged")])
+    _fcc_has(page, [UP, dict(SHOP, helper_says="it is off or unplugged")])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="warn"]')
-    assert _state(page) == "⚠️ Its helper says the printer isn't ready: it is off or unplugged. The labels wait until it is."
+    assert _state(page) == "⚠️ Its helper on SHOP-PC says the printer isn't ready: it is off or unplugged. The labels wait until it is."
     no_errors(page)
 
 
@@ -188,7 +189,7 @@ def test_a_change_never_takes_what_a_person_is_typing(card):
     page.locator(LPS + " [data-lps-new]").fill("Gara")
     name.focus()
     page.evaluate("() => document.activeElement.setSelectionRange(4, 4)")
-    _fcc_has(page, [dict(UP, pc="", seen_at=None, files=None), NEW])
+    _fcc_has(page, [dict(UP, pc="", seen_at=None, files=None, waits="removed"), NEW])
     page.wait_for_selector(f'{LPS} [data-lps-id="p1"][data-lps-kind="new"]')
     assert name.input_value() == "Work bench" and page.locator(LPS + " [data-lps-new]").input_value() == "Gara"
     assert _row(page).locator('[data-lps-act="rename"]').is_enabled()
@@ -220,22 +221,25 @@ def test_nothing_is_read_once_settings_is_closed(card):
     assert len(reqs(page, "GET", "/api/label_printers")) == before
 
 
-def test_a_read_that_fails_leaves_the_card_as_it_is(card):
+def test_a_read_that_fails_leaves_the_steps_and_says_so(card):
     page = card
     _settings(page, [NEW])
     page.evaluate("() => { window.__was = window.__ans.printers; window.__ans.printers = { network: true }; }")
     before = len(reqs(page, "GET", "/api/label_printers"))
     page.wait_for_function("(n) => window.__req.filter((r) => r.u === '/api/label_printers').length > n + 1", arg=before)
     assert _row(page).locator("[data-lps-line]").inner_text() == LINE
+    stale = page.locator(LPS + " [data-lps-stale]")
+    assert stale.is_visible() and stale.inner_text() == "FCC didn't answer just now, so this may be out of date."
     page.evaluate("() => { window.__ans.printers = window.__was; }")
-    _fcc_has(page, [dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa")])
+    _fcc_has(page, [SHOP])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="ok"]')
+    assert not stale.is_visible()
 
 
 @pytest.mark.parametrize("printer,words", [
     (dict(UP, files="old"), "FCC has a newer helper: on DEN-PC, right-click its label icon by the clock and choose Update it."),
-    (dict(UP, pc="", files=""), "It is an older helper, which runs in a window of its own. Set its PC up again from here for the one with an "
-                                "icon by the clock."),
+    (dict(UP, pc="", files=""), "It is an older helper, which runs in a window of its own. Press Set up its PC… for the one with an icon by "
+                                "the clock."),
     (dict(UP, files=""), ""),                       # put there by hand: it can't be updated from its icon
     (UP, ""),
 ])
