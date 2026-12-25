@@ -59,15 +59,19 @@
 
 ## Checks
 
-- The real scripts under Windows PowerShell, unseen, against FCC's own routes (`tests/test_label_tray_70e.py`, 39 tests): the pasted line, pasted again, an update, a removal through Windows' own uninstall entry, two printers' helpers on one PC, a hand-copied older helper, a stuck one, a folder named in letters outside the PC's code page.
-- FCC's half (`tests/test_label_helper_setup_70e.py`) and the card (`tests/test_label_printers_settings_70e.py`). Twenty-four deliberate breaks in a copy of the page, the scripts and FCC's half: each noticed by a test.
+- The real scripts under Windows PowerShell, unseen, against FCC's own routes (`tests/test_label_tray_70e.py`, 40 tests): the pasted line, pasted again, an update, a removal through Windows' own uninstall entry, two printers' helpers on one PC, a hand-copied older helper, a stuck one, a folder named in letters outside the PC's code page.
+- FCC's half (`tests/test_label_helper_setup_70e.py`) and the card (`tests/test_label_printers_settings_70e.py`). Twenty-six deliberate breaks in a copy of the page, the scripts and FCC's half: each noticed by a test.
+- The whole offline suite on `0be8be64`: 15,072 tests, 0 failed. Nothing of the tests stayed on the PC, and his real helper ran on through all of it. Dev's FCC (Linux) hands out the same files as Windows, no token, no settings file.
 - Bugs of its own found and fixed on the way: setting up one of a PC's two label printers would have ended both helpers; the shortcuts lost letters outside the PC's code page; the window's list opened away from its last line.
-- Not tried: Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
+- Not tried: **a real label with the new helper** (the tests never reach the printer; its printing code is unchanged), Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
 
 ## Left
 
-1. His merge word, then a release (`main` holds the older helper; prod hands the set-up out only once it runs this).
-2. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
+1. His merge word.
+2. A small agent review before prod, once his meter has room (asked first): no agent has read this code.
+3. One real label from dev with the new helper, with him at the PC (the installed one stopped meanwhile: one runs for a printer).
+4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
+5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
 
 ## Checked before drawing (2026-12-24, on this PC)
 
