@@ -755,7 +755,10 @@ def test_remove_asks_first_opening_on_cancel(settings):
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="remove"]').click()
     page.wait_for_selector("#fcc-lps-confirm")
     page.wait_for_function("() => document.activeElement && document.activeElement.dataset.dc === 'no'")
-    assert "Take “Computer room” off the list?" in page.locator("#fcc-lps-confirm").inner_text()
+    asked = page.locator("#fcc-lps-confirm").inner_text()
+    assert "Take “Computer room” off the list?" in asked
+    assert ("If its helper starts by itself when you log in to a PC, turn that off on that PC too: Windows Settings, Apps, "
+            "Startup, FCC label helper.") in asked
     page.keyboard.press("Enter")                                   # Cancel: nothing sent
     page.wait_for_selector("#fcc-lps-confirm", state="detached")
     assert not reqs(page, "DELETE")
