@@ -192,10 +192,11 @@ function Switch-File([string]$file, [string]$keep = '') {
 }
 
 function Write-File([string]$name, [string]$text) {
-  # One small file of the helper's, new or in place of the one there.
+  # One small file of the helper's, new or in place of the one there. The settings hold a token: what
+  # couldn't be put in place isn't left beside it.
   $file = Join-Path $folder $name
-  Write-Whole "$file.new" ((New-Object Text.UTF8Encoding $false).GetBytes($text))
-  Switch-File $file
+  try { Write-Whole "$file.new" ((New-Object Text.UTF8Encoding $false).GetBytes($text)); Switch-File $file }
+  catch { $why = $_; Remove-Item -LiteralPath "$file.new" -Force -ErrorAction SilentlyContinue; throw $why }
 }
 
 function Copy-Newer {
@@ -212,7 +213,7 @@ function Remove-Empty {
 
 function Clear-Newer {
   # What Copy-Newer wrote, taken back, and what a set-up cut short left.
-  foreach ($name in $program) { foreach ($end in '.new', '.old') { $f = Join-Path $folder ($name + $end); if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
+  foreach ($name in $program + 'fcc-label-helper.json' + 'fcc-label-helper.version') { foreach ($end in '.new', '.old') { $f = Join-Path $folder ($name + $end); if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
 }
 
 function Switch-Program {
@@ -361,7 +362,10 @@ function Install-Helper {
   $now = [ordered]@{ fcc_url = $at; token = [string]$got.printer.token; label_printer = [string]$got.printer.id; label_printer_name = [string]$got.printer.name }
   foreach ($k in $values.Keys) { $now[$k] = $values[$k] }
   try { Write-File 'fcc-label-helper.json' (($now | ConvertTo-Json) + "`r`n") }
-  catch { Stop-SetUp ("FCC gave this PC the label printer, but Windows didn't let the set-up write the helper's settings ({0}), so it can't print yet. Run this again in a few minutes." -f $_.Exception.GetBaseException().Message) }
+  catch {
+    $why = $_.Exception.GetBaseException().Message; Clear-Newer; if ($new) { Remove-Empty }
+    Stop-SetUp ("FCC gave this PC the label printer, but Windows didn't let the set-up write the helper's settings ({0}), so it can't print yet. Run this again in a few minutes." -f $why)
+  }
   $held = Switch-Program
   if ($held -and -not (Test-Path -LiteralPath (Join-Path $folder 'fcc-label-helper.version'))) { Stop-SetUp ("Windows didn't let the set-up write {0}. Run this again in a few minutes." -f $held) }
   # Its places in Windows before the older ones go: cut short here, this PC still starts one at log-in.

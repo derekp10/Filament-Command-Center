@@ -253,6 +253,21 @@ def test_an_older_helper_is_found_and_ended(pc, which):  # noqa: F811
         assert {k: pc.settings()[k] for k in OLD_SETTINGS} == OLD_SETTINGS
 
 
+def test_settings_windows_wont_let_it_write_leave_no_token_behind(pc):  # noqa: F811
+    """Another program holds the settings: they stay the old ones, whole, and the new ones aren't left beside them
+    in a file nothing takes away."""
+    printer = _installed(pc)
+    before = pc.settings()
+    _shorter(pc.fcc.served / "fcc-label-setup.ps1", swapS=1)
+    with held(pc.folder / "fcc-label-helper.json"):
+        code, said = pc.set_up(printer)
+    assert code == 1 and "FCC gave this PC the label printer, but Windows didn't let the set-up write the helper's settings" in said
+    assert "Run this again in a few minutes." in said and pc.settings() == before
+    assert not [n for n in os.listdir(pc.folder) if n.endswith((".new", ".old"))]
+    code, said = pc.set_up(printer)
+    assert code == 0 and pc.settings()["token"] == _row()["token"], said
+
+
 def test_a_helper_whose_settings_were_damaged_while_it_ran_is_replaced(pc):  # noqa: F811
     """The set-up said Done while that very process ran on, with a token FCC no longer took."""
     printer = _installed(pc)
@@ -443,8 +458,9 @@ def test_remove_says_what_is_lost_by_what_fcc_says(pc):  # noqa: F811
         "Taking it off this PC loses nothing.\nRemove it / Keep it"]
     now = pc.settings()
     (pc.folder / "fcc-label-helper.json").write_text(json.dumps({**now, "fcc_url": "http://127.0.0.1:9"}), encoding="utf-8")
+    (pc.folder / "fcc-label-helper.json.new").write_text("half written, as a power cut leaves it", encoding="ascii")
     code, _ = pc.script(setup, "-Remove", answers=["Remove it"])
-    assert code == 0 and not pc.folder.exists(), "it comes off with FCC away too"
+    assert code == 0 and not pc.folder.exists(), "it comes off with FCC away too, and whole"
     assert pc.asked()[1:] == [
         "Remove the label helper from this PC?\nFCC isn't answering now, so the set-up can't tell whether it still sends this PC labels. If it "
         "does, labels you print for the Computer room printer wait in FCC until a PC is set up for it again, from FCC's Settings, Label "
@@ -641,13 +657,25 @@ def test_a_helper_fcc_refuses_leaves_the_label_printer_alone(tmp_path):
     text = HARNESS.replace("  if ($path -like '*/next') {", "  if ($path -like '*/next' -or $path -like '*/hello') {")
     assert text != HARNESS
     refuse = {"refuse": "bad_token", "msg": "The Computer room printer is set up on DEN-PC now, so this helper no longer prints for it."}
-    row = _printer("refused", "round", [], [], rounds=4, fcc_next=[
-        refuse, refuse, refuse, {"raw": '{"success":true,"waiting":0}'}, {"raw": '{"success":true,"job":null}'}])
+    row = _printer("refused", "round", [], [], rounds=5, fcc_next=[
+        refuse, refuse, {"down": True}, refuse, {"raw": '{"success":true,"waiting":0}'}, {"raw": '{"success":true,"job":null}'}])
     got = _harness(tmp_path, text, [row])["refused"]
-    assert [r.get("error") for r in got["rounds"]] == [refuse["msg"]] * 3 + [None]
+    # An FCC that doesn't answer meanwhile (it restarts) settles nothing: the refusal stands until FCC takes its token.
+    assert [r.get("error") for r in got["rounds"]] == [refuse["msg"]] * 2 + ["FCC didn't answer at http://fcc.test (no answer)", refuse["msg"], None]
     order = [re.sub(r"^write 105 .*", "write", e) for e in got["log"] if e.startswith(("write", "fcc"))]
-    assert order == ["write", "fcc next", "fcc hello", "fcc hello", "fcc hello", "write", "fcc next"]
+    assert order == ["write", "fcc next"] + ["fcc hello"] * 4 + ["write", "fcc next"]
     assert len(_writes(got)) == 2
+
+
+def test_a_helper_asks_fcc_before_it_first_reaches_for_the_printer(alone):  # noqa: F811
+    """Left to start at log-in after another took its place, it looked for the label printer first."""
+    alone.answer = (403, {"success": False, "error": "bad_token", "msg": "The Computer room printer was set up again."})
+    p = _start(alone)
+    try:
+        _until(lambda: len(alone.heard) >= 2)
+    finally:
+        p.kill()
+    assert {(path, body["printer_says"]) for path, body in alone.heard} == {("/api/label_jobs/hello", "")}
 
 
 USB = r"""

@@ -1179,6 +1179,7 @@ function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
 
 $pendingReports = New-Object System.Collections.ArrayList   # reports FCC hasn't heard yet
 $settleUntil = [DateTime]::MinValue                         # no status request before this
+$askFirst = $true                                           # FCC before the printer (Invoke-CommandsRound)
 
 function Send-Reports([int]$seconds = 60) {
   while ($pendingReports.Count -gt 0) {
@@ -1351,9 +1352,14 @@ function Invoke-CommandsRound {
   # One round with the printer's own commands over USB: @{ said; job; ready; stand }. The printer's
   # status goes to FCC with the request for work, and FCC gives no job to a printer that can't
   # print FCC's labels now (no tape, cover open, the wrong tape), saying why in Settings.
-  # Once FCC has refused its token, FCC is asked first: the helper that took its place may be printing
-  # on this printer, and a status request in the middle of a label initializes it.
-  if ($script:fccError -eq 'bad_token') { Read-FccWord (Invoke-Fcc '/api/label_jobs/hello' (Add-Self @{ printer_says = '' })) }
+  # Until FCC has taken its token, as it starts and once FCC has refused it, FCC is asked first: the
+  # helper that took its place may be printing on this printer, and a status request in the middle of
+  # a label initializes it. An FCC that doesn't answer settles nothing.
+  if ($script:fccError -eq 'bad_token') { $script:askFirst = $true }
+  if ($script:askFirst) {
+    Read-FccWord (Invoke-Fcc '/api/label_jobs/hello' (Add-Self @{ printer_says = '' }))
+    $script:askFirst = $false
+  }
   $busy = Get-QueueBusy
   if ($busy) {
     Read-FccWord (Invoke-Fcc '/api/label_jobs/hello' (Add-Self @{ printer_says = $busy }))
