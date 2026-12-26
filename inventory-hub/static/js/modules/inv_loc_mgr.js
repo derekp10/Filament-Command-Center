@@ -666,6 +666,8 @@ const _comboHydrate = (slot, printers) => {
     const open = () => { list.style.display = 'block'; };
     const close = () => { list.style.display = 'none'; clearKb(); };
     const clearKb = () => list.querySelectorAll('.kb-active').forEach(el => el.classList.remove('kb-active'));
+    const light = (el) => { clearKb(); el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); };
+    let typed = false;      // something, since the box was come into
 
     const filter = (q) => {
         const needle = (q || '').trim().toLowerCase();
@@ -690,8 +692,8 @@ const _comboHydrate = (slot, printers) => {
         close();
     };
 
-    input.addEventListener('focus', () => { filter(''); open(); });
-    input.addEventListener('input', () => { filter(input.value); open(); });
+    input.addEventListener('focus', () => { typed = false; filter(''); open(); });
+    input.addEventListener('input', () => { typed = true; filter(input.value); open(); });
     input.addEventListener('keydown', (e) => {
         // Escape closes the dropdown only (when open) — handled BEFORE the
         // empty-list guard below so a "No matches" filter can still be escaped
@@ -711,16 +713,17 @@ const _comboHydrate = (slot, printers) => {
         const idx = items.findIndex(el => el.classList.contains('kb-active'));
         if (e.key === 'ArrowDown') {
             e.preventDefault();
-            clearKb();
-            items[(idx + 1) % items.length].classList.add('kb-active');
+            light(items[(idx + 1) % items.length]);
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            clearKb();
-            items[(idx - 1 + items.length) % items.length].classList.add('kb-active');
+            light(items[(idx > 0 ? idx : items.length) - 1]);
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            const target = idx >= 0 ? items[idx] : items[0];
-            pick(target.dataset.value, target.innerText);
+            // The first match of what was typed. A box only looked at keeps the toolhead it has: it
+            // took "— None", the first row, and the next Save cleared the slot's feed.
+            const target = items[idx >= 0 ? idx : 0];
+            if (idx >= 0 || typed) pick(target.dataset.value, target.innerText);
+            else close();
         }
     });
     // Click outside closes.

@@ -310,7 +310,7 @@ window.armedClick = armedClick;
 // Whether the mouse itself brought a mouseenter's row under it, by a move or by its wheel. A browser
 // says so too when the page moves under a mouse at rest (a toast over a list goes, the arrows scroll
 // the list), and the arrows lost their pick to the row under it (Group 71's review). What the wheel
-// brings there is the mouse's own until a key is pressed.
+// brings there is the mouse's own until a key is pressed; a toast takes the wheel, and moves nothing.
 (() => {
     let at = '', wheeled = false;
     const spot = (e) => `${e.screenX},${e.screenY}`;
@@ -318,7 +318,8 @@ window.armedClick = armedClick;
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
     const hear = (type, fn) => document.addEventListener(type, fn, { capture: true, passive: true });
     hear('mousemove', (e) => { at = spot(e); });
-    hear('wheel', () => { wheeled = true; });
+    hear('mouseover', (e) => { at = at || spot(e); });            // a page that loaded under a mouse at rest
+    hear('wheel', (e) => { wheeled = !(e.target.closest && e.target.closest('#toast-container')); });
     hear('keydown', () => { wheeled = false; });
 })();
 

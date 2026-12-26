@@ -59,7 +59,7 @@ STUBS = r"""() => {
         const u = String(url);
         if (u.startsWith('/api/get_contents')) return json(window.__contents);
         if (u.startsWith('/api/printer_map')) return json({ printers: window.__printers || {} });
-        if (u.includes('/bindings')) return json({ slot_targets: {}, slot_order: 'ltr' });
+        if (u.includes('/bindings')) return json({ slot_targets: window.__targets || {}, slot_order: 'ltr' });
         if (u.startsWith('/api/identify_scan')) return json(window.__scan || {});
         return json({ success: true });
     };
@@ -159,10 +159,12 @@ def test_the_feeds_list_says_a_toolhead_and_its_printer_as_text(window):
     assert window.locator("#feeds-rows .feeds-combo-input").input_value() == f"{head} — Toolhead 1 on {printer}"
 
 
-def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window):
+@pytest.mark.parametrize("wheel", [False, True], ids=["", "the wheel turned over it"])
+def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window, wheel):
     """The mouse resting on a row, a toast over it, the arrows on another row. RED on 6e55881c:
     a toast takes the pointer now, so as it went the browser said the mouse had come onto the
-    row under it, and Enter picked that toolhead."""
+    row under it, and Enter picked that toolhead. RED on 528b760b with the wheel, which a toast
+    takes too: it brought no row anywhere."""
     window.set_viewport_size({"width": 1600, "height": 1000})
     window.evaluate("""() => {
         window.__printers = { P: [0, 1, 2, 3, 4].map((n) => ({ location_id: 'P-' + (n + 1), position: n })) };
@@ -174,6 +176,7 @@ def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window):
     window.locator("#feeds-rows .feeds-combo-input").first.focus()
     rows = window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item")
     third = rows.nth(3).bounding_box()
+    window.mouse.move(5, 5)
     window.mouse.move(third["x"] + 300, third["y"] + third["height"] / 2)
     lit = "() => (document.querySelector('.feeds-combo-item.kb-active') || {}).innerText"
     assert "P-3" in window.evaluate(lit)                          # the mouse still lights a row
@@ -184,6 +187,9 @@ def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window):
     window.keyboard.press("ArrowUp")
     picked = window.evaluate(lit)
     assert picked and "P-3" not in picked
+    if wheel:
+        window.mouse.wheel(0, 100)
+        window.wait_for_timeout(100)
     window.evaluate("() => { document.querySelector('.toast-msg').remove(); }")
     window.wait_for_timeout(250)                                  # the browser's own mouse event after it
     assert window.evaluate(lit) == picked
@@ -241,6 +247,7 @@ def test_the_mouse_wheel_lights_the_row_it_brings_under_the_mouse_in_the_feeds_l
     window.locator("#feeds-rows .feeds-combo-input").first.focus()
     row = window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item").nth(2).bounding_box()
     at = [row["x"] + 200, row["y"] + row["height"] / 2]
+    window.mouse.move(5, 5)
     window.mouse.move(*at)
     lit = "() => (document.querySelector('.feeds-combo-item.kb-active') || { dataset: {} }).dataset.value"
     was = window.evaluate(lit)
@@ -253,6 +260,78 @@ def test_the_mouse_wheel_lights_the_row_it_brings_under_the_mouse_in_the_feeds_l
     assert window.evaluate(lit) == now
     window.keyboard.press("Enter")
     assert window.locator("#feeds-rows .feeds-select").first.input_value() == now
+
+
+REST = (800, 520)
+
+
+@pytest.fixture
+def mouse_at_rest(isolated_page):
+    """The mouse lies there before the page loads, and nobody moves it: name it before `window`."""
+    isolated_page.mouse.move(*REST)
+
+
+def _feeds(page, heads, targets=None, top=215):
+    """Bin 2's Feeds section open, with `heads` toolheads of a printer to choose from; slot 1's box."""
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    page.evaluate("""([heads, targets]) => {
+        window.__printers = { XL: Array.from({ length: heads }, (_, n) => ({ location_id: 'XL-' + (n + 1), position: n })) };
+        window.__targets = targets;
+        window.renderFeedsSection({ LocationID: 'Bin 2', Type: 'Dryer Box', 'Max Spools': '4' }); }""", [heads, targets or {}])
+    page.wait_for_selector("#feeds-rows .feeds-combo-input", state="attached")
+    page.evaluate("""(top) => { document.getElementById('feeds-body').style.display = 'block';
+        document.getElementById('manage-feeds-section').style.cssText = `display:block;position:fixed;left:500px;top:${top}px;width:600px;z-index:5`; }""", top)
+    return page.locator("#feeds-rows .feeds-combo-input").first
+
+
+FEED = "#feeds-rows .feeds-select"
+
+
+def test_a_mouse_at_rest_since_the_page_loaded_takes_nothing_in_the_feeds_list(mouse_at_rest, window):
+    """A toolhead typed, and the list comes up under the mouse. RED on 03e6524b and on 528b760b,
+    where any spot was news until the mouse had moved once: Enter took the row under it."""
+    box = _feeds(window, 13)
+    box.fill("xl-1")
+    third = window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item").nth(2).bounding_box()
+    box.press("Escape")
+    _feeds(window, 13, top=215 + REST[1] - (third["y"] + third["height"] / 2)).select_text()
+    window.keyboard.type("xl-1")
+    under = window.evaluate("([x, y]) => (document.elementFromPoint(x, y).closest('.feeds-combo-item') || { dataset: {} }).dataset.value", list(REST))
+    assert under == "XL-11", f"{under} came up under the mouse, so this tests nothing"
+    window.wait_for_timeout(250)                                  # the browser's own mouse event for it
+    window.keyboard.press("Enter")
+    assert window.locator(FEED).first.input_value() == "XL-1"
+
+
+@pytest.mark.parametrize("key, first", [("ArrowDown", ""), ("ArrowUp", "PRINTER:XL")])
+def test_the_arrows_keep_the_row_they_light_in_sight_in_the_feeds_list(window, key, first):
+    """Thirteen toolheads don't fit it. RED on 03e6524b: it never scrolled, so Enter took a row
+    nobody could see lit, and the first ArrowUp lit the last row but one."""
+    _feeds(window, 13).focus()
+    lit = """() => { const list = document.querySelector('.feeds-combo-list'), row = list.querySelector('.kb-active');
+        const l = list.getBoundingClientRect(), r = row.getBoundingClientRect();
+        return [row.dataset.value, r.top >= l.top - 1 && r.bottom <= l.bottom + 1]; }"""
+    window.keyboard.press(key)
+    assert window.evaluate(lit) == [first, True]
+    for n in range(14):
+        window.keyboard.press(key)
+        value, in_sight = window.evaluate(lit)
+        assert in_sight, f"{value} is lit out of sight after {n + 2} presses"
+    window.keyboard.press("Enter")
+    assert window.locator(FEED).first.input_value() == value
+
+
+@pytest.mark.parametrize("typed, feeds", [("", "XL-4"), ("xl-2", "XL-2")])
+def test_enter_in_a_feeds_box_only_looked_at_keeps_the_toolhead_it_has(window, typed, feeds):
+    """RED on 03e6524b with nothing typed: no row was lit, and Enter took the first, "— None", so
+    the next Save would have cleared the slot's feed."""
+    box = _feeds(window, 5, {"1": "XL-4"})
+    assert box.input_value() == "XL-4 — Toolhead 4 on XL"
+    box.select_text()                                             # as a Tab into it does
+    window.keyboard.type(typed)
+    window.keyboard.press("Enter")
+    assert (window.locator(FEED).first.input_value(), box.input_value()) == (feeds, f"{feeds} — Toolhead {feeds[-1]} on XL")
+    assert not window.locator("#feeds-rows .feeds-combo-list").first.is_visible()
 
 
 def test_a_groups_icon_comes_from_its_rows_type(window):
