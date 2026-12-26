@@ -663,11 +663,12 @@ const _comboHydrate = (slot, printers) => {
 
     const options = _options();
 
+    const label = () => (options.find((o) => o.value === sel.value) || options[0]).label;
     const open = () => { list.style.display = 'block'; };
-    const close = () => { list.style.display = 'none'; clearKb(); };
+    // However the list closes, the box says the toolhead its slot has: the one a Save sends.
+    const close = () => { list.style.display = 'none'; clearKb(); input.value = label(); };
     const clearKb = () => list.querySelectorAll('.kb-active').forEach(el => el.classList.remove('kb-active'));
     const light = (el) => { clearKb(); el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); };
-    let typed = false;      // something, since the box was come into
 
     const filter = (q) => {
         const needle = (q || '').trim().toLowerCase();
@@ -676,7 +677,7 @@ const _comboHydrate = (slot, printers) => {
             <div class="feeds-combo-item px-3 py-2 text-light fw-bold" data-value="${esc(o.value)}"
                  style="cursor:pointer; font-size:1rem;">${esc(o.label)}</div>`).join('');
         Array.from(list.querySelectorAll('.feeds-combo-item')).forEach(el => {
-            el.addEventListener('click', () => pick(el.dataset.value, el.innerText));
+            el.addEventListener('click', () => pick(el.dataset.value));
             el.addEventListener('mouseenter', (e) => {
                 if (window.fccMouseMoved(e)) { clearKb(); el.classList.add('kb-active'); }
             });
@@ -686,14 +687,12 @@ const _comboHydrate = (slot, printers) => {
         }
     };
 
-    const pick = (value, label) => {
-        sel.value = value;
-        input.value = label;
-        close();
-    };
+    const pick = (value) => { sel.value = value; close(); };
 
-    input.addEventListener('focus', () => { typed = false; filter(''); open(); });
-    input.addEventListener('input', () => { typed = true; filter(input.value); open(); });
+    // Every toolhead until something is typed; a box come back to half-way goes on from there.
+    const show = () => { filter(input.value === label() ? '' : input.value); open(); };
+    input.addEventListener('focus', show);
+    input.addEventListener('input', show);
     input.addEventListener('keydown', (e) => {
         // Escape closes the dropdown only (when open) — handled BEFORE the
         // empty-list guard below so a "No matches" filter can still be escaped
@@ -721,8 +720,7 @@ const _comboHydrate = (slot, printers) => {
             e.preventDefault();
             // The first match of what was typed. A box only looked at keeps the toolhead it has: it
             // took "— None", the first row, and the next Save cleared the slot's feed.
-            const target = items[idx >= 0 ? idx : 0];
-            if (idx >= 0 || typed) pick(target.dataset.value, target.innerText);
+            if (idx >= 0 || input.value !== label()) pick(items[Math.max(idx, 0)].dataset.value);
             else close();
         }
     });
