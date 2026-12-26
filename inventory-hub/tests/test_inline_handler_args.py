@@ -23,9 +23,9 @@ string and template literal, a literal nested in a `${...}` too, for:
      string of an open handler and goes on with a + ('<a onclick="f(\\'' + x + ...);
   3. a handler's text built first and put in by name, onclick="${badgeClick}": every
      string given to a name used that way in that file (const / let / var or a later
-     assignment, either side of a ?:, ||, && or ??, a name given to that name, and a
-     literal written in the attribute's own `${...}`) is read as handler text by the
-     two rules above;
+     assignment, += and ??= too, either side of a ?:, ||, && or ??, a name given to that
+     name, and a literal written in the attribute's own `${...}`) is read as handler text
+     by the two rules above;
   4. el.setAttribute('onclick', ...) with anything but one plain literal. Nothing
      decodes entities there, so jsArg's own output would break it: use
      addEventListener.
@@ -47,14 +47,16 @@ What it can't see:
     which x is;
   - a handler's text that comes from a function's answer, a parameter, an object's
     property (`${o.click}`), or a name given its value in another file;
-  - a value that reaches a handler joined by hand outside its quotes;
+  - a value that reaches a handler joined by hand outside its quotes, or whose quote opens
+    in a later piece ('<a onclick="go(' + n + ', \\'' + id + ...);
   - the HTML around the handler: whether a value in the markup is escaped has no
     source rule, so each screen has a test (test_place_ids_escaped_71_js.py,
     test_card_free_text_escaped_js.py);
   - code given as text any other way: new Function(...), setTimeout('...'),
     href="javascript:...".
-It over-reads one thing: rule 3 goes by the name in the whole file, so a string
-given to another variable of the same name is read as a handler too.
+It over-reads two things: rule 3 goes by the name in the whole file, so a string given to
+another variable of the same name is read as a handler too; and a regex holding a quote
+inside a handler (/'/g) opens a string for it.
 """
 from __future__ import annotations
 
@@ -260,7 +262,7 @@ class _Handlers:
                 self._given_to(self.src.text[a:b])
 
     def _given_to(self, name):
-        for m in re.finditer(r"(?<![\w$.])" + re.escape(name) + r"\s*=(?![=>])", self.src.text):
+        for m in re.finditer(r"(?<![\w$.])" + re.escape(name) + r"\s*(?:\+|\?\?|\|\||&&)?=(?![=>])", self.src.text):
             if self.src.is_code[m.start()]:
                 start = self.src.after(m.end())
                 end = self._until(start, ";,")
@@ -440,11 +442,13 @@ def test_a_value_between_quotes_is_caught(line):
 @pytest.mark.parametrize("given", [
     "const click = `openManage('${id}')`;",
     "let click = ''; if (id) click = `openManage('${id}')`;",
+    "let click = 'a();'; click += `openManage('${id}')`;",
+    "let click; click ??= `openManage('${id}')`;",
     "const click = has ? (big ? `a('${id}')` : '') : '';",
     "const click = has && `openManage('${id}')`;",
     "const click = 'openManage(\\'' + id + '\\')';",
     "const inner = `openManage('${id}')`; const click = inner;",
-], ids=["const", "a-later-assignment", "nested-ternary", "and", "joined", "through-another-name"])
+], ids=["const", "a-later-assignment", "added-to", "given-when-empty", "nested-ternary", "and", "joined", "through-another-name"])
 @pytest.mark.parametrize("use", ["${click}", "event.stopPropagation(); ${click}", "${off ? '' : click}"])
 def test_handler_text_built_first_is_read(given, use):
     """The cards' badgeClick, the Quick-Swap tiles' handler: the text is written on one

@@ -2897,7 +2897,7 @@ window.wizardMaterialFilter = () => {
     let hasVisible = false;
     Array.from(dropdown.children).forEach(option => {
         option.classList.remove('active', 'bg-primary');
-        if (option.innerText.toLowerCase().includes(qs)) {
+        if (option.textContent.toLowerCase().includes(qs)) {
             option.style.display = 'block';
             hasVisible = true;
         } else {
@@ -2957,7 +2957,7 @@ window.wizardMaterialKeydown = (event) => {
         event.preventDefault();
         if (visibleOptions.length > 0) {
             let selected = visibleOptions.find(el => el.classList.contains('active')) || visibleOptions[0];
-            window.wizardMaterialSelect(event, selected.innerText);
+            window.wizardMaterialSelect(event, selected.textContent);
         }
     }
 };
@@ -3716,7 +3716,7 @@ const wizardGenerateFieldHTML = (field, entityType) => {
         // S2: a choice holding a quote or '<' came back cut, or with its tags gone).
         field.choices.forEach(c => {
             html += `<div class="dropdown-item text-white py-1 px-2 cursor-pointer autocomplete-option"
-                          onmousedown="wizardMultiselectSelect(event, ${entityArg}, ${keyArg}, this.innerText)">${_wizEscape(c)}</div>`;
+                          onmousedown="wizardMultiselectSelect(event, ${entityArg}, ${keyArg}, this.textContent)">${_wizEscape(c)}</div>`;
         });
 
         html += `   </div>
@@ -3941,7 +3941,7 @@ window.wizardMultiselectFilter = (entityType, key) => {
     let hasVisible = false;
     Array.from(dropdown.children).forEach(option => {
         option.classList.remove('active', 'bg-primary'); // Clear selections on filter
-        if (option.innerText.toLowerCase().includes(qs)) {
+        if (option.textContent.toLowerCase().includes(qs)) {
             option.style.display = 'block';
             hasVisible = true;
         } else {
@@ -4007,7 +4007,7 @@ window.wizardMultiselectKeydown = (event, entityType, key) => {
         if (visibleOptions.length > 0) {
             // Find active option, if none, use first visible
             let selected = visibleOptions.find(el => el.classList.contains('active')) || visibleOptions[0];
-            wizardAddMultiChoiceChip(entityType, key, selected.innerText);
+            wizardAddMultiChoiceChip(entityType, key, selected.textContent);
             return;
         }
         wizardAddMultiChoiceChip(entityType, key); // Fallback to current text
@@ -4132,7 +4132,10 @@ window.wizardPromptNewChoice = (entityType, key) => {
             // suggestion panel. Single overlay = Escape-race-free.
             window.wizardSwapNewChoiceToSuggestion?.(handle, v.suggestion, v.canonical, fieldLabel, {
                 useExisting: () => {
-                    if (typeof window.wizardOnNewChoiceAdded === 'function') {
+                    // A field of tags takes it as a tag; wizardOnNewChoiceAdded only picks
+                    // in a dropdown (Group 71's review: the window closed with nothing added).
+                    if (isMultiChoice) window.wizardAddMultiChoiceChip(entityType, key, v.suggestion);
+                    else if (typeof window.wizardOnNewChoiceAdded === 'function') {
                         window.wizardOnNewChoiceAdded(apiEntity, key, v.suggestion, { wasNew: false });
                     }
                 },
@@ -4180,11 +4183,11 @@ window.wizardPromptNewChoice = (entityType, key) => {
                         fieldDef.choices.push(canonical);
                     }
                     const dropdown = document.getElementById(`dropdown-${entityType}-${key}`);
-                    if (dropdown && !Array.from(dropdown.children).some((o) => o.innerText === canonical)) {
+                    if (dropdown && !Array.from(dropdown.children).some((o) => o.textContent === canonical)) {
                         const opt = document.createElement('div');
                         opt.className = 'dropdown-item text-white py-1 px-2 cursor-pointer autocomplete-option';
-                        opt.addEventListener('mousedown', (e) => window.wizardMultiselectSelect(e, entityType, key, opt.innerText));
-                        opt.innerText = canonical;
+                        opt.addEventListener('mousedown', (e) => window.wizardMultiselectSelect(e, entityType, key, opt.textContent));
+                        opt.textContent = canonical;
                         dropdown.appendChild(opt);
                     }
                     // canonical is now a "known" choice, so the directVal path

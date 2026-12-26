@@ -37,9 +37,10 @@ from app_core import app
 
 # ---------------------------------------------------------------------------
 # Phase 2 — Dryer Box ↔ Toolhead bindings
+# (<path:loc_id>: an id may hold a "/", "BIN 1/2")
 # ---------------------------------------------------------------------------
 
-@app.route('/api/dryer_box/<loc_id>/bindings', methods=['GET'])
+@app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['GET'])
 def api_dryer_box_bindings_get(loc_id):
     bindings = locations_db.get_dryer_box_bindings(loc_id)
     if bindings is None:
@@ -48,7 +49,7 @@ def api_dryer_box_bindings_get(loc_id):
     return jsonify({"location": loc_id, "slot_targets": bindings, "slot_order": order})
 
 
-@app.route('/api/dryer_box/<loc_id>/slot_order', methods=['GET'])
+@app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['GET'])
 def api_dryer_box_slot_order_get(loc_id):
     order = locations_db.get_dryer_box_slot_order(loc_id)
     if order is None:
@@ -56,7 +57,7 @@ def api_dryer_box_slot_order_get(loc_id):
     return jsonify({"location": loc_id, "order": order})
 
 
-@app.route('/api/dryer_box/<loc_id>/slot_order', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['PUT'])
 def api_dryer_box_slot_order_put(loc_id):
     """Persist a dryer box's slot-grid render direction. Body: {"order": "ltr"|"rtl"}.
     Pure UI preference — doesn't touch bindings or any Spoolman data.
@@ -85,7 +86,7 @@ def api_dryer_box_slot_order_put(loc_id):
     return jsonify({"location": loc_id, "order": normalized})
 
 
-@app.route('/api/dryer_box/<loc_id>/bindings', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['PUT'])
 def api_dryer_box_bindings_put(loc_id):
     data = request.get_json(silent=True) or {}
     slot_targets = data.get('slot_targets')
@@ -597,7 +598,7 @@ def api_placement_options():
     return jsonify(model), status
 
 
-@app.route('/api/dryer_box/<loc_id>/bindings/<slot>', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/bindings/<slot>', methods=['PUT'])
 def api_single_slot_binding_put(loc_id, slot):
     """Patch a single slot's binding without needing to send the whole
     slot_targets map. Used by the quick-bind picker on the toolhead view.

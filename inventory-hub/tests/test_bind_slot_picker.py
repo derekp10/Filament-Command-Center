@@ -153,6 +153,23 @@ def test_single_slot_put_404_on_non_dryer_box(client, sample_locs, tmp_locations
     assert r.get_json()["error"] == "not_a_dryer_box"
 
 
+def test_a_box_with_a_slash_in_its_id_has_feeds_too(client, sample_locs, printer_map, tmp_locations_file):
+    """RED on 03e6524b (Group 71's review): the location editor takes "BIN 1/2", and every
+    address holding it answered 404, so the box could never feed a toolhead."""
+    from urllib.parse import quote
+    box = "BIN 1/2"
+    locations_db.save_locations_list(sample_locs + [{"LocationID": box, "Type": "Dryer Box", "Max Spools": "4"}])
+    at = f"/api/dryer_box/{quote(box, safe='')}"
+    with patch.object(app_module.locations_db, "get_active_printer_map",
+                      return_value=printer_map):
+        assert client.put(f"{at}/bindings", json={"slot_targets": {"1": "XL-1"}}).status_code == 200
+        assert client.put(f"{at}/bindings/2", json={"target": "XL-2"}).status_code == 200
+        assert client.put(f"{at}/slot_order", json={"order": "rtl"}).status_code == 200
+    body = client.get(f"{at}/bindings").get_json()
+    assert (body["location"], body["slot_targets"], body["slot_order"]) == (box, {"1": "XL-1", "2": "XL-2"}, "rtl")
+    assert client.get(f"{at}/slot_order").get_json()["order"] == "rtl"
+
+
 def test_single_slot_put_raises_duplicate_warning(client, sample_locs, printer_map, tmp_locations_file):
     """Binding a slot to a toolhead already bound by another box is a
     warning, not an error — the PUT still succeeds."""

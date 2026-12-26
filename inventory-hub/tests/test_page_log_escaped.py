@@ -194,7 +194,8 @@ window.fccSpoolCardQr = (id) => `SPL:${id}`;          // inv_core.js's, not load
 state.heldSpools = [];
 window.processScan('LOC:NUTS & BOLTS <B>1</B>:SLOT:2', 'barcode');
 await new Promise((r) => setTimeout(r, 20));
-return { urls: __rec.fetches.map((f) => f.url), logs: __rec.logs.map((l) => l.msg) };
+return { urls: __rec.fetches.map((f) => f.url), logs: __rec.logs.map((l) => l.msg),
+         toasts: __rec.toasts.map((t) => [t.msg, t.type, t.duration]) };
 """
 
 
@@ -209,5 +210,17 @@ def test_a_slot_scan_reads_the_whole_place_and_logs_it_as_text(tmp_path, content
     """RED on 03e6524b: the id went into the address as it is, so FCC was asked for "Nuts ",
     and into the log as HTML."""
     res = run_js(tmp_path, ["ui_builder.js", "inv_cmd.js"], SLOT_SCAN.replace("__CONTENTS__", contents))
-    assert "/api/get_contents?id=Nuts%20%26%20Bolts%20%3Cb%3E1%3C%2Fb%3E" in res["urls"], res
+    assert "/api/get_contents?id=Nuts%20%26%20Bolts%20%3Cb%3E1%3C%2Fb%3E&strict=1" in res["urls"], res
     assert res["logs"] == [said], res
+
+
+@needs_node
+def test_a_slot_fcc_couldnt_read_is_never_called_empty(tmp_path):
+    """RED on 03e6524b: with Spoolman not answering, FCC's plain read said [], and a full
+    slot was logged as empty. The strict one answers 502 (Group 71's review)."""
+    res = run_js(tmp_path, ["ui_builder.js", "inv_cmd.js"], SLOT_SCAN.replace(
+        "__CONTENTS__", "(url.includes('strict=1') ? { ok: false, status: 502, body: {} } : { body: [] })"))
+    assert res["logs"] == ["❌ Slot pickup failed for Nuts &amp; Bolts &lt;b&gt;1&lt;/b&gt;:SLOT:2: "
+                           "FCC couldn&#39;t read it from Spoolman"], res
+    assert res["toasts"] == [["Couldn't read Nuts & Bolts <b>1</b> slot 2 from Spoolman, so nothing was picked up. "
+                              "Scan it again in a moment.", "error", 7000]], res

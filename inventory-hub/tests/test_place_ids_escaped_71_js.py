@@ -532,6 +532,26 @@ def test_force_locations_list_reads_whole_and_moves_to_the_place_picked(details)
     assert errors(details) == []
 
 
+@pytest.mark.parametrize("place", ["SHELF-1", "BIN  2", BOX2])
+def test_the_spool_windows_pencil_opens_force_location_on_the_spools_own_place(details, place):
+    """Its ✏️, then Force Move with no pick. RED on 03e6524b for the place with two spaces:
+    the badge was read back as drawn, one space, and the spool was filed in a place FCC
+    doesn't have (Group 71's review)."""
+    details.evaluate("""([place]) => {
+        window.__answers['/api/spool_details'] = { id: 57, location: place, extra: {}, used_weight: 1,
+            remaining_weight: 999, filament: window.__answers['/api/filament_details'] };
+        window.__answers['/api/locations'] = window.__answers['/api/locations'].concat(
+            [{ LocationID: 'BIN  2', Name: 'Two', Type: 'Shelf' }, { LocationID: 'SHELF-1', Name: 'One', Type: 'Shelf' }]);
+        modals.spoolModal = new bootstrap.Modal(document.getElementById('spoolModal'));
+        openSpoolDetails(57);
+    }""", [place])
+    details.wait_for_function("(p) => document.getElementById('detail-location-badge').textContent === p", arg=place)
+    details.evaluate("() => document.querySelector(\"#spoolModal [onclick^='promptEditLocation']\").click()")
+    details.wait_for_selector(".swal-loc-item", state="attached")
+    details.evaluate("() => document.querySelector('.swal2-confirm').click()")
+    assert _moved_to(details) == [("57", place)]          # the window holds its number as text
+
+
 def test_a_force_move_with_no_pick_keeps_the_place_it_opened_on(details):
     """RED: the list opened on "Bin " (the place cut at its quote), so a Force Move with no
     pick filed the spool there."""
@@ -754,6 +774,47 @@ def test_a_new_options_windows_name_the_field_and_the_value_whole(wizard):
     assert wizard.evaluate("() => window.__posts.map((p) => p.body)") == [
         {"entity_type": "filament", "key": "filament_attributes", "new_choice": NEW}]
     assert _look(wizard, f"{CHIP_FIELD} .dynamic-chip")["data"]["value"] == NEW
+
+
+def _chips(page):
+    return page.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((c) => c.dataset.value)",
+                         f"{CHIP_FIELD} .dynamic-chip")
+
+
+@pytest.mark.parametrize("typed_first", [False, True], ids=["in-the-window", "in-the-tags-box"])
+def test_the_tag_fcc_suggests_is_added_when_it_is_used(wizard, typed_first):
+    """"Did you mean Matte?", Use "Matte" (Group 71's review). RED on 03e6524b: the window
+    closed with no tag and no word, what was typed gone, and the filament was saved without
+    it."""
+    _new_filament(wizard)
+    if typed_first:
+        wizard.locator("#wiz_fil_ef_filament_attributes").click()
+        wizard.locator("#wiz_fil_ef_filament_attributes").press_sequentially("Mate")
+    wizard.locator(f"{CHIP_FIELD} + .wizard-multichoice-add").click()
+    if not typed_first:
+        wizard.locator("#fcc-wiz-newchoice-input").fill("Mate")
+    wizard.locator("#fcc-wiz-newchoice-confirm").click()
+    wizard.locator("#fcc-wiz-sugg-use").click()
+    assert _chips(wizard) == ["Matte"] and wizard.locator(NEW_OPTION).count() == 0
+    assert wizard.evaluate("() => [window.__posts, window.__errors]") == [[], []]
+
+
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+def test_a_tag_with_two_spaces_is_picked_whole(wizard, by):
+    """RED on 03e6524b: read back as drawn, its two spaces were one, so the filament got
+    another tag, and Spoolman a new choice."""
+    wizard.evaluate("(t) => { window.__answers['/api/external/fields'].fields.filament[1].choices = ['Silk', t]; }",
+                    "Carbon  Fiber")
+    _new_filament(wizard)
+    box = wizard.locator("#wiz_fil_ef_filament_attributes")
+    box.click()
+    if by == "mouse":
+        wizard.locator(f"{CHIP_FIELD} .autocomplete-option").nth(1).click()
+    else:
+        for key in ("ArrowDown", "ArrowDown", "Enter"):
+            box.press(key)
+    assert _chips(wizard) == ["Carbon  Fiber"]
+    assert wizard.evaluate("() => window.__posts") == []
 
 
 def test_an_option_added_with_the_plus_is_picked_by_the_mouse(wizard):

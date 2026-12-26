@@ -3981,8 +3981,10 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // Buffer Empty → treat as pickup: read slot contents and
                     // put the spool in the buffer. Log explicitly on success
                     // so the user's Activity Log reflects what happened.
-                    fetch(`/api/get_contents?id=${encodeURIComponent(res.location)}`)
-                        .then(r => r.json())
+                    // Read strictly: the plain read answers [] when Spoolman doesn't, and a
+                    // full slot was called empty (Group 71's review).
+                    fetch(`/api/get_contents?id=${encodeURIComponent(res.location)}&strict=1`)
+                        .then(r => { if (!r.ok) throw new Error("FCC couldn't read it from Spoolman"); return r.json(); })
                         .then(items => {
                             const item = items.find(i => String(i.slot) === String(res.slot));
                             if (item) {
@@ -4005,7 +4007,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                         })
                         .catch(e => {
                             console.error(e);
-                            showToast("Error looking up slot", "error", 7000);
+                            showToast(`Couldn't read ${res.location} slot ${res.slot} from Spoolman, so nothing was picked up. Scan it again in a moment.`, 'error', 7000);
                             if (window.logClientEvent) window.logClientEvent(
                                 `❌ Slot pickup failed for ${escLog(res.location)}:SLOT:${escLog(res.slot)}: ${escLog(e && e.message ? e.message : 'network error')}`,
                                 'ERROR'
