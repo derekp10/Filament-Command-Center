@@ -52,7 +52,7 @@ return { toasts: __rec.toasts, logs: __rec.logs,
 ARCHIVED_OFF = {"status": "success", "auto_archived": True, "needs_empty_weight_prompt": False,
                 "filament_id": None, "location_now": ""}
 STILL_AT_XL1 = dict(ARCHIVED_OFF, location_now="XL-1", still_at="XL-1")
-UPDATED = ("Updated Spool #77", "success", 2000)
+UPDATED = ("Updated Spool #77", "success", 4000)
 SAID = "Spool #77 is archived but still at XL-1: FCC couldn't take it off there, and keeps trying."
 
 

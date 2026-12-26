@@ -135,15 +135,15 @@ def test_ui_slot_scan_no_buffer_triggers_pickup_flow(page: Page, base_url: str):
 
 @pytest.mark.usefixtures("require_server")
 def test_ui_slot_scan_toast_error_is_long_enough_to_read(page: Page, base_url: str):
-    """Error toasts should stick around long enough to read (>= 3 s) but
-    not so long they get in the way — since round-8 the Activity Log is
-    the authoritative record so we dropped errors from 8 s to 5 s."""
+    """A refused slot scan's error stays up 7 s, as every error toast does (Group 71.6;
+    it was 5 s here), so a person scanning without looking still reads it."""
     _goto_and_wait(page, base_url)
     _fire_scan(page, "LOC:NOT-A-REAL-PLACE:SLOT:1")
     toast = page.locator(".toast-msg.toast-error").first
     expect(toast).to_be_visible(timeout=_TOAST_WAIT_MS)
-    # Still visible 3 s in (comfortable read time). Error duration is 5 s.
-    page.wait_for_timeout(3000)
+    # Still up 5.8 s in, past the 5 s it used to stay and its 300 ms fade.
+    page.wait_for_timeout(5800)
+    assert toast.evaluate("(t) => t.style.opacity") != "0"
     expect(toast).to_be_visible()
 
 

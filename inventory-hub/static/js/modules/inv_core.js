@@ -2290,7 +2290,13 @@ window.escAttr = escAttr;
 // Spoolman 0.27). MUST match spoolman_api.DELETE_EXTRA_SENTINEL.
 window.FCC_DELETE_EXTRA = '__FCC_DELETE_EXTRA__';
 
-const showToast = (msg, type = 'info', duration = 2000) => {
+// How long a toast stays when its caller names no time (Group 71.6): long enough to read.
+// It was 2 s whatever it said, so an error raised without one was gone before anyone read
+// it. A caller's own time wins; an error's is 7 s at least (tests/test_toast_durations.py).
+const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
+
+const showToast = (msg, type = 'info', duration) => {
+    const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
@@ -2309,7 +2315,7 @@ const showToast = (msg, type = 'info', duration = 2000) => {
     };
     el.addEventListener('click', dismiss, { once: true });
     c.appendChild(el);
-    setTimeout(dismiss, duration);
+    setTimeout(dismiss, stays);
 };
 // `showToast` is a top-level `const` in this classic (non-module) script, so it
 // lives in the global LEXICAL environment — bare `showToast(...)` resolves, but
