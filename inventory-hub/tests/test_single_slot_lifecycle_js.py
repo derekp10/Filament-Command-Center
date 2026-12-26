@@ -202,11 +202,13 @@ def test_the_tile_and_the_strip_say_a_head_holds_two_spools(tmp_path):
     res = run_js(tmp_path, ["inv_printer_status.js"],
                  WIDGET.replace("__COUNT__", "2").replace("__IDS__", "[42, 50]"))
     assert res["unhandled"] == [], res
-    assert "⚠️ 2 spools" in res["body"] and f'title="{DOUBLED_TEXT}"' in res["body"], res["body"]
+    # Both titles are escaped, an apostrophe too (the page decodes it back to the same
+    # text): the strip's since Group 50.1. PIN UPDATED DELIBERATELY (Group 71.2) for the
+    # tile's, which names the head's id, a place's free text.
+    said = DOUBLED_TEXT.replace("'", "&#39;")
+    assert "⚠️ 2 spools" in res["body"] and f'title="{said}"' in res["body"], res["body"]
     assert "background:#2b2200" in res["body"], "the chip needs an opaque background (contrast guard)"
-    # Group 50.1: the strip escapes its titles with escHtml, an apostrophe too
-    # (the page decodes it back to the same text).
-    assert "⚠️2" in res["strip"] and DOUBLED_TEXT.replace("'", "&#39;") in res["strip"], res["strip"]
+    assert "⚠️2" in res["strip"] and said in res["strip"], res["strip"]
 
 
 def test_one_loaded_spool_shows_no_warning(tmp_path):
@@ -244,7 +246,7 @@ def test_a_doubled_heads_view_says_so_above_its_cards(tmp_path):
 GRID = """
 state.printerMap = { 'XL': [{ location_id: 'XL-2', position: 1 }] };
 state.heldSpools = [];
-window.SpoolCardBuilder = { buildCard: (it) => `CARD#${it.id}` };
+window.SpoolCardBuilder.buildCard = (it) => `CARD#${it.id}`;     // its jsArg is the real one (71.2)
 window.makeSwatchHtml = () => '';
 const pm = __CONTENTS__;
 window.__respond = (url, method, body) => {
@@ -273,7 +275,7 @@ return { html, put, toasts: __rec.toasts };
 
 
 def _grid(tmp_path, contents, click=False):
-    res = run_js(tmp_path, ["inv_quickswap.js"], GRID.replace("__CONTENTS__", json.dumps(contents))
+    res = run_js(tmp_path, ["ui_builder.js", "inv_quickswap.js"], GRID.replace("__CONTENTS__", json.dumps(contents))
                  .replace("__CLICK__", json.dumps(click)))
     assert res["unhandled"] == [], res
     return res
