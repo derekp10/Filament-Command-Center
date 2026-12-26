@@ -20,16 +20,17 @@ shields the next press; a tap; a toast on its way out catches nothing; the âŒ¨ï¸
 under a toast's click; a right press, a drag and a pill's drag; and "Scan to confirm" and a
 person's Enter still answer a dialog a toast lies over.
 
-One press on a toast doesn't clear it: the second press of a double click whose first came
-before the toast (the one that raised it, as a rule). It reaches nothing.
+Some presses on a toast don't clear it: those of a quick run that began on something else (a
+double click that raised the toast, or closed what lay over it). They reach nothing.
 
 And the stack stands in the middle of the page, so each toast that joins or leaves it moves the
 others from under a click on its way (Group 71's review: the next click down the stack put a
-spool in the slot under it). For 0.4 s after a change a press goes by how the stack stood before
-it: where a toast was, it is that toast's, wherever it is now; anywhere else it is the page's,
-whatever has come up there. One clicked away leaves its room to the others until 1 s after the
-last such click, so they stay put while they are cleared one by one; and one that ends by itself
-keeps the presses of its first 0.2 s from what it covered.
+spool in the slot under it). A press goes by how the stack stood before the first change of the
+last 0.4 s: where a toast was, it is that toast's, wherever it is now (once that one has gone, the
+page's, unless another lies there now: then nobody's); anywhere else it is the page's, whatever has
+come up there. One a person clears leaves its room to the others until 1 s after the last of them,
+or until another comes or ends, so they stay put while they are cleared one by one; and one that
+ends by itself keeps the presses of its first 0.2 s from what it covered.
 
 The page's clock is the test's (Date.now, and how long a changed stack lets presses through), so
 the presses are as far apart as each test says, however busy the PC; what fades or has gone is
@@ -343,6 +344,29 @@ def test_a_click_another_toast_joins_in_the_middle_of_is_not_lost(board, held):
     assert (up(board), heard(board)) == (["One"], TOLD)
 
 
+@pytest.mark.parametrize("by", ["code", "Enter"])
+def test_a_button_held_down_keeps_its_press_whatever_else_is_clicked_meanwhile(board, by):
+    """Held as a toast comes up under the pointer; meanwhile code clicks something, or a person's
+    Enter does. RED on 9df44c8d: that click ended the held press, and Slot 3 never heard its own."""
+    board.evaluate("""() => { const b = document.createElement('button'); b.id = 'other';
+        b.style.cssText = 'position:fixed;left:0;top:0'; document.body.appendChild(b); }""")
+    at = (MIDDLE[0], MIDDLE[1] + 30)
+    board.mouse.move(*at)
+    board.mouse.down()
+    toast(board, "FCC didn't answer", settled=False)
+    settle_now(board)
+    later(board, 500)
+    assert lies_at(board, at) == "FCC didn't answer"
+    if by == "code":
+        board.evaluate("document.getElementById('other').click()")
+    else:
+        board.focus("#other")
+        board.keyboard.press("Enter")
+    heard(board)
+    board.mouse.up()
+    assert "Slot 3 click" in heard(board) and up(board) == ["FCC didn't answer"]
+
+
 def test_a_click_on_its_way_as_a_toast_joins_others_goes_where_it_was_aimed(board):
     """The same with one up already, where that one never stood. RED on 4e6b4e9d: the new one
     took the click, and Slot 3 wasn't pressed."""
@@ -390,6 +414,28 @@ def test_the_double_click_that_raised_a_toast_never_clears_it_unread(board):
     press(board, at, count=2)
     assert (up(board), heard(board)) == (["Added"], TOLD)
     later(board, 700)
+    press(board, at)
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
+def test_a_quick_run_of_presses_a_toast_comes_up_over_never_clears_it_unread(board):
+    """A + pressed again and again: its presses are the page's while nobody has seen the toast,
+    then nobody's, until the person stops for a moment. RED on 9df44c8d: the second of nobody's
+    cleared the toast."""
+    at = (MIDDLE[0], MIDDLE[1] + 30)
+    for _ in range(2):
+        press(board, at)
+        later(board, 250)
+    toast(board, "FCC didn't answer", settled=False)
+    settle_now(board)
+    heard(board)
+    pressed = []
+    for _ in range(6):
+        later(board, 250)
+        press(board, at)
+        pressed.append("Slot 3 click" in heard(board))
+    assert (pressed, up(board)) == ([True] + [False] * 5, ["FCC didn't answer"])
+    later(board, 710)
     press(board, at)
     assert (up(board), heard(board)) == ([], TOLD)
 
@@ -457,9 +503,21 @@ def test_a_press_let_go_over_a_toast_is_heard_as_let_go(board):
     assert up(board) == ["Couldn't move #57"]
 
 
-def test_a_press_let_go_elsewhere_on_the_same_toast_clears_it(board):
-    """As a click on a wide button does."""
+@pytest.mark.parametrize("after", ["nothing", "a right press on the page", "a drag on the page"])
+def test_a_press_let_go_elsewhere_on_the_same_toast_clears_it(board, after):
+    """As a click on a wide button does. RED on 9df44c8d after a right press or a drag, which no
+    click ends: the page kept the pointer, so the press's click came to the page."""
     toast(board, "Couldn't move #57")
+    if after == "a right press on the page":
+        press(board, (60, 60), button="right")
+    elif after == "a drag on the page":
+        board.evaluate("""() => document.addEventListener('mouseup', () => document.getElementById('under').remove(), { once: true })""")
+        board.mouse.move(60, 60)
+        board.mouse.down()
+        board.mouse.move(90, 90, steps=2)
+        board.mouse.up()
+        assert "page click" not in heard(board), "that press had a click, so this tests nothing"
+    heard(board)
     x, y = middle_of(board, "Couldn't move #57")
     board.mouse.move(x - 150, y)
     board.mouse.down()
@@ -874,6 +932,32 @@ def test_a_toast_another_one_joins_is_cleared_where_it_stood(board):
     assert lies_at(board, at) is None, "the space didn't open there, so this tests nothing"
     press(board, at)
     assert (up(board), heard(board)) == (["Two"], TOLD)
+
+
+@pytest.mark.parametrize("then", ["another joins", "one cleared before it is a second gone"])
+def test_a_toasts_edge_is_its_own_while_it_still_grows_in(board, then):
+    """It is drawn smaller for its first 0.3 s. RED on 9df44c8d: its place was noted as it was
+    drawn, and 0.45 s after it came up a click near its edge went through it to Slot 3."""
+    board.evaluate("""() => { const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...a) => (ms === 1000 ? ((window.__second = fn), 0) : real(fn, ms, ...a)); }""")
+    if then != "another joins":
+        toast(board, "One")
+        press(board, middle_of(board, "One"))
+        gone(board, "One")
+    toast(board, "Couldn't move #57", settled=False)
+    hold_pop_in(board)
+    edge = (MIDDLE[0] - 300 + 8, MIDDLE[1])
+    assert lies_at(board, edge) is None, "drawn in full already, so this tests nothing"
+    later(board, 100)
+    if then == "another joins":
+        toast(board, "Two", settled=False)
+    else:
+        board.evaluate("() => window.__second()")
+    settle_now(board)
+    later(board, 350)
+    heard(board)
+    press(board, edge)
+    assert (up(board), heard(board)) == (["Two"] if then == "another joins" else [], TOLD)
 
 
 @pytest.mark.parametrize("where", ["above it", "beside it"])

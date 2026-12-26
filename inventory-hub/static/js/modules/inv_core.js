@@ -2320,8 +2320,8 @@ const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
 // hears a press on one but the page's capture-phase listeners of its pointerdown
 // (fccShieldNextPress's recorder among them). Its mousedown does nothing, so the keyboard stays
 // in the box it was in. The second press of its double click is shielded, or it would land on
-// what lay under the toast; the second press of a double click whose first was on something else
-// (it raised the toast, or closed what lay over it) clears nothing. A press that began on the
+// what lay under the toast; a quick run of presses that began on something else (a double click
+// that raised the toast, or closed what lay over it) clears nothing. A press that began on the
 // page is the page's to its end, whatever comes up under it.
 //
 // The stack stands in the middle of the page, so a toast that joins it or leaves it moves the rest
@@ -2332,13 +2332,13 @@ const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
 //   page's, unless another toast lies there now: nobody aimed at what the two have covered;
 // - anywhere else it is the page's, whatever has come up there: they all let presses through that
 //   long.
-// One a person clears leaves its room to the others until TOAST_ROOM_MS after the last of them, so
-// they stay put while they are cleared one by one. One that ends by itself, gone from sight at
-// once, keeps the presses of its first TOAST_ENDED_MS.
+// One a person clears leaves its room to the others until TOAST_ROOM_MS after the last of them, or
+// until another comes or ends, so they stay put while they are cleared one by one. One that ends
+// by itself, gone from sight at once, keeps the presses of its first TOAST_ENDED_MS.
 const TOAST_CHANGED_MS = 400;      // as the print queue's window holds a press off what has just moved
 const TOAST_ROOM_MS = 1000;
 const TOAST_ENDED_MS = 200;
-let _toastsStood = [];             // how they stood before each change: { toasts: [{ el, box }], letting: what lets presses through since }
+let _toastsStood = [];             // how they stood before each change: { toasts: [{ el, place }], letting: what lets presses through since }
 let _toastRooms = [];              // what those a person cleared have left in the stack, and the timer that closes them
 let _toastRoomsEnd = 0;
 let _toastPress = null;            // the last press, when it was a toast's: { el, clears, at }
@@ -2346,9 +2346,17 @@ const _toasts = (which) => Array.from((document.getElementById('toast-container'
     .filter((el) => /\btoast-msg\b/.test(el.className) && which(el.style));
 const _toastsTaking = () => _toasts((style) => !style.pointerEvents);      // up, or over a moment ago
 const _stillLetting = (stood) => stood.letting.some((a) => a.playState !== 'finished');
+// Where a toast stands in the stack: it is drawn smaller while it pops in.
+const _placeOf = (el) => {
+    const c = document.getElementById('toast-container').getBoundingClientRect();
+    const left = c.left + el.offsetLeft, top = c.top + el.offsetTop;
+    return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
+};
+const _pressIn = (e, place) => e.clientX >= place.left && e.clientX <= place.right
+    && e.clientY >= place.top && e.clientY <= place.bottom;
 // Every change of the stack is made here.
 const _changeToasts = (change) => {
-    const toasts = _toastsTaking().map((el) => ({ el, box: el.getBoundingClientRect() }));
+    const toasts = _toastsTaking().map((el) => ({ el, place: _placeOf(el) }));
     change();
     _toastRooms.splice(0).forEach((room) => room.remove());
     const letting = _toastsTaking().filter((el) => !!el.animate).map((el) => el.animate({ pointerEvents: ['none', 'none'] }, TOAST_CHANGED_MS));
@@ -2390,10 +2398,9 @@ const _toastsLieOnTopAt = (x, y) => {
 };
 // The toast a press is for (above), or null: the page's.
 const _toastAt = (e) => {
-    const lies = (b) => e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom;
-    const now = _toastsTaking().find((el) => lies(el.getBoundingClientRect()));
+    const now = _toastsTaking().find((el) => _pressIn(e, _placeOf(el)));
     const before = _toastsStood.find(_stillLetting);
-    const el = before ? (before.toasts.find((t) => lies(t.box)) || {}).el : now;
+    const el = before ? (before.toasts.find((t) => _pressIn(e, t.place)) || {}).el : now;
     return el && (!el.style.pointerEvents || now) && _toastsLieOnTopAt(e.clientX, e.clientY) ? el : null;
 };
 (() => {
@@ -2402,14 +2409,13 @@ const _toastAt = (e) => {
     hear('pointerdown', (e) => {
         const el = _toastAt(e);
         const press = e.button > 0 ? {} : window.fccLastPress();       // the recorder hears no right or middle press
-        press.onToast = !!el;
-        // Not one that has gone already, nor by a double click whose first press was on something else.
-        const clears = !!el && !el.style.pointerEvents && (!press.first || press.first.onToast);
-        _toastPress = el && { el, clears, at: [e.clientX, e.clientY] };
+        press.onToast = !!el && (!press.first || press.first.onToast);
+        // One that has gone already is cleared: its place only keeps this press from the page.
+        _toastPress = el && { el, clears: press.onToast && !el.style.pointerEvents, at: [e.clientX, e.clientY] };
         // The page's: the toasts let it through (global.css) till its click, or till the next press.
         document.body.classList.toggle('fcc-press-on-page', !el);
     });
-    hear('click', () => document.body.classList.remove('fcc-press-on-page'));
+    hear('click', (e) => { if (e.detail) document.body.classList.remove('fcc-press-on-page'); });      // not a key's or code's
     const root = document.documentElement;
     if (root && typeof root.addEventListener === 'function') {
         root.addEventListener('pointerdown', (e) => { if (_toastPress) e.stopImmediatePropagation(); }, true);
@@ -2420,7 +2426,7 @@ const _toastAt = (e) => {
         // What the browser does by itself: the keyboard moved, a box ticked, a link followed.
         if (type === 'mousedown' || type === 'click') e.preventDefault();
         e.stopImmediatePropagation();
-        const letGoThere = () => el.contains(e.target)
+        const letGoThere = () => _pressIn(e, _placeOf(el))
             || Math.max(Math.abs(e.clientX - at[0]), Math.abs(e.clientY - at[1])) <= 16;
         if (type === 'click' && clears && letGoThere()) {
             window.fccShieldNextPress();
