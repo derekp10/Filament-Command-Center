@@ -955,8 +955,8 @@ body {
     max-width: 37.5rem;
     pointer-events: none;      /* the space between toasts; a toast itself takes the pointer */
 }
-/* While a press that began on the page is down, its end is the page's (inv_core.js). */
-#toast-container.fcc-press-on-page .toast-msg { pointer-events: none; }
+/* A press that began on the page is the page's to its end, a toast come up under it or not (inv_core.js). */
+.fcc-press-on-page .toast-msg { pointer-events: none; }
 
 /* While the ⌨️ shortcut list is up (20200 / 20201, above every overlay; the class is
    shortcuts_registry.js's), a scan's toast is drawn over it: scans work under the list,
@@ -1044,8 +1044,8 @@ body {
     font-weight: bold;
     margin-bottom: 20px;
     animation: popIn 0.3s ease-out;
-    /* Group 71.6b: a click on it clears it and goes no further (inv_core.js, showToast). It
-       can't be selected, or a drag over the page's words would take in the toast's too. */
+    /* Group 71.6b: a click on it clears it and goes no further (inv_core.js, showToast). Its
+       words can't be selected: a finger held on it, or a Ctrl+A, would take them in. */
     pointer-events: auto;
     user-select: none;
 }

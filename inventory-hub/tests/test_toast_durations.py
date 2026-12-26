@@ -285,6 +285,14 @@ def test_no_error_toast_names_less_than_7_seconds():
     assert not short, f"{len(short)} error toast(s) go by in under 7 s:\n{listed}\n{FIX}"
 
 
+def test_the_two_mode_notices_stay_4_seconds():
+    """A pin: DROP MODE's and EJECT MODE's notices are warnings by their look alone. Nothing went
+    wrong, the next scan comes at once, and the lit tile goes on saying it (Group 71.6)."""
+    calls = [t for name, text, first in frontend_sources() for t in toast_calls(name, text, first)[0]]
+    assert [(t.words, t.time) for t in calls if " MODE: " in t.words] == [
+        ('"DROP MODE: Scan to delete"', "4000"), ('"EJECT MODE: Scan to remove spool"', "4000")]
+
+
 def test_the_canary_reads_the_page():
     """It sees the calls it is for: hundreds of them, and the page's own wrappers of
     showToast. A reader that lost its way would pass everything."""
