@@ -10,6 +10,14 @@ printer's token as `Authorization: Bearer <token>`;
 a request with no token FCC knows gets nothing (401 / 403, in words the helper shows).
 The work, and the rules, are label_jobs.py's.
 
+Group 70e: the helper's set-up. /label-helper/<printer> is the text Settings' one line fetches
+and runs on the PC the label printer is plugged into, /label-helper/<printer>/file the same as a
+file to double-click, and /api/label_helper/files the helper's files it installs
+(label_helper_files.py). As it installs, it claims the printer for that PC
+(/api/label_printers/<pid>/claim, which gives it its token); taken off a PC, the helper says
+goodbye. Each ask of a helper says the PC it runs on and which files it is, and each answer which
+ones FCC hands out now.
+
 Group 70b.7: a helper that sends the printer's own commands and says `helper` 2 or more
 gets a job's pictures one at a time (`raster_open`, `raster_bodies`, `raster_close`; each
 label with its `index`, `copy` and `part`), says after each which pictures are out and
@@ -20,10 +28,11 @@ today's answer.
 Python 3.11 runtime (dev's image since Group 70b, and prod's stock python:3.11-slim).
 """
 
-from flask import request, jsonify  # type: ignore
+from flask import Response, request, jsonify  # type: ignore
 
 import base64
 
+import label_helper_files  # type: ignore
 import label_jobs  # type: ignore
 import label_raster  # type: ignore
 import label_render  # type: ignore
@@ -57,8 +66,9 @@ def _not_saved(saved):
             "restarts. The server log (hub.log) says why.")
 
 
-def _helper():
-    """The printer whose token the request carries, or Refused (401 / 403)."""
+def _helper(names_itself=False, look=False):
+    """The printer whose token the request carries, or Refused (401 / 403). `names_itself`: one of
+    the two asks that say which helper it is (`pc`, `files`). `look`: not the helper that runs."""
     auth = request.headers.get('Authorization', '')
     token = auth[7:].strip() if auth[:7].lower() == 'bearer ' else ''
     if not token:
@@ -67,11 +77,38 @@ def _helper():
             "Settings into the helper's settings.", 401)
     printer = label_jobs.printer_for_token(token)
     if printer is None:
-        raise label_jobs.Refused(
-            'bad_token', "FCC doesn't know this helper's token: it may be another FCC's, or its "
-            "label printer's token was made again or the printer taken off the list. Copy the "
-            "token again from FCC's Settings.", 403)
+        raise label_jobs.Refused('bad_token', _why_refused(label_jobs.refused_token(token)), 403)
+    if not look:
+        label_jobs.heard(printer, _body() if names_itself else None)
     return printer
+
+
+def _why_refused(gone):
+    """Why FCC takes a helper's token no more, for its window (Group 70e): where its label printer
+    is set up now, when FCC knows the token was that printer's once."""
+    if gone is None:
+        return ("FCC doesn't know this helper's token: its label printer was taken off FCC's list, or "
+                "the helper is another FCC's. Set this PC up again from FCC's Settings, Label Printers.")
+    the = label_jobs.the_printer(gone["name"])
+    the = the[:1].upper() + the[1:]
+    if gone["why"] == "moved":
+        here = label_jobs._clean_pc(_body().get('pc'))
+        if gone["pc"] and here and gone["pc"] != here:
+            return f"{the} is set up on {gone['pc']} now, so this helper no longer prints for it."
+        again = " on this PC" if gone["pc"] and gone["pc"] == here else ""
+        return f"{the} was set up again{again}, so this older helper no longer prints for it."
+    if gone["why"] == "new_token":
+        return (f"{the} has a new token in FCC, so this helper's old one no longer works. Set this PC up "
+                f"again from FCC's Settings, Label Printers.")
+    return (f"{the}'s helper was removed, so FCC gives this one no labels. Set a PC up again from FCC's "
+            f"Settings, Label Printers.")
+
+
+def _for_helper(printer, **body):
+    """An answer to a helper: which printer it is, and which of its files FCC hands out now (Group
+    70e: its icon then offers the newer one)."""
+    return _answer(printer={"id": printer["id"], "name": printer["name"]},
+                   helper_files=label_helper_files.version(), **body)
 
 
 def _status_said(body):
@@ -103,11 +140,18 @@ def _sentence(words):
 
 @app.route('/api/label_printers', methods=['GET'])
 def api_label_printers():
-    """The label printers, each with its token and when its helper last asked."""
+    """The label printers, each with its token, when its helper last asked, the PC it runs on and
+    the address of its set-up (`set_up`, a path of this FCC); which of the helper's files this FCC
+    hands out (`helper_files`, '' when it can't read them); and the address the set-up is told
+    (`address`, null when FCC can't tell it): behind a proxy that hides it, another than the
+    page's own."""
     try:
-        return _answer(printers=label_jobs.printers(with_tokens=True))
+        got = label_jobs.printers(with_tokens=True)
     except label_jobs.Refused as e:
         return _refused(e)
+    for p in got:
+        p["set_up"] = "/label-helper/" + label_helper_files.address(p, got)
+    return _answer(printers=got, helper_files=label_helper_files.version(), address=_own_address())
 
 
 @app.route('/api/label_printers', methods=['POST'])
@@ -148,6 +192,103 @@ def api_label_printer_remove(pid):
     except label_jobs.Refused as e:
         return _refused(e)
     return _answer(cancelled=out["cancelled"], unsure=out["unsure"], warning=_not_saved(out["saved"]))
+
+
+# --- the helper's set-up (Group 70e.2) ---------------------------------------------
+
+def _script(words):
+    """A text for PowerShell, or for a person to read (app_core keeps every answer out of caches: it
+    holds this FCC's address)."""
+    return Response(words, mimetype='text/plain')
+
+
+def _own_address():
+    """FCC's address as this request asked it, or None when it isn't plainly one."""
+    # Behind a proxy that speaks https to the person, FCC itself is asked over http; two proxies each
+    # add theirs ("https, http"), the person's first. The Host as it was sent: Werkzeug's own
+    # reading of it is '' for a name with an underscore (my_nas).
+    said = request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip().lower()
+    return label_helper_files.fcc_address('https' if said == 'https' else request.scheme,
+                                          request.headers.get('Host', '').strip())
+
+
+def _set_up_for(which):
+    """(printer, FCC's address as it was asked, the address of this printer's text), or
+    Refused / label_helper_files.Missing in words."""
+    found = label_jobs.printers()
+    printer = label_helper_files.find(which, found)
+    if printer is None:
+        raise label_jobs.Refused('no_printer', "FCC has no such label printer any more: open its Settings, Label "
+                                               "Printers, and copy the line shown there.", 404)
+    fcc = _own_address()
+    if fcc is None:
+        raise label_jobs.Refused('bad_address', "FCC couldn't tell its own address from this request, so it can't "
+                                                "hand out the set-up.", 400)
+    label_helper_files.files()          # raises Missing here, in words, rather than half-way through the set-up
+    return printer, fcc, f"/label-helper/{label_helper_files.address(printer, found)}"
+
+
+@app.route('/label-helper/<which>', methods=['GET'])
+def label_helper_set_up(which):
+    """The text Settings' line runs on the PC a label printer is plugged into ("irm <this> | iex"),
+    and what a person reads first. It holds no token and changes nothing in FCC by itself. A
+    printer that isn't there answers a text that says so: PowerShell shows an HTTP error as a wall of
+    red."""
+    try:
+        printer, fcc, path = _set_up_for(which)
+        return _script(label_helper_files.set_up_script(printer, fcc, path))
+    except (label_jobs.Refused, label_helper_files.Missing) as e:
+        return _script(label_helper_files.say_script(e.words))
+
+
+@app.route('/label-helper/<which>/file', methods=['GET'])
+def label_helper_set_up_file(which):
+    """The same as a file to double-click, for a person who would rather not paste a line into
+    PowerShell."""
+    try:
+        _printer, fcc, path = _set_up_for(which)
+    except label_jobs.Refused as e:
+        return _refused(e)
+    except label_helper_files.Missing as e:
+        return jsonify({"success": False, "error": "no_files", "msg": e.words}), 503
+    return Response(label_helper_files.set_up_cmd(fcc + path), mimetype='application/octet-stream',
+                    headers={"Content-Disposition": f'attachment; filename="{label_helper_files.CMD_NAME}"'})
+
+
+@app.route('/api/label_helper/files', methods=['GET'])
+def api_label_helper_files():
+    """The helper's files, for its set-up and its updates: {version, files: [{name, body}]}, each
+    body base64. Never its settings file."""
+    try:
+        return _answer(**label_helper_files.as_json())
+    except label_helper_files.Missing as e:
+        return jsonify({"success": False, "error": "no_files", "msg": e.words}), 503
+
+
+@app.route('/api/label_helper/files/<name>', methods=['GET'])
+def api_label_helper_file(name):
+    """One of the helper's files as text, to read before running the set-up."""
+    try:
+        text = label_helper_files.as_text(name)
+    except label_helper_files.Missing as e:
+        return _script(e.words), 503
+    if text is None:
+        return _script("The label helper has no such file."), 404
+    return _script(text)
+
+
+@app.route('/api/label_printers/<pid>/claim', methods=['POST'])
+def api_label_printer_claim(pid):
+    """The set-up takes a label printer for the PC it runs on: {pc, sure}. Answers the printer
+    with a new token for its helper. 409 `printing` while it prints, and 409 `elsewhere` when
+    it is set up on another PC, until the person on this one said so (`sure`)."""
+    body = _body()
+    try:
+        printer, saved = label_jobs.claim(pid, body.get('pc'), body.get('sure') is True)
+    except label_jobs.Refused as e:
+        return _refused(e)
+    return _answer(printer={k: printer[k] for k in ("id", "name", "token")}, warning=_not_saved(saved),
+                   helper_files=label_helper_files.version())
 
 
 # --- the page: print jobs --------------------------------------------------------
@@ -258,7 +399,7 @@ def api_label_jobs_next():
     words for Settings, as a hello does (`printer_ok`, `printer_says`). With {"helper": 2}
     as well (Group 70b.7) it gets the pictures one at a time instead (_take_job)."""
     try:
-        printer = _helper()
+        printer = _helper(names_itself=True)
         return _take_job(printer, _body())
     except label_jobs.Refused as e:
         return _refused(e)
@@ -277,15 +418,14 @@ def _take_job(printer, body):
     commands = body.get('commands') is True
     helper = body.get('helper')
     helper = helper if isinstance(helper, int) and not isinstance(helper, bool) and helper >= 0 else 0
-    who = {"id": printer["id"], "name": printer["name"]}
     said = _status_said(body)
     if said is not None and not said[0]:
         label_jobs.hello(printer, said[1])
-        return _answer(printer=who, job=None, labels=[], printer_ok=False, printer_says=said[1])
+        return _for_helper(printer, job=None, labels=[], printer_ok=False, printer_says=said[1])
     for _try in range(20):              # a job whose every record is gone is cancelled: the next
         job = label_jobs.take_next(printer, {"commands": commands, "helper": helper})
         if job is None:
-            return _answer(printer=who, job=None, labels=[])
+            return _for_helper(printer, job=None, labels=[])
         try:
             drawn, gone = label_sources.draw(job["labels"], job["look"])
             # A label queued for several copies prints that many times, each copy all its
@@ -323,25 +463,26 @@ def _take_job(printer, body):
         job = label_jobs.set_plan(printer, job["id"], job["attempt"], plan)
         if job is None:
             continue
+        names = label_jobs.names_of(job)        # for the helper's own window
         if not commands:
-            return _answer(printer=who, job=job, labels=labels)
+            return _for_helper(printer, job=job, labels=labels, names=names)
         labs = [lab for _item, lab, _copy, _part in pictures]
         try:
             if job.get("follows") and labs:
                 for i, (_item, _lab, copy, part) in enumerate(pictures):
                     labels[i].update(index=i, copy=copy, part=part)
-                return _answer(printer=who, job=job, labels=labels,
-                               raster_open=_b64(label_raster.opening()),
-                               raster_bodies=[_b64(b) for b in label_raster.page_bodies(labs)],
-                               raster_close=_b64(label_raster.closing_page()))
+                return _for_helper(printer, job=job, labels=labels, names=names,
+                                   raster_open=_b64(label_raster.opening()),
+                                   raster_bodies=[_b64(b) for b in label_raster.page_bodies(labs)],
+                                   raster_close=_b64(label_raster.closing_page()))
             raster_pages = [_b64(piece) for piece in label_raster.job_pages(labs)] if labs else None
         except label_raster.Unprintable as e:
             words = f"FCC couldn't turn its labels into the printer's own commands: {e}"
             label_jobs.give_back(printer, job["id"], job["attempt"], words)
             return jsonify({"success": False, "error": "unprintable", "msg": words,
                             "server_now": label_jobs._now()}), 500
-        return _answer(printer=who, job=job, labels=labels, raster_pages=raster_pages)
-    return _answer(printer=who, job=None, labels=[])
+        return _for_helper(printer, job=job, labels=labels, names=names, raster_pages=raster_pages)
+    return _for_helper(printer, job=None, labels=[])
 
 
 def _b64(data):
@@ -353,23 +494,38 @@ def api_label_jobs_hello():
     """A helper says it is there without taking a job: {printer_says: why its printer
     isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait.
     A go-between that sends the printer's own commands may send `printer_status` (its 32
-    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`."""
+    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`.
+    `look: true` asks the same without being the helper that runs (the set-up, asking whose
+    helper it found; a check by hand): FCC keeps nothing of it (the review of Group 70e:
+    Settings said "Its helper is running" for a minute after each)."""
+    body = _body()
+    look = body.get('look') is True
     try:
-        printer = _helper()
+        printer = _helper(names_itself=True, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
-    body = _body()
     says = body.get('printer_says')
     says = says if isinstance(says, str) else ""
     said = _status_said(body)
     if said is not None and not said[0]:
         says = said[1]
     try:
-        waiting = label_jobs.hello(printer, says)
+        waiting = label_jobs.hello(printer, says, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
     extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}
-    return _answer(printer={"id": printer["id"], "name": printer["name"]}, waiting=waiting, **extra)
+    return _for_helper(printer, waiting=waiting, **extra)
+
+
+@app.route('/api/label_jobs/goodbye', methods=['POST'])
+def api_label_jobs_goodbye():
+    """A helper is being taken off its PC (Group 70e.2): {pc}. FCC forgets that PC, so Settings
+    shows how to set one up again, and takes its token no more."""
+    try:
+        saved = label_jobs.goodbye(_helper(), _body().get('pc'))
+    except label_jobs.Refused as e:
+        return _refused(e)
+    return _answer(warning=_not_saved(saved))
 
 
 @app.route('/api/label_jobs/<jid>/progress', methods=['POST'])

@@ -1,4 +1,4 @@
-"""FCC's label helper (label-helper/fcc-label-helper.ps1, Groups 70b.4, 70b.5 and 70b.7): how it
+"""FCC's label helper (label_helper/fcc-label-helper.ps1, Groups 70b.4, 70b.5 and 70b.7): how it
 sends a job and waits for it.
 
 With the printer's own commands it sends one label at a time, as Brother's manual does (its
@@ -57,8 +57,7 @@ sys.path.insert(0, HUB)
 
 import label_raster as LR  # noqa: E402
 
-HELPER = os.environ.get("FCC_TEST_HELPER_PS1") or os.path.join(os.path.dirname(HUB), "label-helper",
-                                                                "fcc-label-helper.ps1")
+HELPER = os.environ.get("FCC_TEST_HELPER_PS1") or os.path.join(HUB, "label_helper", "fcc-label-helper.ps1")
 POWERSHELL = shutil.which("powershell") or shutil.which("powershell.exe")
 
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell isn't on this machine")
@@ -322,7 +321,8 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Helper, [ref]$
 if ($errs.Count) { throw ("the helper doesn't parse: " + (($errs | ForEach-Object { $_.ToString() }) -join '; ')) }
 $wanted = @('ConvertTo-Hex', 'Send-Progress', 'Send-Commands', 'Wait-Printed', 'Get-QueueProblem', 'Get-HeldWhy',
   'Stop-WindowsJob', 'Send-Pictures', 'Add-PicturesOut', 'Update-PicturesFlight', 'Get-PicturesResult',
-  'Read-PrinterStatus', 'Add-Report', 'Send-Reports', 'Invoke-CommandsRound', 'Invoke-DriverRound')
+  'Read-PrinterStatus', 'Add-Report', 'Send-Reports', 'Invoke-CommandsRound', 'Invoke-DriverRound',
+  'Set-Stand', 'Start-Showing', 'Stop-Showing', 'Add-Self', 'Read-FccWord', 'Get-NotReady', 'Get-Ready', 'Get-PrinterWords')
 $found = @()
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
   if ($wanted -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)); $found += $f.Name }
@@ -343,6 +343,10 @@ $fccMode = 'ok'
 $fccRefusal = ''
 $fccRefusalCode = 'not_taken'
 function Say([string]$words) { [void]$script:said.Add($words) }
+# Run by hand, in a console: no icon (Group 70e; tests/test_label_tray_70e.py has the icon's side).
+$Tray = $false
+$files = ''
+$notThere = 'no Brother label printer is on and plugged into this PC by USB'
 function ConvertFrom-Answer([string]$text) { return ($text | ConvertFrom-Json) }
 function Get-WantedAnswer($sent) {
   # FCC wanting every label that isn't out or printing.
@@ -698,7 +702,8 @@ SCENARIOS = [
                             (1000, {"NumberOfPagesPrinted": 2}), (1500, {"NumberOfPagesPrinted": 3}),
                             (2000, {"NumberOfPagesPrinted": 4}))),
     # Windows holds it: a person's Cancel in FCC, a printer back, a cancel in Windows' own queue.
-    _driver("win-held", count=4, total=4, before=0, gone_at=None, fcc="cancel", timeline=_steps((0, {"IsPaused": True}))),
+    _driver("win-held", count=4, total=4, before=0, gone_at=None, fcc="cancel", waits={"heldAfterS": 60},
+            timeline=_steps((0, {"IsPaused": True}))),
     _driver("win-quiet", count=4, total=4, before=0, gone_at=2600, timeline=_steps((0, {"JobStatus": "Spooled"}))),
     _driver("win-stopped", count=4, total=4, before=0, gone_at=None, fcc="cancel",
             timeline=_steps((0, {"IsPrinting": True}), (300, {"NumberOfPagesPrinted": 1}), (600, {"IsPrinting": False}))),
@@ -811,9 +816,11 @@ def _job_stream(run):
 
 def test_the_harness_runs_the_helpers_own_functions(runs):
     assert sorted(runs["_loaded"]["found"]) == [
-        "Add-PicturesOut", "Add-Report", "ConvertTo-Hex", "Get-HeldWhy", "Get-PicturesResult", "Get-QueueProblem",
-        "Invoke-CommandsRound", "Invoke-DriverRound", "Read-PrinterStatus", "Send-Commands", "Send-Pictures",
-        "Send-Progress", "Send-Reports", "Stop-WindowsJob", "Update-PicturesFlight", "Wait-Printed"]
+        "Add-PicturesOut", "Add-Report", "Add-Self", "ConvertTo-Hex", "Get-HeldWhy", "Get-NotReady",
+        "Get-PicturesResult", "Get-PrinterWords", "Get-QueueProblem", "Get-Ready", "Invoke-CommandsRound",
+        "Invoke-DriverRound", "Read-FccWord", "Read-PrinterStatus", "Send-Commands", "Send-Pictures", "Send-Progress",
+        "Send-Reports", "Set-Stand", "Start-Showing", "Stop-Showing", "Stop-WindowsJob", "Update-PicturesFlight",
+        "Wait-Printed"]
 
 
 def test_the_helper_is_plain_ascii_with_crlf_line_ends_and_no_bom():
@@ -1329,7 +1336,7 @@ def test_a_round_for_an_older_fcc_reports_as_today(runs):
 
 def test_a_driver_round_asks_as_a_new_helper(runs):
     run = runs["driver-round"]
-    assert [_body(c) for c in _calls(run, "/next")] == [{"helper": 2}]
+    assert [_body(c) for c in _calls(run, "/next")] == [{"helper": 2, "pc": os.environ["COMPUTERNAME"]}]
     assert [_body(c) for c in _calls(run, "/report")] == [{"attempt": 1, "printed": True}]
 
 
@@ -1366,7 +1373,7 @@ def test_a_job_windows_holds_is_said_at_once_and_a_persons_cancel_in_fcc_cancels
     assert run["result"] == {"printed": False, "words": (
         "you cancelled it in FCC, so the helper cancelled it in Windows' print queue before it printed")}
     assert run["cancelled"] == 1
-    assert run["ms"] < 1000, "Windows said why, so FCC heard it at once"
+    assert run["ms"] < 30000, "Windows said why, so FCC heard it at once, not after heldAfterS (60 here)"
     assert run["said"][0] == ("Job lj-test: Windows is holding it: the job is paused in Windows' print queue. It "
                               "prints once the printer is ready; to cancel it, press Cancel on it in FCC's print "
                               "queue window, or cancel it in Windows' print queue.")

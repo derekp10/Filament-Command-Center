@@ -261,7 +261,8 @@ Claude's calls, shown at that walk: a tick on each row; what a scan does while a
   "export and overwried should be denoted as being together for the CSV exports": 📄 Export CSV and Overwrite in
   one frame. "Otherwise, I guess it's ok." His "fall back to ptouch, and csv in settings maybe? but that might be
   a further design refinement" is a buglist item. Pinned by `tests/test_print_queue_walk_70d.py`.
-- **The dev run (2026-12-24, on `abd8e7de`): 1,951 tests, one red, dev's data unchanged by it** (its queue, buffer,
+- **The dev run (2026-12-24, on `abd8e7de`): 1,951 tests, one red, dev's data unchanged by it** (found 2026-12-26: only
+  986 of them needed dev, and 974 that do weren't in it; every one ran that night, 0 failed) (its queue, buffer,
   print jobs, locations, spools, filaments and manufacturers compared before and after). The red was a race in the
   audit panel's double-click test, older than this group: it drew the report's line from a smaller answer than the
   heartbeat's, so the next beat drew the list again, and a press at that moment opened nothing. Proved by holding a

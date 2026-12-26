@@ -41,9 +41,13 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 //    document says when the jobs changed.
 //
 // 3. window.renderLabelPrinters(): Settings' 🏷️ Label Printers section (openConfigModal
-//    calls it): each label printer with its helper's state, its token (shown on asking,
-//    copied with a button), New token… and Remove… (each asks first, opening on Cancel:
-//    window.settingsDangerConfirm), and a box to add one.
+//    calls it): each label printer with how its PC stands and, until one is set up, the
+//    steps that set it up (Group 70e, Derek's pick of 2026-12-24: a line to paste into
+//    PowerShell first, a file to download below it, for whoever would rather not paste one,
+//    and Read what it runs). Manual set-up…: its token (shown on asking, copied with a button) and
+//    New token…. New token… and Remove… ask first, opening on Cancel
+//    (window.settingsDangerConfirm). While it is in view the printers are read again every
+//    few seconds, so one turns green by itself once its PC is set up. A box adds one.
 
 (function () {
     const STYLE_ID = 'fcc-label-print-style';
@@ -178,18 +182,47 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // its buttons and its spoken region, at every poll for a minute and a half).
     const _agoWords = (s) => (s < 60 ? 'just now'
         : s < 5400 ? `${Math.max(1, Math.round(s / 60))} min ago` : `${Math.round(s / 3600)} h ago`);
+    // A set-up takes its printer first, then ends the older helper, builds its own and starts it:
+    // some seconds, unless it stopped part-way.
+    const SETTING_UP_S = 120;
+    const _settingUp = (p) => p.waits === 'set_up' && !(_ageS(p.token_at) > SETTING_UP_S);
+    const _whose = (p) => (p.pc ? `the helper on ${p.pc}` : 'its helper');
     // {words, tone}: tone 'ok' or 'warn'.
     function helperState(p) {
         if (!p) return { words: '', tone: '' };
-        if (p.helper_says) {
-            return { words: `Its helper says the printer isn't ready: ${sentence(p.helper_says)} The labels wait until it is.`, tone: 'warn' };
+        const settings = '⚙️ Settings, 🏷️ Label Printers';
+        // No helper has asked with its present token yet, and FCC knows why (label_jobs.WAITS).
+        if (p.waits === 'added' || p.waits === 'removed') {
+            return { words: `No PC is set up for it yet: ${settings} says how. The labels wait until one is.`, tone: 'warn' };
+        }
+        if (p.waits === 'set_up') {
+            return {
+                words: _settingUp(p) ? `${p.pc} is being set up for it, so the labels wait for its helper to start.`
+                    : `The set-up on ${p.pc} hasn't finished. If its window is closed, set that PC up again, from ${settings}. The labels wait for it.`,
+                tone: 'warn',
+            };
+        }
+        if (p.waits === 'new_token') {
+            return { words: `It has a new token, and ${_whose(p)} still has the old one, so FCC gives it no labels: set ${p.pc ? 'that' : 'its'} PC up again, from ${settings}.`, tone: 'warn' };
         }
         const age = _ageS(p.seen_at);
+        const on = p.pc ? ` on ${p.pc}` : '';
+        // Said by a helper heard just now: once its PC is off, whether the printer is on says nothing.
+        if (p.helper_says && age != null && age <= HELPER_QUIET_S) {
+            return { words: `Its helper${on} says the printer isn't ready: ${sentence(p.helper_says)} The labels wait until it is.`, tone: 'warn' };
+        }
+        // A PC FCC's own set-up set up: the helper is in its Start menu (Group 70e). A copy put there by hand isn't.
+        const start = p.by_hand ? 'start it there, with FCC label helper.cmd in its folder' : 'open the Start menu there and type FCC label helper';
         if (age == null) {
-            return { words: "Its helper hasn't asked FCC for work since FCC started: start it on the PC this printer is plugged into. The labels wait for it.", tone: 'warn' };
+            return {
+                words: p.pc ? `Its helper${on} hasn't asked FCC for work since FCC started: ${start}. The labels wait for it.`
+                    : `Its helper hasn't asked FCC for work since FCC started: start it on the PC this printer is plugged into, or set that PC up in ${settings}. The labels wait for it.`,
+                tone: 'warn',
+            };
         }
         if (age > HELPER_QUIET_S) {
-            return { words: `Its helper last asked FCC for work ${_agoWords(age)}, so it may not be running. The labels wait for it.`, tone: 'warn' };
+            const quiet = age < 60 ? "hasn't asked FCC for work for half a minute" : `last asked FCC for work ${_agoWords(age)}`;
+            return { words: `Its helper${on} ${quiet}, so it may not be running${p.pc ? `: ${start}` : ''}. The labels wait for it.`, tone: 'warn' };
         }
         return { words: `Its helper is running: it asked FCC for work ${_agoWords(age)}.`, tone: 'ok' };
     }
@@ -248,6 +281,23 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #config-label-printers .fcc-lps-state { font-size:var(--fcc-fs-small); color:#ddd; margin:0 0 6px; }
 #config-label-printers .fcc-lps-state[data-tone="ok"] { color:#75b798; }
 #config-label-printers .fcc-lps-state[data-tone="warn"] { color:#ffda6a; }
+#config-label-printers .fcc-lps-state[data-tone="stale"] { color:#ddd; border-bottom:1px dashed #adb5bd; }
+#config-label-printers .fcc-lps-stale { color:#ffda6a; font-size:var(--fcc-fs-small); margin:0 0 8px; }
+#config-label-printers .fcc-lps-stale[hidden] { display:none; }
+#config-label-printers .fcc-lps-hidden { color:#ffda6a; margin:0 0 8px; overflow-wrap:anywhere; }
+#config-label-printers .fcc-lps-printer[data-lps-kind="new"],
+#config-label-printers .fcc-lps-printer[data-lps-kind="again"] { border-color:#ffda6a; }
+#config-label-printers .fcc-lps-small { color:#ddd; font-size:var(--fcc-fs-small); margin:0 0 8px; overflow-wrap:anywhere; }
+#config-label-printers code[data-lps-line] { flex:1 1 12rem; min-width:0; width:auto; height:auto; background-color:#2b2b2b; color:#fff;
+    border-color:#666; font-family:monospace; white-space:normal; overflow-wrap:anywhere; user-select:all; }
+#config-label-printers .fcc-lps-steps { list-style:none; margin:0 0 6px; padding:0; }
+#config-label-printers .fcc-lps-step { display:flex; gap:10px; align-items:flex-start; color:#fff; font-size:var(--fcc-fs-row); margin:0 0 8px; }
+#config-label-printers .fcc-lps-step > b { flex:0 0 1.6rem; height:1.6rem; border-radius:50%; background:#ffda6a; color:#201800;
+    display:flex; align-items:center; justify-content:center; }
+#config-label-printers .fcc-lps-step > div { flex:1 1 auto; min-width:0; padding-top:.12rem; }
+#config-label-printers .fcc-lps-step .fcc-lps-row, #config-label-printers .fcc-lps-step .fcc-lps-small { margin:6px 0 0; }
+#config-label-printers .fcc-lps-acts { margin-top:4px; }
+#config-label-printers .fcc-lps-hand { border-top:1px solid #444; margin-top:8px; padding-top:8px; }
 #config-label-printers .fcc-lps-none { color:#ddd; font-size:var(--fcc-fs-row); margin:0 0 10px; }
 #config-label-printers .fcc-lps-add { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; }
 #config-label-printers .fcc-lps-add input { flex:1 1 12rem; min-width:0; width:auto; background-color:#2b2b2b; color:#fff;
@@ -1755,28 +1805,130 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         if (tone) line.dataset.tone = tone; else delete line.dataset.tone;
     }
 
-    function _printerHtml(p) {
+    // How each printer's card is folded, kept through a redraw: `way`, the set-up steps it shows
+    // ('line' to paste, 'file' to double-click, '' none), and `hand`, its by-hand part.
+    const _lpsView = new Map();
+    const _viewOf = (pid) => _lpsView.get(pid) || {};
+    const _setView = (pid, change) => _lpsView.set(pid, { ..._viewOf(pid), ...change });
+    let _helperFiles = '';                  // which of the helper's files FCC hands out now
+    let _printersRead = [];                 // the printers as this section last read them
+    let _fccAddress;                        // the address FCC tells a set-up (undefined from an older FCC, null when it can't tell)
+    let _drawn = '';                        // what the drawn rows are made of (_shapeOf): another reading of that is drawn afresh
+    let _stale = false;                     // FCC didn't answer the last read
+    const _printerRead = (pid) => _printersRead.find((p) => p.id === pid) || null;
+
+    // The line that sets a PC up for this printer, from the FCC this page came from, so it is
+    // right wherever FCC is installed and however this browser reaches it.
+    const _origin = () => window.fccPageAddress || window.location.origin;      // fccPageAddress: a test page's own
+    const _lineOf = (p) => `irm ${_origin()}${p.set_up || ''} | iex`;
+    // Behind a proxy that hides it, FCC would tell the set-up another address than this page's.
+    const _hidden = () => _fccAddress !== undefined && _fccAddress !== _origin();
+    const SET_UP = 'Set up its PC…';
+
+    // How a printer's PC stands: {kind, words, tone, more, steps}. `steps`: its PC is to be set up, so
+    // how is shown unasked (kind 'new': no PC ever was; 'again': one was to be, or was).
+    function _pcState(p) {
         const s = helperState(p);
+        if (p.waits === 'added' || p.waits === 'removed') {
+            return { kind: 'new', tone: 'warn', words: '⏳ Not set up yet. On the Windows PC this printer is plugged into:', more: '', steps: true };
+        }
+        if (_settingUp(p)) return { kind: 'setting', tone: '', words: `⏳ ${p.pc} is being set up…`, more: '', steps: false };
+        if (p.waits) {
+            const words = p.waits === 'set_up' ? `⚠️ The set-up on ${p.pc} hasn't finished. If its window is closed, set that PC up again:`
+                : `⚠️ It has a new token, and ${_whose(p)} still has the old one, so it prints nothing. Set ${p.pc ? 'that' : 'its'} PC up again:`;
+            return { kind: 'again', tone: 'warn', words, more: '', steps: true };
+        }
+        if (s.tone !== 'ok') return { kind: 'warn', tone: 'warn', words: `⚠️ ${s.words}`, more: '', steps: false };
+        let more = '';
+        if (!p.pc) more = `It is an older helper, which runs in a window of its own. Press ${SET_UP} for the one with an icon by the clock.`;
+        else if (p.files && _helperFiles && p.files !== _helperFiles) more = `FCC has a newer helper: on ${p.pc}, right-click its label icon by the clock and choose Update it.`;
+        return { kind: 'ok', tone: 'ok', words: `✓ Its helper is running${p.pc ? ` on ${p.pc}` : ''}, and the label printer is on.`, more, steps: false };
+    }
+    // What a row is drawn from. The state's own words aren't in it: they are changed in place.
+    const _shapeOf = (ps) => JSON.stringify([_helperFiles, _fccAddress, ps.map((p) => {
+        const s = _pcState(p);
+        return [p.id, p.name, p.token, p.set_up, p.pc, p.by_hand, s.steps, s.more];
+    })]);
+
+    function _stepsHtml(p, way) {
+        if (_hidden()) {
+            return `<div class="fcc-lps-small fcc-lps-hidden">This page is ${esc(_origin())}, but ${_fccAddress ? `the proxy in front of FCC tells it
+                ${esc(_fccAddress)}, so the set-up would look for FCC there` : 'FCC can\'t tell its own address from what the proxy in front of it sends'}.
+                Have the proxy pass on the Host and X-Forwarded-Proto headers as they came, or use Manual set-up… below.</div>`;
+        }
         const id = esc(p.id);
-        return `<div class="fcc-lps-printer" data-lps-id="${id}" data-lps-token="${esc(p.token || '')}">
-            <div class="fcc-lps-row">
-                <label class="fcc-lps-label" for="lps-name-${id}">Name</label>
-                <input type="text" class="form-control form-control-sm" id="lps-name-${id}" value="${esc(p.name)}"
-                    maxlength="40" data-lps-name data-lps-was="${esc(p.name)}" autocomplete="off" spellcheck="false">
-                <button type="button" class="btn btn-sm btn-outline-info" data-lps-act="rename" disabled>Save name</button>
-            </div>
-            <div class="fcc-lps-state"${s.tone ? ` data-tone="${s.tone}"` : ''}>${esc(s.words)}</div>
+        const step = (n, html) => `<li class="fcc-lps-step"><b aria-hidden="true">${n}</b><div>${html}</div></li>`;
+        const first = way === 'file'
+            ? `Open this page there and press
+                <button type="button" class="btn btn-sm btn-info fw-bold" data-lps-act="file">⬇️ Download the set-up</button>
+                <div class="fcc-lps-small">If the browser asks about the file, choose Keep.</div>`
+            : `<span id="lps-line-${id}">Open this page there and copy this line:</span>
+                <div class="fcc-lps-row">
+                    <code class="form-control form-control-sm" tabindex="0" aria-labelledby="lps-line-${id}" data-lps-line>${esc(_lineOf(p))}</code>
+                    <button type="button" class="btn btn-sm btn-info fw-bold" data-lps-act="copy_line">📋 Copy</button>
+                </div>`;
+        const second = way === 'file'
+            ? 'Open the file. When Windows says it protected your PC, press <strong>More info</strong>, then <strong>Run anyway</strong>.'
+            : 'Open the Start menu, type <strong>PowerShell</strong> and press Enter. Right-click in its window to paste the line, then press Enter.';
+        // Derek, 2026-12-24, of pasting a line: "a lot of malware happens this way".
+        const why = way === 'file'
+            ? 'Windows warns because it doesn\'t know the file.'
+            : 'A lot of malware arrives as a line to paste, so read this one first if you like.';
+        // Derek, 2026-12-25: "I'm not certain how installation works". Nothing is downloaded first.
+        const rest = `The ${way === 'file' ? 'file' : 'line'} does the rest: it downloads the label helper from this FCC, installs it and
+                connects it to this printer. The label icon shows by the clock, and this turns green.`;
+        return `<ol class="fcc-lps-steps">${step(1, first)}${step(2, second)}${step(3, rest)}</ol>
+            <div class="fcc-lps-small">${why} Everything comes from this FCC (${esc(window.location.host)}), and it is set up for you
+                alone. It needs no administrator and installs no driver.</div>`;
+    }
+
+    function _handHtml(p) {
+        const id = esc(p.id);
+        return `<div class="fcc-lps-hand" data-lps-hand>
+            <div class="fcc-lps-small">For what the set-up doesn't do, such as two label printers on one PC: you put the helper's files
+                there yourself. Copy the folder label_helper, in FCC's inventory-hub folder, to that PC. In it, copy
+                fcc-label-helper.example.json as fcc-label-helper.json and put FCC's address (${esc(_origin())}) and this token in
+                it, then double-click FCC label helper.cmd: the same label icon shows by the clock. The README in that folder says more.</div>
             <div class="fcc-lps-row">
                 <label class="fcc-lps-label" for="lps-token-${id}">Token</label>
                 <input type="text" readonly class="form-control form-control-sm" id="lps-token-${id}" value="${MASK}"
                     data-lps-token-box aria-label="${esc(`${p.name}'s token, hidden until you press Show`)}" autocomplete="off" spellcheck="false">
                 <button type="button" class="btn btn-sm btn-outline-light" data-lps-act="show">Show</button>
                 <button type="button" class="btn btn-sm btn-outline-info" data-lps-act="copy">Copy</button>
-            </div>
-            <div class="fcc-lps-row">
                 <button type="button" class="btn btn-sm btn-outline-warning" data-lps-act="new_token">New token…</button>
-                <button type="button" class="btn btn-sm btn-outline-danger" data-lps-act="remove">Remove…</button>
             </div>
+        </div>`;
+    }
+
+    function _printerHtml(p) {
+        const s = _pcState(p);
+        const id = esc(p.id);
+        const view = _viewOf(p.id);
+        const way = view.way || (s.steps ? 'line' : '');
+        const button = (act, words, tone, more) => `<button type="button" class="btn btn-sm btn-outline-${tone}" data-lps-act="${act}"${more || ''}>${words}</button>`;
+        const moving = way && !s.steps
+            ? `<div class="fcc-lps-small">On the Windows PC it is plugged into now:${p.pc ? ` (the helper on ${esc(p.pc)} stops printing for it once another PC is set up)` : ''}</div>` : '';
+        const ways = !way || _hidden() ? '' : way === 'file' ? button('way_line', '📋 Paste a line into PowerShell instead', 'light')
+            : button('way_file', '⬇️ Download it as a file instead', 'light');
+        return `<div class="fcc-lps-printer" data-lps-id="${id}" data-lps-token="${esc(p.token || '')}" data-lps-kind="${s.kind}">
+            <div class="fcc-lps-row">
+                <label class="fcc-lps-label" for="lps-name-${id}">Name</label>
+                <input type="text" class="form-control form-control-sm" id="lps-name-${id}" value="${esc(p.name)}"
+                    maxlength="40" data-lps-name data-lps-was="${esc(p.name)}" autocomplete="off" spellcheck="false">
+                <button type="button" class="btn btn-sm btn-outline-info" data-lps-act="rename" disabled>Save name</button>
+            </div>
+            <div class="fcc-lps-state" data-tone="${s.tone}" data-lps-state>${esc(s.words)}</div>
+            ${s.more ? `<div class="fcc-lps-small">${esc(s.more)}</div>` : ''}
+            ${moving}
+            ${way ? _stepsHtml(p, way) : ''}
+            <div class="fcc-lps-row fcc-lps-acts">
+                ${ways}
+                ${way && !_hidden() ? button('read', '📄 Read what it runs', 'light') : ''}
+                ${s.steps ? '' : button('move', way ? 'Hide the steps' : SET_UP, 'light', ` aria-expanded="${way ? 'true' : 'false'}"`)}
+                ${button('hand', view.hand ? 'Hide manual set-up' : 'Manual set-up…', 'light', ` aria-expanded="${view.hand ? 'true' : 'false'}"`)}
+                ${button('remove', 'Remove…', 'danger')}
+            </div>
+            ${view.hand ? _handHtml(p) : ''}
         </div>`;
     }
 
@@ -1784,10 +1936,10 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const list = printers.length
             ? printers.map(_printerHtml).join('')
             : '<div class="fcc-lps-none">No label printer yet.</div>';
-        return `<div class="fcc-lps-intro">FCC prints labels through a small helper program on the PC each label printer is plugged into.
-                Add the printer here, named for where it is (such as the room), then copy its token into that helper's settings file:
-                the README in FCC's label-helper folder says how, and how to have it start when you log in to that PC.
+        return `<div class="fcc-lps-intro">FCC prints labels through a small helper on the Windows PC each label printer is plugged into.
+                Add the printer here, named for where it is (such as the room), and this shows how to set that PC up.
                 Each browser prints on the printer it last printed on.</div>
+            <div class="fcc-lps-stale" role="status" data-lps-stale${_stale ? '' : ' hidden'}>FCC didn't answer just now, so this may be out of date.</div>
             <div data-lps-list>${list}</div>
             <div class="fcc-lps-add">
                 <label class="fcc-lps-label" for="lps-add-name">Add one</label>
@@ -1815,13 +1967,65 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         };
     }
 
+    // Draws the printers as FCC has them now. The keyboard stays where it was (on the same
+    // printer's same control), and so does what a person typed and hasn't saved. With no `data`, the
+    // last reading again, as old as it is.
+    function _takeReading(data) {
+        _serverNow = typeof data.server_now === 'number' ? data.server_now : _serverNow;
+        _readAt = clock();
+        _helperFiles = typeof data.helper_files === 'string' ? data.helper_files : '';
+        _fccAddress = data.address;
+        _printersRead = data.printers;
+        _stale = false;
+    }
+    function _drawPrinters(box, data, opts) {
+        if (data) _takeReading(data);
+        const rowOf = (el) => { const r = el.closest('[data-lps-id]'); return r ? r.dataset.lpsId : ''; };
+        const a = document.activeElement;
+        const keep = a && box.contains(a)
+            ? { id: rowOf(a), act: a.dataset ? (a.dataset.lpsAct || (a.hasAttribute('data-lps-new') ? 'new' : (a.hasAttribute('data-lps-name') ? 'name' : ''))) : '',
+                from: a.selectionStart, to: a.selectionEnd }
+            : null;
+        const typed = new Map();
+        box.querySelectorAll('[data-lps-name]').forEach((n) => { if (n.value !== n.dataset.lpsWas) typed.set(rowOf(n), n.value); });
+        const adding = box.querySelector('[data-lps-new]');
+        const added = adding && !(opts && opts.added) ? adding.value : '';
+        const line = box.querySelector('[data-lps-notice]');
+        const said = opts && opts.say ? opts.say : (line && !line.hidden && opts && opts.quiet ? { text: line.textContent, tone: line.dataset.tone } : null);
+        box.innerHTML = _settingsHtml(_printersRead);
+        _drawn = _shapeOf(_printersRead);
+        _paintStates(box);
+        box.querySelectorAll('[data-lps-name]').forEach((n) => {
+            if (!typed.has(rowOf(n)) || typed.get(rowOf(n)) === n.dataset.lpsWas) return;
+            n.value = typed.get(rowOf(n));
+            n.closest('[data-lps-id]').querySelector('[data-lps-act="rename"]').disabled = !n.value.trim();
+        });
+        if (added) box.querySelector('[data-lps-new]').value = added;
+        if (said) _settingsSay(said.text, said.tone);
+        const focusOn = (opts && opts.focus) || keep;
+        if (!focusOn) return;
+        let el = null;
+        if (focusOn.act === 'new') el = box.querySelector('[data-lps-new]');
+        else {
+            const row = Array.from(box.querySelectorAll('[data-lps-id]')).find((r) => r.dataset.lpsId === focusOn.id);
+            if (row && focusOn.act === 'name') el = row.querySelector('[data-lps-name]');
+            else if (row && focusOn.act) el = row.querySelector(`[data-lps-act="${focusOn.act}"]`);
+            if (!el && row) el = row.querySelector('[data-lps-act="copy_line"], [data-lps-act="file"], [data-lps-act="move"]');
+        }
+        if (!el) el = box.querySelector('[data-lps-new]');
+        if (!el) return;
+        try {
+            el.focus({ preventScroll: true });
+            if (typeof focusOn.from === 'number' && el.setSelectionRange) el.setSelectionRange(focusOn.from, focusOn.to);
+        } catch (_) { /* noop */ }
+    }
+
     window.renderLabelPrinters = async function (opts) {
         const box = _settingsBox();
         if (!box) return;
         _ensureStyle();
         _wireSettings();
         const seq = ++_settingsSeq;
-        const keepSaid = opts && opts.say;
         const read = await _readPrinters();
         if (seq !== _settingsSeq || !box.isConnected) return;
         if (!read.data) {
@@ -1829,29 +2033,59 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 <button type="button" class="btn btn-sm btn-outline-info ms-2" data-lps-act="retry">↻ Try again</button></div>`;
             return;
         }
-        _serverNow = typeof read.data.server_now === 'number' ? read.data.server_now : _serverNow;
-        _readAt = clock();
-        // The keyboard stays where it was: on the same printer's same control.
-        const a = document.activeElement;
-        const keep = a && box.contains(a)
-            ? { id: a.closest('[data-lps-id]') ? a.closest('[data-lps-id]').dataset.lpsId : '',
-                act: a.dataset ? (a.dataset.lpsAct || (a.hasAttribute('data-lps-new') ? 'new' : '')) : '' }
-            : null;
-        box.innerHTML = _settingsHtml(read.data.printers);
-        if (keepSaid) _settingsSay(keepSaid.text, keepSaid.tone);
-        const focusOn = (opts && opts.focus) || keep;
-        if (focusOn) {
-            let el = null;
-            if (focusOn.act === 'new') el = box.querySelector('[data-lps-new]');
-            else {
-                const row = Array.from(box.querySelectorAll('[data-lps-id]')).find((r) => r.dataset.lpsId === focusOn.id);
-                el = row && focusOn.act ? row.querySelector(`[data-lps-act="${focusOn.act}"]`) : null;
-                if (!el && row) el = row.querySelector('[data-lps-act="copy"]');
-            }
-            if (!el) el = box.querySelector('[data-lps-new]');
-            if (el) { try { el.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
-        }
+        _drawPrinters(box, read.data, opts);
+        _watchPrinters();
     };
+
+    // While Settings shows them, the printers are read again every few seconds, so one turns
+    // green by itself once its PC is set up. Only a change is drawn, and words alone are
+    // changed in place: a redraw under a person's hands loses a press.
+    const WATCH_MS = 3000;                  // window.fccLabelWatchMs on a test page
+    let _watch = null;
+    const _inView = (box) => !!(box && box.isConnected && box.offsetParent !== null);
+    function _watchPrinters() {
+        clearTimeout(_watch);
+        _watch = setTimeout(async () => {
+            const box = _settingsBox();
+            if (!_inView(box)) return;                      // Settings is closed: opening it reads them again
+            const seq = _settingsSeq;
+            const read = await _readPrinters();
+            if (seq !== _settingsSeq) return;               // a press drew them meanwhile, and watches on
+            if (_inView(box)) {
+                if (read.data) _showChanges(box, read.data);
+                else { _stale = true; _paintStates(box); }
+            }
+            _watchPrinters();
+        }, typeof window.fccLabelWatchMs === 'number' ? window.fccLabelWatchMs : WATCH_MS);
+    }
+    function _showChanges(box, data) {
+        const waited = _printersRead.filter((p) => p.waits).map((p) => p.id);
+        _takeReading(data);
+        // Set up: its helper has asked with the token the set-up gave it (never at the set-up's own first
+        // step, some seconds before, or for good when it stops part-way).
+        const up = _printersRead.find((p) => waited.includes(p.id) && !p.waits && p.seen_at != null);
+        if (up) _setView(up.id, { way: '' });
+        if (up || _shapeOf(_printersRead) !== _drawn) {
+            _drawPrinters(box, null, up
+                ? { say: { text: `${up.pc || 'That PC'} is set up: ${thePrinter(up.name)}'s helper runs there now.` } } : { quiet: true });
+            return;
+        }
+        _paintStates(box);
+    }
+    // Each printer's state in its place, and whether FCC answers: a row that stays the same is never drawn again.
+    function _paintStates(box) {
+        const note = box.querySelector('[data-lps-stale]');
+        if (note) note.hidden = !_stale;
+        _printersRead.forEach((p) => {
+            const row = Array.from(box.querySelectorAll('[data-lps-id]')).find((r) => r.dataset.lpsId === p.id);
+            const line = row && row.querySelector('[data-lps-state]');
+            if (!line) return;
+            const s = _pcState(p);
+            row.dataset.lpsKind = s.kind;
+            if (line.textContent !== s.words) line.textContent = s.words;
+            line.dataset.tone = _stale ? 'stale' : s.tone;
+        });
+    }
 
     // The answer's words, and whether FCC kept the change.
     const _notSaved = (data) => (data && data.warning ? ` ${data.warning}` : '');
@@ -1877,29 +2111,27 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         };
     }
 
-    // The token copied: the clipboard where the page may use it (a secure page: localhost,
-    // or https), else the browser's copy command on a hidden box, else the token shown and
-    // selected for Ctrl+C. FCC is usually reached by plain http on a home network, where
-    // the clipboard isn't offered.
-    async function _copyToken(row) {
-        const token = row.dataset.lpsToken || '';
-        const box = row.querySelector('[data-lps-token-box]');
-        if (!token) return;
+    // `text` copied: the clipboard where the page may use it (a secure page: localhost, or https),
+    // else the browser's copy command on a hidden box, else shown in `field` and selected for
+    // Ctrl+C. FCC is usually reached by plain http on a home network, where the clipboard isn't
+    // offered. `said` says what to do with it; `what` names it.
+    async function _copyText(row, text, field, what, said) {
+        if (!text) return;
         if (navigator.clipboard && window.isSecureContext) {
             try {
-                await navigator.clipboard.writeText(token);
-                _settingsSay('Token copied: paste it into the helper\'s settings file, on its "token" line.');
+                await navigator.clipboard.writeText(text);
+                _settingsSay(said);
                 return;
             } catch (_) { /* the copy command below */ }
         }
-        // The copy command's own event puts the token in the clipboard, and only an event
+        // The copy command's own event puts the text in the clipboard, and only an event
         // that ran counts as copied; its hidden box sits in the row, inside Settings' window
         // (the review of Group 70b: in the page's body, Bootstrap's focus trap took the focus
         // back into the window, the copy had nothing selected, and the page still said
         // "Token copied").
         let copied = false;
         const ta = document.createElement('textarea');
-        ta.value = token;
+        ta.value = text;
         ta.setAttribute('readonly', '');
         ta.setAttribute('aria-hidden', 'true');
         ta.tabIndex = -1;
@@ -1909,7 +2141,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         const back = document.activeElement;
         const onCopy = (e) => {
             if (!e.clipboardData) return;
-            e.clipboardData.setData('text/plain', token);
+            e.clipboardData.setData('text/plain', text);
             e.preventDefault();
             copied = true;
         };
@@ -1925,16 +2157,25 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         ta.remove();
         if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
         if (copied) {
-            _settingsSay('Token copied: paste it into the helper\'s settings file, on its "token" line.');
+            _settingsSay(said);
             return;
         }
-        if (box) {
-            box.value = token;
-            row.querySelector('[data-lps-act="show"]').textContent = 'Hide';
-            try { box.focus(); box.select(); } catch (_) { /* noop */ }
+        if (field) {
+            try {
+                field.focus();
+                if (field.select) {                         // the token's box, its token hidden until now
+                    field.value = text;
+                    row.querySelector('[data-lps-act="show"]').textContent = 'Hide';
+                    field.select();
+                } else window.getSelection().selectAllChildren(field);
+            } catch (_) { /* noop */ }
         }
-        _settingsSay("This browser wouldn't copy it: the token is shown and selected, so press Ctrl+C to copy it.", 'warn');
+        _settingsSay(`This browser wouldn't copy it: the ${what} is shown and selected, so press Ctrl+C to copy it.`, 'warn');
     }
+    const _copyToken = (row) => _copyText(row, row.dataset.lpsToken || '', row.querySelector('[data-lps-token-box]'), 'token',
+        'Token copied: paste it into the helper\'s settings file, on its "token" line.');
+    const _copyLine = (row, p) => _copyText(row, p ? _lineOf(p) : '', row.querySelector('[data-lps-line]'), 'line',
+        'Line copied. In PowerShell on the PC the printer is plugged into, right-click to paste it, then press Enter.');
 
     async function _settingsAct(btn) {
         const act = btn.dataset.lpsAct;
@@ -1952,6 +2193,30 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             return;
         }
         if (act === 'copy' && row) { _copyToken(row); return; }
+        const printer = row ? _printerRead(pid) : null;
+        if (act === 'copy_line' && row) { _copyLine(row, printer); return; }
+        if (act === 'read' && printer) { window.open(printer.set_up, '_blank', 'noopener'); return; }
+        if (act === 'file' && printer) {
+            const a = document.createElement('a');
+            a.href = `${printer.set_up}/file`;
+            a.download = '';
+            row.appendChild(a);
+            a.click();
+            a.remove();
+            _settingsSay('Downloading “Set up FCC label printing.cmd”: open it on the PC the printer is plugged into.');
+            return;
+        }
+        if ((act === 'way_file' || act === 'way_line' || act === 'move' || act === 'hand') && printer) {
+            const view = _viewOf(pid);
+            if (act === 'way_file') _setView(pid, { way: 'file' });
+            else if (act === 'way_line') _setView(pid, { way: 'line' });
+            else if (act === 'move') _setView(pid, { way: view.way ? '' : 'line' });
+            else _setView(pid, { hand: !view.hand });
+            _drawPrinters(box, null, {
+                quiet: true, focus: { id: pid, act: act === 'way_file' ? 'file' : act === 'way_line' ? 'copy_line' : act },
+            });
+            return;
+        }
         if (btn.dataset.lpsBusy) return;
         if (act === 'add') {
             const input = box && box.querySelector('[data-lps-new]');
@@ -1966,8 +2231,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             delete btn.dataset.lpsBusy;
             if (data.success === true && data.printer) {
                 await window.renderLabelPrinters({
-                    say: { text: `Added “${data.printer.name}”. Now copy its token into its helper's settings file.${_notSaved(data)}`, tone: data.warning ? 'warn' : '' },
-                    focus: { id: data.printer.id, act: 'copy' },
+                    say: { text: `Added “${data.printer.name}”. Now set up the PC it is plugged into: its steps are above.${_notSaved(data)}`, tone: data.warning ? 'warn' : '' },
+                    focus: { id: data.printer.id, act: 'copy_line' },
+                    added: true,
                 });
             } else {
                 _settingsSay(data.msg, 'warn');
@@ -2000,8 +2266,12 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                     ? ["Its helper's token stops working at once, and its print jobs still waiting are cancelled: their labels stay in the print queue.",
                         'A job its helper has taken already is marked as one FCC is unsure of, in the print queue window.',
                         // Derek, 2026-12-24, of the helper starting at log-in: "a way and a reminder to decommission that later on".
-                        'If its helper starts by itself when you log in to a PC, turn that off on that PC too: Windows Settings, Apps, Startup, FCC label helper.']
-                    : ["Its helper's copy of the old token stops working at once: copy the new one into its settings file.",
+                        printer && printer.pc
+                            ? (printer.by_hand
+                                ? `Then turn its helper on ${printer.pc} off too: right-click its label icon by the clock, take off Start when I log in, quit it, and delete its folder.`
+                                : `Then take the helper off ${printer.pc} too: right-click its label icon by the clock, and choose Remove it from this PC.`)
+                            : 'If its helper starts by itself when you log in to a PC, turn that off on that PC too: Windows Settings, Apps, Startup, FCC label helper.']
+                    : ['Its helper prints nothing until it has the new one: set its PC up again, or copy the new token into its settings file.',
                         'Do this when a token was copied somewhere it shouldn\'t be.'],
                 yesLabel: remove ? 'Take it off' : 'Make a new token',
             });
@@ -2019,7 +2289,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                     if (data.unsure) parts.push(`${data.unsure === 1 ? '1 job' : `${data.unsure} jobs`} its helper had taken ${data.unsure === 1 ? 'is' : 'are'} in the print queue window, to say whether ${data.unsure === 1 ? 'it' : 'they'} printed.`);
                     text = parts.join(' ') + _notSaved(data);
                 } else {
-                    text = `New token made for “${pname}”: copy it into its helper's settings file. The old one no longer works.${_notSaved(data)}`;
+                    text = `New token made for “${pname}”: set its PC up again, or copy it into its helper's settings file. The old one no longer works.${_notSaved(data)}`;
                 }
                 window.renderLabelPrinters({ say: { text, tone: data.warning ? 'warn' : '' }, focus: remove ? { act: 'new' } : { id: pid, act: 'copy' } });
                 _pollJobs();
@@ -2047,7 +2317,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             if (!btn || btn.disabled) return;
             // A button that asks first, or redraws the section, takes no second press of a
             // double click (it would land on what is drawn there next).
-            if (e.detail && btn.dataset.lpsAct !== 'show' && btn.dataset.lpsAct !== 'copy') shield();
+            if (e.detail && !['show', 'copy', 'copy_line', 'read'].includes(btn.dataset.lpsAct)) shield();
             _settingsAct(btn);
         });
         document.addEventListener('input', (e) => {
