@@ -2423,6 +2423,11 @@ const _pressOnPage = (on) => {
             _pagePressEnds = setTimeout(() => _pressOnPage(false), TOAST_MOVED_MS);
         } else _pressOnPage(false);
     }, true));
+    // One whose end the page never hears (a dropdown's own list took it, or another window): the
+    // mouse moves on with no button down.
+    document.addEventListener('pointermove', (e) => {
+        if (_pagePress && !e.buttons && e.pointerType === 'mouse') _pressOnPage(false);
+    }, true);
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
         document.addEventListener(type, (e) => {
             const press = _toastPress;

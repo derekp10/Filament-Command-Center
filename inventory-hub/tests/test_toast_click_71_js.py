@@ -404,6 +404,20 @@ def test_a_press_let_go_over_a_toast_is_heard_as_let_go(board):
     assert up(board) == ["Couldn't move #57"]
 
 
+def test_a_press_whose_end_the_page_never_hears_lets_the_next_one_clear_a_toast(board):
+    """A dropdown's own list can take the end of the press that opened it, and so can another
+    window: the page hears of it only as the mouse moves on with no button down. RED on
+    cd09bf02: the toasts went on letting presses through, and the next click, on the toast its
+    pick had raised, pressed Slot 3."""
+    board.evaluate("""() => ['pointerup', 'mouseup', 'click'].forEach((type) =>
+        window.addEventListener(type, (e) => e.stopImmediatePropagation(), { capture: true, once: true }))""")
+    press(board, (60, 60))
+    toast(board, "Saved")
+    heard(board)
+    press(board, middle_of(board, "Saved"))
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
 def test_words_selected_past_a_toast_dont_take_in_its_own(board):
     """A drag over the page's words that ends on a toast: since it takes the pointer, its own
     words would join the selection, and a Copy with them."""
