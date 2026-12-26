@@ -159,12 +159,11 @@
 > Derek's standing ask: *surface this section whenever he asks what's pending, even if he's asked
 > about something else.* He'll get to it; he doesn't know when.
 
-* **⏸️ PENDING DEREK — once the new label helper is on prod: set your PC up again from prod's Settings.** _(Added 2026-12-24; in `dev`
-  since 2026-12-25, and its one real label from dev came out that evening: "Label scanns and loooks fine.")_ It holds no release back:
-  until then your PC keeps its old helper, which prints from the new FCC too (its own code, run against it with a pretend printer on
-  2026-12-25). In prod's ⚙️ Settings, 🏷️ Label Printers, press Set up its PC… beside Computer room, copy the line, paste it into
-  PowerShell (Start menu, PowerShell, right-click) and press Enter, while no label prints. The label icon by the clock takes the old
-  window's place, and `C:\Users\Derek\FCC label helper\` can then be deleted.
+* **⏸️ PENDING DEREK — the new label helper is on prod: set your PC up with it, from prod's Settings.** _(Added 2026-12-24; on prod
+  since 2026-12-26 01:49, `main` `d7050ad5`.)_ Nothing waits for it: until then your PC keeps its old helper, which goes on printing. In
+  prod's ⚙️ Settings, 🏷️ Label Printers, press Set up its PC… beside Computer room, copy the line, paste it into PowerShell (Start menu,
+  PowerShell, right-click) and press Enter, while no label prints. It asks nothing, takes the old window's place with the label icon by
+  the clock, and says when `C:\Users\Derek\FCC label helper\` can be deleted.
 * **⏸️ PENDING DEREK — Windows' firewall lets Python in, from Claude's test of 2026-12-24.** The prompt you approved that evening
   left two allow rules for `C:\python314\python.exe` (Private and Public networks). Nothing needs them. To take them off: Windows
   Security, Firewall & network protection, Allow an app through firewall, untick python; or tell Claude to, with your administrator OK.
@@ -859,7 +858,7 @@ All 3 of these things are important and have value. We should table for now, and
 
 ## Stuff to watch ##
 
-* **🖨️ The label helper starts by itself on Derek's PC: when the label printer moves to another PC, is replaced, goes, or gets its own device (a Pi, a phone), take it off this PC (Derek, 2026-12-24: "Yes to auto start ... but also a way and a reminder to decommission that later on if the configuaton/loadout of the label printer changes").** **Claude: bring this up whenever he mentions a change to the label printer.** The helper is in `C:\Users\Derek\FCC label helper\` (a copy, so a branch switch here never changes what prints his labels), started by one shortcut, "FCC label helper", in his Startup folder. To turn it off: `Stop starting when I log in.cmd` in that folder, or Windows Settings, Apps, Startup. FCC reminds him itself when he takes a label printer off its list, and the helper says it in its window when FCC no longer knows its token. **Once Group 70e is on prod** he sets this PC up again from prod's Settings (⚙️, 🏷️ Label Printers, the line to paste): the new helper, an icon by the clock, takes this one's place, and `C:\Users\Derek\FCC label helper\` can go; from then on it comes off with its icon's Remove it from this PC…, and a newer one goes on with Update it. Since 2026-12-24 it prints for prod's FCC (its label printer "Computer room"), so dev's "Test printer (this PC)" has no helper: to print from dev, stop the installed helper first (one copy runs for a printer) and start the repo's `inventory-hub/label_helper/` copy (`FCC label helper.cmd`), whose settings still name dev.
+* **🖨️ The label helper starts by itself on Derek's PC: when the label printer moves to another PC, is replaced, goes, or gets its own device (a Pi, a phone), take it off this PC (Derek, 2026-12-24: "Yes to auto start ... but also a way and a reminder to decommission that later on if the configuaton/loadout of the label printer changes").** **Claude: bring this up whenever he mentions a change to the label printer.** The helper is in `C:\Users\Derek\FCC label helper\` (a copy, so a branch switch here never changes what prints his labels), started by one shortcut, "FCC label helper", in his Startup folder. To turn it off: `Stop starting when I log in.cmd` in that folder, or Windows Settings, Apps, Startup. FCC reminds him itself when he takes a label printer off its list, and the helper says it in its window when FCC no longer knows its token. **Group 70e is on prod since 2026-12-26:** he sets this PC up again from prod's Settings (⚙️, 🏷️ Label Printers, the line to paste): the new helper, an icon by the clock, takes this one's place, and `C:\Users\Derek\FCC label helper\` can go; from then on it comes off with its icon's Remove it from this PC…, and a newer one goes on with Update it. Since 2026-12-24 it prints for prod's FCC (its label printer "Computer room"), so dev's "Test printer (this PC)" has no helper: to print from dev, stop the installed helper first (one copy runs for a printer) and start the repo's `inventory-hub/label_helper/` copy (`FCC label helper.cmd`), whose settings still name dev.
 
 # **New related project to be integrated **
 
