@@ -323,6 +323,10 @@ window.armedClick = armedClick;
     const isSecond = (first, e, now) => !!first && typeof e.clientX === 'number'
         && now - first.at < QUESTION_ARM_MS
         && Math.abs(e.clientX - first.x) <= first.slop && Math.abs(e.clientY - first.y) <= first.slop;
+    // When the press going on began: its own time, or its first press's when it is the second
+    // of a double click (a toast asks, Group 71.6b).
+    let began = 0;
+    window.fccPressBegan = () => began;
     document.addEventListener('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
@@ -335,6 +339,7 @@ window.armedClick = armedClick;
             e.stopImmediatePropagation();
             return;
         }
+        began = isSecond(last, e, now) ? last.at : now;
         last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40 };
     }, true);
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
@@ -2290,7 +2295,55 @@ window.escAttr = escAttr;
 // Spoolman 0.27). MUST match spoolman_api.DELETE_EXTRA_SENTINEL.
 window.FCC_DELETE_EXTRA = '__FCC_DELETE_EXTRA__';
 
-const showToast = (msg, type = 'info', duration = 2000) => {
+// How long a toast stays when its caller names no time (Group 71.6): long enough to read.
+// It was 2 s whatever it said, so an error raised without one was gone before anyone read
+// it. A caller's own time wins; an error's is 7 s at least (tests/test_toast_durations.py).
+const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
+
+// --- A CLICK ON A TOAST CLEARS IT AND GOES NO FURTHER (Group 71.6b; Derek, 2026-12-26, (a)) ---
+// The toast layer took no pointer at all, so "Click to dismiss" pressed whatever lay under the
+// toast: on a red one over a box's slots it put a spool in one, and the toast stayed. A toast
+// takes the pointer now (global.css; the space between two lets a click through), and nobody
+// hears a press that began on one but the page's capture-phase listeners of its pointerdown
+// (fccShieldNextPress's recorder among them). Its mousedown does nothing, so the keyboard stays
+// in the box it was in. The second press of its double click is shielded, or it would land on
+// what lay under the toast, or clear the next toast, which slides into its place.
+// Two presses aren't about the toast and leave it up: one made before it had popped in, and the
+// second press of a double click whose first was (the one that raised it, as a rule). A toast
+// that comes up alone lets a press through while it pops in (global.css), so a click on its way
+// to a button isn't lost to a message nobody has seen yet. One that joins others doesn't: they
+// move to make room, and a click meant for one of them would press what lies under the new one.
+const TOAST_POPS_IN_MS = 300;      // global.css's popIn and toastLetsThrough
+let _toastPress = null;            // the press going on, when it began on a toast: { el, clears }
+const _clearToast = (el) => {
+    if (el.style.opacity === '0') return;
+    el.style.opacity = '0';
+    el.style.pointerEvents = 'none';      // on its way out it catches nothing
+    setTimeout(() => el.remove(), 300);
+};
+(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    // A new press, wherever it is. It begins on a toast only when that toast hears it
+    // (showToast): one a shield stops before it gets there is no press on it.
+    ['pointerdown', 'pointercancel'].forEach((type) => document.addEventListener(type, () => { _toastPress = null; }, true));
+    ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
+        document.addEventListener(type, (e) => {
+            const press = _toastPress;
+            if (!press || (type === 'click' && !e.detail)) return;      // a click from a key or from code: no press
+            if (type === 'mousedown') e.preventDefault();
+            e.stopImmediatePropagation();
+            // Over with its click and its dblclick, which come in the same turn as its mouseup.
+            if (type === 'mouseup') setTimeout(() => { if (_toastPress === press) _toastPress = null; }, 0);
+            if (type === 'click' && press.clears && press.el.contains(e.target)) {
+                window.fccShieldNextPress();
+                _clearToast(press.el);
+            }
+        }, true);
+    });
+})();
+
+const showToast = (msg, type = 'info', duration) => {
+    const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
@@ -2303,13 +2356,17 @@ const showToast = (msg, type = 'info', duration = 2000) => {
     // Click anywhere on the toast dismisses it immediately. The Activity
     // Log is the durable record — toasts are just "here, now" feedback,
     // so getting them out of the way on a click is a clean UX.
-    const dismiss = () => {
-        el.style.opacity = '0';
-        setTimeout(() => el.remove(), 300);
-    };
-    el.addEventListener('click', dismiss, { once: true });
+    const born = Date.now();
+    el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        _toastPress = { el, clears: !(e.button > 0) && window.fccPressBegan() - born >= TOAST_POPS_IN_MS };
+    });
+    // A click from code or a screen reader: a pointer's never gets here (above).
+    el.addEventListener('click', (e) => { e.stopPropagation(); _clearToast(el); });
+    if (!(c.children && c.children.length)) el.style.animation = 'popIn 0.3s ease-out, toastLetsThrough 0.3s';
     c.appendChild(el);
-    setTimeout(dismiss, duration);
+    const dismiss = () => _clearToast(el);
+    setTimeout(dismiss, stays);
 };
 // `showToast` is a top-level `const` in this classic (non-module) script, so it
 // lives in the global LEXICAL environment — bare `showToast(...)` resolves, but
@@ -2357,7 +2414,8 @@ if (!window.__fccToastEscapeBound) {
         // mid-fade there's nothing left to dismiss — but we've still safely
         // consumed the keypress so it can't reach the modal.
         const live = toasts.filter((t) => t.style.opacity !== '0');
-        if (live.length) live[live.length - 1].click();
+        // Not through a click: the page's own listeners heard that one, and a key shields no press.
+        if (live.length) _clearToast(live[live.length - 1]);
     }, true);
 }
 
@@ -3964,12 +4022,15 @@ const isGatingModalOnScreen = (id) => {
     // Shown is not visible: a mountOverlay panel (z 20000) can sit on top of a
     // Bootstrap modal (z 1100), e.g. "Clear entire Buffer?" behind the bulk-move
     // panel. Hit-test the dialog's centre so a CONFIRM scan never fires a dialog
-    // nobody can see (2026-09-12 review).
+    // nobody can see (2026-09-12 review). A toast is no cover: it comes up in the middle of
+    // the screen, over the dialog's own, and since it takes the pointer (Group 71.6b) it would
+    // be the hit, and "Scan to confirm" and Enter would do nothing until it had gone.
     const content = el.querySelector('.modal-content');
     if (!content) return true;
     const r = content.getBoundingClientRect();
     if (!r.width || !r.height) return false;
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const hit = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        .find((n) => !n.closest('#toast-container'));
     return !!hit && el.contains(hit);
 };
 window.isGatingModalOnScreen = isGatingModalOnScreen;

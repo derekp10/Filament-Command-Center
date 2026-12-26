@@ -122,14 +122,14 @@ def test_copy_takes_the_whole_line_or_leaves_it_selected(card, browser_copies):
                   browser_copies)
     _settings(page, [NEW])
     _press(page, "copy_line")
+    # Selected either way since Group 71.8, and said right under it (test_label_copy_says_71.py).
+    said = _row(page).locator('[data-lps-says="copy_line"]').inner_text()
+    assert page.evaluate("window.getSelection().toString()") == LINE
     if browser_copies:
-        assert _notice(page, "copied") == ("Line copied. In PowerShell on the PC the printer is plugged into, right-click to paste it, then "
-                                           "press Enter.")
-        assert page.evaluate("window.__copied") == [LINE]
+        assert said.startswith("Copied. Paste it in PowerShell") and page.evaluate("window.__copied") == [LINE]
         assert _focus(page) == "copy_line"
     else:
-        assert _notice(page, "Ctrl+C") == ("This browser wouldn't copy it: the line is shown and selected, so press Ctrl+C to copy it.")
-        assert page.evaluate("window.getSelection().toString()") == LINE
+        assert said == "This browser wouldn't copy it. Press Ctrl+C here, with the line selected."
     no_errors(page)
 
 

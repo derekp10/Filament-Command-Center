@@ -953,7 +953,7 @@ body {
     text-align: center;
     width: 80%;
     max-width: 37.5rem;
-    pointer-events: none;
+    pointer-events: none;      /* the space between toasts; a toast itself takes the pointer */
 }
 
 /* While the ⌨️ shortcut list is up (20200 / 20201, above every overlay; the class is
@@ -1042,6 +1042,18 @@ body {
     font-weight: bold;
     margin-bottom: 20px;
     animation: popIn 0.3s ease-out;
+    /* Group 71.6b: a click on it clears it and goes no further (inv_core.js, showToast). It
+       can't be selected, or a drag over the page's words would take in the toast's too. */
+    pointer-events: auto;
+    user-select: none;
+}
+
+/* A toast that comes up alone lets a click through while it pops in (showToast): that click
+   was on its way to what lies under it before anyone could see the toast. */
+@keyframes toastLetsThrough {
+    0%, 100% {
+        pointer-events: none;
+    }
 }
 
 @keyframes popIn {

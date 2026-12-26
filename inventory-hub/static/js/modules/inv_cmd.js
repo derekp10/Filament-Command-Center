@@ -390,11 +390,13 @@ const updateDeckVisuals = () => {
     if (state.dropMode) {
         if (dropBtn) dropBtn.classList.add('drop-mode-active');
         if (bufCol) bufCol.classList.add('drop-mode-active');
-        showToast("DROP MODE: Scan to delete", "warning");
+        // 4 s, not a warning's 7 (Group 71.6): it says the mode is on, nothing went wrong, and
+        // the next scan comes at once; the lit DROP tile goes on saying it.
+        showToast("DROP MODE: Scan to delete", "warning", 4000);
     } else if (state.ejectMode) {
         if (ejectBtn) ejectBtn.classList.add('eject-mode-active');
         if (bufCol) bufCol.classList.add('eject-mode-active');
-        showToast("EJECT MODE: Scan to remove spool", "warning");
+        showToast("EJECT MODE: Scan to remove spool", "warning", 4000);   // as DROP MODE's
     }
 };
 
@@ -4003,7 +4005,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                         })
                         .catch(e => {
                             console.error(e);
-                            showToast("Error looking up slot", "error", 5000);
+                            showToast("Error looking up slot", "error", 7000);
                             if (window.logClientEvent) window.logClientEvent(
                                 `❌ Slot pickup failed for ${res.location}:SLOT:${res.slot}: ${e && e.message ? e.message : 'network error'}`,
                                 'ERROR'
@@ -4011,9 +4013,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                         });
                 } else if (res.action === 'assignment_bad_slot') {
                     const limit = res.max_slots != null ? ` (has ${res.max_slots} slots)` : '';
-                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 5000);
+                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 7000);
                 } else if (res.action === 'assignment_bad_target') {
-                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 5000);
+                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 7000);
                 } else if (res.action === 'assignment_requires_confirm') {
                     // The server asks before it loads: a printing head (the
                     // yes / no), or a bound slot's head already running a spool

@@ -3031,3 +3031,35 @@ def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_co
     assert_contrast(q)
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
+
+
+@pytest.mark.usefixtures("require_server")
+def test_what_settings_copy_buttons_say_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 71.8: a Copy button in Settings' 🏷️ Label Printers reading "✓ Copied", and the
+    words right under what it copied, both ways: copied, and a copy the browser refused. The
+    printer is made up and nothing is written. (test_label_copy_says_71.py has how they work,
+    and scores the same words with no server.)"""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only, _shown
+    _read_only(page, extra_get={"/api/label_printers": {
+        "success": True, "server_now": 1000, "helper_files": "aaa",
+        "printers": [{"id": "p1", "name": "Garage", "token": "made-up", "made_at": 1, "seen_at": None,
+                      "helper_says": "", "pc": "", "files": None, "set_up": "/label-helper/garage",
+                      "waits": "added", "by_hand": False, "token_at": 1}]}})
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openConfigModal === 'function'")
+    _shown(page, "configModal", "() => window.openConfigModal()")
+    card = page.locator("#config-label-printers")
+    card.locator('[data-lps-act="hand"]').click()
+    for refused in (False, True):
+        if refused:
+            page.evaluate("""() => { Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+                document.execCommand = () => false; }""")
+        for act in ("copy_line", "copy"):
+            card.locator(f'[data-lps-act="{act}"]').click()
+            expect(card.locator(f'[data-lps-says="{act}"]')).to_contain_text("wouldn't copy it" if refused else "Copied.")
+        assert_contrast(card)
+        scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
+        for words in (("This browser wouldn't copy it",) if refused
+                      else ("✓ Copied", "Copied. Paste it in PowerShell", "Copied. Paste it into the helper")):
+            assert words in scored, (words, scored)

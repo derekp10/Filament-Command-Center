@@ -1717,12 +1717,12 @@
                     }
                 } else {
                     const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Binding failed'}`, 'error', 5000);
+                    showToast(`❌ ${errs || body.error || 'Binding failed'}`, 'error', 7000);
                 }
             })
             .catch(e => {
                 console.error(e);
-                showToast('Bind — network error', 'error', 5000);
+                showToast('Bind — network error', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
                     `❌ Bind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
@@ -1758,12 +1758,12 @@
                     }
                 } else {
                     const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Unbind failed'}`, 'error', 5000);
+                    showToast(`❌ ${errs || body.error || 'Unbind failed'}`, 'error', 7000);
                 }
             })
             .catch(e => {
                 console.error(e);
-                showToast('Unbind — network error', 'error', 5000);
+                showToast('Unbind — network error', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
                     `❌ Unbind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
@@ -1849,7 +1849,7 @@
             })
             .catch(e => {
                 console.error(e);
-                showToast('Could not load dryer box slots', 'error', 5000);
+                showToast('Could not load dryer box slots', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
                     `❌ Bind picker failed to load dryer box slots: ${_escapeHtml(e && e.message ? e.message : 'fetch failed')}`,
                     'ERROR'

@@ -663,13 +663,11 @@ TOAST_ON_TOP = r"""(list) => {
     const c = document.getElementById('toast-container');
     const t = c && c.querySelector('.toast-msg');
     if (!t) return null;
-    // Toasts take no pointer, so elementFromPoint can't see them: hit-testable for this look.
-    c.style.pointerEvents = 'auto';
-    t.style.pointerEvents = 'auto';
+    // A toast takes no pointer while it pops in (Group 71.6b), so elementFromPoint can't see
+    // it until it has.
+    t.getAnimations().forEach((a) => a.finish());
     const r = t.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 8);
-    c.style.pointerEvents = '';
-    t.style.pointerEvents = '';
     const l = document.querySelector(list).getBoundingClientRect();
     return { onTop: t.contains(hit),
              overlaps: r.left < l.right && r.right > l.left && r.top < l.bottom && r.bottom > l.top };

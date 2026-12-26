@@ -1,0 +1,550 @@
+"""Group 71.6b: a click on a toast clears it and goes no further, hermetic.
+
+Runs the REAL overlay_mount.js, inv_core.js (its showToast, never a stand-in) and, where a
+test needs them, draggable_pill.js, shortcuts_registry.js and the scan accumulator, with the
+real static/css/global.css, in `isolated_page` (a chromium with no route to any network), so
+it RUNS under --offline. The presses are a REAL mouse's (page.mouse), or a real tap: a click
+from code goes to the element it is called on, whatever the pointer would have hit, which is
+how the old test of this passed while every real click went through.
+
+The defect (Derek, 2026-12-26, his pick (a)): a toast says "Click to dismiss" and took no
+pointer at all, so a click on it pressed what lay under it. On a red toast over a box's slots
+it put a spool in one, and the toast stayed.
+
+Pinned: the click clears that toast, and nobody else hears the press but the page's
+capture-phase listeners of its pointerdown (window.fccShieldNextPress's recorder among them);
+the keyboard stays in the box it was in; the second press of a double click reaches nothing
+and clears no other toast that slid under the pointer, while the first one fades, once it has
+gone, and with two or three up; Escape's ladder as it was, and neither it nor a click from code
+shields the next press; a tap; a toast on its way out catches nothing; the ⌨️ list stays open
+under a toast's click; a right press, a drag and a pill's drag; and "Scan to confirm" and a
+person's Enter still answer a dialog a toast lies over.
+
+Two presses are not about the toast, and don't clear it: one made before it had been up 0.3 s
+(a click on its way to a button as the toast popped up there: a toast that comes up alone lets
+it through while it pops in, so the button is pressed), and the second press of a double click
+whose first was (the one that raised the toast, as a rule), which reaches nothing.
+
+The page's clock is the test's (Date.now), so the presses are as far apart as each test says,
+however busy the PC; what fades or has gone is asked of the page.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from conftest import BASELINE_VIEWPORT
+from test_audit_no_label_58_js import SHORTCUTS, real_shortcut_list, show_shortcut_list
+from test_low_stock_glance_57_js import BOOTSTRAP_HIDDEN, GLOBAL_CSS, MODULES
+
+HUB = Path(__file__).resolve().parent.parent
+EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"]
+MIDDLE = (BASELINE_VIEWPORT["width"] / 2, BASELINE_VIEWPORT["height"] / 2)     # where a toast comes up
+
+# "Slot 3" fills the page, so whatever goes through a toast presses it; the weight box lies
+# where the toasts come up.
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head><body>
+<button id="under" type="button" style="position:fixed;inset:0;width:100%;height:100%;border:0;background:#222;color:#fff">Slot 3</button>
+<input id="weigh" type="text" style="position:fixed;left:50%;top:50%;width:16rem;margin:-1rem 0 0 -8rem">
+</body></html>"""
+
+PRELUDE = r"""
+window.__errors = [];
+window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+window.registerShortcut = function () {};
+window.fetch = () => new Promise(() => {});
+// The page's clock is the test's.
+window.__T = 0;
+{ const base = Date.now(); Date.now = () => base + window.__T; }
+"""
+
+# After the modules, as the page's later ones are: a press on Slot 3, one the page's delegated
+# handlers hear (bubbling), and one its capture-phase listeners hear.
+RECORDERS = r"""
+window.__heard = [];
+for (const type of %s) {
+    document.getElementById('under').addEventListener(type, () => window.__heard.push('Slot 3 ' + type));
+    document.addEventListener(type, () => window.__heard.push('page ' + type));
+    document.addEventListener(type, () => window.__heard.push('capture ' + type), true);
+}
+window.__escapes = 0;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escapes += 1; });
+""" % EVENTS
+
+TOLD = ["capture pointerdown"]       # all anybody hears of a press on a toast
+
+
+def build(page, modules=("overlay_mount.js", "inv_core.js")):
+    page.set_content(PAGE.format(css=GLOBAL_CSS.read_text(encoding="utf-8") + BOOTSTRAP_HIDDEN))
+    page.add_script_tag(content=PRELUDE)
+    for name in modules:
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    page.add_script_tag(content=RECORDERS)
+    assert page.evaluate("window.__errors") == []
+    return page
+
+
+@pytest.fixture
+def board(isolated_page):
+    return build(isolated_page)
+
+
+def toast(page, msg, kind="error", settled=True):
+    """A toast raised by the page's own showToast, there for as long as the test needs it.
+    `settled`: popped in, and up for a second already."""
+    page.evaluate("([msg, kind]) => window.showToast(msg, kind, 600000)", [msg, kind])
+    if settled:
+        settle(page)
+
+
+def settle(page):
+    page.evaluate("""() => {
+        document.querySelectorAll('.toast-msg').forEach((t) => t.getAnimations().forEach((a) => a.finish()));
+        window.__T += 1000; }""")
+
+
+def hold_pop_in(page):
+    """Every toast stays in its pop-in until the test lets it go (settle)."""
+    page.evaluate("""() => document.querySelectorAll('.toast-msg').forEach((t) => t.getAnimations().forEach((a) => {
+        a.pause(); a.currentTime = 150; }))""")
+
+
+def later(page, ms):
+    page.evaluate("(ms) => { window.__T += ms; }", ms)
+
+
+def up(page):
+    """The toasts up and not on their way out, oldest first."""
+    return page.evaluate("""() => Array.from(document.querySelectorAll('#toast-container .toast-msg'))
+        .filter((t) => t.style.opacity !== '0').map((t) => t.innerText)""")
+
+
+def gone(page, msg):
+    page.wait_for_function("(m) => !Array.from(document.querySelectorAll('.toast-msg')).some((t) => t.innerText === m)",
+                           arg=msg)
+
+
+def heard(page):
+    return page.evaluate("() => window.__heard.splice(0)")
+
+
+def middle_of(page, msg, up_from_bottom=None):
+    """The middle of a toast, or a spot so many px above its lower edge."""
+    r = page.evaluate("""(m) => { const t = Array.from(document.querySelectorAll('.toast-msg')).find((x) => x.innerText === m);
+        const b = t.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }""", msg)
+    return r[0] + r[2] / 2, (r[1] + r[3] - up_from_bottom if up_from_bottom else r[1] + r[3] / 2)
+
+
+def press(page, at, count=1, button="left"):
+    page.mouse.move(*at)
+    page.mouse.down(button=button, click_count=count)
+    page.mouse.up(button=button, click_count=count)
+
+
+def at_point(page, at):
+    """What a press there would hit: a toast by its words, anything else by its id."""
+    return page.evaluate("""([x, y]) => { const e = document.elementFromPoint(x, y); const t = e.closest('.toast-msg');
+        return t ? t.innerText : e.id; }""", list(at))
+
+
+# --- the click ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["error", "warning", "success", "info"])
+def test_a_click_on_a_toast_clears_it_and_nobody_else_hears_it(board, kind):
+    """RED on 3863629a: the click pressed Slot 3 and the toast stayed."""
+    toast(board, "Couldn't move #57", kind)
+    press(board, middle_of(board, "Couldn't move #57"))
+    assert (up(board), heard(board)) == ([], TOLD)
+    gone(board, "Couldn't move #57")
+
+
+def test_a_toast_shows_the_hand_and_says_what_a_click_does(board):
+    """The words were in its title all along, on a toast the pointer never found."""
+    toast(board, "Couldn't move #57")
+    said = board.evaluate("""() => { const t = document.querySelector('.toast-msg'); const s = getComputedStyle(t);
+        return [t.title, s.cursor, s.pointerEvents, getComputedStyle(t.parentNode).pointerEvents]; }""")
+    assert said == ["Click to dismiss", "pointer", "auto", "none"]
+
+
+def test_the_space_between_two_toasts_lets_a_click_through(board):
+    """A pin: the layer itself takes nothing, only the toasts do."""
+    toast(board, "One")
+    toast(board, "Two")
+    x, y = middle_of(board, "One", up_from_bottom=-10)             # 10 px under it, of the 20 between them
+    at = (x - 200, y)                                              # beside the weight box
+    assert at_point(board, at) == "under"
+    press(board, at)
+    assert "Slot 3 click" in heard(board) and up(board) == ["One", "Two"]
+
+
+def test_a_click_on_a_toast_over_a_weight_box_leaves_the_keyboard_in_it(board):
+    """A reading typed after the click goes on into the box. RED on 3863629a: the click went
+    to Slot 3 and took the keyboard with it."""
+    board.focus("#weigh")
+    board.keyboard.type("64")
+    toast(board, "Couldn't move #57")
+    press(board, middle_of(board, "Couldn't move #57", up_from_bottom=10))
+    board.keyboard.type("5.5")
+    assert board.evaluate("[document.activeElement.id, document.getElementById('weigh').value]") == ["weigh", "645.5"]
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
+# --- the second press of a double click -------------------------------------------------------
+
+@pytest.mark.parametrize("gap, fading", [(60, True), (290, True), (350, False), (690, False)])
+def test_the_second_press_of_a_double_click_reaches_nothing(board, gap, fading):
+    """While the toast fades (it takes no pointer then) and once it has gone. RED on 3863629a."""
+    toast(board, "Couldn't move #57")
+    at = middle_of(board, "Couldn't move #57")
+    if fading:
+        board.evaluate("() => { document.querySelector('.toast-msg').remove = () => {}; }")      # it stays in its fade
+    press(board, at)
+    if not fading:
+        gone(board, "Couldn't move #57")
+    later(board, gap)
+    assert at_point(board, at) in ("under", "weigh"), "the toast still takes the pointer, so this tests nothing"
+    press(board, at, count=2)
+    assert heard(board) == TOLD
+    # A person's next click there, once a double click can't be meant, goes where it points.
+    later(board, 700)
+    press(board, at)
+    assert "page click" in heard(board)
+
+
+@pytest.mark.parametrize("words", [["One", "Two"], ["One", "Two", "Three"]])
+@pytest.mark.parametrize("fading", [True, False], ids=["fading", "gone"])
+def test_a_double_click_clears_one_toast_of_several(board, words, fading):
+    """The next toast slides under the pointer as the first one goes, or lies there while it
+    fades. RED on 3863629a (neither press cleared anything)."""
+    for w in words:
+        toast(board, w)
+    at = middle_of(board, "One", up_from_bottom=10)
+    press(board, at)
+    if not fading:
+        gone(board, "One")
+        assert at_point(board, at) in words[1:], "no other toast came under the pointer, so this tests nothing"
+    later(board, 200)
+    press(board, at, count=2)
+    assert (up(board), heard(board)) == (words[1:], TOLD)
+    # The next click, later, clears the one that is there.
+    gone(board, "One")
+    later(board, 700)
+    under = at_point(board, at)
+    press(board, at)
+    assert up(board) == [w for w in words[1:] if w != under] and heard(board) == TOLD
+
+
+def test_a_press_somewhere_else_goes_on_at_once(board):
+    """Only the double click's own second press is stopped. A pin of the shield's rule."""
+    toast(board, "Couldn't move #57")
+    press(board, middle_of(board, "Couldn't move #57"))
+    heard(board)
+    later(board, 100)
+    press(board, (60, 60))
+    assert "Slot 3 click" in heard(board)
+
+
+# --- presses that aren't about the toast ------------------------------------------------------
+
+def test_a_click_on_its_way_as_a_toast_pops_up_goes_where_it_was_aimed(board):
+    """A click at a button just as a toast comes up over it, before anyone could have seen the
+    toast: it presses the button, as it always did, and the message stays to be read. Once
+    popped in, the toast takes the next one."""
+    toast(board, "FCC didn't answer", settled=False)
+    hold_pop_in(board)
+    at = middle_of(board, "FCC didn't answer", up_from_bottom=10)
+    later(board, 100)
+    press(board, at)
+    assert "Slot 3 click" in heard(board) and up(board) == ["FCC didn't answer"]
+    settle(board)
+    press(board, at)
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
+def test_a_click_a_toast_comes_up_in_the_middle_of_is_not_lost(board):
+    """The button is down as the toast comes up, and is let go over it: the click is the
+    button's. (Caught by the toast, it would be nobody's, with no sign why nothing happened.)"""
+    at = (MIDDLE[0], MIDDLE[1] + 30)
+    board.mouse.move(*at)
+    board.mouse.down()
+    toast(board, "FCC didn't answer", settled=False)
+    hold_pop_in(board)
+    board.mouse.up()
+    assert "Slot 3 click" in heard(board) and up(board) == ["FCC didn't answer"]
+
+
+def test_a_toast_that_joins_others_lets_nothing_through(board):
+    """The others make room as it comes, so a click meant for one of them can land on it: it
+    goes no further, and doesn't clear a message that came up under the pointer unread. RED on
+    3863629a: it pressed Slot 3."""
+    toast(board, "One")
+    toast(board, "Two", settled=False)
+    hold_pop_in(board)
+    later(board, 100)
+    at = middle_of(board, "Two")
+    press(board, at)
+    assert (up(board), heard(board)) == (["One", "Two"], TOLD)
+    settle(board)
+    press(board, at)
+    assert (up(board), heard(board)) == (["One"], TOLD)
+
+
+def test_the_double_click_that_raised_a_toast_never_clears_it_unread(board):
+    """The first click of a double click raises it, right under the pointer. The second one
+    reaches nothing and leaves the message up; a click after that clears it. RED on 3863629a:
+    the second press pressed Slot 3 again."""
+    board.evaluate("() => { document.getElementById('under').onclick = () => window.showToast('Added', 'success', 600000); }")
+    at = (MIDDLE[0], MIDDLE[1] + 30)
+    press(board, at)
+    assert up(board) == ["Added"]
+    heard(board)
+    settle_now(board)
+    later(board, 400)
+    assert at_point(board, at) == "Added"
+    press(board, at, count=2)
+    assert (up(board), heard(board)) == (["Added"], TOLD)
+    later(board, 700)
+    press(board, at)
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
+def settle_now(page):
+    """Popped in, with no time gone by on the page's clock."""
+    page.evaluate("() => document.querySelectorAll('.toast-msg').forEach((t) => t.getAnimations().forEach((a) => a.finish()))")
+
+
+@pytest.mark.parametrize("button", ["right", "middle"])
+def test_a_right_or_middle_press_clears_nothing_and_goes_no_further(board, button):
+    """RED on 3863629a: it reached Slot 3, and took the keyboard there."""
+    board.focus("#weigh")
+    toast(board, "Couldn't move #57")
+    at = middle_of(board, "Couldn't move #57")
+    press(board, at, button=button)
+    assert (up(board), heard(board)) == (["Couldn't move #57"], TOLD)
+    assert board.evaluate("document.activeElement.id") == "weigh"
+    press(board, at)
+    assert (up(board), heard(board)) == ([], TOLD)
+
+
+def test_a_drag_that_starts_on_a_toast_is_nobodys(board):
+    """Let go over the page: nothing under it hears the release, no words are selected and the
+    toast stays. RED on 3863629a: Slot 3 was pressed, down and up."""
+    toast(board, "Couldn't move #57")
+    x, y = middle_of(board, "Couldn't move #57")
+    board.mouse.move(x, y)
+    board.mouse.down()
+    board.mouse.move(x - 100, y - 20, steps=3)
+    board.mouse.move(60, 60, steps=3)
+    board.mouse.up()
+    assert (up(board), heard(board)) == (["Couldn't move #57"], TOLD)
+    assert board.evaluate("String(getSelection())") == ""
+    press(board, (60, 60))
+    assert "Slot 3 click" in heard(board)
+
+
+def test_a_press_let_go_over_a_toast_is_heard_as_let_go(board):
+    """A − or + held down, a drag: what began on the page ends for the page, wherever it ends.
+    A pin (it was so while a toast took no pointer)."""
+    toast(board, "Couldn't move #57")
+    board.mouse.move(60, 60)
+    board.mouse.down()
+    board.mouse.move(*middle_of(board, "Couldn't move #57"), steps=3)
+    board.mouse.up()
+    said = heard(board)
+    assert {"Slot 3 pointerdown", "page pointerup", "capture pointerup", "page mouseup"} <= set(said), said
+    assert up(board) == ["Couldn't move #57"]
+
+
+def test_words_selected_past_a_toast_dont_take_in_its_own(board):
+    """A drag over the page's words that ends on a toast: since it takes the pointer, its own
+    words would join the selection, and a Copy with them."""
+    board.evaluate("""() => { document.getElementById('under').remove();
+        document.body.insertAdjacentHTML('afterbegin', '<p id="words" style="margin:300px 20px 0">the words of a page</p>'); }""")
+    toast(board, "Couldn't move #57")
+    box = board.locator("#words").bounding_box()
+    board.mouse.move(box["x"] + 1, box["y"] + 5)
+    board.mouse.down()
+    board.mouse.move(box["x"] + 60, box["y"] + 5, steps=3)
+    board.mouse.move(*middle_of(board, "Couldn't move #57"), steps=4)
+    said = board.evaluate("String(getSelection())")
+    board.mouse.up()
+    assert said.strip().endswith("words of a page"), said
+
+
+def test_a_pill_dragged_across_a_toast_lands_where_it_is_let_go(isolated_page):
+    """The floating 🔍 and its like (draggable_pill.js). A pin: a pill holds the pointer from
+    its press on, so what it passes over never matters."""
+    page = build(isolated_page, ("overlay_mount.js", "inv_core.js", "draggable_pill.js"))
+    page.evaluate("""() => { document.body.insertAdjacentHTML('beforeend',
+            '<div id="pill" style="position:fixed;width:48px;height:48px;z-index:1080;touch-action:none"></div>');
+        window.__taps = 0;
+        window.makeDraggablePill(document.getElementById('pill'), { key: 'x', size: 48,
+            defaultPos: () => ({ left: 40, bottom: 40 }), onTap: () => { window.__taps += 1; } }); }""")
+    toast(page, "Couldn't move #57")
+    b = page.locator("#pill").bounding_box()
+    page.mouse.move(b["x"] + 24, b["y"] + 24)
+    page.mouse.down()
+    at = middle_of(page, "Couldn't move #57")
+    page.mouse.move(*at, steps=6)
+    page.mouse.up()
+    b = page.locator("#pill").bounding_box()
+    assert (round(b["x"] + 24), round(b["y"] + 24)) == (round(at[0]), round(at[1]))
+    assert page.evaluate("window.__taps") == 0 and up(page) == ["Couldn't move #57"]
+
+
+# --- Escape, and a click from code ------------------------------------------------------------
+
+def test_escape_clears_the_newest_first_and_nothing_else_hears_it(board):
+    """The ladder as it was (test_toast_escape_dismiss_e2e.py has it on dev's page). RED on
+    3863629a only for what the page heard: the ladder clicked the toast from code, a click
+    every delegated and outside-click handler of the page heard."""
+    toast(board, "One")
+    toast(board, "Two")
+    board.keyboard.press("Escape")
+    assert up(board) == ["One"]
+    board.keyboard.press("Escape")
+    assert up(board) == []
+    board.evaluate("() => { document.querySelectorAll('.toast-msg').forEach((t) => { t.remove = () => {}; }); }")
+    assert (heard(board), board.evaluate("window.__escapes")) == ([], 0)
+
+
+def test_escape_waits_out_a_toasts_fade_then_goes_on(board):
+    """A pin: while a toast fades, an Escape is still the toasts'; once it has gone, the page's."""
+    toast(board, "One")
+    board.evaluate("() => { const t = document.querySelector('.toast-msg'); t.__go = t.remove; t.remove = () => {}; }")
+    board.keyboard.press("Escape")
+    board.keyboard.press("Escape")
+    assert (up(board), board.evaluate("window.__escapes")) == ([], 0)
+    board.evaluate("() => { const t = document.querySelector('.toast-msg'); t.__go(); }")
+    board.keyboard.press("Escape")
+    assert board.evaluate("window.__escapes") == 1
+
+
+def test_an_overlay_keeps_its_escape(board):
+    """A pin: the window on top closes, the toast under it stays."""
+    toast(board, "One")
+    board.evaluate("() => { window.mountOverlay({ id: 'q', content: '<div>?</div>' }); }")
+    board.keyboard.press("Escape")
+    assert board.evaluate("document.getElementById('q')") is None
+    assert up(board) == ["One"]
+
+
+@pytest.mark.parametrize("by", ["Escape", "code"])
+def test_a_toast_cleared_by_a_key_or_by_code_stops_no_press(board, by):
+    """A person clicks a button, clears a toast with Escape and clicks the button again: that
+    is no double click, and a shield would have eaten it. RED on 3863629a only for what the
+    page heard of the click from code."""
+    toast(board, "One")
+    press(board, (60, 60))
+    assert "Slot 3 click" in heard(board)
+    later(board, 200)
+    if by == "Escape":
+        board.keyboard.press("Escape")
+    else:
+        board.evaluate("() => document.querySelector('.toast-msg').click()")
+    assert (up(board), heard(board)) == ([], [] if by == "Escape" else ["capture click"])
+    later(board, 200)
+    press(board, (60, 60))
+    assert "Slot 3 click" in heard(board)
+
+
+# --- a tap, a fade, the ⌨️ list ----------------------------------------------------------------
+
+def test_a_tap_clears_it(_isolated_chromium):
+    """A finger's tap, the keyboard staying where it was, and the second tap of a double one.
+    RED on 3863629a: the tap pressed Slot 3."""
+    context = _isolated_chromium.new_context(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+    context.route("**/*", lambda route: route.abort())
+    try:
+        page = build(context.new_page())
+        page.focus("#weigh")
+        toast(page, "Couldn't move #57")
+        at = middle_of(page, "Couldn't move #57", up_from_bottom=10)
+        page.touchscreen.tap(*at)
+        assert (up(page), heard(page)) == ([], TOLD)
+        assert page.evaluate("document.activeElement.id") == "weigh"
+        later(page, 200)
+        page.touchscreen.tap(at[0] + 15, at[1] - 10)            # a finger never lands on the same spot
+        assert heard(page) == []
+        later(page, 700)
+        page.touchscreen.tap(60, 60)
+        assert "Slot 3 click" in heard(page)
+    finally:
+        context.close()
+
+
+def test_a_toast_on_its_way_out_catches_nothing(board):
+    """Its time over, it fades for 0.3 s: a click there is for what lies under it, and the hand
+    and "Click to dismiss" go with it."""
+    board.evaluate("() => window.showToast('Added', 'success', 1)")
+    board.evaluate("() => { const t = document.querySelector('.toast-msg'); if (t) t.remove = () => {}; }")
+    board.wait_for_function("() => document.querySelector('.toast-msg').style.opacity === '0'")
+    settle(board)
+    at = middle_of(board, "Added", up_from_bottom=10)
+    assert at_point(board, at) == "under"
+    press(board, at)
+    assert "Slot 3 click" in heard(board)
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_click_on_a_toast_over_the_shortcut_list_leaves_the_list_open(isolated_page, times):
+    """While the ⌨️ list is up its toasts are drawn over it, and a click on its backdrop closes
+    it. RED on 3863629a for a toast over the backdrop: the click closed the list."""
+    page = build(isolated_page)
+    real_shortcut_list(page)
+    show_shortcut_list(page)
+    toast(page, "Couldn't read that scan")
+    keeps = page.evaluate("document.activeElement.id || document.activeElement.className")
+    # Over the backdrop, not the list: the list is a wide box in the middle, so shrink it.
+    page.evaluate("(s) => { const l = document.querySelector(s); l.style.minWidth = '0'; l.style.width = '80px'; }", SHORTCUTS)
+    x, y = middle_of(page, "Couldn't read that scan")
+    at = (x - 150, y)
+    assert page.evaluate("""([x, y]) => document.elementsFromPoint(x, y).some((e) => e.id === 'fcc-shortcuts-overlay-backdrop')""",
+                         list(at)), "the toast isn't over the list's backdrop, so this tests nothing"
+    press(page, at)
+    if times == 2:
+        later(page, 200)
+        press(page, at, count=2)
+    assert page.evaluate("(s) => document.querySelector(s).style.display", SHORTCUTS) == "block"
+    assert up(page) == [] and heard(page) == TOLD
+    assert page.evaluate("document.activeElement.id || document.activeElement.className") == keeps
+
+
+# --- a dialog under a toast --------------------------------------------------------------------
+
+DIALOG = """() => {
+    document.body.insertAdjacentHTML('beforeend', `<div id="confirmModal" class="modal show"
+        style="display:block;position:fixed;inset:0;z-index:1100"><div class="modal-content"
+        style="position:absolute;left:30%;top:30%;width:40%;height:40%;background:#333"><button id="yes">YES</button></div></div>`);
+    document.getElementById('confirmModal').dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
+}"""
+ON_SCREEN = "() => window.isGatingModalOnScreen('confirmModal')"
+
+
+def test_a_dialog_under_a_toast_is_still_on_screen(board):
+    """"Scan to confirm" and a person's Enter answer #confirmModal only while it is on screen,
+    which is asked of the pixel in its middle: exactly where toasts come up. A toast takes the
+    pointer now, so it would have been the answer there, and for 7 s after an error neither
+    did anything. Red with the toast's own change alone, green before it."""
+    board.evaluate(DIALOG)
+    assert board.evaluate(ON_SCREEN) is True
+    toast(board, "Couldn't move #57")
+    assert at_point(board, MIDDLE) == "Couldn't move #57", "the toast isn't over the dialog, so this tests nothing"
+    assert board.evaluate(ON_SCREEN) is True
+    # What did cover it still does, a toast there or not.
+    board.evaluate("""() => { window.__ov = window.mountOverlay({ id: 'panel',
+        content: '<div style="width:70vw;height:70vh;background:#111">A panel</div>' }); }""")
+    assert board.evaluate(ON_SCREEN) is False
+    board.evaluate("() => window.__ov.cleanup()")
+    assert board.evaluate(ON_SCREEN) is True
+
+
+def test_a_toast_takes_the_pointer_from_when_a_press_on_it_counts(board):
+    """global.css's pop-in and inv_core.js's TOAST_POPS_IN_MS are one time: were they apart, a
+    toast would swallow presses it doesn't answer, or answer ones it lets through."""
+    toast(board, "Alone", settled=False)
+    toast(board, "Joins it", settled=False)
+    said = board.evaluate("""() => [TOAST_POPS_IN_MS, ...Array.from(document.querySelectorAll('.toast-msg'))
+        .map((t) => t.getAnimations().map((a) => [a.animationName, a.effect.getTiming().duration]))]""")
+    assert said == [300, [["popIn", 300], ["toastLetsThrough", 300]], [["popIn", 300]]]

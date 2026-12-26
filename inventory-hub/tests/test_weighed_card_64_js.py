@@ -268,7 +268,7 @@ def test_a_pick_beside_a_weighed_line_left_at_0g_sends_settle_held_with_it(tmp_p
                               "charges": [{"position": 1, "sid": 57, "grams": 3}],
                               "settle_held": True}], res["posted"]
     assert res["toasts"] == [{"msg": "Deducted from 1 spool(s); left 12.4g uncharged on #200: it was "
-                                     "weighed after the print.", "type": "success", "duration": 2000}], res["toasts"]
+                                     "weighed after the print.", "type": "success", "duration": 4000}], res["toasts"]
     assert res["gone"] is True
 
 
@@ -294,7 +294,7 @@ def test_a_settle_raises_one_toast_and_no_weigh_it_warning(tmp_path):
                "left_weighed": [{"line": "0", "sid": 200, "grams": 12.4, "known_order": True}]}
     res = _settle(tmp_path, "k", True, confirm)
     assert res["toasts"] == [{"msg": "Left 12.4g uncharged on #200: it was weighed after the print.",
-                              "type": "success", "duration": 2000}], res["toasts"]
+                              "type": "success", "duration": 4000}], res["toasts"]
 
 
 def test_a_settle_of_a_change_fcc_cant_place_says_it_was_left_as_set(tmp_path):
@@ -309,7 +309,7 @@ def test_a_settle_of_a_change_fcc_cant_place_says_it_was_left_as_set(tmp_path):
               {"pending": [rec], "spools": SPOOLS, "confirm": confirm})
     assert res["posted"][0].get("settle_held") is True, res["posted"]
     assert res["toasts"] == [{"msg": "Left 12.4g uncharged on #200 as set: its weight changed after the print.",
-                              "type": "success", "duration": 2000}], res["toasts"]
+                              "type": "success", "duration": 4000}], res["toasts"]
 
 
 ROW_LEFT_JS = r"""
@@ -332,7 +332,7 @@ def test_a_cancels_weighed_row_left_at_0g_is_said_by_name(tmp_path):
               {"pending": [rec], "spools": SPOOLS, "confirm": confirm})
     assert res["posted"] == [{"printer_name": "TESTER", "job_id": "r", "updates": {}, "rev": 0}], res["posted"]
     assert res["toasts"] == [{"msg": "Left 12.4g uncharged on #200: it was weighed after the print.",
-                              "type": "success", "duration": 2000}], res["toasts"]
+                              "type": "success", "duration": 4000}], res["toasts"]
 
 
 def test_nothing_charged_with_no_weighed_row_left_keeps_its_words(tmp_path):
