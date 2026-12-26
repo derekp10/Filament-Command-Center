@@ -79,6 +79,7 @@ def test_the_line_fetches_a_text_with_this_fccs_address_and_no_token(client):
     assert f"'{FCC}/api/label_helper/files'" in text
     assert p["token"] not in text
     assert "It needs no administrator, installs no driver and changes nothing else." in text
+    assert "takes the place of the label helper this PC has, if any" in text
     # What it installs, to read first: each address it names answers that file.
     named = re.findall(rf"{re.escape(FCC)}(/api/label_helper/files/\S+)", text)
     assert [os.path.basename(n) for n in named] == ["fcc-label-setup.ps1", "fcc-label-helper.ps1", "fcc-label-tray.cs"]

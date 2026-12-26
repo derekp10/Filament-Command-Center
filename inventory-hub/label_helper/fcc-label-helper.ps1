@@ -70,10 +70,17 @@ function Say([string]$words) {
 }
 
 function Stop-Starting([string]$words, [int]$code) {
-  # It can't run: says why, in a window of its own with -Tray (there is no console to read), and
-  # ends.
-  if ($Tray) { [void][Question]::Alone("The label helper can't start", $words, @('OK'), 0, 0) } else { Say $words }
+  # It can't run: says why, in a window of its own with -Tray (there is no console to read) and in
+  # its log, and ends.
+  if ($Tray) { [FccTray]::Say($words, $true); [void][Question]::Alone("The label helper can't start", $words, @('OK'), 0, 0) } else { Say $words }
   exit $code
+}
+
+# Whatever nobody thought of, before its icon is up: its console is hidden, so it would end without a
+# word. (Its rounds catch their own.)
+trap {
+  if (-not $Tray -or -not ('FccTray' -as [type])) { break }
+  Stop-Starting ("Something went wrong as it started: {0} Set this PC up again from FCC's Settings, Label Printers. helper.log, in its folder, has this too." -f ($_.Exception.GetBaseException().Message.Trim() -replace '[^.!?]$', '$0.')) 5
 }
 
 # How it stands, for its icon and window (-Tray). $stood is the last one it stood at while not
@@ -95,23 +102,38 @@ if ($Tray) {
     [void][System.Windows.Forms.MessageBox]::Show(("The label helper couldn't start: Windows didn't build its icon ({0})." -f $_.Exception.Message), 'FCC label helper')
     exit 5
   }
+  [FccTray]::LogIn($here)
 }
 
 # --- its settings ---------------------------------------------------------------
-if (-not (Test-Path $Settings)) {
+function Read-SettingsFile {
+  # What its settings file says. Another program (a backup, say) may hold it for some seconds.
+  for ($i = 0; ; $i++) {
+    try { $words = [IO.File]::ReadAllText($Settings); break }
+    catch { if ($i -ge 40 -or $_.Exception.GetBaseException() -isnot [IO.IOException]) { throw }; Start-Sleep -Milliseconds 500 }
+  }
+  $got = $words.Trim([char]0, ' ', "`r", "`n", "`t") | ConvertFrom-Json
+  if ($null -eq $got) { throw 'it holds nothing' }
+  return $got
+}
+
+if (-not (Test-Path -LiteralPath $Settings)) {
   if ($Tray) { Stop-Starting 'It has no settings yet. Set it up from FCC: open Settings, then Label Printers, on this PC.' 2 }
   Say ("No settings file at {0}. Copy fcc-label-helper.example.json to fcc-label-helper.json beside this script and fill it in." -f $Settings)
   exit 2
 }
-$cfg = Get-Content -Raw -Encoding UTF8 $Settings | ConvertFrom-Json
+try { $cfg = Read-SettingsFile }
+catch {
+  Stop-Starting ("Its settings can't be read ({0}): {1}. Put that file right, or set this PC up again from FCC's Settings, Label Printers." -f $Settings, $_.Exception.GetBaseException().Message.Trim().TrimEnd('.')) 2
+}
 $fcc = ([string]$cfg.fcc_url).TrimEnd('/')
 $token = [string]$cfg.token
 $printerName = [string]$cfg.printer
-$every = if ($cfg.ask_every_seconds) { [Math]::Max(2, [int]$cfg.ask_every_seconds) } else { 5 }
+$every = if ($cfg.ask_every_seconds) { [Math]::Min(20, [Math]::Max(2, [int]$cfg.ask_every_seconds)) } else { 5 }      # quiet for 30, FCC says it may not be running
 $send = if ($cfg.send) { ([string]$cfg.send).Trim().ToLower() } else { 'driver' }
 $usbDevice = [string]$cfg.usb_device
 $files = ''      # which of FCC's files this helper is, written by the set-up; '' for a copy put here by hand
-try { $files = ([string](Get-Content -Raw -Encoding UTF8 (Join-Path $here 'fcc-label-helper.version') -ErrorAction Stop)).Trim() } catch { }
+try { $files = ([string](Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $here 'fcc-label-helper.version') -ErrorAction Stop)).Trim() } catch { }
 # How long it waits, in seconds. With the printer's own commands: for the printer's word after it
 # sends a label, each word starting the wait again (a label prints in about 7); and once the
 # printer says a label printed, for its word that it is ready for the next, before it sends the
@@ -130,6 +152,11 @@ $slowAfterS = 120
 $progressEveryS = 10
 $heldEveryS = 10
 $settleS = 1
+# How long a second start waits for the one that runs to show its window, or to be gone, before it
+# asks whether that one is stuck.
+$otherS = 20
+# How long a helper that prints through Windows waits for Windows' print service as it starts.
+$spoolerS = 20
 if ($send -ne 'driver' -and $send -ne 'commands') {
   Stop-Starting "Its setting send is driver (print through the printer's Windows driver) or commands (send the printer's own commands to it over USB)." 2
 }
@@ -139,8 +166,8 @@ if (-not $fcc -or -not $token -or $token -like '*paste*' -or ($send -eq 'driver'
 
 function Get-SignalName {
   # What the one copy of the helper for this printer is known by on this PC: its mutex, and the
-  # events by which a second copy and the set-up reach it (fcc-label-tray.cs's SignalFor, the same
-  # rule, for the runs that build no icon). A test's helper is never taken for a real one.
+  # event by which a second start reaches it (fcc-label-tray.cs's SignalFor, the same rule, for
+  # the runs that build no icon). A test's helper is never taken for a real one.
   $sha = [System.Security.Cryptography.SHA1]::Create()
   $id = ('{0}|{1}|{2}' -f $send, $usbDevice, $printerName)
   if ($env:FCC_LABEL_HELPER_UNSEEN -eq '1' -and $env:FCC_LABEL_HELPER_ROOT) { $id += '|' + $env:FCC_LABEL_HELPER_ROOT }
@@ -153,19 +180,25 @@ function Enter-OnlyHelper {
   # One copy of the helper for one printer on this PC (the review of Group 70b): two would
   # share its USB device, and one's status request could land in the other's job. Exits with
   # words when another copy runs. The name comes from the settings that pick the printer. With
-  # -Tray the running copy shows its window instead; one that doesn't answer can be ended and
-  # started again, by the set-up beside this script, which finds the right one.
+  # -Tray the running copy shows its window instead. One just started has its name before it can
+  # answer, and one that stops has it until it is gone: this one waits for the answer or for the
+  # name (then it is the one). A copy that still doesn't answer can be ended and started again, by
+  # the set-up beside this script, which finds the right one.
   $name = Get-SignalName
   $script:onlyHelper = New-Object System.Threading.Mutex($false, $name)
-  $mine = $false
-  try { $mine = $script:onlyHelper.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
-  if ($mine) { return }
-  if (-not $Tray) {
-    Say 'Another copy of the helper is running for this printer on this PC: stop it first (Ctrl+C in its window, or Quit in the menu of its icon by the clock), then run this one again.'
-    exit 3
+  $until = (Get-Date).AddSeconds($otherS)
+  while ($true) {
+    $mine = $false
+    try { $mine = $script:onlyHelper.WaitOne($(if ($Tray) { 300 } else { 0 })) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+    if ($mine) { return }
+    if (-not $Tray) {
+      Say 'Another copy of the helper is running for this printer on this PC: stop it first (Ctrl+C in its window, or Quit in the menu of its icon by the clock), then run this one again.'
+      exit 3
+    }
+    if ([FccTray]::ShowOther($name, 1500)) { exit 0 }
+    if ((Get-Date) -ge $until) { break }
   }
-  if ([FccTray]::ShowOther($name, 8000)) { exit 0 }
-  $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may be one started by hand in a PowerShell window. Ending it while a label prints leaves FCC asking whether that label printed.", @('End it and start again', 'Leave it running'), 1, 1)
+  $a = [Question]::Alone('The label helper is already running', "The one that is running didn't answer: it may be stuck, or it may run in a PowerShell window, with no icon by the clock. Ending it while a label prints leaves FCC asking whether that label printed.", @('End it and start again', 'Leave it running'), 1, 1)
   if ($a -eq 0) { [FccTray]::SetUp($here, '-Restart') }
   exit 3
 }
@@ -360,12 +393,23 @@ public static class FccUsbPrint {
 
 $queue = $null
 if ($printerName) {
-  $server = New-Object System.Printing.LocalPrintServer
-  try { $queue = $server.GetPrintQueue($printerName) }
-  catch {
-    if ($send -eq 'driver') { Stop-Starting ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName) 2 }
-    Say ("Windows has no printer named '{0}', so the helper can't see whether Windows is printing on it." -f $printerName)
+  # Windows' print service may be down, or not up yet at log-in. The printer's own commands need none:
+  # that helper goes on (Get-WindowsQueues finds the printer by its USB port once the service is back).
+  $server = $null
+  $until = (Get-Date).AddSeconds($spoolerS)
+  while (-not $server) {
+    try { $server = New-Object System.Printing.LocalPrintServer }
+    catch { if ($send -ne 'driver' -or (Get-Date) -ge $until) { break }; Start-Sleep -Seconds 1 }
   }
+  if ($server) {
+    try { $queue = $server.GetPrintQueue($printerName) }
+    catch {
+      if ($send -eq 'driver') { Stop-Starting ("Windows has no printer named '{0}'. Check the printer setting against Windows' Printers & scanners." -f $printerName) 2 }
+      Say ("Windows has no printer named '{0}', so the helper can't see whether Windows is printing on it." -f $printerName)
+    }
+  } elseif ($send -eq 'driver') {
+    Stop-Starting "Windows' print service (Print Spooler) isn't answering, and this helper prints through it. Restart this PC, then start the helper again." 2
+  } else { Say "Windows' print service isn't answering, so the helper can't see yet whether Windows is printing on its printer." }
 }
 
 # --- the printer ------------------------------------------------------------------
@@ -381,7 +425,7 @@ function Get-QueueProblem {
   return ''
 }
 
-function Get-WaitingJobs {
+function Get-WaitingJobs($queue = $queue) {
   # How many jobs in the printer's Windows queue are still to print: never one Windows keeps
   # after printing it ("Keep printed documents") or is deleting, nor one just printed (the
   # review of Group 70b: they counted as waiting, and with kept documents the helper took no
@@ -638,28 +682,78 @@ $statusRequest[100] = 0x1B; $statusRequest[101] = 0x40
 $statusRequest[102] = 0x1B; $statusRequest[103] = 0x69; $statusRequest[104] = 0x53
 $usbPath = ''
 $notThere = 'no Brother label printer is on and plugged into this PC by USB'
+# What Windows wrote down of each USB printer as it was plugged in, and of each of its own printers.
+$usbKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'
+$printersKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers'
+$portQueues = @{}      # a printer in Windows, by its name, open to look at its jobs
 
 function ConvertTo-Hex([byte[]]$bytes) {
   return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 
+function Get-UsbFacts([string]$path) {
+  # What Windows knows of a USB printer: the name it gave itself ("BrotherPT-P710BT") and the port
+  # Windows prints to it by ("USB002"), '' for what isn't there. Nothing is sent to it to learn it.
+  $facts = @{ name = ''; port = '' }
+  try {
+    $k = Get-ItemProperty -LiteralPath ($usbKey + '\' + $path.Replace('\\?\', '##?#') + '\#\Device Parameters') -ErrorAction Stop
+    $facts.name = [string]$k.'Port Description'
+    if ($k.'Base Name' -and $null -ne $k.'Port Number') { $facts.port = '{0}{1:d3}' -f $k.'Base Name', [int]$k.'Port Number' }
+  } catch { }
+  return $facts
+}
+
+function Get-LabelPrinters {
+  # The device paths of the Brother label printers that are on and plugged in, or of what the
+  # usb_device setting names. Any other Brother printer (a laser, say) is left alone: these are a
+  # label printer's own commands. A test's helper (tests/test_label_tray_70e.py) never reaches one.
+  if ($env:FCC_LABEL_HELPER_UNSEEN -eq '1') { return }
+  foreach ($path in [FccUsbPrint]::Paths()) {
+    if ($path -notmatch 'vid_04f9') { continue }
+    if ($usbDevice) { if ($path.IndexOf($usbDevice, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $path }; continue }
+    $name = (Get-UsbFacts $path).name
+    if ($name -match '^Brother\s*PT-' -or (-not $name -and $path -match 'pid_20af')) { $path }      # 20af: the PT-P710BT
+  }
+}
+
+function Open-WindowsQueue([string]$name) { return (New-Object System.Printing.LocalPrintServer).GetPrintQueue($name) }
+
+function Get-WindowsQueues {
+  # The label printer's own printers in Windows, open to look at their jobs: the one the settings name,
+  # else each that prints to its USB port.
+  if ($queue) { return $queue }
+  $there = @(Get-LabelPrinters)
+  if ($there.Count -ne 1) { return }
+  $port = (Get-UsbFacts $there[0]).port
+  if (-not $port) { return }
+  foreach ($k in @(Get-ChildItem -LiteralPath $printersKey -ErrorAction SilentlyContinue)) {
+    if (@(([string]$k.GetValue('Port')) -split '\s*,\s*') -notcontains $port) { continue }
+    try {
+      if (-not $portQueues[$k.PSChildName]) { $portQueues[$k.PSChildName] = Open-WindowsQueue $k.PSChildName }
+      $portQueues[$k.PSChildName]
+    } catch { }      # a printer Windows can't open has no jobs to wait for
+  }
+}
+
 function Get-QueueBusy {
-  # Windows printing on the same printer, in words; '' when no printer is named or none waits.
-  if (-not $queue) { return '' }
-  $queue.Refresh()
-  $n = Get-WaitingJobs
+  # Windows printing on the same printer, in words; '' when nothing of it waits.
+  $n = 0
+  foreach ($q in @(Get-WindowsQueues)) {
+    try { $q.Refresh(); $n += Get-WaitingJobs $q } catch { $portQueues.Clear() }      # taken off Windows meanwhile
+  }
   if ($n -gt 0) { return ("{0} print job(s) are waiting in its Windows queue" -f $n) }
   return ''
 }
 
 function Open-UsbPrinter {
   # The printer's USB device, opened; throws with why not, in words that follow "the printer
-  # isn't ready:". A test's helper (tests/test_label_tray_70e.py) never reaches the real one.
-  $paths = @(if ($env:FCC_LABEL_HELPER_UNSEEN -ne '1') { [FccUsbPrint]::Paths() | Where-Object { $_ -match 'vid_04f9' } })
-  if ($usbDevice) { $paths = @($paths | Where-Object { $_ -like ('*' + $usbDevice + '*') }) }
+  # isn't ready:".
+  $paths = @(Get-LabelPrinters)
   if ($paths.Count -eq 0) { throw $notThere }
   if ($paths.Count -gt 1) {
-    throw ("{0} Brother printers are plugged in: name the one to use in the usb_device setting, by any part of its device path that the others' don't share: {1}" -f $paths.Count, ($paths -join '; '))
+    $how = $(if ($files) { "unplug the others, or use a manual set-up for each one (the helper's README says how)" }
+      else { "name the one to use in the usb_device setting, by any part of its device path that the others' don't share: {0}" -f ($paths -join '; ') })
+    throw ("{0} Brother label printers are plugged in: {1}" -f $paths.Count, $how)
   }
   $script:usbPath = $paths[0]
   try { return [FccUsbPrint]::Open($paths[0]) }
@@ -1098,11 +1192,12 @@ function Invoke-Fcc([string]$path, $body, [int]$timeoutS = 60) {
 
 $pendingReports = New-Object System.Collections.ArrayList   # reports FCC hasn't heard yet
 $settleUntil = [DateTime]::MinValue                         # no status request before this
+$askFirst = $true                                           # FCC before the printer (Invoke-CommandsRound)
 
-function Send-Reports {
+function Send-Reports([int]$seconds = 60) {
   while ($pendingReports.Count -gt 0) {
     $r = $pendingReports[0]
-    try { [void](Invoke-Fcc ("/api/label_jobs/{0}/report" -f $r.id) $r.body) }
+    try { [void](Invoke-Fcc ("/api/label_jobs/{0}/report" -f $r.id) $r.body $seconds) }
     catch {
       $words = [string]$_
       if ($words -like "FCC didn't answer*") { return $false }                 # try again later
@@ -1165,7 +1260,7 @@ function Get-NotReady([string]$why) {
     return @('off', 'The label printer is off', "Turn it on, and check its USB cable. Labels wait in FCC until it's on.", "The label printer is off. Labels wait in FCC until it's on.")
   }
   if ($why -match 'print job\(s\) are waiting in its Windows queue') {
-    return @('off', 'Windows is printing on it', 'The labels wait until Windows has finished.', 'Windows is printing on the label printer, so the labels wait.')
+    return @('off', 'Windows is printing on it', "The labels wait until Windows has finished. If nothing prints, look at the printer's own print queue in Windows.", 'Windows is printing on the label printer, so the labels wait.')
   }
   $words = $why.Trim()
   if ($words) { $words = $words.Substring(0, 1).ToUpper() + $words.Substring(1) }
@@ -1270,6 +1365,14 @@ function Invoke-CommandsRound {
   # One round with the printer's own commands over USB: @{ said; job; ready; stand }. The printer's
   # status goes to FCC with the request for work, and FCC gives no job to a printer that can't
   # print FCC's labels now (no tape, cover open, the wrong tape), saying why in Settings.
+  # Until FCC has taken its token, as it starts and once FCC has refused it, FCC is asked first: the
+  # helper that took its place may be printing on this printer, and a status request in the middle of
+  # a label initializes it. An FCC that doesn't answer settles nothing.
+  if ($script:fccError -eq 'bad_token') { $script:askFirst = $true }
+  if ($script:askFirst) {
+    Read-FccWord (Invoke-Fcc '/api/label_jobs/hello' (Add-Self @{ printer_says = '' }))
+    $script:askFirst = $false
+  }
   $busy = Get-QueueBusy
   if ($busy) {
     Read-FccWord (Invoke-Fcc '/api/label_jobs/hello' (Add-Self @{ printer_says = $busy }))
@@ -1337,7 +1440,7 @@ if ($Check -and $send -eq 'commands') {
   if (-not $problem) { $problem = Get-QueueBusy }
   if ($problem) { Say ("The printer: {0}" -f $problem) }
   try {
-    $body = @{ printer_says = $problem }
+    $body = @{ printer_says = $problem; look = $true }      # a look: this isn't the helper that runs
     if ($hex) { $body.printer_status = $hex }
     $hello = Invoke-Fcc '/api/label_jobs/hello' $body
     if ($hex) { Say ("FCC reads its status as: {0}" -f $(if ($hello.printer_ok) { 'ready' } else { $hello.printer_says })) }
@@ -1357,7 +1460,7 @@ if ($Check) {
     Say ("The driver's page for {0}: {1}" -f $size[1], $(if ($p) { $p } else { 'fits' }))
   }
   try {
-    $hello = Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem }
+    $hello = Invoke-Fcc '/api/label_jobs/hello' @{ printer_says = $problem; look = $true }
     Say ("FCC knows this helper as the label printer '{0}'; jobs waiting for it: {1}" -f $hello.printer.name, $hello.waiting)
   } catch { Say ("FCC: {0}" -f $_) }
   Say 'Nothing was printed.'
@@ -1402,7 +1505,7 @@ try {
   }
 } catch { }
 while ($true) {
-  if ($Tray -and [FccTray]::Quitting) { break }
+  if ($Tray -and [FccTray]::Leave()) { break }
   $said = $null
   try {
     if (Send-Reports) {
@@ -1432,8 +1535,8 @@ while ($true) {
   if ($Tray) { [void][FccTray]::Wait($every * 1000) } else { Start-Sleep -Seconds $every }
 }
 if ($Tray) {
-  # Quit: FCC hears a report it hasn't yet, and the icon goes.
-  try { [void](Send-Reports) } catch { }
+  # Quit: FCC hears a report it hasn't yet, and the icon goes. Soon: a second start waits for its name.
+  try { [void](Send-Reports 10) } catch { }
   [FccTray]::Say('Stopped.', $false)
   [FccTray]::Stop()
 }

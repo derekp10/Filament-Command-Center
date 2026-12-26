@@ -132,7 +132,8 @@ def find(which, printers):
 
 def fcc_address(scheme, host):
     """FCC's address as the PC asking reached it, or None for one that isn't plainly an address (it
-    is put in a script)."""
+    is put in a script). Without a port a browser leaves out, which some proxies name."""
+    host = host.removesuffix({"http": ":80", "https": ":443"}.get(scheme, " "))
     url = f"{scheme}://{host}"
     return url if scheme in ("http", "https") and _URL.match(url) else None
 

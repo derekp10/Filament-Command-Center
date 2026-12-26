@@ -212,7 +212,7 @@
 
 > **2026-12-24 (released):** `dev` `7659a98c` → `main` `ebead164` (Group 66's second half, Groups 67 to 70d, the label helper's start at log-in) on Derek's word, deployed by the TrueNAS update at 16:45 and checked live; the app's Command edited to install `inventory-hub/requirements.txt`, and the label printer "Computer room" made on prod's FCC, the helper on Derek's PC printing for it (`completed-archive.md`). Everything merged to `dev` before it is on prod, and so is the label margin fix that followed the first labels (`main` `5c83625a`, 21:17 the same day). **Next: 70e** the label helper's icon and set-up (filed the same evening), then **71** Cards, Types & Toasts, 72 and 73.
 >
-> **2026-12-25 (Group 70e Label Helper: Icon & Set-up → `DONE`, merged to `dev` `095612c3`):** built in one evening by Claude alone, the whole offline suite green (15,072 tests). Its agent review (two reviewers and a checker) started the same night; its fixes follow on a branch of their own. `main` held: one real label from dev first, with Derek at the PC. **Next: 71** Cards, Types & Toasts (it opens with a question for Derek: what a click on a toast does), then 72 and 73.
+> **2026-12-25 (Group 70e Label Helper: Icon & Set-up → `DONE`, merged to `dev` `095612c3`):** built in one evening by Claude alone, the whole offline suite green (15,072 tests). Its agent review ran the same night (two reviewers, 30 findings, and a checker of the fixes): all fixed red-first on `fix/label-helper-review`, which waits for Derek's word. `main` held: one real label from dev first, with Derek at the PC. **Next: 71** Cards, Types & Toasts (it opens with a question for Derek: what a click on a toast does), then 72 and 73.
 
 ## Session Order (Recommended)
 

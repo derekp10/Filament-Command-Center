@@ -65,11 +65,31 @@
 - Bugs of its own found and fixed on the way: setting up one of a PC's two label printers would have ended both helpers; the shortcuts lost letters outside the PC's code page; the window's list opened away from its last line.
 - Not tried: **a real label with the new helper** (the tests never reach the printer; its printing code is unchanged), Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
 
+## The agent review (2026-12-25, the night of the merge)
+
+Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 orange, 18 yellow); each was seen red in a test, then fixed on `fix/label-helper-review`. A third agent checked the fixed code: all 30 hold, and it found two small older things, fixed too. The brief, the notes, the findings and a picture of what changed to look at are in `.captures/g70e-review-2026-12-25/` (git-ignored). About 1.4 million tokens (a million was what Derek had been told).
+
+- **An update or a set-up never leaves the PC without its helper.** The newer files, the settings and the start at log-in are in place, all of them or none, before the helper that runs is ended; what goes wrong is said where the person can read it, and holds nothing else up. (An update that couldn't finish asked in a box nobody saw, and Update, Remove and the line did nothing from then on.)
+- **Never two helpers on one label printer.** The set-up finds every helper the person has (running or only started at log-in, with settings it can't read, started by hand in a PowerShell window or with Run with PowerShell), asks FCC whose each one is, ends this printer's own, and asks before it ends any other that may share the printer.
+- **A helper FCC refuses leaves the printer alone**: it asks FCC before it first reaches for the printer, and again after each refusal. (It sent the printer a status request every 5 seconds, also while the helper that took its place printed.)
+- **Only the label printer is the label printer**: a Brother laser on USB is left alone, and a print started in Windows goes first without naming the printer.
+- **Settings' card tells the truth at each step**: being set up, a set-up that hasn't finished, a new token its helper doesn't have, a PC that is off, a helper quiet for half a minute, FCC not answering (dashed). The button is Set up its PC….
+- **It says why it can't start**, in a box and in its log; two starts within a moment leave one helper; each copy put there by hand has a log-in start of its own, two in folders of one name included; the line works from the 32-bit PowerShell and behind a proxy that names the port.
+- **It starts while Windows' print service is down** when it sends the printer's own commands; one that prints through Windows waits for the service, then says what is wrong.
+
+Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_review_70e_fcc.py` (FCC's half and the card). The whole offline suite after it: 15,142 tests, 0 failed on `4635eda7`. Not tried: the set-up's questions on a real screen, and still no real label.
+
+### His look at it (2026-12-25)
+
+- *"First is the setup by hand. I feel like we should call it some other way"*, and of the set-up's question about a helper "started by hand": *"does this by hand method also start up the TSR, or is it just the PowerShell version?"* The words meant two things: a helper whose files a person copies there (it runs as the icon too), and one started by typing its script in a PowerShell window (no icon). **His pick: A, Manual set-up…** The other one is now "running in a PowerShell window on this PC, with no icon by the clock".
+- *"The PowerShell method requires you to download files already and then have them in the right spot. Or like I'm not certain how installation works"*. The card's step 3 now says it (Claude's words): "The line does the rest: it downloads the label helper from this FCC, installs it and connects it to this printer." The helper's README says what the token is for.
+- Pictures: `.captures/g70e-review-2026-12-25/names_sheet.png` (the names) and `two_ways.png` (as built). Tests: 1,468 label and page tests, 1 failed: a race in one of the review's own new tests (a read on its way as the test moved the clock), put right and run again.
+
 ## Left
 
 1. ~~His merge word~~: given and merged, 2026-12-25.
-2. A small agent review before prod (two reviewers and a checker, on his word): started 2026-12-25, its brief, notes and findings in `.captures/g70e-review-2026-12-25/` (git-ignored); the fixes go on a branch of their own.
-3. One real label from dev with the new helper, with him at the PC (the installed one stopped meanwhile: one runs for a printer).
+2. ~~A small agent review before prod~~: done, above. Its fixes are on `fix/label-helper-review` and wait for his word to go into `dev`.
+3. One real label from dev with the new helper, with him at the PC: run by hand from the repo's `label_helper` folder, with the installed helper quit meanwhile (dev's pasted line would switch his PC from prod to dev, and asks first).
 4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
 

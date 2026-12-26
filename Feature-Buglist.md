@@ -158,7 +158,7 @@
 > about something else.* He'll get to it; he doesn't know when.
 
 * **⏸️ PENDING DEREK — once Group 70e is on prod: set your PC up again for the label printer, from prod's Settings.** _(Added 2026-12-24.)_
-  In prod's ⚙️ Settings, 🏷️ Label Printers, press Set up another PC… beside Computer room, copy the line, paste it into PowerShell
+  In prod's ⚙️ Settings, 🏷️ Label Printers, press Set up its PC… beside Computer room, copy the line, paste it into PowerShell
   (Start menu, PowerShell, right-click) and press Enter, while no label prints. The label icon by the clock takes the old window's
   place, and `C:\Users\Derek\FCC label helper\` can then be deleted. Until then the old helper goes on printing as it does now.
 * **⏸️ PENDING DEREK — Windows' firewall lets Python in, from Claude's test of 2026-12-24.** The prompt you approved that evening

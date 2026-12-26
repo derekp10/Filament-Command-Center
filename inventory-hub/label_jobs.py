@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -145,8 +146,13 @@ MAX_PRINTERS = 20
 MAX_NAME = 40
 MAX_PC = 64             # a PC's name, as its helper says it
 KEEP_RETIRED = 10       # a printer's earlier tokens, by fingerprint
-HEARD_LATELY_S = 60     # a helper asks every few seconds: one heard this lately is running
+HEARD_LATELY_S = 60     # a helper asks every few seconds: one heard this lately has its printer
+RUNNING_S = 30          # one heard this lately is said to be running (the page's HELPER_QUIET_S)
 RETIRED_WHYS = ("moved", "new_token", "removed")   # set up again (here or on another PC), New token…, the helper taken off its PC
+# Why no helper has asked yet with a printer's present token (`waits`, kept with it): just added, a set-up
+# took it, New token…, its helper taken off its PC. Nothing once one has asked, and for a printer in a
+# list from before Group 70e's review, whose helper may have printed for months.
+WAITS = ("added", "set_up", "new_token", "removed")
 _HELPER_FILES = {}      # printer id -> which of FCC's helper files its helper last said it is ('' for one put there by hand)
 MAX_WORDS = 500
 MAX_LABELS_PER_JOB = 200
@@ -206,6 +212,10 @@ def _clean_printer(raw):
     # that still sends one hears why FCC refuses it.
     if _clean_pc(raw.get("pc")):
         out["pc"] = _clean_pc(raw.get("pc"))
+    if raw.get("waits") in WAITS:
+        out["waits"] = raw["waits"]
+    if raw.get("by_hand") is True:
+        out["by_hand"] = True
     old = [{"mark": o["mark"], "why": o["why"], "pc": _clean_pc(o.get("pc"))}
            for o in (raw.get("old") if isinstance(raw.get("old"), list) else [])
            if isinstance(o, dict) and isinstance(o.get("mark"), str) and o.get("why") in RETIRED_WHYS]
@@ -615,19 +625,22 @@ def _printer_or_refuse(pid, advice=""):
 
 
 def printers(with_tokens=False):
-    """The label printers, in the order they were added: {id, name, made_at, seen_at,
-    helper_says, pc, files} (seen_at: when its helper last asked, since FCC started, None if it
-    hasn't; helper_says: why its helper last said the printer isn't ready, '' when it
-    is; pc: the PC its helper runs on, '' while no helper has said one (Group 70e); files:
-    which of FCC's helper files that helper is, None while it hasn't asked, '' for one put
-    there by hand), and each token when asked for (Settings shows it with a copy button)."""
+    """The label printers, in the order they were added: {id, name, made_at, token_at, seen_at,
+    helper_says, pc, files, waits, by_hand} (token_at: when it got its present token; seen_at:
+    when its helper last asked, since FCC started, None if it hasn't; helper_says: why its helper
+    last said the printer isn't ready, '' when it is; pc: the PC its helper runs on, '' while no
+    helper has said one (Group 70e); files: which of FCC's helper files that helper is, None
+    while it hasn't asked, '' for one put there by hand; waits: why no helper has asked with its
+    present token yet (WAITS), '' once one has; by_hand: that helper is a copy put there by hand),
+    and each token when asked for (Settings shows it with a copy button)."""
     with _LOCK:
         _ready("printers")
         out = []
         for p in _PRINTERS:
-            d = {"id": p["id"], "name": p["name"], "made_at": p["made_at"], "seen_at": _SEEN.get(p["id"]),
-                 "helper_says": _HELPER_SAYS.get(p["id"], ""), "pc": p.get("pc", ""),
-                 "files": _HELPER_FILES.get(p["id"])}
+            d = {"id": p["id"], "name": p["name"], "made_at": p["made_at"], "token_at": p.get("token_at"),
+                 "seen_at": _SEEN.get(p["id"]), "helper_says": _HELPER_SAYS.get(p["id"], ""),
+                 "pc": p.get("pc", ""), "files": _HELPER_FILES.get(p["id"]), "waits": p.get("waits", ""),
+                 "by_hand": bool(p.get("by_hand"))}
             if with_tokens:
                 d["token"] = p["token"]
             out.append(d)
@@ -669,8 +682,10 @@ def claim(pid, pc, sure=False):
     its helper's, and FCC keeps the PC's name. A helper that ran for it before, here or on
     another PC, is refused from now on, and hears where the printer is set up now. Refused with
     nothing changed: `printing` while its helper prints a job (a new token would lose how it
-    went), and `elsewhere`, until the set-up asked its person (`sure`), when it is set up on
-    another PC. Answers (printer with its token, saved)."""
+    went), and `elsewhere`, until the set-up asked its person or found the printer's helper on
+    its own PC (`sure`), when it is set up on another PC, or a helper that doesn't say which PC
+    it is on (one from before Group 70e) asked a moment ago. Answers (printer with its token,
+    saved)."""
     with _LOCK:
         _ready("printers", "jobs")
         p = _printer_or_refuse(pid, "add it in FCC's Settings, Label Printers, and set this PC up from there")
@@ -681,56 +696,94 @@ def claim(pid, pc, sure=False):
         _sweep()
         job = next((j for j in _JOBS if j["printer"] == p["id"] and j["state"] == "taken"), None)
         if job is not None:
-            raise Refused("printing", f"{_capital(the_printer(p['name']))} is printing now ({_names(job['labels'])}), so nothing "
-                                      f"was changed. Set this PC up once it's done.", 409)
+            raise Refused("printing", _printing_words(p, job), 409)
+        seen = _SEEN.get(p["id"])
+        quiet = _now() - seen if seen is not None else None
         if before and before != pc and not sure:
-            seen = _SEEN.get(p["id"])
-            now = ", and its helper is running there now" if seen and _now() - seen < HEARD_LATELY_S else ""
+            now = ", and its helper is running there now" if quiet is not None and quiet <= RUNNING_S else ""
             raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} is set up on {before}{now}. If you set it up "
                                        f"here, the helper on {before} no longer prints for it.", 409)
-        _retire(p, "moved")
-        p["token"] = _new_token()
-        p["token_at"] = _now()
+        if not before and quiet is not None and quiet < HEARD_LATELY_S and not sure:
+            raise Refused("elsewhere", f"{_capital(the_printer(p['name']))} has a helper already, an older one that doesn't "
+                                       f"say which PC it is on. If you set it up here, that helper no longer prints for it.", 409)
+        _give_token(p, "moved", "set_up")
         p["pc"] = pc
-        _SEEN.pop(p["id"], None)
-        _HELPER_SAYS.pop(p["id"], None)
-        _HELPER_FILES.pop(p["id"], None)
         saved = _save_printers()
         moved = f" The helper on {state.esc(before)} no longer prints for it." if before and before != pc else ""
         _log(f"🖨️ The label helper was set up on {state.esc(pc)} for the label printer “{state.esc(p['name'])}”.{moved}")
         return dict(p), saved
 
 
-def heard(printer, pc=None, files=None):
-    """What a helper says of itself with each ask (Group 70e): the PC it runs on, kept with its
-    printer when it is new, and which of FCC's helper files it is."""
+def _printing_words(printer, job):
+    """Why a set-up can't take a printer whose helper has a job, and what ends that (under _LOCK;
+    Group 70e's review: a PC that lost power part-way read as "printing now" for ten minutes)."""
+    the, what = the_printer(printer["name"]), _names(job["labels"])
+    if job.get("held"):
+        return (f"Windows is holding a print for {the} ({what}), so nothing was changed. Cancel it in FCC's print queue "
+                f"window, then set this PC up.")
+    quiet = _now() - (job.get("heard_at") or job.get("taken_at") or _now())
+    if quiet < HEARD_LATELY_S:
+        return f"{_capital(the)} is printing now ({what}), so nothing was changed. Set this PC up once it's done."
+    mins = lambda s: "1 minute" if s <= 60 else f"{math.ceil(s / 60)} minutes"      # noqa: E731
+    return (f"The helper of {the} took {what} to print and hasn't said a word for {mins(quiet)}, so nothing was changed. If "
+            f"its PC is off, set this PC up in {mins(max(1, TAKEN_TIMEOUT_S - quiet))}: FCC lets go of the print then.")
+
+
+def _give_token(printer, why, waits):
+    """A new token for a printer (under _LOCK): its present one is refused from now on, for `why`
+    (RETIRED_WHYS), and what its helper said is forgotten until one asks with the new one."""
+    _retire(printer, why)
+    printer["token"] = _new_token()
+    printer["token_at"] = _now()
+    printer["waits"] = waits
+    if waits != "new_token":
+        printer.pop("by_hand", None)
+    for said in (_SEEN, _HELPER_SAYS, _HELPER_FILES):
+        said.pop(printer["id"], None)
+
+
+def heard(printer, said=None):
+    """A helper asked with its printer's token (Group 70e). `said` is the body of the two asks
+    that say which helper it is (next and hello): the PC it runs on, kept with its printer when it
+    is new, and which of FCC's helper files it is (none: a copy put there by hand). Its words about
+    a job say neither, and change neither."""
     with _LOCK:
         p = _printer(printer["id"])
         if p is None:
             return
-        _HELPER_FILES[p["id"]] = _clean_pc(files)
-        pc = _clean_pc(pc)
-        if pc and p.get("pc") != pc:
-            p["pc"] = pc
+        was = dict(p)
+        p.pop("waits", None)
+        if said is not None:
+            pc, files = _clean_pc(said.get("pc")), _clean_pc(said.get("files"))
+            _HELPER_FILES[p["id"]] = files
+            if pc:                       # one from before Group 70e says neither: what FCC knows stays
+                p["pc"] = pc
+                if files:
+                    p.pop("by_hand", None)
+                else:
+                    p["by_hand"] = True
+        if p != was:
             _save_printers()
 
 
 def goodbye(printer, pc=None):
     """A helper is taken off its PC (Group 70e.2): FCC forgets it, so Settings shows how to set a PC
-    up again, and its token is refused from now on. Answers whether FCC could save that."""
+    up again, and its token is refused from now on. A job it still had is one FCC is unsure of (it
+    was ended part-way, or its PC lost power before). Answers whether FCC could save that."""
     with _LOCK:
-        _ready("printers")
+        _ready("printers", "jobs")
         p = _printer(printer["id"])
         if p is None:
             return True
         where = _clean_pc(pc) or p.get("pc", "")
-        _retire(p, "removed")
-        p["token"] = _new_token()
-        p["token_at"] = _now()
+        _give_token(p, "removed", "removed")
         p.pop("pc", None)
-        _SEEN.pop(p["id"], None)
-        _HELPER_SAYS.pop(p["id"], None)
-        _HELPER_FILES.pop(p["id"], None)
+        left = [j for j in _JOBS if j["printer"] == p["id"] and j["state"] == "taken"]
+        for j in left:
+            j.update(state="unsure", words="Its helper was taken off its PC while it had the job, so FCC can't hear "
+                                           "whether it printed.")
+        if left:
+            _save_jobs()
         saved = _save_printers()
         _log(f"🖨️ The label helper was removed{f' from {state.esc(where)}' if where else ''}: labels for the label printer "
              f"“{state.esc(p['name'])}” wait until a PC is set up for it, from Settings.", "WARNING", "ffaa00")
@@ -756,7 +809,7 @@ def add_printer(name):
         while pid in ids:
             pid = "lp-" + secrets.token_hex(4)
         now = _now()
-        printer = {"id": pid, "name": name, "token": _new_token(), "made_at": now, "token_at": now}
+        printer = {"id": pid, "name": name, "token": _new_token(), "made_at": now, "token_at": now, "waits": "added"}
         _PRINTERS.append(printer)
         saved = _save_printers()
         _log(f"🖨️ Label printer “{state.esc(name)}” added. Settings, Label Printers says how to set up the PC it is "
@@ -791,10 +844,7 @@ def new_token(pid):
     with _LOCK:
         _ready("printers")
         p = _printer_or_refuse(pid)
-        _retire(p, "new_token")
-        p["token"] = _new_token()
-        p["token_at"] = _now()
-        _SEEN.pop(p["id"], None)
+        _give_token(p, "new_token", "new_token")
         saved = _save_printers()
         _log(f"🖨️ Label printer “{state.esc(p['name'])}” has a new token: its helper needs it, from "
              f"Settings, before it can print again.", "WARNING", "ffaa00")
@@ -2187,14 +2237,15 @@ def _one_size_for_the_driver(job, labels):
     return mine
 
 
-def hello(printer, says=""):
+def hello(printer, says="", look=False):
     """The helper of this printer says it is there, without taking a job: `says` is why
     its printer isn't ready ("it is off or unplugged"), '' when it is. Answers how many
-    jobs wait for it."""
+    jobs wait for it. `look`: only that, for one that isn't the helper."""
     with _LOCK:
         _ready("jobs")
-        _SEEN[printer["id"]] = _now()
-        _HELPER_SAYS[printer["id"]] = _clean_words(says)
+        if not look:
+            _SEEN[printer["id"]] = _now()
+            _HELPER_SAYS[printer["id"]] = _clean_words(says)
         _sweep()
         return sum(1 for j in _JOBS if j["printer"] == printer["id"] and j["state"] == "waiting")
 

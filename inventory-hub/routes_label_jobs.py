@@ -66,8 +66,9 @@ def _not_saved(saved):
             "restarts. The server log (hub.log) says why.")
 
 
-def _helper():
-    """The printer whose token the request carries, or Refused (401 / 403)."""
+def _helper(names_itself=False, look=False):
+    """The printer whose token the request carries, or Refused (401 / 403). `names_itself`: one of
+    the two asks that say which helper it is (`pc`, `files`). `look`: not the helper that runs."""
     auth = request.headers.get('Authorization', '')
     token = auth[7:].strip() if auth[:7].lower() == 'bearer ' else ''
     if not token:
@@ -77,8 +78,8 @@ def _helper():
     printer = label_jobs.printer_for_token(token)
     if printer is None:
         raise label_jobs.Refused('bad_token', _why_refused(label_jobs.refused_token(token)), 403)
-    body = _body()
-    label_jobs.heard(printer, body.get('pc'), body.get('files'))
+    if not look:
+        label_jobs.heard(printer, _body() if names_itself else None)
     return printer
 
 
@@ -140,15 +141,17 @@ def _sentence(words):
 @app.route('/api/label_printers', methods=['GET'])
 def api_label_printers():
     """The label printers, each with its token, when its helper last asked, the PC it runs on and
-    the address of its set-up (`set_up`, a path of this FCC), and which of the helper's files
-    this FCC hands out (`helper_files`, '' when it can't read them)."""
+    the address of its set-up (`set_up`, a path of this FCC); which of the helper's files this FCC
+    hands out (`helper_files`, '' when it can't read them); and the address the set-up is told
+    (`address`, null when FCC can't tell it): behind a proxy that hides it, another than the
+    page's own."""
     try:
         got = label_jobs.printers(with_tokens=True)
     except label_jobs.Refused as e:
         return _refused(e)
     for p in got:
         p["set_up"] = "/label-helper/" + label_helper_files.address(p, got)
-    return _answer(printers=got, helper_files=label_helper_files.version())
+    return _answer(printers=got, helper_files=label_helper_files.version(), address=_own_address())
 
 
 @app.route('/api/label_printers', methods=['POST'])
@@ -199,6 +202,16 @@ def _script(words):
     return Response(words, mimetype='text/plain')
 
 
+def _own_address():
+    """FCC's address as this request asked it, or None when it isn't plainly one."""
+    # Behind a proxy that speaks https to the person, FCC itself is asked over http; two proxies each
+    # add theirs ("https, http"), the person's first. The Host as it was sent: Werkzeug's own
+    # reading of it is '' for a name with an underscore (my_nas).
+    said = request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip().lower()
+    return label_helper_files.fcc_address('https' if said == 'https' else request.scheme,
+                                          request.headers.get('Host', '').strip())
+
+
 def _set_up_for(which):
     """(printer, FCC's address as it was asked, the address of this printer's text), or
     Refused / label_helper_files.Missing in words."""
@@ -207,10 +220,7 @@ def _set_up_for(which):
     if printer is None:
         raise label_jobs.Refused('no_printer', "FCC has no such label printer any more: open its Settings, Label "
                                                "Printers, and copy the line shown there.", 404)
-    # Behind a proxy that speaks https to the person, FCC itself is asked over http. The Host as it
-    # was sent: Werkzeug's own reading of it is '' for a name with an underscore (my_nas).
-    scheme = 'https' if request.headers.get('X-Forwarded-Proto', '').strip().lower() == 'https' else request.scheme
-    fcc = label_helper_files.fcc_address(scheme, request.headers.get('Host', '').strip())
+    fcc = _own_address()
     if fcc is None:
         raise label_jobs.Refused('bad_address', "FCC couldn't tell its own address from this request, so it can't "
                                                 "hand out the set-up.", 400)
@@ -389,7 +399,7 @@ def api_label_jobs_next():
     words for Settings, as a hello does (`printer_ok`, `printer_says`). With {"helper": 2}
     as well (Group 70b.7) it gets the pictures one at a time instead (_take_job)."""
     try:
-        printer = _helper()
+        printer = _helper(names_itself=True)
         return _take_job(printer, _body())
     except label_jobs.Refused as e:
         return _refused(e)
@@ -484,19 +494,23 @@ def api_label_jobs_hello():
     """A helper says it is there without taking a job: {printer_says: why its printer
     isn't ready, or ''}. Settings shows it beside the printer. Answers how many jobs wait.
     A go-between that sends the printer's own commands may send `printer_status` (its 32
-    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`."""
+    bytes as hex) instead: FCC words it, and answers `printer_ok` and `printer_says`.
+    `look: true` asks the same without being the helper that runs (the set-up, asking whose
+    helper it found; a check by hand): FCC keeps nothing of it (the review of Group 70e:
+    Settings said "Its helper is running" for a minute after each)."""
+    body = _body()
+    look = body.get('look') is True
     try:
-        printer = _helper()
+        printer = _helper(names_itself=True, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
-    body = _body()
     says = body.get('printer_says')
     says = says if isinstance(says, str) else ""
     said = _status_said(body)
     if said is not None and not said[0]:
         says = said[1]
     try:
-        waiting = label_jobs.hello(printer, says)
+        waiting = label_jobs.hello(printer, says, look=look)
     except label_jobs.Refused as e:
         return _refused(e)
     extra = {} if said is None else {"printer_ok": said[0] and not says.strip(), "printer_says": says.strip()}

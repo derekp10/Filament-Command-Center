@@ -4,7 +4,7 @@ printer is plugged into (static/js/modules/inv_label_print.js).
 Derek's pick of 2026-12-24, of the two ways drawn for him: "I'd say go with a first, the powershell,
 methiod, but if people aren't ok with that (a lot of malware happens this way.), the file mentiod is
 below available." So: the line to paste first, the file below it, and what it runs to be read. The
-token is only for a set-up by hand. A printer turns green by itself once its PC is set up.
+token is only for a manual set-up. A printer turns green by itself once its PC is set up.
 
 Hermetic: the real module and Settings' real markup on print_queue_page_harness.py's page, opened at
 an address of its own (http://fcc.example:8000, answered in the browser), since the line is made of
@@ -23,10 +23,11 @@ LINE = f"irm {FCC}/label-helper/workshop | iex"
 
 def _p(pid, name, **more):
     return {"id": pid, "name": name, "token": f"tok-{pid}", "made_at": 1, "seen_at": None, "helper_says": "", "pc": "",
-            "files": None, "set_up": f"/label-helper/{name.lower()}", **more}
+            "files": None, "set_up": f"/label-helper/{name.lower()}", "waits": "", "by_hand": False, "token_at": 1, **more}
 
 
-NEW = _p("p2", "Workshop")
+NEW = _p("p2", "Workshop", waits="added")
+SHOP = dict(NEW, waits="", pc="SHOP-PC", seen_at=999, files="aaa")     # its set-up is done
 UP = _p("p1", "Den", pc="DEN-PC", seen_at=999, files="aaa")
 
 
@@ -87,15 +88,23 @@ def test_a_printer_with_no_pc_set_up_shows_the_line_first_and_the_file_below(car
     assert _row(page).locator("[data-lps-line]").inner_text() == LINE
     assert steps.nth(1).inner_text().endswith("Open the Start menu, type PowerShell and press Enter. Right-click in its window to paste "
                                               "the line, then press Enter.")
-    assert steps.nth(2).inner_text().endswith("Done: the label icon shows by the clock, and this turns green.")
+    # Derek, 2026-12-25, of this card: "The PowerShell method requires you to download files already and then have them
+    # in the right spot." It needs none, and says so.
+    assert steps.nth(2).inner_text().endswith("The line does the rest: it downloads the label helper from this FCC, installs it and connects "
+                                              "it to this printer. The label icon shows by the clock, and this turns green.")
     assert "A lot of malware arrives as a line to paste, so read this one first if you like." in _row(page).inner_text()
-    assert _buttons(page) == ["⬇️ Download it as a file instead", "📄 Read what it runs", "Set it up by hand…", "Remove…"]
+    assert _buttons(page) == ["⬇️ Download it as a file instead", "📄 Read what it runs", "Manual set-up…", "Remove…"]
     # A printer that prints already shows none of it, and its token to nobody.
     assert _state(page, "p1") == "✓ Its helper is running on DEN-PC, and the label printer is on."
     assert _row(page, "p1").locator(".fcc-lps-step").count() == 0
-    assert _buttons(page, "p1") == ["Set up another PC…", "Set it up by hand…", "Remove…"]
+    assert _buttons(page, "p1") == ["Set up its PC…", "Manual set-up…", "Remove…"]
     assert "tok-p" not in page.locator(LPS).inner_text()
     _press(page, "hand")
+    # The other way, and it ends in the same icon (Derek: "does this by hand method also start up the TSR").
+    hand = " ".join(_row(page).locator("[data-lps-hand]").inner_text().split())
+    assert hand.startswith("For what the set-up doesn't do, such as two label printers on one PC: you put the helper's files there yourself. ")
+    assert "then double-click FCC label helper.cmd: the same label icon shows by the clock." in hand
+    assert "Hide manual set-up" in _buttons(page)
     _press(page, "move", "p1")
     assert contrast_offenders(page.locator("#configModal")) == []
     no_errors(page)
@@ -130,6 +139,7 @@ def test_the_file_instead_and_back_again(card):
     _press(page, "way_file")
     text = _row(page).inner_text()
     assert "If the browser asks about the file, choose Keep." in text and "press More info, then Run anyway." in text
+    assert "The file does the rest: it downloads the label helper from this FCC, installs it and connects it to this printer." in text
     assert _row(page).locator("[data-lps-line]").count() == 0 and page.evaluate("window.__got") == []
     assert _buttons(page)[0] == "📋 Paste a line into PowerShell instead" and _focus(page) == "file"
     page.wait_for_timeout(750)                      # a double click's second press downloads nothing
@@ -167,16 +177,16 @@ def test_it_turns_green_by_itself_once_its_pc_is_set_up(card):
     page = card
     _settings(page, [UP, NEW])
     _row(page).locator('[data-lps-act="copy_line"]').focus()
-    _fcc_has(page, [UP, dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa")])
+    _fcc_has(page, [UP, SHOP])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="ok"]')
     assert _state(page) == "✓ Its helper is running on SHOP-PC, and the label printer is on."
     assert _notice(page, "SHOP-PC") == "SHOP-PC is set up: the Workshop printer's helper runs there now."
     assert _row(page).locator(".fcc-lps-step").count() == 0
     assert _focus(page) == "move", "the button it was on is gone: the keyboard stays on this printer"
     # Its label printer goes off: said in place.
-    _fcc_has(page, [UP, dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa", helper_says="it is off or unplugged")])
+    _fcc_has(page, [UP, dict(SHOP, helper_says="it is off or unplugged")])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="warn"]')
-    assert _state(page) == "⚠️ Its helper says the printer isn't ready: it is off or unplugged. The labels wait until it is."
+    assert _state(page) == "⚠️ Its helper on SHOP-PC says the printer isn't ready: it is off or unplugged. The labels wait until it is."
     no_errors(page)
 
 
@@ -188,7 +198,7 @@ def test_a_change_never_takes_what_a_person_is_typing(card):
     page.locator(LPS + " [data-lps-new]").fill("Gara")
     name.focus()
     page.evaluate("() => document.activeElement.setSelectionRange(4, 4)")
-    _fcc_has(page, [dict(UP, pc="", seen_at=None, files=None), NEW])
+    _fcc_has(page, [dict(UP, pc="", seen_at=None, files=None, waits="removed"), NEW])
     page.wait_for_selector(f'{LPS} [data-lps-id="p1"][data-lps-kind="new"]')
     assert name.input_value() == "Work bench" and page.locator(LPS + " [data-lps-new]").input_value() == "Gara"
     assert _row(page).locator('[data-lps-act="rename"]').is_enabled()
@@ -220,22 +230,25 @@ def test_nothing_is_read_once_settings_is_closed(card):
     assert len(reqs(page, "GET", "/api/label_printers")) == before
 
 
-def test_a_read_that_fails_leaves_the_card_as_it_is(card):
+def test_a_read_that_fails_leaves_the_steps_and_says_so(card):
     page = card
     _settings(page, [NEW])
     page.evaluate("() => { window.__was = window.__ans.printers; window.__ans.printers = { network: true }; }")
     before = len(reqs(page, "GET", "/api/label_printers"))
     page.wait_for_function("(n) => window.__req.filter((r) => r.u === '/api/label_printers').length > n + 1", arg=before)
     assert _row(page).locator("[data-lps-line]").inner_text() == LINE
+    stale = page.locator(LPS + " [data-lps-stale]")
+    assert stale.is_visible() and stale.inner_text() == "FCC didn't answer just now, so this may be out of date."
     page.evaluate("() => { window.__ans.printers = window.__was; }")
-    _fcc_has(page, [dict(NEW, pc="SHOP-PC", seen_at=999, files="aaa")])
+    _fcc_has(page, [SHOP])
     page.wait_for_selector(f'{LPS} [data-lps-id="p2"][data-lps-kind="ok"]')
+    assert not stale.is_visible()
 
 
 @pytest.mark.parametrize("printer,words", [
     (dict(UP, files="old"), "FCC has a newer helper: on DEN-PC, right-click its label icon by the clock and choose Update it."),
-    (dict(UP, pc="", files=""), "It is an older helper, which runs in a window of its own. Set its PC up again from here for the one with an "
-                                "icon by the clock."),
+    (dict(UP, pc="", files=""), "It is an older helper, which runs in a window of its own. Press Set up its PC… for the one with an icon by "
+                                "the clock."),
     (dict(UP, files=""), ""),                       # put there by hand: it can't be updated from its icon
     (UP, ""),
 ])
