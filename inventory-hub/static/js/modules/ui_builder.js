@@ -275,9 +275,7 @@ const SpoolCardBuilder = {
             actionTarget = `handleSlotInteraction(${options.slotNum})`;
             
             const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
-            // "#303 [Legacy: 142]" (getRichInfo's line1): with no room for it on one line it
-            // breaks before the bracket.
-            const numberHTML = `#${item.id}${info.legacy ? ` <span class="fcc-tile-legacy">[Legacy: ${esc(info.legacy)}]</span>` : ''}`;
+            const numberHTML = `#${item.id}${info.legacy ? ` [Legacy: ${esc(info.legacy)}]` : ''}`;     // getRichInfo's line1
             
             if (item.is_ghost) {
                 // Small variant of deployed block (Return block)
@@ -595,7 +593,7 @@ const SpoolCardBuilder = {
 
                     <!-- Row 3: Metrics (Weight) -->
                     <div class="d-flex justify-content-between align-items-center mt-auto pt-1 w-100 ps-1">
-                         <div class="d-flex flex-column gap-1 fcc-card-old-number">
+                         <div class="d-flex flex-column gap-1">
                             ${archivedBadgeHTML}
                             <div class="fcc-subtext">${!isFil && info.legacy ? `Legacy: ${esc(info.legacy)}` : ''}</div>
                          </div>

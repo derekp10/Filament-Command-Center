@@ -122,13 +122,14 @@ def test_a_pick_from_the_fields_list_is_whole(wiz):
     assert _chips(wiz)[-1] == [ODD, ODD + " ×"]
 
 
-def test_a_material_from_the_list_is_whole(wiz):
+@pytest.mark.parametrize("pick", ["click", "enter"])
+def test_a_material_from_the_list_is_whole(wiz, pick):
     """The Material field's list of the materials on record had the same unescaped
     text, and its pick passed the name as a JS string inside the handler's attribute
     (only a ' was escaped). RED on the base: the option drew `<b>`, and the quote
     ended the handler's attribute, so the rest of the handler showed as the
-    option's text."""
-    odd_material = 'PLA "Odd" <b>X</b> & Co'
+    option's text. With Enter its two spaces came back as one: read as drawn (Group 71)."""
+    odd_material = 'PLA  "Odd" <b>X</b> & Co'
     wiz.evaluate("(m) => { window.__answers['/api/filaments'] = { success: true, filaments: ["
                  "{ id: 3, material: m, name: 'Red' }, { id: 4, material: 'PETG', name: 'Blue' }] }; }",
                  odd_material)
@@ -138,7 +139,15 @@ def test_a_material_from_the_list_is_whole(wiz):
     assert options.count() == 2
     option = options.nth(1)                             # sorted: PETG, then PLA ...
     assert option.evaluate("(o) => [o.textContent, o.querySelectorAll('b').length]") == [odd_material, 0]
-    option.dispatch_event("mousedown")
+    if pick == "click":
+        option.dispatch_event("mousedown")
+    else:
+        wiz.evaluate("""() => {
+            for (let e = document.getElementById('dropdown-material'); e !== document.body; e = e.parentElement) e.style.display = 'block';
+            const box = document.getElementById('wiz-fil-material');
+            box.value = 'odd';
+            window.wizardMaterialFilter();
+            window.wizardMaterialKeydown(new KeyboardEvent('keydown', { key: 'Enter' })); }""")
     assert wiz.locator("#wiz-fil-material").input_value() == odd_material
 
 

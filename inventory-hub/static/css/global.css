@@ -1403,13 +1403,11 @@ body {
 
 /* An old label's number can be long with no space in it (Spoolman's own import writes one):
    it wraps in its own room, and the weight beside it stays on the card (Group 71). */
-.fcc-card-old-number { min-width: 0; }
 .fcc-subtext, .text-line-1 { overflow-wrap: anywhere; }
-.fcc-tile-legacy { display: inline-block; max-width: 100%; }
 /* A DEPLOYED tile's number, in the middle of what its weight leaves it, the weight at the
-   right (it floated there, and fell into the next line when the number took its room). */
-.fcc-tile-number-row { display: flex; align-items: baseline; }
-.fcc-tile-number { flex: 1 1 0; min-width: 0; }
+   right: under the number when one line can't hold both. */
+.fcc-tile-number-row { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; }
+.fcc-tile-number { flex: auto; }
 .fcc-tile-weight { flex: none; white-space: nowrap; }
 
 .fcc-subtext {

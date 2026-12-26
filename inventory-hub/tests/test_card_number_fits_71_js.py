@@ -100,10 +100,12 @@ TILES = [("standard", 265), ("standard", 245), ("large", 277), ("large", 237), (
 @pytest.mark.parametrize("size, width", TILES)
 def test_a_deployed_tiles_weight_stays_beside_its_number(cards, size, width):
     """RED on the change's own code at Large 237 px and at Extra Large: "Prusament ⚖️ [1000g]
-    / PLA"."""
+    / PLA". And RED on 4e6b4e9d at Extra Large: the number took three lines beside the weight
+    ("#303", "[Legacy:", "142]"); with no room for both on one line, the weight goes under it."""
     cards.evaluate("(s) => document.documentElement.setAttribute('data-fcc-text-size', s)", size)
     got = cards.evaluate(DRAW, ["loc_grid", {"slotNum": 2, "locId": "BOX-1"}, DEPLOYED, "142", width])
     assert got["beside"] is True and "#303 [Legacy: 142]" in got["says"] and "⚖️ [1000g]" in got["says"], got
+    assert got["lines"] <= 2, got
     none = cards.evaluate(DRAW, ["loc_grid", {"slotNum": 2, "locId": "BOX-1"}, DEPLOYED, "", width])
     assert none["beside"] is True and none["lines"] == 1 and "Legacy" not in none["says"], none
 
