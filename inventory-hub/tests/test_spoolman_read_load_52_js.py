@@ -173,7 +173,8 @@ def test_the_backlog_button_takes_the_heartbeats_count_and_polls_only_while_open
     read Spoolman); the window polls only while it is open, and a refresh that
     fails keeps its rows and says so (it used to replace them with the error,
     and the next good answer, matching the last hash, never redrew them)."""
-    res = run(tmp_path, ["inv_backlog.js"], BACKLOG)
+    # ui_builder.js: a row's Mark Printed names its type through SpoolCardBuilder.jsArg (71.2).
+    res = run(tmp_path, ["ui_builder.js", "inv_backlog.js"], BACKLOG)
     # PIN UPDATED DELIBERATELY (Group 57 review, round 2): a count a later read
     # couldn't refresh keeps its number, now marked stale as the ⚠️ Low stock
     # count is (a "?" that takes no room, a dashed border, the words saying
