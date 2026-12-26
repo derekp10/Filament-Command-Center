@@ -193,6 +193,41 @@ def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window):
 
 # --- the group headings ------------------------------------------------------------------
 
+def test_a_nudge_of_the_mouse_leaves_the_arrows_pick_in_the_feeds_list(window):
+    """The list opens under a mouse at rest, the arrows light a row, and a hand laid on the mouse
+    moves it a pixel. RED on 4e6b4e9d: Enter bound the slot to the row under the mouse."""
+    window.set_viewport_size({"width": 1600, "height": 1000})
+    window.evaluate("""() => {
+        window.__printers = { XL: [0, 1, 2, 3].map((n) => ({ location_id: 'XL-' + (n + 1), position: n })) };
+        window.renderFeedsSection({ LocationID: 'Bin 2', Type: 'Dryer Box', 'Max Spools': '4' }); }""")
+    window.wait_for_selector("#feeds-rows .feeds-combo-input", state="attached")
+    window.evaluate("""() => { document.getElementById('feeds-body').style.display = 'block';
+        document.getElementById('manage-feeds-section').style.cssText = 'display:block;position:fixed;left:500px;top:215px;width:600px;z-index:5'; }""")
+    box = window.locator("#feeds-rows .feeds-combo-input").first
+    rows = window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item")
+    middle = lambda n: (lambda b: (b["x"] + 200, b["y"] + b["height"] / 2))(rows.nth(n).bounding_box())
+    lit = "() => (document.querySelector('.feeds-combo-item.kb-active') || { dataset: {} }).dataset.value"
+    box.focus()
+    at = middle(4)
+    box.press("Escape")
+    window.mouse.move(*at)
+    box.focus()
+    window.wait_for_timeout(150)
+    for _ in range(2):
+        window.keyboard.press("ArrowDown")
+    picked = window.evaluate(lit)
+    assert picked not in ("XL-4", None)
+    window.mouse.move(at[0] + 1, at[1])
+    window.wait_for_timeout(100)
+    assert window.evaluate(lit) == picked
+    window.mouse.move(*middle(3))
+    assert window.evaluate(lit) == "XL-3"                         # onto another row: the mouse's
+    window.keyboard.press("ArrowUp")
+    window.mouse.move(*(v + 1 for v in middle(3)))
+    window.keyboard.press("Enter")
+    assert window.locator("#feeds-rows .feeds-select").first.input_value() == "XL-2"
+
+
 def test_a_groups_icon_comes_from_its_rows_type(window):
     """RCOI's own heads under 🖨️ whatever their ids say; a box and a shelf whose ids hold
     XL and CORE, and a place FCC has no row for, under 📦."""

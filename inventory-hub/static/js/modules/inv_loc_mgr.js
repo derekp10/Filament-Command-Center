@@ -675,9 +675,9 @@ const _comboHydrate = (slot, printers) => {
                  style="cursor:pointer; font-size:1rem;">${esc(o.label)}</div>`).join('');
         Array.from(list.querySelectorAll('.feeds-combo-item')).forEach(el => {
             el.addEventListener('click', () => pick(el.dataset.value, el.innerText));
-            // A move of the mouse, not its coming onto the row: the browser says that too when a
-            // toast over the list goes, and the arrows' pick was lost (Group 71's review).
-            el.addEventListener('mousemove', () => { clearKb(); el.classList.add('kb-active'); });
+            el.addEventListener('mouseenter', (e) => {
+                if (window.fccMouseMoved(e)) { clearKb(); el.classList.add('kb-active'); }
+            });
         });
         if (!matches.length) {
             list.innerHTML = '<div class="text-warning px-3 py-2 small">No matches</div>';

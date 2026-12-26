@@ -543,22 +543,48 @@ def test_force_locations_list_opens_on_the_spools_place_whatever_its_case(detail
     assert _moved_to(details) == [(57, BOX2)]
 
 
-def test_a_toast_that_goes_leaves_the_arrows_pick_in_force_locations_list(details):
-    """As a toast over the list goes, the browser says the mouse has come onto the row under
-    it. RED on 6e55881c: the arrows' pick was cleared, and Enter did nothing. A move of the
-    mouse still clears it."""
+LIT = "() => (document.querySelector('.swal-loc-item.kb-active') || { dataset: {} }).dataset.id"
+
+
+def _middle_of(page, row):
+    b = page.locator(".swal-loc-item").nth(row).bounding_box()
+    return b["x"] + 40, b["y"] + b["height"] / 2
+
+
+@pytest.mark.parametrize("comes", ["nudge", "toast", "scroll"])
+def test_the_arrows_pick_in_force_locations_list_stays_while_the_mouse_rests(details, comes):
+    """The list opens under a mouse at rest, and the arrows light another row. RED: a hand laid on
+    the mouse moves it a pixel (4e6b4e9d), or a toast over the list goes, and the browser says the
+    mouse has come onto the row under it (6e55881c): each cleared the pick, and Enter did nothing.
+    The arrows scroll the list, and the browser says so too: each time they began again at the top
+    of the list (03e6524b)."""
+    details.evaluate("""() => { window.__answers['/api/locations'] = window.__answers['/api/locations'].concat(
+        Array.from({ length: 40 }, (_, n) => ({ LocationID: 'BIN-' + (n + 10), Name: 'Bin', Type: 'Shelf' }))); }""")
     _force_location(details)
-    lit = "() => (document.querySelector('.swal-loc-item.kb-active') || { dataset: {} }).dataset.id"
-    for _ in range(2):
+    x, y = _middle_of(details, 2)
+    details.evaluate("() => { window.Swal.close(); }")
+    details.mouse.move(x, y)
+    _force_location(details)
+    details.wait_for_timeout(150)                                   # the browser's own word that it is over the list
+    if comes == "toast":
+        details.evaluate("""() => { const t = document.createElement('div'); t.id = 'over'; document.body.appendChild(t);
+            t.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#400'; }""")
+        details.wait_for_timeout(150)
+    presses = 25 if comes == "scroll" else 2
+    for _ in range(presses):
         details.locator("#swal-override-search").press("ArrowDown")
-    picked = details.evaluate(lit)
-    assert picked
-    over = "(type) => document.querySelectorAll('.swal-loc-item')[2].dispatchEvent(new MouseEvent(type, { bubbles: true }))"
-    for type_ in ("mouseover", "mouseenter"):
-        details.evaluate(over, type_)
-    assert details.evaluate(lit) == picked
-    details.evaluate(over, "mousemove")
-    assert details.evaluate(lit) is None
+        details.wait_for_timeout(20 if comes == "scroll" else 0)
+    picked = details.locator(".swal-loc-item").nth(presses - 1).get_attribute("data-id")
+    assert details.evaluate(LIT) == picked
+    if comes == "toast":
+        details.evaluate("() => { document.getElementById('over').remove(); }")
+    elif comes == "nudge":
+        details.mouse.move(x + 1, y)
+    details.wait_for_timeout(250)
+    assert details.evaluate(LIT) == picked
+    details.mouse.move(*_middle_of(details, details.locator(".swal-loc-item").evaluate_all(
+        "(rows, [x, y]) => rows.indexOf(document.elementFromPoint(x, y).closest('.swal-loc-item')) - 1", [x, y])))
+    assert details.evaluate(LIT) is None                            # onto another row: the pick is the mouse's
 
 
 @pytest.mark.parametrize("place", ["SHELF-1", "BIN  2", BOX2])

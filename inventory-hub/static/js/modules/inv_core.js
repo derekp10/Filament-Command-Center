@@ -307,6 +307,17 @@ const armedClick = (fn, ms) => {
 };
 window.armedClick = armedClick;
 
+// Whether the mouse itself moved to where a mouseenter says it is. A browser says it too when the
+// page moves under a mouse at rest (a toast over a list goes, the arrows scroll the list), and the
+// arrows lost their pick to the row under it (Group 71's review).
+(() => {
+    let at = '';
+    const spot = (e) => `${e.screenX},${e.screenY}`;
+    window.fccMouseMoved = (e) => spot(e) !== at;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    document.addEventListener('mousemove', (e) => { at = spot(e); }, true);
+})();
+
 // --- THE SECOND PRESS AFTER A WINDOW CLOSES UNDER THE POINTER (Group 62.3) ---
 // window.fccShieldNextPress(): called as a press closes the window it was on (the Print
 // Queue's 📄 Send), so the second press of that double click, which would land on

@@ -1329,9 +1329,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                             if (confirmShowing()) return; // don't commit while the cancel-confirm overlay is up
                             Swal.clickConfirm();
                         });
-                        // A move, not the mouse's coming onto the row, which the browser says too
-                        // when a toast over the list goes (Group 71's review).
-                        item.addEventListener('mousemove', () => {
+                        item.addEventListener('mouseenter', (e) => {
+                            if (!window.fccMouseMoved(e)) return;
                             clearKbHighlight();
                             if(hiddenInput.value !== item.getAttribute('data-id')) item.style.background = '#222';
                         });
