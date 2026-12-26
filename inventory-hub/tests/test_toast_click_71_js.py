@@ -655,6 +655,23 @@ def test_a_click_where_a_toast_stood_until_a_moment_ago_clears_it(board, wait, c
         assert up(board) == ["Two"] and "page click" in heard(board)
 
 
+def test_a_click_where_a_toast_stood_ticks_no_box_that_lies_there_now(board):
+    """What a browser does with a click by itself (a box ticked, a link followed) isn't heard, so
+    stopping the click didn't stop it. RED on cd09bf02: the toast was cleared and the box ticked."""
+    toast(board, "One")
+    toast(board, "Two")
+    at = middle_of(board, "Two")
+    board.evaluate("""([x, y]) => { const b = document.createElement('input'); b.type = 'checkbox'; b.id = 'tick';
+        b.style.cssText = `position:fixed;left:${x - 40}px;top:${y - 40}px;width:80px;height:80px;margin:0`;
+        document.body.appendChild(b); }""", list(at))
+    press(board, middle_of(board, "One"))
+    gone(board, "One")
+    moved(board)
+    assert at_point(board, at) == "tick"
+    press(board, at)
+    assert (up(board), board.evaluate("document.getElementById('tick').checked")) == ([], False)
+
+
 def test_two_toasts_tapped_one_after_the_other_are_both_cleared(_isolated_chromium):
     context = _isolated_chromium.new_context(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
     context.route("**/*", lambda route: route.abort())

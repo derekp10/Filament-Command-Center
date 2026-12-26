@@ -2432,7 +2432,8 @@ const _pressOnPage = (on) => {
         document.addEventListener(type, (e) => {
             const press = _toastPress;
             if (!press || (type === 'click' && !e.detail)) return;      // a click from a key or from code: no press
-            if (type === 'mousedown') e.preventDefault();
+            // What the browser does by itself: the keyboard moved, a box ticked, a link followed.
+            if (type === 'mousedown' || type === 'click') e.preventDefault();
             e.stopImmediatePropagation();
             // Over with its click and its dblclick, which come in the same turn as its mouseup.
             if (type === 'mouseup') setTimeout(() => { if (_toastPress === press) _toastPress = null; }, 0);
