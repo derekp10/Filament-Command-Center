@@ -327,6 +327,7 @@ from print_deduct import (  # noqa: E402,F401
 # live in routes_config_attrs.py.
 from routes_config_attrs import (  # noqa: E402,F401
     api_get_config, api_put_config, api_config_export, api_config_import,
+    api_type_badges, api_type_badge_set,  # Group 71.5: the location badges' colors
     api_filament_attributes_report, api_filament_attributes_bulk_set,
     api_filament_attributes_add_choice, api_filament_attributes_remove_choice,
     api_filament_attributes_sweep_unused, api_filament_attributes_unhide_choice,

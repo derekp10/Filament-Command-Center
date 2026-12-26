@@ -1,0 +1,214 @@
+"""The color of each kind of location's badge, picked in Settings (type_badges.py; Group 71.5).
+
+Derek, 2026-12-26: "maybe these colors should be customizable in settings, maybe?" ... "we should
+go ahead and just incorporate the color thing in settings in this round too". config.json's
+type_badge_colors holds the picked ones only; every toolhead Type shares one, and so do a room
+and a virtual room; /api/locations (the heartbeat's locations too) carries a row's color as its
+TypeColor, so every browser draws it with the row.
+
+On the real routes, over made-up places and a config in memory (nothing is written to disk). No
+Spoolman, no printer, no browser: offline.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import app as app_module  # noqa: E402
+import config_loader  # noqa: E402
+import locations_db  # noqa: E402
+import routes_state_pulse  # noqa: E402
+import spoolman_api  # noqa: E402
+import state  # noqa: E402
+import type_badges  # noqa: E402
+
+
+def _row(lid, type_, **more):
+    return dict({"LocationID": lid, "Name": lid, "Type": type_, "Max Spools": "1", "parent_id": None}, **more)
+
+
+ROWS = [
+    _row("PRINTER-1", "Printer"),
+    _row("HEAD-1", "Tool Head"), _row("HEAD-2", "MMU Slot"), _row("HEAD-3", "No MMU Direct Load"),
+    _row("BOX-1", "Dryer Box", **{"Max Spools": "4"}), _row("BOX-2", "Dryer Box"),
+    _row("ROOM-1", "Room"), _row("ZONE-1", "Virtual Room"),
+    _row("BIN-1", "Parts <b>Bin</b>"), _row("BIN-2", "parts <B>bin</B>"),
+    _row("A-1", "Attic"), _row("NONE-1", ""),
+]
+
+
+@pytest.fixture
+def fcc(monkeypatch):
+    """FCC over ROWS and a config in memory: `rows` and `cfg` may be changed by a test, `written`
+    holds each write asked for, `log` the Activity Log's lines, `writes(ok, err)` decides how the
+    next writes end."""
+    rows = [dict(r) for r in ROWS]
+    cfg, written, log = {"other": 1}, [], []
+    ends = {"with": (True, None), "slow": 0}
+
+    def write(changes):
+        written.append({k: dict(v) if isinstance(v, dict) else v for k, v in changes.items()})
+        time.sleep(ends["slow"])
+        if ends["with"][0]:
+            cfg.update(changes)
+        return ends["with"]
+
+    monkeypatch.setattr(config_loader, "_write_merged_config", write)
+    monkeypatch.setattr(config_loader, "load_config", lambda: dict(cfg))
+    monkeypatch.setattr(locations_db, "load_locations_list", lambda: [dict(r) for r in rows])
+    monkeypatch.setattr(locations_db, "last_read_failed", lambda: False)
+    monkeypatch.setattr(spoolman_api, "get_all_locations", lambda: [])
+    monkeypatch.setattr(spoolman_api, "read_spool_list", lambda allow_archived=False: ([], None))
+    monkeypatch.setattr(state, "add_log_entry", lambda msg, category="INFO", *a, **k: log.append((category, msg)))
+    client = app_module.app.test_client()
+    return SimpleNamespace(rows=rows, cfg=cfg, written=written, log=log, ends=ends, client=client,
+                           get=lambda: client.get("/api/type_badges"),
+                           pick=lambda kind, color: client.post("/api/type_badges", json={"kind": kind, "color": color}))
+
+
+def _colors(fcc):
+    """{LocationID: TypeColor} of the rows /api/locations answers with one."""
+    return {r["LocationID"]: r["TypeColor"] for r in fcc.client.get("/api/locations").get_json() if "TypeColor" in r}
+
+
+def test_the_list_is_the_persons_kinds_the_toolheads_and_the_rooms_as_one_each(fcc):
+    r = fcc.get()
+    assert r.status_code == 200 and r.get_json() == {"success": True, "kinds": [
+        {"kind": "Printer", "types": ["Printer"], "count": 1, "color": None},
+        {"kind": "Tool Head", "types": ["Tool Head", "MMU Slot", "No MMU Direct Load"], "count": 3, "color": None},
+        {"kind": "Dryer Box", "types": ["Dryer Box"], "count": 2, "color": None},
+        {"kind": "Room", "types": ["Room", "Virtual Room"], "count": 2, "color": None},
+        {"kind": "Attic", "types": ["Attic"], "count": 1, "color": None},
+        # A person's own Type is one, whatever its case, as in the location editor's Type list.
+        {"kind": "Parts <b>Bin</b>", "types": ["Parts <b>Bin</b>", "parts <B>bin</B>"], "count": 2, "color": None}]}
+
+
+@pytest.mark.parametrize("kind, wear_it", [
+    ("Printer", ["PRINTER-1"]), ("Tool Head", ["HEAD-1", "HEAD-2", "HEAD-3"]), ("MMU Slot", ["HEAD-1", "HEAD-2", "HEAD-3"]),
+    ("Virtual Room", ["ROOM-1", "ZONE-1"]), ("dryer  box", ["BOX-1", "BOX-2"]), ("PARTS <b>bin</b>", ["BIN-1", "BIN-2"])])
+def test_a_picked_color_is_on_every_row_of_its_kind_and_on_no_other(fcc, kind, wear_it):
+    assert _colors(fcc) == {}
+    r = fcc.pick(kind, "#3D2C66")
+    assert r.status_code == 200 and r.get_json()["success"] is True
+    assert _colors(fcc) == {lid: "#3d2c66" for lid in wear_it}
+    assert [k["color"] for k in r.get_json()["kinds"] if k["color"]] == ["#3d2c66"]
+    assert list(fcc.cfg["type_badge_colors"].values()) == ["#3d2c66"] and fcc.cfg["other"] == 1
+    # The heartbeat's rows are the same ones.
+    beat = routes_state_pulse._pulse_section_locations
+    with app_module.app.app_context():
+        assert {r["LocationID"] for r in beat() if r.get("TypeColor") == "#3d2c66"} == set(wear_it)
+
+
+def test_picking_again_replaces_it_and_the_default_takes_it_off(fcc):
+    fcc.pick("Room", "#111111")
+    fcc.pick("MMU Slot", "#222222")
+    fcc.pick("Room", "#333333")
+    assert fcc.cfg["type_badge_colors"] == {"Room": "#333333", "Tool Head": "#222222"}
+    assert fcc.pick("Room", None).get_json()["kinds"][3]["color"] is None
+    assert fcc.cfg["type_badge_colors"] == {"Tool Head": "#222222"}
+    assert _colors(fcc) == {"HEAD-1": "#222222", "HEAD-2": "#222222", "HEAD-3": "#222222"}
+    # The color it has already, and the default it has already, write nothing.
+    n = len(fcc.written)
+    assert fcc.pick("Tool Head", "#222222").status_code == fcc.pick("Attic", None).status_code == 200
+    assert len(fcc.written) == n
+
+
+def test_a_kind_nobody_has_any_more_stays_listed_while_it_has_a_color(fcc):
+    """So its color can still be taken off."""
+    fcc.pick("Attic", "#123456")
+    fcc.rows[:] = [r for r in fcc.rows if r["Type"] != "Attic"]
+    assert {"kind": "Attic", "types": ["Attic"], "count": 0, "color": "#123456"} in fcc.get().get_json()["kinds"]
+    fcc.pick("Attic", None)
+    assert "Attic" not in [k["kind"] for k in fcc.get().get_json()["kinds"]]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"kind": "Room"}, {"color": "#123456"}, {"kind": "", "color": "#123456"}, {"kind": "  ", "color": None},
+    {"kind": None, "color": "#123456"}, {"kind": 5, "color": "#123456"}, {"kind": ["Room"], "color": "#123456"},
+    {"kind": "Virtual", "color": "#123456"}, {"kind": "unknown", "color": "#123456"}, {"kind": "x" * 81, "color": "#123456"},
+    {"kind": "Room", "color": ""}, {"kind": "Room", "color": "red"}, {"kind": "Room", "color": "#fff"},
+    {"kind": "Room", "color": "#12345g"}, {"kind": "Room", "color": "#123456; background:url(//x)"},
+    {"kind": "Room", "color": "#123456\n"[:8] + "x"}, {"kind": "Room", "color": 5}, {"kind": "Room", "color": False},
+    [], "Room"])
+def test_what_is_no_kind_or_no_color_is_refused_and_nothing_is_written(fcc, body):
+    r = fcc.client.post("/api/type_badges", json=body)
+    assert r.status_code == 400 and r.get_json()["success"] is False
+    assert r.get_json()["msg"] == "Name a kind of location and a color like #3d2c66, or no color for its default."
+    assert fcc.written == [] and fcc.log == []
+
+
+def test_a_settings_file_edited_by_hand_is_read_for_what_it_can_be(fcc):
+    fcc.cfg["type_badge_colors"] = {"dryer box": " #AABBCC ", "Room": "blue", "Cart": 5, "Virtual": "#111111", "": "#222222",
+                                    "MMU Slot": "#010203", "Tool Head": "#040506", "attic": "#0a0b0c"}
+    assert type_badges.colors() == {"Dryer Box": "#aabbcc", "Tool Head": "#010203", "attic": "#0a0b0c"}
+    assert _colors(fcc) == {"BOX-1": "#aabbcc", "BOX-2": "#aabbcc", "HEAD-1": "#010203", "HEAD-2": "#010203",
+                            "HEAD-3": "#010203", "A-1": "#0a0b0c"}
+    assert [k["kind"] for k in fcc.get().get_json()["kinds"]].count("Attic") == 1
+    fcc.pick("Attic", "#ffffff")        # the one entry, not a second one in another case
+    assert [k for k in fcc.cfg["type_badge_colors"] if k.lower() == "attic"] == ["Attic"]
+
+
+@pytest.mark.parametrize("junk", [None, [], ["Room"], "#123456", 5])
+def test_a_setting_that_is_no_list_of_colors_is_none_picked(fcc, junk):
+    fcc.cfg["type_badge_colors"] = junk
+    assert type_badges.colors() == {} and _colors(fcc) == {} and fcc.get().status_code == 200
+
+
+def test_a_color_in_the_locations_file_is_never_a_rows_color(fcc):
+    fcc.rows[0]["TypeColor"] = "#123456"
+    assert _colors(fcc) == {}
+
+
+def test_settings_that_cant_be_read_leave_the_locations_their_own_looks(fcc, monkeypatch):
+    def broken():
+        raise OSError("busy")
+    monkeypatch.setattr(config_loader, "load_config", broken)
+    assert fcc.client.get("/api/locations").status_code == 200 and _colors(fcc) == {}
+
+
+def test_a_locations_file_fcc_cant_read_is_said(fcc, monkeypatch):
+    """Never an empty list, and a color saved meanwhile is said to be saved."""
+    words = "FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment."
+    monkeypatch.setattr(locations_db, "last_read_failed", lambda: True)
+    r = fcc.get()
+    assert r.status_code == 503 and r.get_json() == {"success": False, "error": "locations_unread", "msg": words}
+    r = fcc.pick("Room", "#123456")
+    assert r.status_code == 200 and r.get_json() == {"success": True, "kinds": None, "msg": words}
+    assert fcc.cfg["type_badge_colors"] == {"Room": "#123456"}
+
+
+def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
+    fcc.ends["with"] = (False, "config write failed: <disk full>")
+    r = fcc.pick("Parts <b>Bin</b>", "#123456")
+    assert r.status_code == 500 and r.get_json()["msg"] == (
+        "Couldn't save the color for Parts <b>Bin</b>: FCC couldn't write its settings file. Try again in a moment.")
+    assert fcc.log == [("WARNING", "⚠️ Couldn't save the badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: "
+                                   "config write failed: &lt;disk full&gt;")]
+
+
+def test_a_pick_is_one_line_in_the_activity_log(fcc):
+    fcc.pick("MMU Slot", "#3D2C66")
+    fcc.pick("Parts <b>Bin</b>", "#123456")
+    fcc.pick("MMU Slot", None)
+    assert fcc.log == [("INFO", "🎨 Badge color for toolheads: #3d2c66."),
+                       ("INFO", "🎨 Badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: #123456."),
+                       ("INFO", "🎨 Badge color for toolheads: back to its default.")]
+
+
+def test_two_kinds_picked_at_once_are_both_kept(fcc):
+    """Each pick reads the colors, changes one and writes them all."""
+    fcc.ends["slow"] = 0.1
+    picks = [("Room", "#111111"), ("Printer", "#222222"), ("Attic", "#333333")]
+    threads = [threading.Thread(target=type_badges.set_color, args=p) for p in picks]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert fcc.cfg["type_badge_colors"] == dict(picks)

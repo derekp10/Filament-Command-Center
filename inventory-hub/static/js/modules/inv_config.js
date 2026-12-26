@@ -109,6 +109,8 @@ console.log("🚀 Loaded Module: CONFIG");
         if (window.renderLabelPrinters) window.renderLabelPrinters();
         // Group 70c — what a location's label set prints, kind by kind (inv_label_sets.js).
         if (window.renderLabelSetKinds) window.renderLabelSetKinds();
+        // Group 71.5 — the color of each kind of location's badge (inv_type_colors.js).
+        if (window.renderTypeColors) window.renderTypeColors();
         // L18 Phase 4 — wire the import/export controls (once).
         if (window.wireImportExport) window.wireImportExport();
         window.modals.configModal.show();

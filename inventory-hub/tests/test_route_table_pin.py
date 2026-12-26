@@ -141,6 +141,8 @@ EXPECTED_ROUTES = [
     ("/api/state/queue/counts", "POST", "api_state_queue_counts"),  # Group 70d.2
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/state/queue/sets", "GET", "api_state_queue_sets"),  # Group 70c: what each location set prints
+    ("/api/type_badges", "GET", "api_type_badges"),  # Group 71.5: the location badges' colors
+    ("/api/type_badges", "POST", "api_type_badge_set"),
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),

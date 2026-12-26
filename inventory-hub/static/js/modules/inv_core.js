@@ -3164,6 +3164,79 @@ const rgbText = (hex) => {
 };
 window.rgbText = rgbText;
 
+// --- A LOCATION TYPE'S BADGE (Group 71.5; Derek, 2026-12-26) ---
+// One look a Type wherever its badge is drawn (the Locations list, a location's own window, the
+// parent picker, Settings' 🎨 Location badge colors). The list and the window each looked for
+// words in the Type before, and disagreed: a Tool Head was grey and an MMU Slot red, a Room white
+// in one and grey in the other. The toolheads wear a dark shade of their printer's purple: in the
+// printer's own they all read as printers. A Type a person made up is grey, whatever words are in it.
+// `picked` is the color a person gave the Type in Settings (the row's TypeColor, type_badges.py).
+window.typeBadgeLook = (() => {
+    const mix = (from, to, share) => {
+        const a = hexToRgb(from), b = hexToRgb(to);
+        return '#' + ['r', 'g', 'b'].map(c => Math.round(a[c] + (b[c] - a[c]) * share).toString(16).padStart(2, '0')).join('');
+    };
+    const luminance = (hex) => {
+        const c = hexToRgb(hex);
+        const of = (v) => (v <= 10 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * of(c.r) + 0.7152 * of(c.g) + 0.0722 * of(c.b);
+    };
+    const contrast = (a, b) => {
+        const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+        return (high + 0.05) / (low + 0.05);
+    };
+    // A picked color's own words and edge. The words lean toward the color, softer on the eyes
+    // than pure white or black, and turn pure where the color needs it to stay readable (4.5:1
+    // is the least any color gives).
+    const made = new Map();
+    const from = (fill) => {
+        if (!made.has(fill)) {
+            const far = contrast(fill, '#ffffff') >= contrast(fill, '#000000') ? '#ffffff' : '#000000';
+            const ink = [0.82, 0.86, 0.9, 0.94, 0.98].map(share => mix(fill, far, share))
+                .find(soft => contrast(fill, soft) >= 5.5) || far;
+            made.set(fill, { fill, ink, edge: mix(fill, '#ffffff', 0.42) });
+        }
+        return made.get(fill);
+    };
+    const room = { fill: '#f8f9fa', ink: '#212529', edge: '#ffffff', shadow: '0 0 5px rgba(255,255,255,0.5)' };
+    const green = { fill: '#198754', ink: '#ffffff', edge: '#88ff88' };
+    const byType = {
+        'Printer': { fill: '#6f42c1', ink: '#ffffff', edge: '#a98eda' },
+        'Dryer Box': { fill: '#ffc107', ink: '#212529', edge: '#ffffff' },
+        'Storage': { fill: '#0d6efd', ink: '#ffffff', edge: '#8888ff' },
+        'Room': room,
+        'Virtual Room': room,
+        'Wall Shelf': { fill: '#1f5a52', ink: '#ffffff', edge: '#6dd5c9' },
+        'Row': { fill: '#34506e', ink: '#ffffff', edge: '#9ad0ff' },
+        'Section': green,
+        'Shelf': green,
+        'Cart': { fill: '#0dcaf0', ink: '#212529', edge: '#ffffff' },
+        // Unassigned: hollow, since nothing is really there.
+        'Virtual': { fill: 'transparent', ink: '#f8f9fa', edge: '#aaaaaa', border: '2px dashed',
+            shadow: 'inset 0 0 5px rgba(255,255,255,0.2)' },
+        // ❓ Unknown: a yellow caution band.
+        'Unknown': { fill: '#ffc107', ink: '#212529', edge: '#ffd54a', shadow: '0 0 6px rgba(255,193,7,0.6)' },
+    };
+    const head = { fill: '#3d2c66', ink: '#ffffff', edge: '#8f74cc' };
+    const other = { fill: '#6c757d', ink: '#ffffff', edge: '#555555' };
+    return (type, picked) => {
+        const color = normalizeHex(picked);
+        if (color) return from(color);
+        const t = String(type == null ? '' : type).trim();
+        if (window.isToolheadType(t)) return head;
+        return Object.prototype.hasOwnProperty.call(byType, t) ? byType[t] : other;
+    };
+})();
+// Its style, for a badge already on the page (Settings' live preview).
+window.typeBadgeStyle = (type, picked) => {
+    const look = window.typeBadgeLook(type, picked);
+    return `background-color:${look.fill}; color:${look.ink}; border:${look.border || '1px solid'} ${look.edge}; `
+        + `box-shadow:${look.shadow || '1px 1px 3px rgba(0,0,0,0.5)'};`;
+};
+// The badge: `cls` and `style` are more of each, for the place it is drawn in.
+window.typeBadgeHtml = (type, picked, cls, style) =>
+    `<span class="badge${cls ? ` ${cls}` : ''}" style="${window.typeBadgeStyle(type, picked)}${style ? ` ${style}` : ''}">${window.escHtml(type)}</span>`;
+
 // Group-34 Phase 0 — the shared parent_id tree primitive. The
 // LocationID→parent_id walk was duplicated across _renderLocationsPayload (the
 // LM render), _locDescendants (cycle guard) and _locBreadcrumbChain (the Edit
@@ -3208,6 +3281,7 @@ window.buildLocationTree = function buildLocationTree(rows, opts) {
 // L206: split fetch + render so the bulk-pulse dispatcher can hand
 // pre-fetched data into _renderLocationsPayload without another round-trip.
 let _fetchLocationsInflight = false;
+let _fetchLocationsAgain = false;
 
 // --- reads-1 (Group 52 review): "Spoolman didn't answer" instead of 0/N ------
 // The table's counts come from Spoolman's spool list. When that read fails the
@@ -3506,33 +3580,8 @@ const _renderLocationsPayload = (d, read) => {
                         statusHtml = `<span style="color:#666; font-style:italic; font-weight:bold;">--</span>`;
                     }
 
-                    // 4. Type Badge (Rainbow Logic + Visible Virtual)
-                    let badgeClass = 'bg-secondary';
-                    let badgeStyle = 'border:1px solid #555;';
-
-                    // Color Mapping
-                    const t = l.Type || '';
-                    if (t.includes('Dryer')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Storage')) { badgeClass = 'bg-primary'; badgeStyle = 'border:1px solid #88f;'; }
-                    else if (t.includes('MMU')) { badgeClass = 'bg-danger'; badgeStyle = 'border:1px solid #f88;'; } // toolhead-type-ok: a badge colour only
-                    // L271 Phase 5 — Room > Wall Shelf > Row > Section. Wall Shelf
-                    // + Row are structural groupings; Section is the spool leaf.
-                    // Exact matches MUST precede the generic 'Shelf' includes
-                    // ('Wall Shelf' contains 'Shelf').
-                    else if (t === 'Wall Shelf') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #6dd5c9; background-color:#1f5a52 !important; color:#fff;'; }
-                    else if (t === 'Row') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #9ad0ff; background-color:#34506e !important; color:#fff;'; }
-                    else if (t === 'Section') { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Shelf')) { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Cart')) { badgeClass = 'bg-info text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Printer') || t.includes('Toolhead')) { badgeClass = 'bg-dark'; badgeStyle = 'border:1px solid #f0f; background-color: #aa00ff !important; color: #fff;'; } // toolhead-type-ok: a badge colour only
-                    else if (t.includes('Room')) { badgeClass = 'bg-light text-dark'; badgeStyle = 'border:1px solid #fff; box-shadow: 0 0 5px rgba(255,255,255,0.5);'; }
-                    // [ALEX FIX] Ghostly, Hollow Look for Virtual
-                    else if (t.includes('Virtual')) { badgeClass = 'bg-transparent text-light'; badgeStyle = 'border:2px dashed #aaa; box-shadow: inset 0 0 5px rgba(255,255,255,0.2);'; }
-                    // 18.1 — Unknown bucket: yellow caution band so the row
-                    // stands out at the bottom of the table.
-                    else if (t.includes('Unknown')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #ffd54a; box-shadow: 0 0 6px rgba(255,193,7,0.6);'; }
-
-                    const typeBadge = `<span class="badge ${badgeClass}" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); ${badgeStyle}">${escHtml(l.Type)}</span>`;
+                    // 4. Type Badge
+                    const typeBadge = window.typeBadgeHtml(l.Type, l.TypeColor);
 
                     // L271 Phase 3.5: depth-based indent + a real expand/collapse
                     // toggle driven by the tree (entry.hasKids), replacing the
@@ -3639,12 +3688,18 @@ window.toggleLocPinPrinters = () => {
 };
 
 const fetchLocations = () => {
+    // Asked while a read is out: that one may have left before what was just saved (two badge
+    // colors picked one after the other, Group 71.5), so one more goes once it is in.
+    _fetchLocationsAgain = _fetchLocationsInflight;
     if (_fetchLocationsInflight) return;
     _fetchLocationsInflight = true;
     fetch('/api/locations')
         .then(r => r.json().then(d => _renderLocationsPayload(d, _locationsReadFromHeaders(r))))
         .catch(e => console.warn("fetchLocations failed:", e))
-        .finally(() => { _fetchLocationsInflight = false; });
+        .finally(() => {
+            _fetchLocationsInflight = false;
+            if (_fetchLocationsAgain) fetchLocations();
+        });
 };
 window._renderLocationsPayload = _renderLocationsPayload;
 window.fetchLocations = fetchLocations;

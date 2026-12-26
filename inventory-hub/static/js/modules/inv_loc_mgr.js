@@ -54,25 +54,7 @@ window.updateManageTitle = (loc, itemArray = null) => {
         occHtml = `<span class="text-pop ms-3" style="color:${occColor}; font-size:1.1rem; border-left: 2px solid #555; padding-left: 12px;">${occText}</span>${emptyWarn}`;
     }
 
-    let badgeClass = 'bg-secondary';
-    let badgeStyle = 'border:1px solid #555;';
-    const t = loc.Type || '';
-    if (t.includes('Dryer')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-    else if (t.includes('Storage')) { badgeClass = 'bg-primary'; badgeStyle = 'border:1px solid #88f;'; }
-    else if (t.includes('MMU')) { badgeClass = 'bg-danger'; badgeStyle = 'border:1px solid #f88;'; } // toolhead-type-ok: a badge colour only
-    // L271 Phase 5 — Room > Wall Shelf > Row > Section (exact matches before the
-    // generic 'Shelf' includes, since 'Wall Shelf' contains 'Shelf').
-    else if (t === 'Wall Shelf') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #6dd5c9; background-color:#1f5a52 !important; color:#fff;'; }
-    else if (t === 'Row') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #9ad0ff; background-color:#34506e !important; color:#fff;'; }
-    else if (t === 'Section') { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-    else if (t.includes('Shelf')) { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-    else if (t.includes('Cart')) { badgeClass = 'bg-info text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-    else if (t.includes('Printer') || t.includes('Toolhead')) { badgeClass = 'bg-dark'; badgeStyle = 'border:1px solid #f0f; background-color: #aa00ff !important; color: #fff;'; } // toolhead-type-ok: a badge colour only
-    else if (t.includes('Virtual')) { badgeClass = 'bg-light text-dark'; badgeStyle = 'border:1px solid #fff; box-shadow: 0 0 5px rgba(255,255,255,0.5);'; }
-    // 18.1 — Unknown bucket: yellow caution band so it's instantly readable.
-    else if (t.includes('Unknown')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #ffd54a; box-shadow: 0 0 6px rgba(255,193,7,0.6);'; }
-    
-    const typeBadge = `<span class="badge ${badgeClass} ms-3 fs-6" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); padding-top: 5px; ${badgeStyle}">${esc(loc.Type)}</span>`;
+    const typeBadge = window.typeBadgeHtml(loc.Type, loc.TypeColor, 'ms-3 fs-6', 'padding-top: 5px;');
 
     // L298 Phase 2 — "Move all →" (the mouse entry to Bulk Moves; the scanner
     // entry is the CMD:BULKMOVE deck QR). Lives in the TITLE so it renders for
@@ -106,7 +88,7 @@ window.updateManageTitle = (loc, itemArray = null) => {
     // button even when the flag is off, so a session armed before the flag was
     // turned off can still be found and cancelled rather than stranded.
     const bulkEnabled = (window.FCC_BULK_MOVE_ENABLED !== false);
-    const moveAllBtn = (window.isHeadOrPrinterType(t) || (!bulkEnabled && !bulkArmed)) ? '' : (bulkArmed ? `
+    const moveAllBtn = (window.isHeadOrPrinterType(loc.Type) || (!bulkEnabled && !bulkArmed)) ? '' : (bulkArmed ? `
         <button class="btn btn-sm btn-info ms-auto" style="white-space:nowrap;"
                 title="A bulk move is already armed — reopen its preview panel"
                 onclick="window.openBulkMovePanel && window.openBulkMovePanel({ user: true })">
@@ -3051,7 +3033,7 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
         const label = row.Name ? `${row.Name} (${row.LocationID})` : row.LocationID;
         html += `<button type="button" class="list-group-item list-group-item-action bg-dark text-light fcc-tp-node" data-tp-val="${escA(row.LocationID)}" style="padding-left:${pad}px;">`
             + `<span class="text-muted small me-1">${depth ? '↳' : '📍'}</span>${esc(label)} `
-            + `<span class="badge bg-secondary ms-1">${esc(row.Type || '')}</span></button>`;
+            + `${window.typeBadgeHtml(row.Type, row.TypeColor, 'ms-1')}</button>`;
     });
     html += `</div></div>`;
     panel.innerHTML = html;
