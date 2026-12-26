@@ -955,6 +955,8 @@ body {
     max-width: 37.5rem;
     pointer-events: none;      /* the space between toasts; a toast itself takes the pointer */
 }
+/* While a press that began on the page is down, its end is the page's (inv_core.js). */
+#toast-container.fcc-press-on-page .toast-msg { pointer-events: none; }
 
 /* While the ⌨️ shortcut list is up (20200 / 20201, above every overlay; the class is
    shortcuts_registry.js's), a scan's toast is drawn over it: scans work under the list,

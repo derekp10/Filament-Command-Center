@@ -532,6 +532,35 @@ def test_force_locations_list_reads_whole_and_moves_to_the_place_picked(details)
     assert errors(details) == []
 
 
+def test_force_locations_list_opens_on_the_spools_place_whatever_its_case(details):
+    """A move of FCC's files a spool in capitals. RED on 03e6524b: no row was marked as where
+    it is (Group 71's review)."""
+    _force_location(details, BOX2.upper())
+    marked = details.evaluate("""() => Array.from(document.querySelectorAll('.swal-loc-item'))
+        .filter((i) => i.style.background && i.style.background !== 'transparent').map((i) => i.dataset.id)""")
+    assert marked == [BOX2]
+    details.locator(".swal2-confirm").click()
+    assert _moved_to(details) == [(57, BOX2)]
+
+
+def test_a_toast_that_goes_leaves_the_arrows_pick_in_force_locations_list(details):
+    """As a toast over the list goes, the browser says the mouse has come onto the row under
+    it. RED on 6e55881c: the arrows' pick was cleared, and Enter did nothing. A move of the
+    mouse still clears it."""
+    _force_location(details)
+    lit = "() => (document.querySelector('.swal-loc-item.kb-active') || { dataset: {} }).dataset.id"
+    for _ in range(2):
+        details.locator("#swal-override-search").press("ArrowDown")
+    picked = details.evaluate(lit)
+    assert picked
+    over = "(type) => document.querySelectorAll('.swal-loc-item')[2].dispatchEvent(new MouseEvent(type, { bubbles: true }))"
+    for type_ in ("mouseover", "mouseenter"):
+        details.evaluate(over, type_)
+    assert details.evaluate(lit) == picked
+    details.evaluate(over, "mousemove")
+    assert details.evaluate(lit) is None
+
+
 @pytest.mark.parametrize("place", ["SHELF-1", "BIN  2", BOX2])
 def test_the_spool_windows_pencil_opens_force_location_on_the_spools_own_place(details, place):
     """Its ✏️, then Force Move with no pick. RED on 03e6524b for the place with two spaces:

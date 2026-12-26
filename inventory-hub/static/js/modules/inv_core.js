@@ -334,6 +334,7 @@ window.armedClick = armedClick;
         shield = null;            // one press: this one, or one elsewhere, ends it
         eating = 0;
         if (isSecond(s, e, now)) {
+            shield = s;           // the third of three quick presses too (Group 71's review)
             eating = now;
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -2313,19 +2314,84 @@ const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
 // that comes up alone lets a press through while it pops in (global.css), so a click on its way
 // to a button isn't lost to a message nobody has seen yet. One that joins others doesn't: they
 // move to make room, and a click meant for one of them would press what lies under the new one.
+// A press that began on the page is the page's to its end, whatever comes up under it.
+//
+// The stack stands in the middle of the page, so each toast that joins or leaves moves the rest by
+// half of its own height, from under a click on its way to one of them (Group 71's review: the
+// second of two toasts, clicked right after the first, put the spool in the slot under it). So
+// where each one stood is kept for TOAST_MOVED_MS, and a press there is that toast's: it clears
+// it, wherever it is now. And one that ends by itself, gone from sight at once, keeps the presses
+// of its first TOAST_ENDED_MS: nobody sees a toast go and presses what it covered sooner.
 const TOAST_POPS_IN_MS = 300;      // global.css's popIn and toastLetsThrough
-let _toastPress = null;            // the press going on, when it began on a toast: { el, clears }
-const _clearToast = (el) => {
+const TOAST_MOVED_MS = 400;        // as the print queue's window holds a press off what has just moved
+const TOAST_ENDED_MS = 200;
+const _toastBorn = new WeakMap();
+let _toastsStood = [];             // where each stood before the last moves: { el, box, until }
+let _toastPress = null;            // the press going on, when it is a toast's: { el, clears, at? }
+let _pagePress = false;            // a press that began on the page is still down
+const _toastsMove = (gone) => {
+    const c = document.getElementById('toast-container');
+    const now = Date.now();
+    _toastsStood = _toastsStood.filter((s) => s.until > now);
+    Array.from((c && c.children) || []).forEach((el) => {
+        if (el !== gone && el.style.opacity !== '0' && typeof el.getBoundingClientRect === 'function') {
+            _toastsStood.push({ el, until: now + TOAST_MOVED_MS, box: el.getBoundingClientRect() });
+        }
+    });
+};
+const _clearToast = (el, keeps = 0) => {
     if (el.style.opacity === '0') return;
     el.style.opacity = '0';
-    el.style.pointerEvents = 'none';      // on its way out it catches nothing
-    setTimeout(() => el.remove(), 300);
+    // On its way out it catches nothing, but for a click it may have been taken from (above).
+    if (keeps) setTimeout(() => { el.style.pointerEvents = 'none'; }, keeps);
+    else el.style.pointerEvents = 'none';
+    setTimeout(() => { _toastsMove(el); el.remove(); }, 300);
+};
+// Whether a toast had popped in when a press began (no recorder hears a right or middle one).
+const _wasUp = (el, e) => (e.button > 0 ? Date.now() : window.fccPressBegan()) - (_toastBorn.get(el) || 0) >= TOAST_POPS_IN_MS;
+// Whether a toast would be on top at a spot: an overlay lies over them, and keeps its presses.
+const _toastsLieOnTopAt = (x, y) => {
+    const c = document.getElementById('toast-container');
+    if (!c || !document.elementFromPoint) return false;
+    const b = c.getBoundingClientRect();
+    const spot = document.createElement('i');
+    spot.style.cssText = `position:absolute;left:${x - b.left - 1}px;top:${y - b.top - 1}px;width:3px;height:3px;pointer-events:auto`;
+    c.appendChild(spot);
+    const on = document.elementFromPoint(x, y) === spot;
+    spot.remove();
+    return on;
+};
+// The toast that stood where a press begins until a moment ago, if it isn't there now.
+const _toastThatStoodAt = (e) => {
+    const now = Date.now();
+    const was = _toastsStood.filter(({ until, box }) => until > now && e.clientX >= box.left && e.clientX <= box.right
+        && e.clientY >= box.top && e.clientY <= box.bottom).pop();
+    if (!was || was.el === (e.target && e.target.closest && e.target.closest('.toast-msg'))) return null;
+    return _wasUp(was.el, e) && _toastsLieOnTopAt(e.clientX, e.clientY) ? was.el : null;
+};
+const _pressOnPage = (on) => {
+    _pagePress = on;
+    const c = document.getElementById('toast-container');
+    if (c && c.classList) c.classList.toggle('fcc-press-on-page', on);
 };
 (() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
     // A new press, wherever it is. It begins on a toast only when that toast hears it
     // (showToast): one a shield stops before it gets there is no press on it.
-    ['pointerdown', 'pointercancel'].forEach((type) => document.addEventListener(type, () => { _toastPress = null; }, true));
+    document.addEventListener('pointerdown', (e) => {
+        const el = _toastThatStoodAt(e);
+        _toastPress = el ? { el, clears: !(e.button > 0), at: [e.clientX, e.clientY] } : null;
+        _pressOnPage(!el && !(e.target && e.target.closest && e.target.closest('.toast-msg')));
+    }, true);
+    // Nobody hears that one either, past the page's own capture-phase listeners.
+    const root = document.documentElement;
+    if (root && typeof root.addEventListener === 'function') {
+        root.addEventListener('pointerdown', (e) => { if (_toastPress) e.stopImmediatePropagation(); }, true);
+    }
+    ['pointerup', 'pointercancel'].forEach((type) => document.addEventListener(type, () => {
+        if (type === 'pointercancel') _toastPress = null;
+        setTimeout(() => _pressOnPage(false), 0);           // past the mouseup and the click
+    }, true));
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
         document.addEventListener(type, (e) => {
             const press = _toastPress;
@@ -2334,7 +2400,9 @@ const _clearToast = (el) => {
             e.stopImmediatePropagation();
             // Over with its click and its dblclick, which come in the same turn as its mouseup.
             if (type === 'mouseup') setTimeout(() => { if (_toastPress === press) _toastPress = null; }, 0);
-            if (type === 'click' && press.clears && press.el.contains(e.target)) {
+            const letGoThere = () => (press.at ? Math.max(Math.abs(e.clientX - press.at[0]), Math.abs(e.clientY - press.at[1])) <= 16
+                : press.el.contains(e.target));
+            if (type === 'click' && press.clears && letGoThere()) {
                 window.fccShieldNextPress();
                 _clearToast(press.el);
             }
@@ -2356,16 +2424,18 @@ const showToast = (msg, type = 'info', duration) => {
     // Click anywhere on the toast dismisses it immediately. The Activity
     // Log is the durable record — toasts are just "here, now" feedback,
     // so getting them out of the way on a click is a clean UX.
-    const born = Date.now();
+    _toastBorn.set(el, Date.now());
     el.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
-        _toastPress = { el, clears: !(e.button > 0) && window.fccPressBegan() - born >= TOAST_POPS_IN_MS };
+        _toastPress = { el, clears: !(e.button > 0) && _wasUp(el, e) };
     });
     // A click from code or a screen reader: a pointer's never gets here (above).
     el.addEventListener('click', (e) => { e.stopPropagation(); _clearToast(el); });
     if (!(c.children && c.children.length)) el.style.animation = 'popIn 0.3s ease-out, toastLetsThrough 0.3s';
+    if (_pagePress && c.classList) c.classList.add('fcc-press-on-page');
+    _toastsMove();
     c.appendChild(el);
-    const dismiss = () => _clearToast(el);
+    const dismiss = () => _clearToast(el, TOAST_ENDED_MS);
     setTimeout(dismiss, stays);
 };
 // `showToast` is a top-level `const` in this classic (non-module) script, so it

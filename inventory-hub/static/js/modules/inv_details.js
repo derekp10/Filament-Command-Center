@@ -1159,6 +1159,9 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     validLocs.push({id: l.LocationID, name: `${l.Name} (${l.LocationID})`});
                 });
             }
+            // Its place in the row's own spelling: a move of FCC's files a spool in capitals.
+            const isAt = (l) => l.id && String(l.id).trim().toUpperCase() === defaultLoc.trim().toUpperCase();
+            defaultLoc = (validLocs.find((l) => l.id === defaultLoc) || validLocs.find(isAt) || { id: defaultLoc }).id;
 
             // Group 71.2: a place's id and name are whatever the place editor was given: text
             // here, and data-id gives the id itself back (a quote in one cut it short, and
@@ -1326,7 +1329,9 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                             if (confirmShowing()) return; // don't commit while the cancel-confirm overlay is up
                             Swal.clickConfirm();
                         });
-                        item.addEventListener('mouseenter', () => {
+                        // A move, not the mouse's coming onto the row, which the browser says too
+                        // when a toast over the list goes (Group 71's review).
+                        item.addEventListener('mousemove', () => {
                             clearKbHighlight();
                             if(hiddenInput.value !== item.getAttribute('data-id')) item.style.background = '#222';
                         });

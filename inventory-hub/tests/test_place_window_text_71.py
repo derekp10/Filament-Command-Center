@@ -159,6 +159,38 @@ def test_the_feeds_list_says_a_toolhead_and_its_printer_as_text(window):
     assert window.locator("#feeds-rows .feeds-combo-input").input_value() == f"{head} — Toolhead 1 on {printer}"
 
 
+def test_a_toast_that_goes_leaves_the_arrows_pick_in_the_feeds_list(window):
+    """The mouse resting on a row, a toast over it, the arrows on another row. RED on 6e55881c:
+    a toast takes the pointer now, so as it went the browser said the mouse had come onto the
+    row under it, and Enter picked that toolhead."""
+    window.set_viewport_size({"width": 1600, "height": 1000})
+    window.evaluate("""() => {
+        window.__printers = { P: [0, 1, 2, 3, 4].map((n) => ({ location_id: 'P-' + (n + 1), position: n })) };
+        window.renderFeedsSection({ LocationID: 'Bin 2', Type: 'Dryer Box', 'Max Spools': '4' });
+    }""")
+    window.wait_for_selector("#feeds-rows .feeds-combo-input", state="attached")
+    window.evaluate("""() => { document.getElementById('feeds-body').style.display = 'block';
+        document.getElementById('manage-feeds-section').style.cssText = 'display:block;position:fixed;left:500px;top:215px;width:600px;z-index:5'; }""")
+    window.locator("#feeds-rows .feeds-combo-input").first.focus()
+    rows = window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item")
+    third = rows.nth(3).bounding_box()
+    window.mouse.move(third["x"] + 300, third["y"] + third["height"] / 2)
+    lit = "() => (document.querySelector('.feeds-combo-item.kb-active') || {}).innerText"
+    assert "P-3" in window.evaluate(lit)                          # the mouse still lights a row
+    window.evaluate("""() => { showToast('Assigned', 'info', 600000);
+        document.querySelectorAll('.toast-msg').forEach((t) => t.getAnimations().forEach((a) => a.finish())); }""")
+    window.wait_for_function("([x, y]) => !!document.elementFromPoint(x, y).closest('.toast-msg')",
+                             arg=[third["x"] + 300, third["y"] + third["height"] / 2])
+    window.keyboard.press("ArrowUp")
+    picked = window.evaluate(lit)
+    assert picked and "P-3" not in picked
+    window.evaluate("() => { document.querySelector('.toast-msg').remove(); }")
+    window.wait_for_timeout(250)                                  # the browser's own mouse event after it
+    assert window.evaluate(lit) == picked
+    window.keyboard.press("Enter")
+    assert window.locator("#feeds-rows .feeds-select").first.input_value() == picked.split(" ")[0]
+
+
 # --- the group headings ------------------------------------------------------------------
 
 def test_a_groups_icon_comes_from_its_rows_type(window):
