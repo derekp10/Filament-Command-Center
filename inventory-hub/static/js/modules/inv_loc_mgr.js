@@ -2876,7 +2876,9 @@ const _typeSegmentAbbr = (type) => {
 // existing children whose id starts with that segment. New-rows-only; never
 // renames an existing id.
 const _suggestChildId = (parentId, type) => {
-    const p = String(parentId || '').trim();
+    // Without what a new id can't have: Save refused the id it had suggested itself, under
+    // a place whose own has a quote (Group 71's review).
+    const p = String(parentId || '').replace(/['"<>]/g, '').trim();
     if (!p) return '';
     const abbr = _typeSegmentAbbr(type);
     const prefix = `${p}-${abbr}`;

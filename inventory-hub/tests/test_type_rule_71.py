@@ -226,6 +226,37 @@ def test_a_box_saved_with_its_type_typed_another_way_keeps_its_feeds(on_file, cl
 
 # --- the label defaults, kept by Type -------------------------------------------
 
+PRINTER = {"LocationID": "P", "Name": "Printer one", "Type": "Printer", "Max Spools": "0", "parent_id": None,
+           "toolheads": [{"location_id": "P-1", "position": 0}]}
+
+
+def _save_as_it_is(client, row):
+    """The location editor's Save with nothing changed: it sends the row as it was read."""
+    new = {k: row.get(k) for k in ("LocationID", "Name", "Type", "Max Spools", "parent_id")}
+    r = client.post("/api/locations", json={"old_id": row["LocationID"], "new_data": new})
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()
+
+
+def test_a_head_typed_by_hand_that_its_printer_doesnt_list_says_so_when_saved(on_file, client, monkeypatch):
+    """A Type typed 'tool head' made a row every door took for a shelf; its Save turned it into
+    a Tool Head and put it on its printer's list. The loader reads it as one now, so that Save
+    changed no Type and said nothing, with the printer status, the feeds and the print deducts
+    not seeing the head (the review of this rule). RED on the rule's own code."""
+    monkeypatch.setattr(state, "add_log_entry", lambda *a, **k: None)
+    path = on_file([PRINTER, {"LocationID": "P-1", "Name": "", "Type": "Tool Head", "Max Spools": "1", "parent_id": "P"},
+                    {"LocationID": "P-2", "Name": "", "Type": "tool head", "Max Spools": "1", "parent_id": "P"},
+                    {"LocationID": "S-1", "Name": "", "Type": "Shelf", "Max Spools": "", "parent_id": "P"}])
+    rows = {r["LocationID"]: r for r in locations_db.load_locations_list()}
+    said = _save_as_it_is(client, rows["P-2"])
+    assert said["warning"].startswith("P-2 isn't on printer P's toolhead list yet, so printer status, feeds "
+                                      "and print deducts won't see it"), said
+    listed = next(r for r in json.loads(path.read_text(encoding="utf-8")) if r["LocationID"] == "P")["toolheads"]
+    assert [t["location_id"] for t in listed] == ["P-1"]            # a plain Save never puts one back on the list
+    for other in ("P-1", "S-1", "P"):
+        assert _save_as_it_is(client, rows[other]) == {"success": True}
+
+
 def test_a_label_default_kept_under_another_spelling_still_counts():
     """config.json keeps the kinds left out of a place's labels as their Types' text. One kept
     while the rows read 'dryer box' must still mean Dryer Box, or its labels would print again."""

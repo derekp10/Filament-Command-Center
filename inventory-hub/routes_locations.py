@@ -372,8 +372,16 @@ def api_save_location():
     if not isinstance(new_entry, dict) or not str(new_entry.get('LocationID') or '').strip():
         return jsonify({"success": False,
                         "error": "A location needs a LocationID — enter one before saving."}), 400
-    if locations_db.id_is_refused(new_entry.get('LocationID'), old_id):
-        return jsonify({"success": False, "error": locations_db.ID_REFUSED_WORDS}), 400
+    # A new ID is held to what its label can carry (Group 71.2), its spaces tidied: "BOX 3 "
+    # was another place than its own label's "BOX 3". The ID a place has already is its own,
+    # but for spaces at its ends.
+    _new_id = str(new_entry['LocationID']).strip()
+    if _new_id != str(old_id or '').strip():
+        _new_id = " ".join(_new_id.split())
+        _why = locations_db.id_refusal(_new_id)
+        if _why:
+            return jsonify({"success": False, "error": _why}), 400
+    new_entry['LocationID'] = _new_id
     # Group 71.4: a Type typed another way ('dryer box') is saved as the one it is.
     if 'Type' in new_entry:
         new_entry['Type'] = locations_db.canonical_type(new_entry['Type'])
@@ -576,14 +584,16 @@ def _api_save_location_locked(old_id, new_entry):
     # when its tool number is unambiguous, so the printer status, bindings and
     # deducts see it; otherwise the user is told to add it in Settings. A plain
     # edit of an existing row never re-registers it (that would undo a removal
-    # made in Settings). The Settings-editor half lives in PUT /api/printer_map.
+    # made in Settings), but says so while no printer lists it (a head whose Type
+    # was typed by hand: Group 71's review). The Settings-editor half lives in
+    # PUT /api/printer_map.
     _registered_on, _reg_warning = None, None
-    if isinstance(new_entry, dict) and (
-            old_row is None
-            or str(old_row.get('Type', '')).strip() != str(new_entry.get('Type', '')).strip()
-            or str(old_row.get('parent_id') or '').strip().upper()
-            != str(new_entry.get('parent_id') or '').strip().upper()):
-        _registered_on, _reg_warning = locations_db.register_toolhead_on_printer(current_list, new_entry)
+    if isinstance(new_entry, dict):
+        _joins = (old_row is None
+                  or str(old_row.get('Type', '')).strip() != str(new_entry.get('Type', '')).strip()
+                  or str(old_row.get('parent_id') or '').strip().upper()
+                  != str(new_entry.get('parent_id') or '').strip().upper())
+        _registered_on, _reg_warning = locations_db.register_toolhead_on_printer(current_list, new_entry, join=_joins)
     if _registered_on:
         state.add_log_entry(f"🧩 {new_entry.get('LocationID')} added to printer {_registered_on}'s toolheads")
     current_list.append(new_entry)

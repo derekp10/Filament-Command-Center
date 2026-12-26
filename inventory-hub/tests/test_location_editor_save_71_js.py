@@ -114,6 +114,19 @@ def test_a_new_id_with_a_refused_character_sends_nothing_and_says_so(editor, edi
     assert "toast-error" in toast and "A Location ID can't have ' \" < or > in it." in toast, toast
 
 
+def test_add_child_suggests_an_id_its_own_save_takes(editor):
+    """Under a place whose ID has a quote: the page suggested "O'BRIEN'S SHELF-ST1", then
+    refused it (Group 71's review). Its next one counts on from it."""
+    editor.evaluate("""(quoted) => { state.allLocations.push({ LocationID: 'OBRIENS SHELF-ST1', Name: '', Type: 'Storage',
+        'Max Spools': '', parent_id: quoted }); window.openAddChild(quoted); }""", QUOTED)
+    editor.select_option("#edit-type", "Storage")
+    suggested = editor.input_value("#edit-id")
+    editor.click("text=Save Changes")
+    editor.evaluate("() => new Promise((r) => setTimeout(r, 0))")
+    sent = editor.evaluate("window.__sent.map((s) => [s.new_data.LocationID, s.new_data.parent_id])")
+    assert sent == [[suggested, QUOTED]] and suggested == "OBRIENS SHELF-ST2", (sent, suggested)
+
+
 def test_a_place_that_has_such_an_id_already_is_saved_under_it(editor):
     res = save(editor, edit=QUOTED, place_id=QUOTED)
     assert [(s["old_id"], s["new_data"]["LocationID"]) for s in res["sent"]] == [(QUOTED, QUOTED)], res

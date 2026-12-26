@@ -288,6 +288,30 @@ def test_a_scan_of_a_box_with_small_letters_in_its_id_opens_its_slot_picker(wind
     assert window.evaluate("window.__picker.length") == 1
 
 
+def test_a_scan_of_a_box_with_small_letters_and_nothing_in_the_buffer_opens_it(window):
+    """A box of several slots opens its window; a place FCC finds no row for gives up its
+    first spool. RED on 03e6524b: the server answers "BIN 2", no row was found by it, and the
+    box's first spool went into the buffer."""
+    window.evaluate("""([spool]) => {
+        window.__contents = [spool];
+        window.__scan = { type: 'location', id: 'BIN 2', display: 'LOC: BIN 2', contents: [spool] };
+        window.renderBuffer = () => {}; state.heldSpools = [];
+    }""", [_spool(9, "Bin 2", slot="3")])
+    window.evaluate("() => processScan('LOC:Bin 2', 'barcode')")
+    window.wait_for_function("() => state.heldSpools.length > 0 || window.__shown > 0", timeout=3000)
+    assert window.evaluate("[state.heldSpools.length, window.__shown]") == [0, 1]
+    assert window.locator("#manage-loc-id").input_value() == "Bin 2"
+
+
+def test_a_view_asked_for_in_capitals_is_read_again(window):
+    """After a move the page draws the open place again by the id the answer gave (a pin)."""
+    window.evaluate("(s) => { window.__contents = [s]; }", _spool(9, "Bin 2", slot="3"))
+    _open(window, "Bin 2")
+    window.evaluate("() => { document.getElementById('slot-grid-container').innerHTML = ''; state.lastLocRenderHash = null; }")
+    assert window.evaluate("() => window.refreshManageView('BIN 2')") is True
+    window.wait_for_function("() => document.getElementById('slot-grid-container').textContent.includes('#9')", timeout=3000)
+
+
 def test_a_place_fcc_doesnt_have_says_so(window):
     _open(window, "NOWHERE-1")
     assert window.evaluate("window.__toasts") == [
