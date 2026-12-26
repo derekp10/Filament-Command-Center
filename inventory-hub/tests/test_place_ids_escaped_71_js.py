@@ -587,6 +587,31 @@ def test_the_arrows_pick_in_force_locations_list_stays_while_the_mouse_rests(det
     assert details.evaluate(LIT) is None                            # onto another row: the pick is the mouse's
 
 
+def test_the_mouse_wheel_lights_the_row_it_brings_under_the_mouse_in_force_location(details):
+    """The wheel is the mouse's own hand: the row it brings under the mouse lights, and an arrow's
+    pick is given up. RED on 81aeaf0a: no row lit until the mouse left the one it was on. A key
+    pressed after it, and the arrows' own scroll leaves their pick alone again."""
+    details.evaluate("""() => { window.__answers['/api/locations'] = window.__answers['/api/locations'].concat(
+        Array.from({ length: 40 }, (_, n) => ({ LocationID: 'BIN-' + (n + 10), Name: 'Bin', Type: 'Shelf' }))); }""")
+    _force_location(details)
+    x, y = _middle_of(details, 2)
+    details.mouse.move(x, y)
+    details.locator("#swal-override-search").press("ArrowDown")
+    assert details.evaluate(LIT) is not None
+    under = """([x, y]) => { const r = document.elementFromPoint(x, y).closest('.swal-loc-item');
+        return [r.dataset.id, getComputedStyle(r).backgroundColor]; }"""
+    was = details.evaluate(under, [x, y])[0]
+    details.mouse.wheel(0, 120)
+    details.wait_for_function(f"([p, was]) => {{ const [id, look] = ({under})(p); return id !== was && look === 'rgb(34, 34, 34)'; }}",
+                              arg=[[x, y], was])
+    assert details.evaluate(LIT) is None
+    for _ in range(25):
+        details.locator("#swal-override-search").press("ArrowDown")
+        details.wait_for_timeout(20)
+    details.wait_for_timeout(250)
+    assert details.evaluate(LIT) == details.locator(".swal-loc-item").nth(24).get_attribute("data-id")
+
+
 @pytest.mark.parametrize("place", ["SHELF-1", "BIN  2", BOX2])
 def test_the_spool_windows_pencil_opens_force_location_on_the_spools_own_place(details, place):
     """Its ✏️, then Force Move with no pick. RED on 03e6524b for the place with two spaces:
