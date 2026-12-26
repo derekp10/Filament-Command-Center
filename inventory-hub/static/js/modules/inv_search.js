@@ -407,12 +407,10 @@ const SearchEngine = {
 
                 // Only redraw if options have structurally changed to prevent interrupting user state
                 if (JSON.stringify(currentOpts) !== JSON.stringify(newOpts)) {
-                    let opts = `<option value="">Any Mat</option>`;
-                    newOpts.forEach(m => {
-                        opts += `<option value="${m}">${m}</option>`;
-                    });
-
-                    select.innerHTML = opts;
+                    // Group 71.2: built as elements, never as HTML: a material is Spoolman's
+                    // free text, and a quote in one cut its option's value short, so the
+                    // search asked for a material nobody has.
+                    select.replaceChildren(new Option('Any Mat', ''), ...newOpts.map(m => new Option(m, m)));
                     // Retain previously selected value if it still exists
                     if (newOpts.includes(currentVal)) {
                         select.value = currentVal;

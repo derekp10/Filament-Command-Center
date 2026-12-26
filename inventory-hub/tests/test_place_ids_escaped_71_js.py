@@ -24,13 +24,18 @@ from pathlib import Path
 
 import pytest
 
+from edit_filament_harness import errors, filament, load, open_form, posts_to
 from test_printer_status_even_rows import BOOTSTRAP_STANDIN, GLOBAL_CSS
 from test_printer_status_even_rows import PAGE as PS_PAGE
 from test_printer_status_even_rows import PRELUDE as PS_PRELUDE
+from test_wizard_advanced_search_66_8_js import PANEL_PRELUDE
+from test_wizard_label_status_58_5 import PRELUDE as WIZ_PRELUDE
+from test_wizard_native_clear_54_5 import _details
 
 HUB = Path(__file__).resolve().parent.parent
 MODULES = HUB / "static" / "js" / "modules"
-LOC_MGR = HUB / "templates" / "components" / "modals_loc_mgr.html"
+COMPONENTS = HUB / "templates" / "components"
+LOC_MGR = COMPONENTS / "modals_loc_mgr.html"
 
 # A place, a toolhead (an id the page compares in capitals), a slot and a spool, each with
 # what HTML reads as its own: a quote of each kind, an element, an ampersand, and spaces.
@@ -413,3 +418,412 @@ def test_a_doubled_heads_chip_names_its_head_whole(ps):
     got = _look(ps, f"{TILE} .fcc-ps-th-doubled")
     assert got["title"] == (f"{head} holds #57 and #58 — a toolhead holds one spool. Open {head} and eject "
                             "the one that isn't loaded."), got
+
+
+# --- THE SEARCH PANEL'S MATERIALS --------------------------------------------------------
+
+# A name that holds "&amp;" itself: escaping the quote or the "<" alone still loses it.
+MATERIAL = 'PLA "Odd" <b>Shelf</b> &amp; Co'
+
+
+@pytest.fixture
+def search(isolated_page):
+    page = isolated_page
+    page.set_default_timeout(8000)
+    page.set_content('<!doctype html><html><head><meta charset="utf-8"></head><body><div id="toast-container"></div>'
+                     + (COMPONENTS / "offcanvas_search.html").read_text(encoding="utf-8") + "</body></html>")
+    page.add_script_tag(content=PANEL_PRELUDE + LOOK)
+    page.evaluate("""(materials) => { window.__searched = [];
+        window.__si = window.setInterval; window.setInterval = () => 0;
+        window.fetch = (url) => { const u = String(url);
+            if (u.startsWith('/api/search')) window.__searched.push(new URLSearchParams(u.split('?')[1]).get('material'));
+            return Promise.resolve({ ok: true, status: 200,
+                json: () => Promise.resolve({ success: true, materials, results: [] }) }); }; }""", [MATERIAL, "PETG"])
+    for name in ("overlay_mount.js", "inv_core.js", "inv_search.js"):
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    page.evaluate("async () => { window.setInterval = window.__si; window.SearchEngine.init();"
+                  " await window.SearchEngine.fetchMaterials(); }")
+    return page
+
+
+def test_the_search_panel_lists_each_material_whole_and_searches_for_it(search):
+    """RED: the option's value was "PLA " (cut at the quote), so a search for it asked for a
+    material nobody has."""
+    options = search.evaluate("() => Array.from(document.querySelectorAll('#global-search-material option'))"
+                              ".map((o) => [o.value, o.textContent, o.children.length])")
+    assert options == [["", "Any Mat", 0], [MATERIAL, MATERIAL, 0], ["PETG", "PETG", 0]]
+    search.locator("#global-search-material").select_option(index=1)
+    search.wait_for_function("() => window.__searched.length > 0")
+    assert search.evaluate("() => window.__searched[window.__searched.length - 1]") == MATERIAL
+
+
+def test_a_picked_material_stays_when_the_list_is_read_again(search):
+    """RED: the list never matched the options it had drawn, so each read drew it again and
+    put the pick back to "Any Mat"."""
+    search.locator("#global-search-material").select_option(index=1)
+    search.evaluate("() => window.SearchEngine.fetchMaterials()")
+    assert search.locator("#global-search-material").evaluate("(s) => s.selectedIndex") == 1
+
+
+# --- FORCE LOCATION, MERGE AND EDIT FILAMENT (inv_details.js) ------------------------------
+
+# SweetAlert2 comes from a CDN: a stand-in that draws `html` as it does and runs the caller's
+# own hooks (didOpen, preConfirm, willClose).
+SWAL = r"""
+window.Swal = { fire: (o) => new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.id = 'swal-standin';
+    box.innerHTML = `<div>${o.title}</div>${o.html}<button class="swal2-confirm">${o.confirmButtonText}</button>`
+        + '<button class="swal2-cancel">Cancel</button>';
+    (o.target || document.body).appendChild(box);
+    const close = (answer) => { if (o.willClose) o.willClose(); box.remove(); resolve(answer); };
+    window.Swal.getPopup = () => box;
+    window.Swal.clickConfirm = () => close({ isConfirmed: true, value: o.preConfirm() });
+    window.Swal.close = () => close({ isConfirmed: false });
+    box.querySelector('.swal2-confirm').onclick = () => window.Swal.clickConfirm();
+    if (o.didOpen) o.didOpen(box);
+}) };
+"""
+
+ROOM = 'Back "room" <b>Shelf</b>'
+PLACES = [{"LocationID": BOX, "Name": "Left", "Type": "Section"}, {"LocationID": BOX2, "Name": ROOM, "Type": "Section"},
+          {"LocationID": "O'Brien & <b>Shelf</b> 3", "Name": "A box", "Type": "Dryer Box", "Max Spools": "4"}]
+MANY = PLACES[2]["LocationID"]              # a box of four slots: its picker opens
+BRAND = {"id": 4, "name": "Some <egg>Brand</egg>"}
+SRC = filament(id=12, name="Robin's <b>Shelf</b> &amp; \"Blue\"", vendor=BRAND)
+TGT = filament(id=13, name="Jet \"Black\" <b>Shelf</b> &amp; Co", vendor=BRAND)
+SRC_LABEL = "#12 — Some <egg>Brand</egg> PLA Robin's <b>Shelf</b> &amp; \"Blue\""
+TGT_LABEL = '#13 — Some <egg>Brand</egg> PLA Jet "Black" <b>Shelf</b> &amp; Co'
+
+
+@pytest.fixture
+def details(isolated_page):
+    isolated_page.set_default_timeout(8000)
+    page = load(isolated_page, {
+        "/api/locations": PLACES, "/api/manage_contents": {"status": "success", "success": True},
+        "/api/filament_details": SRC, "/api/filaments": {"success": True, "filaments": [SRC, TGT]},
+        "/api/spools_by_filament": [{"id": 57, "remaining_weight": 800, "location": "SHELF-1",
+                                     "filament": {"id": 12}, "extra": {}}],
+    }, extra_modules=("ui_builder.js",))
+    page.add_script_tag(content=SWAL + LOOK)
+    return page
+
+
+def _force_location(page, current=""):
+    page.evaluate("(loc) => { window.promptEditLocation(57, loc, { fromCard: true }); }", current)
+    page.wait_for_selector(".swal-loc-item")
+
+
+def _moved_to(page):
+    page.wait_for_function("() => window.__posts.some((p) => p.url === '/api/manage_contents')")
+    return [(p["body"]["spool_id"], p["body"]["location"]) for p in posts_to(page, "/api/manage_contents")]
+
+
+def test_force_locations_list_reads_whole_and_moves_to_the_place_picked(details):
+    """RED: a real <b>, and the place's `data-id` cut at the id's quote, so Force Move sent
+    the spool to "Bin ", a place FCC doesn't have."""
+    _force_location(details)
+    got = _look(details, ".swal-loc-item:nth-child(3)")
+    _is_text(got, f"{ROOM} ({BOX2})")
+    assert got["data"]["id"] == BOX2, got
+    details.locator(".swal-loc-item").nth(2).click()
+    details.locator(".swal2-confirm").click()
+    assert _moved_to(details) == [(57, BOX2)]
+    assert errors(details) == []
+
+
+def test_a_force_move_with_no_pick_keeps_the_place_it_opened_on(details):
+    """RED: the list opened on "Bin " (the place cut at its quote), so a Force Move with no
+    pick filed the spool there."""
+    _force_location(details, BOX2)
+    details.locator(".swal2-confirm").click()
+    assert _moved_to(details) == [(57, BOX2)]
+
+
+LOG_LINES = {
+    "a card's failed read": (
+        """() => { window.fetchT = () => Promise.reject(new TypeError('No answer from <egg>FCC</egg>'));
+                   window.moveSpoolFromCard(57, 'buffer'); }""",
+        "⚠️ ✏️ on #57: Couldn't read #57 from Spoolman, so FCC can't show where it is: nothing was opened. "
+        "Try again in a few seconds (No answer from <egg>FCC</egg>)."),
+    "a card's spool that is gone": (
+        """() => { window.__answers['/api/spool_details'] = { __status: 404, __body: { error: 'No <egg>spool</egg> #57.' } };
+                   window.moveSpoolFromCard(57, 'buffer'); }""",
+        "⚠️ ✏️ on #57: No <egg>spool</egg> #57."),
+    "a question before an unassign": (
+        """() => { window.__answers['/api/manage_contents'] = { status: 'requires_confirm', confirm_type: 'active_print',
+                       msg: 'HEAD 2 & <B>SHELF</B> is printing', active_prints: [] };
+                   window.confirmActivePrint = () => {}; window.fccForceMove(57, '', [], { fromCard: true }); }""",
+        f"⚠️ Force Location of #57 needs an active-print confirm: {HEAD2} is printing"),
+    "a question before a move": (
+        """() => { window.__answers['/api/manage_contents'] = { status: 'requires_confirm',
+                       msg: 'HEAD 2 & <B>SHELF</B> is printing' };
+                   window.askMoveConfirm = () => {};
+                   window.fccForceMove(57, 'SHELF-1', [{ LocationID: 'SHELF-1', Type: 'Shelf' }], { fromCard: true }); }""",
+        f"⚠️ Force Location of #57 needs a confirm: {HEAD2} is printing"),
+    "a box's picker that was closed": (
+        "() => { window.openSlotPicker = () => {}; window.placeOneWithPicker = () => Promise.resolve({ outcome: 'stopped' });"
+        f" window.fccForceMove(57, {MANY!r}, {PLACES!r}, {{ fromCard: true }}); }}",
+        f"ℹ️ Force Location of #57 into {MANY}: the picker was closed, nothing moved"),
+}
+
+
+@pytest.mark.parametrize("case", LOG_LINES)
+def test_a_line_force_location_logs_is_text(details, case):
+    """Drawn as the Activity Log draws it. RED: each held an element made from a place's
+    id, or from the words it was given."""
+    acts, words = LOG_LINES[case]
+    details.evaluate(acts)
+    details.wait_for_function("() => window.__posts.some((p) => p.url === '/api/log_event')")
+    lines = details.evaluate("() => window.__posts.filter((p) => p.url === '/api/log_event')"
+                             ".map((p) => window.__asLog(p.body.msg))")
+    assert [(line["made"], line["text"]) for line in lines] == [([], words)]
+
+
+PICKER = "#fcc-merge-filament-overlay"
+QUESTION = "#fcc-merge-confirm-overlay"
+
+
+def _merge_picker(page):
+    page.evaluate("() => { modals.filamentModal = new bootstrap.Modal(document.getElementById('filamentModal'));"
+                  " openFilamentDetails(12); }")
+    page.wait_for_function("() => document.getElementById('filamentModal').classList.contains('show')")
+    page.locator("#btn-fil-merge").evaluate("(b) => b.click()")
+    page.wait_for_selector(PICKER)
+
+
+def test_merges_picker_names_the_filament_whole(details):
+    """RED: an element of its brand, one of its name, and "&" for the name's "&amp;"."""
+    _merge_picker(details)
+    got = _look(details, PICKER)
+    assert got["made"] == [] and f"Re-parent all spools from {SRC_LABEL} (1 spool" in got["text"], got
+
+
+def test_merges_list_offers_each_filament_by_its_whole_name(details):
+    """The list's option is what the browser puts in the box. RED: it read "&" for the
+    name's "&amp;" (only the double quote was escaped)."""
+    _merge_picker(details)
+    assert details.evaluate("() => Array.from(document.querySelectorAll('#fcc-merge-target-list option'))"
+                            ".map((o) => o.value)") == [TGT_LABEL]
+
+
+def test_merges_question_names_both_filaments_whole_and_merges_them(details):
+    """RED: elements made from both names, in a question about what is deleted."""
+    _merge_picker(details)
+    details.locator("#fcc-merge-target-input").fill(TGT_LABEL)          # as a pick from the list fills it
+    details.locator("#fcc-merge-continue").click()
+    details.wait_for_selector(QUESTION)
+    got = _look(details, QUESTION)
+    assert got["made"] == [], got
+    assert f"{SRC_LABEL} → {TGT_LABEL} Then {SRC_LABEL} will be permanently deleted" in got["text"], got
+    details.locator("#fcc-merge-confirm-input").fill("MERGE")
+    details.locator("#fcc-merge-confirm-go").click()
+    details.wait_for_function("() => window.__posts.some((p) => p.url === '/api/filament/12/merge_into/13')")
+    details.wait_for_selector("#toast-container .toast-msg")
+    toast = details.locator("#toast-container .toast-msg").first.text_content()
+    assert f"Merged {SRC_LABEL} → {TGT_LABEL}" in toast, toast          # a toast is text already
+
+
+def test_a_typed_colour_stays_as_typed_when_the_colours_are_reordered(details):
+    """RED: the box was drawn again with what came before the quote."""
+    open_form(details, filament(id=12, multi_color_hexes="112233,445566,778899", multi_color_direction="coaxial"))
+    boxes = "#editfil-color-extras input[type='text']"
+    details.locator(boxes).nth(0).fill('a"b<c')
+    details.locator("#editfil-color-extras [data-role='down']").nth(0).click()
+    assert details.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((i) => i.value)", boxes) == [
+        "#778899", 'a"b<c']
+
+
+# --- THE LABEL BACKLOG ---------------------------------------------------------------------
+
+def test_mark_printed_names_the_row_it_is_on(isolated_page):
+    """A pin, green before Group 71 too: the button's type goes into its click as a JS string."""
+    page = isolated_page
+    page.set_default_timeout(8000)
+    page.set_content('<!doctype html><html><head><meta charset="utf-8"></head><body><div id="toast-container"></div>'
+                     + (COMPONENTS / "modals_missing_labels.html").read_text(encoding="utf-8") + "</body></html>")
+    page.add_script_tag(content=QS_STUBS)
+    for name in ("overlay_mount.js", "inv_core.js", "ui_builder.js", "inv_backlog.js"):
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    rows = [{"type": "spool", "id": 57, "filament": {"name": "Red", "material": "PLA"}},
+            {"type": "filament", "id": 12, "name": "Blue", "material": "PLA"}]
+    page.evaluate("(items) => { window.__answers['/api/print_queue/pending'] = { success: true, items };"
+                  " window.fetchBacklog(); }", rows)
+    page.wait_for_function("() => document.querySelectorAll('#backlog-list .btn-success').length === 2")
+    for i in (0, 1):
+        page.locator("#backlog-list .btn-success").nth(i).evaluate("(b) => b.click()")
+        page.wait_for_function("() => document.querySelectorAll('#backlog-list .btn-success').length === 2")
+    sent = page.evaluate("() => window.__sent.filter((s) => s.url === '/api/print_queue/mark_printed').map((s) => s.body)")
+    assert sent == [{"id": 57, "type": "spool"}, {"id": 12, "type": "filament"}]
+    assert page.evaluate("() => window.__errors") == []
+
+
+# --- THE WIZARD ----------------------------------------------------------------------------
+
+# An extra field's name and a choice of one (Spoolman's settings take any text), and a new
+# choice a letter away from it. Each holds "&amp;" itself: the windows escaped "<" alone.
+FIELD = 'Bed "Max" <b>Shelf</b> &amp; Co'
+ODD = 'Odd "Quote" <b>Shelf</b> &amp; Co'
+NEW = 'Od "Quote" <b>Shelf</b> &amp; Co'
+WIZ_FIELDS = {"success": True, "fields": {
+    "filament": [
+        {"entity_type": "filament", "field_type": "text", "key": "bed_note", "name": FIELD, "order": 1},
+        {"entity_type": "filament", "field_type": "choice", "multi_choice": True, "key": "filament_attributes",
+         "name": FIELD, "order": 2, "choices": ["Matte", ODD]}],
+    "spool": [
+        {"entity_type": "spool", "field_type": "text", "key": "bed_note", "name": FIELD, "order": 1},
+        {"entity_type": "spool", "field_type": "text", "key": "shelf_note", "name": "Shelf Note", "order": 2}]}}
+WIZ_FIL = dict(_details()["filament"], name='Red "x" <b>Shelf</b> &amp; Co',
+               vendor={"id": 2, "name": "Some <egg>Brand</egg>", "extra": {}})
+CHIP_FIELD = "#wizard-ms-fil-filament_attributes"
+NEW_OPTION = "#fcc-wiz-newchoice"
+
+
+@pytest.fixture
+def wizard(isolated_page):
+    page = isolated_page
+    page.set_default_timeout(8000)
+    page.set_content('<!doctype html><html><head><meta charset="utf-8"></head><body><div id="toast-container"></div>'
+                     + (COMPONENTS / "modals_wizard.html").read_text(encoding="utf-8") + "</body></html>")
+    page.add_script_tag(content=WIZ_PRELUDE + LOOK)
+    for name in ("overlay_mount.js", "inv_core.js", "choice_validation.js", "weight_utils.js",
+                 "empty_weight_field.js", "inv_wizard.js"):
+        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
+    page.evaluate("(a) => { Object.assign(window.__answers, a); }", {
+        "/api/external/fields": WIZ_FIELDS, "/api/external/vendors": {"success": True, "vendors": [WIZ_FIL["vendor"]]},
+        "/api/locations": [{"LocationID": "SHELF-1", "Name": "Shelf", "Type": "Section"}],
+        "/api/filaments": {"success": True, "filaments": [WIZ_FIL]}, "/api/filament_details": WIZ_FIL,
+        "/api/spool_details": dict(_details(), filament=WIZ_FIL)})
+    return page
+
+
+def _new_filament(page):
+    """The wizard on New Manual Form, its extra fields drawn."""
+    page.evaluate("async () => { await window.openWizardModal(); window.wizardSelectType('manual'); }")
+    page.wait_for_selector("#wiz_spool_ef_shelf_note", state="attached")
+
+
+def _options(page, select):
+    return page.evaluate("(s) => Array.from(document.querySelectorAll(s + ' option'))"
+                         ".map((o) => [o.value, o.textContent, o.children.length])", select)
+
+
+def test_an_extra_fields_name_is_text_on_its_row_and_its_link_button(wizard):
+    """RED: a real <b> in the label, and the button's title cut at the name's quote."""
+    _new_filament(wizard)
+    row = "#wiz-spool-dynamic-extra-fields [data-extra-key='bed_note']"
+    label, button = _look(wizard, f"{row} label"), _look(wizard, f"{row} .wizard-sync-btn")
+    assert (label["made"], label["text"], button["title"]) == (
+        [], f"{FIELD}🔗", f"Synced with Filament's {FIELD}. Click to unlink.")
+
+
+def test_a_fields_link_button_asks_by_whole_names_and_links_its_own_field(wizard):
+    """Its click carries the field's key. RED: the list of filament fields read "&" for a
+    name's own "&amp;"."""
+    _new_filament(wizard)
+    button = ".wizard-sync-btn[data-sync-target='%s']"
+    wizard.locator(button % "bed_note").click()                 # linked as drawn, so this unlinks it
+    assert _look(wizard, button % "bed_note")["title"] == "Unlinked. Click to sync with a Filament field."
+    wizard.locator(button % "shelf_note").click()               # the filament has no such field: it asks which
+    wizard.wait_for_selector("#fcc-wiz-fieldsync-sel")
+    assert _options(wizard, "#fcc-wiz-fieldsync-sel") == [
+        ["", "-- Select a Field --", 0], ["bed_note", FIELD, 0], ["filament_attributes", FIELD, 0]]
+    wizard.locator("#fcc-wiz-fieldsync-sel").select_option("bed_note")
+    wizard.locator("#fcc-wiz-fieldsync-confirm").click()
+    assert _look(wizard, button % "shelf_note")["title"] == f"Synced with Filament's {FIELD}. Click to unlink."
+
+
+def test_a_new_options_windows_name_the_field_and_the_value_whole(wizard):
+    """The ➕ on a field of tags: what to add, "did you mean", then the last question. RED:
+    each read "&" for a name's own "&amp;"."""
+    _new_filament(wizard)
+    wizard.locator(f"{CHIP_FIELD} + .wizard-multichoice-add").click()
+    said = [_look(wizard, NEW_OPTION)]
+    wizard.locator("#fcc-wiz-newchoice-input").fill(NEW)
+    wizard.locator("#fcc-wiz-newchoice-confirm").click()
+    said.append(_look(wizard, NEW_OPTION))
+    wizard.locator("#fcc-wiz-sugg-add").click()
+    said.append(_look(wizard, NEW_OPTION))
+    words = [f"➕ Add New {FIELD} Enter the new value",
+             f'🤔 Did you mean {ODD}? A similar {FIELD} already exists. Pick the existing one (recommended) or add '
+             f'"{NEW}" as a brand-new value. Add "{NEW}" as new Use "{ODD}"',
+             f'⚠️ Add permanent new {FIELD}? Add "{NEW}" as a permanent new {FIELD}? Spoolman']
+    assert [(s["made"], s["text"][:len(w)]) for s, w in zip(said, words)] == [([], w) for w in words]
+    wizard.locator("#fcc-wiz-addnew-confirm").click()
+    wizard.wait_for_selector(f"{CHIP_FIELD} .dynamic-chip")
+    assert wizard.evaluate("() => window.__posts.map((p) => p.body)") == [
+        {"entity_type": "filament", "key": "filament_attributes", "new_choice": NEW}]
+    assert _look(wizard, f"{CHIP_FIELD} .dynamic-chip")["data"]["value"] == NEW
+
+
+def test_an_option_added_with_the_plus_is_picked_by_the_mouse(wizard):
+    """A pin: the option the ➕ puts in the field's list takes a press as the list's own do
+    (its handler was text with two values between quotes in it)."""
+    _new_filament(wizard)
+    wizard.locator(f"{CHIP_FIELD} + .wizard-multichoice-add").click()
+    wizard.locator("#fcc-wiz-newchoice-input").fill("Glossy")
+    wizard.locator("#fcc-wiz-newchoice-confirm").click()
+    wizard.locator("#fcc-wiz-addnew-confirm").click()
+    wizard.locator(f"{CHIP_FIELD} .dynamic-chip").click()       # taken off again
+    assert wizard.locator(f"{CHIP_FIELD} .dynamic-chip").count() == 0
+    wizard.locator("#wiz_fil_ef_filament_attributes").click()   # its box: the list opens
+    wizard.locator(f"{CHIP_FIELD} .autocomplete-option", has_text="Glossy").click()
+    assert wizard.evaluate("(s) => Array.from(document.querySelectorAll(s)).map((c) => c.dataset.value)",
+                           f"{CHIP_FIELD} .dynamic-chip") == ["Glossy"]
+    assert wizard.evaluate("() => window.__errors") == []
+
+
+@pytest.mark.parametrize("opens", [
+    "async () => { await window.openWizardModal(); window.wizardSelectType('existing'); }",
+    "() => { window.openCloneWizard(57); }",
+    "() => { window.openNewSpoolFromFilamentWizard(7); }",
+    "async () => { await window.openWizardModal(); window.wizardAutoSwitchToExisting(window.__answers['/api/filament_details']); }",
+], ids=["the-list", "a-clone", "a-new-spool", "a-scan-that-knows-it"])
+def test_an_existing_filament_reads_whole_in_the_wizard(wizard, opens):
+    """RED: its brand's and its name's tags were taken for elements, and "&amp;" read "&"."""
+    wizard.evaluate(opens)
+    wizard.wait_for_function("() => !!document.querySelector('#wiz-existing-results option[value=\"7\"]')")
+    assert _options(wizard, "#wiz-existing-results") == [
+        ["7", 'Some <egg>Brand</egg> PLA - Red "x" <b>Shelf</b> &amp; Co (ID: 7)', 0]]
+
+
+def test_a_move_the_wizard_was_refused_is_logged_as_text(wizard):
+    """RED: a real <b> of the head's id, which the server's words name."""
+    msg = f"Saved your other changes, but #57 was not moved: {HEAD2} is printing."
+    wizard.evaluate("""(msg) => window.wizardEditLocationNotMoved({ success: false, msg },
+        { spoolId: 57, location: 'X', fields: {}, host: null, placement: null })""", msg)
+    lines = wizard.evaluate("() => window.__posts.filter((p) => p.url === '/api/log_event')"
+                            ".map((p) => window.__asLog(p.body.msg))")
+    assert [(line["made"], line["text"]) for line in lines] == [([], f"❌ Wizard edit: {msg}")]
+
+
+def test_the_differences_panel_shows_a_colour_as_text(wizard):
+    """RED: the page's colour made elements, in its cell and in its swatch."""
+    wizard.evaluate("""() => window.wizardRenderFilamentMismatchPanel(7, [{ key: 'color_hex', label: 'Color',
+        kind: 'color', stored: '72071C', scanned: '"><b>Shelf</b>' }])""")
+    got = _look(wizard, "#wiz-fil-mismatch-panel")
+    assert got["made"] == [] and '#"><b>Shelf</b>' in got["text"], got
+
+
+def test_a_closed_color_sections_row_shows_a_typed_colour_as_text(wizard):
+    """RED: a real <b> of what was typed in the colour's box."""
+    _new_filament(wizard)
+    wizard.locator("#wiz-fil-color_name").fill("Red")
+    wizard.locator("#wiz-fil-color_hex_0").fill("<b>Shelf</b>")
+    wizard.evaluate("() => window.wizardRefreshAllSectionSummaries()")
+    got = _look(wizard, "[data-bs-target='#wiz-fil-color-panel'] .fcc-wiz-section-summary")
+    assert got["made"] == [] and "<b>Shelf</b>" in got["text"], got
+
+
+def test_a_spool_rows_link_and_badge_are_text(wizard):
+    """The rows are drawn again when the count changes. RED: a pasted link's "&amp;" read
+    "&" in the box from then on, and the page's date made an element."""
+    link = "https://prusament.com/spool/1/a1b2c3d4e5/?from=a&amp;b"
+    _new_filament(wizard)
+    wizard.evaluate("""(url) => { Object.assign(wizardState.spoolRows[0], { url, status: 'ok',
+        override: { initial_weight: 1012, extra: { prusament_manufacturing_date: '"2026 <b>Shelf</b>"' } } }); }""", link)
+    wizard.locator("#wiz-spool-qty").fill("2")
+    row = "[data-spool-row-idx='0']"
+    badge = _look(wizard, f"{row} .badge")
+    assert (wizard.locator(f"{row} input[type='url']").input_value(), badge["made"], badge["text"]) == (
+        link, [], "✓ 1012g · 2026 <b>Shelf</b>")
