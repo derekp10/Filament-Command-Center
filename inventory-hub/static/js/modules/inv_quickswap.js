@@ -16,6 +16,16 @@
     // every toolhead that belongs to that printer.
     const PRINTER_TYPE = 'Printer';
 
+    // Group 71.2: a place's id, its slot and a spool's display are free text (a spool's
+    // location is whatever was typed in Spoolman), so each goes into this file's HTML, the
+    // Activity Log lines it posts among it, through _escapeHtml (SpoolCardBuilder.esc's
+    // rule), and into an inline handler through SpoolCardBuilder.jsArg. A tile's data-
+    // attributes give the raw text back through `dataset`, and that is what is sent.
+    // SpoolCardBuilder.buildCard escapes its own: it is handed the raw text.
+    const _escapeHtml = (s) => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
     // Group 42.5c — a single-slot box (a PolyDryer) is bound to a head because
     // its own spool is loaded there (the Group 20.2 lifecycle), not as a feed.
     // Derek's "is it attached?" (2026-09-12) is answered on its grid header:
@@ -25,16 +35,18 @@
     const _attachedLabel = (boxId, head, items) => {
         const follower = (items || []).find(it => it.is_ghost
             && String(it.deployed_to || '').replace(/"/g, '').trim().toUpperCase() === head);
+        const box = _escapeHtml(boxId);
+        const th = _escapeHtml(head);
         if (follower) {
             return ` <span class="fcc-qs-attached text-info" style="font-size:0.9rem;"
-                         title="${boxId} follows its spool #${follower.id}, which is loaded on ${head}">🔗 attached — follows #${follower.id}</span>`;
+                         title="${box} follows its spool #${follower.id}, which is loaded on ${th}">🔗 attached — follows #${follower.id}</span>`;
         }
         return ` <span class="fcc-qs-attached text-warning" style="font-size:0.9rem;"
-                       title="${boxId} is still attached to ${head}, but its spool isn't on ${head}">🔗 attached, but its spool isn't on ${head}</span>`
+                       title="${box} is still attached to ${th}, but its spool isn't on ${th}">🔗 attached, but its spool isn't on ${th}</span>`
             + `<button type="button" class="fcc-qs-unbind btn btn-sm btn-outline-warning fw-bold ms-2"
-                       data-box="${boxId}" data-toolhead="${head}"
+                       data-box="${box}" data-toolhead="${th}"
                        onclick="window.quickSwapUnbindAttached(this)"
-                       title="Detach ${boxId} from ${head}">🔗✖ Unbind</button>`;
+                       title="Detach ${box} from ${th}">🔗✖ Unbind</button>`;
     };
     // The same single-slot binding PUT the bind picker's Unbind uses. It names
     // the head this grid showed (Group 42 review): the grid repaints every 5-30 s,
@@ -307,19 +319,20 @@
 
                         let html = '';
                         Object.keys(byBox).sort().forEach(boxId => {
+                            const boxTxt = _escapeHtml(boxId);
                             // Clickable box header so users can jump straight
                             // into the source box without hunting for it in
                             // the Locations list. closeManage's breadcrumb
                             // returns them here on X-close.
                             html += `<div class="w-100 fw-bold mt-3 mb-1" style="font-size:1.1rem;">` +
-                                    `📦 <a href="#" onclick="event.preventDefault(); window.openManage('${boxId}');"
+                                    `📦 <a href="#" onclick="event.preventDefault(); window.openManage(${window.SpoolCardBuilder.jsArg(boxId)});"
                                         class="text-info"
                                         style="text-decoration: underline dotted;"
-                                        title="Open ${boxId} — Close returns here">${boxId}</a>` +
+                                        title="Open ${boxTxt} — Close returns here">${boxTxt}</a>` +
                                     (singleBoxes.has(boxId)
                                         ? (unreadable.has(boxId)
                                             ? ` <span class="fcc-qs-attached text-warning" style="font-size:0.9rem;"
-                                                     title="FCC couldn't read ${boxId} from Spoolman just now, so it can't tell whether its spool is on the head">⚠️ couldn't read ${boxId} from Spoolman</span>`
+                                                     title="FCC couldn't read ${boxTxt} from Spoolman just now, so it can't tell whether its spool is on the head">⚠️ couldn't read ${boxTxt} from Spoolman</span>`
                                             : _attachedLabel(boxId, String(byBox[boxId][0].toolhead || loc.LocationID).toUpperCase(),
                                                 itemsByBox[boxId]))
                                         : '') +
@@ -329,7 +342,7 @@
                                 const claims = slotClaims[`${e.box}|${e.slot}`] || [];
                                 const item = claims.length === 1 ? claims[0] : null;
                                 const thLine = isPrinter
-                                    ? `<div class="text-warning small" style="font-size:0.85rem;">→ ${th}</div>`
+                                    ? `<div class="text-warning small" style="font-size:0.85rem;">→ ${_escapeHtml(th)}</div>`
                                     : '';
                                 let contentLines, borderCls, handler, titleAttr, disabledAttr;
                                 let singleAttr = '';
@@ -339,18 +352,18 @@
                                     const who = claims.map(c => `#${c.id}`);
                                     const whoTxt = who.length > 2
                                         ? `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}` : who.join(' and ');
-                                    contentLines = `<div class="text-warning fw-bold" style="font-size:0.9rem; white-space:normal; max-width:15rem;">⚠️ ${whoTxt} ${who.length > 2 ? 'all' : 'both'} claim slot ${e.slot} — open ${e.box} to sort them</div>`;
+                                    contentLines = `<div class="text-warning fw-bold" style="font-size:0.9rem; white-space:normal; max-width:15rem;">⚠️ ${whoTxt} ${who.length > 2 ? 'all' : 'both'} claim slot ${_escapeHtml(e.slot)} — open ${_escapeHtml(e.box)} to sort them</div>`;
                                     borderCls = 'btn-outline-warning';
                                     handler = 'window.quickSwapTap(this)';
                                     titleAttr = `FCC's records put ${whoTxt} in ${e.box} slot ${e.slot}; move one of them, then swap`;
-                                    singleAttr = `data-why="${titleAttr}"`;
+                                    singleAttr = `data-why="${_escapeHtml(titleAttr)}"`;
                                     disabledAttr = 'disabled';
                                 } else if (unreadable.has(e.box)) {
-                                    contentLines = `<div class="text-warning fw-bold" style="font-size:0.9rem;">⚠️ couldn't read ${e.box}</div>`;
+                                    contentLines = `<div class="text-warning fw-bold" style="font-size:0.9rem;">⚠️ couldn't read ${_escapeHtml(e.box)}</div>`;
                                     borderCls = 'btn-outline-warning';
                                     handler = 'window.quickSwapTap(this)';
                                     titleAttr = `FCC couldn't read ${e.box} from Spoolman just now — reopen the view to try again`;
-                                    singleAttr = `data-why="${titleAttr}"`;
+                                    singleAttr = `data-why="${_escapeHtml(titleAttr)}"`;
                                     disabledAttr = 'disabled';
                                 } else if (item) {
                                     // Slot has a spool — render via SpoolCardBuilder's
@@ -375,7 +388,7 @@
                                     // the buffered spool into the slot. Reuses
                                     // the scan-flow backend so auto-deploy to
                                     // the bound toolhead kicks in too.
-                                    const bsDisplay = String(bufferTopSpool.display || `#${bufferTopSpool.id}`).replace(/"/g, '&quot;');
+                                    const bsDisplay = _escapeHtml(bufferTopSpool.display || `#${bufferTopSpool.id}`);
                                     const bsSwatch = window.makeSwatchHtml(bufferTopSpool.color, bufferTopSpool.color_direction, { size: 14, marginRight: 6 });
                                     contentLines = `
                                         <div class="text-success fw-bold" style="font-size:0.9rem;">⬇️ Deposit from buffer:</div>
@@ -404,13 +417,13 @@
                                 }
                                 html += `
                                     <button type="button" class="fcc-qs-slot btn ${borderCls} fw-bold d-flex flex-column align-items-start"
-                                        data-box="${e.box}" data-slot="${e.slot}"
-                                        data-toolhead="${th}" ${singleAttr}
+                                        data-box="${_escapeHtml(e.box)}" data-slot="${_escapeHtml(e.slot)}"
+                                        data-toolhead="${_escapeHtml(th)}" ${singleAttr}
                                         style="min-width:15rem; font-size:1.05rem; padding:10px 14px;"
                                         onclick="${handler}"
                                         ${disabledAttr}
-                                        title="${titleAttr}">
-                                        <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${e.slot}</div>
+                                        title="${_escapeHtml(titleAttr)}">
+                                        <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${_escapeHtml(e.slot)}</div>
                                         ${contentLines}
                                         ${thLine}
                                     </button>`;
@@ -432,19 +445,21 @@
                                 .sort((a, b) => (a.box + a.slot).localeCompare(b.box + b.slot))
                                 .forEach(p => {
                                     const item = slotMap[`${p.box}|${p.slot}`];
+                                    const pBox = _escapeHtml(p.box);
+                                    const pSlot = _escapeHtml(p.slot);
                                     if (unreadable.has(p.box)) {
                                         // Group 52.1c: Spoolman didn't answer, so
                                         // FCC can't tell this slot is empty.
                                         html += `
                                             <button type="button" class="fcc-qs-slot fcc-qs-pool btn btn-outline-warning fw-bold d-flex flex-column align-items-start"
-                                                data-box="${p.box}" data-slot="${p.slot}"
+                                                data-box="${pBox}" data-slot="${pSlot}"
                                                 data-toolhead=""
                                                 data-pool="1"
                                                 style="min-width:15rem; font-size:1.05rem; padding:10px 14px;"
                                                 disabled
-                                                title="FCC couldn't read ${p.box} from Spoolman just now — reopen the view to try again">
-                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${p.slot}</div>
-                                                <div class="text-warning fw-bold" style="font-size:0.9rem;">⚠️ couldn't read ${p.box}</div>
+                                                title="FCC couldn't read ${pBox} from Spoolman just now — reopen the view to try again">
+                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${pSlot}</div>
+                                                <div class="text-warning fw-bold" style="font-size:0.9rem;">⚠️ couldn't read ${pBox}</div>
                                             </button>`;
                                     } else if (item) {
                                         // Filled pool slot — show the spool
@@ -461,17 +476,17 @@
                                         });
                                     } else if (bufferTopSpool) {
                                         // Empty pool slot + buffered spool — deposit.
-                                        const bsDisplay = String(bufferTopSpool.display || `#${bufferTopSpool.id}`).replace(/"/g, '&quot;');
+                                        const bsDisplay = _escapeHtml(bufferTopSpool.display || `#${bufferTopSpool.id}`);
                                         const bsSwatch = window.makeSwatchHtml(bufferTopSpool.color, bufferTopSpool.color_direction, { size: 14, marginRight: 6 });
                                         html += `
                                             <button type="button" class="fcc-qs-slot fcc-qs-pool btn btn-outline-success fw-bold d-flex flex-column align-items-start"
-                                                data-box="${p.box}" data-slot="${p.slot}"
+                                                data-box="${pBox}" data-slot="${pSlot}"
                                                 data-toolhead=""
                                                 data-pool="1"
                                                 style="min-width:15rem; font-size:1.05rem; padding:10px 14px;"
                                                 onclick="window.quickSwapDeposit(this)"
-                                                title="Drop the buffered spool into ${p.box} slot ${p.slot} (printer pool — no toolhead auto-deploy)">
-                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${p.slot} <span class="text-secondary small ms-1" style="font-size:var(--fcc-fs-small);">${p.box}</span></div>
+                                                title="Drop the buffered spool into ${pBox} slot ${pSlot} (printer pool — no toolhead auto-deploy)">
+                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${pSlot} <span class="text-secondary small ms-1" style="font-size:var(--fcc-fs-small);">${pBox}</span></div>
                                                 <div class="text-success fw-bold" style="font-size:0.9rem;">⬇️ Deposit from buffer:</div>
                                                 <div class="text-light" style="font-size:0.9rem; max-width:13.75rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                                                     ${bsSwatch}${bsDisplay}
@@ -481,13 +496,13 @@
                                         // Empty pool slot + empty buffer — inert.
                                         html += `
                                             <button type="button" class="fcc-qs-slot fcc-qs-pool btn btn-outline-warning fw-bold d-flex flex-column align-items-start"
-                                                data-box="${p.box}" data-slot="${p.slot}"
+                                                data-box="${pBox}" data-slot="${pSlot}"
                                                 data-toolhead=""
                                                 data-pool="1"
                                                 style="min-width:15rem; font-size:1.05rem; padding:10px 14px; opacity:0.7;"
                                                 disabled
-                                                title="${p.box} slot ${p.slot} is empty — scan a spool into the buffer to deposit here">
-                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${p.slot} <span class="text-secondary small ms-1" style="font-size:var(--fcc-fs-small);">${p.box}</span></div>
+                                                title="${pBox} slot ${pSlot} is empty — scan a spool into the buffer to deposit here">
+                                                <div class="text-warning fw-bold" style="font-size:1rem;">Slot ${pSlot} <span class="text-secondary small ms-1" style="font-size:var(--fcc-fs-small);">${pBox}</span></div>
                                                 <div class="text-muted small fw-bold" style="font-size:0.9rem;">◦ empty staging slot</div>
                                             </button>`;
                                     }
@@ -541,10 +556,6 @@
         dbg('probing', toolheadId, 'with timeout', timeoutMs + 'ms');
         return window.checkPrinterForHead(toolheadId, { timeoutMs }).catch((e) => { dbg('probe error', e); return null; });
     };
-
-    const _escapeHtml = (s) => String(s == null ? '' : s)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
     const showConfirmOverlay = async (opts) => {
         // If there's a previous overlay still active, tear it down before
@@ -854,7 +865,7 @@
     // confirmed so far.
     const _reaskFromServer = (body, sent, overlayOpts, replay) => {
         if (window.logClientEvent) window.logClientEvent(
-            `⚠️ ${overlayOpts.title.replace(/\?$/, '')} needs an active-print confirm: ${body.msg || 'the printer is printing'}`,
+            `⚠️ ${_escapeHtml(overlayOpts.title.replace(/\?$/, ''))} needs an active-print confirm: ${_escapeHtml(body.msg || 'the printer is printing')}`,
             'WARNING');
         const heads = window.unionConfirmHeads(sent, body);
         showConfirmOverlay({
@@ -916,7 +927,7 @@
                 console.error(e);
                 showToast('Quick-swap — network error', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Quick-swap network error: ${e && e.message ? e.message : 'connection failed'}`,
+                    `❌ Quick-swap network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
                 );
             });
@@ -959,14 +970,14 @@
                         showToast(`⚠️ ${body.error || `${opts.box} slot ${opts.slot} was taken meanwhile`} — pick another slot`,
                             'warning', 7000);
                         if (window.logClientEvent) window.logClientEvent(
-                            `⚠️ Return of #${body.spool || opts.expected_spool} off ${opts.toolhead}: `
-                            + `${body.error || 'its slot was taken meanwhile'} — asked again`, 'WARNING');
+                            `⚠️ Return of #${body.spool || opts.expected_spool} off ${_escapeHtml(opts.toolhead)}: `
+                            + `${_escapeHtml(body.error || 'its slot was taken meanwhile')} — asked again`, 'WARNING');
                     }
                     _pickReturnSlot(ctx || { th: opts.toolhead, vth: opts.toolhead, heads: sent },
                         { ...body, spool: body.spool || opts.expected_spool, active_toolhead: body.active_toolhead || opts.toolhead });
                 } else if (body.action === 'return_spool_mismatch') {
                     showToast(`⚠️ ${body.error || `${opts.toolhead} holds another spool now — nothing moved`}`, 'warning', 7000);
-                    if (window.logClientEvent) window.logClientEvent(`⚠️ Return refused: ${body.error || 'another spool is on the head now'}`, 'WARNING');
+                    if (window.logClientEvent) window.logClientEvent(`⚠️ Return refused: ${_escapeHtml(body.error || 'another spool is on the head now')}`, 'WARNING');
                     _refreshAfterReturn(ctx);
                 } else if (body.action === 'return_no_spool') {
                     showToast(`⚠️ ${opts.toolhead} is empty — nothing to return`, 'warning', 4000);
@@ -983,7 +994,7 @@
                 console.error(e);
                 showToast('Return — network error', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Return network error: ${e && e.message ? e.message : 'connection failed'}`,
+                    `❌ Return network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
                 );
             });
@@ -1143,25 +1154,28 @@
                     console.error(e);
                     showToast('Deposit — network error', 'error', 7000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `❌ Deposit network error: ${e && e.message ? e.message : 'connection failed'}`,
+                        `❌ Deposit network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                         'ERROR'
                     );
                 });
         };
-        const spoolLine = `<div class="text-warning fw-bold mb-2" style="font-size:1rem;">Spool: ${bsDisplay}</div>`;
+        const spoolLine = `<div class="text-warning fw-bold mb-2" style="font-size:1rem;">Spool: ${_escapeHtml(bsDisplay)}</div>`;
+        const boxTxt = _escapeHtml(box);
+        const slotTxt = _escapeHtml(slot);
+        const headTxt = _escapeHtml(toolhead);
         let depositBody;
         if (btn.dataset.singleSlot === '1') {
             depositBody = spoolLine + `<div class="text-light" style="font-size:1.05rem;">` +
-                `Puts it in <b>${box}</b>. It is not loaded onto <b>${toolhead}</b>: ${box} is attached to ` +
-                `${toolhead} because its own spool runs there, not as a feed. To load it, scan ${toolhead}'s label.</div>`;
+                `Puts it in <b>${boxTxt}</b>. It is not loaded onto <b>${headTxt}</b>: ${boxTxt} is attached to ` +
+                `${headTxt} because its own spool runs there, not as a feed. To load it, scan ${headTxt}'s label.</div>`;
         } else if (notLoaded) {
             depositBody = spoolLine + `<div class="text-light" style="font-size:1.05rem;">` +
-                `Drops it into <b>${box}:SLOT:${slot}</b> (printer pool). It is not loaded onto a toolhead.</div>`;
+                `Drops it into <b>${boxTxt}:SLOT:${slotTxt}</b> (printer pool). It is not loaded onto a toolhead.</div>`;
         } else {
             depositBody = spoolLine + `<div class="text-light" style="font-size:1.05rem;">` +
-                `Drops it into <b>${box}:SLOT:${slot}</b>. Because this slot is bound to ` +
-                `<b>${toolhead}</b>, it auto-deploys to the toolhead once placed. ` +
-                `If ${toolhead} currently has another spool, that one goes back to its recorded source box first (or the printer’s room / Unassigned if it has none).</div>`;
+                `Drops it into <b>${boxTxt}:SLOT:${slotTxt}</b>. Because this slot is bound to ` +
+                `<b>${headTxt}</b>, it auto-deploys to the toolhead once placed. ` +
+                `If ${headTxt} currently has another spool, that one goes back to its recorded source box first (or the printer’s room / Unassigned if it has none).</div>`;
         }
         // The overlay's probe of the slot's bound head: its banner is what Yes confirms.
         const confirmDeposit = (probed) => showConfirmOverlay({
@@ -1203,7 +1217,7 @@
                 showToast(`Deposit of ${bsDisplay} not sent: another question took the screen — tap it again`,
                     'info', 4000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `ℹ️ Deposit of ${bsDisplay} into ${box} slot ${slot} not sent: another question took the screen`, 'INFO');
+                    `ℹ️ Deposit of ${_escapeHtml(bsDisplay)} into ${boxTxt} slot ${slotTxt} not sent: another question took the screen`, 'INFO');
                 return;
             }
             const printing = !!(detail && detail.active);
@@ -1269,7 +1283,7 @@
             body: (spoolLabel
                     ? `<div class="text-warning fw-bold mb-2">Spool: ${_escapeHtml(spoolLabel)}</div>`
                     : '')
-                + 'This moves that spool onto <b>' + opts.toolhead + '</b>. '
+                + 'This moves that spool onto <b>' + _escapeHtml(opts.toolhead) + '</b>. '
                 + 'Any spool currently on the toolhead goes back to <em>its own</em> recorded source box — '
                 + 'or, if it has none, to the printer’s room (else Unassigned).',
             // The probe result says whether the banner showed: its Yes confirms
@@ -1386,14 +1400,14 @@
                 : `<b>${_escapeHtml(th)}</b> has no recorded source and no bound dryer box slot — nothing to return to.`);
         } else if (body.action === 'return_spool_mismatch') {
             showToast(`⚠️ ${body.error || `${th} holds another spool now — nothing moved`}`, 'warning', 7000);
-            if (window.logClientEvent) window.logClientEvent(`⚠️ Return refused: ${body.error || 'another spool is on the head now'}`, 'WARNING');
+            if (window.logClientEvent) window.logClientEvent(`⚠️ Return refused: ${_escapeHtml(body.error || 'another spool is on the head now')}`, 'WARNING');
             _refreshAfterReturn(ctx);
         } else if (body.action === 'return_bad_toolhead') {
             showToast(`⚠️ ${ctx.th} is not a registered toolhead — nothing to return`, 'warning', 7000);
         } else {
             showToast(`❌ Return failed: ${body.error || body.action || 'unknown'}`, 'error', 7000);
             if (window.logClientEvent) window.logClientEvent(
-                `❌ Return off ${th} failed before anything moved: ${body.error || body.action || 'unknown'}`, 'ERROR');
+                `❌ Return off ${_escapeHtml(th)} failed before anything moved: ${_escapeHtml(body.error || body.action || 'unknown')}`, 'ERROR');
         }
     };
 
@@ -1462,7 +1476,7 @@
         }).then((pick) => {
             if (!pick) {
                 if (window.logClientEvent) window.logClientEvent(
-                    `ℹ️ Return of #${plan.spool} off ${head}: no slot chosen — nothing moved`, 'INFO');
+                    `ℹ️ Return of #${plan.spool} off ${_escapeHtml(head)}: no slot chosen — nothing moved`, 'INFO');
                 return;
             }
             const choice = pick.kind === 'none'
@@ -1490,7 +1504,7 @@
                 console.error(e);
                 showToast('Return — network error', 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Return network error: ${e && e.message ? e.message : 'connection failed'}`, 'ERROR');
+                    `❌ Return network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`, 'ERROR');
             });
     };
 
@@ -1523,7 +1537,7 @@
                     notice: true,
                     title: `Nothing to return on ${vth}`,
                     body: `<div class="text-warning fw-bold" style="font-size:1.05rem;">`
-                        + `No toolhead on <b>${vth}</b> is currently loaded — nothing to return.</div>`,
+                        + `No toolhead on <b>${_escapeHtml(vth)}</b> is currently loaded — nothing to return.</div>`,
                     onConfirm: () => { /* no-op */ },
                 });
                 return;
@@ -1592,7 +1606,7 @@
             } else if (alreadyHere) {
                 statusHtml = '<span class="text-success fw-bold ms-2">✓ already feeds this toolhead</span>';
             } else {
-                statusHtml = `<span class="text-warning ms-2">→ ${s.target}</span>`;
+                statusHtml = `<span class="text-warning ms-2">→ ${_escapeHtml(s.target)}</span>`;
             }
             const active = i === _pickerState.activeIdx ? ' kb-active bg-info text-dark' : '';
             // Show an inline Unbind button whenever the slot is currently
@@ -1608,8 +1622,8 @@
                 <div class="fcc-bind-picker-item d-flex align-items-center justify-content-between py-2 px-3 border-bottom border-secondary${active}"
                      data-idx="${i}" style="cursor:pointer; font-size:1.05rem;">
                     <div>
-                        <span class="fw-bold">${s.box}</span>
-                        <span class="text-light ms-2" style="opacity:0.8;">slot ${s.slot}</span>
+                        <span class="fw-bold">${_escapeHtml(s.box)}</span>
+                        <span class="text-light ms-2" style="opacity:0.8;">slot ${_escapeHtml(s.slot)}</span>
                     </div>
                     <div class="d-flex align-items-center small">
                         ${statusHtml}
@@ -1710,7 +1724,7 @@
                 console.error(e);
                 showToast('Bind — network error', 'error', 5000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Bind network error: ${e && e.message ? e.message : 'connection failed'}`,
+                    `❌ Bind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
                 );
             });
@@ -1751,7 +1765,7 @@
                 console.error(e);
                 showToast('Unbind — network error', 'error', 5000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Unbind network error: ${e && e.message ? e.message : 'connection failed'}`,
+                    `❌ Unbind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
                     'ERROR'
                 );
             });
@@ -1808,7 +1822,7 @@
         if (thRow && thSelect) {
             if (toolheadOptions.length > 1) {
                 thSelect.innerHTML = toolheadOptions.map(o =>
-                    `<option value="${o.value}">${o.label}</option>`).join('');
+                    `<option value="${_escapeHtml(o.value)}">${_escapeHtml(o.label)}</option>`).join('');
                 thSelect.value = toolheadOptions[0].value;
                 thRow.style.display = 'block';
                 thSelect.onchange = () => {
@@ -1837,7 +1851,7 @@
                 console.error(e);
                 showToast('Could not load dryer box slots', 'error', 5000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `❌ Bind picker failed to load dryer box slots: ${e && e.message ? e.message : 'fetch failed'}`,
+                    `❌ Bind picker failed to load dryer box slots: ${_escapeHtml(e && e.message ? e.message : 'fetch failed')}`,
                     'ERROR'
                 );
             });

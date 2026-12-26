@@ -1059,7 +1059,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
         const msg = `Couldn't read #${sid} from Spoolman, so FCC can't show where it is: nothing was opened. `
             + `Try again in a few seconds`;
         showToast(`⚠️ ${msg}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${why})` : ''}.`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${window.escHtml(why)})` : ''}.`, 'WARNING');
     };
     (window.fetchT || fetch)(`/api/spool_details?id=${encodeURIComponent(sid)}`)
         .then(r => (r.ok ? r.json() : (r.status === 404 ? r.json().then(
@@ -1070,7 +1070,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
             // it, never "couldn't read"; a 502 or no answer still reads as that.
             if (d && d.gone) {
                 showToast(`⚠️ ${d.gone} Nothing was opened.`, 'warning', 7000);
-                if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${d.gone}`, 'WARNING');
+                if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${window.escHtml(d.gone)}`, 'WARNING');
                 return;
             }
             if (!d || String(d.id) !== sid) { unread(); return; }
@@ -1160,9 +1160,13 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 });
             }
 
+            // Group 71.2: a place's id and name are whatever the place editor was given: text
+            // here, and data-id gives the id itself back (a quote in one cut it short, and
+            // Force Move sent the spool to a place FCC doesn't have).
+            const esc = window.escHtml;
             let listHtml = validLocs.map(l => `
-                <div class="swal-loc-item p-2 border-bottom border-dark cursor-pointer text-light" data-id="${l.id}" style="transition:0.2s; ${l.id === defaultLoc ? 'background:#444;' : 'background:transparent;'}">
-                    ${l.name}
+                <div class="swal-loc-item p-2 border-bottom border-dark cursor-pointer text-light" data-id="${esc(l.id)}" style="transition:0.2s; ${l.id === defaultLoc ? 'background:#444;' : 'background:transparent;'}">
+                    ${esc(l.name)}
                 </div>
             `).join('');
 
@@ -1173,7 +1177,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     <div class="text-start">
                         <label class="form-label text-warning small mb-1">Search New Location</label>
                         <input type="text" id="swal-override-search" class="form-control bg-dark text-white border-warning mb-2" placeholder="Type to filter..." autocomplete="off">
-                        <input type="hidden" id="swal-override-loc" value="${defaultLoc}">
+                        <input type="hidden" id="swal-override-loc" value="${esc(defaultLoc)}">
                         <div id="swal-loc-list-container" class="border border-secondary rounded" style="max-height: 200px; overflow-y: auto; background: #111;">
                             ${listHtml}
                         </div>
@@ -1592,7 +1596,7 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
                 && (res.status === 'requires_confirm' || res.require_confirm);
             if (asks) {
                 if (window.logClientEvent) window.logClientEvent(
-                    `⚠️ Force Location of #${spoolId} needs an active-print confirm: ${res.msg || 'a printer is printing'}`,
+                    `⚠️ Force Location of #${spoolId} needs an active-print confirm: ${window.escHtml(res.msg || 'a printer is printing')}`,
                     'WARNING');
                 window.confirmActivePrint({
                     activePrint: res.active_print,
@@ -1621,7 +1625,7 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
             const sendAdd = (payload, prior) => post(payload, (res) => {
                 if (res.status === 'requires_confirm' && window.askMoveConfirm) {
                     if (window.logClientEvent) window.logClientEvent(
-                        `⚠️ Force Location of #${spoolId} needs a confirm: ${res.msg || 'a printer is printing'}`,
+                        `⚠️ Force Location of #${spoolId} needs a confirm: ${window.escHtml(res.msg || 'a printer is printing')}`,
                         'WARNING');
                     window.askMoveConfirm(res, {
                         door: 'manage_add', original, prior, host: spoolModalEl, box: original.location,
@@ -1690,7 +1694,7 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
                 if (out && out.outcome === 'stopped') {
                     showToast(`Force Location cancelled — #${spoolId} wasn't moved`, 'info', 4000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `ℹ️ Force Location of #${spoolId} into ${newLoc}: the picker was closed, nothing moved`, 'INFO');
+                        `ℹ️ Force Location of #${spoolId} into ${window.escHtml(newLoc)}: the picker was closed, nothing moved`, 'INFO');
                 }
                 settle(out && out.outcome === 'moved' ? 'moved' : (out && out.outcome === 'stopped' ? 'cancelled' : 'failed'));
             }, (e) => { console.error(e); settle('error'); });
@@ -2673,8 +2677,8 @@ const _editfilOpenModal = (fil) => {
             row.dataset.position = String(i);
             row.innerHTML = `
                 <span class="badge bg-info text-dark" style="min-width:36px;" data-role="num">${i + 1}</span>
-                <input type="color" id="editfil-color-picker-${idx}" value="${hexInit}" class="form-control form-control-color bg-black border-secondary" style="width:50px; padding:2px;">
-                <input type="text" id="editfil-color-hex-${idx}" class="form-control bg-black text-white border-secondary" value="${hexInit}" placeholder="#rrggbb" maxlength="7" autocomplete="off" style="flex:1;">
+                <input type="color" id="editfil-color-picker-${idx}" value="${esc(hexInit)}" class="form-control form-control-color bg-black border-secondary" style="width:50px; padding:2px;">
+                <input type="text" id="editfil-color-hex-${idx}" class="form-control bg-black text-white border-secondary" value="${esc(hexInit)}" placeholder="#rrggbb" maxlength="7" autocomplete="off" style="flex:1;">
                 <button type="button" class="btn btn-outline-secondary btn-sm" data-role="up" title="Move up">▲</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" data-role="down" title="Move down">▼</button>
                 <button type="button" class="btn btn-outline-danger btn-sm" data-role="remove" title="Remove">🗑️</button>
@@ -4255,10 +4259,14 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
         return;
     }
 
+    // Group 71.2: a brand, a material and a name are Spoolman's free text: escaped where they
+    // go into the HTML, here and in the question. The label itself stays as it is, for the
+    // toast and for the text a pick puts in the box.
+    const esc = window.escHtml;
     const datalistOpts = targets.map(f => {
         // <option value="#42 — Hatchbox PLA Galaxy Black"> — datalist matches
         // against the visible value, so the prefix #id makes id-search fast.
-        return `<option value="${fmtFilament(f).replace(/"/g, '&quot;')}"></option>`;
+        return `<option value="${esc(fmtFilament(f))}"></option>`;
     }).join('');
 
     const inputId = 'fcc-merge-target-input';
@@ -4273,7 +4281,7 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
                     box-shadow:0 8px 32px rgba(0,0,0,0.55);">
             <h5 style="margin:0 0 8px; color:#5dd0ff;">🔗 Merge filament</h5>
             <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">
-                Re-parent all spools from <strong>${srcLabel}</strong>
+                Re-parent all spools from <strong>${esc(srcLabel)}</strong>
                 (<strong>${srcSpoolCount}</strong> spool${srcSpoolCount === 1 ? '' : 's'},
                 incl. archived) onto another filament, then delete this filament.
             </div>
@@ -4385,6 +4393,7 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
         const name = target.name || '';
         return `${id} — ${brand} ${mat}${name ? ' ' + name : ''}`;
     })();
+    const srcHtml = window.escHtml(srcLabel);
 
     const confirmInputId = 'fcc-merge-confirm-input';
     const errId = 'fcc-merge-confirm-err';
@@ -4400,11 +4409,11 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
                 <strong>${spoolCount}</strong> spool${spoolCount === 1 ? '' : 's'}
                 (including archived) will move from
                 <div style="margin:6px 0;">
-                    <span style="color:#ff8866;">${srcLabel}</span><br>
+                    <span style="color:#ff8866;">${srcHtml}</span><br>
                     <span style="color:#aaa;">→</span>
-                    <span style="color:#88ffaa;">${tgtLabel}</span>
+                    <span style="color:#88ffaa;">${window.escHtml(tgtLabel)}</span>
                 </div>
-                Then <strong>${srcLabel}</strong> will be <strong>permanently deleted</strong>.
+                Then <strong>${srcHtml}</strong> will be <strong>permanently deleted</strong>.
                 This cannot be undone.
             </div>
             <label for="${confirmInputId}" style="display:block; font-size:0.85em; color:#aaa; margin-bottom:4px;">

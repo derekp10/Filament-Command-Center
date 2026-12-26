@@ -302,7 +302,7 @@
         return `${th.id} holds ${who} — a toolhead holds one spool. Open ${th.id} and eject the one that isn't loaded.`;
     };
     const _doubledChip = (th) => ((th.loaded_count || 0) > 1
-        ? `<div class="fcc-ps-th-chip fcc-ps-th-doubled" style="color:#ffd54a; background:#2b2200; border-radius:4px; padding:0 4px;" title="${_doubledText(th).replace(/"/g, '&quot;')}">⚠️ ${th.loaded_count} spools</div>`
+        ? `<div class="fcc-ps-th-chip fcc-ps-th-doubled" style="color:#ffd54a; background:#2b2200; border-radius:4px; padding:0 4px;" title="${_esc(_doubledText(th))}">⚠️ ${th.loaded_count} spools</div>`
         : '');
     window.fccDoubledHeadText = _doubledText;
 
@@ -348,9 +348,13 @@
 
     const _renderToolheadBlock = (th) => {
         const it = th.item;
+        // Group 71.2: a head's id is whatever the place editor was given: text here, and
+        // the click reads the id itself back from data-toolhead.
+        const headId = _esc(th.id);
+        const label = _esc(_thLabel(th));
         // Group 50.3: every tile is a tab stop and a button (Enter or Space
         // opens the head, _wireDelegation), as a click does.
-        const positionAttr = `data-toolhead="${th.id}" tabindex="0" role="button"`;
+        const positionAttr = `data-toolhead="${headId}" tabindex="0" role="button"`;
         if (th.unread && !it) {
             // reads-1: Spoolman didn't answer and FCC has no earlier answer for
             // this head, so it doesn't know what is loaded: "? not read", never
@@ -358,10 +362,10 @@
             return `
                 <div class="fcc-ps-th fcc-ps-th-unread" ${positionAttr}
                      style="cursor:pointer;"
-                     title="${th.id} — Spoolman didn't answer, so FCC couldn't check what is loaded here. It tries again every few seconds. Click to open ${th.id}.">
+                     title="${headId} — Spoolman didn't answer, so FCC couldn't check what is loaded here. It tries again every few seconds. Click to open ${headId}.">
                     <div class="fcc-ps-th-bar"><div class="fcc-ps-th-bar-fill" style="width:0%;"></div></div>
                     <div class="fcc-ps-th-body fcc-ps-th-body-empty">
-                        <div class="fcc-ps-th-id text-truncate">${_thLabel(th)}</div>
+                        <div class="fcc-ps-th-id text-truncate">${label}</div>
                     </div>
                     <div class="fcc-ps-th-chip" style="color:#ffd54a;">? not read</div>
                 </div>
@@ -381,10 +385,10 @@
             return `
                 <div class="fcc-ps-th fcc-ps-th-unbound" ${positionAttr}
                      style="cursor:pointer; border:1px dashed #ffd54a;"
-                     title="${th.id} — no dryer-box slot is bound to this toolhead. Bind one in the Location Manager → Feeds editor for a dryer box. Click to open ${th.id}.">
+                     title="${headId} — no dryer-box slot is bound to this toolhead. Bind one in the Location Manager → Feeds editor for a dryer box. Click to open ${headId}.">
                     <div class="fcc-ps-th-bar"><div class="fcc-ps-th-bar-fill" style="width:0%;"></div></div>
                     <div class="fcc-ps-th-body fcc-ps-th-body-empty">
-                        <div class="fcc-ps-th-id text-truncate">${_thLabel(th)}</div>
+                        <div class="fcc-ps-th-id text-truncate">${label}</div>
                     </div>
                     <div class="fcc-ps-th-chip" style="color:#ffd54a;">🔗 no bound slot</div>
                 </div>
@@ -397,10 +401,10 @@
             return `
                 <div class="fcc-ps-th fcc-ps-th-empty" ${positionAttr}
                      style="cursor:pointer;"
-                     title="${th.id} — empty. Click to open ${th.id}.">
+                     title="${headId} — empty. Click to open ${headId}.">
                     <div class="fcc-ps-th-bar"><div class="fcc-ps-th-bar-fill" style="width:0%;"></div></div>
                     <div class="fcc-ps-th-body fcc-ps-th-body-empty">
-                        <div class="fcc-ps-th-id text-truncate">${_thLabel(th)}</div>
+                        <div class="fcc-ps-th-id text-truncate">${label}</div>
                     </div>
                     <div class="fcc-ps-th-chip" style="color: rgba(255,255,255,0.65);">empty</div>
                     ${_waitingBlock(th)}
@@ -456,12 +460,12 @@
             <div class="fcc-ps-th${unboundCls}" ${positionAttr}
                  data-spool-id="${it.id}"
                  style="cursor:pointer;${unboundBorder}"
-                 title="${th.id} — ${(it.display || `#${it.id}`).replace(/"/g, '&quot;')} — ${_esc(barWords)} Click to open ${th.id}: what it holds, and its Quick-Swap slots.">
+                 title="${headId} — ${_esc(it.display || `#${it.id}`)} — ${_esc(barWords)} Click to open ${headId}: what it holds, and its Quick-Swap slots.">
                 <div class="fcc-ps-th-bar"${barAttrs}>
                     <div class="fcc-ps-th-bar-fill" style="width:${pct}%; background:${barColor};"></div>
                 </div>
                 <div class="fcc-ps-th-body" style="background:${bodyBg};">
-                    <div class="fcc-ps-th-id text-truncate">${_thLabel(th)}</div>
+                    <div class="fcc-ps-th-id text-truncate">${label}</div>
                     ${material ? `<div class="fcc-ps-th-mat text-truncate text-pop">${_esc(material)}</div>` : ''}
                 </div>
                 ${chipHtml}

@@ -723,6 +723,9 @@ window.wizardApplyCollapseDefaults = (context) => {
 //     just opened.
 //   - Clears the summary span when expanded; re-renders when collapsed.
 const _wizEscape = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Group 71.2: a value in an inline handler, its own quotes included (none round it there):
+// SpoolCardBuilder.jsArg's rule, kept here because the wizard loads without the cards' file.
+const _wizJsArg = (v) => _wizEscape(JSON.stringify(String(v == null ? '' : v)));
 
 // Group 54 review (L1): " ↩ from filament" (or "vendor") while the spool's
 // empty-weight badge shows, for the closed Weight & Scale summary; '' otherwise.
@@ -777,7 +780,7 @@ const _wizSectionSummarizers = {
         const label = name || (allHexes[0] || hex0 || '');
         const hexTag = allHexes.length > 1
             ? ` <span class="font-monospace text-info ms-2">${allHexes.length} colors</span>`
-            : (allHexes[0] ? ` <span class="font-monospace text-muted ms-2">${allHexes[0]}</span>` : '');
+            : (allHexes[0] ? ` <span class="font-monospace text-muted ms-2">${_wizEscape(allHexes[0])}</span>` : '');
         return `<span class="d-inline-flex align-items-center">${swatch}<span class="text-light">${_wizEscape(label)}</span>${hexTag}</span>`;
     },
     'wiz-fil-temps-panel': () => {
@@ -3605,7 +3608,7 @@ window.wizardPromptFieldSync = (spoolKey) => {
     // Bootstrap's focus trap and doesn't shift the wizard scrollbar comp.
     const wizModalEl = document.getElementById('wizardModal');
     const optsHtml = Object.entries(inputOptions)
-        .map(([k, v]) => `<option value="${String(k).replace(/"/g, '&quot;')}">${String(v).replace(/</g, '&lt;')}</option>`)
+        .map(([k, v]) => `<option value="${_wizEscape(k)}">${_wizEscape(v)}</option>`)
         .join('');
     const panelHtml = `
         <div style="background:#1e1e1e; color:#fff; border:2px solid #17a2b8; border-radius:8px; padding:20px 24px; max-width:32.5rem; width:92%;">
@@ -3645,6 +3648,10 @@ window.wizardPromptFieldSync = (spoolKey) => {
 
 const wizardGenerateFieldHTML = (field, entityType) => {
     let syncHtml = '';
+    // Group 71.2: the field's name is Spoolman's free text (its key is a-z, 0-9 and _).
+    const fieldName = _wizEscape(field.name);
+    const keyArg = _wizJsArg(field.key);
+    const entityArg = _wizJsArg(entityType);
     // If we're rendering a Spool field, check if a Filament field with the exact same key exists
     if (entityType === 'spool' && wizardState.extraFields?.filament) {
         const hasMatchingFilamentField = wizardState.extraFields.filament.some(f => f.key === field.key);
@@ -3653,15 +3660,15 @@ const wizardGenerateFieldHTML = (field, entityType) => {
             syncHtml = `<button type="button" class="btn btn-sm btn-outline-info p-0 ms-2 border-0 wizard-sync-btn active-sync" 
                             data-sync-target="${field.key}" 
                             data-linked-fil-key="${field.key}"
-                            onclick="window.wizardToggleFieldSync('${field.key}')" 
-                            title="Synced with Filament's ${field.name}. Click to unlink."
+                            onclick="window.wizardToggleFieldSync(${keyArg})" 
+                            title="Synced with Filament's ${fieldName}. Click to unlink."
                             style="font-size: var(--fcc-fs-label); line-height: 1;">🔗</button>`;
         } else {
             // Unsynced state, user can click to map it manually
             syncHtml = `<button type="button" class="btn btn-sm btn-outline-secondary p-0 ms-2 border-0 wizard-sync-btn" 
                             data-sync-target="${field.key}"
                             data-linked-fil-key=""
-                            onclick="window.wizardToggleFieldSync('${field.key}')" 
+                            onclick="window.wizardToggleFieldSync(${keyArg})" 
                             title="Click to link this field to a Filament field."
                             style="font-size: var(--fcc-fs-label); line-height: 1; opacity: 0.5;">🔗</button>`;
         }
@@ -3670,7 +3677,7 @@ const wizardGenerateFieldHTML = (field, entityType) => {
     // data-extra-key lets the Session-C polish hooks (TPU gate on
     // shore_hardness, original_color relocation into the Color panel) find
     // the wrapper without grepping the inner input id.
-    let html = `<div class="col-md-6 mb-2" data-extra-key="${field.key}"><label class="form-label small text-secondary mb-1 d-flex align-items-center">${field.name}${syncHtml}</label>`;
+    let html = `<div class="col-md-6 mb-2" data-extra-key="${field.key}"><label class="form-label small text-secondary mb-1 d-flex align-items-center">${fieldName}${syncHtml}</label>`;
     const dataClass = entityType === 'fil' ? 'dynamic-extra-field' : 'dynamic-extra-spool-field';
     // Add an ID for easy targeting by the sync logic
     const inputId = `wiz_${entityType}_ef_${field.key}`;
@@ -3686,7 +3693,7 @@ const wizardGenerateFieldHTML = (field, entityType) => {
         // schema (a refetch would wipe the in-progress wizard DOM).
         html += `<div class="d-flex align-items-stretch gap-1">
                     <div class="position-relative wizard-chip-multiselect flex-grow-1" id="wizard-ms-${entityType}-${field.key}">
-                    <div class="form-control bg-dark text-white border-secondary d-flex flex-wrap align-items-center gap-1 p-1" style="min-height: 38px; cursor: text;" onclick="document.getElementById('${inputId}').focus()">
+                    <div class="form-control bg-dark text-white border-secondary d-flex flex-wrap align-items-center gap-1 p-1" style="min-height: 38px; cursor: text;" onclick="document.getElementById(${_wizJsArg(inputId)}).focus()">
                         <div class="chip-container d-flex flex-wrap gap-1" id="chip-container-${entityType}-${field.key}"></div>
                         <input type="text"
                                class="border-0 bg-transparent text-white flex-grow-1 chip-input sync-source-${entityType}"
@@ -3695,10 +3702,10 @@ const wizardGenerateFieldHTML = (field, entityType) => {
                                placeholder="Search or type new..."
                                autocomplete="off"
                                style="outline: none; min-width: 120px;"
-                               onfocus="wizardMultiselectFocus('${entityType}', '${field.key}')"
-                               onblur="wizardMultiselectBlur('${entityType}', '${field.key}')"
-                               oninput="wizardMultiselectFilter('${entityType}', '${field.key}')"
-                               onkeydown="wizardMultiselectKeydown(event, '${entityType}', '${field.key}')">
+                               onfocus="wizardMultiselectFocus(${entityArg}, ${keyArg})"
+                               onblur="wizardMultiselectBlur(${entityArg}, ${keyArg})"
+                               oninput="wizardMultiselectFilter(${entityArg}, ${keyArg})"
+                               onkeydown="wizardMultiselectKeydown(event, ${entityArg}, ${keyArg})">
                     </div>
                     <div class="autocomplete-dropdown position-absolute w-100 bg-dark border border-secondary rounded shadow-lg"
                          id="dropdown-${entityType}-${field.key}"
@@ -3709,14 +3716,14 @@ const wizardGenerateFieldHTML = (field, entityType) => {
         // S2: a choice holding a quote or '<' came back cut, or with its tags gone).
         field.choices.forEach(c => {
             html += `<div class="dropdown-item text-white py-1 px-2 cursor-pointer autocomplete-option"
-                          onmousedown="wizardMultiselectSelect(event, '${entityType}', '${field.key}', this.innerText)">${_wizEscape(c)}</div>`;
+                          onmousedown="wizardMultiselectSelect(event, ${entityArg}, ${keyArg}, this.innerText)">${_wizEscape(c)}</div>`;
         });
 
         html += `   </div>
                     </div>
                     <button type="button" class="btn btn-outline-secondary wizard-multichoice-add"
                             onmousedown="event.preventDefault()"
-                            onclick="wizardPromptNewChoice('${entityType}', '${field.key}')"
+                            onclick="wizardPromptNewChoice(${entityArg}, ${keyArg})"
                             title="Add a new option to the Spoolman database"
                             aria-label="Add new option"
                             style="flex:0 0 auto;">➕</button>
@@ -3732,7 +3739,7 @@ const wizardGenerateFieldHTML = (field, entityType) => {
         });
         html += `   </select>
                     <button class="btn btn-outline-secondary" type="button" 
-                            onclick="wizardPromptNewChoice('${entityType}', '${field.key}')" 
+                            onclick="wizardPromptNewChoice(${entityArg}, ${keyArg})" 
                             title="Add new option to Spoolman Database">➕</button>
                  </div>`;
 
@@ -3859,9 +3866,9 @@ window.wizardOnNewChoiceAdded = (apiEntity, key, value, info) => {
 // `wizardSwapNewChoiceTo*` are called by wizardPromptNewChoice's commit path.
 window.wizardSwapNewChoiceToSuggestion = (handle, suggestion, canonical, fieldLabel, callbacks) => {
     const cb = callbacks || {};
-    const safeSugg = String(suggestion).replace(/</g, '&lt;');
-    const safeCanon = String(canonical).replace(/</g, '&lt;');
-    const safeLabel = String(fieldLabel || 'value').replace(/</g, '&lt;');
+    const safeSugg = _wizEscape(suggestion);
+    const safeCanon = _wizEscape(canonical);
+    const safeLabel = _wizEscape(fieldLabel || 'value');
     handle.element.dataset.stage = 'suggestion';
     handle.setContent(`
         <div style="background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; max-width:32.5rem; width:92%;" data-stage-panel="suggestion">
@@ -3884,8 +3891,8 @@ window.wizardSwapNewChoiceToSuggestion = (handle, suggestion, canonical, fieldLa
 };
 
 window.wizardSwapNewChoiceToConfirm = (handle, canonical, fieldLabel, onConfirm) => {
-    const safeCanon = String(canonical).replace(/</g, '&lt;');
-    const safeLabel = String(fieldLabel || 'value').replace(/</g, '&lt;');
+    const safeCanon = _wizEscape(canonical);
+    const safeLabel = _wizEscape(fieldLabel || 'value');
     handle.element.dataset.stage = 'confirm';
     handle.setContent(`
         <div style="background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px; padding:20px 24px; max-width:32.5rem; width:92%;" data-stage-panel="confirm">
@@ -4068,7 +4075,7 @@ window.wizardPromptNewChoice = (entityType, key) => {
 
     const panelHtml = `
         <div style="background:#1e1e1e; color:#fff; border:2px solid #28a745; border-radius:8px; padding:20px 24px; max-width:32.5rem; width:92%;">
-            <div style="font-size:1.2em; font-weight:bold; margin-bottom:8px;">➕ Add New ${String(fieldLabel).replace(/</g, '&lt;')}</div>
+            <div style="font-size:1.2em; font-weight:bold; margin-bottom:8px;">➕ Add New ${_wizEscape(fieldLabel)}</div>
             <div style="color:#ffc; margin-bottom:10px;">Enter the new value to permanently add it to the Spoolman database.</div>
             <input id="fcc-wiz-newchoice-input" type="text" class="form-control form-control-sm bg-dark text-white border-secondary mb-2" autocomplete="off" autocapitalize="off" spellcheck="false" />
             <div id="fcc-wiz-newchoice-preview" style="color:#9cf; font-size:0.85em; min-height:1.2em; margin-bottom:4px;"></div>
@@ -4176,7 +4183,7 @@ window.wizardPromptNewChoice = (entityType, key) => {
                     if (dropdown && !Array.from(dropdown.children).some((o) => o.innerText === canonical)) {
                         const opt = document.createElement('div');
                         opt.className = 'dropdown-item text-white py-1 px-2 cursor-pointer autocomplete-option';
-                        opt.setAttribute('onmousedown', `wizardMultiselectSelect(event, '${entityType}', '${key}', this.innerText)`);
+                        opt.addEventListener('mousedown', (e) => window.wizardMultiselectSelect(e, entityType, key, opt.innerText));
                         opt.innerText = canonical;
                         dropdown.appendChild(opt);
                     }
@@ -4314,7 +4321,7 @@ window.wizardSearchExisting = () => {
                     const isMatch = terms.length === 0 || terms.every(t => target.includes(t));
 
                     if (isMatch) {
-                        sel.innerHTML += `<option value="${f.id}">${name} (ID: ${f.id})</option>`;
+                        sel.innerHTML += `<option value="${f.id}">${_wizEscape(name)} (ID: ${f.id})</option>`;
                         count++;
                     }
                 });
@@ -5570,7 +5577,7 @@ window.wizardEditLocationNotMoved = (data, ctx) => {
     const tail = window.wizardPickRefused(data) ? _wizDropRefusedPick(ctx) : '';
     const repick = !!tail;
     showToast(`❌ ${(data && data.msg) || `#${ctx.spoolId} was not moved`}${tail}`, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`❌ Wizard edit: ${(data && data.msg) || 'not moved'}`, 'ERROR');
+    if (window.logClientEvent) window.logClientEvent(`❌ Wizard edit: ${_wizEscape((data && data.msg) || 'not moved')}`, 'ERROR');
     if (typeof ctx.onDone === 'function') ctx.onDone('refused', data, { repick, tail });
     return 'refused';
 };
@@ -6723,7 +6730,7 @@ const _wizardSubmitInner = async () => {
                         : `❌ ${data.msg || `Saved your other changes, but #${editSid} was not moved.`}`,
                         asks ? 'warning' : 'error', 7000);
                 }
-                if (!asks && window.logClientEvent) window.logClientEvent(`❌ Wizard edit: ${data.msg || 'not moved'}`, 'ERROR');
+                if (!asks && window.logClientEvent) window.logClientEvent(`❌ Wizard edit: ${_wizEscape(data.msg || 'not moved')}`, 'ERROR');
             } else if (partial) {
                 // Group 40.7: the other edits are saved; the Location needs an answer,
                 // or was refused (7 s error). Submit stays usable to try again.
@@ -7032,7 +7039,7 @@ window.openCloneWizard = async (spoolId) => {
             wizardSetContextLabel({ action: 'Cloning from', spoolId, filamentId: f.id });
             const name = `${f.vendor?.name || 'Generic'} ${f.material} - ${f.name || 'Unknown'}`;
             const sel = document.getElementById('wiz-existing-results');
-            sel.innerHTML = `<option value="${f.id}" selected>${name} (ID: ${f.id})</option>`;
+            sel.innerHTML = `<option value="${f.id}" selected>${_wizEscape(name)} (ID: ${f.id})</option>`;
             wizardExistingSelected();
 
             // Pre-fill Spool parameters that usually carry over when cloning.
@@ -7129,7 +7136,7 @@ window.openNewSpoolFromFilamentWizard = async (filamentId) => {
             // Inject Filament into Dropdown & Auto-Select
             const name = `${d.vendor?.name || 'Generic'} ${d.material} - ${d.name || 'Unknown'}`;
             const sel = document.getElementById('wiz-existing-results');
-            sel.innerHTML = `<option value="${d.id}" selected>${name} (ID: ${d.id})</option>`;
+            sel.innerHTML = `<option value="${d.id}" selected>${_wizEscape(name)} (ID: ${d.id})</option>`;
             wizardExistingSelected();
 
             // Smart defaults for fresh spool
@@ -7910,7 +7917,7 @@ const _spoolRowBadgeHtml = (row) => {
             // Strip the literal-quote wrapper for display.
             parts.push(String(o.extra.prusament_manufacturing_date).replace(/^"|"$/g, ''));
         }
-        return `<span class="badge bg-success">✓ ${parts.join(' · ') || 'Scanned'}</span>`;
+        return `<span class="badge bg-success">✓ ${_wizEscape(parts.join(' · ') || 'Scanned')}</span>`;
     }
     // A badge that takes a click clears the row as its ✕ does (Group 66's picture walk,
     // 2026-11-25): wizardClearSpoolRow empties the box, then runs the row's check with no
@@ -8038,7 +8045,7 @@ window.wizardRenderSpoolRows = () => {
 
     container.innerHTML = wizardState.spoolRows.map(row => {
         const rowCls = row.status === 'error' ? 'border border-danger rounded p-1' : '';
-        const valAttr = row.url ? `value="${row.url.replace(/"/g, '&quot;')}"` : '';
+        const valAttr = row.url ? `value="${_wizEscape(row.url)}"` : '';
         return `
         <div class="d-flex align-items-center gap-2 mb-1 ${rowCls}" data-spool-row-idx="${row.idx}">
             <span class="text-secondary small" style="min-width: 64px;">Spool ${row.idx + 1}</span>
@@ -10132,7 +10139,7 @@ window.wizardAutoSwitchToExisting = (filament, parsedTemplate) => {
     const sel = document.getElementById('wiz-existing-results');
     if (sel) {
         const name = `${filament.vendor?.name || 'Generic'} ${filament.material} - ${filament.name || 'Unknown'}`;
-        sel.innerHTML = `<option value="${filament.id}" selected>${name} (ID: ${filament.id})</option>`;
+        sel.innerHTML = `<option value="${filament.id}" selected>${_wizEscape(name)} (ID: ${filament.id})</option>`;
         window.wizardExistingSelected(filament);
     }
     const msg = document.getElementById('wiz-status-msg');
@@ -10408,12 +10415,12 @@ window.wizardRenderFilamentMismatchPanel = (existingId, mismatches) => {
         return;
     }
     const rowsHtml = mismatches.map((m, i) => {
-        const swatch = (val) => `<span style="display:inline-block;width:14px;height:14px;background:#${String(val).replace('#','')};border:1px solid #555;vertical-align:middle;margin-left:4px;"></span>`;
+        const swatch = (val) => `<span style="display:inline-block;width:14px;height:14px;background:#${escapeHtml(String(val).replace('#',''))};border:1px solid #555;vertical-align:middle;margin-left:4px;"></span>`;
         const storedDisplay = m.kind === 'color'
-            ? `#${m.stored}${swatch(m.stored)}`
+            ? `#${escapeHtml(m.stored)}${swatch(m.stored)}`
             : escapeHtml(String(m.stored));
         let scannedDisplay = m.kind === 'color'
-            ? `#${m.scanned}${swatch(m.scanned)}`
+            ? `#${escapeHtml(m.scanned)}${swatch(m.scanned)}`
             : escapeHtml(String(m.scanned));
         if (m.kind === 'spool_weight') {
             scannedDisplay += `<span class="text-warning small">${_formatSpoolWeightHint(m.stored, m.scanned)}</span>`;
