@@ -1,6 +1,6 @@
 # Group 70e — 🖨️ The Label Helper: an Icon by the Clock, and a Set-up Anyone Can Do
 
-> **Status: DONE, merged to `dev` `095612c3` 2026-12-25** (Derek: *"Yes, merge it into dev and start the review"*). Built 2026-12-24, the evening the label release went to prod. Left before prod: see "Left".
+> **Status: DONE, merged to `dev` `095612c3` 2026-12-25** (Derek: *"Yes, merge it into dev and start the review"*); its agent review's fixes merged `7ca9d669` the same day (*"Sure go ahead."*). Built 2026-12-24, the evening the label release went to prod. Left before prod: see "Left".
 > **Place in the recommended order:** 71 is next.
 > **Pictures:** `.captures/g70e-2026-12-24/` (git-ignored): the helper on the PC and the two ways to set it up, drawn first, then the built ones.
 
@@ -67,7 +67,7 @@
 
 ## The agent review (2026-12-25, the night of the merge)
 
-Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 orange, 18 yellow); each was seen red in a test, then fixed on `fix/label-helper-review`. A third agent checked the fixed code: all 30 hold, and it found two small older things, fixed too. The brief, the notes, the findings and a picture of what changed to look at are in `.captures/g70e-review-2026-12-25/` (git-ignored). About 1.4 million tokens (a million was what Derek had been told).
+Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 orange, 18 yellow); each was seen red in a test, then fixed (`fix/label-helper-review`, merged to `dev` `7ca9d669` the same day; branch deleted). A third agent checked the fixed code: all 30 hold, and it found two small older things, fixed too. The brief, the notes, the findings and a picture of what changed to look at are in `.captures/g70e-review-2026-12-25/` (git-ignored). About 1.4 million tokens (a million was what Derek had been told).
 
 - **An update or a set-up never leaves the PC without its helper.** The newer files, the settings and the start at log-in are in place, all of them or none, before the helper that runs is ended; what goes wrong is said where the person can read it, and holds nothing else up. (An update that couldn't finish asked in a box nobody saw, and Update, Remove and the line did nothing from then on.)
 - **Never two helpers on one label printer.** The set-up finds every helper the person has (running or only started at log-in, with settings it can't read, started by hand in a PowerShell window or with Run with PowerShell), asks FCC whose each one is, ends this printer's own, and asks before it ends any other that may share the printer.
@@ -88,7 +88,7 @@ Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_
 ## Left
 
 1. ~~His merge word~~: given and merged, 2026-12-25.
-2. ~~A small agent review before prod~~: done, above. Its fixes are on `fix/label-helper-review` and wait for his word to go into `dev`.
+2. ~~A small agent review before prod~~: done, above; its fixes merged to `dev` `7ca9d669`, 2026-12-25.
 3. One real label from dev with the new helper, with him at the PC: run by hand from the repo's `label_helper` folder, with the installed helper quit meanwhile (dev's pasted line would switch his PC from prod to dev, and asks first).
 4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
