@@ -107,7 +107,8 @@ def search_row(sid, name, location, slot="", is_ghost=False, lost_from=None, arc
     return {"id": sid, "display": display, "display_short": display[len(f"#{sid} "):], "color": "72071C",
             "color_direction": "longitudinal", "slot": slot, "location": location, "is_ghost": is_ghost,
             "remaining": 500, "color_dist": 0, "type": "spool", "archived": archived, "spools_count": None,
-            "details": {"id": sid, "brand": "Some Brand", "material": "PLA", "color_name": name, "weight": 500,
+            "details": {"id": sid, "external_id": "", "brand": "Some Brand", "material": "PLA",
+                        "color_name": name, "weight": 500,
                         "temp": "", "needs_label_print": None, "lost_from": lost_from}}
 
 

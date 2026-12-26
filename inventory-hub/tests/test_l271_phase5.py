@@ -436,7 +436,7 @@ def test_type_dropdown_is_data_driven_with_new_types():
 def test_custom_type_support_present():
     js = _read("static", "js", "modules", "inv_loc_mgr.js")
     assert "_addLocCustomType" in js and "fcc.locMgr.customTypes" in js, "custom types persisted"
-    assert "_customType" in js and "_typeVal" in js, "saveLocation: custom Type wins over the dropdown"
+    # That a typed Type wins over the dropdown: tests/test_location_editor_save_71_js.py.
 
 
 def test_parent_selector_markup_present():
