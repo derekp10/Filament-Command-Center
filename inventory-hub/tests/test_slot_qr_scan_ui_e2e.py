@@ -150,17 +150,15 @@ def test_ui_slot_scan_toast_error_is_long_enough_to_read(page: Page, base_url: s
 @pytest.mark.usefixtures("require_server")
 def test_ui_toast_click_dismisses_immediately(page: Page, base_url: str):
     """Clicking a toast should dismiss it on the spot — zero-cost escape
-    hatch when the user has already absorbed the message."""
+    hatch when the user has already absorbed the message. A real mouse's
+    click (Group 71.6b): this clicked it from code, and passed for months
+    while every real click went through the toast to what lay under it
+    (test_toast_click_71_js.py has the rest of the click)."""
     _goto_and_wait(page, base_url)
     _fire_scan(page, "LOC:NOT-A-REAL-PLACE:SLOT:1")
     toast = page.locator(".toast-msg.toast-error").first
     expect(toast).to_be_visible(timeout=_TOAST_WAIT_MS)
-    # Use JS click to bypass pointer-event hit testing (Bootstrap layout
-    # sometimes has non-toast ancestors intercept positioned-overlay
-    # clicks in headless mode). The user-visible click handler is the
-    # same listener wired by showToast, so this exercises the same code
-    # path.
-    toast.evaluate("el => el.click()")
+    toast.click(timeout=5_000)
     page.wait_for_timeout(600)
     assert page.locator(".toast-msg.toast-error").count() == 0, (
         "Clicking a toast should remove it from the DOM"
