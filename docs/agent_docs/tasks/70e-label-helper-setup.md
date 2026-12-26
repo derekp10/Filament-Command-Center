@@ -63,7 +63,7 @@
 - FCC's half (`tests/test_label_helper_setup_70e.py`) and the card (`tests/test_label_printers_settings_70e.py`). Twenty-six deliberate breaks in a copy of the page, the scripts and FCC's half: each noticed by a test.
 - The whole offline suite on `0be8be64`: 15,072 tests, 0 failed. Nothing of the tests stayed on the PC, and his real helper ran on through all of it. Dev's FCC (Linux) hands out the same files as Windows, no token, no settings file.
 - Bugs of its own found and fixed on the way: setting up one of a PC's two label printers would have ended both helpers; the shortcuts lost letters outside the PC's code page; the window's list opened away from its last line.
-- Not tried: **a real label with the new helper** (the tests never reach the printer; its printing code is unchanged), Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
+- Not tried: ~~a real label with the new helper~~ (printed 2026-12-25: "Left", 3), Windows 10, a PC with Smart App Control on, a PC with no Brother driver, another Brother model.
 
 ## The agent review (2026-12-25, the night of the merge)
 
@@ -77,7 +77,7 @@ Two reviewers read the PC's half and FCC's half and found 30 things (2 red, 10 o
 - **It says why it can't start**, in a box and in its log; two starts within a moment leave one helper; each copy put there by hand has a log-in start of its own, two in folders of one name included; the line works from the 32-bit PowerShell and behind a proxy that names the port.
 - **It starts while Windows' print service is down** when it sends the printer's own commands; one that prints through Windows waits for the service, then says what is wrong.
 
-Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_review_70e_fcc.py` (FCC's half and the card). The whole offline suite after it: 15,142 tests, 0 failed on `4635eda7`. Not tried: the set-up's questions on a real screen, and still no real label.
+Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_review_70e_fcc.py` (FCC's half and the card). The whole offline suite after it: 15,142 tests, 0 failed on `4635eda7`. Not tried: the set-up's questions on a real screen. (A real label came out that evening: "Left", 3.)
 
 ### His look at it (2026-12-25)
 
@@ -89,8 +89,8 @@ Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_
 
 1. ~~His merge word~~: given and merged, 2026-12-25.
 2. ~~A small agent review before prod~~: done, above; its fixes merged to `dev` `7ca9d669`, 2026-12-25.
-3. One real label from dev with the new helper, with him at the PC: run by hand from the repo's `label_helper` folder, with the installed helper quit meanwhile (dev's pasted line would switch his PC from prod to dev, and asks first).
-4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this). It doesn't have to wait for 3: his PC keeps the older helper until 5, and that one prints from the new FCC. Checked 2026-12-25, its own code (`5c83625a`) against FCC's real routes with the tests' pretend printer: 9 labels in one job, a box with its four slot labels among them; a cancel part-way; no tape; Windows' way; and, once the printer is set up on another PC, refused in words with nothing printed. The script is in `.captures/g70e-review-2026-12-25/older-helper/`; run it again before a release that changes what the helper asks FCC.
+3. ~~One real label from dev with the new helper, with him at the PC~~: done, 2026-12-25, 23:04 to 23:14. His installed helper was ended while idle, the repo's `inventory-hub/label_helper/FCC label helper.cmd` opened as a double-click opens it (never dev's pasted line, which would switch his PC from prod to dev), and spool #63 printed from dev: heard after 5 s, out 12 s after it took the job, try 1, copy by copy. Its icon and window looked as drawn. *"Label scanns and loooks fine."* It quit when asked, and his installed helper is back, heard by prod. He had ticked Start when I log in in the test copy's window, and took it off again; the tick says nothing of another helper that starts already (`Feature-Buglist.md`, 💡).
+4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this). His PC keeps the older helper until 5, and that one prints from the new FCC. Checked 2026-12-25, its own code (`5c83625a`) against FCC's real routes with the tests' pretend printer: 9 labels in one job, a box with its four slot labels among them; a cancel part-way; no tape; Windows' way; and, once the printer is set up on another PC, refused in words with nothing printed. The script is in `.captures/g70e-review-2026-12-25/older-helper/`; run it again before a release that changes what the helper asks FCC.
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
 
 ## Checked before drawing (2026-12-24, on this PC)
