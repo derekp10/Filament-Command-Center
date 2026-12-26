@@ -27,6 +27,7 @@ Base proof (b9d62439): every test fails there.
 """
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -148,9 +149,10 @@ return { once, said: said(), queue: queue(), logs: logs(), copies: posts('/api/s
     assert res["queue"] == ["spool:57"] and res["held"] == [2]
     assert res["said"] == [ADDED_57, COPY_57], res["said"]
     assert res["copies"] == [{"key": "spool:57", "add": 1}]
-    assert res["logs"] == [["INFO", "🏷️ #57's label was queued from its card's QR."],
-                           ["INFO", "🏷️ Another copy of #57's label was queued from its card's QR: "
-                                    "it prints 2 copies now."]], res["logs"]
+    # as the Activity Log draws them: its lines are HTML
+    assert [[level, html.unescape(msg)] for level, msg in res["logs"]] == [
+        ["INFO", "🏷️ #57's label was queued from its card's QR."],
+        ["INFO", "🏷️ Another copy of #57's label was queued from its card's QR: it prints 2 copies now."]], res["logs"]
     assert res["labelReads"] == 0
 
 

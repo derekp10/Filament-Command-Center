@@ -275,6 +275,9 @@ const SpoolCardBuilder = {
             actionTarget = `handleSlotInteraction(${options.slotNum})`;
             
             const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
+            // "#303 [Legacy: 142]" (getRichInfo's line1): with no room for it on one line it
+            // breaks before the bracket.
+            const numberHTML = `#${item.id}${info.legacy ? ` <span class="fcc-tile-legacy">[Legacy: ${esc(info.legacy)}]</span>` : ''}`;
             
             if (item.is_ghost) {
                 // Small variant of deployed block (Return block)
@@ -292,7 +295,7 @@ const SpoolCardBuilder = {
                         </div>
                         
                         <div class="slot-info-gold text-center w-100 mb-2 mt-1" style="background: rgba(0,0,0,0.7); border-radius: 5px; padding: 5px; border: 1px solid #444; cursor:pointer;" onclick="event.stopPropagation(); openSpoolDetails(${item.id})">
-                            <div class="text-line-1" style="color: #aaa; font-size:0.9rem;">${esc(info.line1)} <span ${!isFil ? `style="float:right; color:#ddd; font-weight:bold; font-size:0.95rem; cursor:pointer;" onclick="event.stopPropagation(); if(window.openQuickWeigh) window.openQuickWeigh(${item.id})"` : `style="float:right; color:#ddd; font-weight:bold; font-size:0.95rem;"`}>${info.line4 ? '⚖️ ' + info.line4 : ''}</span></div>
+                            <div class="text-line-1 fcc-tile-number-row" style="color: #aaa; font-size:0.9rem;"><span class="fcc-tile-number">${numberHTML}</span> <span class="fcc-tile-weight" ${!isFil ? `style="color:#ddd; font-weight:bold; font-size:0.95rem; cursor:pointer;" onclick="event.stopPropagation(); if(window.openQuickWeigh) window.openQuickWeigh(${item.id})"` : `style="color:#ddd; font-weight:bold; font-size:0.95rem;"`}>${info.line4 ? '⚖️ ' + info.line4 : ''}</span></div>
                             <div class="text-line-2 text-pop" style="color:#fff; font-weight:bold; font-size:1.0rem;">${esc(info.line2)}</div>
                             <div class="text-line-3 text-pop" style="font-weight:bold; color: #fff; font-size:0.95rem;">${esc(info.line3)}</div>
                         </div>
@@ -318,7 +321,7 @@ const SpoolCardBuilder = {
                         <div id="qr-slot-${options.slotNum}" class="bg-white p-1 rounded mb-2" style="border: 3px solid white;"></div>
                         
                         <div class="slot-info-gold w-100" style="cursor:pointer;" onclick="event.stopPropagation(); openSpoolDetails(${item.id})">
-                            <div class="text-line-1" style="font-size:0.9rem;">${esc(info.line1)}</div>
+                            <div class="text-line-1" style="font-size:0.9rem;">${numberHTML}</div>
                             <div class="text-line-2 text-pop" style="color:#fff; font-weight:bold; font-size:1.0rem;">${esc(info.line2)}</div>
                             <div class="text-line-3" style="font-size:0.95rem;">${esc(info.line3)}</div>
                         </div>
@@ -592,7 +595,7 @@ const SpoolCardBuilder = {
 
                     <!-- Row 3: Metrics (Weight) -->
                     <div class="d-flex justify-content-between align-items-center mt-auto pt-1 w-100 ps-1">
-                         <div class="d-flex flex-column gap-1">
+                         <div class="d-flex flex-column gap-1 fcc-card-old-number">
                             ${archivedBadgeHTML}
                             <div class="fcc-subtext">${!isFil && info.legacy ? `Legacy: ${esc(info.legacy)}` : ''}</div>
                          </div>

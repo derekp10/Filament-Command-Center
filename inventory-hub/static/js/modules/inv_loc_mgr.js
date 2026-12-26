@@ -357,7 +357,10 @@ window._fccPoppingBreadcrumb = false;
             // navigating to a different location. First-opens from the
             // locations list must NOT push — otherwise closing the modal
             // after the next unrelated open would re-surface a stale view.
-            if (modalOpen && prevId && String(prevId).toUpperCase() !== String(id).toUpperCase()) {
+            // A place FCC has no row for isn't opened, so it is no step deeper: the open
+            // one went on its own way back, and the next ✕ drew it again (Group 71's review).
+            if (modalOpen && prevId && String(prevId).toUpperCase() !== String(id).toUpperCase()
+                && window.fccPlaceRow(id)) {
                 window.manageNavStack.push(prevId);
             }
         }
@@ -368,9 +371,10 @@ window._fccPoppingBreadcrumb = false;
 })();
 
 window.closeManage = () => {
-    if (window.manageNavStack && window.manageNavStack.length > 0) {
+    while (window.manageNavStack && window.manageNavStack.length > 0) {
         const back = window.manageNavStack.pop();
-        if (back) {
+        // One deleted meanwhile can't be opened: the one before it, else the close.
+        if (back && window.fccPlaceRow(back)) {
             window._fccPoppingBreadcrumb = true;
             try { window.openManage(back); }
             finally { window._fccPoppingBreadcrumb = false; }
@@ -1371,7 +1375,10 @@ const renderList = (data, locId) => {
     if (data.length > 0) {
         const grouped = {};
         data.forEach(s => {
-            const sLoc = s.location || "Unassigned";
+            // One heading a place, however a spool's Location spells it: "Bin 2" typed in
+            // Spoolman, "BIN 2" after a move of FCC's (Group 71's review).
+            const at = window.fccPlaceRow(s.location);
+            const sLoc = (at && at.LocationID) || s.location || "Unassigned";
             if (!grouped[sLoc]) grouped[sLoc] = [];
             grouped[sLoc].push(s);
         });

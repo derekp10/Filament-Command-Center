@@ -213,11 +213,20 @@ def test_a_spools_place_typed_in_another_case_opens_that_place(window):
 
 def test_a_heading_in_another_case_opens_the_rows_own_place(window):
     _list(window, "RCOI", [_spool(1, "rcoi-1"), _spool(2, "RCOI-2")])
-    assert "🖨️ rcoi-1" in _headings(window)
+    assert "🖨️ RCOI-1" in _headings(window)
     window.evaluate("() => { window.openManage = (id) => window.__opened.push(id); }")
-    window.locator("#manage-contents-list > div").filter(has_text="rcoi-1").get_by_role(
+    window.locator("#manage-contents-list > div").filter(has_text="RCOI-1").get_by_role(
         "button", name="Manage / View").click()
     assert window.evaluate("window.__opened") == ["RCOI-1"]
+
+
+def test_one_box_has_one_heading_however_its_spools_spell_it(window):
+    """"Bin 2" typed in Spoolman, "BIN 2" after a move of FCC's. RED on 03e6524b (Group 71's
+    review): two headings, a box's spools apart."""
+    _list(window, "RCOI", [_spool(1, "Bin 2"), _spool(2, "BIN 2"), _spool(3, "RCOI-1"), _spool(4, "NOWHERE-1")])
+    assert sorted(_headings(window)) == sorted(["📦 Bin 2", "🖨️ RCOI-1", "📦 NOWHERE-1"])
+    boxed = window.locator("#manage-contents-list > div").filter(has_text="Bin 2")
+    assert boxed.locator("[data-spool-id]").evaluate_all("(els) => els.map((e) => e.dataset.spoolId)") == ["1", "2"]
 
 
 def test_the_open_place_asked_for_in_another_case_is_no_step_deeper(window):
@@ -226,6 +235,35 @@ def test_the_open_place_asked_for_in_another_case_is_no_step_deeper(window):
     _open(window, "LR-MDB-1")
     window.evaluate("() => window.openManage('lr-mdb-1')")
     assert window.evaluate("window.manageNavStack") == []
+
+
+def _window_that_closes(window):
+    """The ✕'s close, counted, the window up until then."""
+    window.evaluate("""() => { window.__hides = 0;
+        modals.manageModal.hide = () => { window.__hides += 1; }; window.fetchLocations = () => {}; }""")
+
+
+def test_a_place_that_couldnt_be_opened_leaves_the_window_one_x_from_closed(window):
+    """RED on 03e6524b (Group 71's review): the open place went on its own way back, so the
+    next ✕ drew it again and the window looked stuck."""
+    _window_that_closes(window)
+    _open(window, "LR-MDB-1")
+    window.evaluate("() => window.openManage('NOWHERE-1')")
+    assert window.evaluate("[window.manageNavStack, window.__toasts.map((t) => t.type)]") == [[], ["toast-warning"]]
+    window.evaluate("() => window.closeManage()")
+    assert window.evaluate("[window.__hides, window.__shown]") == [1, 1]
+
+
+def test_the_x_passes_over_a_place_that_is_gone(window):
+    """Deleted while a place opened from it was up: its ✕ goes back to the one before it."""
+    _window_that_closes(window)
+    for place in ("RCOI", "Bin 2", "LR-MDB-1"):
+        _open(window, place)
+    assert window.evaluate("window.manageNavStack") == ["RCOI", "Bin 2"]
+    window.evaluate("() => { state.allLocations = state.allLocations.filter((l) => l.LocationID !== 'Bin 2'); }")
+    window.evaluate("() => window.closeManage()")
+    assert window.locator("#manage-loc-id").input_value() == "RCOI"
+    assert window.evaluate("[window.manageNavStack, window.__toasts, window.__hides]") == [[], [], 0]
 
 
 def test_the_heartbeat_redraws_a_place_with_small_letters_in_its_id(window):
