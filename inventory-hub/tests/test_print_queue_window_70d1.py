@@ -971,7 +971,7 @@ def test_a_stop_answered_by_a_key_never_hands_the_keyboard_to_print(isolated_pag
     page.wait_for_selector("#fcc-label-stop-question")
     # Past the question's own quiet time (700 ms after the key that opened it).
     page.evaluate("() => { const now = Date.now.bind(Date); Date.now = () => now() + 1000; }")
-    page.evaluate("(j) => { window.__ans.jobs.body.jobs = [j]; }", stopping)
+    page.evaluate("(j) => { window.__ans.act.jobs = [j]; }", stopping)
     page.keyboard.press("Enter")                                  # Stop: keep them
     _wait_toasts(page, 1)
     assert _focus(page) != "btn-queue-print"

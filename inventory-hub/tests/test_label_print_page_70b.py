@@ -614,7 +614,7 @@ def test_cancel_on_a_held_job_asks_fcc_and_says_its_helper_cancels_it(board):
     _show_jobs(page, [held])
     page.evaluate("""(job) => { const asked = Object.assign({}, job, { cancel_asked: 1000,
         words: "You cancelled it: its helper cancels it in Windows' print queue." });
-        window.__ans.act.body.job = asked; window.__ans.jobs.body.jobs = [asked]; }""", held)
+        window.__ans.act.body.job = asked; window.__ans.act.jobs = [asked]; }""", held)
     page.locator(JOBS + ' [data-lj-act="cancel"]').click()
     page.wait_for_function("() => window.__toasts.length > 0")
     assert reqs(page, "POST", "/api/label_jobs/j1/cancel")
@@ -630,7 +630,7 @@ def test_it_printed_asks_fcc_and_the_list_says_so(board):
     # FCC's answer, and its list from then on, say it printed.
     page.evaluate("""() => { const done = Object.assign({}, window.__ans.jobs.body.jobs[0],
         { state: 'printed', done_at: 1000, words: 'You said it printed.' });
-        window.__ans.act.body.job = done; window.__ans.jobs.body.jobs = [done]; }""")
+        window.__ans.act.body.job = done; window.__ans.act.jobs = [done]; }""")
     page.locator(JOBS + ' [data-lj-act="printed"]').click()
     page.wait_for_function("() => document.querySelector('#queue-label-jobs [data-lj-id=\"j2\"]').dataset.ljState === 'printed'")
     assert reqs(page, "POST", "/api/label_jobs/j2/printed")
