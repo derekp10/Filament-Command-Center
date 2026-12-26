@@ -290,11 +290,13 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #config-label-printers .fcc-lps-small { color:#ddd; font-size:var(--fcc-fs-small); margin:0 0 8px; overflow-wrap:anywhere; }
 #config-label-printers code[data-lps-line] { flex:1 1 12rem; min-width:0; width:auto; height:auto; background-color:#2b2b2b; color:#fff;
     border-color:#666; font-family:monospace; white-space:normal; overflow-wrap:anywhere; user-select:all; }
-/* Two things in one place, so what is around it never moves (Group 71.8): a Copy button's own words
-   and "✓ Copied", and what a Copy says, over the room kept for it. */
+/* Several things in one place, so what is around it never moves (Group 71.8): a Copy button's own
+   words and "✓ Copied", and what a Copy says, over the room kept for it and in place of the note
+   that stands there before a press. */
 #config-label-printers .fcc-lps-one { display:grid; }
 #config-label-printers .fcc-lps-one > * { grid-area:1 / 1; }
 #config-label-printers .fcc-lps-room,
+#config-label-printers [data-lps-says]:not(:empty) + [data-lps-note],
 #config-label-printers [data-lps-act]:not([data-lps-copied]) .fcc-lps-one > :last-child,
 #config-label-printers [data-lps-copied] .fcc-lps-one > :first-child { visibility:hidden; }
 #config-label-printers [data-lps-says] { color:#bdefff; }
@@ -1864,12 +1866,20 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     // row, out of his sight. Now the button itself says so for some seconds, and the words sit right
     // under what was copied. They stay, so they hold whatever a person clicks next: "with the line
     // selected", as it is then, and as a click on the line makes it again.
+    //
+    // Before a press the line has a note (Derek, 2026-12-26: "A note in there that if clicking the
+    // copy button doesn't work, just manually copying and pasting should work"). His ad blocker
+    // had stopped the button: uBlock Origin takes a page's own copy of a line that downloads and
+    // runs something for an attack on any site but localhost, and shows a warning over the page. A
+    // person's own Ctrl+C it lets through. The line stays as it is: made to read otherwise, it
+    // would slip past a check that keeps people safe elsewhere.
     const COPIED = '✓ Copied';
     const COPIED_MS = 4000;
     const COPY_SAYS = {
         copy_line: {
             done: 'Copied. Paste it in PowerShell, as step 2 says. If nothing pastes, press Ctrl+C here, with the line selected.',
-            refused: "This browser wouldn't copy it. Press Ctrl+C here, with the line selected.",
+            refused: "It wasn't copied: the browser or an ad blocker stopped it. Press Ctrl+C here, with the line selected.",
+            note: "If the button doesn't copy it, click the line and press Ctrl+C. Some ad blockers stop the button and show a warning.",
         },
         copy: {
             done: 'Copied. Paste it into the helper\'s settings file, on its "token" line. If nothing pastes, show it and copy it from its box.',
@@ -1879,7 +1889,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     const _copyButton = (act, words, look) => `<button type="button" class="btn btn-sm ${look}" data-lps-act="${act}"><span
         class="fcc-lps-one"><span>${words}</span><span>${COPIED}</span></span></button>`;
     const _copyPlace = (act) => `<div class="fcc-lps-small fcc-lps-one"><span class="fcc-lps-room" aria-hidden="true">${esc(COPY_SAYS[act].done)}</span><span
-        role="status" data-lps-says="${act}"></span></div>`;
+        role="status" data-lps-says="${act}"></span>${COPY_SAYS[act].note ? `<span data-lps-note>${esc(COPY_SAYS[act].note)}</span>` : ''}</div>`;
 
     function _stepsHtml(p, way) {
         if (_hidden()) {
@@ -2144,22 +2154,17 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         };
     }
 
-    // `text` copied: the clipboard where the page may use it (a secure page: localhost, or https),
-    // else the browser's copy command on a hidden box. FCC is usually reached by plain http on a
-    // home network, where the clipboard isn't offered. Whether it was.
+    // `text` copied, by the browser's copy command on a hidden box; only where a browser has none
+    // by the clipboard, which it offers a secure page (localhost, or https) and never FCC's usual
+    // plain http. Whether it was: the command's own event puts the text in the clipboard, and only
+    // an event that ran counts as copied. An ad blocker that stops a copy answers as if it had
+    // worked, the command and the clipboard alike, and the command's event is the one thing that
+    // tells (Group 71.8: on a secure page FCC said "✓ Copied" of such a copy). The hidden box sits
+    // in the row, inside Settings' window (the review of Group 70b: in the page's body,
+    // Bootstrap's focus trap took the focus back into the window, the copy had nothing selected,
+    // and the page still said "Token copied").
     async function _copyText(row, text) {
-        if (navigator.clipboard && window.isSecureContext) {
-            try {
-                await navigator.clipboard.writeText(text);
-                return true;
-            } catch (_) { /* the copy command below */ }
-        }
-        // The copy command's own event puts the text in the clipboard, and only an event
-        // that ran counts as copied; its hidden box sits in the row, inside Settings' window
-        // (the review of Group 70b: in the page's body, Bootstrap's focus trap took the focus
-        // back into the window, the copy had nothing selected, and the page still said
-        // "Token copied").
-        let copied = false;
+        let copied = false, answered = false;
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.setAttribute('readonly', '');
@@ -2179,14 +2184,19 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         try {
             ta.focus({ preventScroll: true });
             ta.select();
-            if (!(document.execCommand && document.execCommand('copy'))) copied = false;
-        } catch (_) {
-            copied = false;
-        }
+            answered = !!(document.execCommand && document.execCommand('copy'));
+        } catch (_) { /* no such command */ }
         document.removeEventListener('copy', onCopy, true);
         ta.remove();
         if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
-        return copied;
+        if (answered) return copied;
+        if (!navigator.clipboard || !window.isSecureContext) return false;
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (_) {
+            return false;
+        }
     }
 
     // The button reads "✓ Copied" for COPIED_MS from its last press that copied, never after one that didn't.

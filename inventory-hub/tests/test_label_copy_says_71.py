@@ -13,6 +13,13 @@ token's box stays masked, with nothing selected; a copy the browser refuses is n
 "✓ Copied", its words say so and the field is shown and selected as before; a screen reader
 hears the words; and a list drawn again, or gone, meanwhile leaves no error.
 
+And since 2026-12-26 a note under the line, there before any press, says that a click on it and
+Ctrl+C copies it too. His ad blocker had stopped the button: uBlock Origin takes a page's own copy
+of a line that downloads and runs something for an attack, and answers as if it had copied it.
+Derek: "I want to keep the copy button because in most cases maybe people don't run that
+particular software. A note in there that if clicking the copy button doesn't work, just manually
+copying and pasting should work". Such a copy is never "✓ Copied" either.
+
 Hermetic: test_label_printers_settings_70e.py's page (the real module, global.css and Settings'
 markup, at an address of its own). The clipboard is the headless browser's own, in its memory.
 """
@@ -25,21 +32,27 @@ from print_queue_page_harness import LPS, no_errors, reqs
 from test_label_printers_settings_70e import LINE, NEW, UP, _fcc_has, _focus, _press, _row, _settings, card  # noqa: F401 (card: a fixture)
 
 LINE_SAID = "Copied. Paste it in PowerShell, as step 2 says. If nothing pastes, press Ctrl+C here, with the line selected."
-LINE_REFUSED = "This browser wouldn't copy it. Press Ctrl+C here, with the line selected."
+LINE_REFUSED = "It wasn't copied: the browser or an ad blocker stopped it. Press Ctrl+C here, with the line selected."
+NOTE = "If the button doesn't copy it, click the line and press Ctrl+C. Some ad blockers stop the button and show a warning."
 TOKEN_SAID = ('Copied. Paste it into the helper\'s settings file, on its "token" line. If nothing pastes, show it and copy it from '
               'its box.')
 TOKEN_REFUSED = "This browser wouldn't copy it. Press Ctrl+C here, with the token shown and selected."
 
-# How the page may copy: a secure page's clipboard, the browser's copy command (FCC's usual
-# plain http), or not at all.
+# How the page may copy: the browser's copy command, a secure page's clipboard in a browser with
+# no such command, or not at all. Or an ad blocker stops the page's own copy of the set-up's line
+# and answers as if it had worked, whichever way the page copies, and lets any other text through:
+# at FCC's usual plain http, and on a secure page.
 WAYS = """(way) => {
     window.__copied = [];
     window.addEventListener('copy', (e) => window.__copied.push(e.clipboardData.getData('text/plain')));
-    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: way === 'clipboard' });
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: way !== 'clipboard' ? undefined
-        : { writeText: (t) => { window.__copied.push(t); return Promise.resolve(); } } });
+    const stops = (t) => way.startsWith('blocked') && String(t).trim().endsWith('| iex');
+    const secure = ['clipboard', 'blocked, secure page'].includes(way);
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: secure });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: !secure ? undefined
+        : { writeText: (t) => { if (!stops(t)) window.__copied.push(t); return Promise.resolve(); } } });
     window.__command = document.execCommand;
-    if (way === 'refused') document.execCommand = () => false;
+    if (way === 'refused' || way === 'clipboard') document.execCommand = () => false;
+    if (way.startsWith('blocked')) document.execCommand = (what) => stops(document.getSelection()) || window.__command.call(document, what);
 }"""
 
 # Every box drawn on the card, to a tenth of a pixel, with what it is; from the card's own corner,
@@ -158,6 +171,52 @@ def test_the_button_says_so_for_some_seconds_and_a_second_press_starts_them_agai
     no_errors(page)
 
 
+# --- the note, there before a press ------------------------------------------------------------
+
+@pytest.mark.parametrize("width", [390, 1600])
+def test_the_line_has_a_note_before_a_press_and_what_the_press_did_takes_its_place(card, width):
+    page = card
+    page.set_viewport_size({"width": width, "height": 1000})
+    _card(page, "command")
+    _press(page, "hand")
+    note = _row(page).locator("[data-lps-note]")
+    assert note.count() == 1 and note.is_visible() and note.inner_text() == NOTE, "at the line only, not at the token"
+    assert note.evaluate("(e) => !e.closest('[aria-hidden]')")
+    line, said = _row(page).locator(".fcc-lps-step .fcc-lps-row").bounding_box(), note.bounding_box()
+    step2 = _row(page).locator(".fcc-lps-step").nth(1).bounding_box()
+    assert 0 <= said["y"] - (line["y"] + line["height"]) <= 12 and said["y"] + said["height"] <= step2["y"]
+    _press(page, "copy")
+    assert note.is_visible()
+    before = page.evaluate(BOXES)
+    _press(page, "copy_line")
+    assert _says(page, "copy_line") == (LINE_SAID, "") and note.is_hidden()
+    assert page.evaluate(BOXES) == before
+    no_errors(page)
+
+
+@pytest.mark.parametrize("way", ["blocked", "blocked, secure page"])
+def test_a_copy_an_ad_blocker_stopped_is_never_said_as_copied(card, way):
+    """RED on 03d0dac4 for the secure page: it answers that it copied, and FCC said "✓ Copied"."""
+    page = card
+    _card(page, way)
+    page.evaluate("() => { document.body.insertAdjacentHTML('beforeend', '<textarea id=\"ps\"></textarea>'); }")
+    _press(page, "copy_line")
+    page.wait_for_function("() => document.querySelector('[data-lps-says=\"copy_line\"]').textContent")
+    assert (_reads(page, "copy_line"), _says(page, "copy_line")) == ("📋 Copy", (LINE_REFUSED, "warn"))
+    assert page.evaluate("window.__copied") == [] and _selected(page) == LINE
+    # What the words, and the note, promise: a person's own Ctrl+C is let through.
+    page.keyboard.press("Control+c")
+    page.focus("#ps")
+    page.keyboard.press("Control+v")
+    assert page.locator("#ps").input_value().strip() == LINE
+    # And the token's button works.
+    _press(page, "hand")
+    _press(page, "copy")
+    page.wait_for_function("() => window.__copied.length === 2")
+    assert page.evaluate("window.__copied[1]") == "tok-p2" and _reads(page, "copy") == "✓ Copied"
+    no_errors(page)
+
+
 # --- the token -------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("way", ["clipboard", "command"])
@@ -273,9 +332,11 @@ def test_what_a_copy_says_is_readable(card, way):
     page = card
     _card(page, way)
     _press(page, "hand")
+    root = page.locator("#configModal")
+    assert contrast_offenders(root) == []
+    assert any(NOTE[:40] in o["text"] for o in contrast_offenders(root, min_ratio=100))
     _press(page, "copy_line")
     _press(page, "copy")
-    root = page.locator("#configModal")
     assert contrast_offenders(root) == []
     scored = [o["text"] for o in contrast_offenders(root, min_ratio=100)]
     for words in ([LINE_SAID, TOKEN_SAID, "✓ Copied"] if way == "command" else [LINE_REFUSED, TOKEN_REFUSED]):

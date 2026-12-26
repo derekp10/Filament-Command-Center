@@ -3051,16 +3051,19 @@ def test_what_settings_copy_buttons_say_is_readable(page: Page, base_url: str, a
     _shown(page, "configModal", "() => window.openConfigModal()")
     card = page.locator("#config-label-printers")
     card.locator('[data-lps-act="hand"]').click()
+    assert_contrast(card)       # the note under the line, there until a press
+    assert "click the line and press Ctrl+C" in " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
     for refused in (False, True):
         if refused:
             page.evaluate("""() => { Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
                 document.execCommand = () => false; }""")
         for act in ("copy_line", "copy"):
             card.locator(f'[data-lps-act="{act}"]').click()
-            expect(card.locator(f'[data-lps-says="{act}"]')).to_contain_text("wouldn't copy it" if refused else "Copied.")
+            expect(card.locator(f'[data-lps-says="{act}"]')).to_contain_text(
+                "Copied." if not refused else "It wasn't copied" if act == "copy_line" else "wouldn't copy it")
         assert_contrast(card)
         scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
-        for words in (("This browser wouldn't copy it",) if refused
+        for words in (("It wasn't copied", "This browser wouldn't copy it") if refused
                       else ("✓ Copied", "Copied. Paste it in PowerShell", "Copied. Paste it into the helper")):
             assert words in scored, (words, scored)
 

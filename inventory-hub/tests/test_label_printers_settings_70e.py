@@ -129,7 +129,7 @@ def test_copy_takes_the_whole_line_or_leaves_it_selected(card, browser_copies):
         assert said.startswith("Copied. Paste it in PowerShell") and page.evaluate("window.__copied") == [LINE]
         assert _focus(page) == "copy_line"
     else:
-        assert said == "This browser wouldn't copy it. Press Ctrl+C here, with the line selected."
+        assert said == "It wasn't copied: the browser or an ad blocker stopped it. Press Ctrl+C here, with the line selected."
     no_errors(page)
 
 
