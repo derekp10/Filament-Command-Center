@@ -290,6 +290,15 @@ console.log("🚀 Loaded Module: PRINT LABELS");
 #config-label-printers .fcc-lps-small { color:#ddd; font-size:var(--fcc-fs-small); margin:0 0 8px; overflow-wrap:anywhere; }
 #config-label-printers code[data-lps-line] { flex:1 1 12rem; min-width:0; width:auto; height:auto; background-color:#2b2b2b; color:#fff;
     border-color:#666; font-family:monospace; white-space:normal; overflow-wrap:anywhere; user-select:all; }
+/* Two things in one place, so what is around it never moves (Group 71.8): a Copy button's own words
+   and "✓ Copied", and what a Copy says, over the room kept for it. */
+#config-label-printers .fcc-lps-one { display:grid; }
+#config-label-printers .fcc-lps-one > * { grid-area:1 / 1; }
+#config-label-printers .fcc-lps-room,
+#config-label-printers [data-lps-act]:not([data-lps-copied]) .fcc-lps-one > :last-child,
+#config-label-printers [data-lps-copied] .fcc-lps-one > :first-child { visibility:hidden; }
+#config-label-printers [data-lps-says] { color:#bdefff; }
+#config-label-printers [data-lps-says][data-tone="warn"] { color:#ffda6a; font-weight:bold; }
 #config-label-printers .fcc-lps-steps { list-style:none; margin:0 0 6px; padding:0; }
 #config-label-printers .fcc-lps-step { display:flex; gap:10px; align-items:flex-start; color:#fff; font-size:var(--fcc-fs-row); margin:0 0 8px; }
 #config-label-printers .fcc-lps-step > b { flex:0 0 1.6rem; height:1.6rem; border-radius:50%; background:#ffda6a; color:#201800;
@@ -1850,6 +1859,28 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         return [p.id, p.name, p.token, p.set_up, p.pc, p.by_hand, s.steps, s.more];
     })]);
 
+    // What a Copy button says, on the spot (Group 71.8). Derek, 2026-12-25, setting his own PC up:
+    // he pressed Copy and nothing near it said whether it had copied; that stood under the Add one
+    // row, out of his sight. Now the button itself says so for some seconds, and the words sit right
+    // under what was copied. They stay, so they hold whatever a person clicks next: "with the line
+    // selected", as it is then, and as a click on the line makes it again.
+    const COPIED = '✓ Copied';
+    const COPIED_MS = 4000;
+    const COPY_SAYS = {
+        copy_line: {
+            done: 'Copied. Paste it in PowerShell, as step 2 says. If nothing pastes, press Ctrl+C here, with the line selected.',
+            refused: "This browser wouldn't copy it. Press Ctrl+C here, with the line selected.",
+        },
+        copy: {
+            done: 'Copied. Paste it into the helper\'s settings file, on its "token" line. If nothing pastes, show it and copy it from its box.',
+            refused: "This browser wouldn't copy it. Press Ctrl+C here, with the token shown and selected.",
+        },
+    };
+    const _copyButton = (act, words, look) => `<button type="button" class="btn btn-sm ${look}" data-lps-act="${act}"><span
+        class="fcc-lps-one"><span>${words}</span><span>${COPIED}</span></span></button>`;
+    const _copyPlace = (act) => `<div class="fcc-lps-small fcc-lps-one"><span class="fcc-lps-room" aria-hidden="true">${esc(COPY_SAYS[act].done)}</span><span
+        role="status" data-lps-says="${act}"></span></div>`;
+
     function _stepsHtml(p, way) {
         if (_hidden()) {
             return `<div class="fcc-lps-small fcc-lps-hidden">This page is ${esc(_origin())}, but ${_fccAddress ? `the proxy in front of FCC tells it
@@ -1865,8 +1896,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             : `<span id="lps-line-${id}">Open this page there and copy this line:</span>
                 <div class="fcc-lps-row">
                     <code class="form-control form-control-sm" tabindex="0" aria-labelledby="lps-line-${id}" data-lps-line>${esc(_lineOf(p))}</code>
-                    <button type="button" class="btn btn-sm btn-info fw-bold" data-lps-act="copy_line">📋 Copy</button>
-                </div>`;
+                    ${_copyButton('copy_line', '📋 Copy', 'btn-info fw-bold')}
+                </div>
+                ${_copyPlace('copy_line')}`;
         const second = way === 'file'
             ? 'Open the file. When Windows says it protected your PC, press <strong>More info</strong>, then <strong>Run anyway</strong>.'
             : 'Open the Start menu, type <strong>PowerShell</strong> and press Enter. Right-click in its window to paste the line, then press Enter.';
@@ -1894,9 +1926,10 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                 <input type="text" readonly class="form-control form-control-sm" id="lps-token-${id}" value="${MASK}"
                     data-lps-token-box aria-label="${esc(`${p.name}'s token, hidden until you press Show`)}" autocomplete="off" spellcheck="false">
                 <button type="button" class="btn btn-sm btn-outline-light" data-lps-act="show">Show</button>
-                <button type="button" class="btn btn-sm btn-outline-info" data-lps-act="copy">Copy</button>
+                ${_copyButton('copy', 'Copy', 'btn-outline-info')}
                 <button type="button" class="btn btn-sm btn-outline-warning" data-lps-act="new_token">New token…</button>
             </div>
+            ${_copyPlace('copy')}
         </div>`;
     }
 
@@ -2112,16 +2145,13 @@ console.log("🚀 Loaded Module: PRINT LABELS");
     }
 
     // `text` copied: the clipboard where the page may use it (a secure page: localhost, or https),
-    // else the browser's copy command on a hidden box, else shown in `field` and selected for
-    // Ctrl+C. FCC is usually reached by plain http on a home network, where the clipboard isn't
-    // offered. `said` says what to do with it; `what` names it.
-    async function _copyText(row, text, field, what, said) {
-        if (!text) return;
+    // else the browser's copy command on a hidden box. FCC is usually reached by plain http on a
+    // home network, where the clipboard isn't offered. Whether it was.
+    async function _copyText(row, text) {
         if (navigator.clipboard && window.isSecureContext) {
             try {
                 await navigator.clipboard.writeText(text);
-                _settingsSay(said);
-                return;
+                return true;
             } catch (_) { /* the copy command below */ }
         }
         // The copy command's own event puts the text in the clipboard, and only an event
@@ -2156,26 +2186,36 @@ console.log("🚀 Loaded Module: PRINT LABELS");
         document.removeEventListener('copy', onCopy, true);
         ta.remove();
         if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
-        if (copied) {
-            _settingsSay(said);
-            return;
-        }
-        if (field) {
-            try {
-                field.focus();
-                if (field.select) {                         // the token's box, its token hidden until now
-                    field.value = text;
-                    row.querySelector('[data-lps-act="show"]').textContent = 'Hide';
-                    field.select();
-                } else window.getSelection().selectAllChildren(field);
-            } catch (_) { /* noop */ }
-        }
-        _settingsSay(`This browser wouldn't copy it: the ${what} is shown and selected, so press Ctrl+C to copy it.`, 'warn');
+        return copied;
     }
-    const _copyToken = (row) => _copyText(row, row.dataset.lpsToken || '', row.querySelector('[data-lps-token-box]'), 'token',
-        'Token copied: paste it into the helper\'s settings file, on its "token" line.');
-    const _copyLine = (row, p) => _copyText(row, p ? _lineOf(p) : '', row.querySelector('[data-lps-line]'), 'line',
-        'Line copied. In PowerShell on the PC the printer is plugged into, right-click to paste it, then press Enter.');
+
+    // The button reads "✓ Copied" for COPIED_MS from its last press that copied, never after one that didn't.
+    const _copiedTimers = new WeakMap();
+    function _showCopied(btn, copied) {
+        clearTimeout(_copiedTimers.get(btn));
+        if (!copied) { delete btn.dataset.lpsCopied; return; }
+        btn.dataset.lpsCopied = '1';
+        _copiedTimers.set(btn, setTimeout(() => { delete btn.dataset.lpsCopied; }, COPIED_MS));
+    }
+    async function _copy(btn, row, text) {
+        if (!text) return;
+        const act = btn.dataset.lpsAct;
+        const field = row.querySelector(act === 'copy' ? '[data-lps-token-box]' : '[data-lps-line]');
+        const copied = await _copyText(row, text);
+        _showCopied(btn, copied);
+        const says = row.querySelector(`[data-lps-says="${act}"]`);
+        says.textContent = COPY_SAYS[act][copied ? 'done' : 'refused'];
+        if (copied) delete says.dataset.tone; else says.dataset.tone = 'warn';
+        if (!copied) field.focus();
+        // The line is selected either way, so Ctrl+C copies it by hand; the token, hidden until
+        // now, only when the browser wouldn't copy it.
+        if (act === 'copy_line') window.getSelection().selectAllChildren(field);
+        else if (!copied) {
+            field.value = text;
+            row.querySelector('[data-lps-act="show"]').textContent = 'Hide';
+            field.select();
+        }
+    }
 
     async function _settingsAct(btn) {
         const act = btn.dataset.lpsAct;
@@ -2192,9 +2232,9 @@ console.log("🚀 Loaded Module: PRINT LABELS");
             btn.textContent = shown ? 'Show' : 'Hide';
             return;
         }
-        if (act === 'copy' && row) { _copyToken(row); return; }
         const printer = row ? _printerRead(pid) : null;
-        if (act === 'copy_line' && row) { _copyLine(row, printer); return; }
+        if (act === 'copy' && row) { _copy(btn, row, row.dataset.lpsToken); return; }
+        if (act === 'copy_line' && printer) { _copy(btn, row, _lineOf(printer)); return; }
         if (act === 'read' && printer) { window.open(printer.set_up, '_blank', 'noopener'); return; }
         if (act === 'file' && printer) {
             const a = document.createElement('a');

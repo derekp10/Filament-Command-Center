@@ -708,9 +708,9 @@ def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_setting
     _settings(page)
     _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
-    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
+    said = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-says="copy"]')      # under it since Group 71.8
     assert page.evaluate("window.__copied") == ["tok-aaaa"]
-    assert page.locator(LPS + " [data-lps-notice]").inner_text().startswith("Token copied")
+    assert said.inner_text().startswith("Copied. Paste it into the helper's settings file")
     no_errors(page)
 
 
@@ -724,8 +724,7 @@ def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(settings):
     _settings(page)
     _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
-    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
-    assert "press Ctrl+C" in page.locator(LPS + " [data-lps-notice]").inner_text()
+    assert "Press Ctrl+C" in page.locator(LPS + ' [data-lps-id="p1"] [data-lps-says="copy"]').inner_text()
     box = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-token-box]')
     assert box.input_value() == "tok-aaaa"
     assert page.evaluate("document.activeElement.dataset.lpsTokenBox !== undefined")
