@@ -2335,6 +2335,7 @@ let _toastRoomsEnd = 0;
 let _toastsStood = [];             // where each stood before the last moves: { el, box, until }
 let _toastPress = null;            // the press going on, when it is a toast's: { el, clears, at? }
 let _pagePress = false;            // a press that began on the page is still down
+let _pagePressEnds = 0;
 const _toastsUp = () => {
     const c = document.getElementById('toast-container');
     return Array.from((c && c.children) || []).filter((el) => /\btoast-msg\b/.test(el.className) && el.style.opacity !== '0');
@@ -2393,6 +2394,7 @@ const _toastThatStoodAt = (e) => {
     return _wasUp(was.el, e) && _toastsLieOnTopAt(e.clientX, e.clientY) ? was.el : null;
 };
 const _pressOnPage = (on) => {
+    clearTimeout(_pagePressEnds);
     _pagePress = on;
     const c = document.getElementById('toast-container');
     if (c && c.classList) c.classList.toggle('fcc-press-on-page', on);
@@ -2404,18 +2406,22 @@ const _pressOnPage = (on) => {
     document.addEventListener('pointerdown', (e) => {
         const el = _toastThatStoodAt(e);
         _toastPress = el ? { el, clears: !(e.button > 0), at: [e.clientX, e.clientY] } : null;
-        _pressOnPage(!el && !(e.target && e.target.closest && e.target.closest('.toast-msg')));
+        _pressOnPage(!el && !(e.button > 0) && !(e.target && e.target.closest && e.target.closest('.toast-msg')));
     }, true);
     // Nobody hears that one either, past the page's own capture-phase listeners.
     const root = document.documentElement;
     if (root && typeof root.addEventListener === 'function') {
         root.addEventListener('pointerdown', (e) => { if (_toastPress) e.stopImmediatePropagation(); }, true);
     }
-    ['pointerup', 'pointercancel'].forEach((type) => document.addEventListener(type, (e) => {
+    // A mouse's press is over as it is let go: what its click presses is settled by then. A
+    // finger's click comes a moment later, and ends it, or this time does when none comes.
+    ['pointerup', 'pointercancel', 'click'].forEach((type) => document.addEventListener(type, (e) => {
         if (type === 'pointercancel') _toastPress = null;
-        // Where a mouse's press is let go is found by now, its click too; a finger's click comes after.
-        if (type === 'pointercancel' || e.pointerType === 'mouse') _pressOnPage(false);
-        else setTimeout(() => _pressOnPage(false), TOAST_MOVED_MS);
+        if (type === 'click' && !e.detail) return;                      // from a key or from code
+        if (type === 'pointerup' && e.pointerType !== 'mouse') {
+            clearTimeout(_pagePressEnds);
+            _pagePressEnds = setTimeout(() => _pressOnPage(false), TOAST_MOVED_MS);
+        } else _pressOnPage(false);
     }, true));
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
         document.addEventListener(type, (e) => {

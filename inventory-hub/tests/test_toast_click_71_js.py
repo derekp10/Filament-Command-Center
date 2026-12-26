@@ -522,6 +522,42 @@ def test_a_tap_clears_it(_isolated_chromium):
         context.close()
 
 
+def test_a_tap_on_a_toast_right_after_one_on_the_page_clears_it(_isolated_chromium):
+    """A finger's click comes after its press is let go, and the toasts let it through till then.
+    RED on 4f59cadd: they let every press through for 0.4 s, so this one pressed Slot 3."""
+    context = _isolated_chromium.new_context(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+    context.route("**/*", lambda route: route.abort())
+    try:
+        page = build(context.new_page())
+        toast(page, "Couldn't move #57")
+        page.touchscreen.tap(60, 60)
+        assert "Slot 3 click" in heard(page)
+        page.touchscreen.tap(*middle_of(page, "Couldn't move #57", up_from_bottom=10))
+        assert (up(page), heard(page)) == ([], TOLD)
+    finally:
+        context.close()
+
+
+def test_a_tap_another_toast_joins_in_the_middle_of_is_not_lost(_isolated_chromium):
+    """The finger is down as the toast comes up under it. A pin."""
+    context = _isolated_chromium.new_context(viewport={"width": 390, "height": 780}, has_touch=True, is_mobile=True)
+    context.route("**/*", lambda route: route.abort())
+    try:
+        page = build(context.new_page())
+        finger = context.new_cdp_session(page)
+        toast(page, "One")
+        at = (195, middle_of(page, "One", up_from_bottom=-20)[1])
+        finger.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": at[0], "y": at[1]}]})
+        toast(page, "Two", settled=False)
+        settle_now(page)
+        finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_function("() => window.__heard.includes('capture click')")
+        assert "Slot 3 click" in heard(page) and up(page) == ["One", "Two"]
+        assert at_point(page, at) == "Two", "the new one didn't come up there, so this tests nothing"
+    finally:
+        context.close()
+
+
 def test_a_toast_that_ends_by_itself_keeps_a_click_that_was_on_its_way_to_it(board):
     """Gone from sight at once, it takes the pointer for 0.2 s more, sooner than anyone sees it
     go and presses what it covered; from then on it catches nothing. RED on 6e55881c: a click

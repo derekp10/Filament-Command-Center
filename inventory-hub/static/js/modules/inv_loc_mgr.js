@@ -2601,7 +2601,7 @@ window.saveLocation = () => {
         if (_idEl) _idEl.focus();
         return;
     }
-    // Group 71.2: the server's rule and words (locations_db.id_is_refused), said before
+    // Group 71.2: the server's rule and words (locations_db.id_refusal), said before
     // anything is sent. A place that has such an ID already keeps it.
     if (/['"<>]/.test(_idEl.value) && _idEl.value !== document.getElementById('edit-original-id').value) {
         if (typeof showToast === 'function') showToast(_LOC_ID_REFUSED_WORDS, 'error', 7000); else alert(_LOC_ID_REFUSED_WORDS);
