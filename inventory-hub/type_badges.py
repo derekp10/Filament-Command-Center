@@ -14,11 +14,7 @@ A picked color reaches the page on the rows of /api/locations (`add_colors`: a r
 
 A value in the file that isn't one of ours (edited by hand) is read as no pick. No routes: they
 are in routes_config_attrs.py (/api/type_badges).
-
-Python 3.9 runtime (the container image): keep syntax 3.9-safe.
 """
-from __future__ import annotations
-
 import re
 import threading
 
@@ -29,8 +25,6 @@ import state  # type: ignore
 SETTING = "type_badge_colors"
 ROW_KEY = "TypeColor"           # on a row of /api/locations, only when its Type has a picked color
 HEADS = "Tool Head"             # the one entry every toolhead Type shares
-MAX_KIND_LEN = 80
-MAX_KINDS = 200
 
 # The list's order: a printer beside its toolheads, whose shades go together; a person's own
 # Types after these, by name.
@@ -140,14 +134,19 @@ def set_color(kind, color):
     through config_loader's merged write, never touching another key. Answers (ok, error).
     ValueError for a kind with no color to pick or a value that is no color."""
     key = kind_of(kind)
-    if not key or len(key) > MAX_KIND_LEN:
+    if not key:
         raise ValueError("kind")
     value = None if color is None else color_of(color)
     if color is not None and value is None:
         raise ValueError("color")
     # One change at a time: each reads the colors, changes one and writes them all back.
     with _LOCK:
-        picked = colors()
+        # From the file itself: load_config answers for one it can't read with the last backup,
+        # or the defaults, and the other colors would be written back from that.
+        cfg = config_loader.load_config_raw()
+        if cfg is None:
+            return False, "config.json couldn't be read"
+        picked = colors(cfg)
         old = find(picked, key)
         if value is None and old is None:
             return True, None
@@ -157,8 +156,6 @@ def set_color(kind, color):
             del picked[old]
         if value is not None:
             picked[key] = value
-        if len(picked) > MAX_KINDS:
-            raise ValueError("kinds")
         return config_loader._write_merged_config({SETTING: picked})
 
 

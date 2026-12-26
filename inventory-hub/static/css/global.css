@@ -1048,6 +1048,15 @@ body {
        words can't be selected: a finger held on it, or a Ctrl+A, would take them in. */
     pointer-events: auto;
     user-select: none;
+    /* Group 71.7: a run with no space in it (an address, a link) breaks at the edge, where it ran
+       past it and off a phone's screen. Words that fit are drawn as before. */
+    overflow-wrap: anywhere;
+}
+/* On a phone, held upright or sideways, a long toast's words are smaller, so it covers less of the
+   screen. On a bigger screen they stay big, to be read from farther away (Derek, 2026-12-26: "A is
+   good for desktop or large screens. B is best for mobile"). */
+@media (max-width: 575.98px), (max-height: 480px) {
+    .toast-msg[data-long] { font-size: 1.25rem; }
 }
 
 @keyframes popIn {

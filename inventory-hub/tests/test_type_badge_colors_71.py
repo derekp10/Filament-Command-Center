@@ -62,6 +62,7 @@ def fcc(monkeypatch):
 
     monkeypatch.setattr(config_loader, "_write_merged_config", write)
     monkeypatch.setattr(config_loader, "load_config", lambda: dict(cfg))
+    monkeypatch.setattr(config_loader, "load_config_raw", lambda: dict(cfg))
     monkeypatch.setattr(locations_db, "load_locations_list", lambda: [dict(r) for r in rows])
     monkeypatch.setattr(locations_db, "last_read_failed", lambda: False)
     monkeypatch.setattr(spoolman_api, "get_all_locations", lambda: [])
@@ -96,9 +97,9 @@ def test_the_list_is_the_persons_kinds_the_toolheads_and_the_rooms_as_one_each(f
 def test_a_picked_color_is_on_every_row_of_its_kind_and_on_no_other(fcc, kind, wear_it):
     assert _colors(fcc) == {}
     r = fcc.pick(kind, "#3D2C66")
-    assert r.status_code == 200 and r.get_json()["success"] is True
+    assert r.status_code == 200 and r.get_json() == {"success": True}
     assert _colors(fcc) == {lid: "#3d2c66" for lid in wear_it}
-    assert [k["color"] for k in r.get_json()["kinds"] if k["color"]] == ["#3d2c66"]
+    assert [k["color"] for k in fcc.get().get_json()["kinds"] if k["color"]] == ["#3d2c66"]
     assert list(fcc.cfg["type_badge_colors"].values()) == ["#3d2c66"] and fcc.cfg["other"] == 1
     # The heartbeat's rows are the same ones.
     beat = routes_state_pulse._pulse_section_locations
@@ -111,7 +112,7 @@ def test_picking_again_replaces_it_and_the_default_takes_it_off(fcc):
     fcc.pick("MMU Slot", "#222222")
     fcc.pick("Room", "#333333")
     assert fcc.cfg["type_badge_colors"] == {"Room": "#333333", "Tool Head": "#222222"}
-    assert fcc.pick("Room", None).get_json()["kinds"][3]["color"] is None
+    assert fcc.pick("Room", None).get_json() == {"success": True}
     assert fcc.cfg["type_badge_colors"] == {"Tool Head": "#222222"}
     assert _colors(fcc) == {"HEAD-1": "#222222", "HEAD-2": "#222222", "HEAD-3": "#222222"}
     # The color it has already, and the default it has already, write nothing.
@@ -132,7 +133,7 @@ def test_a_kind_nobody_has_any_more_stays_listed_while_it_has_a_color(fcc):
 @pytest.mark.parametrize("body", [
     {}, {"kind": "Room"}, {"color": "#123456"}, {"kind": "", "color": "#123456"}, {"kind": "  ", "color": None},
     {"kind": None, "color": "#123456"}, {"kind": 5, "color": "#123456"}, {"kind": ["Room"], "color": "#123456"},
-    {"kind": "Virtual", "color": "#123456"}, {"kind": "unknown", "color": "#123456"}, {"kind": "x" * 81, "color": "#123456"},
+    {"kind": "Virtual", "color": "#123456"}, {"kind": "unknown", "color": "#123456"},
     {"kind": "Room", "color": ""}, {"kind": "Room", "color": "red"}, {"kind": "Room", "color": "#fff"},
     {"kind": "Room", "color": "#12345g"}, {"kind": "Room", "color": "#123456; background:url(//x)"},
     {"kind": "Room", "color": "#123456\n"[:8] + "x"}, {"kind": "Room", "color": 5}, {"kind": "Room", "color": False},
@@ -180,7 +181,7 @@ def test_a_locations_file_fcc_cant_read_is_said(fcc, monkeypatch):
     r = fcc.get()
     assert r.status_code == 503 and r.get_json() == {"success": False, "error": "locations_unread", "msg": words}
     r = fcc.pick("Room", "#123456")
-    assert r.status_code == 200 and r.get_json() == {"success": True, "kinds": None, "msg": words}
+    assert r.status_code == 200 and r.get_json() == {"success": True}
     assert fcc.cfg["type_badge_colors"] == {"Room": "#123456"}
 
 
@@ -188,9 +189,24 @@ def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
     fcc.ends["with"] = (False, "config write failed: <disk full>")
     r = fcc.pick("Parts <b>Bin</b>", "#123456")
     assert r.status_code == 500 and r.get_json()["msg"] == (
-        "Couldn't save the color for Parts <b>Bin</b>: FCC couldn't write its settings file. Try again in a moment.")
+        "Couldn't save the color for Parts <b>Bin</b>: FCC's settings file couldn't be read or written. Try again in a moment.")
     assert fcc.log == [("WARNING", "⚠️ Couldn't save the badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: "
                                    "config write failed: &lt;disk full&gt;")]
+
+
+def test_a_settings_file_that_cant_be_read_is_never_written_from_what_stands_in_for_it(fcc, monkeypatch):
+    """config_loader.load_config answers for such a file with the last backup, or the defaults: the
+    colors picked since would be gone."""
+    fcc.pick("Room", "#111111")
+    fcc.pick("Printer", "#222222")
+    n = len(fcc.written)
+    monkeypatch.setattr(config_loader, "load_config", lambda: {"type_badge_colors": {"Room": "#111111"}})
+    monkeypatch.setattr(config_loader, "load_config_raw", lambda: None)
+    r = fcc.pick("Attic", "#333333")
+    assert r.status_code == 500 and r.get_json()["msg"] == (
+        "Couldn't save the color for Attic: FCC's settings file couldn't be read or written. Try again in a moment.")
+    assert len(fcc.written) == n and fcc.cfg["type_badge_colors"] == {"Room": "#111111", "Printer": "#222222"}
+    assert fcc.log[-1] == ("WARNING", "⚠️ Couldn't save the badge color for Attic: config.json couldn't be read")
 
 
 def test_a_pick_is_one_line_in_the_activity_log(fcc):

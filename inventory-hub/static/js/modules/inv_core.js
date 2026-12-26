@@ -2436,12 +2436,14 @@ const _toastAt = (e) => {
     }));
 })();
 
+const TOAST_LONG_CHARS = 90;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
 const showToast = (msg, type = 'info', duration) => {
     const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
     el.className = 'toast-msg toast-' + type;
+    if (el.dataset && String(msg).length > TOAST_LONG_CHARS) el.dataset.long = '1';     // no dataset: a node test's stand-in
     el.innerText = msg;
     const borderByType = { error: '#f44', warning: '#fc0', success: '#0f0', info: '#00d4ff' };
     el.style.borderColor = borderByType[type] || borderByType.info;

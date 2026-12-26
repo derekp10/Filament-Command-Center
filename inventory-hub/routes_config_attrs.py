@@ -170,16 +170,7 @@ def api_config_import():
     return jsonify({"ok": True, "saved": result.get('saved'), "ignored": ignored, "diff": diff})
 
 
-# --- FILAMENT ATTRIBUTES MANAGER (L58) ----------------------------------------
-# Sibling of L319 (auto-cleanup at startup, schema-level). This is the
-# per-record editor side: report which filaments have which flags, and
-# apply add/remove in bulk to a chosen set of filament IDs. The bulk-add
-# path is the recovery mechanism for the "For Infill" incident — when a
-# prior bulk-op stripped a flag from many filaments at once, the user
-# can re-stamp it across all affected records without per-record clicks.
-#
-# /api/filament_attributes/report     GET  → choices + per-filament attrs + counts
-# /api/filament_attributes/bulk_set   POST → apply {add:[], remove:[]} to filament_ids
+# --- LOCATION BADGE COLORS (Group 71.5; type_badges.py) -----------------------
 @app.route('/api/type_badges', methods=['GET'])
 def api_type_badges():
     """⚙️ Settings' 🎨 Location badge colors (Group 71.5): the kinds of the person's locations,
@@ -194,8 +185,7 @@ def api_type_badges():
 @app.route('/api/type_badges', methods=['POST'])
 def api_type_badge_set():
     """{kind, color: '#rrggbb' | null}: the color of a kind's badges, for every browser; null is
-    its default back. Answers the kinds as they are now (`kinds` null, with `msg`, when it saved
-    but the locations file can't be read)."""
+    its default back."""
     body = request.get_json(silent=True)
     body = body if isinstance(body, dict) else {}
     kind, color = body.get('kind'), body.get('color')
@@ -211,19 +201,26 @@ def api_type_badge_set():
         state.add_log_entry(f"⚠️ Couldn't save the badge color for {state.esc(what)}: {state.esc(err or '')}",
                             "WARNING", "ffaa00")
         return jsonify({"success": False, "error": "not_saved",
-                        "msg": f"Couldn't save the color for {what}: FCC couldn't write its settings file. "
+                        "msg": f"Couldn't save the color for {what}: FCC's settings file couldn't be read or written. "
                                "Try again in a moment."}), 500
     now = type_badges.color_of(color)
     if now:
         state.add_log_entry(f"🎨 Badge color for {state.esc(what)}: {now}.", "INFO", now.lstrip('#'))
     else:
         state.add_log_entry(f"🎨 Badge color for {state.esc(what)}: back to its default.")
-    try:
-        return jsonify({"success": True, "kinds": type_badges.kinds()})
-    except type_badges.Unread as e:
-        return jsonify({"success": True, "kinds": None, "msg": e.words})
+    return jsonify({"success": True})
 
 
+# --- FILAMENT ATTRIBUTES MANAGER (L58) ----------------------------------------
+# Sibling of L319 (auto-cleanup at startup, schema-level). This is the
+# per-record editor side: report which filaments have which flags, and
+# apply add/remove in bulk to a chosen set of filament IDs. The bulk-add
+# path is the recovery mechanism for the "For Infill" incident — when a
+# prior bulk-op stripped a flag from many filaments at once, the user
+# can re-stamp it across all affected records without per-record clicks.
+#
+# /api/filament_attributes/report     GET  → choices + per-filament attrs + counts
+# /api/filament_attributes/bulk_set   POST → apply {add:[], remove:[]} to filament_ids
 @app.route('/api/filament_attributes/report', methods=['GET'])
 def api_filament_attributes_report():
     """Return a snapshot of every filament's filament_attributes value

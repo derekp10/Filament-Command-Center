@@ -10,7 +10,8 @@ REAL routes through Flask's test client (print_queue_page_harness.py), over the 
 and config of test_type_badge_colors_71.py. So it runs under --offline, and a field the page
 reads that the server doesn't send fails here. The browser's color box is no part of a page: what
 it does is played on the hidden input as Chromium does it, an `input` event at each color
-chosen and one `change` as it closes.
+chosen and one `change` as it closes, which a press elsewhere on the page brings before its own
+release.
 """
 from __future__ import annotations
 
@@ -34,14 +35,15 @@ def _of(kind, what=""):
 
 
 PICK, RESET, SAID, BADGE = "[data-tc-pick]", "[data-tc-reset]", "[data-tc-said]", "[data-tc-badges] .badge"
+# Whether a location's badge in the Locations list has this color: [LocationID, rgb].
+LIST_HAS = """([id, rgb]) => { const tr = [...document.querySelectorAll('#location-table tr[data-locid]')].find((t) => t.dataset.locid === id);
+    return !!tr && getComputedStyle(tr.querySelector('.col-type .badge')).backgroundColor === rgb; }"""
 
 
-@pytest.fixture
-def card(isolated_page, fcc):  # noqa: F811
-    """Settings' card over FCC's real routes; `chosen()` clicks of the color box, in `opened`."""
-    page = isolated_page
+def _card(page, fcc_, before=None):
+    """Settings' card over FCC's real routes, opened; `before` runs right before it opens."""
     page.set_default_timeout(15_000)
-    page.expose_function("__fccServer", flask_server(fcc.client))
+    page.expose_function("__fccServer", flask_server(fcc_.client))
     page.set_content(
         "<!doctype html><html><head><meta charset='utf-8'><style>" + BOOTSTRAP_STAND_IN
         + "[hidden]{display:none!important}</style></head><body style='background:#000'><div id='toast-container'></div>"
@@ -57,10 +59,18 @@ def card(isolated_page, fcc):  # noqa: F811
         window.showToast = (msg, type, ms) => window.__toasts.push({ msg, type, ms });
         window.__opened = [];       // the color box, each time it is asked for: the color it starts on
         HTMLInputElement.prototype.click = function () { window.__opened.push(this.value); };
-        window.renderTypeColors();
     }""")
-    page.wait_for_selector(_of("Printer"))
-    return SimpleNamespace(page=page, fcc=fcc)
+    if before:
+        page.evaluate(before)
+    page.evaluate("() => window.renderTypeColors()")
+    return SimpleNamespace(page=page, fcc=fcc_)
+
+
+@pytest.fixture
+def card(isolated_page, fcc):  # noqa: F811
+    it = _card(isolated_page, fcc)
+    it.page.wait_for_selector(_of("Printer"))
+    return it
 
 
 def _choose(page, *colors, close=True):
@@ -77,7 +87,7 @@ def _close(page):
 
 
 def _said(page, kind, words):
-    page.wait_for_function("([s, w]) => { const e = document.querySelector(s); return !!e && !e.hidden && e.textContent === w; }",
+    page.wait_for_function("([s, w]) => { const e = document.querySelector(s); return !!e && e.textContent === w; }",
                            arg=[_of(kind, SAID), words])
 
 
@@ -136,7 +146,7 @@ def test_each_kind_is_a_row_with_its_badges_as_the_list_draws_them(card):
     page = card.page
     rows = page.locator(CARD + " [data-tc-kind]").evaluate_all("""(els) => els.map((r) => [
         [...r.querySelectorAll('.badge')].map((b) => b.textContent), r.querySelector('.fcc-tc-count').textContent,
-        !!r.querySelector('[data-tc-reset]'), r.querySelector('[data-tc-pick]').textContent.trim(),
+        getComputedStyle(r.querySelector('[data-tc-reset]')).visibility !== 'hidden', r.querySelector('[data-tc-pick]').textContent.trim(),
         r.querySelector('[data-tc-pick]').getAttribute('aria-label')])""")
     assert rows == [
         [["Printer"], "1 location", False, "Change color…", "Change the color of Printer badges"],
@@ -167,8 +177,7 @@ def test_a_color_is_shown_as_it_is_chosen_and_saved_as_its_box_closes(card):
     assert fcc_.cfg["type_badge_colors"] == {"Dryer Box": "#6b4f12"}
     assert _fills(page, "Dryer Box") == ["rgb(107, 79, 18)"] and page.locator(_of("Dryer Box", RESET)).is_visible()
     # The Locations list has it with no reload of the page.
-    page.wait_for_function("""() => { const tr = [...document.querySelectorAll('#location-table tr[data-locid]')].find((t) => t.dataset.locid === 'BOX-1');
-        return !!tr && getComputedStyle(tr.querySelector('.col-type .badge')).backgroundColor === 'rgb(107, 79, 18)'; }""")
+    page.wait_for_function(LIST_HAS, arg=["BOX-1", "rgb(107, 79, 18)"])
     assert page.evaluate("window.__toasts") == []
     _no_errors(page)
 
@@ -187,7 +196,7 @@ def test_the_color_it_has_already_is_no_pick(card):
     page.locator(_of("Printer", PICK)).click()
     _choose(page, "#123456", "#6f42c1")             # there and back
     page.wait_for_timeout(150)
-    assert _posts(page) == [] and page.locator(_of("Printer", SAID)).is_hidden()
+    assert _posts(page) == [] and page.locator(_of("Printer", SAID)).text_content() == ""
     # Its badge is as it was, words included.
     assert page.locator(_of("Printer", BADGE)).evaluate("(e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]") == [
         "rgb(111, 66, 193)", "rgb(255, 255, 255)"]
@@ -225,7 +234,7 @@ def test_back_to_the_default_and_a_double_enter_on_it(card):
     page.keyboard.press("Enter")
     _said(page, "Room", "Back to its default.")
     assert _posts(page)[-1] == {"kind": "Room", "color": None} and card.fcc.cfg["type_badge_colors"] == {}
-    assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", RESET)).count() == 0
+    assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", RESET)).is_hidden()
     # The button is gone: the keyboard is on the row's other one, where the second Enter presses nothing.
     assert _keyboard_on(page) == ["Room", "pick"]
     page.keyboard.press("Enter")
@@ -273,22 +282,20 @@ def test_back_to_the_color_fcc_has_meanwhile_sends_nothing_more(card):
     assert [p["color"] for p in _posts(page)] == ["#111111"] and _fills(page, "Printer") == ["rgb(17, 17, 17)"]
 
 
-@pytest.mark.parametrize("drawn_by", ["a late read", "another kind's save"])
-def test_a_list_drawn_again_under_an_open_color_box_keeps_the_box_and_the_color(card, drawn_by):
+def test_a_list_drawn_again_under_an_open_color_box_keeps_the_box_the_color_and_the_keyboard(card):
+    """Settings opened again: the rows FCC said last, then the read's, which has a kind more."""
     page = card.page
-    if drawn_by == "a late read":
-        _hold(page, "GET")
-        page.evaluate("() => window.renderTypeColors()")        # Settings opened again: the rows FCC said last
-    else:
-        _hold(page, "POST")
-        page.locator(_of("Attic", PICK)).click()
-        _choose(page, "#335544")
-    page.locator(_of("Printer", PICK)).click()
+    card.fcc.rows.append({"LocationID": "CART-1", "Name": "", "Type": "Cart", "parent_id": None})
+    _hold(page, "GET")
+    page.evaluate("() => window.renderTypeColors()")
+    page.locator(_of("Printer", PICK)).focus()
+    page.keyboard.press("Enter")
     _choose(page, "#224466", close=False)
     page.evaluate("([i, r]) => { window.__box = document.querySelector(i); document.querySelector(r).dataset.old = '1'; }",
                   [INPUT, _of("Printer")])
     _let_go(page)
-    page.wait_for_function("(r) => !document.querySelector(r).dataset.old", arg=_of("Printer"))      # drawn again
+    page.wait_for_selector(_of("Cart"))
+    assert page.locator(_of("Printer")).get_attribute("data-old") is None and _keyboard_on(page) == ["Printer", "pick"]
     assert page.evaluate("(s) => document.querySelector(s) === window.__box && window.__box.value === '#224466'", INPUT)
     assert _fills(page, "Printer") == ["rgb(34, 68, 102)"]
     _close(page)
@@ -307,17 +314,76 @@ def test_two_kinds_saved_one_after_the_other_both_reach_the_list(card):
         _said(page, kind, "Saved.")
     assert _held(page) == 1
     _let_go(page)
-    page.wait_for_function("""() => { const at = (id) => { const tr = [...document.querySelectorAll('#location-table tr[data-locid]')].find((t) => t.dataset.locid === id);
-        return tr && getComputedStyle(tr.querySelector('.col-type .badge')).backgroundColor; };
-        return at('PRINTER-1') === 'rgb(34, 68, 102)' && at('ROOM-1') === 'rgb(195, 202, 211)'; }""")
+    page.wait_for_function(LIST_HAS, arg=["PRINTER-1", "rgb(34, 68, 102)"])
+    page.wait_for_function(LIST_HAS, arg=["ROOM-1", "rgb(195, 202, 211)"])
     page.wait_for_timeout(200)
     assert len([r for r in page.evaluate("window.__req") if r["u"] == "/api/locations"]) == 2     # one more, not one after another
+
+
+def test_a_read_from_before_a_save_never_draws_over_it(card):
+    """Settings opened, a color picked at once: the list's read left before the save."""
+    page = card.page
+    _hold(page, "GET", "/api/type_badges", answer=True)
+    page.evaluate("() => window.renderTypeColors()")
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "Saved.")
+    _let_go(page)
+    page.wait_for_function("() => window.__req.filter((r) => r.u === '/api/type_badges' && r.method === 'GET').length === 2")
+    page.wait_for_timeout(200)
+    assert _fills(page, "Room") == ["rgb(195, 202, 211)"] * 2 and page.locator(_of("Room", RESET)).is_visible()
+
+
+LOSE_THE_ANSWERS = """() => { const real = window.fetch; window.fetch = (u, o) => (o && o.method === 'POST'
+    ? real(u, o).then(() => Promise.reject(new TypeError('the answer was lost'))) : real(u, o)); }"""
+
+
+def test_a_color_saved_though_its_answer_was_lost_is_shown(card):
+    page = card.page
+    page.evaluate(LOSE_THE_ANSWERS)
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "FCC didn't answer, so the page can't tell whether that was saved. The list shows what FCC has.")
+    assert _fills(page, "Room") == ["rgb(195, 202, 211)"] * 2 and page.locator(_of("Room", RESET)).is_visible()
+    # The Locations list has it too.
+    page.wait_for_function(LIST_HAS, arg=["ROOM-1", "rgb(195, 202, 211)"])
+
+
+def test_a_color_picked_while_fcc_is_asked_what_it_has_never_goes_before_an_older_one(card):
+    """An answer lost, the list read again: a pick made meanwhile waits, and only the last one goes."""
+    page = card.page
+    page.evaluate(LOSE_THE_ANSWERS)
+    _hold(page, "GET", "/api/type_badges")
+    for color in ("#111111", "#222222", "#333333"):
+        page.locator(_of("Room", PICK)).click()
+        _choose(page, color)
+        page.wait_for_function("() => window.__heldCount === 1")
+        page.wait_for_timeout(100)
+        assert [p["color"] for p in _posts(page)] == ["#111111"]
+        assert _fills(page, "Room")[0] == "rgb({0}, {0}, {0})".format(int(color[1:3], 16))
+    _let_go(page)
+    page.wait_for_function("() => window.__req.filter((r) => r.method === 'POST').length === 2")
+    _said(page, "Room", "FCC didn't answer, so the page can't tell whether that was saved. The list shows what FCC has.")
+    assert [p["color"] for p in _posts(page)] == ["#111111", "#333333"]
+    assert card.fcc.cfg["type_badge_colors"] == {"Room": "#333333"} and _fills(page, "Room")[0] == "rgb(51, 51, 51)"
+
+
+def test_with_no_answer_at_all_the_list_never_says_it_shows_what_fcc_has(card):
+    page = card.page
+    page.evaluate("() => { window.fetch = () => Promise.reject(new TypeError('gone')); }")
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    words = "FCC didn't answer, so the page can't tell whether that was saved."
+    _said(page, "Room", words)
+    assert page.evaluate("window.__toasts") == [{"msg": words, "type": "warning", "ms": 7000}]
+    assert page.locator(CARD + " [data-tc-why]").inner_text() == "⚠️ FCC didn't answer. The list shows what FCC said last."
+    assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2
 
 
 @pytest.mark.parametrize("how, words", [
     ("no answer", "FCC didn't answer, so the page can't tell whether that was saved. The list shows what FCC has."),
     ("not JSON", "FCC's answer couldn't be read, so the page can't tell whether that was saved. The list shows what FCC has."),
-    ("refused", "Couldn't save the color for Room: FCC couldn't write its settings file. Try again in a moment.")])
+    ("refused", "Couldn't save the color for Room: FCC's settings file couldn't be read or written. Try again in a moment.")])
 def test_a_color_that_may_not_be_saved_is_said_and_the_row_shows_what_fcc_has(card, how, words):
     page, fcc_ = card.page, card.fcc
     if how == "refused":
@@ -332,7 +398,7 @@ def test_a_color_that_may_not_be_saved_is_said_and_the_row_shows_what_fcc_has(ca
     _choose(page, "#c3cad3")
     _said(page, "Room", words)
     assert page.evaluate("window.__toasts") == [{"msg": words, "type": "warning", "ms": 7000}]
-    assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", RESET)).count() == 0
+    assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", RESET)).is_hidden()
     assert contrast_offenders(page.locator(CARD)) == []
     # And the same color can be picked again.
     page.locator(_of("Room", PICK)).click()
@@ -350,14 +416,115 @@ def test_a_list_that_cant_be_read_says_so_and_tries_again(card, monkeypatch):
         assert "FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment." in text
         assert "The list shows what FCC said last." in text and page.locator(CARD + " [data-tc-kind]").count() == 6
         assert contrast_offenders(page.locator(CARD)) == []
+    _hold(page, "GET")
     page.locator(CARD + " [data-tc-retry]").focus()
     page.keyboard.press("Enter")
-    page.wait_for_selector(CARD + " [data-tc-retry]", state="detached")
+    # It says it is trying, and a second press meanwhile asks nothing more.
+    assert page.locator(CARD + " [data-tc-retry]").inner_text() == "↻ Trying…"
+    page.keyboard.press("Enter")
+    assert _held(page) == 1
+    _let_go(page)
+    page.wait_for_selector(CARD + " [data-tc-retry]", state="hidden")
     # The keyboard goes to the first color, and the second Enter of a double press opens nothing there.
     assert _keyboard_on(page) == ["Printer", "pick"]
     page.keyboard.press("Enter")
     page.wait_for_timeout(100)
     assert page.evaluate("window.__opened") == []
+
+
+@pytest.mark.parametrize("answers", [False, True])
+def test_a_first_read_that_fails_says_why_and_try_again_draws_the_list(isolated_page, fcc, monkeypatch, answers):  # noqa: F811
+    with monkeypatch.context() as m:
+        if answers:
+            m.setattr(locations_db, "last_read_failed", lambda: True)
+        page = _card(isolated_page, fcc, None if answers else
+                     "() => { window.__real = window.fetch; window.fetch = () => Promise.reject(new TypeError('gone')); }").page
+        why = page.locator(CARD + " [data-tc-why]")
+        page.wait_for_selector(CARD + " [data-tc-retry]")
+        page.wait_for_function("(s) => document.querySelector(s).textContent === '↻ Try again'", arg=CARD + " [data-tc-retry]")
+        assert why.inner_text() == ("⚠️ FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment."
+                                    if answers else "⚠️ FCC didn't answer, so the colors can't be shown.")
+        assert page.locator(CARD + " [data-tc-kind]").count() == 0 and "Loading…" not in page.locator(CARD).inner_text()
+    if not answers:
+        page.evaluate("() => { window.fetch = window.__real; }")
+    page.locator(CARD + " [data-tc-retry]").click()
+    page.wait_for_selector(_of("Printer"))
+    assert why.is_hidden()
+
+
+@pytest.mark.parametrize("width", [1600, 1100, 800])
+def test_a_press_on_another_rows_button_that_closes_the_color_box_opens_its_own(card, width):
+    """The press itself closes the open box, so that row's save, and its answer, come before the
+    release: nothing may move, or be drawn again, under the pointer."""
+    page = card.page
+    page.set_viewport_size({"width": width, "height": 1000})
+    tops = "(s) => [...document.querySelectorAll(s)].map((r) => r.getBoundingClientRect().top)"
+    before = page.evaluate(tops, CARD + " [data-tc-kind]")
+    page.locator(_of("Tool Head", PICK)).click()
+    _choose(page, "#224466", close=False)
+    at = page.locator(_of("Room", PICK)).bounding_box()
+    page.mouse.move(at["x"] + at["width"] / 2, at["y"] + 3)
+    page.mouse.down()
+    _close(page)
+    _said(page, "Tool Head", "Saved.")
+    assert page.evaluate(tops, CARD + " [data-tc-kind]") == before
+    page.mouse.up()
+    assert page.evaluate("window.__opened") == ["#3d2c66", "#f8f9fa"]
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "Saved.")
+    assert card.fcc.cfg["type_badge_colors"] == {"Tool Head": "#224466", "Room": "#c3cad3"}
+
+
+def test_two_saves_answered_the_other_way_round_are_both_shown(card):
+    """The first one's answer comes last, and was worked out before the second."""
+    page = card.page
+    page.evaluate("""() => { const real = window.fetch; let go; const gate = new Promise((r) => { go = r; }); let first = true;
+        window.__letGo = go;
+        window.fetch = (u, o) => { const sent = real(u, o); if (!o || o.method !== 'POST' || !first) return sent;
+            first = false; return gate.then(() => sent); }; }""")
+    for kind, color in (("Printer", "#224466"), ("Room", "#c3cad3")):
+        page.locator(_of(kind, PICK)).click()
+        _choose(page, color)
+    _said(page, "Room", "Saved.")
+    _let_go(page)
+    _said(page, "Printer", "Saved.")
+    assert _fills(page, "Printer") == ["rgb(34, 68, 102)"] and _fills(page, "Room") == ["rgb(195, 202, 211)"] * 2
+    assert page.locator(_of("Printer", RESET)).is_visible() and page.locator(_of("Room", RESET)).is_visible()
+
+
+def test_back_to_the_default_drops_a_color_still_being_chosen(card):
+    """In a browser whose color box stays open meanwhile."""
+    page = card.page
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "Saved.")
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#112233", close=False)
+    page.locator(_of("Room", RESET)).click()
+    _said(page, "Room", "Back to its default.")
+    _close(page)
+    page.wait_for_timeout(100)
+    assert [p["color"] for p in _posts(page)] == ["#c3cad3", None]
+    assert card.fcc.cfg["type_badge_colors"] == {} and _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2
+
+
+def test_a_double_tap_on_back_to_the_default_presses_nothing_more(card):
+    """On a phone the row's other button moves to where it was."""
+    page = card.page
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.evaluate("() => { delete window.fccQuestionArmMs; }")
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "Saved.")
+    page.locator(_of("Room", RESET)).scroll_into_view_if_needed()
+    at = page.locator(_of("Room", RESET)).bounding_box()
+    spot = (at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    page.mouse.click(*spot)
+    _said(page, "Room", "Back to its default.")
+    assert page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('button') !== null", list(spot))
+    page.mouse.click(*spot, click_count=2)
+    page.wait_for_timeout(100)
+    assert page.evaluate("window.__opened.length") == 1 and [p["color"] for p in _posts(page)] == ["#c3cad3", None]
 
 
 def test_the_hidden_color_input_never_has_the_keyboard(card):

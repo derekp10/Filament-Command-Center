@@ -3063,3 +3063,61 @@ def test_what_settings_copy_buttons_say_is_readable(page: Page, base_url: str, a
         for words in (("This browser wouldn't copy it",) if refused
                       else ("✓ Copied", "Copied. Paste it in PowerShell", "Copied. Paste it into the helper")):
             assert words in scored, (words, scored)
+
+
+@pytest.mark.usefixtures("require_server")
+def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Page, base_url: str, assert_contrast):
+    """Group 71.5: every Type's badge in the Locations list, on the page's own styles, a picked
+    color among them, and Settings' 🎨 Location badge colors: its rows, "Saved.", a save FCC
+    refused and a list it couldn't read again. The answers are made up and nothing is written.
+    (test_type_badge_71.py and test_type_badge_colors_page_71.py have how they work, and score
+    them with no server.)"""
+    import json
+    import conftest   # local: keeps this file's header out of other branches' merges
+    import locations_db
+    from test_text_size_guard import _hide, _read_only, _shown
+    types = sorted(locations_db.KNOWN_TYPES) + ["Attic", "Parts Bin"]
+    rows = [{"LocationID": f"P-{i}", "Name": f"Place {i}", "Type": t, "Occupancy": "0/1", "Max Spools": "1", "parent_id": None}
+            for i, t in enumerate(types)]
+    rows[-1]["TypeColor"] = "#c3cad3"
+    kinds = [{"kind": "Printer", "types": ["Printer"], "count": 2, "color": None},
+             {"kind": "Tool Head", "types": ["Tool Head", "MMU Slot"], "count": 6, "color": None},
+             {"kind": "Attic", "types": ["Attic"], "count": 1, "color": "#c3cad3"}]
+    read = {"success": True, "kinds": kinds}
+    said = {"GET": read, "POST": {"success": True}}
+    _read_only(page, extra_get={"/api/locations": rows, "/api/dashboard_pulse": {"locations": rows}})
+    page.route("**/api/type_badges", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(said[route.request.method])))
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openConfigModal === 'function'")
+
+    _shown(page, "locMgrModal", "() => window.openLocationsModal()")
+    expect(page.locator("#location-table .col-type .badge")).to_have_count(len(types), timeout=10000)
+    table = page.locator("#location-table")
+    of_badges = lambda found: [o for o in found if "badge" in str(o.get("className") or "") and o["text"] in types]  # noqa: E731
+    assert {o["text"] for o in of_badges(conftest.contrast_offenders(table, min_ratio=100))} == set(types)
+    assert of_badges(conftest.contrast_offenders(table)) == []
+    _hide(page, "locMgrModal")
+
+    _shown(page, "configModal", "() => window.openConfigModal()")
+    card = page.locator("#config-type-colors")
+    expect(card.locator('[data-tc-kind="Attic"] [data-tc-reset]')).to_be_visible()
+    page.evaluate("() => { HTMLInputElement.prototype.click = () => {}; }")       # the browser's color box stays shut
+    pick = """([kind, color]) => { document.querySelector(`#config-type-colors [data-tc-kind="${kind}"] [data-tc-pick]`).click();
+        const i = document.querySelector('#config-type-colors [data-tc-input]'); i.value = color;
+        ['input', 'change'].forEach((t) => i.dispatchEvent(new Event(t, { bubbles: true }))); }"""
+    page.evaluate(pick, ["Printer", "#224466"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Saved.")
+    said["POST"] = {"success": False, "msg": "Couldn't save the color for toolheads: a made-up reason."}
+    page.evaluate(pick, ["Tool Head", "#c3cad3"])
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_contain_text("a made-up reason")
+    said["GET"] = {"success": False, "msg": "FCC couldn't read the locations file."}
+    page.evaluate("() => window.renderTypeColors()")
+    expect(card.locator("[data-tc-why]")).to_contain_text("The list shows what FCC said last.")
+    page.evaluate(pick, ["Tool Head", "#112233"])
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_contain_text("a made-up reason")
+    assert_contrast(card)
+    scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
+    for words in ("Each kind of location has its own badge color", "FCC couldn't read the locations file.", "Try again", "2 locations",
+                  "Back to the default", "Change color…", "a made-up reason", "Unassigned and Unknown keep their own look."):
+        assert words in scored, (words, scored)
