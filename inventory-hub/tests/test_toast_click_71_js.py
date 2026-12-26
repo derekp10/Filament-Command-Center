@@ -28,8 +28,10 @@ whose first was (the one that raised the toast, as a rule), which reaches nothin
 And a press meant for a toast that has just moved, or just ended (Group 71's review). The
 stack stands in the middle of the page, so each toast that joins or leaves moves the others: a
 click on its way to one, or the next click down the stack, then pressed what lay under its old
-place. For 0.4 s a press there is still for that toast, and clears it wherever it is now; and
-a toast that ends by itself keeps the presses of its first 0.2 s from what it covered.
+place. One clicked away leaves its room to the others until 1 s after the last such click, so
+they stay put while they are cleared one by one; for 0.4 s after they do move, a press where one
+stood is still that toast's, and clears it wherever it is now; and a toast that ends by itself
+keeps the presses of its first 0.2 s from what it covered.
 
 The page's clock is the test's (Date.now), so the presses are as far apart as each test says,
 however busy the PC; what fades or has gone is asked of the page.
@@ -129,6 +131,11 @@ def up(page):
 def gone(page, msg):
     page.wait_for_function("(m) => !Array.from(document.querySelectorAll('.toast-msg')).some((t) => t.innerText === m)",
                            arg=msg)
+
+
+def moved(page):
+    """The others have closed up on the room of the ones clicked away."""
+    page.wait_for_function("() => !document.querySelector('.toast-room')")
 
 
 def heard(page):
@@ -234,20 +241,23 @@ def test_three_quick_clicks_on_one_toast_reach_nothing(board):
 @pytest.mark.parametrize("words", [["One", "Two"], ["One", "Two", "Three"]])
 @pytest.mark.parametrize("fading", [True, False], ids=["fading", "gone"])
 def test_a_double_click_clears_one_toast_of_several(board, words, fading):
-    """The next toast slides under the pointer as the first one goes, or lies there while it
-    fades. RED on 3863629a (neither press cleared anything)."""
+    """The next toast slides under the pointer once they close up (within the double click, on a
+    slow PC), or the first one is still fading there. RED on 3863629a (neither press cleared
+    anything)."""
     for w in words:
         toast(board, w)
     at = middle_of(board, "One", up_from_bottom=10)
     press(board, at)
     if not fading:
         gone(board, "One")
+        moved(board)
         assert at_point(board, at) in words[1:], "no other toast came under the pointer, so this tests nothing"
     later(board, 200)
     press(board, at, count=2)
     assert (up(board), heard(board)) == (words[1:], TOLD)
     # The next click, later, clears the one that is there.
     gone(board, "One")
+    moved(board)
     later(board, 700)
     under = at_point(board, at)
     press(board, at)
@@ -534,26 +544,58 @@ def test_a_toast_that_ends_by_itself_keeps_a_click_that_was_on_its_way_to_it(boa
 
 # --- a press meant for a toast that has just moved (Group 71's review) ------------------------
 
-def old_place(page, msg, gone_msg):
-    """Where `msg` stands now, and the page once `gone_msg` has gone and moved it: a spot that
-    was the first one's, over nothing now."""
-    at = middle_of(page, msg)
-    gone(page, gone_msg)
-    assert at_point(page, at) in ("under", "weigh"), "the toast didn't move away, so this tests nothing"
-    return at
+def test_the_others_stay_put_while_they_are_cleared_one_by_one(board):
+    """RED on 6e55881c: 0.3 s after the first click the rest jumped, and the next click, on its
+    way to the second one, pressed Slot 3 (in a box's window it put the spool in the slot)."""
+    words = ["One", "Two", "Three", "Four"]
+    for w in words:
+        toast(board, w)
+    places = {w: middle_of(board, w) for w in words}
+    for n, w in enumerate(words[:3], 1):
+        press(board, places[w])
+        assert (up(board), heard(board)) == (words[n:], TOLD)
+        gone(board, w)
+        assert {x: middle_of(board, x) for x in words[n:]} == {x: places[x] for x in words[n:]}
+        later(board, 700)
+    # Where one was, a click goes to what lies there now; then they close up, in the middle.
+    press(board, places["One"])
+    assert "page click" in heard(board) and up(board) == ["Four"]
+    moved(board)
+    assert at_point(board, MIDDLE) == "Four"
+
+
+@pytest.mark.parametrize("by", ["Escape", "a new toast"])
+def test_the_room_a_cleared_toast_leaves_is_nobodys(board, by):
+    """An Escape after it is the page's again once the toasts are gone, and a new toast comes
+    up in the middle."""
+    toast(board, "One")
+    toast(board, "Two")
+    press(board, middle_of(board, "One"))
+    gone(board, "One")
+    press(board, middle_of(board, "Two"))
+    assert (up(board), heard(board)) == ([], TOLD + TOLD)
+    gone(board, "Two")
+    assert board.evaluate("document.querySelectorAll('.toast-room').length") == 0
+    if by == "Escape":
+        board.keyboard.press("Escape")
+        assert board.evaluate("window.__escapes") == 1
+        return
+    toast(board, "Three")
+    assert at_point(board, MIDDLE) == "Three"
+    assert board.evaluate("document.querySelector('.toast-msg').style.animation").count("toastLetsThrough") == 1
 
 
 @pytest.mark.parametrize("wait, clears", [(0, True), (390, True), (410, False)])
-def test_two_toasts_clicked_one_after_the_other_are_both_cleared(board, wait, clears):
-    """The first one goes 0.3 s after its click and the second jumps up, just as it is clicked.
-    RED on 6e55881c: that click pressed Slot 3 (in a box's window it put the spool in the
-    slot), the second toast still up. Seen to have moved, it is where it looks to be."""
+def test_a_click_where_a_toast_stood_until_a_moment_ago_clears_it(board, wait, clears):
+    """They have just closed up, as it is clicked. RED on 6e55881c: the click pressed Slot 3,
+    the toast still up. Seen to have moved, it is where it looks to be."""
     toast(board, "One")
     toast(board, "Two")
     at = middle_of(board, "Two")
     press(board, middle_of(board, "One"))
     assert (up(board), heard(board)) == (["Two"], TOLD)
     gone(board, "One")
+    moved(board)
     assert at_point(board, at) in ("under", "weigh"), "Two didn't move away, so this tests nothing"
     later(board, wait)
     press(board, at)
@@ -574,6 +616,7 @@ def test_two_toasts_tapped_one_after_the_other_are_both_cleared(_isolated_chromi
         page.touchscreen.tap(*middle_of(page, "One"))
         assert (up(page), heard(page)) == (["Two"], TOLD)
         gone(page, "One")
+        moved(page)
         later(page, 300)
         page.touchscreen.tap(*at)
         assert (up(page), heard(page)) == ([], TOLD)
@@ -625,6 +668,7 @@ def test_a_right_press_or_a_drag_from_there_clears_nothing_and_reaches_nothing(b
     press(board, middle_of(board, "One"))
     heard(board)
     gone(board, "One")
+    moved(board)
     if how == "right":
         press(board, at, button="right")
     else:
