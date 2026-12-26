@@ -90,7 +90,7 @@ Tests: `tests/test_review_70e_pc.py` (the real scripts, unseen) and `tests/test_
 1. ~~His merge word~~: given and merged, 2026-12-25.
 2. ~~A small agent review before prod~~: done, above; its fixes merged to `dev` `7ca9d669`, 2026-12-25.
 3. One real label from dev with the new helper, with him at the PC: run by hand from the repo's `label_helper` folder, with the installed helper quit meanwhile (dev's pasted line would switch his PC from prod to dev, and asks first).
-4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this).
+4. A release (`main` holds the older helper; prod hands the set-up out only once it runs this). It doesn't have to wait for 3: his PC keeps the older helper until 5, and that one prints from the new FCC. Checked 2026-12-25, its own code (`5c83625a`) against FCC's real routes with the tests' pretend printer: 9 labels in one job, a box with its four slot labels among them; a cancel part-way; no tape; Windows' way; and, once the printer is set up on another PC, refused in words with nothing printed. The script is in `.captures/g70e-review-2026-12-25/older-helper/`; run it again before a release that changes what the helper asks FCC.
 5. Then his PC: prod's Settings, 🏷️ Label Printers, the line. The new helper takes the old one's place, and `C:\Users\Derek\FCC label helper\` can go.
 
 ## Checked before drawing (2026-12-24, on this PC)

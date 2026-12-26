@@ -157,10 +157,16 @@
 > Derek's standing ask: *surface this section whenever he asks what's pending, even if he's asked
 > about something else.* He'll get to it; he doesn't know when.
 
-* **⏸️ PENDING DEREK — once Group 70e is on prod: set your PC up again for the label printer, from prod's Settings.** _(Added 2026-12-24.)_
-  In prod's ⚙️ Settings, 🏷️ Label Printers, press Set up its PC… beside Computer room, copy the line, paste it into PowerShell
-  (Start menu, PowerShell, right-click) and press Enter, while no label prints. The label icon by the clock takes the old window's
-  place, and `C:\Users\Derek\FCC label helper\` can then be deleted. Until then the old helper goes on printing as it does now.
+* **⏸️ PENDING DEREK — the new label helper on your PC: one real label from dev, then (once it is on prod) set your PC up again from
+  prod's Settings.** _(Added 2026-12-24; its review is in `dev` since 2026-12-25, `7ca9d669`.)_ Neither step holds a release back: your
+  PC keeps its old helper until step 2, and that one prints from the new FCC too (its own code, run against it with a pretend printer
+  on 2026-12-25).
+  1. **One real label, best before the next release.** The tests never reach the printer, so no real label has come out of the new
+     helper yet. When you are at the PC with the label printer on, tell Claude to print the test label from dev: your helper is quit
+     for it and started again after it (about 5 minutes).
+  2. **Once it is on prod:** in prod's ⚙️ Settings, 🏷️ Label Printers, press Set up its PC… beside Computer room, copy the line, paste
+     it into PowerShell (Start menu, PowerShell, right-click) and press Enter, while no label prints. The label icon by the clock takes
+     the old window's place, and `C:\Users\Derek\FCC label helper\` can then be deleted.
 * **⏸️ PENDING DEREK — Windows' firewall lets Python in, from Claude's test of 2026-12-24.** The prompt you approved that evening
   left two allow rules for `C:\python314\python.exe` (Private and Public networks). Nothing needs them. To take them off: Windows
   Security, Firewall & network protection, Allow an app through firewall, untick python; or tell Claude to, with your administrator OK.
