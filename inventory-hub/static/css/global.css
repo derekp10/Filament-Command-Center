@@ -1050,14 +1050,6 @@ body {
     user-select: none;
 }
 
-/* A toast that comes up alone lets a click through while it pops in (showToast): that click
-   was on its way to what lies under it before anyone could see the toast. */
-@keyframes toastLetsThrough {
-    0%, 100% {
-        pointer-events: none;
-    }
-}
-
 @keyframes popIn {
     0% {
         transform: scale(0.8);
