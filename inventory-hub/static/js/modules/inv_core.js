@@ -734,7 +734,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // replaced yes / no left no trace); never toasted as "Cancelled".
         const said = threeWay ? title : `${first.printer_name || 'A printer'} is ${first.state || 'PRINTING'}`;
         if (window.logClientEvent) window.logClientEvent(
-            `ℹ️ "${said}" was replaced by another question — nothing moved`, 'INFO');
+            `ℹ️ "${escHtml(said)}" was replaced by another question — nothing moved`, 'INFO');
         if (onCancel) onCancel({ superseded: true });
     };
     const prior = _openMoveConfirms[overlayId];
@@ -1166,7 +1166,7 @@ window.askMoveConfirm = (answer, ctx = {}) => {
             } else {
                 toast('Cancelled — nothing moved', 'info', 4000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `ℹ️ Cancelled "${answer.title || 'a load question'}" — nothing moved`, 'INFO');
+                    `ℹ️ Cancelled "${escHtml(answer.title || 'a load question')}" — nothing moved`, 'INFO');
             }
             if (ctx.onCancel) ctx.onCancel(info);
         };
@@ -2472,7 +2472,7 @@ window.withPrinterCheck = (printerName, promise, { timeoutMs = PRINTER_CHECK_TIM
                 setTimeout(() => { if (gen === _printerPillGen) _printerCheckPill(null); }, 4000);
             }
             if (window.logClientEvent) window.logClientEvent(
-                `⚠️ ${name} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
+                `⚠️ ${escHtml(name)} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
                 'WARNING');
             return fallback;
         }

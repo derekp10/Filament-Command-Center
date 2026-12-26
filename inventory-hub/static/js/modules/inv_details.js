@@ -1059,7 +1059,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
         const msg = `Couldn't read #${sid} from Spoolman, so FCC can't show where it is: nothing was opened. `
             + `Try again in a few seconds`;
         showToast(`⚠️ ${msg}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${window.escHtml(why)})` : ''}.`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ✏️ on #${sid}: ${msg}${why ? ` (${window.escHtml(why)})` : ''}.`, 'WARNING');   // log-text-ok: constant words and the spool's number
     };
     (window.fetchT || fetch)(`/api/spool_details?id=${encodeURIComponent(sid)}`)
         .then(r => (r.ok ? r.json() : (r.status === 404 ? r.json().then(

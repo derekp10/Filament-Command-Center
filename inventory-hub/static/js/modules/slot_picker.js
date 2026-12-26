@@ -87,7 +87,7 @@
     };
     const _warn = (msg) => {
         if (typeof showToast === 'function') showToast(msg, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${_esc(msg)}`, 'WARNING');
     };
 
     const _injectStyle = () => {
@@ -180,11 +180,12 @@
         s.statusTimer = setTimeout(() => { line.style.display = 'none'; }, 7000);
     };
 
-    // A refusal: the panel's status line, a 7 s warning toast and an Activity Log line.
+    // A refusal: the panel's status line, a 7 s warning toast and an Activity Log line, which
+    // is HTML: `logText` holds its outside words escaped (Group 71.2).
     const _refuse = (s, text, logText) => {
         _flash(s, text);
         if (typeof showToast === 'function') showToast(text, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${logText || text}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${logText || _esc(text)}`, 'WARNING');
     };
 
     // D2: a bulk move or an audit started while the picker was open. Location
@@ -199,7 +200,7 @@
         if (!s || s.settled) return;
         const msg = `Slot picker closed: ${what} started, so nothing was placed`;
         if (typeof showToast === 'function') showToast(msg, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${_esc(msg)}`, 'WARNING');
         _finish(s, null);
     };
 
@@ -298,7 +299,7 @@
         if (boxSlot && d.blocked) {
             // D4: greyed out, never picked; the panel says why.
             _refuse(s, `${t.box} slot ${t.slot}: ${d.blocked}`,
-                `Slot picker: ${t.box} slot ${t.slot} can't take #${s.model && s.model.spool}: ${d.blocked}`);
+                `Slot picker: ${_esc(t.box)} slot ${_esc(t.slot)} can't take #${s.model && s.model.spool}: ${_esc(d.blocked)}`);
             return 'refused';
         }
         if (boxSlot && !d.free && s.model && s.model.mode !== 'return') {
@@ -1092,13 +1093,13 @@
         // Location scans belong to a bulk-move session while one is armed.
         if (_st().bulkMoveActive) {
             if (typeof showToast === 'function') showToast('The slot picker waits until the bulk move is finished or cancelled', 'info', 4000);
-            if (window.logClientEvent) window.logClientEvent(`ℹ️ Slot picker for ${loc} not opened: a bulk move is armed`, 'INFO');
+            if (window.logClientEvent) window.logClientEvent(`ℹ️ Slot picker for ${_esc(loc)} not opened: a bulk move is armed`, 'INFO');
             return Promise.resolve(null);
         }
         const blocked = _openBlockedBy();
         if (blocked) {
             if (typeof showToast === 'function') showToast(blocked, 'warning', 7000);
-            if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${loc} not opened: ${blocked}`, 'WARNING');
+            if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_esc(loc)} not opened: ${_esc(blocked)}`, 'WARNING');
             return Promise.resolve(null);
         }
         if (_session) _finish(_session, null);   // one picker at a time
@@ -1136,7 +1137,7 @@
             // D3: said, not silent.
             if (typeof showToast === 'function') showToast('Slot picker cancelled — nothing moved', 'info', 4000);
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Slot picker for ${s.location} cancelled by a CMD:CANCEL scan — nothing moved`, 'INFO');
+                `ℹ️ Slot picker for ${_esc(s.location)} cancelled by a CMD:CANCEL scan — nothing moved`, 'INFO');
             _finish(s, null);
             return true;
         }
@@ -1147,14 +1148,14 @@
             // whole picker (Group 40.2 review); only the picker's own CMD:CANCEL does.
             _flash(s, 'That cancel QR belongs to a step that has closed: ignored');
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Stale cancel QR "${String(text).trim()}" ignored by the slot picker for ${s.location}`, 'INFO');
+                `ℹ️ Stale cancel QR "${_esc(String(text).trim())}" ignored by the slot picker for ${_esc(s.location)}`, 'INFO');
             return true;
         }
         if (s.view === 'choice') {
             // Its own choices have session QRs (routeConfirmScan answers them
             // first); any other label waits.
             _refuse(s, `Choose what happens to slot ${s.choice && s.choice.tile ? s.choice.tile.slot : ''}'s spool first, or Back. (Ignored: ${text})`,
-                `Scan "${text}" ignored: the slot picker is asking what happens to a slot's spool`);
+                `Scan "${_esc(text)}" ignored: the slot picker is asking what happens to a slot's spool`);
             return 'refused';
         }
         if (s.view === 'loading' && !s.model && _looksLikeAChoice(up, s)) {

@@ -888,7 +888,7 @@ window.saveFeedsSection = () => {
         // outside text in an Activity Log line, which draws as HTML.
         const why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again.";
         slotOrderNotSaved(why);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');   // log-text-ok: constant words
     }).catch((e) => { console.error(e); });
 
     fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
