@@ -2485,6 +2485,15 @@ window.isPrinterRowNotHead = (row, rows = null) => {
         && (Array.isArray(r.toolheads) ? r.toolheads : [])
             .some(t => String((t && t.location_id) || '').trim().toUpperCase() === id));
 };
+// A place's row by its id: as written first, else whatever its case, which is how the
+// server finds one. A spool's Location is Spoolman's own text ("lr-mdb-1" typed there),
+// and a scan's answer and the heartbeat give an id in capitals. Null when there is none.
+window.fccPlaceRow = (id) => {
+    const rows = state.allLocations || [];
+    const up = String(id == null ? '' : id).trim().toUpperCase();
+    return rows.find((l) => l.LocationID === id)
+        || (up && rows.find((l) => String(l.LocationID == null ? '' : l.LocationID).trim().toUpperCase() === up)) || null;
+};
 // A multi-slot Dryer Box (the box picker's rows); and a single-slot one,
 // locations_db._is_single_slot_dryer_box's rule (Max Spools "1" or "0"; a blank
 // isn't managed).
@@ -2500,10 +2509,11 @@ window.isSingleSlotBox = (row) => {
 // The browser's copy of locations_db.TOOLHEAD_TYPES, and its only one:
 // tests/test_toolhead_types_one_list.py keeps the two equal and fails on another
 // quoted copy of a head Type in the page's scripts, or a test of a Type for a
-// head Type's words (its rules 2 and 3). A row is a head when its Type, trimmed,
-// is exactly one of these, as most backend reads go (the move engine's one-spool
-// rule, locations_db.validate_slot_targets and the slot-label scan's target check
-// compare it untrimmed). Never a
+// head Type's words (its rules 2 and 3). A row is a head when its Type is exactly
+// one of these: the server reads every row's Type by one rule as it loads the
+// locations file (locations_db.canonical_type, Group 71.4), so one typed
+// ' dryer box ' reaches the page as 'Dryer Box' and no test here needs to allow
+// for spacing or case. Never a
 // substring: a custom "Toolbox" or "MMU Buffer" is no head. Call the helpers
 // when the code runs; never copy the list or keep it from load. The block
 // defines window properties only (a top-level name here would be shared with
@@ -2514,6 +2524,16 @@ window.isToolheadType = (type) => window.TOOLHEAD_TYPES.includes(String(type == 
 // A head, or a Printer row (locations_db.PRINTER_ROW_TYPE).
 window.isHeadOrPrinterType = (type) => window.isToolheadType(type)
     || String(type == null ? '' : type).trim() === 'Printer';
+// A row that holds one spool because it is a head: a toolhead, or a printer that is its
+// own only head (the old Core One shape). Eject mode's place scans and the "two spools on
+// one head" banner each kept a copy (Group 71.4).
+window.isOneSpoolHeadRow = (row) => {
+    if (!row || !window.isHeadOrPrinterType(row.Type)) return false;
+    if (window.isToolheadType(row.Type)) return true;
+    const id = String(row.LocationID || '').toUpperCase();
+    const heads = (row.toolheads || []).map((t) => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
+    return heads.length > 0 && heads.every((h) => h === id);
+};
 // @fcc-toolhead-types:end
 
 // A client probe of a head, with the pill and the timeout race (every client

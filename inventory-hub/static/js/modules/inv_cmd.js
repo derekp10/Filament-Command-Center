@@ -3387,19 +3387,11 @@ const _ejectModeWarn = (msg) => {
     showToast(msg, 'warning', 7000);
     if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
 };
-const _isSingleHeadRow = (row, id) => {
-    if (!row) return false;
-    if (window.isToolheadType(row.Type)) return true;
-    // A dual-role printer that is its own (only) head, the old Core One shape.
-    if (row.Type !== 'Printer') return false;
-    const heads = (row.toolheads || []).map(t => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
-    return heads.length > 0 && heads.every(h => h === id);
-};
 const _ejectModeLocationScan = (res) => {
     const id = String(res.id || '').toUpperCase();
     const rows = state.allLocations || [];
     const row = rows.find(l => String(l.LocationID || '').toUpperCase() === id);
-    if (!_isSingleHeadRow(row, id)) {
+    if (!window.isOneSpoolHeadRow(row)) {
         _ejectModeWarn(`Eject mode: ${id} isn't a toolhead, so nothing was ejected. Scan a spool or a toolhead label, or turn eject mode off.`);
         return;
     }
@@ -4133,7 +4125,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // printer. Detect single-occupancy targets up-front and
                     // pass only the topmost spool; keep the rest in the buffer
                     // so the user can scan their next destination.
-                    const locData = state.allLocations.find(l => l.LocationID === res.id);
+                    const locData = window.fccPlaceRow(res.id);
                     const locType = (locData && locData.Type) ? String(locData.Type).toLowerCase() : '';
                     // L271 Phase 5: Wall Shelf/Row are structural grouping nodes —
                     // never seat spools on them (keep the buffer so the user can rescan).
@@ -4178,7 +4170,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     state.lastScannedLoc = null;
                     return;
                 }
-                const locData = state.allLocations.find(l => l.LocationID === res.id);
+                const locData = window.fccPlaceRow(res.id);
                 const spool = _quickPickItem(locData, res);
                 if (spool) {
                     state.heldSpools.unshift({ id: spool.id, display: spool.display, color: spool.color, color_direction: spool.color_direction, remaining_weight: spool.remaining_weight, details: spool.details, archived: spool.archived, location: spool.location, is_ghost: spool.is_ghost, slot: spool.slot, deployed_to: spool.deployed_to });

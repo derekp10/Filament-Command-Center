@@ -1,0 +1,257 @@
+"""The Location Manager's place window draws what a place and a spool are called as text,
+and its group headings say what a place is by its Type (Group 71.2 and 71.3).
+
+- Its title put the LocationID and the Type into its HTML as they came, and so did the
+  READY TO SLOT card a spool's colour, brand and material, and the Feeds list a toolhead's
+  id and a printer's name.
+- A list of several places (a printer's toolheads, a room's boxes) heads each group with
+  🖨️ or 📦. It guessed from words in the id (PRINTER, CORE, XL, MK): opening the Core One
+  INDX (RCOI) put 📦 over its toolheads, and a dryer box called PM-DB-XL-L got 🖨️. The
+  row's Type says it now. Manage / View carried the id between quotes in its onclick, so an
+  apostrophe in it left a dead button.
+- A place is found whatever the case of its id, as the server finds it: a spool's Location
+  is Spoolman's own text, and a scan's answer and the heartbeat give an id in capitals.
+  A 📍 badge saying "lr-mdb-1" opened nothing, with a console line only; one FCC doesn't
+  have says so now.
+
+Hermetic: the REAL modules and the window's real markup in `isolated_page` (through
+test_scanner_safe_dialogs_61_js's `page61`), `fetch` answering in the page, so it runs
+under --offline. RED on 03e6524b, but for the cases named as pins.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from test_scanner_safe_dialogs_61_js import page61  # noqa: F401  (page61: the fixture)
+
+HUB = Path(__file__).resolve().parent.parent
+GLOBAL_CSS = HUB / "static" / "css" / "global.css"
+LOC_TEMPLATE = HUB / "templates" / "components" / "modals_loc_mgr.html"
+
+PLACE = "O'Brien <b>Shelf</b>"
+COLOUR = "Robin's <egg>Egg</egg> & Blue"
+
+STUBS = r"""() => {
+    window.QRCode = function (el, o) { el.dataset.qrText = o.text; el.appendChild(document.createElement('canvas')); };
+    window.QRCode.CorrectLevel = { L: 1 };
+    window.__toasts = [];
+    window.__opened = [];
+    window.__shown = 0;
+    window.__contents = [];
+    window.__scan = null;
+    modals.manageModal = { show: () => { window.__shown += 1; }, hide: () => {} };
+    // Every toast: a bare showToast(...) in a module is inv_core.js's own, which appends
+    // the toast and then hands its end to setTimeout: read it there.
+    const plainTimeout = window.setTimeout;
+    window.setTimeout = function (fn, ms, ...rest) {
+        if (typeof fn === 'function' && fn.name === 'dismiss') {
+            const box = document.getElementById('toast-container');
+            const el = box && box.lastElementChild;
+            if (el) window.__toasts.push({ msg: el.innerText, type: (el.className.match(/toast-(\w+)/g) || []).pop(), ms });
+        }
+        return plainTimeout.call(window, fn, ms, ...rest);
+    };
+    const json = (body, ok = true) => Promise.resolve({ ok, status: ok ? 200 : 502, headers: { get: () => null },
+        json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+    window.fetch = (url) => {
+        const u = String(url);
+        if (u.startsWith('/api/get_contents')) return json(window.__contents);
+        if (u.startsWith('/api/printer_map')) return json({ printers: window.__printers || {} });
+        if (u.includes('/bindings')) return json({ slot_targets: {}, slot_order: 'ltr' });
+        if (u.startsWith('/api/identify_scan')) return json(window.__scan || {});
+        return json({ success: true });
+    };
+    document.getElementById('manageModal').classList.add('show');
+    state.locationsLoaded = true;
+    state.heldSpools = [];
+}"""
+
+
+def _row(lid, type_, **more):
+    return dict({"LocationID": lid, "Name": lid, "Type": type_, "Max Spools": "1"}, **more)
+
+
+def _spool(sid, location, **more):
+    return dict({"id": sid, "display": f"#{sid} Acme PLA (Red)", "color": "aa0000", "color_direction": "longitudinal",
+                 "slot": "", "location": location, "archived": False, "is_ghost": False, "deployed_to": None,
+                 "remaining_weight": 500, "details": {"color_name": "Red", "brand": "Acme", "material": "PLA"}}, **more)
+
+
+ROWS = [
+    _row("RCOI", "Printer", toolheads=[{"position": 0, "location_id": "RCOI-1"}, {"position": 1, "location_id": "RCOI-2"}]),
+    _row("RCOI-1", "Tool Head"),
+    _row("RCOI-2", "No MMU Direct Load"),
+    _row("XL", "Printer"),
+    _row("PM-DB-XL-L", "Dryer Box", **{"Max Spools": "4"}),
+    _row("CORE-SHELF", "Shelf"),
+    _row("LR-MDB-1", "Dryer Box", **{"Max Spools": "1"}),
+    _row("Bin 2", "Dryer Box", **{"Max Spools": "4"}),
+    _row(PLACE, "Shelf"),
+]
+
+
+@pytest.fixture
+def window(page61):  # noqa: F811
+    """The place window over ROWS. (Not named `page`: --offline skips that name.)"""
+    page = page61
+    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8")
+                       + ".d-none { display: none !important; }")     # Bootstrap's, whose stylesheet isn't here
+    page.evaluate("(markup) => document.body.insertAdjacentHTML('beforeend', markup)",
+                  LOC_TEMPLATE.read_text(encoding="utf-8"))
+    page.evaluate(STUBS)
+    page.evaluate("(rows) => { state.allLocations = rows; }", ROWS)
+    return page
+
+
+def _list(page, place, spools):
+    """The list view of `place`, drawn from `spools` as the heartbeat draws it."""
+    page.evaluate("""([place, spools]) => {
+        document.getElementById('manage-loc-id').value = place;
+        state.lastLocRenderHash = null;
+        window._renderManagePayload(place, spools);
+    }""", [place, spools])
+
+
+HEADS = "#manage-contents-list h5"
+
+
+def _headings(page):
+    return [" ".join(h.split()) for h in page.locator(HEADS).all_inner_texts()]
+
+
+# --- the title and READY TO SLOT ---------------------------------------------------------
+
+def test_the_title_says_the_place_and_its_type_as_text(window):
+    window.evaluate("(loc) => window.updateManageTitle(loc)", _row(PLACE, "My <i>Rack</i>", Occupancy="--"))
+    title = window.locator("#manageTitle")
+    assert title.locator("b, i").count() == 0
+    text = " ".join(title.inner_text().split())
+    assert text.startswith(f"📍 {PLACE} My <i>Rack</i>"), text
+
+
+def test_ready_to_slot_says_the_spool_as_text(window):
+    item = _spool(57, "", details={"color_name": COLOUR, "brand": "A<bx>c</bx>me", "material": "PLA<mx>+</mx>"})
+    window.evaluate("(item) => { state.heldSpools = [item]; renderManagerNav(); }", item)
+    card = window.locator("#loc-mgr-nav-deck .nav-card-center")
+    assert card.locator("egg, bx, mx").count() == 0
+    text = " ".join(card.inner_text().split())
+    assert COLOUR.upper() in text.upper() and "A<bx>c</bx>me PLA<mx>+</mx>".upper() in text.upper(), text
+
+
+def test_the_feeds_list_says_a_toolhead_and_its_printer_as_text(window):
+    """And picking the option still picks that very toolhead."""
+    head, printer = "HEAD<b>1</b>", "Bob's <i>Big</i> Printer"
+    window.evaluate("""([head, printer]) => {
+        window.__printers = { [printer]: [{ location_id: head, position: 0 }] };
+        window.renderFeedsSection({ LocationID: 'LR-MDB-1', Type: 'Dryer Box', 'Max Spools': '1' });
+    }""", [head, printer])
+    window.wait_for_selector("#feeds-rows .feeds-combo-input", state="attached")
+    window.evaluate("() => { document.getElementById('feeds-body').style.display = 'block'; }")
+    assert window.locator("#feeds-rows select option").nth(1).text_content() == f"{head} — Toolhead 1 on {printer}"
+    window.locator("#feeds-rows .feeds-combo-input").focus()
+    rows = window.locator("#feeds-rows .feeds-combo-item")
+    assert window.locator("#feeds-rows b, #feeds-rows i").count() == 0
+    assert rows.nth(1).inner_text() == f"{head} — Toolhead 1 on {printer}"
+    rows.nth(1).click()
+    assert window.locator("#feeds-rows .feeds-select").input_value() == head
+    assert window.locator("#feeds-rows .feeds-combo-input").input_value() == f"{head} — Toolhead 1 on {printer}"
+
+
+# --- the group headings ------------------------------------------------------------------
+
+def test_a_groups_icon_comes_from_its_rows_type(window):
+    """RCOI's own heads under 🖨️ whatever their ids say; a box and a shelf whose ids hold
+    XL and CORE, and a place FCC has no row for, under 📦."""
+    _list(window, "RCOI", [_spool(1, "RCOI-1"), _spool(2, "RCOI-2"), _spool(3, "PM-DB-XL-L"),
+                           _spool(4, "CORE-SHELF"), _spool(5, "MK-NOWHERE"), _spool(6, "XL")])
+    assert sorted(_headings(window)) == sorted(
+        ["🖨️ RCOI-1", "🖨️ RCOI-2", "🖨️ XL", "📦 PM-DB-XL-L", "📦 CORE-SHELF", "📦 MK-NOWHERE"])
+
+
+def test_a_heading_says_its_place_as_text_and_its_button_opens_that_place(window):
+    _list(window, "RCOI", [_spool(1, PLACE), _spool(2, "RCOI-1")])
+    assert window.locator("#manage-contents-list h5 b").count() == 0
+    assert sorted(_headings(window)) == sorted([f"📦 {PLACE}", "🖨️ RCOI-1"])
+    window.evaluate("() => { window.openManage = (id) => window.__opened.push(id); }")
+    buttons = window.get_by_role("button", name="Manage / View")
+    assert buttons.count() == 2
+    for i in range(2):
+        buttons.nth(i).click()
+    assert sorted(window.evaluate("window.__opened")) == sorted([PLACE, "RCOI-1"])
+
+
+def test_a_group_still_folds_and_the_place_itself_is_loose(window):
+    """Pins what was already right: ☁️ over the spools filed at the place itself, with no
+    button, and the − folding a group's cards away and bringing them back."""
+    _list(window, "RCOI", [_spool(1, "RCOI"), _spool(2, "RCOI-1")])
+    assert _headings(window)[0] == "☁️ Loose / Floating"
+    assert window.get_by_role("button", name="Manage / View").count() == 1
+    toggle = window.locator("#manage-contents-list .btn-outline-light").first
+    card = window.locator('#manage-contents-list [data-spool-id="1"]')
+    assert card.is_visible()
+    toggle.click()
+    assert toggle.inner_text() == "+" and not card.is_visible()
+    toggle.click()
+    assert toggle.inner_text() == "-" and card.is_visible()
+
+
+# --- a place is found whatever its case ----------------------------------------------------
+
+def _open(page, lid):
+    page.evaluate("(id) => window.openManage(id)", lid)
+    page.wait_for_function("() => window.__shown > 0 || window.__toasts.length > 0", timeout=5000)
+    return page.locator("#manage-loc-id").input_value()
+
+
+def test_a_spools_place_typed_in_another_case_opens_that_place(window):
+    assert _open(window, "lr-mdb-1") == "LR-MDB-1"
+    assert "📍 LR-MDB-1" in window.locator("#manageTitle").inner_text()
+    assert window.evaluate("window.__toasts") == []
+
+
+def test_a_heading_in_another_case_opens_the_rows_own_place(window):
+    _list(window, "RCOI", [_spool(1, "rcoi-1"), _spool(2, "RCOI-2")])
+    assert "🖨️ rcoi-1" in _headings(window)
+    window.evaluate("() => { window.openManage = (id) => window.__opened.push(id); }")
+    window.locator("#manage-contents-list > div").filter(has_text="rcoi-1").get_by_role(
+        "button", name="Manage / View").click()
+    assert window.evaluate("window.__opened") == ["RCOI-1"]
+
+
+def test_the_open_place_asked_for_in_another_case_is_no_step_deeper(window):
+    """Its window closes at the first ✕: the same place under another spelling went on the
+    window's way back."""
+    _open(window, "LR-MDB-1")
+    window.evaluate("() => window.openManage('lr-mdb-1')")
+    assert window.evaluate("window.manageNavStack") == []
+
+
+def test_the_heartbeat_redraws_a_place_with_small_letters_in_its_id(window):
+    """The heartbeat asks for "BIN 2", so the open window's cards never changed."""
+    _open(window, "Bin 2")
+    drew = window.evaluate("(s) => window._renderManagePayload('BIN 2', [s])", _spool(9, "Bin 2", slot="3"))
+    assert drew is True
+    assert window.locator('#slot-grid-container [data-spool-id="9"], #slot-grid-container').first.inner_text().count("#9") >= 1
+
+
+def test_a_scan_of_a_box_with_small_letters_in_its_id_opens_its_slot_picker(window):
+    """The server answers a location scan in capitals. The buffer went to the box with no
+    slot asked."""
+    window.evaluate("""() => {
+        window.__picker = [];
+        window.openSlotPicker = (o) => { window.__picker.push(o.loc || o.box || o.location || JSON.stringify(o)); return Promise.resolve(null); };
+        window.__scan = { type: 'location', id: 'BIN 2', display: 'LOC: BIN 2', contents: [] };
+        state.heldSpools = [{ id: 57, display: '#57', color: 'aa0000' }];
+    }""")
+    window.evaluate("() => processScan('LOC:Bin 2', 'barcode')")
+    window.wait_for_function("() => window.__picker.length > 0", timeout=3000)
+    assert window.evaluate("window.__picker.length") == 1
+
+
+def test_a_place_fcc_doesnt_have_says_so(window):
+    _open(window, "NOWHERE-1")
+    assert window.evaluate("window.__toasts") == [
+        {"msg": "Couldn't open NOWHERE-1: it isn't in the location list.", "type": "toast-warning", "ms": 7000}]
+    assert window.evaluate("window.__shown") == 0

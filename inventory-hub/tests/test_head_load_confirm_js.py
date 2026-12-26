@@ -33,6 +33,7 @@ the browser adds no prompt when the server asks nothing).
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 
@@ -589,8 +590,9 @@ window.doAssign('LR-MDB-1', 57, 1, null, { autoDeploy: false });
 await __settle(150);
 return { grid, list, posts: posts('/api/manage_contents'), toasts: toasts() };
 """)
-    assert "returnDeployedSpool('LR-MDB-1', 57, 1, 'XL-1', 'LR-MDB-1')" in res["grid"], res["grid"]
-    assert "returnDeployedSpool('LR-MDB-1', 57, '1', 'XL-1', 'LR-MDB-1')" in res["list"], res["list"]
+    grid, listed = html.unescape(res["grid"]), html.unescape(res["list"])     # as the browser reads a handler
+    assert 'returnDeployedSpool("LR-MDB-1", 57, 1, "XL-1", "LR-MDB-1")' in grid, grid
+    assert 'returnDeployedSpool("LR-MDB-1", 57, "1", "XL-1", "LR-MDB-1")' in listed, listed
     assert "doAssign(" not in res["grid"] and "doAssign(" not in res["list"]
     assert res["posts"][0]["auto_deploy"] is False
     assert any(t["msg"] == "↩️ #57 → LR-MDB-1 slot 1" for t in res["toasts"]), res["toasts"]

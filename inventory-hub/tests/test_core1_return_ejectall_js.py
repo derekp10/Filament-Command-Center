@@ -137,6 +137,21 @@ def esc_html_js() -> str:
             "the node driver defines window.escHtml from it.")
     return found[0]
 
+
+def place_row_js() -> str:
+    """inv_core.js's own `window.fccPlaceRow = ...;` statement, the page's lookup of a place's
+    row by its id (Group 71.2). The driver's prelude runs it, as it does esc_html_js()'s, so a
+    scenario that loads the Location Manager without inv_core.js finds a place as the page does.
+    Fails loudly when the statement can't be found."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = re.findall(r"^window\.fccPlaceRow = .*?^\};$", src, re.S | re.M)
+    if len(found) != 1:
+        raise AssertionError(
+            f"inv_core.js must hold one `window.fccPlaceRow = ...}};` statement (found {len(found)}): "
+            "the node driver runs it.")
+    return found[0]
+
+
 # The driver. `prelude` and `scenario` are stringified and evaluated INSIDE the
 # vm context, so every object they build belongs to the modules' realm.
 DRIVER_JS = r"""
@@ -300,13 +315,15 @@ __SCENARIO__
 });
 """
 
-# window.escHtml, as inv_core.js defines it (esc_html_js()), in the prelude: every
-# driver built on DRIVER_JS has it, the harnesses that import it included.
+# window.escHtml and window.fccPlaceRow, as inv_core.js defines them (esc_html_js(),
+# place_row_js()), in the prelude: every driver built on DRIVER_JS has them, the harnesses
+# that import it included.
 _FETCHT_LINE = "  globalThis.fetchT = (url, opts) => globalThis.fetch(url, opts);\n"
 assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anchor the escHtml line"
 DRIVER_JS = DRIVER_JS.replace(
     _FETCHT_LINE,
-    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n", 1)
+    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n"
+    + place_row_js() + "\n", 1)
 
 
 def run_js(tmp_path: Path, modules: list[str], scenario: str) -> dict:

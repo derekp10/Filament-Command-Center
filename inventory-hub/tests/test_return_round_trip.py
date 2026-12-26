@@ -118,8 +118,9 @@ def test_the_deployed_cards_return_takes_its_spool_off_the_head_into_its_slot(tm
     """Item E, manual check R3: the ↩️ on LR-MDB-1 slot 2's DEPLOYED card."""
     res = run(tmp_path, world({42: {"location": "XL-2", "extra": {
         "physical_source": "LR-MDB-1", "physical_source_slot": "2", "container_slot": ""}}}), QS, _setup() + r"""
+const asRun = (html) => html.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const ghost = { id: 42, display: '#42', color: 'ff0000', is_ghost: true, deployed_to: 'XL-2', slot: '2' };
-const card = window.SpoolCardBuilder.buildCard(ghost, 'loc_grid', { slotNum: 2, locId: 'LR-MDB-1' });
+const card = asRun(window.SpoolCardBuilder.buildCard(ghost, 'loc_grid', { slotNum: 2, locId: 'LR-MDB-1' }));
 eval('window.' + (card.match(/returnDeployedSpool\([^)]*\)/) || [''])[0]);
 await __settle(1800);
 await click('#fcc-quickswap-yes', 1500);
@@ -203,7 +204,8 @@ def test_a_room_views_stale_trail_return_writes_no_other_spool(tmp_path, slot_1_
     res = run(tmp_path, w, QS, _setup(rows=rows) + DO_ASSIGN_CONTRACT_JS + r"""
 const items = await fetch('/api/get_contents?id=LR').then(r => r.json());
 const ghost = items.find(i => i.id === 60);
-const card = window.SpoolCardBuilder.buildCard(ghost, 'loc_list', { locId: 'LR', index: 0 });
+const asRun = (html) => html.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const card = asRun(window.SpoolCardBuilder.buildCard(ghost, 'loc_list', { locId: 'LR', index: 0 }));
 const call = (card.match(/returnDeployedSpool\([^)]*\)/) || [''])[0];
 eval('window.' + call);
 await __settle(1500);

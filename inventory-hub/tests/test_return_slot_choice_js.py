@@ -322,8 +322,9 @@ return out();
 # ---- item E: the DEPLOYED card's ↩️ ---------------------------------------------------------------
 
 CARD = """
+const asRun = (html) => html.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const ghost = { id: 42, display: '#42', color: 'ff0000', is_ghost: true, deployed_to: __DEPLOYED__, slot: '1' };
-const html = window.SpoolCardBuilder.buildCard(ghost, __MODE__, { slotNum: 1, locId: 'LR-MDB-1' });
+const html = asRun(window.SpoolCardBuilder.buildCard(ghost, __MODE__, { slotNum: 1, locId: 'LR-MDB-1' }));
 const call = (html.match(/returnDeployedSpool\\([^)]*\\)/) || [''])[0];
 eval('window.' + call);
 await __settle(200);
@@ -339,7 +340,8 @@ STALE_GHOST = {"id": 60, "display": "#60", "color": "ff0000", "is_ghost": True, 
                "deployed_to": "CR-CT-2-R1", "slot": "1"}
 
 GHOST_CARD = """
-const html = window.SpoolCardBuilder.buildCard(__ITEM__, __MODE__, { slotNum: 1, locId: __VIEW__ });
+const asRun = (html) => html.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const html = asRun(window.SpoolCardBuilder.buildCard(__ITEM__, __MODE__, { slotNum: 1, locId: __VIEW__ }));
 const call = (html.match(/returnDeployedSpool\\([^)]*\\)/) || [''])[0];
 eval('window.' + call);
 await __settle(200);
@@ -361,7 +363,7 @@ def test_the_deployed_cards_return_is_the_canonical_return_for_its_head(tmp_path
     plan = _plan(toolhead="XL-1", active_toolhead="XL-1", requested="XL-1", spool=42, display="#42", slot="1")
     res = _run(tmp_path, CARD.replace("__DEPLOYED__", json.dumps("XL-1")).replace("__MODE__", json.dumps(mode)),
                plan={"body": plan}, writes=[{"body": dict(_done("1", 42), toolhead="XL-1")}])
-    assert res["call"].startswith("returnDeployedSpool('LR-MDB-1', 42, "), res["call"]
+    assert res["call"].startswith('returnDeployedSpool("LR-MDB-1", 42, '), res["call"]
     assert res["posts"] == [{"toolhead": "XL-1", "dry_run": True, "expected_spool": 42},
                             {"toolhead": "XL-1", "box": "LR-MDB-1", "slot": "1", "expected_spool": 42,
                              "confirmed_toolheads": []}], res["posts"]
@@ -401,7 +403,7 @@ def test_a_room_views_stale_trail_return_names_the_spools_own_box(tmp_path):
     VIEW: doAssign('LR', 60, '1', null, {autoDeploy: false}), an Overwrite of
     slot 1 across every LR-* box (test_return_round_trip pins the outcome)."""
     res = _card(tmp_path, STALE_GHOST, "loc_list", "LR")
-    assert res["call"] == "returnDeployedSpool('LR-MDB-1', 60, '1', 'CR-CT-2-R1', 'LR')", res["call"]
+    assert res["call"] == 'returnDeployedSpool("LR-MDB-1", 60, "1", "CR-CT-2-R1", "LR")', res["call"]
     assert res["assigns"] == [["LR-MDB-1", 60, None, None, {"autoDeploy": False, "pickedSlot": "1"}]], \
         res["assigns"]
     assert res["posts"] == [], res["posts"]
@@ -424,7 +426,7 @@ def test_a_room_views_deployed_card_returns_off_its_head_and_refreshes_the_room(
     item = dict(STALE_GHOST, id=42, display="#42", deployed_to="XL-1")
     res = _card(tmp_path, item, "loc_list", "LR", plan={"body": plan},
                 writes=[{"body": dict(_done("1", 42), toolhead="XL-1")}])
-    assert res["call"] == "returnDeployedSpool('LR-MDB-1', 42, '1', 'XL-1', 'LR')", res["call"]
+    assert res["call"] == 'returnDeployedSpool("LR-MDB-1", 42, "1", "XL-1", "LR")', res["call"]
     assert res["posts"] == [{"toolhead": "XL-1", "dry_run": True, "expected_spool": 42},
                             {"toolhead": "XL-1", "box": "LR-MDB-1", "slot": "1", "expected_spool": 42,
                              "confirmed_toolheads": []}], res["posts"]

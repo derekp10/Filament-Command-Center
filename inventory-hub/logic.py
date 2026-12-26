@@ -1279,7 +1279,7 @@ def _is_single_occupancy(loc_id, printer_map, loc_info_map):
     if lid in printer_map:
         return True
     row = loc_info_map.get(lid) or {}
-    return row.get('Type') in (locations_db.TOOLHEAD_TYPES | {'Printer'})
+    return locations_db.is_head_or_printer_type(row.get('Type'))
 
 
 def _holds_one_spool(loc_id, printer_map, loc_info_map):
@@ -1371,7 +1371,7 @@ def _pre_box_note(loc, slot, printer_map, loc_info_map):
         return ''
     row = (loc_info_map or {}).get(lid)
     typ = str((row or {}).get('Type', '')).strip()
-    if typ in (locations_db.TOOLHEAD_TYPES | {'Printer', 'Room', 'Virtual Room'}):
+    if locations_db.is_head_or_printer_type(typ) or locations_db.is_room_type(typ):
         return ''
     if row is None and '-' not in lid:
         return ''   # a "(Room)" FCC only knows from its spools
@@ -1440,7 +1440,8 @@ def _is_plain_place(loc, loc_info_map):
     row = (loc_info_map or {}).get(lid) if lid else None
     if not isinstance(row, dict) or _is_dryer_box_row(row):
         return False
-    return str(row.get('Type', '')).strip() not in (locations_db.TOOLHEAD_TYPES | {'Printer', 'Room', 'Virtual Room'})
+    typ = str(row.get('Type', '')).strip()
+    return not (locations_db.is_head_or_printer_type(typ) or locations_db.is_room_type(typ))
 
 
 def _join_note(place, plain):

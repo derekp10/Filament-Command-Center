@@ -10,6 +10,8 @@ the Manage Location Modal should be changed to pick up."
 """
 from __future__ import annotations
 
+from html import unescape
+
 import pytest
 from playwright.sync_api import Page
 
@@ -36,7 +38,7 @@ def test_loc_list_card_body_default_is_pick_up(page: Page, base_url: str):
     )
 
     # Card body's primary onclick now calls ejectSpool(...,true) — Pick Up.
-    assert "ejectSpool(999, 'TEST-LOC', true)" in html, (
+    assert 'ejectSpool(999, "TEST-LOC", true)' in unescape(html), (
         "Unslotted card body should call ejectSpool(...true) for Pick Up. "
         "Got HTML:\n" + html[:1500]
     )
@@ -78,7 +80,7 @@ def test_loc_list_card_body_no_longer_opens_details(page: Page, base_url: str):
     )
 
     assert onclick is not None, "Card with data-spool-id=42 not found in rendered HTML"
-    assert "ejectSpool(42, 'PROBE-LOC', true)" in onclick, (
+    assert 'ejectSpool(42, "PROBE-LOC", true)' in onclick, (
         f"Card body onclick should be ejectSpool(...true). Got: {onclick!r}"
     )
     assert "openSpoolDetails" not in onclick, (

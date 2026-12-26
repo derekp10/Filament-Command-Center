@@ -45,7 +45,7 @@ window.__respond = (url) => {
   if (url.startsWith('/api/spool_details')) return __DETAILS__;
   return { body: { success: true } };
 };
-const html = window.SpoolCardBuilder.buildCard(__ITEM__, 'buffer', { isFirst: true, index: 0 });
+const html = window.SpoolCardBuilder.buildCard(__ITEM__, 'buffer', { isFirst: true, index: 0 }).replace(/&quot;/g, '"');
 const call = (html.match(/moveSpoolFromCard\\(([^)]*)\\)/) || [''])[0];
 let swalHtml = null;
 globalThis.Swal = {

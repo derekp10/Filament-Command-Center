@@ -456,6 +456,11 @@ def api_put_printer_map():
         state.add_log_entry(f"⚙️ Printer-map save blocked — {reason}", "ERROR", "ff4444")
         return jsonify({"ok": False, "error": reason,
                         "blocked": [{"location_id": "*", "reasons": [reason]}]}), 409
+    # Group 71.2: a new toolhead makes a location, so its ID is held to a location's rule.
+    if any(locations_db.id_is_refused(_k) for _k in canonical if _k not in old_map):
+        state.add_log_entry(f"⚙️ Printer-map save failed: {state.esc(locations_db.ID_REFUSED_WORDS)}",
+                            "ERROR", "ff4444")
+        return jsonify({"ok": False, "error": locations_db.ID_REFUSED_WORDS}), 400
     blocked = _printer_map_blocked_removals(old_map, canonical)
     if blocked:
         msg = "Can't remove/rename toolhead(s) still in use: " + "; ".join(

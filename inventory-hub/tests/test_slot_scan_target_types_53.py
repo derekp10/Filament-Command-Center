@@ -9,22 +9,21 @@ window.TOOLHEAD_TYPES mirrors, Group 53.1) was refused as a slot-scan target unt
 someone found this copy too. The check now reads locations_db.TOOLHEAD_TYPES,
 DRYER_BOX_TYPE and PRINTER_ROW_TYPE when it runs.
 
-It still compares the row's Type as the row holds it, untrimmed, as the move engine
-does (`logic._holds_one_spool` / `_is_single_occupancy`, its dryer branch): a Type
-with a stray space (" Tool Head") is refused here, as before, rather than handed to
-an engine that would file a spool there as a plain place without unloading the one
-on it (the integrator's call, Group 53 review round 3; one trimmed Type read for
-every door is a follow-up). Only a hand-edited locations.json holds such a Type: the
-location editor trims a custom Type. The Quick-Swap deposit's `shown_empty` rule in
-the same branch reads the same Type. A place that can't take a slot keeps the same
-answer and the same ERROR line, its Type as the row holds it, and the match stays
-exact and case-sensitive.
+A Type a hand edit of locations.json typed another way (" Tool Head", "dryer box") is
+the one it is (Group 71.4: locations_db.canonical_type, once, as the file is loaded), so
+this door takes a spool there, as the move engine now does too. It was refused while the
+two compared a Type untrimmed: the engine would have filed a spool on a padded toolhead
+as on a shelf, beside the one loaded on it. The Quick-Swap deposit's `shown_empty` rule
+in the same branch reads the same Type. A place that can't take a slot keeps the same
+answer and the same ERROR line.
 
-The real route; the location list is a fixture and logic.perform_smart_move a mock
-(as test_assignment_logic.py does), so nothing reads Spoolman.
+The real route and the real loader, on a locations file of the test's own;
+logic.perform_smart_move is a mock (as test_assignment_logic.py does), so nothing reads
+Spoolman.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from unittest.mock import patch
@@ -42,8 +41,9 @@ NEW_HEAD_TYPE = "Tool Changer Dock"
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
     app_module.app.config["TESTING"] = True
+    monkeypatch.setattr(locations_db, "JSON_FILE", str(tmp_path / "locations.json"))
     return app_module.app.test_client()
 
 
@@ -69,10 +69,11 @@ _NO_TYPE = object()
 
 
 def _scan(client, rows, text, **body):
-    """POST the scan with `rows` as locations.json; answers (response, the mock
+    """POST the scan with `rows` in locations.json; answers (response, the mock
     standing in for perform_smart_move)."""
-    with patch.object(app_module.locations_db, "load_locations_list", return_value=rows), \
-         patch.object(app_module.logic, "perform_smart_move", return_value={"status": "success"}) as mv:
+    with open(locations_db.JSON_FILE, "w", encoding="utf-8") as f:
+        json.dump(rows, f)
+    with patch.object(app_module.logic, "perform_smart_move", return_value={"status": "success"}) as mv:
         r = client.post("/api/identify_scan", json=dict({"text": text, "source": "barcode"}, **body))
     return r, mv
 
@@ -129,20 +130,15 @@ def test_every_container_type_is_still_a_slot_scan_target(client, type_, max_spo
     ("\tNo MMU Direct Load", "1", "1"),
     (" Dryer Box ", "4", "3"),
     ("Printer  ", "1", "1"),
+    ("tool  HEAD", "1", "1"),
+    ("dryer box", "4", "3"),
 ])
-def test_a_type_with_stray_spaces_is_refused_as_the_move_engine_would_misread_it(
-        client, buffer_and_logs, type_, max_spools, slot):
-    """The move engine compares a Type untrimmed: a padded head row outside the printer
-    map would be filed as a plain place without unloading its resident, and a padded
-    Dryer Box isn't a box to its dryer branch. So the door refuses it, as it always did,
-    with the same answer and ERROR line, its Type as the row holds it."""
+def test_a_type_typed_another_way_is_the_type_it_is(client, type_, max_spools, slot):
+    """Changed on purpose (Group 71.4): each was refused here while the move engine would
+    have misread it. Both read the loader's Type now, so the spool goes in
+    (test_type_rule_71.py drives the engine itself)."""
     r, mv = _scan(client, [_row(type_, "PLACE-1", max_spools)], f"LOC:PLACE-1:SLOT:{slot}")
-    assert r.status_code == 400
-    assert r.get_json() == {"type": "assignment", "action": "assignment_bad_target",
-                            "location": "PLACE-1", "slot": slot, "found_type": type_}
-    assert buffer_and_logs == [
-        (f"❌ Slot scan target <b>PLACE-1</b> invalid (type={type_}) — scan dropped", "ERROR", "ff0000")]
-    mv.assert_not_called()
+    _moved(r, mv, "PLACE-1", slot, target_slot=slot)
 
 
 # ---------------------------------------------------------------------------
@@ -153,10 +149,9 @@ def test_a_type_with_stray_spaces_is_refused_as_the_move_engine_would_misread_it
     "Room", "Virtual Room", "Section", "Wall Shelf", "Cart",
     "",                 # a row with a blank Type
     _NO_TYPE,           # a row with no Type at all
-    "tool head",        # exact and case-sensitive, as the backend's other reads are
     "Toolbox", "MMU Buffer", "Direct Load Rack",    # a head Type's words aren't a head Type
 ], ids=["Room", "Virtual Room", "Section", "Wall Shelf", "Cart", "blank", "no Type",
-        "lower case", "Toolbox", "MMU Buffer", "Direct Load Rack"])
+        "Toolbox", "MMU Buffer", "Direct Load Rack"])
 def test_a_place_that_cant_take_a_slot_keeps_the_same_answer_and_error_line(client, buffer_and_logs, type_):
     r, mv = _scan(client, [_row(type_, "PLACE-1", "4")], "LOC:PLACE-1:SLOT:1")
     found = None if type_ is _NO_TYPE else type_

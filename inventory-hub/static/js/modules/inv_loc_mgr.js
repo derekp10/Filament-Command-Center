@@ -17,6 +17,7 @@ document.addEventListener('inventory:buffer-updated', () => {
 window.openLocationsModal = () => { modals.locMgrModal.show(); fetchLocations(); };
 
 window.updateManageTitle = (loc, itemArray = null) => {
+    const esc = window.escHtml || ((s) => s);   // its id and Type are text (Group 71.2)
     let occHtml = ``;
     let occupancyStr = loc.Occupancy || '--';
     
@@ -71,7 +72,7 @@ window.updateManageTitle = (loc, itemArray = null) => {
     // 18.1 — Unknown bucket: yellow caution band so it's instantly readable.
     else if (t.includes('Unknown')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #ffd54a; box-shadow: 0 0 6px rgba(255,193,7,0.6);'; }
     
-    const typeBadge = `<span class="badge ${badgeClass} ms-3 fs-6" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); padding-top: 5px; ${badgeStyle}">${loc.Type}</span>`;
+    const typeBadge = `<span class="badge ${badgeClass} ms-3 fs-6" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); padding-top: 5px; ${badgeStyle}">${esc(loc.Type)}</span>`;
 
     // L298 Phase 2 — "Move all →" (the mouse entry to Bulk Moves; the scanner
     // entry is the CMD:BULKMOVE deck QR). Lives in the TITLE so it renders for
@@ -119,7 +120,7 @@ window.updateManageTitle = (loc, itemArray = null) => {
         </button>`);
 
     // The place's id stays on one line (Group 70c's picture walk: "LR-MDB-" over "1").
-    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center"><span class="text-nowrap">📍 ${loc.LocationID}</span> ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
+    document.getElementById('manageTitle').innerHTML = `<div class="d-flex align-items-center"><span class="text-nowrap">📍 ${esc(loc.LocationID)}</span> ${typeBadge} ${occHtml}${moveAllBtn}</div>`;
 };
 
 // Group 38.1 — two SEPARATE generation counters for in-flight `openManage`
@@ -210,7 +211,7 @@ window.openManage = (id) => {
     const seq = ++window._fccManageOpenSeq;
     const dismissAtStart = window._fccManageDismissSeq;
 
-    const loc = state.allLocations.find(l => l.LocationID == id);
+    const loc = window.fccPlaceRow(id);
     if (!loc && !state.locationsLoaded) {
         // Group 45.8: the first /api/locations load hasn't landed yet (it takes
         // a second or two; the Printer Status widget can be clicked sooner).
@@ -233,11 +234,16 @@ window.openManage = (id) => {
         // the dashboard (L206 only fetched locations when the manager table was
         // visible). allLocations is now primed at startup + refreshed on
         // inventory:locations-changed (inv_core.js); if the id is STILL missing,
-        // surface it instead of failing mutely.
+        // say so on screen (Group 71.2: it was a console line only, so the press
+        // did nothing a person could see).
         console.warn(`openManage: "${id}" not found in state.allLocations (len=${state.allLocations.length})`);
         setProcessing(false);
+        showToast(`Couldn't open ${id || 'that place'}: it isn't in the location list.`, 'warning', 7000);
         return;
     }
+    // The row's own spelling from here on: a spool's Location is Spoolman's own text,
+    // so its 📍 badge can say "lr-mdb-1" (Group 71.2: it opened nothing).
+    id = loc.LocationID;
 
     // Another place in the same window (a scan under its help, say): the help it had up
     // was about the last place (Group 55 review, R1-8), so it goes.
@@ -351,7 +357,7 @@ window._fccPoppingBreadcrumb = false;
             // navigating to a different location. First-opens from the
             // locations list must NOT push — otherwise closing the modal
             // after the next unrelated open would re-surface a stale view.
-            if (modalOpen && prevId && String(prevId) !== String(id)) {
+            if (modalOpen && prevId && String(prevId).toUpperCase() !== String(id).toUpperCase()) {
                 window.manageNavStack.push(prevId);
             }
         }
@@ -596,10 +602,12 @@ const buildFeedsCombobox = (slot, printers, currentTarget) => {
     });
     optionList.push(..._printerSentinelOptions(printers));
 
+    // A toolhead's id and a printer's name are text here (Group 71.2).
+    const esc = window.escHtml || ((s) => s);
     // Preserve a hidden <select> so window.saveFeedsSection keeps working.
     const selOpts = optionList.map(o => {
         const sel = o.value.toUpperCase() === currentTarget ? ' selected' : '';
-        return `<option value="${o.value}"${sel}>${o.label}</option>`;
+        return `<option value="${esc(o.value)}"${sel}>${esc(o.label)}</option>`;
     }).join('');
 
     const currentLabel = (optionList.find(o => o.value.toUpperCase() === currentTarget)
@@ -612,7 +620,7 @@ const buildFeedsCombobox = (slot, printers, currentTarget) => {
             <div class="feeds-combo position-relative flex-grow-1" data-slot="${slot}" id="${comboId}">
                 <input type="text" class="form-control bg-black text-white border-info fw-bold feeds-combo-input"
                     data-slot="${slot}"
-                    value="${currentLabel.replace(/"/g, '&quot;')}"
+                    value="${esc(currentLabel)}"
                     style="font-size:1.05rem;"
                     placeholder="Search toolheads…" autocomplete="off">
                 <div class="feeds-combo-list position-absolute w-100 bg-dark border border-info rounded mt-1 shadow"
@@ -627,6 +635,7 @@ const buildFeedsCombobox = (slot, printers, currentTarget) => {
 const _comboHydrate = (slot, printers) => {
     const host = document.getElementById(`feeds-combo-${slot}`);
     if (!host) return;
+    const esc = window.escHtml || ((s) => s);
     const input = host.querySelector('.feeds-combo-input');
     const list = host.querySelector('.feeds-combo-list');
     const sel = host.querySelector('.feeds-select');
@@ -658,8 +667,8 @@ const _comboHydrate = (slot, printers) => {
         const needle = (q || '').trim().toLowerCase();
         const matches = !needle ? options : options.filter(o => o.search.includes(needle));
         list.innerHTML = matches.map(o => `
-            <div class="feeds-combo-item px-3 py-2 text-light fw-bold" data-value="${o.value}"
-                 style="cursor:pointer; font-size:1rem;">${o.label}</div>`).join('');
+            <div class="feeds-combo-item px-3 py-2 text-light fw-bold" data-value="${esc(o.value)}"
+                 style="cursor:pointer; font-size:1rem;">${esc(o.label)}</div>`).join('');
         Array.from(list.querySelectorAll('.feeds-combo-item')).forEach(el => {
             el.addEventListener('click', () => pick(el.dataset.value, el.innerText));
             el.addEventListener('mouseenter', () => { clearKb(); el.classList.add('kb-active'); });
@@ -981,7 +990,7 @@ const _renderManagePayload = (id, d) => {
     // location (Group 46 review). The pulse upper-cases the id, hence the compare.
     const openId = (document.getElementById('manage-loc-id') || {}).value || '';
     if (String(id).toUpperCase() !== String(openId).toUpperCase()) return false;
-    const loc = state.allLocations.find(l => l.LocationID == id);
+    const loc = window.fccPlaceRow(id);
     if (!loc) return false;
     // Group 52.1b: a real answer (an empty box too) ends "Spoolman didn't
     // answer", and shows the contents view an open whose read failed left hidden.
@@ -1004,13 +1013,13 @@ const _renderManagePayload = (id, d) => {
     window.updateManageTitle(loc, d);
     renderManagerNav();
     if (isGrid) renderGrid(d, parseInt(loc['Max Spools']));
-    else renderList(d, id);
+    else renderList(d, loc.LocationID);
     return true;
 };
 window._renderManagePayload = _renderManagePayload;
 
 window.refreshManageView = (id) => {
-    const loc = state.allLocations.find(l => l.LocationID == id);
+    const loc = window.fccPlaceRow(id);
     if (!loc) return false;
     if (_refreshManageViewInflight) return true;
     _refreshManageViewInflight = true;
@@ -1028,23 +1037,6 @@ window.refreshManageView = (id) => {
     return true;
 };
 
-// --- HELPER: FORMAT RICH TEXT ---
-const getRichInfo = (item) => {
-    const d = item.details || {};
-    const legacy = d.external_id ? `[Legacy: ${d.external_id}]` : "";
-    const brand = d.brand || "Generic";
-    const material = d.material || "PLA";
-    const name = d.color_name || item.display.replace(/#\d+/, '').trim();
-    const weight = d.weight ? `[${Math.round(d.weight)}g]` : "";
-
-    return {
-        line1: `#${item.id} ${legacy}`,
-        line2: `${brand} ${material}`,
-        line3: name,
-        line4: weight
-    };
-};
-
 // --- RED ZONE: NAV DECK ---
 const renderManagerNav = () => {
     const n = document.getElementById('loc-mgr-nav-deck');
@@ -1056,7 +1048,8 @@ const renderManagerNav = () => {
         const prevItem = state.heldSpools.length > 1 ? state.heldSpools[state.heldSpools.length - 1] : null;
         const nextItem = state.heldSpools.length > 1 ? state.heldSpools[1] : null;
         const curStyle = getFilamentStyle(curItem.color, curItem.color_direction || 'longitudinal');
-        const curInfo = getRichInfo(curItem);
+        const esc = window.escHtml || ((s) => s);
+        const curInfo = window.SpoolCardBuilder.getRichInfo(curItem);   // the cards' own words (Group 71.1)
         let html = '';
 
         if (prevItem) {
@@ -1075,8 +1068,8 @@ const renderManagerNav = () => {
                 <div class="nav-label">READY TO SLOT</div>
                 ${(curItem.archived === true || String(curItem.archived).toLowerCase() === 'true') ? `<div class="badge text-bg-danger mb-2" style="font-size: 0.9rem;">📦 ARCHIVED</div>` : ''}
                 <div class="id-badge-gold shadow-sm mb-2" style="font-size:1.4rem;">#${curItem.id}</div>
-                <div class="nav-text-main text-pop" style="font-size:1.3rem; margin-bottom:5px;">${curInfo.line3}</div>
-                <div class="text-pop" style="font-size:1.0rem; color:#fff; font-weight:bold;">${curInfo.line2}</div>
+                <div class="nav-text-main text-pop" style="font-size:1.3rem; margin-bottom:5px;">${esc(curInfo.line3)}</div>
+                <div class="text-pop" style="font-size:1.0rem; color:#fff; font-weight:bold;">${esc(curInfo.line2)}</div>
             </div>
         </div>`;
 
@@ -1271,19 +1264,10 @@ const _syncDepositCard = () => {
 // should only ever see one in there"). When FCC's records put two loaded spools
 // on a head, its view says so above the cards, in the Printer Status chip's
 // words (Claude's call 23).
-const _isOneSpoolHeadRow = (row, lid) => {
-    if (!row) return false;
-    if (window.isToolheadType(row.Type)) return true;
-    // A dual-role printer that is its own (only) head, the CORE1 shape (Group 42
-    // review: its tile said "⚠️ 2 spools" while its view showed no banner).
-    if (row.Type !== 'Printer') return false;
-    const heads = (row.toolheads || []).map(t => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
-    return heads.length > 0 && heads.every(h => h === lid);
-};
 const _doubledHeadBanner = (data, locId) => {
     const lid = String(locId || '').toUpperCase();
     const row = (state.allLocations || []).find(l => String(l.LocationID || '').toUpperCase() === lid);
-    if (!_isOneSpoolHeadRow(row, lid)) return null;
+    if (!window.isOneSpoolHeadRow(row)) return null;
     const loaded = (data || []).filter(s => !s.is_ghost
         && String(s.location || '').replace(/"/g, '').trim().toUpperCase() === lid);
     if (loaded.length < 2) return null;
@@ -1324,6 +1308,35 @@ const _lostArchiveBar = (rows, locId) => {
     bar.appendChild(btn);
     bar.appendChild(note);
     return bar;
+};
+
+// A group's heading in a list that holds several places (a printer's toolheads, a room's
+// boxes). Group 71.3: 🖨️ for a toolhead or a printer, by its row's Type (it was guessed
+// from words in the id, so the Core One INDX's toolheads, RCOI-1 and on, got 📦), 📦 for
+// any other place and for one with no row. The id is text, and Manage / View is a button
+// that opens that very place, whatever its id holds.
+const _groupHeading = (gLoc, isFloating, bColor) => {
+    const esc = window.escHtml || ((s) => s);
+    const row = isFloating ? null : window.fccPlaceRow(gLoc);
+    const icon = row && window.isHeadOrPrinterType(row.Type) ? '🖨️' : '📦';
+    const head = document.createElement('div');
+    head.className = `d-flex justify-content-between align-items-center border-bottom border-2 pb-2 mb-2 ${bColor}`;
+    head.innerHTML = `
+        <div class="d-flex align-items-center">
+            <span class="btn btn-sm btn-outline-light px-2 py-0 border-0 fs-5 me-2" onclick="this.parentElement.parentElement.nextElementSibling.classList.toggle('d-none'); this.innerText = this.innerText === '-' ? '+' : '-';">-</span>
+            ${isFloating
+        ? '<h5 class="text-light m-0 fw-bold" style="font-size:1.1rem;">☁️ Loose / Floating</h5>'
+        : `<h5 class="text-info m-0 fw-bold" style="font-size:1.1rem;">${icon} <span class="text-white">${esc(gLoc)}</span></h5>`}
+        </div>`;
+    if (!isFloating) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'btn btn-sm btn-outline-info py-0 px-2 fw-bold';
+        open.textContent = 'Manage / View';
+        open.addEventListener('click', () => window.openManage(row ? row.LocationID : gLoc));
+        head.appendChild(open);
+    }
+    return head;
 };
 
 const renderList = (data, locId) => {
@@ -1387,26 +1400,7 @@ const renderList = (data, locId) => {
                 groupWrapper.className = `p-2 mb-3 rounded border border-2 ${bColor} bg-dark`;
                 groupWrapper.style.boxShadow = "inset 0 0 10px rgba(0,0,0,0.5)";
                 
-                const subHead = document.createElement('div');
-                if (isFloating) {
-                    subHead.className = `d-flex justify-content-between align-items-center border-bottom border-2 pb-2 mb-2 ${bColor}`;
-                    subHead.innerHTML = `
-                        <div class="d-flex align-items-center">
-                            <span class="btn btn-sm btn-outline-light px-2 py-0 border-0 fs-5 me-2" onclick="this.parentElement.parentElement.nextElementSibling.classList.toggle('d-none'); this.innerText = this.innerText === '-' ? '+' : '-';">-</span>
-                            <h5 class="text-light m-0 fw-bold" style="font-size:1.1rem;">☁️ Loose / Floating</h5>
-                        </div>`;
-                } else {
-                    subHead.className = `d-flex justify-content-between align-items-center border-bottom border-2 pb-2 mb-2 ${bColor}`;
-                    const isPrinter = gLoc.includes('PRINTER') || gLoc.includes('CORE') || gLoc.includes('XL') || gLoc.includes('MK');
-                    const icon = isPrinter ? '🖨️' : '📦';
-                    subHead.innerHTML = `
-                         <div class="d-flex align-items-center">
-                              <span class="btn btn-sm btn-outline-light px-2 py-0 border-0 fs-5 me-2" onclick="this.parentElement.parentElement.nextElementSibling.classList.toggle('d-none'); this.innerText = this.innerText === '-' ? '+' : '-';">-</span>
-                              <h5 class="text-info m-0 fw-bold" style="font-size:1.1rem;">${icon} <span class="text-white">${gLoc}</span></h5>
-                         </div>
-                         <button class="btn btn-sm btn-outline-info py-0 px-2 fw-bold" onclick="openManage('${gLoc}')">Manage / View</button>`;
-                }
-                groupWrapper.appendChild(subHead);
+                groupWrapper.appendChild(_groupHeading(gLoc, isFloating, bColor));
             }
             
             const itemsContainer = document.createElement('div');
@@ -2442,7 +2436,7 @@ const _populateTypeSelect = (currentType) => {
     const denied = new Set(['virtual', 'unknown']);
     const customs = new Map();  // lower -> display
     const consider = (t) => {
-        t = String(t || '').trim();
+        t = String(t || '').trim().replace(/\s+/g, ' ');
         const lt = t.toLowerCase();
         if (t && !builtinLower.has(lt) && !denied.has(lt)) customs.set(lt, t);
     };
@@ -2583,6 +2577,7 @@ window.openEdit = (id) => {
 
 window.closeEdit = () => { modals.locModal.hide(); modals.locMgrModal.show(); };
 
+const _LOC_ID_REFUSED_WORDS = 'A Location ID can\'t have \' " < or > in it. Use letters, numbers, spaces, - or _.';
 // One save at a time: a double Enter (or click) used to POST twice, and the
 // second create/rename answered "already exists" just after the first succeeded.
 let _locSaveInFlight = false;
@@ -2597,11 +2592,21 @@ window.saveLocation = () => {
         if (_idEl) _idEl.focus();
         return;
     }
+    // Group 71.2: the server's rule and words (locations_db.id_is_refused), said before
+    // anything is sent. A place that has such an ID already keeps it.
+    if (/['"<>]/.test(_idEl.value) && _idEl.value !== document.getElementById('edit-original-id').value) {
+        if (typeof showToast === 'function') showToast(_LOC_ID_REFUSED_WORDS, 'error', 7000); else alert(_LOC_ID_REFUSED_WORDS);
+        _idEl.focus();
+        return;
+    }
     // L271 Phase 5: a non-empty free-text custom Type wins over the dropdown so
-    // you can add a brand-new type on the fly (persisted for next time).
-    const _customType = (document.getElementById('edit-type-custom') || {}).value;
-    const _typeVal = (_customType && _customType.trim()) || document.getElementById('edit-type').value;
-    if (_customType && _customType.trim()) _addLocCustomType(_customType.trim());
+    // you can add a brand-new type on the fly (persisted for next time). One typed
+    // that FCC has already ("dryer box") is that one, as the server saves it, and is
+    // never kept as a Type of your own (Group 71.4).
+    const _typed = String((document.getElementById('edit-type-custom') || {}).value || '').trim().replace(/\s+/g, ' ');
+    const _builtin = _LOC_BUILTIN_TYPES.find(t => t.v.toLowerCase() === _typed.toLowerCase());
+    const _typeVal = _builtin ? _builtin.v : (_typed || document.getElementById('edit-type').value);
+    if (_typed && !_builtin) _addLocCustomType(_typed);
     const new_data = {
         LocationID: document.getElementById('edit-id').value,
         Name: document.getElementById('edit-name').value,

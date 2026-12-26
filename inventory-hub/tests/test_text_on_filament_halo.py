@@ -135,6 +135,15 @@ def test_every_cards_text_on_a_white_spool_wears_the_halo(cards):
     assert got["out"] == [], got["out"]
 
 
+def test_the_old_labels_number_is_white_in_the_halo(cards):
+    """Group 71.1: it sits on a card's lightest edge, where its own grey (#aaa) all but
+    vanished on a white spool. RED on 03e6524b."""
+    cards.evaluate(RENDER_JS, HALO)
+    got = cards.evaluate("""() => Array.from(document.querySelectorAll('#cards .fcc-subtext')).map((e) => {
+        const s = getComputedStyle(e); return [e.textContent, s.color, s.textShadow !== 'none']; })""")
+    assert got == [["Legacy: L-12", "rgb(255, 255, 255)", True]] * 3, got
+
+
 def test_the_printer_status_bands_label_is_white_in_the_halo(cards):
     """Derek, 2026-10-30, of the band's toolhead label beside its material:
     match the material's more readable style (it was a softer shadow, faint

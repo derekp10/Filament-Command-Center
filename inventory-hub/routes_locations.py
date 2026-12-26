@@ -372,6 +372,11 @@ def api_save_location():
     if not isinstance(new_entry, dict) or not str(new_entry.get('LocationID') or '').strip():
         return jsonify({"success": False,
                         "error": "A location needs a LocationID — enter one before saving."}), 400
+    if locations_db.id_is_refused(new_entry.get('LocationID'), old_id):
+        return jsonify({"success": False, "error": locations_db.ID_REFUSED_WORDS}), 400
+    # Group 71.4: a Type typed another way ('dryer box') is saved as the one it is.
+    if 'Type' in new_entry:
+        new_entry['Type'] = locations_db.canonical_type(new_entry['Type'])
     # Group 38 follow-up — serialize the whole load→mutate→save cycle. Split into
     # a private helper purely so the long body keeps its indentation and the diff
     # stays reviewable; the route and its endpoint name are unchanged, so

@@ -16,7 +16,10 @@ const SpoolCardBuilder = {
      * entities BEFORE it compiles the handler, so an HTML escape alone (&#39;)
      * let an apostrophe ("Robin's Egg Blue") end the JS string, and the 🖨️ did
      * nothing. JSON.stringify makes the JS string; the HTML escape keeps the
-     * attribute whole.
+     * attribute whole. Every value in a handler goes through it, a place's id and
+     * slot too (Group 71.2: they were written between quotes, or had every other
+     * character dropped, so "Bin 2" opened "Bin2"). No quotes round it.
+     * tests/test_inline_handler_args.py holds the page to it.
      */
     jsArg(v) {
         return JSON.stringify(String(v == null ? '' : v))
@@ -26,7 +29,8 @@ const SpoolCardBuilder = {
 
     /**
      * Spoolman's free text (a colour name, a brand, a material, a legacy id, a
-     * display) as HTML text (Group 58 review of 7e3720f, R-6). The core card, the
+     * display, and since Group 71.2 a place, a slot and a toolhead) as HTML text, or
+     * in an attribute (Group 58 review of 7e3720f, R-6). The core card, the
      * grid's tiles, the Quick-Swap card and the buffer's nav cards put it into their
      * HTML as it came, so "Robin's <Egg> & Blue" lost its words and made an <egg>
      * element, and a name holding markup was drawn as markup. getRichInfo stays
@@ -59,18 +63,18 @@ const SpoolCardBuilder = {
      */
     getRichInfo(item) {
         const d = item.details || {};
-        const legacy = d.external_id ? `[Legacy: ${d.external_id}]` : "";
-        const isArch = (item.archived === true || String(item.archived).toLowerCase() === 'true');
-                const brand = d.brand || "Generic";
+        const legacy = d.external_id ? String(d.external_id) : "";
+        const brand = d.brand || "Generic";
         const material = d.material || "PLA";
         const name = d.color_name || (item.display || "").replace(/#\d+/, '').trim();
         const weight = d.weight ? `[${Math.round(d.weight)}g]` : "";
 
         return {
-            line1: `#${item.id} ${legacy}`,
+            line1: `#${item.id} ${legacy ? `[Legacy: ${legacy}]` : ''}`,
             line2: `${brand} ${material}`,
             line3: name,
-            line4: weight
+            line4: weight,
+            legacy,             // its old label's number (Group 71.1), '' for none
         };
     },
 
@@ -87,16 +91,16 @@ const SpoolCardBuilder = {
         const typeIcon = isFil ? '🧬' : '🧵';
         // The 🖨️ handlers' display, as a JS string (jsArg).
         const queueDisplay = this.jsArg(item.display || '');
-        // Group 40.6: the head a DEPLOYED card's spool is loaded on, for its ↩️
-        // (a LocationID; anything that could break out of the onclick is dropped).
-        const deployedId = String(item.deployed_to || '').replace(/[^A-Za-z0-9_.:\-]/g, '');
+        const jsArg = (v) => this.jsArg(v);
+        // Group 40.6: the head a DEPLOYED card's spool is loaded on, for its ↩️.
+        const deployedId = String(item.deployed_to || '');
         // Group 40.6 review (R1): the ↩️ names the spool's OWN box, its trail
         // (a ghost's `location` is its physical_source), never the view it is
         // listed in. A Room view lists every LR-* box's deployed spools, and
         // naming the Room made a stale trail's fallback write slot N across every
         // box in it. The view id rides along, so the view on screen refreshes.
-        const ownBoxId = String((item.is_ghost && item.location) || locId || '').replace(/[^A-Za-z0-9_.:\-]/g, '');
-        const viewId = String(locId || '').replace(/[^A-Za-z0-9_.:\-]/g, '');
+        const ownBoxId = String((item.is_ghost && item.location) || locId || '');
+        const viewId = String(locId || '');
         const info = this.getRichInfo(item);
         const esc = (v) => this.esc(v);
         // Compute archived badge for Row 3 (weight row, left side)
@@ -141,7 +145,7 @@ const SpoolCardBuilder = {
         // which reads where the spool is: a loaded spool's card is a ghost filed
         // at its box, so the card can't say; Group 51 review, browser-4).
         const moveBtnHTML = (from) => `<button type="button" class="btn btn-sm fcc-card-move-btn ms-1"
-            onclick="event.stopPropagation(); window.moveSpoolFromCard && window.moveSpoolFromCard(${item.id}, '${from}')"
+            onclick="event.stopPropagation(); window.moveSpoolFromCard && window.moveSpoolFromCard(${item.id}, ${jsArg(from)})"
             title="Move this spool (Force Location)" aria-label="Move spool #${item.id}">✏️</button>`;
 
 
@@ -149,10 +153,10 @@ const SpoolCardBuilder = {
         if (mode === 'search') {
             if (options.callbackFn) {
                 // Return selection
-                actionTarget = `${options.callbackFn}(${item.id}, '${item.type}')`;
+                actionTarget = `${options.callbackFn}(${item.id}, ${jsArg(item.type)})`;
             } else {
                 if (isFil) actionTarget = `openFilamentDetails(${item.id})`;
-                else if (window.processScan) actionTarget = `processScan('ID:${item.id}', 'search')`;
+                else if (window.processScan) actionTarget = `processScan(${jsArg(`ID:${item.id}`)}, 'search')`;
                 else actionTarget = `openSpoolDetails(${item.id})`;
                 
                 // needs_label_print is surfaced from format_spool_display's details block
@@ -168,10 +172,10 @@ const SpoolCardBuilder = {
                 // Add top-right fast-actions
                 navActionsHTML = `
                     <div class="d-flex gap-3 align-items-center" style="z-index: 10; margin-right: 5px;">
-                        ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan('ID:${item.id}', 'search')" title="Add to Buffer/Manage">📥</div>` : ''}
+                        ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan(${jsArg(`ID:${item.id}`)}, 'search')" title="Add to Buffer/Manage">📥</div>` : ''}
                         <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ${isFil ? `openFilamentDetails(${item.id})` : `openSpoolDetails(${item.id})`}" title="View Details">🔍</div>
                         ${!isFil ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${item.id});" title="Edit Spool">✏️</div>` : ''}
-                        ${window.labelPrintPress ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: '${isFil ? 'filament' : 'spool'}', display: ${queueDisplay} });" title="${_fccLabelPrintTitle()}">🖨️</div>` : ''}
+                        ${window.labelPrintPress ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: ${jsArg(isFil ? 'filament' : 'spool')}, display: ${queueDisplay} });" title="${_fccLabelPrintTitle()}">🖨️</div>` : ''}
                         ${labelStateIcon}
                     </div>
                 `;
@@ -182,7 +186,7 @@ const SpoolCardBuilder = {
                 locBadgeHTML = `<span class="badge bg-secondary"><i class="bi bi-box"></i> Filament Template</span>`;
                 item.remaining = '---';
             } else if (item.location) {
-                const badgeClick = `event.stopPropagation(); if(window.openManage) { window.openManage('${item.location}'); if(window.SearchEngine && window.SearchEngine.offcanvas){window.SearchEngine.offcanvas.hide();} }`;
+                const badgeClick = `event.stopPropagation(); if(window.openManage) { window.openManage(${jsArg(item.location)}); if(window.SearchEngine && window.SearchEngine.offcanvas){window.SearchEngine.offcanvas.hide();} }`;
                 // 18.1 — UNKNOWN bucket: yellow caution badge (riffs on the
                 // Unassigned secondary-badge shape but tinted to signal
                 // "we don't know where this is physically"). Most data
@@ -192,8 +196,8 @@ const SpoolCardBuilder = {
                 if (String(item.location).toUpperCase() === 'UNKNOWN') {
                     locBadgeHTML = this.unknownBadge(item, badgeClick);
                 }
-                else if (item.is_ghost) locBadgeHTML = `<span class="badge bg-warning text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 Deployed: ${item.location} (Slot ${item.slot})</span>`;
-                else locBadgeHTML = `<span class="badge bg-info text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 ${item.location}</span>`;
+                else if (item.is_ghost) locBadgeHTML = `<span class="badge bg-warning text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 Deployed: ${esc(item.location)} (Slot ${esc(item.slot)})</span>`;
+                else locBadgeHTML = `<span class="badge bg-info text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 ${esc(item.location)}</span>`;
             } else {
                 locBadgeHTML = `<span class="badge bg-secondary"><i class="bi bi-question-circle"></i> Unassigned</span>`;
             }
@@ -204,7 +208,7 @@ const SpoolCardBuilder = {
             outerClasses += 'manage-list-item js-spool-card'; // Add classes needed by Location Manager tests/logic
             wrapperStyle += ` margin-bottom: 10px;`;
             // Unslotted items: primary card-body click = Pick Up (adds to buffer). Details stays on the 🔍 button.
-            actionTarget = `ejectSpool(${item.id}, '${locId}', true)`;
+            actionTarget = `ejectSpool(${item.id}, ${jsArg(locId)}, true)`;
 
             const printHoverClick = window.labelPrintPress ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });` : '';
             
@@ -223,7 +227,7 @@ const SpoolCardBuilder = {
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge bg-warning text-dark">DEPLOYED</span>
                         <div class="text-white" style="font-size:0.9rem; background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 4px;">
-                            <span style="color:#aaa;">Currently at:</span> <strong style="color:#fff;">${item.deployed_to || "Unknown"}</strong>
+                            <span style="color:#aaa;">Currently at:</span> <strong style="color:#fff;">${esc(item.deployed_to || "Unknown")}</strong>
                         </div>
                     </div>`;
                 
@@ -236,7 +240,7 @@ const SpoolCardBuilder = {
                 // the head it was deployed to.
                 row4FooterHTML = `
                     <div class="d-flex justify-content-center mt-3 pt-3 border-top border-secondary">
-                        <div class="action-badge" style="flex: 0 0 auto; height: fit-content; width: auto; margin: auto;" onclick="event.stopPropagation(); returnDeployedSpool('${ownBoxId}', ${item.id}, '${item.slot || ''}', '${deployedId}', '${viewId}')">
+                        <div class="action-badge" style="flex: 0 0 auto; height: fit-content; width: auto; margin: auto;" onclick="event.stopPropagation(); returnDeployedSpool(${jsArg(ownBoxId)}, ${item.id}, ${jsArg(item.slot || '')}, ${jsArg(deployedId)}, ${jsArg(viewId)})">
                             <div class="badge-btn-gold btn-pick-bg px-4 fcc-btn-return" style="font-size: 1.2rem; border-radius: 6px;">↩️ RETURN SPOOL</div>
                         </div>
                     </div>`;
@@ -249,7 +253,7 @@ const SpoolCardBuilder = {
                 // Add Row 4 for Physical QR scanning + large button interactions.
                 row4FooterHTML = `
                     <div class="d-flex justify-content-around flex-wrap mt-2 pt-2 border-top border-secondary" style="background: rgba(0,0,0,0.2); border-radius: 0 0 6px 6px;">
-                        <div class="action-badge mb-1" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', true)">
+                        <div class="action-badge mb-1" onclick="event.stopPropagation(); ejectSpool(${item.id}, ${jsArg(locId)}, true)">
                             <div id="qr-pick-${i}" class="badge-qr"></div>
                             <div class="badge-btn-gold btn-pick-bg pb-1 px-2 rounded" style="font-size: 0.9rem;">✋ PICK</div>
                         </div>
@@ -257,7 +261,7 @@ const SpoolCardBuilder = {
                             <div id="qr-print-${i}" class="badge-qr"></div>
                             <div class="badge-btn-gold btn-print-bg pb-1 px-2 rounded" style="font-size: 0.9rem;">🖨️ LABEL</div>
                         </div>
-                        <div class="action-badge mb-1" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', false)">
+                        <div class="action-badge mb-1" onclick="event.stopPropagation(); ejectSpool(${item.id}, ${jsArg(locId)}, false)">
                             <div id="qr-trash-${i}" class="badge-qr"></div>
                             <div class="badge-btn-gold btn-trash-bg pb-1 px-2 rounded" style="font-size: 0.9rem;">${(!item.slot || locId === 'unassigned') ? '⏏️ EJECT' : '🗑️ TRASH'}</div>
                         </div>
@@ -284,7 +288,7 @@ const SpoolCardBuilder = {
                         
                         <div class="text-center mb-1 w-100">
                             <div style="font-size:var(--fcc-fs-label); color:#ccc; background: rgba(0,0,0,0.7); border-radius: 4px; display: inline-block; padding: 2px 6px;">CURRENTLY AT:</div>
-                            <div class="text-pop" style="font-size:1.1rem; font-weight:900; color:#fff;">${item.deployed_to || "Unknown"}</div>
+                            <div class="text-pop" style="font-size:1.1rem; font-weight:900; color:#fff;">${esc(item.deployed_to || "Unknown")}</div>
                         </div>
                         
                         <div class="slot-info-gold text-center w-100 mb-2 mt-1" style="background: rgba(0,0,0,0.7); border-radius: 5px; padding: 5px; border: 1px solid #444; cursor:pointer;" onclick="event.stopPropagation(); openSpoolDetails(${item.id})">
@@ -294,11 +298,11 @@ const SpoolCardBuilder = {
                         </div>
                         
                         <div class="d-flex justify-content-around gap-1 mt-2 w-100 pt-2 border-top" style="border-color: rgba(255,255,255,0.2) !important;">
-                            <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); returnDeployedSpool('${ownBoxId}', ${item.id}, ${options.slotNum}, '${deployedId}', '${viewId}')" title="Return Spool (off ${deployedId || 'its toolhead'} and back into a slot; FCC asks first when that printer is printing)">↩️</div>
+                            <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); returnDeployedSpool(${jsArg(ownBoxId)}, ${item.id}, ${options.slotNum}, ${jsArg(deployedId)}, ${jsArg(viewId)})" title="Return Spool (off ${esc(deployedId || 'its toolhead')} and back into a slot; FCC asks first when that printer is printing)">↩️</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
                             <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
-                            <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', false)" title="Eject Spool">⏏️</div>
+                            <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, ${jsArg(locId)}, false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
                 </div>`;
@@ -320,11 +324,11 @@ const SpoolCardBuilder = {
                         </div>
                         
                         <div class="d-flex justify-content-around gap-1 mt-2 w-100 pt-2 border-top" style="border-color: rgba(255,255,255,0.2) !important;">
-                            <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', true)" title="Pick Up Spool">✋</div>
+                            <div class="fcc-card-action-btn js-btn-pick" onclick="event.stopPropagation(); ejectSpool(${item.id}, ${jsArg(locId)}, true)" title="Pick Up Spool">✋</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
                             <div class="fcc-card-action-btn" onclick="${printHoverClick}" title="${_fccLabelPrintTitle()}">🖨️</div>
-                            <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, '${locId}', false)" title="Eject Spool">⏏️</div>
+                            <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ejectSpool(${item.id}, ${jsArg(locId)}, false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
                 </div>`;
@@ -423,19 +427,21 @@ const SpoolCardBuilder = {
             //
             // Required passthroughs (the swap/deposit handlers + Playwright
             // selectors all read these): .fcc-qs-slot class, data-box,
-            // data-slot, data-toolhead, data-spool-label.
+            // data-slot, data-toolhead, data-spool-label. The caller passes them,
+            // and titleAttr, as they are; they are escaped here (Group 71.2), and
+            // `dataset` gives them back whole.
             const box = options.box || '';
             const slot = options.slot || '';
             const toolhead = options.toolhead || '';
             const handler = options.handler || 'window.quickSwapTap(this)';
-            const titleAttr = (options.titleAttr || '').replace(/"/g, '&quot;');
-            const safeLabel = (item.display || `#${item.id}`).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            const titleAttr = esc(options.titleAttr || '');
+            const safeLabel = esc(item.display || `#${item.id}`);
             const swatch = window.makeSwatchHtml(item.color, item.color_direction, { size: 14 });
             const weightStr = (item.remaining_weight !== undefined && item.remaining_weight !== null)
                 ? `${Math.round(item.remaining_weight)}g`
                 : (item.remaining != null && item.remaining !== '---' ? `${Math.round(item.remaining)}g` : '---');
             const thLine = options.showToolhead && toolhead
-                ? `<div class="text-warning small text-end" style="font-size:var(--fcc-fs-small);">→ ${toolhead}</div>`
+                ? `<div class="text-warning small text-end" style="font-size:var(--fcc-fs-small);">→ ${esc(toolhead)}</div>`
                 : '';
             const printHover = window.labelPrintPress
                 ? `event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: 'spool', display: ${queueDisplay} });`
@@ -449,7 +455,7 @@ const SpoolCardBuilder = {
             const innerBg = `background: linear-gradient(to bottom, rgba(30,30,30,0.95) 0%, rgba(5,5,5,0.15) 100%), ${styles.frame}; border-radius: 5px;`;
             return `
                 <div class="fcc-qs-slot fcc-qs-card fw-bold d-flex flex-column"
-                     data-box="${box}" data-slot="${slot}" data-toolhead="${toolhead}"
+                     data-box="${esc(box)}" data-slot="${esc(slot)}" data-toolhead="${esc(toolhead)}"
                      data-spool-id="${item.id}" data-spool-label="${safeLabel}"
                      tabindex="0" role="button"
                      style="min-width:15rem; max-width:16.25rem; padding:0; cursor:pointer; background: ${styles.frame}; border-radius:6px; border: 1px solid rgba(13,202,240,0.55);"
@@ -458,7 +464,7 @@ const SpoolCardBuilder = {
                     <div style="${innerBg}">
                         <div class="px-2 pt-2 pb-1 ${styles.text}">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <div class="text-warning fw-bold" style="font-size:0.95rem;">Slot ${slot}</div>
+                                <div class="text-warning fw-bold" style="font-size:0.95rem;">Slot ${esc(slot)}</div>
                                 <div class="text-light" style="font-size:var(--fcc-fs-small); opacity:0.75;">#${item.id}</div>
                             </div>
                             <div class="d-flex align-items-center" style="font-size:0.95rem;">
@@ -476,7 +482,7 @@ const SpoolCardBuilder = {
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); openSpoolDetails(${item.id})" title="View Details">🔍</div>
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); typeof openEditWizard !== 'undefined' && openEditWizard(${item.id});" title="Edit Spool">✏️</div>
                             <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="${printHover}" title="${_fccLabelPrintTitle()}">🖨️</div>
-                            <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); typeof ejectSpool !== 'undefined' && ejectSpool(${item.id}, '${box}', false)" title="Eject Spool">⏏️</div>
+                            <div class="fcc-card-action-btn" style="font-size:1.1rem !important;" onclick="event.stopPropagation(); typeof ejectSpool !== 'undefined' && ejectSpool(${item.id}, ${jsArg(box)}, false)" title="Eject Spool">⏏️</div>
                         </div>
                     </div>
                 </div>
@@ -502,14 +508,14 @@ const SpoolCardBuilder = {
 
             // Location badge — mirrors search mode, no SearchEngine offcanvas needed
             if (item.location) {
-                const badgeClick = `event.stopPropagation(); if(window.openManage) window.openManage('${item.location}')`;
+                const badgeClick = `event.stopPropagation(); if(window.openManage) window.openManage(${jsArg(item.location)})`;
                 // 18.1 — UNKNOWN bucket badge (yellow caution, same shape as search mode).
                 if (String(item.location).toUpperCase() === 'UNKNOWN') {
                     locBadgeHTML = this.unknownBadge(item, badgeClick);
                 } else if (item.is_ghost) {
-                    locBadgeHTML = `<span class="badge bg-warning text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 Deployed: ${item.location}${item.slot ? ` (Slot ${item.slot})` : ''}</span>`;
+                    locBadgeHTML = `<span class="badge bg-warning text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 Deployed: ${esc(item.location)}${item.slot ? ` (Slot ${esc(item.slot)})` : ''}</span>`;
                 } else {
-                    locBadgeHTML = `<span class="badge bg-info text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 ${item.location}</span>`;
+                    locBadgeHTML = `<span class="badge bg-info text-dark loc-badge-hover" onclick="${badgeClick}" style="cursor:pointer; font-size: 1.1rem;" title="Jump to Location">📍 ${esc(item.location)}</span>`;
                 }
             } else {
                 locBadgeHTML = `<span class="badge bg-secondary"><i class="bi bi-question-circle"></i> Unassigned</span>`;
@@ -588,7 +594,7 @@ const SpoolCardBuilder = {
                     <div class="d-flex justify-content-between align-items-center mt-auto pt-1 w-100 ps-1">
                          <div class="d-flex flex-column gap-1">
                             ${archivedBadgeHTML}
-                            <div class="fcc-subtext">${isFil ? '' : info.line1.includes('Legacy') ? info.line1.split(' ')[1] : ''}</div>
+                            <div class="fcc-subtext">${!isFil && info.legacy ? `Legacy: ${esc(info.legacy)}` : ''}</div>
                          </div>
                          <div class="fcc-card-metric text-nowrap js-cmd-weight" ${!isFil ? `style="cursor:pointer;" onclick="event.stopPropagation(); if(window.openQuickWeigh) window.openQuickWeigh(${item.id})"` : ''}>
                             ${isFil ? `🧵 ${item.spools_count !== undefined && item.spools_count !== null ? item.spools_count : 0} Spool(s)` : `⚖️ ${(item.remaining_weight !== undefined && item.remaining_weight !== null ? Math.round(item.remaining_weight) + 'g' : (item.remaining != null && item.remaining !== '---' ? Math.round(item.remaining) + 'g' : '---'))}`}

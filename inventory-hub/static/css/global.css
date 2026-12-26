@@ -1396,9 +1396,10 @@ body {
 }
 
 .fcc-subtext {
-    font-size: 0.85rem;
-    color: #aaa;
-    /* On a card's lightest edge: the one look's halo (50.8), its own dimmer grey. */
+    font-size: var(--fcc-fs-small);
+    /* A card's old label number, on its lightest edge: the one look, white in the halo
+       (50.8). Its own grey (#aaa) all but vanished on a light spool (Group 71.1). */
+    color: #fff;
     text-shadow: var(--fcc-text-halo);
 }
 

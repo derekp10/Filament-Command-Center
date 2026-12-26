@@ -243,7 +243,9 @@ def setting(cfg=None):
         except Exception:
             cfg = {}
     raw = cfg.get(LEAVE_SETTING)
-    leave = frozenset(k.strip() for k in raw if isinstance(k, str) and k.strip()) if isinstance(raw, list) else frozenset()
+    # Group 71.4: a kind is a Type, so one kept in another spelling is read as the rows' are.
+    leave = frozenset(filter(None, (locations_db.canonical_type(k) for k in raw if isinstance(k, str)))
+                      ) if isinstance(raw, list) else frozenset()
     return leave, cfg.get(LEAVE_SLOTS_SETTING) is True
 
 

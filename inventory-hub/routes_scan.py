@@ -2377,16 +2377,12 @@ def api_identify_scan():
         # like the Core One IS its own single deploy slot (Type:"Printer",
         # Max Spools "1"). Without this, LOC:CORE1:SLOT:1 scans would 400.
         # Group 53 review (rb-6): the Types are locations_db's, read as the scan
-        # runs (a copy kept here refused a head Type added to TOOLHEAD_TYPES). The
-        # row's Type is compared as the row holds it, untrimmed, as the move engine
-        # compares it (logic._holds_one_spool, its dryer branch): a padded Type is
-        # refused here rather than reaching an engine that would misread it, e.g.
-        # file a spool on a padded head row as a plain place without unloading the
-        # one on it. One trimmed Type read for every door is a follow-up.
-        container_types = locations_db.TOOLHEAD_TYPES | {locations_db.DRYER_BOX_TYPE,
-                                                         locations_db.PRINTER_ROW_TYPE}
+        # runs (a copy kept here refused a head Type added to TOOLHEAD_TYPES). A Type
+        # a hand edit typed another way is the one it is already (Group 71.4: the
+        # loader's rule), here and in the move engine alike.
         tgt_type = tgt_info.get('Type') if tgt_info else None
-        if not tgt_info or tgt_type not in container_types:
+        if not tgt_info or not (locations_db.is_head_or_printer_type(tgt_type)
+                                or tgt_type == locations_db.DRYER_BOX_TYPE):
             found_type = tgt_info.get('Type') if tgt_info else 'missing'
             state.add_log_entry(
                 f"❌ Slot scan target <b>{state.esc(target)}</b> invalid (type={state.esc(found_type)}) — scan dropped",
@@ -2464,8 +2460,7 @@ def api_identify_scan():
         # free, never unseating a spool filed there since the tile was drawn. A
         # blind scan of a slot's label sends nothing: an explicit slot, as
         # always. A single-slot box keeps its own slot-1 rule either way. The
-        # Type as the check above read it, as the row holds it (untrimmed): a
-        # padded box was refused there and never gets here.
+        # Type as the check above read it.
         shown_empty = ((request.json or {}).get('shown_empty') is True
                        and tgt_type == locations_db.DRYER_BOX_TYPE and max_slots > 1)
         slot_kw = {'picked_slot': slot} if shown_empty else {'target_slot': slot}
