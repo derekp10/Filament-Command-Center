@@ -2081,17 +2081,10 @@ def dryer_box_feeds(rows, loc_id):
     return {"slot_targets": bindings_from_row(row), "slot_order": order if order in ('ltr', 'rtl') else 'ltr'}
 
 
-def get_dryer_box_bindings(loc_id):
-    """What each slot of a dryer box feeds: {} when none feeds anything, None when loc_id isn't a
-    Dryer Box, or FCC couldn't read the locations file (load_locations_checked tells them apart)."""
-    box = dryer_box_feeds(load_locations_list(), loc_id)
-    return box and box["slot_targets"]
-
-
-def get_dryer_box_slot_order(loc_id):
-    """The render order of a dryer box's slot grid ('ltr' or 'rtl'); None as get_dryer_box_bindings."""
-    box = dryer_box_feeds(load_locations_list(), loc_id)
-    return box and box["slot_order"]
+def fed_slots(slot_targets):
+    """The slots among `slot_targets` that feed something, as FCC keeps them: {"1": "XL-2"}."""
+    return {str(slot): str(target).strip().upper() for slot, target in slot_targets.items()
+            if target not in (None, '', 'null', 'None')}
 
 
 def set_dryer_box_slot_order(loc_id, order):
@@ -2438,11 +2431,7 @@ def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
         return False, errors, []
 
     # Build the cleaned map up front so we can analyse it for warnings.
-    clean = {}
-    for slot, target in slot_targets.items():
-        if target in (None, '', 'null', 'None'):
-            continue
-        clean[str(slot)] = str(target).strip().upper()
+    clean = fed_slots(slot_targets)
 
     # 1) Same toolhead appearing on multiple slots within this box.
     reverse = {}

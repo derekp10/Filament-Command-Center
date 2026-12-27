@@ -226,6 +226,15 @@ def test_the_last_toolheads_slots_go_as_the_next_one_opens(heads):
     assert page.evaluate(QUICKSWAP) == {"says": f"{UNSLOTTED} 🔗 Link a slot…", "link": True, "slots": []}
 
 
+def test_a_late_answer_draws_no_slots_once_a_place_that_is_no_toolhead_is_open(heads):
+    page = heads
+    _head(page, "RCOI-1", **_holds(57, held="late"))
+    _open(page, BOX)
+    page.evaluate("() => window.__let.late()")
+    page.wait_for_timeout(40)
+    assert page.evaluate(DRAWN) == []
+
+
 def test_the_link_button_keeps_the_keyboard_through_a_refresh(heads):
     page = heads
     _head(page, "RCOI-2")
@@ -266,6 +275,184 @@ def test_a_heartbeats_refresh_that_couldnt_be_read_keeps_what_is_drawn(heads, he
     assert page.evaluate(QUICKSWAP) == drawn
 
 
+DRAWN = "() => Array.from(document.querySelectorAll('#quickswap-grid [data-spool-id]')).map((b) => b.dataset.spoolId)"
+
+
+def _holds(sid, **more):
+    spool = {"id": sid, "display": f"#{sid} Acme", "color": "aa0000", "slot": "1", "location": BOX, "is_ghost": False,
+             "remaining_weight": 500, "details": {"brand": "Acme", "material": "PLA", "color_name": "Red"}}
+    return {"/api/get_contents?ids": {"body": {"read_ok": True, "contents": {BOX: [spool]}}, **more}}
+
+
+def _draw(page, silent, **answers):
+    """RCOI-1's slots asked for: as its window opens and after a change, or by a heartbeat (`silent`)."""
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **answers})
+    page.evaluate("(s) => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-1'), { silent: s })", silent)
+    page.wait_for_timeout(40)
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["then a change", "then a heartbeat"])
+@pytest.mark.parametrize("older", [False, True], ids=["a change", "a heartbeat"])
+def test_an_older_answer_draws_no_slots_over_a_newer_one(heads, older, newer):
+    """The spool that had left the slot came back on its tile, until the next heartbeat."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    _draw(page, older, **_holds(57, held="late"))
+    _draw(page, newer, **_holds(99))
+    assert page.evaluate(DRAWN) == ["99"]
+    page.evaluate("() => window.__let.late()")
+    page.wait_for_timeout(40)
+    assert page.evaluate(DRAWN) == ["99"]
+    _draw(page, older, **_holds(57, held="late"))
+    _draw(page, newer, **{"/api/machine/": {"body": {"toolheads": {}, "printer_pool": []}}})      # its last slot unlinked
+    page.evaluate("() => window.__let.late()")
+    page.wait_for_timeout(40)
+    assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["link"]) == ([], True)
+
+
+def test_an_older_read_that_fails_says_nothing_over_the_slots(heads):
+    """The window's own, given up on after a heartbeat had drawn them: "⚠️ FCC didn't answer" stood
+    over tiles that were right."""
+    page = heads
+    _head(page, "RCOI-1")
+    _draw(page, False, **{"/api/printer_map": "never"})
+    _draw(page, True, **_holds(57))
+    page.wait_for_timeout(150)
+    assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["says"]) == (["57"], "")
+
+
+def test_why_the_slots_couldnt_be_read_stays_when_an_older_answer_comes(heads):
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    _draw(page, False, **_holds(57, held="late"))
+    _draw(page, False, **{"/api/machine/": UNREAD})
+    page.evaluate("() => window.__let.late()")
+    page.wait_for_timeout(40)
+    assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["says"]) == ([], "⚠️ " + UNREAD["body"]["msg"])
+
+
+def test_a_heartbeat_that_couldnt_read_the_slots_holds_up_no_window(heads):
+    """A pin."""
+    page = heads
+    _head(page, "RCOI-1")
+    _draw(page, False, **{**_holds(57), "/api/printer_map": {**RCOI, "held": "map"}})
+    _draw(page, True, **{"/api/machine/": UNREAD})
+    page.evaluate("(a) => { window.__answers = a; window.__let.map(); }", {**GOOD, **FEEDS_IT, **_holds(57)})
+    page.wait_for_timeout(60)
+    assert page.evaluate(DRAWN) == ["57"]
+
+
+@pytest.mark.parametrize("late", ["the window's own", "a heartbeat's"])
+def test_the_tile_the_keyboard_is_on_keeps_it(heads, late):
+    """An answer asked for before the arrows were used drew the grid again under them."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    if late == "the window's own":
+        _draw(page, False, **{**_holds(57), "/api/printer_map": {**RCOI, "held": "late"}})
+        _draw(page, True, **_holds(57))
+    else:
+        _draw(page, True, **_holds(99, held="late"))
+    page.keyboard.press("ArrowRight")
+    on = "() => [document.activeElement.dataset.spoolId, document.querySelectorAll('.fcc-qs-slot.kb-active').length]"
+    assert page.evaluate(on) == ["57", 1]
+    page.evaluate("(a) => { window.__answers = a; window.__let.late(); }", {**GOOD, **FEEDS_IT, **_holds(99)})
+    page.wait_for_timeout(60)
+    assert page.evaluate(on) == ["57", 1]
+    page.evaluate("() => document.activeElement.blur()")
+    _draw(page, True, **_holds(99))
+    assert page.evaluate(DRAWN) == ["99"], "the next heartbeat"
+
+
+# --- "Bind a Slot": every box's slots, to link one to the toolhead or to unlink one ----------------
+
+PICKER_CSS = """.d-flex { display: flex } .flex-column { flex-direction: column } .justify-content-between { justify-content: space-between }
+.align-items-center { align-items: center } .py-2 { padding: 8px 0 } .position-fixed { position: fixed } .top-50 { top: 20% } .start-50 { left: 20% }"""
+BEHIND = """() => { const b = document.createElement('button'); b.id = 'behind';
+    b.style.cssText = 'position:fixed; inset:0; width:100vw; height:100vh; z-index:1;'; window.__behind = 0;
+    ['pointerdown', 'mousedown', 'click'].forEach((t) => b.addEventListener(t, () => { window.__behind += 1; }));
+    document.body.appendChild(b); }"""
+
+
+def _listed(*slots):
+    return {"/api/dryer_boxes/slots": {"body": {"slots": [{"box": BOX, "slot": s, "target": t} for s, t in slots]}}}
+
+
+def _press(page, at, count=1):
+    page.mouse.move(*at)
+    page.mouse.down(click_count=count)
+    page.mouse.up(click_count=count)
+
+
+@pytest.mark.parametrize("press, after, sends", [
+    # FCC lists the slots that feed nothing first, so the list moves under the pointer.
+    ("[data-idx='2'] .fcc-bind-picker-unbind", (("1", None), ("3", None), ("2", "XL-1")), ("3", None)),     # slot 2's Unbind comes there
+    ("[data-idx='1'] .fcc-bind-picker-unbind", (("1", None), ("2", None), ("3", "XL-2")), ("2", None)),     # its own row, which links it
+    ("[data-idx='0'] > div:first-child", (("2", "XL-1"), ("3", "XL-2"), ("1", "RCOI-2")), ("1", "RCOI-2")),          # the list closes
+    ("#fcc-bind-picker-close", (), None),
+], ids=["Unbind, another's comes there", "Unbind, its row stays", "a slot picked", "its ✕"])
+def test_a_double_click_in_the_list_of_slots_changes_one(heads, press, after, sends):
+    """The second press unlinked a slot nobody chose, or linked the one just unlinked, unasked."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", None), ("2", "XL-1"), ("3", "XL-2")))
+    page.add_style_tag(content=PICKER_CSS)
+    page.evaluate(BEHIND)
+    page.evaluate("() => window.openBindSlotPicker()")
+    button = page.locator(press if press.startswith("#") else f".fcc-bind-picker-item{press}")
+    button.wait_for()
+    page.wait_for_timeout(750)
+    b = button.bounding_box()
+    at = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.evaluate("(a) => { window.__answers = a; window.__sent = []; }", {**GOOD, **FEEDS_IT, **_listed(*after)})
+    want = [["PUT", f"/api/dryer_box/Bin%202/bindings/{sends[0]}", {"target": sends[1]}]] if sends else []
+    _press(page, at)
+    page.wait_for_timeout(150)
+    _press(page, at, count=2)
+    page.wait_for_timeout(60)
+    assert (page.evaluate("() => window.__sent"), page.evaluate("() => window.__behind")) == (want, 0)
+    page.wait_for_timeout(600)
+    _press(page, at)
+    page.wait_for_timeout(60)
+    assert len(page.evaluate("() => window.__sent")) + page.evaluate("() => window.__behind") > len(want), "a press of its own, later, is a person's"
+
+
+def test_a_key_on_the_lists_close_button_holds_no_press_of_the_mouse(heads):
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", "XL-1")))
+    page.add_style_tag(content=PICKER_CSS)
+    page.evaluate(BEHIND)
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").wait_for()
+    page.wait_for_timeout(750)
+    at = (5, 5)
+    page.evaluate("() => document.addEventListener('click', (e) => e.stopImmediatePropagation(), { capture: true, once: true })")
+    _press(page, at)                                         # on the page beside the list, which stays open
+    page.locator("#fcc-bind-picker-close").focus()
+    page.keyboard.press("Space")
+    page.locator("#fcc-bind-picker-overlay").wait_for(state="hidden")
+    page.evaluate("() => { window.__behind = 0; }")
+    _press(page, at)
+    assert page.evaluate("() => window.__behind") > 0
+
+
+def test_a_double_click_that_opens_the_list_of_slots_links_none(heads):
+    """The list came up under the pointer between its two presses, and a slot in it takes one press.
+    Its first covers the page here, the worst place it can come up."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", "XL-1")))
+    page.add_style_tag(content=PICKER_CSS + ".fcc-bind-picker-item { position: fixed; inset: 0; z-index: 30000; }")
+    b = page.locator("#quickswap-empty button").bounding_box()
+    at = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    _press(page, at)
+    page.locator(".fcc-bind-picker-item").wait_for()
+    _press(page, at, count=2)
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == []
+    page.wait_for_timeout(700)
+    _press(page, at)
+    page.wait_for_timeout(60)
+    assert len(page.evaluate("() => window.__sent")) == 1
+
+
 @pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES[:3]], ids=[f[0] for f in FAILURES[:3]])
 def test_the_box_slots_to_link_that_couldnt_be_read_are_said(heads, answer, says):
     """Its list said "No matching slots." """
@@ -288,10 +475,10 @@ def test_a_save_answered_once_another_box_is_open_says_nothing_under_it(feeds):
         _open(page, OTHER, **{"PUT bindings": {**said, "held": "save"}, "PUT slot_order": {"status": 400, "body": {"msg": "A made-up order."}}})
         page.evaluate("() => { window.__toasts = []; window.saveFeedsSection(); }")
         assert page.evaluate(STATUS) == "Saving…"
-        _open(page, BOX)
+        _open(page, BOX, **({"Bin%202/bindings": UNREAD} if tone == "error" else {}))
         page.evaluate("() => window.__let.save()")
         page.wait_for_timeout(60)
-        assert page.evaluate(STATUS) == ""
+        assert (page.evaluate(STATUS), page.evaluate(SEEN)["save"]) == ("", tone == "success")
         toasts = page.evaluate("() => window.__toasts")
         assert any(OTHER in str(t) and tone in str(t) for t in toasts), f"nothing said which box it was: {toasts}"
 
@@ -304,6 +491,71 @@ def test_a_save_fcc_never_answers_is_given_up_on(feeds, what):
     page.evaluate("() => window.saveFeedsSection()")
     page.wait_for_function("() => document.getElementById('feeds-status').innerText.includes(\"FCC didn't answer\")", timeout=3000)
     page.wait_for_function("() => window.__sent.some((s) => s[1].endsWith('/slot_order'))", timeout=3000)
+    page.wait_for_function("() => !document.getElementById('feeds-save-btn').disabled", timeout=3000)
+    assert "Save again to send" in page.evaluate(STATUS)
+
+
+@pytest.mark.parametrize("what", ["PUT bindings", "PUT slot_order"])
+def test_a_save_fcc_never_answered_with_another_box_open_says_where_to_look(feeds, what):
+    """"Save again to send them again": opened again, the box shows the feeds FCC has, and that is what
+    a Save sends."""
+    page = feeds
+    _open(page, OTHER, **{what: "never"})
+    page.evaluate("() => { window.__toasts = []; window.saveFeedsSection(); }")
+    _open(page, BOX, **{what: "never"})
+    page.wait_for_function("() => window.__toasts.some((t) => t.msg.includes(\"FCC didn't answer\"))", timeout=3000)
+    said = " ".join(t["msg"] for t in page.evaluate("() => window.__toasts"))
+    assert f"Open {OTHER}'s Feeds to see what FCC has." in said and "Save again" not in said, said
+
+
+@pytest.mark.parametrize("held", ["PUT bindings", "PUT slot_order"])
+def test_the_same_box_opened_again_while_its_save_is_out_waits_for_it(feeds, held):
+    """Its label scanned again, say. Its feeds were read before the Save had landed and drawn as they
+    were, "✅ Saved" came under them, and the next Save wrote the old ones back."""
+    page = feeds
+    _open(page, BOX, **{held: {"body": {"slot_targets": {"1": "XL-2"}, "warnings": [], "order": "rtl"}, "held": "save"}})
+    page.evaluate("() => { window.__toasts = []; window.saveFeedsSection(); }")
+    page.wait_for_timeout(30)
+    page.evaluate("(id) => { window.__got = []; window.openManage(id); }", BOX)
+    page.wait_for_timeout(60)
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"], seen["save"], seen["rows"]) == ([], False, "Reading Bin 2's feeds…"), seen
+    assert not [u for u in page.evaluate("() => window.__got") if u.endswith("/bindings")], "read before its Save was answered"
+    saved = {"body": {"slot_targets": {"1": "XL-2"}, "slot_order": "ltr"}}
+    page.evaluate("(a) => { window.__answers = a; window.__let.save(); }", {**GOOD, "Bin%202/bindings": saved})
+    page.wait_for_function("() => document.querySelectorAll('#feeds-rows select.feeds-select').length === 4", timeout=3000)
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"], seen["order"], seen["save"], page.evaluate(STATUS)) == (["XL-2", "", "", ""], "ltr", True, ""), seen
+    assert any(f"Saved feeds for {BOX}" in t["msg"] for t in page.evaluate("() => window.__toasts"))
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["the keyboard on Save", "moved on meanwhile"])
+def test_a_box_has_one_save_out_at_a_time(feeds, moved):
+    """Two could land in either order. Another box's is its own."""
+    page = feeds
+    _open(page, BOX, **{"PUT bindings": {"body": {"slot_targets": {"1": "XL-4"}, "warnings": []}, "held": "save"}})
+    _show(page)
+    page.locator("#feeds-save-btn").focus()
+    page.keyboard.press("Enter")
+    assert page.locator("#feeds-save-btn").is_disabled() and page.evaluate(STATUS) == "Saving…"
+    assert [s[1] for s in _save(page)] == ["/api/dryer_box/Bin%202/bindings"], "a second one went out"
+    if moved:
+        page.locator("#feeds-rows .feeds-combo-input").nth(1).focus()
+    page.evaluate("() => window.__let.save()")
+    page.wait_for_function("() => !document.getElementById('feeds-save-btn').disabled", timeout=3000)
+    assert page.evaluate(STATUS) == "✅ Saved 1 binding(s)"
+    assert page.evaluate("() => document.activeElement.id || document.activeElement.dataset.slot") == ("2" if moved else "feeds-save-btn")
+    assert [s[1] for s in _save(page)] == ["/api/dryer_box/Bin%202/slot_order", "/api/dryer_box/Bin%202/bindings"]
+
+
+def test_a_save_that_is_out_holds_up_no_other_boxs(feeds):
+    page = feeds
+    _open(page, BOX, **{"PUT bindings": {"body": {"slot_targets": {}}, "held": "save"}})
+    page.evaluate("() => window.saveFeedsSection()")
+    _open(page, OTHER)
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"], seen["save"]) == (["XL-1", "XL-2", "XL-3", "XL-5"], True), seen
+    assert [s[1] for s in _save(page)][1:] == ["/api/dryer_box/PM-DB-XL-L/bindings", "/api/dryer_box/PM-DB-XL-L/slot_order"]
 
 
 @pytest.mark.parametrize("answer, says", [({"status": 502, "body": {"error": "locations_unread", "msg": "Couldn't read it, made up."}}, "Couldn't read it, made up."),
@@ -367,6 +619,18 @@ def test_a_feed_to_a_toolhead_no_printer_has_is_shown_and_sent_as_it_is(feeds, s
     page.keyboard.type("xl-2")
     page.keyboard.press("Enter")
     assert page.evaluate(SEEN)["slots"] == ["XL-4", "XL-2", "", ""]
+
+
+def test_a_fed_slot_past_the_boxs_count_is_shown_and_kept(feeds):
+    """Its Max Spools raised in another browser, or lowered under a slot that feeds something: only
+    as many slots as the page counted were drawn, and a Save, which sends those, cleared the rest."""
+    page = feeds
+    odd = "<b>7</b>"                                         # a hand edit
+    fed = {"1": "XL-4", "6": None, "11": "XL-1", "5": "PRINTER:XL", odd: "XL-2"}
+    _open(page, BOX, **{"Bin%202/bindings": {"body": {"slot_targets": fed, "slot_order": "ltr"}}})
+    assert page.evaluate(SEEN)["slots"] == ["XL-4", "", "", "", "PRINTER:XL", "XL-1", "XL-2"]
+    assert page.locator("#feeds-rows .badge").all_text_contents() == [f"Slot {n}" for n in (1, 2, 3, 4, 5, 11, odd)]
+    assert _save(page)[0][2] == {"slot_targets": {"1": "XL-4", "2": None, "3": None, "4": None, "5": "PRINTER:XL", "11": "XL-1", odd: "XL-2"}}
 
 
 def test_a_places_id_and_fccs_words_are_text(feeds):
@@ -451,6 +715,15 @@ def _boxes(page):
     return page.locator("#feeds-rows .feeds-combo-input")
 
 
+def test_escape_keeps_the_toolhead_whatever_was_typed(feeds):
+    """A pin."""
+    page = feeds
+    _boxes(page).nth(0).click()
+    page.keyboard.type("xl-2")
+    page.keyboard.press("Escape")
+    assert (page.evaluate(SEEN)["slots"][0], page.evaluate(SEEN)["boxes"][0], _lists(page)) == ("XL-4", "XL-4 — Toolhead 4 on XL", [False] * 4)
+
+
 def _lists(page):
     return page.evaluate("() => Array.from(document.querySelectorAll('#feeds-rows .feeds-combo-list')).map((l) => l.getClientRects().length > 0)")
 
@@ -471,7 +744,7 @@ def test_what_is_typed_after_a_click_takes_the_place_of_the_boxs_words(feeds):
     assert page.evaluate(SEEN)["slots"][0] == "XL-2"
 
 
-@pytest.mark.parametrize("did, slot", [("typed", "XL-2"), ("arrows", "XL-1"), ("looked", "XL-4"), ("typed nothing it has", "XL-4"),
+@pytest.mark.parametrize("did, slot", [("typed", "XL-2"), ("arrows", "XL-1"), ("typed after an arrow", "XL-2"), ("looked", "XL-4"), ("typed nothing it has", "XL-4"),
                                       ("typed what several have", "XL-4"), ("emptied", "XL-4"), ("mouse", "XL-4")])
 def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds, did, slot):
     """Its list stayed open over the next box, and what was typed was lost. What names several
@@ -487,6 +760,9 @@ def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds,
     elif did == "arrows":
         page.keyboard.press("ArrowDown")
         page.keyboard.press("ArrowDown")
+    elif did == "typed after an arrow":                      # the list is drawn again: its lit row is gone
+        page.keyboard.press("ArrowDown")
+        page.keyboard.type("xl-2")
     elif did == "typed nothing it has":
         page.keyboard.type("zzz")
     elif did == "typed what several have":
@@ -503,6 +779,27 @@ def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds,
     assert boxes.nth(0).input_value() == f"{slot} — Toolhead {slot[-1]} on XL"
     assert _lists(page) == [False, True, False, False], "the first box's list is still open"
     assert page.evaluate("() => document.activeElement.dataset.slot") == "2"
+
+
+ALIKE = {"XL": [{"location_id": f"XL-{n + 1}", "position": n} for n in range(10)], "A": [{"location_id": "AXL-2", "position": 0}],
+         "Solo": [{"location_id": "SOLO", "position": 0}]}
+
+
+@pytest.mark.parametrize("leave", ["Enter", "Tab", "Save"])
+@pytest.mark.parametrize("typed", ["xl-1", "solo", "xl-2 "], ids=["XL-10 is there", "its printer's pool is there", "AXL-2 comes first"])
+def test_a_toolheads_whole_id_names_it_alone(feeds, typed, leave):
+    """Others hold it in their name, so it counted as several: the slot kept the toolhead it had, and
+    Save said "✅ Saved". Enter took the first of them (a pin where that is the one typed)."""
+    page = feeds
+    _open(page, BOX, **{"/api/printer_map": {"body": {"printers": ALIKE}}})
+    _show(page)
+    page.locator("#feeds-rows .feeds-combo-input").nth(0).click()
+    page.keyboard.type(typed)
+    if leave == "Save":
+        page.locator("#feeds-save-btn").click()
+    else:
+        page.keyboard.press(leave)
+    assert page.evaluate(SEEN)["slots"][0] == typed.strip().upper()
 
 
 def test_a_click_with_words_selected_leaves_the_selection(feeds):
