@@ -977,7 +977,8 @@ def test_manage_read_notice_has_no_gray_on_gray_text(page: Page, open_manage_mod
 @pytest.mark.usefixtures("require_server")
 def test_the_feeds_read_notice_is_readable(page: Page, open_manage_modal, assert_contrast):
     """A dryer box whose feeds FCC couldn't read says why, with ↻ Try again, where its slots would
-    be. Read-only: the read is answered in the page."""
+    be. Read-only: the read is answered in the page. The slot order's two buttons beside it are
+    off then, and drawn dimmed as any control that is off (Bootstrap's 0.65)."""
     import conftest
 
     page.route(f"**/api/dryer_box/{TEST_BOX}/bindings", lambda route: route.fulfill(
@@ -987,9 +988,11 @@ def test_the_feeds_read_notice_is_readable(page: Page, open_manage_modal, assert
     page.locator("#feeds-toggle-btn").click()
     notice = page.locator("#feeds-rows .fcc-feeds-unread")
     expect(notice.get_by_role("button", name="Try again")).to_be_visible(timeout=8000)
-    seen = " ".join(o["text"] for o in conftest.contrast_offenders(page.locator("#feeds-body"), min_ratio=100))
+    rows = page.locator("#feeds-rows")
+    seen = " ".join(o["text"] for o in conftest.contrast_offenders(rows, min_ratio=100))
     assert "Couldn't read the locations file" in seen and "Try again" in seen, f"the notice isn't scored: {seen}"
-    assert_contrast(page.locator("#feeds-body"))
+    assert_contrast(rows)
+    expect(page.locator("#feeds-body input[type=radio]:enabled")).to_have_count(0)
 
 
 @pytest.mark.usefixtures("require_server")
