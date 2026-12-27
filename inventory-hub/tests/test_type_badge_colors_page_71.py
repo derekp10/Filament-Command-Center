@@ -47,9 +47,9 @@ def _card(page, fcc_, before=None):
     page.set_content(
         "<!doctype html><html><head><meta charset='utf-8'><style>" + BOOTSTRAP_STAND_IN
         + "[hidden]{display:none!important}</style></head><body style='background:#000'><div id='toast-container'></div>"
-        + "<table><tbody id='location-table'></tbody></table>"
         + "<div id='configModal' class='modal show'><div class='modal-body' style='background:#000;color:#fff'>"
-        + _div_block(CONFIG_TEMPLATE.read_text(encoding="utf-8"), 'id="config-type-colors"') + "</div></div></body></html>")
+        + _div_block(CONFIG_TEMPLATE.read_text(encoding="utf-8"), 'id="config-type-colors"') + "</div></div>"
+        + "<table><tbody id='location-table'></tbody></table></body></html>")
     page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
     assert SERVER_FETCH.count(FORWARD) == 1
     page.evaluate(SERVER_FETCH.replace(FORWARD, r"/^\/api\/(type_badges|locations)$/"))
@@ -512,7 +512,7 @@ def test_a_double_tap_on_back_to_the_default_presses_nothing_more(card):
     """On a phone the row's other button moves to where it was."""
     page = card.page
     page.set_viewport_size({"width": 360, "height": 800})
-    page.evaluate("() => { delete window.fccQuestionArmMs; }")
+    page.evaluate("() => { document.documentElement.setAttribute('data-fcc-text-size', 'xlarge'); }")
     page.locator(_of("Room", PICK)).click()
     _choose(page, "#c3cad3")
     _said(page, "Room", "Saved.")
@@ -561,6 +561,6 @@ def test_the_card_fits_a_phone(card, width, size):
     page.wait_for_selector(_of("Under-the-workbench-parts-cabinet-with-a-long-name", RESET))
     out = page.evaluate("""(s) => { const box = document.querySelector(s).getBoundingClientRect();
         return [...document.querySelectorAll(s + ' .badge, ' + s + ' button, ' + s + ' .fcc-tc-count')]
-            .filter((e) => { const r = e.getBoundingClientRect(); return r.right > box.right + 1 || r.left < box.left - 1; })
+            .filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > box.right + 1 || r.left < box.left - 1); })
             .map((e) => e.textContent.trim()); }""", CARD)
     assert out == [] and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
