@@ -8,13 +8,14 @@ FCC keeps track of Derek's 3D-printer filament: which spool is where, what each 
 
 | Working on | Read `.claude/rules/…` | Its code |
 |---|---|---|
-| Dev's set-up, its copy of prod's data, a deploy, a script run by hand | `dev-and-prod.md` | `docker-compose.yml`, `prod_guard.py`, `update.sh`, `setup-and-rebuild/`, `utilities/` |
+| Dev's set-up, its copy of prod's data, a deploy and what it says, a script run by hand | `dev-and-prod.md` | `docker-compose.yml`, `prod_guard.py`, `update.sh`, `setup-and-rebuild/`, `utilities/` |
 | Writing, running or mending tests | `testing.md` | `tests/`, `conftest.py` |
 | One of the five source checks (canaries), when it is red or watches what you add | `testing-canaries.md` | their five test files |
-| Moving a spool from the page: a question, the slot picker, a scanned place; a location's Type and badge | `moves.md` | `slot_picker.js`, `inv_cmd.js`, `placement.py`, `inv_core.js` |
+| Moving a spool from the page: a question, the slot picker, a scanned place | `moves.md` | `slot_picker.js`, `inv_cmd.js`, `placement.py`, `routes_scan.py`, `inv_core.js` |
 | What a move, an eject, Return or Undo writes | `moves-and-undo-writes.md` | `logic.py`, `routes_bindings.py` |
+| The location list and its editor: an ID, a Type, a badge; the locations file; deleting a location | `locations.md` | `locations_db.py`, `routes_locations.py`, `inv_loc_mgr.js`, `type_badges.py`, `inv_type_colors.js` |
 | Dryer boxes, what a slot feeds, the Quick-Swap grid | `boxes-and-feeds.md` | `locations_db.py`, `routes_bindings.py`, `inv_loc_mgr.js`, `inv_quickswap.js` |
-| An audit's rules, Done, Unknown and lost spools | `audit.md` | `logic.py`, `routes_scan.py`, `inv_lost_archive.js` |
+| An audit's rules, Done, its Undo, Unknown and lost spools | `audit.md` | `logic.py`, `routes_scan.py`, `inv_lost_archive.js` |
 | The audit's panel, Find a spool, its report | `audit-page.md` | `inv_cmd.js`, `inv_audit_find.js` |
 | Weighing, archiving, refilling, `/api/spool/update` | `weigh-and-archive.md` | `routes_inventory.py`, `archive_takeoff.py`, `weigh_stamps.py`, `inv_weigh_out.js` |
 | A box a weight is typed into | `weight-boxes.md` | `weight_entry.js`, `weight_utils.js`, `empty_weight_field.js` |
@@ -22,26 +23,27 @@ FCC keeps track of Derek's 3D-printer filament: which spool is where, what each 
 | What Edit Spool saves | `edit-spool-save.md` | `routes_inventory.py`, `inv_wizard.js` |
 | Prusament QR codes and values, filament densities | `prusament.md` | `routes_scan.py`, `external_parsers.py`, `density_table.py`, `inv_wizard.js` |
 | Manufacturers (Spoolman's vendors) | `manufacturers.md` | `inv_vendor_merge.js`, `routes_locations.py`, `routes_inventory.py` |
-| Labels, the print queue, "needs a new label" | `labels-and-print-queue.md` | `labels_csv.py`, `label_sets.py`, `print_queue_store.py`, `inv_queue.js`, `inv_print_queue.js`, `inv_place_labels.js`, `inv_backlog.js` |
+| What a label says, "needs a new label" and the Label Backlog, the CSV files, a 🖨️ button on any window | `labels.md` | `labels_csv.py`, `routes_print_queue.py`, `inv_backlog.js`, `inv_queue.js` |
+| The print queue and its window, a place's labels | `print-queue.md` | `print_queue_store.py`, `label_sets.py`, `inv_print_queue.js`, `inv_place_labels.js`, `inv_label_sets.js` |
 | Print jobs, drawing a label, the printer's own commands | `label-printing.md` | `label_jobs.py`, `routes_label_jobs.py`, `label_render.py`, `label_raster.py`, `inv_label_print.js` |
 | The label helper on the PC | `label-helper.md` | `label_helper/`, `label_helper_files.py` |
-| What a print is charged; watching the printers | `print-charges.md` | `print_deduct.py`, `print_monitor.py`, `prusalink_api.py`, `bgcode_decode.py` |
+| What a print is charged, how a cancelled one is measured, a toolhead's Position; watching the printers | `print-charges.md` | `print_deduct.py`, `print_monitor.py`, `prusalink_api.py`, `bgcode_decode.py` |
 | The 🛑 print review card | `print-review-card.md` | `cancel_review.js`, `print_deduct.py` |
 | Any write to Spoolman | `spoolman-writes.md`, and the write's own section (below) | `spoolman_api.py` |
 | FCC's extra fields in Spoolman, attribute tags | `spoolman-fields.md` | `setup_fields.py`, `attr_migration.py`, `routes_config_attrs.py` |
 | Low stock | `low-stock.md` | `stock_report.py`, `inv_stock.js` |
 | A window, question or confirm; a double click | `overlays-and-questions.md` | `overlay_mount.js`, `inv_core.js` |
-| A key, a scan, a shortcut, a window's help, a QR code on the screen | `keys-scanner-and-help.md` | `scripts.html`, `shortcuts_registry.js`, `help_texts.js` |
+| A key, a scan, a shortcut, a window's help, a QR code on the screen, the README and its pictures | `keys-scanner-and-help.md` | `scripts.html`, `shortcuts_registry.js`, `help_texts.js` |
 | Colors, contrast, text sizes, the title bar, Printer Status, a browser's own setting | `look-and-text.md` | `global.css`, `inv_printer_status.js`, `titlebar_fit.js`, `text_size.js` |
 | A toast, an Activity Log line, a read that can fail, outside text on the page | `log-toasts-and-reads.md` | `state.py`, `ui_builder.js`, `inv_core.js` |
-| A new backend module or route, FCC's start | `modules.md` | `app.py`, `startup_migrations.py`, `routes_state_pulse.py` |
+| A new backend module, route, stored file or library; a setting every browser shares (`config.json`); FCC's start | `modules.md` | `app.py`, `startup_migrations.py`, `routes_state_pulse.py`, `config_schema.py`, `config_loader.py` |
 
 Most tasks touch two to four of these. `grep -n "^## " .claude/rules/*.md` lists every section, and `grep -n "^## Writes:" .claude/rules/*.md` every write FCC makes to Spoolman. A file also loads by itself when its code is opened with the Read tool, but not through `cd … && sed`, a pipe or a search, nor in another checkout: don't count on it.
 
 ## Never
 
 - **Prod:** never write to it, and read it only on Derek's word. Prod's Spoolman is port 7912, dev's is 7913; prod's FCC dashboard is never opened. `main` is what prod runs: merge to it, or push it, only on his word for that release.
-- **Real data:** the repo is public. Nothing from `.captures/`, `setup-and-rebuild/seeds/local/`, `inventory-hub/data/`, `config.json` or `locations.json` is committed, nor a printer's login or key.
+- **Real data:** the repo is public. Nothing from `.captures/`, `setup-and-rebuild/seeds/local/`, `inventory-hub/data/`, `config.json` or `locations.json` is committed, nor a printer's login or key, nor a picture that shows his inventory or Settings: dev's page does. The README's pictures come from `docs/readme-demo/`.
 - **Tests:** a plain `pytest` run writes to dev's real inventory. Work with `--offline`. `--reset-dev` only after asking him.
 - **A field of Spoolman's** is never deleted or rebuilt (`force_reset`) lightly: it wipes that value on every record (`spoolman-fields.md`).
 - **The label helper** really runs on this PC: whatever starts it, or its set-up, sets both `FCC_LABEL_HELPER_UNSEEN=1` and `FCC_LABEL_HELPER_ROOT` (`label-helper.md`).
@@ -65,17 +67,20 @@ Most tasks touch two to four of these. `grep -n "^## " .claude/rules/*.md` lists
 ## Rules that hold everywhere
 
 **The backend**
-- Modules lie flat in `inventory-hub/`; `app.py` only puts them together. Call another module's function by its module (`spoolman_api.update_spool(...)`), never `from spoolman_api import …`: tests replace it there. Nothing starts a thread at import. A route added or removed changes `tests/test_route_table_pin.py`.
-- **Every write to Spoolman goes through `spoolman_api`'s helpers.** An extra is merged by them, never sent by hand; it is cleared with `DELETE_EXTRA_SENTINEL`, never by leaving it out. A refused write is said, in `spoolman_api.refusal_words`. A write whose answer was lost may have landed: read it back before calling it failed. A new write is registered in `tests/test_spoolman_write_sites.py` and gets a "Writes:" section in its topic's file.
-- **Read strictly before writing.** A read that failed is "couldn't read", never empty, None or 0, on the page as in the backend.
+- Modules lie flat in `inventory-hub/`; `app.py` only puts them together. Call another module's function by its module (`spoolman_api.update_spool(...)`), never `from spoolman_api import …`: tests replace it there. Nothing starts a thread at import. A route added or removed changes `tests/test_route_table_pin.py`; a file FCC keeps in `data/` takes its folder from `FCC_DATA_DIR`.
+- **Every write to Spoolman goes through `spoolman_api`'s helpers.** An extra is merged by them, never sent by hand; it is cleared with `DELETE_EXTRA_SENTINEL`, never by leaving it out. A refused write is said, in `spoolman_api.refusal_words`. A write whose answer was lost may have landed: read it back before calling it failed. A new write is registered in `tests/test_spoolman_write_sites.py` and gets a "Writes:" section in its topic's file. One that changes a spool's weight holds the spool's lock, and archives it at 0 g: `weigh-and-archive.md` first.
+- **Read strictly before writing.** A read that failed is "couldn't read", never empty, None or 0, on the page as in the backend. `get_all_spools()`, `get_spools_at_location()` and `load_locations_list()` answer `[]` for one: `spoolman-writes.md` names the strict ones, and what Spoolman does that you wouldn't expect.
 - An Activity Log message is HTML: outside text in it goes through `state.esc(...)`.
-- One slot holds one spool. A spool is never taken off a printing toolhead, nor loaded over another, unless the person was asked.
+- **One slot holds one spool.** A spool's place changes only through `logic.py`'s moves. A move takes no spool off a printing toolhead, and loads no box slot's toolhead over a spool from elsewhere, unless the person was asked; on an idle printer a toolhead's own label does swap them.
+- A place's list of spools also holds the ones loaded from it onto a toolhead (`is_ghost`) and the ones in places inside it. A write over a place takes only those whose own `location` it is.
 
 **The page**
-- A window over another goes through `window.mountOverlay()`, never a `Swal.fire()` inside a Swal; `#confirmModal`, `#safetyModal` and `#actionModal` only through `requestConfirmation`, `promptSafety` and `promptAction`.
-- **A scanner is a keyboard.** Before acting on an Enter ask `window.enterIsAScan()`, before taking a character `window.scanIsArriving()`; a box a label may be scanned into has `installFieldScanCapture`.
-- **A double click's second press** lands on what a closing window uncovers: a button that closes its own window uses `window.fccClosingClick`, and a question's yes waits (`window.armedClick`).
+- A window over another goes through `window.mountOverlay()`, never a `Swal.fire()` inside a Swal; `#confirmModal`, `#safetyModal` and `#actionModal` only through `requestConfirmation`, `promptSafety` and `promptAction`. A question holds scans while it is up (`window.fccHoldScans`), or closes for one.
+- **A scanner is a keyboard.** Before acting on an Enter ask `window.enterIsAScan()`, before taking a character `window.scanIsArriving()`; a box a label may be scanned into has `installFieldScanCapture`, a box for a weight the class `fcc-weight-box` instead.
+- **A double click's second press** lands on what a closing window uncovers: a button that closes its own window uses `window.fccClosingClick`, and a question's yes waits (`window.armedClick`). A window that opens on a button that prints or writes ignores the key that opened it (`window.fccQuietKey`).
 - Outside text goes into HTML through `window.escHtml`, and into an inline handler through `SpoolCardBuilder.jsArg`.
+- **A form sends only what the person changed,** and a clear only for a box they emptied. A save with no answer says FCC can't tell, never "not saved".
+- A spool's QR on the screen is `window.fccSpoolCardQr(id)`, never `ID:<id>`: that says its printed label was read.
 - Every scan's outcome is said in a toast and in the Activity Log. An error's toast stays 7 seconds.
 - What the server keeps, a window shows as the server has it, and an older answer never paints over a newer one.
 
@@ -111,9 +116,9 @@ credits exist but are a **last resort** — propose and discuss, never assume.
 Tasks from `Feature-Buglist.md` are organized into batched working groups for efficient execution. Each group bundles related items that share code surfaces.
 
 - **Index:** `docs/agent_docs/working-groups.md` — status table, recommended order, usage instructions.
-- **Task files:** `docs/agent_docs/tasks/01-*.md` through `11-*.md` — self-contained specs per group.
+- **Task files:** `docs/agent_docs/tasks/<number>-*.md` — self-contained specs per group.
 - **Commands:** `/project:work-group <N>` to start a group, `/project:finish-group` to wrap up, `/project:refresh-groups` to re-analyze the buglist after adding new items.
-- **Reviews work from `docs/agent_docs/review-checklist.md`** (2026-11-03): the lenses that found real bugs in Groups 50, 57, 58 and 61, so a review from a new chat starts with them. They are: a scanner is a keyboard; a double click's second press; stacked overlays; real runs and old-code proofs; honest reads and writes; ordering and staleness; spools and places; what a person reads; a program on a person's PC. Add a lens there when a review finds a new class of bug.
+- **Reviews work from `docs/agent_docs/review-checklist.md`** (2026-11-03): the lenses that found real bugs in Groups 50, 57, 58 and 61, so a review from a new chat starts with them. They are: a scanner is a keyboard; a double click's second press; stacked overlays; real runs and old-code proofs; honest reads and writes; ordering and staleness; spools and places; what a person reads; the repo's own rules; a program on a person's PC. Add a lens there when a review finds a new class of bug.
 - **Branches: delete at merge (Derek, 2026-10-29).** Whatever merges a branch into `dev` (a group, a bundle, a fix, a hotfix's forward-merge, a sub-branch into its group's branch) deletes it in the same step, here and on GitHub, where it was pushed as a backup: `git push origin dev` first, then `git branch -d <name>` and `git push origin --delete <name>`, each name written out in the command (auto mode refuses a delete whose names it can't see, such as names read from a file). Nothing else is recorded: the merge keeps the branch's commits (`git branch <name> <sha>` brings one back). A branch kept unmerged gets one line under "Branches kept" in `docs/agent_docs/working-groups.md` (why, and until when), and the commit that takes the line out says why it went. `/project:work-group` starts by deleting any work branch that `git branch --merged dev` or `git branch -r --merged origin/dev` still lists. Derek: *"We should probably try and stay more on top of cleaning up git and local when we are done with a branch. So we don't end up spending large amount of time and tokens researching if anything is unresolved"* (35 merged branches had piled up by 2026-10-29, and checking them took two agents).
 
 ### ⏸️ The PENDING DEREK section — always surface it

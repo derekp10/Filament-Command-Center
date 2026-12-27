@@ -1,6 +1,7 @@
 ---
 paths:
   - "inventory-hub/placement.py"
+  - "inventory-hub/routes_scan.py"
   - "inventory-hub/static/js/modules/slot_picker.js"
   - "inventory-hub/static/js/modules/inv_cmd.js"
 ---
@@ -48,7 +49,7 @@ It refuses to open over another `mountOverlay`, an audit, a gating dialog or a b
 
 Its `opts.origin` names the move for Undo (default `'buffer'`, whose Undo puts the spools back at the TOP of the scan buffer, so a door placing spools that were never buffered names itself: the wizard's loop sends `'wizard_create'`), and `doAssign(…, {pickedSlot})` sends a slot as `picked_slot`, taken only while free, never an Overwrite (Group 40 review). New picker doors (40.4–40.7) use this contract, never their own Swap / Overwrite.
 
-## Every door places through one flow; one toolhead test; Types and their badges
+## Every door places through one flow; one toolhead test
 
 **Every door that names a multi-slot box or a Printer row that isn't its own toolhead places through ONE flow (Groups 40.4 / 40.5).**
 
@@ -58,13 +59,9 @@ In printer mode a Printer Pool slot is a box slot (the same `send`, Swap / Overw
 
 Cancel on any question steps back to the picker; Escape there ends it, and so does its host closing (every dialog in the flow settles on it: "Record it as coming from…" used to leave the loop locked until a reload, Group 40 review). The browser's classifiers mirror the server's: `window.isPrinterRowNotHead` (locations_db.is_printer_row_not_head: no Printer row's `toolheads[]` lists it), `window.isMultiSlotBox`, `window.isSingleSlotBox` (inv_core.js). So does the head-Type test (Group 53.1): `window.TOOLHEAD_TYPES` is the page's one copy of `locations_db.TOOLHEAD_TYPES`, and `window.isToolheadType(type)` and `window.isHeadOrPrinterType(type)` (a head Type, or `Printer`) are the page's only head-Type tests (exactly one of the list, so a custom "Toolbox" or "MMU Buffer" is no head; `locations_db.TOOLHEAD_TYPES` is the backend's only list), and `window.isOneSpoolHeadRow(row)` (a row that holds one spool because it is a head) is what eject mode and the "two spools on one head" banner share; the empty-buffer location scan has a rule of its own (`_quickPickItem`, inv_cmd.js).
 
-**A row's Type is read by one rule, once (Group 71.4):** `locations_db.canonical_type` runs as the locations file is loaded and as a location is saved (spacing and case aside, a Type FCC knows, `KNOWN_TYPES`, is that Type; any other stays the person's own), so a reader may compare a Type exactly and need not tidy it (some 65 older ones still do, which changes nothing); a new source of rows goes through it (`tests/test_type_rule_71.py`). A toolhead its printer doesn't list says so at each Save of it (`register_toolhead_on_printer`; `join=False` adds none). Call them when the code runs, never while a module loads.
+Call them when the code runs, never while a module loads.
 
-**A Type's badge is `window.typeBadgeLook(type, picked)` (inv_core.js) wherever one is drawn, through `typeBadgeHtml` (Group 71.5; Derek, 2026-12-26):** a toolhead wears a dark shade of its printer's purple (in the printer's own they "kind of like read as printers"), and a Type a person made up is grey, whatever words are in it. `picked` is the row's `TypeColor`, a color picked in ⚙️ Settings' 🎨 Location badge colors (`inv_type_colors.js`, `type_badges.py`), saved as the browser's color box closes, for every browser; its words' color and its edge are worked out from it, 4.5:1 at least. Of the starting colors only the purples changed (his pick: "I like the way it is right now"). The card's rows are changed in place and nothing in them moves as a color is saved, because the press on another row's button is what closes the open color box: a list drawn again between that press and its release loses the click.
-
-So a row says how its save went in two words with room kept for them ("Saved.", "Not saved.", "No answer."; the toast says why), and the notice of a list FCC couldn't read is under the rows; a save with no answer is looked up before it is called anything. The page never hears the keys typed in the browser's color box but the release of the Enter that closes it: for 700 ms after one, an Enter or a Space presses no button of the card, or a double Enter (or a scanner's CR LF) opened the box again and the next scan went into it (`tests/test_type_badge_71.py`, `tests/test_type_badge_colors_page_71.py`). A line that must name a head Type for something else (the MMU grid, the Type dropdown's entries) ends `// toolhead-type-ok: <why>`, and `tests/test_toolhead_types_one_list.py` fails on another quoted copy of a head Type, or its words in a regex, a words list, a string joining them with `|` or split into a list where it is written, or a test call, in the page's scripts.
-
-An empty-buffer location scan (item F; Derek's answer 8) grabs only a one-spool place's own DIRECT spool (a toolhead, a printer that is its own head, a Max 1 row), except that a single-slot dryer box grabs its spool even while it is loaded on a head; printers, rooms, sections and rows open their view.
+A line that must name a head Type for something else (the MMU grid, the Type dropdown's entries) ends `// toolhead-type-ok: <why>`, and `tests/test_toolhead_types_one_list.py` fails on another quoted copy of a head Type, or its words in a regex, a words list, a string joining them with `|` or split into a list where it is written, or a test call, in the page's scripts. An empty-buffer location scan (item F; Derek's answer 8) grabs only a one-spool place's own DIRECT spool (a toolhead, a printer that is its own head, a Max 1 row), except that a single-slot dryer box grabs its spool even while it is loaded on a head; printers, rooms, sections and rows open their view.
 
 ## A move sends what its screen showed
 

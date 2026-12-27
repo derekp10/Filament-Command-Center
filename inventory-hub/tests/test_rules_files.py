@@ -71,6 +71,20 @@ def test_a_rules_file_waits_for_its_code(path, tracked):
         assert any(f.startswith(start) if start else f == glob for f in tracked), f"{path.name}: paths: {glob} is no file of the repo's."
 
 
+@pytest.mark.parametrize("path", [CLAUDE_MD, *RULES], ids=["CLAUDE.md", *NAMES])
+def test_its_pointers_lead_somewhere(path, tracked):
+    """The files send a reader to one another: a file that is named is there, and so is a section named as
+    "The section" in `file.md`, or as "The section" below. (Seen when this one was split: "the row above", with the
+    row in another file.)"""
+    text, known = _text(path), {f.split("/")[-1] for f in tracked} | set(NAMES)
+    gone = sorted({n for n in re.findall(r"(?<![\w/.<>-])([a-z][a-z-]*\.md)\b", text) if n not in known})
+    assert not gone, f"{path.name} names files that aren't there: {gone}. Were they renamed?"
+    named = re.findall(r'"([^"\n]{3,90})"(?: in `([a-z-]+\.md)`|,? below)', text)
+    lost = [f'"{head}" in {name or path.name}' for head, name in named if not name or name in NAMES
+            if not re.search(rf"(?m)^## {re.escape(head)}\s*$", _text(path.parent / name if name else path))]
+    assert not lost, f"{path.name} sends a reader to sections that aren't there: {lost}. Name the section as its \"## \" line has it."
+
+
 def test_the_table_leads_to_every_rules_file():
     named = [n for _, files, _ in _table() for n in files]
     assert sorted(named) == NAMES, (

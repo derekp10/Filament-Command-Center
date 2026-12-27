@@ -2,6 +2,7 @@
 paths:
   - "inventory-hub/static/js/modules/inv_wizard.js"
   - "inventory-hub/static/js/modules/inv_details.js"
+  - "inventory-hub/static/js/modules/inv_search.js"
   - "inventory-hub/templates/components/modals_wizard.html"
 ---
 # The wizard and Edit Filament

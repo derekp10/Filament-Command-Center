@@ -7,7 +7,15 @@ paths:
 ---
 # The backend's modules
 
-What each backend module owns. The ones with a topic of their own are in that topic's file.
+What each backend module owns, and what a new one needs. The ones with a topic of their own are in that topic's file.
+
+## Adding a module, a route, a stored file, a setting, a library
+
+- **A module** lies flat in `inventory-hub/`, and starts nothing at import.
+- **A route** goes into `tests/test_route_table_pin.py`.
+- **A file FCC keeps** goes in `data/`, its folder read from `FCC_DATA_DIR` once at import (as `weigh_stamps.py`'s `_STORE_PATH`), or a host test run writes dev's live file; `tests/test_host_data_dir_45_9.py` lists the stores by name, so add it there. It is written through `atomic_store.replace_with_retry`, and one that can't be read is never read as empty and written over.
+- **A setting every browser shares** goes in `config_schema.py` and is saved through `config_loader`. One worked out from the value it replaces (an entry of a list or a dict) hands `_write_merged_config` a function, so two changes made at once both stay (`type_badges.set_color`).
+- **A library** goes in `inventory-hub/requirements.txt`: prod installs from it each time it starts. One the tests need too is in `requirements-dev.txt` at the same version.
 
 ## How app.py is put together
 
@@ -68,11 +76,3 @@ Every spool-reading section (locations, manage, printer_status, label_backlog, l
 | `placement.py` |
 
 Group 40.1: the slot picker's read model, `build_placement_options` (box / printer / return modes) behind `GET /api/placement_options` (registered in `routes_bindings.py`). One strict Spoolman read (`spoolman_api.get_all_spools_strict`; a blip answers `read_ok: false`), residents by exact location, no printer probe. Its ⭐ calls the engine's own `logic.recommend_box_slot` / `box_slot_claims` / `slot_would_prompt`, so it is the slot a slotless move takes, except that it never stars a slot the picker greys out (the only free one: a slot bound to something that isn't a toolhead, which a slotless move still fills, with a warning). Each slot carries `occupant_state`, `blocked` (Group 40.2: the engine's ghost-guard refusals, worded for a tile) and `stores_only` (the engine's store_only rule; in return mode every slot, since Return never loads: its tile says "Stored only", Group 51.2). No routes of its own.
-
-## type_badges.py
-
-| `type_badges.py` |
-
-Group 71.5: the colors a person picked for their locations' badges, config.json's `type_badge_colors`, `{Type: '#rrggbb'}`, the picked ones only (the defaults are the page's: `window.typeBadgeLook`, inv_core.js). `kind_of` (every toolhead Type is one kind, a room and a virtual room another; Unassigned, Unknown and a location only Spoolman has have none to pick, `OWN_LISTS`), `kinds()` (what Settings lists; `Unread` in words), `set_color` (worked out from the very config it is written onto: `config_loader._write_merged_config` takes a function of it, called under the write's own lock. Since this group's review that writer reads a config.json it can't read again for about a second, then refuses while the disk won't give it, and mends only one that is no JSON object from its backup: one refused read, a backup program holding the file, used to count as broken, and the save went onto the backup, without the change made last; `tests/test_config_save.py`), `add_colors` (a row's `TypeColor`, on the rows of `/api/locations` and the heartbeat's). No routes.
-
-Pinned by `tests/test_type_badge_colors_71.py`.

@@ -7,6 +7,12 @@ paths:
 
 Any window FCC draws over another: how it is mounted, who answers a key, and what a double click's second press may reach.
 
+## Before you add a question or a window
+
+- **A question says what a scan does while it is up.** It holds them (`window.fccHoldScans`: its `route` may take one, a bare `CMD:CANCEL` is its safe answer, any other is refused in words), or closes for one, as the audit's report window does. Else a label scanned meanwhile acts behind it, and a place's label moves the whole scan buffer.
+- **A window that opens with the keyboard on a button that prints or writes** ignores the key that opened it (`window.fccKeyQuietUntil`, `window.fccQuietKey`): a double Enter on 🛒 Queue printed the whole queue. One that hands the keyboard back as it closes uses `window.fccFocusQuietly`.
+- **A button that closes its own window** shields the next press (`window.fccClosingClick`), and a question's yes waits (`window.armedClick`): "A question's answers, and a double click", below.
+
 ## Every overlay goes through mountOverlay
 
 **Inline overlays MUST route through `window.mountOverlay()`** (Group 15 — see [docs/agent_docs/tasks/15-canonical-overlay-mount.md](docs/agent_docs/tasks/15-canonical-overlay-mount.md) for the rationale). Don't `createElement` + `document.body.appendChild` + custom `focusin`/`keydown` listeners; the helper owns the z-index ladder, the focus-guard that defeats Bootstrap's `_enforceFocus`, host-close cleanup, occlusion of underlying selects, and idempotent teardown. Reference implementations: [weight_entry.js](inventory-hub/static/js/modules/weight_entry.js), [weight_utils.js](inventory-hub/static/js/modules/weight_utils.js) (missing-tare prompt), [duplicate_picker.js](inventory-hub/static/js/modules/duplicate_picker.js), [inv_quickswap.js](inventory-hub/static/js/modules/inv_quickswap.js) (Quick-Swap confirm), [inv_details.js](inventory-hub/static/js/modules/inv_details.js) (force-location escape-confirm).

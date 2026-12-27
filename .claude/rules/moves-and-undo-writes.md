@@ -4,15 +4,7 @@ paths:
 ---
 # What a move, an eject and Undo write
 
-The engine in logic.py: each branch's write, what it refuses, and how Undo puts it back.
-
-## Writes: Delete location
-
-| `routes_locations.py` | `/api/locations` DELETE cascade (Group 41.3) |
-
-Refused first, writing nothing: a location that still contains other locations (any type, by `parent_id`; "LR still contains … — move or delete them first"), a Printer with heads (the 2026-09-29 hotfix), an id with no locations.json row, and the Unassigned / Unknown lists. A non-toolhead delete reads STRICTLY, never touches a spool loaded on a head (`skipped_loaded`), clears a deployed spool's trail only when it names exactly this row (`trails_cleared`), unassigns the rest with `container_slot` / `physical_source` / `physical_source_slot` cleared (only spools filed on the row itself, never the matcher's prefix hits, for every type), and keeps the row on ANY failed write (502 + ERROR lines). The toolhead cascade (`logic.perform_toolhead_delete_cascade`: a spool on the head goes to Unassigned with its trail cleared, one only deployed to it keeps its place and loses the trail, and each refusal goes into its `errors` with `LAST_SPOOLMAN_ERROR`) reads strictly too and keeps the row when it reports errors (its locations.json edits are never saved).
-
-Both branch on the save's result, and a 502/500 names what had already landed (`_not_deleted`: "Already unassigned: #58."). A locations file FCC couldn't read refuses the delete first, 502, nothing read or written (the review of Group 67, A4).
+The engine in logic.py: each branch's write, what it refuses, and how Undo puts it back. An audit's Undo is in audit.md, deleting a location in locations.md.
 
 ## Writes: Return, from the Quick-Swap grid
 

@@ -6,6 +6,14 @@ paths:
 
 The rules every write follows, and the writes with no topic of their own. Each other write has a "Writes:" section in its topic's file: grep -n "^## Writes:" .claude/rules/*.md lists them all.
 
+## Before any write
+
+- **One that changes a spool's weight** (`used_weight`, `initial_weight`, `remaining_weight`) holds `spoolman_api.spool_lock(sid)` from its read to its write, or a print charged in between is written over. It is noted in `weigh_stamps` (`note`: a person weighed it; `note_charge`: a print; `note_own_change`: FCC's own), or the next print's charge finds a change it can't place, and is held. And `update_spool` archives a spool it leaves at 0 g, and takes it off its place, by itself. Read `weigh-and-archive.md` first.
+- **A spool's place** changes through the move engine (`logic.perform_smart_move`, `perform_smart_eject`, `perform_force_unassign`): a bare `location` leaves its slot and its trail behind.
+- **The spools "at" a place:** `get_spools_at_location…()` also answers the ones loaded from there onto a toolhead (`is_ghost`: only their trail is here, and they may be printing) and the ones in places inside it. A write over a place takes only those whose own `location` is that place.
+- **What Spoolman does that you wouldn't expect:** it answers every record to a filter it doesn't know, so check each record's own id. It deletes a manufacturer that still has filaments, and clears theirs. It gives a deleted highest id to the next record made, so keep `registered` beside an id you store.
+- **Readers that answer `[]` when they couldn't read:** `get_all_spools()`, `get_spools_at_location()`, `get_spools_at_location_detailed()` and `locations_db.load_locations_list()`. Before a write use `get_all_spools_strict`, `get_spools_at_location_strict`, `get_spools_at_location_detailed_strict`, `read_spool_list`, `read_filament_spools` or `locations_db.load_locations_checked`.
+
 ## The two ways a write goes wrong
 
 Every code path that calls `spoolman_api.update_spool` or `update_filament` has the same two failure modes: (1) up to Spoolman 0.25 a filament's and a vendor's PATCH REPLACED the whole `extra` dict (a spool's has merged key by key since 0.22, every entity's since 0.26; dev and prod run 0.27.0), so a partial payload silently wiped siblings; the read-merge stays as that guard; (2) on rejection both functions return `None` and most callers don't surface the actual error body. Both are the root of the 2026-04-26 / 2026-04-27 prod outages.
@@ -66,7 +74,7 @@ The move engine's step 4 gives a spool Spoolman answers 404 for its own failure 
 
 ## The list of writes
 
-Inventory of current production write surfaces (keep this list updated when adding new ones. `tests/test_spoolman_write_sites.py` fails on a new write until it is registered there, and on an `update_spool` / `update_filament` / `update_vendor` (or `_or_raise`), create, delete or field-schema call site until this section holds its anchor, usually its function's name (the helpers' own HTTP lines and a wrapper's call may have one; Group 67.7, C11). It checks only that the anchor appears somewhere in this section, so take a row out only when its surface is gone):
+The current production write surfaces are the "## Writes:" sections of the rules files (a new write gets one, in its topic's file. `tests/test_spoolman_write_sites.py` fails on a new write until it is registered there, and on an `update_spool` / `update_filament` / `update_vendor` (or `_or_raise`), create, delete or field-schema call site until one of them, or this file, holds its anchor, usually its function's name (the helpers' own HTTP lines and a wrapper's call may have one; Group 67.7, C11). It checks only that the anchor appears somewhere in them, so take a section out only when its surface is gone).
 
 ## Writes: Merge Filament
 

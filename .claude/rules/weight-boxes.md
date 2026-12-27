@@ -11,7 +11,7 @@ One math core, one weight window, and what a scan into a weight box does.
 
 ## Which surfaces there are
 
-Within the table above, the weight-touching entries are themselves a fragmented sub-system: `routes_print_queue.py` (mark_printed), `print_deduct.py` (backfill + the FCC-native print deduct `_apply_usage_to_printer` + cancel-review confirm — replaced the retired FilaBridge deduct paths), plus the frontend modals (`inv_weigh_out.js` weigh-out, `inv_wizard.js` empty-weight fields, `inv_details.js` post-archive prompt + filament edit). Each accepts a slightly different input form (gross / net / additive / delta / field-only) with inconsistent terminology and inconsistent empty-spool-weight resolution.
+The weight-touching writes are themselves a fragmented sub-system: `routes_print_queue.py` (mark_printed), `print_deduct.py` (backfill + the FCC-native print deduct `_apply_usage_to_printer` + cancel-review confirm — replaced the retired FilaBridge deduct paths), plus the frontend modals (`inv_weigh_out.js` weigh-out, `inv_wizard.js` empty-weight fields, `inv_details.js` post-archive prompt + filament edit). Each accepts a slightly different input form (gross / net / additive / delta / field-only) with inconsistent terminology and inconsistent empty-spool-weight resolution.
 
 ## Reuse these, and how a weight box reads keys
 

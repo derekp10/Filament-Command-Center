@@ -6,7 +6,7 @@ paths:
 ---
 # FCC's extra fields in Spoolman
 
-Setting them up, retyping one, a field Spoolman doesn't know, the attribute tags' list.
+Setting them up, retyping one, a field Spoolman doesn't know, the attribute tags' list. What an update says of them is in dev-and-prod.md.
 
 ## A field that isn't set up is said
 
@@ -20,9 +20,7 @@ Setting them up, retyping one, a field Spoolman doesn't know, the attribute tags
 
 (the review of D1: no restart sets one up); the helper names the field on the kind of record it writes ("“Needs Label Print” on spools", each kind's 10 minutes its own) and hands over the refusal it worded, never `LAST_SPOOLMAN_ERROR` read back (another thread's write can replace it in between: the review of D1); it also cuts short a pause of a re-check waiting for Spoolman (`_FIELD_RECHECK_WAKE`; conftest clears it, the 10-minute record and the re-check's state before each test). A normal start writes nothing. `ensure_extra_field` answers True for a field that is there whatever its label rename did, and says the rest in `spoolman_api.last_field_note()` (`{'why'}` with a False, plus `'unsure': True` when FCC can't tell, `{'label_kept', 'why'}` for a kept label, `{'added': True}` for a field it set up; `forget_field_note()` before each call, so a test's stand-in answering None leaves no note and counts as neither). Every field's label is `spoolman_api._FCC_EXTRA_FIELD_LABELS`, held equal to setup_fields.py's.
 
-Since Group 68.3 setup_fields.py ends with a list of what failed and exit status 1 ("🎉 All Fields Configured Successfully!" only when nothing did), and update.sh says how each step went, mails a step that failed through TrueNAS (`midclt call -job mail.send`, which waits for the send, so a mail TrueNAS couldn't send is said in its words: Group 68's review, B2; its stop, start and mail go through `midclt_job`, which calls again with `-j` when a midclt from TrueNAS 25.04 or later answers `-job` with a usage error, as its `-j` is a flag there; midclt draws a job's progress bar on stderr before anything else it prints, so `without_bar` takes the bar out of what it says, the reason is TrueNAS's error line (`midclt_reason`), and a failed stop's or start's sentence in the mail names it: the check of the review's fixes, G1, where the bar's blank first line stood for the reason and its escapes reached the cron output and the mail) and ends "❌ FINISHED WITH ERRORS" (exit status 1), never "✅ COMPLETE!", when one did; a failed backup, fetch or checkout stops the update there, and a failed field setup still restarts the app, its mail carrying setup_fields' last lines.
-
-A field that is there and wouldn't take its update (a new choice, its type, its label) reads "couldn't be updated", with what it keeps, and is named only in that list, since FCC's start checks that a field is there, never its type or choices; a POST with no answer reads "may not be set up" or "may not have been updated" (X2). A change to update.sh takes effect from the deploy after the one that brings it (the old copy runs that one). Pinned by `tests/test_startup_fields_67_3.py` and `tests/test_fields_said_67_d1.py` (`SYSTEM_MANAGED_EXTRAS` kept inside `REQUIRED_SPOOL_EXTRAS`, the labels, the save's line, the re-check, and where the start and the re-check run, read from app.py as Python).
+Pinned by `tests/test_startup_fields_67_3.py` and `tests/test_fields_said_67_d1.py` (`SYSTEM_MANAGED_EXTRAS` kept inside `REQUIRED_SPOOL_EXTRAS`, the labels, the save's line, the re-check, and where the start and the re-check run, read from app.py as Python).
 
 ## Retyping or deleting a field
 

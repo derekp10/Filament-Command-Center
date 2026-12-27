@@ -6,7 +6,7 @@
 **Risk:** **HIGH.** Touches the location model that `/api/get_contents`, the bulk-move source
 resolver, and the destructive clear/delete paths all read through. A `locations.json` backup is a
 prerequisite for any data-touching phase.
-**Rules to read first** (`.claude/rules/`): `moves.md`, `moves-and-undo-writes.md`, `boxes-and-feeds.md`, `log-toasts-and-reads.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
+**Rules to read first** (`.claude/rules/`): `locations.md`, `moves.md`, `moves-and-undo-writes.md`, `boxes-and-feeds.md`, `log-toasts-and-reads.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: `TODO` — SCOPED, NOT STARTED.** Filed 2026-08-06 (`/refresh-groups`); scoped 2026-08-03.
 > **Forks 2, 3 and 4 were DECIDED 2026-08-07 (see below); only fork 1 remains open.**

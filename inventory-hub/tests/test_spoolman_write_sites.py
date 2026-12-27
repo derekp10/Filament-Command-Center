@@ -1410,6 +1410,12 @@ Before you register a write, check it against .claude/rules/{WRITES_FILE}:
     out or sending None.
   - A write reported failed may still have landed (update_spool's timeout is a read
     timeout): re-read the record before calling it failed where that matters.
+  - One that changes a spool's weight holds spoolman_api.spool_lock(sid) from its read to its
+    write, or a print charged in between is written over, and is noted in weigh_stamps. At 0 g
+    left, update_spool archives the spool off its place by itself.
+  - One over the spools of a place takes only those whose own `location` is that place: the
+    place's list also holds the ones loaded from it onto a toolhead (is_ghost) and the ones in
+    places inside it.
   - A field-schema DELETE wipes that extra on every record (Group 36): never add one lightly.
   - Give it a "{WRITES_HEADING} ..." section in its topic's file in .claude/rules/ (or extend the
     section that covers it).

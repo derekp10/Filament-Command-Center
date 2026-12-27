@@ -10,7 +10,7 @@ A scanner is a keyboard: what a key handler asks first, what Enter and Space pre
 
 ## The shortcut list
 
-**Keyboard shortcut reference**: `?` button in the dashboard title bar (or the `?` key anywhere outside inputs). Any new shortcut added elsewhere should call `window.registerShortcut({id, scope, keys, description})` in `static/js/modules/shortcuts_registry.js` so the overlay stays complete. The same window is the in-app help (Group 55.3, "In-app help" under Project Conventions): in a dialog with help, `?` opens that dialog's help first.
+**Keyboard shortcut reference**: `?` button in the dashboard title bar (or the `?` key anywhere outside inputs). Any new shortcut added elsewhere should call `window.registerShortcut({id, scope, keys, description})` in `static/js/modules/shortcuts_registry.js` so the overlay stays complete. The same window is the in-app help (Group 55.3, "In-app help" below): in a dialog with help, `?` opens that dialog's help first.
 
 ## Standing order: the keyboard works in everything new
 
@@ -47,6 +47,10 @@ Pinned by `tests/test_help_texts_55.py` (the form, offline: every entry has a ?,
 Button labels keep a box id and "slot N" whole (`window.fccKeepWhole`), and so do Done's question's title and words (`confirmActivePrint`'s `keepWhole`, which only that question passes) and `#confirmModal`'s message (`requestConfirmation`: escaped HTML, a line break kept, and an id longer than the line itself breaking at its hyphens again once the dialog is shown, `_fitConfirmMsg`; Derek, 2026-11-04: Undo's question read "SHELF-2- / R3"), and the audit report window's title and group headings (`_fitReport`, the same fallback; review 3: on a phone its title read "SHELF-" / "2-R3"), and `window.fccFitQuestion` makes a question scroll only on a screen too short for it: a question that fits is never a scroller (Chromium drops ClearType inside one).
 
 A question of colour tiles (`.fcc-apc-tiled`: Done's) scrolls its lists alone instead (`.fcc-apc-lists-scroll`, framed so it reads as a list with more in it), its title, words, buttons and QRs in view, while that leaves the lists 5rem at least (`LISTS_MIN_REM`); on a window too short for that (a phone held sideways) the whole question scrolls, as any question does. Its line sections draw as before; their `wrap` opt-in has no caller since. The slot picker's own Swap / Overwrite panel is not aligned yet (its redesign is a buglist item). Pinned by `tests/test_qr_under_buttons_js.py` / `_e2e.py`, `tests/test_qr_button_tones_js.py` and `tests/test_record_source_no_box_js.py`.
+
+## A spool's QR on the screen
+
+It is `window.fccSpoolCardQr(id)` (`SPL:<id>`), never `ID:<id>`. A scanned `ID:` says the spool's printed label was read, so the spool leaves the Label Backlog with nothing printed ("Writes: a scanned spool label confirms it" in `labels.md`).
 
 ## Arrows, Enter, Space, and a scan on a control
 

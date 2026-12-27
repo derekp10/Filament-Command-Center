@@ -1,18 +1,15 @@
 ---
 paths:
-  - "inventory-hub/labels_csv.py"
   - "inventory-hub/label_sets.py"
   - "inventory-hub/print_queue_store.py"
-  - "inventory-hub/routes_print_queue.py"
   - "inventory-hub/static/js/modules/inv_queue.js"
   - "inventory-hub/static/js/modules/inv_print_queue.js"
   - "inventory-hub/static/js/modules/inv_place_labels.js"
   - "inventory-hub/static/js/modules/inv_label_sets.js"
-  - "inventory-hub/static/js/modules/inv_backlog.js"
 ---
-# Labels and the print queue
+# The print queue, its window, a place's labels
 
-A place's labels, the Queue window, the label CSVs, and a label's status (needs a new one, or confirmed). Printing them is in label-printing.md.
+What the queue holds and who keeps it, the Queue window, and a queued place's labels with their counts. A label's own words are in labels.md, printing in label-printing.md.
 
 ## A place's labels, each with its own count
 
@@ -52,20 +49,6 @@ This window and a place's fit every screen from a 360 px phone to a desktop, a p
 
 The review of Group 70d found there what the made-up answers hid. Pinned by `tests/test_review_70d_queue.py`, `tests/test_review_70d_keys.py`, `tests/test_review_70d_words.py`, `tests/test_review_70d_look.py`, `tests/test_print_queue_window_70d1.py`, `tests/test_label_print_page_70b.py`, `tests/test_label_copies_page_70b6.py` and `tests/test_label_one_at_a_time_page_70b.py`.
 
-## labels_csv.py: a label's words, and the CSV files
-
-| `labels_csv.py` |
-
-Label/text helpers (emoji map, hex/color/type resolution, flatten_json; a filament's label colour, `get_color_name`, is its Original Color, else its name, a name "Family (Maker's name)" leaving out the bracket pieces that are the filament's own tags, which the type line prints, and printing the brackets alone when they repeat a colour word and add words of their own: Derek, 2026-12-16, "Black (Galaxy Black)" prints "Galaxy Black" and "Blue (Matte)" with the tag Matte "Blue"), each label kind's CSV row (`spool_label_row`, `filament_label_row`, `location_label_name`, `location_label_rows`: Group 70b.2 shares them with FCC's own drawn labels, so a drawn label says what the CSV says), `_write_label_csv`, and the print queue's 📄 Export CSV (📄 Send before Group 70d.1, whose name the code and the rows here keep), `/api/print_batch_csv` (Group 70.1 / 70.2: a kind's file is written only when every label of that kind was read, a spool or a swatch from Spoolman and a place from the locations file, where a place the file doesn't hold is written named by its id, and the answer names `written`, `gone`, `unread` and each file; since the group's review a send from today's page (`from_queue`) writes only the labels FCC's queue still holds, takes the ones it wrote or found gone off it and names the rest (`not_queued`), two sends of one kind take turns (`_SEND_LOCKS`), a label the queue holds several copies of is written that many times, a place's slot rows with each copy (Group 70b.6; an older page's send writes one of each), a location's label set each of its labels at its count (Group 70c; a set with every count at 0 stays in the queue, and the answer says why; a set whose place left the locations file is taken off the queue and named, and a send of slot labels alone writes only the slots' file, Overwrite emptying the location file best effort: the review of the 70 series), a label a label job's helper is printing now, or one FCC is unsure of, is left out and named (`in_print_job`; the review of Group 70b: P-touch printed it a second time; since the review of 70b.7 its words say how that job clears it: copy by copy, as a whole, or once someone answers a job FCC is unsure of, `_in_job_words`), and the labels a send writes are its own until it ends (`label_jobs.reserve_for_send`); and a kind's files are written all or none: a file written before one that couldn't be is put back as it was, or taken away when the send made it, and one FCC couldn't put back is named with what it holds).
-
-Group 70.3 removed February 2026's browser print (`/api/print_label`, `printLabel`, `label_spool.html`) and the unused `/api/print_location_label`; git keeps them (`d339e692` holds the tuned one-label print).
-
-## routes_print_queue.py
-
-| `routes_print_queue.py` |
-
-Queue pending/mark_printed/set_flag + the bulk set_flags (Group 70.4 (f)) + flag_spool_labels. The queue itself is `print_queue_store.py`'s, behind `routes_state_pulse.py`'s queue routes.
-
 ## print_queue_store.py: FCC keeps the queue
 
 | `print_queue_store.py` |
@@ -85,63 +68,3 @@ Group 70c (Derek, 2026-12-19): a queued location is a label set. A location entr
 A set follows the locations file at every read (`read()`; `Unread` in words while the file can't be read, 503 `locations_unread`). `views` (what the queue window draws: each member's count, `changed`, and `also`, the other entries counting it), `press` / `step` (a location's 🖨️, a member's − or +; `press_change` / `step_change` are the pure halves conftest's stand-in queue runs too), `parts` / `part_items` (a print job's labels: `part:<ID, % and | escaped>|<member>`, one picture a copy), `take_parts` (what a job printed), `preview` (a place before it is queued: every label at its default, with the queued places that print it too, `also`) and `kinds_tree` / `set_kind` (Settings' kinds, each with how many sit inside each kind of parent and in how many of them, `inside: [[kind, n, parents]]`; written through config_loader's merged write). A print job holds a set's labels as parts: its entry leaves the queue only once every part of it is done (`label_jobs._clear_out`), and a stop inside a set keeps the whole entry as it was, the labels finished before it leaving the queue (70c.2).
 
 Since the review of the 70 series (2026-12-22): a set whose place left the locations file prints nothing and leaves the queue at 📄 Send and at Print, in words (`place_gone`; a press on such a place is refused, 404 `gone`); a set a print job printed while the file couldn't be read is marked (`settle`) and leaves the queue once the file reads, when nothing of it is left to print (`settle_marked`, run before each queue answer); and two kinds changed at once both stay (`set_kind`, worked out under the settings file's own write lock since Group 71, as `type_badges.set_color` is). Its page: inv_print_queue.js (a queued place's one row), inv_place_labels.js (the place's own window) and inv_label_sets.js (Settings' 📍 Location label defaults, Edit Location's 📍 Label default). What a person reads here says "labels" and "default", never "set" (`kind_words`, `summary`). No routes; never imports labels_csv (a cycle). Pinned by `tests/test_location_label_sets_70c.py` and, page and server together, `tests/test_location_label_sets_page_70c.py`.
-
-## Writes: a scanned spool label confirms it
-
-| `routes_scan.py` | spool label-confirm scan (`_verify_spool_label`, from `api_identify_scan`) |
-
-Logs ERROR with Spoolman body; emits "already verified" info path. Only a scanned `ID:` label verifies (source `barcode`): the legacy-ID picker's "Use selected" sends `keyboard` (Group 61; it marked the picked spool's label printed, and the spool left the label backlog), and so does a listed spool's `SPL:` label or bare number scanned there (Group 61 review: they went out as a `barcode` `ID:` scan). **The QR a spool card draws on screen is never a label read; only a printed label's `ID:` confirms** (Group 58, review 3; Derek, 2026-11-04, (a)). The scan buffer's cards and the Location Manager's (its ✋ PICK, and the 21.2 self-heal redraw) draw `SPL:<id>` (`window.fccSpoolCardQr`, inv_core.js), which `logic.resolve_scan` reads as that spool everywhere (the buffer, a pick, a move, an audit's find, the legacy picker's own-label match) and `_is_label_read` never takes.
-
-Their old `ID:` QR, scanned off the screen, sent what a printed label sends: in an audit it confirmed a missing label status ("✔️ Spool #57 Label Verified"), and outside one it cleared a "needs a label" flag, so the spool left the 🏷️ Backlog with no label printed. A label FCC prints keeps `ID:` (`labels_csv.py`), and a new spool QR on the screen draws `window.fccSpoolCardQr(id)`. Pinned by `tests/test_card_qr_no_label_read_58_js.py` and the card QR door of Derek's label question in `test_audit_no_label_58.py`.
-
-**A read that clears a flag says so (Group 69.6a; Derek's call 1, 2026-12-09: "Keep todays rule, say so, and give a way to undue"):** outside an audit a scanner's `ID:` read still confirms a spool flagged for a new label (the Label Backlog's workflow needs it: a new label reads `ID:57`, as the old one did), and `_verify_spool_label` then answers `'cleared'`: one WARNING Activity Log line (`_label_cleared_words`) saying the flag is cleared and what a new label reads, from the label CSV's own Brand, Color and Type (`labels_csv.label_words`, escaped; a FIL: read's words name the swatch's Hex and R/G/B too, `swatch=True`, since a colour corrected in Edit Filament changes only those: Group 69's review, C1), with a 🏷️ Flag #57 again button (its words name what it flags, "Flag filament #12 again" for a filament, so a line a new one moved under the pointer can't flag another spool unseen: C4; `.fcc-reflag-btn`, `data-reflag-type` / `data-reflag-id`; inv_backlog.js's one delegated click, `window.fccReflagClick`, posts `/api/print_queue/set_flag` with `say: true`, once for a double press, a key's too; the keyboard on it stays on it through a redraw of the log, found again by what it flags, as a report line's 📝 does: C5), and the answer's `label_cleared`, which processScan toasts for 7 s, above the drop and eject modes.
-
-A confirm whose answer was lost is read back (`routes_scan._label_write_unsure`, C2: it said "Failed to verify" with Spoolman's address while the flag was cleared unseen): one that landed counts, and one FCC can't read back, or whose read-back still shows the old status (Spoolman can hold a write on its database past FCC's timeout while it answers reads, so it may land yet: the check of the review's fixes, L2), is a WARNING line in words ("FCC couldn't tell whether Spool #57's label was confirmed (Spoolman didn't answer in time).", `_label_unsure_parts`, the line built at its log call; its toast from `_take_label_unsure_toast`, the error its own write saw), with the button and the same toast for a flagged one ("If it was, its “needs a new label” flag is cleared: press 🏷️ Flag #57 again …", promising the Label Backlog only for a spool in stock: L5), and an audit's check says so on the panel.
-
-The button names its record by its `registered` time too (`data-reflag-registered`, sent as `registered`; L7: Spoolman gives a deleted highest id to the next record made, and an old line's button flagged the newer record). processScan waits 30 s for a scan's answer (L3: its 15 s gave up as such a write's answer was being read back, so the words never reached the page), and one it gets no answer to in that time says FCC can't tell what the scan did, to check the Activity Log before scanning it again. A link to the old spreadsheet never confirms a label (it never did: pinned on a flagged spool and a flagged filament). Pinned by `tests/test_label_scan_says_69_6a.py` and `_js.py`.
-
-## Writes: a scanned filament label confirms it
-
-| `routes_scan.py` | filament label-confirm scan (in `api_identify_scan`) |
-
-Same pattern as spool side; a `FIL:` read that clears a flag says so the same way since Group 69.6a ("Fil clears should follow spool clears"), its words naming the label and the sample.
-
-## Writes: Mark Printed, a spool
-
-| `routes_print_queue.py` | `/api/print_queue/mark_printed` (spool) |
-
-Returns Spoolman error in response.
-
-## Writes: Mark Printed, a filament
-
-| `routes_print_queue.py` | `/api/print_queue/mark_printed` (filament) |
-
-Returns Spoolman error in response.
-
-## Writes: needs a new label, a spool
-
-| `routes_print_queue.py` | `/api/print_queue/set_flag` (spool) |
-
-Returns Spoolman error in response. With `say: true` (the Activity Log's 🏷️ Flag #57 again, Group 69.6a) a write that lands answers `msg` ("Spool #57 needs a new label again, so it is back in the 🏷️ Label Backlog."; for an archived spool, which the Backlog doesn't list, "… but it is archived, so the 🏷️ Label Backlog doesn't list it: it shows there once the spool is back in stock.": Group 69's review, C3) and writes that INFO line; a queue add sends no `say` and writes no line, as before. A write whose answer was lost is read back (C6: it said "Couldn't flag", and the flag was set): landed is a success, and one FCC can't read back answers `unsure: true` and "FCC couldn't tell whether Spool #57 was flagged for a new label again (…). Press it again: if it was flagged, that changes nothing.", which the page shows alone; a queue add's (no `say`), whose second press of 🖨️ sends nothing, says instead that its label is in the print queue, and to take it out of the queue and add it again if #57 isn't in the 🏷️ Label Backlog in a moment (a 7 s warning; the check of the review's fixes, L1).
-
-Given `registered` (Flag again's button), a record of that number registered at another time is a newer one: nothing is written, and the answer says so (`newer: true`, "Spool #300 is a newer spool now: the one that line named is no longer in Spoolman, so nothing was flagged."; L7). A label flagged already writes nothing (Group 70.4 (f), the audit's `logic._audit_mark_label` rule): `{success: true, already: true}`, and with `say` "… is flagged for a new label already, so it is in the 🏷️ Label Backlog." (no log line), or for an archived spool "… is flagged for a new label already, but it is archived, so the 🏷️ Label Backlog doesn't list it: it shows there once the spool is back in stock." (the review of Group 70, r4-8); a queue add re-wrote every Backlog row's flag, a read and a write each.
-
-## Writes: needs a new label, a filament
-
-| `routes_print_queue.py` | `/api/print_queue/set_flag` (filament) |
-
-Returns Spoolman error in response. With `say: true` (the Activity Log's 🏷️ Flag filament #12 again, Group 69.6a) a write that lands answers `msg` ("Filament #12 needs a new label again, so it is back in the 🏷️ Label Backlog.") and writes that INFO line; a queue add sends no `say` and writes no line, as before. A write update_filament couldn't settle (its own read-back, 67.3) is read once more, and one FCC still can't read answers `unsure: true` in the spool's words (Group 69's review, C6); a queue add's and a newer record's are said as the spool's are (L1, L7). A label flagged already writes nothing (Group 70.4 (f), the audit's `logic._audit_mark_label` rule): `{success: true, already: true}`, and with `say` "… is flagged for a new label already, so it is in the 🏷️ Label Backlog." (no log line); a queue add re-wrote every Backlog row's flag, a read and a write each.
-
-## Writes: needs a new label, many at once
-
-| `routes_print_queue.py` | `/api/print_queue/set_flags` (`api_print_queue_set_flags`, its writes in `_flag_write`; Group 70.4 (f)) |
-
-The bulk flag: the doors that queue many labels at once (the Backlog's Queue Selected, the filament window's Queue All, Find Multi-Spool's add, the wizard's Queue all) call `window.addManyToQueue` (inv_queue.js), which queues each label new to the queue and flags the spools and filaments among them in ONE request, where each was a `set_flag` of its own (a read and a write each, about three Spoolman requests a label). Body `{items: [{id, type}]}`, at most 500; a malformed body is a 400 with nothing read, and so is an id that isn't a whole number or plain ASCII digits (`_flag_id`; the review of Group 70, r1-5: "²" was an HTML 500, and "٥٧" read as spool 57). The spools are read in one list read (`read_spool_list(allow_archived=True)`; a spool it doesn't list, or every spool when the list can't be read, is read on its own through `_queue_item`, as each filament is: Spoolman's 404 "There is no spool #57 in Spoolman.", any other failure "Couldn't read …"). A label flagged already writes nothing.
-
-Each other is written as `flag_spool_labels` writes it, the flag alone (`{"extra": {"needs_label_print": true}}`, merged by `update_spool` / `update_filament` into the live extras). A write whose answer was lost (`write_may_have_landed`) is read back: landed counts, and one FCC can't settle is "FCC couldn't tell whether spool #57 was flagged for a new label (…)" (`unsure`); a refusal is "Spool #57 wasn't flagged for a new label: <refusal_words>." with an ERROR hub.log line. Answers `{success, flagged, already, failed: [{id, type, msg, unsure?}]}`; with a failure, `msg` (three labels' words at most, then a count, and "Their labels are in the print queue all the same.") for the page's one 7 s warning, and one escaped WARNING Activity Log line naming each. No answer: the page says FCC can't tell whether they were flagged. `_flag_write` is in the write-site canary's `WRAPPER_WRITERS`, so a caller that drops its answer is red. Pinned by `tests/test_set_flags_70.py`.
-
-## Writes: a filament's change marks its spools' labels
-
-| `routes_print_queue.py` | `/api/filament/<id>/flag_spool_labels` (Group 23.3) |
-
-Light label-invalidation: raises `needs_label_print` on a filament's UNARCHIVED spools when a spool-label-visible filament field (Brand/Type/Color-name, NOT hex) changed. Partial extra via `update_spool` (siblings preserved, no archive side-effect — no weight fields); per-spool best-effort + `errors[]` in response. Its list is `read_filament_spools(fid)` (Group 67.2): one it couldn't read answers `success: false` with words and an escaped WARNING Activity Log line (it flagged nothing and answered success), and the page says that, a spool Spoolman refused, or no answer at 7 s (it dropped them all). Each spool it couldn't mark carries `words` (`refusal_words`, a sentence, no address) and `may_have_saved` (its answer was lost), and the page says each group in its words ("Couldn't mark #9, #10 as needing a new label: Spoolman refused it: database is locked.", "FCC couldn't tell whether #9 was marked as needing a new label: Spoolman didn't answer in time."; the review of Group 67, A5: "Spoolman refused the change." of every one, an older FCC's answer keeping those words).
