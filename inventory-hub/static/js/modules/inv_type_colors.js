@@ -56,7 +56,7 @@
         <div data-tc-rows><div class="fcc-tc-note">Loading…</div></div>
         <div class="fcc-tc-unread" data-tc-unread hidden><span role="status" data-tc-why></span>
             <button type="button" class="btn btn-sm btn-outline-info" data-tc-retry></button></div>
-        <div class="fcc-tc-note fcc-tc-foot">Unassigned and Unknown keep their own look.</div>
+        <div class="fcc-tc-note fcc-tc-foot">Unassigned, Unknown and locations only Spoolman has keep their own look.</div>
         <div class="fcc-tc-over"><input type="color" class="fcc-tc-input" data-tc-input tabindex="-1" aria-hidden="true"></div>`;
     const _rowHtml = (k) => `<div class="fcc-tc-kind" data-tc-kind="${esc(k.kind)}">
             <div class="fcc-tc-words"><span data-tc-badges></span> <span class="fcc-tc-count" data-tc-count></span>
@@ -65,7 +65,7 @@
                 <button type="button" class="btn btn-sm btn-outline-light" data-tc-reset data-off
                     aria-label="${esc(`Back to the default color for ${_words(k)} badges`)}">Back to the default</button>
                 <button type="button" class="btn btn-sm btn-outline-info" data-tc-pick
-                    aria-label="${esc(`Change the color of ${_words(k)} badges`)}"><span class="fcc-tc-swatch"
+                    aria-label="${esc(`Change color of ${_words(k)} badges`)}"><span class="fcc-tc-swatch"
                     data-tc-swatch></span>Change color…</button>
             </div>
         </div>`;
@@ -164,6 +164,7 @@
         if (!k || _has(k) === color) { _paint(); return; }
         const mine = { color, again: null };
         _out.set(kind, mine);
+        _paint();
         _say(kind, '');
         const { answered, data } = await _ask({
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, color }),

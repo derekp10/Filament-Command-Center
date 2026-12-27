@@ -3071,8 +3071,8 @@ def test_what_settings_copy_buttons_say_is_readable(page: Page, base_url: str, a
 @pytest.mark.usefixtures("require_server")
 def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Page, base_url: str, assert_contrast):
     """Group 71.5: every Type's badge in the Locations list, on the page's own styles, a picked
-    color among them, and Settings' 🎨 Location badge colors: its rows, "Saved.", a save FCC
-    refused and a list it couldn't read again. The answers are made up and nothing is written.
+    color among them, and Settings' 🎨 Location badge colors: its rows, a save that landed, one
+    FCC refused and a list it couldn't read again. The answers are made up, nothing is written.
     (test_type_badge_71.py and test_type_badge_colors_page_71.py have how they work, and score
     them with no server.)"""
     import json
@@ -3113,14 +3113,21 @@ def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Pag
     expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Saved.")
     said["POST"] = {"success": False, "msg": "Couldn't save the color for toolheads: a made-up reason."}
     page.evaluate(pick, ["Tool Head", "#c3cad3"])
-    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_contain_text("a made-up reason")
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_have_text("Not saved.")
+    expect(page.locator(".toast-msg").last).to_contain_text("a made-up reason")
     said["GET"] = {"success": False, "msg": "FCC couldn't read the locations file."}
     page.evaluate("() => window.renderTypeColors()")
     expect(card.locator("[data-tc-why]")).to_contain_text("The list shows what FCC said last.")
     page.evaluate(pick, ["Tool Head", "#112233"])
-    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_contain_text("a made-up reason")
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_have_text("Not saved.")
+    page.evaluate(pick, ["Printer", "#334455"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Not saved.")
+    said["POST"] = {"success": True}
+    page.evaluate(pick, ["Printer", "#445566"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Saved.")
     assert_contrast(card)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
     for words in ("Each kind of location has its own badge color", "FCC couldn't read the locations file.", "Try again", "2 locations",
-                  "Back to the default", "Change color…", "a made-up reason", "Unassigned and Unknown keep their own look."):
+                  "Back to the default", "Change color…", "Saved.", "Not saved.",
+                  "Unassigned, Unknown and locations only Spoolman has keep their own look."):
         assert words in scored, (words, scored)

@@ -48,10 +48,10 @@ ROWS = [
 @pytest.fixture
 def fcc(monkeypatch):
     """FCC over ROWS and a config in memory: `rows` and `cfg` may be changed by a test, `written`
-    holds each write asked for, `log` the Activity Log's lines, `writes(ok, err)` decides how the
-    next writes end."""
+    holds each write asked for, `log` the Activity Log's lines and `shades` their colors, `ends`
+    how the next writes end."""
     rows = [dict(r) for r in ROWS]
-    cfg, written, log = {"other": 1}, [], []
+    cfg, written, log, shades = {"other": 1}, [], [], []
     ends = {"with": (True, None), "slow": 0}
 
     def write(changes):
@@ -61,6 +61,10 @@ def fcc(monkeypatch):
             cfg.update(changes)
         return ends["with"]
 
+    def line(msg, category="INFO", color=None, *a, **k):
+        log.append((category, msg))
+        shades.append(color)
+
     monkeypatch.setattr(config_loader, "_write_merged_config", write)
     monkeypatch.setattr(config_loader, "load_config", lambda: dict(cfg))
     monkeypatch.setattr(config_loader, "load_config_raw", lambda: dict(cfg))
@@ -68,9 +72,9 @@ def fcc(monkeypatch):
     monkeypatch.setattr(locations_db, "last_read_failed", lambda: False)
     monkeypatch.setattr(spoolman_api, "get_all_locations", lambda: [])
     monkeypatch.setattr(spoolman_api, "read_spool_list", lambda allow_archived=False: ([], None))
-    monkeypatch.setattr(state, "add_log_entry", lambda msg, category="INFO", *a, **k: log.append((category, msg)))
+    monkeypatch.setattr(state, "add_log_entry", line)
     client = app_module.app.test_client()
-    return SimpleNamespace(rows=rows, cfg=cfg, written=written, log=log, ends=ends, client=client,
+    return SimpleNamespace(rows=rows, cfg=cfg, written=written, log=log, shades=shades, ends=ends, client=client,
                            get=lambda: client.get("/api/type_badges"),
                            pick=lambda kind, color: client.post("/api/type_badges", json={"kind": kind, "color": color}))
 
@@ -134,7 +138,7 @@ def test_a_kind_nobody_has_any_more_stays_listed_while_it_has_a_color(fcc):
 @pytest.mark.parametrize("body", [
     {}, {"kind": "Room"}, {"color": "#123456"}, {"kind": "", "color": "#123456"}, {"kind": "  ", "color": None},
     {"kind": None, "color": "#123456"}, {"kind": 5, "color": "#123456"}, {"kind": ["Room"], "color": "#123456"},
-    {"kind": "Virtual", "color": "#123456"}, {"kind": "unknown", "color": "#123456"},
+    {"kind": "Virtual", "color": "#123456"}, {"kind": "unknown", "color": "#123456"}, {"kind": "Spoolman Native", "color": "#123456"},
     {"kind": "Room", "color": ""}, {"kind": "Room", "color": "red"}, {"kind": "Room", "color": "#fff"},
     {"kind": "Room", "color": "#12345g"}, {"kind": "Room", "color": "#123456; background:url(//x)"},
     {"kind": "Room", "color": "#123456\n"[:8] + "x"}, {"kind": "Room", "color": 5}, {"kind": "Room", "color": False},
@@ -176,11 +180,14 @@ def test_settings_that_cant_be_read_leave_the_locations_their_own_looks(fcc, mon
 
 
 def test_a_locations_file_fcc_cant_read_is_said(fcc, monkeypatch):
-    """Never an empty list, and a color saved meanwhile is said to be saved."""
+    """Never an empty list, and a color saved meanwhile is said to be saved. hub.log says why."""
     words = "FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment."
-    monkeypatch.setattr(locations_db, "last_read_failed", lambda: True)
+    said = []
+    monkeypatch.setattr(locations_db, "load_locations_checked", lambda: (None, "a made-up reason"))
+    monkeypatch.setattr(state.logger, "error", lambda msg, *a, **k: said.append(msg))
     r = fcc.get()
     assert r.status_code == 503 and r.get_json() == {"success": False, "error": "locations_unread", "msg": words}
+    assert said == ["Badge colors: couldn't read locations.json: a made-up reason"]
     r = fcc.pick("Room", "#123456")
     assert r.status_code == 200 and r.get_json() == {"success": True}
     assert fcc.cfg["type_badge_colors"] == {"Room": "#123456"}
@@ -193,6 +200,7 @@ def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
         "Couldn't save the color for Parts <b>Bin</b>: FCC's settings file couldn't be read or written. Try again in a moment.")
     assert fcc.log == [("WARNING", "⚠️ Couldn't save the badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: "
                                    "config write failed: &lt;disk full&gt;")]
+    assert fcc.shades == ["ffaa00"]
 
 
 @pytest.fixture
@@ -247,6 +255,7 @@ def test_a_pick_is_one_line_in_the_activity_log(fcc):
     assert fcc.log == [("INFO", "🎨 Badge color for toolheads: #3d2c66."),
                        ("INFO", "🎨 Badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: #123456."),
                        ("INFO", "🎨 Badge color for toolheads: back to its default.")]
+    assert fcc.shades == ["3d2c66", "123456", None]     # the color picked is the line's own mark
 
 
 def test_two_kinds_picked_at_once_are_both_kept(fcc):

@@ -7,7 +7,8 @@ config.json's `type_badge_colors` holds the colors a person picked in ⚙️ Set
 badge colors, {Type: '#rrggbb'}, and nothing for a Type left at its default: the defaults are the
 page's own (window.typeBadgeLook, inv_core.js), which also works out a picked color's words and
 edge. Every toolhead Type wears one color, and so do a room and a virtual room (`kind_of`).
-Unassigned and Unknown are FCC's own lists and keep their looks.
+Unassigned, Unknown and a location only Spoolman has are no kind of the person's and keep their
+looks.
 
 A picked color reaches the page on the rows of /api/locations (`add_colors`: a row's
 `TypeColor`), so every browser draws it with the row, with no request of its own.
@@ -31,7 +32,7 @@ HEADS = "Tool Head"             # the one entry every toolhead Type shares
 ORDER = (locations_db.PRINTER_ROW_TYPE, HEADS, locations_db.DRYER_BOX_TYPE, locations_db.ROOM_TYPE,
          locations_db.WALL_TYPE, locations_db.ROW_TYPE, locations_db.SECTION_TYPE, "Shelf", "Cart",
          "Storage", "Sliding Drawer")
-OWN_LISTS = frozenset({"Virtual", "Unknown"})   # Unassigned's and Unknown's Types
+OWN_LISTS = frozenset({"Virtual", "Unknown", "Spoolman Native"})   # Unassigned's, Unknown's, and a location's only Spoolman has
 
 UNREAD_WORDS = "FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment."
 
@@ -49,7 +50,7 @@ class Unread(Exception):
 
 def kind_of(value):
     """The Type whose color a location of Type `value` wears, or '' when it has none to pick (no
-    Type, or one of FCC's own lists)."""
+    Type, or one of OWN_LISTS)."""
     kind = locations_db.canonical_type(value) if isinstance(value, str) else ""
     if kind in locations_db.TOOLHEAD_TYPES:
         return HEADS

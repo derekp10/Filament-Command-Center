@@ -151,16 +151,16 @@ def test_each_kind_is_a_row_with_its_badges_as_the_list_draws_them(card):
         getComputedStyle(r.querySelector('[data-tc-reset]')).visibility !== 'hidden', r.querySelector('[data-tc-pick]').textContent.trim(),
         r.querySelector('[data-tc-pick]').getAttribute('aria-label')])""")
     assert rows == [
-        [["Printer"], "1 location", False, "Change color…", "Change the color of Printer badges"],
+        [["Printer"], "1 location", False, "Change color…", "Change color of Printer badges"],
         [["Tool Head", "MMU Slot", "No MMU Direct Load"], "3 locations", False, "Change color…",
-         "Change the color of toolhead badges"],
-        [["Dryer Box"], "2 locations", False, "Change color…", "Change the color of Dryer Box badges"],
-        [["Room", "Virtual Room"], "2 locations", False, "Change color…", "Change the color of Room badges"],
-        [["Attic"], "1 location", False, "Change color…", "Change the color of Attic badges"],
+         "Change color of toolhead badges"],
+        [["Dryer Box"], "2 locations", False, "Change color…", "Change color of Dryer Box badges"],
+        [["Room", "Virtual Room"], "2 locations", False, "Change color…", "Change color of Room badges"],
+        [["Attic"], "1 location", False, "Change color…", "Change color of Attic badges"],
         [["Parts <b>Bin</b>", "parts <B>bin</B>"], "2 locations", False, "Change color…",
-         "Change the color of Parts <b>Bin</b> badges"]]
+         "Change color of Parts <b>Bin</b> badges"]]
     assert _fills(page, "Tool Head") == ["rgb(61, 44, 102)"] * 3
-    assert page.locator(CARD).inner_text().rstrip().endswith("Unassigned and Unknown keep their own look.")
+    assert page.locator(CARD).inner_text().rstrip().endswith("Unassigned, Unknown and locations only Spoolman has keep their own look.")
     _no_errors(page)
 
 
@@ -264,13 +264,29 @@ def test_a_later_color_goes_once_the_one_before_it_has_landed(card):
         assert _held(page) == 1                                     # one on its way, the later ones wait
     assert page.evaluate("window.__opened") == ["#6f42c1", "#111111", "#222222"]
     assert _fills(page, "Printer") == ["rgb(51, 51, 51)"]           # the last one chosen, all along
+    # Between the two saves too: the first one's color never comes back.
+    page.evaluate("""(s) => { window.__drawn = new Set(); const look = () => window.__drawn.add(getComputedStyle(document.querySelector(s)).backgroundColor);
+        const o = new MutationObserver(look); o.observe(document.querySelector('#config-type-colors'), { childList: true, subtree: true }); }""", _of("Printer", BADGE))
     _let_go(page)
     page.wait_for_function("() => window.__req.filter((r) => r.method === 'POST').length === 2")
     _said(page, "Printer", "Saved.")
-    assert _fills(page, "Printer") == ["rgb(51, 51, 51)"]
+    assert _fills(page, "Printer") == ["rgb(51, 51, 51)"] and page.evaluate("[...window.__drawn]") == ["rgb(51, 51, 51)"]
     page.wait_for_timeout(200)
     assert [p["color"] for p in _posts(page)] == ["#111111", "#333333"]
     assert card.fcc.cfg["type_badge_colors"] == {"Printer": "#333333"}
+
+
+def test_back_to_the_default_shows_at_once(card):
+    page = card.page
+    page.locator(_of("Room", PICK)).click()
+    _choose(page, "#c3cad3")
+    _said(page, "Room", "Saved.")
+    _hold(page, "POST")
+    page.locator(_of("Room", RESET)).click()
+    assert _held(page) == 1 and _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", SAID)).text_content() == ""
+    _let_go(page)
+    page.wait_for_selector(_of("Room", RESET), state="hidden")
+    _said(page, "Room", "Saved.")
 
 
 def test_back_to_the_color_fcc_has_meanwhile_sends_nothing_more(card):
@@ -417,6 +433,7 @@ def test_a_color_that_isnt_saved_is_said_and_the_row_shows_what_fcc_has(card, ho
     page.locator(_of("Room", PICK)).click()
     _choose(page, "#c3cad3")
     _said(page, "Room", "Not saved.")
+    assert page.locator(_of("Room", SAID)).evaluate("(e) => getComputedStyle(e).color") == "rgb(255, 218, 106)"
     assert page.evaluate("window.__toasts") == [{"msg": words, "type": "warning", "ms": 7000}]
     assert _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2 and page.locator(_of("Room", RESET)).is_hidden()
     assert contrast_offenders(page.locator(CARD)) == []
@@ -567,6 +584,25 @@ def test_a_press_on_another_rows_button_that_closes_the_color_box_opens_its_own(
     assert card.fcc.cfg["type_badge_colors"] == {"Tool Head": "#224466", "Room": "#c3cad3"}
 
 
+def test_a_row_keeps_room_for_its_words(card):
+    """Whatever a person's own Type leaves of the line on a phone, the words that come after a
+    save make no row taller."""
+    page = card.page
+    page.set_viewport_size({"width": 390, "height": 900})
+    kinds = ["Cabinet " + "x" * n for n in range(4, 26, 3)]
+    card.fcc.rows += [{"LocationID": f"C-{i}", "Name": "", "Type": t, "parent_id": None} for i, t in enumerate(kinds)]
+    page.evaluate("() => window.renderTypeColors()")
+    page.wait_for_selector(_of(kinds[-1]))
+    tall = "(s) => [...document.querySelectorAll(s)].map((r) => r.getBoundingClientRect().height)"
+    before = page.evaluate(tall, CARD + " [data-tc-kind]")
+    card.fcc.ends["with"] = (False, "disk full")
+    for kind in kinds:
+        page.locator(_of(kind, PICK)).click()
+        _choose(page, "#224466")
+        _said(page, kind, "Not saved.")
+    assert page.evaluate(tall, CARD + " [data-tc-kind]") == before
+
+
 def test_the_hidden_color_input_never_makes_settings_scroll_sideways(card):
     """It lies under the last button pressed, and stayed out there in a window made narrower since."""
     page = card.page
@@ -660,7 +696,7 @@ def test_the_card_is_readable(card):
     assert contrast_offenders(page.locator(CARD)) == []
     scored |= {o["text"] for o in contrast_offenders(page.locator(CARD), min_ratio=100)}
     for words in ("Printer", "3 locations", "Change color…", "Back to the default", "Saved.", "Not saved.",
-                  "Unassigned and Unknown keep their own look."):
+                  "Unassigned, Unknown and locations only Spoolman has keep their own look."):
         assert any(words in t for t in scored), (words, scored)
 
 
