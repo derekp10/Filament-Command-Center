@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-59-design-samples` (the samples themselves live in `review-samples/`, git-ignored)
 **Estimated effort:** one picture session with Derek (~2–3 h of Claude's work to make the samples), then small builds (~1–3 h each) for the ones he picks.
 **Risk:** **LOW–MEDIUM.** Display only, but the standing order applies: **never restyle without a sample first** (*"my main concern here is that we standing order the wrong look, refactor everything for that look, and then have to revert everything back"*).
+**Rules to read first** (`.claude/rules/`): `look-and-text.md`, `overlays-and-questions.md`, `keys-scanner-and-help.md`, `moves.md`, `manufacturers.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: `TODO` — filed 2026-10-25 (`/refresh-groups`; Derek approved the grouping the same day: "Ok apply the grouping"). Design-first: nothing is built before Derek picks from pictures.** Whenever Derek wants to look; it blocks nothing.
 > Four looks Derek flagged on his 2026-10-22 text-size walk, plus the older strip-card refactor (59.1–59.5), and since 2026-11-16 six more looks (59.6–59.11, a second sitting), made into before / after pictures, one item at a time (his format: images in `review-samples/` as clickable links, never a long doc).

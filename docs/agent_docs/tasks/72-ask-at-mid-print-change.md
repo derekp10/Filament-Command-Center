@@ -9,6 +9,7 @@ Estimates here have run about 30% low, so plan on the upper half. "Splitting" ne
 **Risk:** **MEDIUM.** The question writes nothing to Spoolman: it writes FCC's own record of the running print (the latch). Two hazards:
 - 72b charges real spools with no card. It runs only when every change on the print was answered and the figures line up; anything else opens the card, as today.
 - The hooks sit in the move engine's head write (Groups 39–42, 51) and in the print monitor's latch. Each runs only after the write landed, under the latch's lock, and never fails a move.
+**Rules to read first** (`.claude/rules/`): `print-charges.md`, `print-review-card.md`, `moves.md`, `moves-and-undo-writes.md`, `overlays-and-questions.md`, `keys-scanner-and-help.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: TODO, filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Place in the order:** 11th, after 64 🖨️ and 65 📡, which change the same files (`print_monitor.py`, `print_deduct.py`, `cancel_review.js`), and after 62 ⌨️, whose question rules this question uses. Re-ground against their merges before starting.
