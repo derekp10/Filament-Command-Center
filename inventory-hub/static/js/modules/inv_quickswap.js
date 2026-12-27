@@ -188,6 +188,8 @@
 
         const isToolhead = window.isToolheadType(loc.Type);
         const isPrinter = loc.Type === PRINTER_TYPE;
+        // "Bind a Slot" is about the toolhead it was opened for: it goes with that one's window.
+        if (!currentLoc || currentLoc.LocationID !== loc.LocationID) window.closeBindSlotPicker();
 
         if (!isToolhead && !isPrinter) {
             section.style.display = 'none';
@@ -296,8 +298,9 @@
                             const readOk = !!(body && body.read_ok === true
                                 && body.contents && typeof body.contents === 'object');
                             // A heartbeat refresh that couldn't read keeps the
-                            // tiles it drew last instead of flipping them all.
-                            if (!readOk && silent && _lastQsHtml) return null;
+                            // tiles drawn last instead of flipping them all, or
+                            // waits for the window's own answer.
+                            if (!readOk && silent) return null;
                             if (!readOk) uniqueBoxes.forEach(b => unreadable.add(b));
                             return uniqueBoxes.map(b => [b, readOk ? (body.contents[b] || []) : []]);
                         })
@@ -1600,6 +1603,8 @@
     // The list comes up, closes, or moves its slots under the pointer: the second press of a double
     // click linked or unlinked whichever slot had come there, unasked.
     const _pickerShield = (e) => { if ((!e || e.detail) && window.fccShieldNextPress) window.fccShieldNextPress(); };
+    let _pickerAsked = 0;      // this opening; one closed, or asked for again, before its list came shows none
+    let _pickerDeleted = 0;      // when Shift+Del last unlinked (Date.now())
 
     const _pickerCloseOnOutside = (e) => {
         const ov = document.getElementById('fcc-bind-picker-overlay');
@@ -1860,7 +1865,11 @@
         search.value = '';
 
         _pickerShield();
+        // Nor does a double Enter's second press link the slot the list comes up with lit.
+        const quiet = window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0;
+        const asked = ++_pickerAsked;
         _refreshPickerListing().then(() => {
+            if (asked !== _pickerAsked) return;
             ov.style.display = 'block';
             search.focus();
             document.addEventListener('click', _pickerCloseOnOutside, true);
@@ -1880,7 +1889,7 @@
                 return;
             }
             const items = _pickerState.filtered;
-            if (!items.length) return;
+            if (!items.length || (e.key === 'Enter' && quiet && window.fccQuietKey(e, quiet))) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 _pickerState.activeIdx = (_pickerState.activeIdx + 1) % items.length;
@@ -1896,8 +1905,11 @@
                 // Unbind by keyboard, a deliberate chord: the row's button left
                 // the Tab order, since search, Tab, Enter (Enter now presses a
                 // focused button) cleared a slot that may feed another head,
-                // under text saying Enter selects (Group 50 review).
+                // under text saying Enter selects (Group 50 review). Held down, or
+                // pressed twice, it unlinks one: the next may be under the highlight.
                 e.preventDefault();
+                if (e.repeat || Date.now() - _pickerDeleted < 700) return;
+                _pickerDeleted = Date.now();
                 _pickerUnbind();
             }
         };
@@ -1905,6 +1917,7 @@
     };
 
     window.closeBindSlotPicker = () => {
+        _pickerAsked += 1;
         const ov = document.getElementById('fcc-bind-picker-overlay');
         if (ov) ov.style.display = 'none';
         document.removeEventListener('click', _pickerCloseOnOutside, true);

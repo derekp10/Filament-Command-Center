@@ -837,7 +837,8 @@ window.saveFeedsSection = () => {
     button.disabled = true;
     // Said under the button only while the section it was pressed in is up: a late answer said
     // "✅ Saved" under the next box, or under this one's old feeds. The toasts name the box.
-    const drawn = _feedsReads, here = () => drawn === _feedsReads;
+    const drawn = _feedsReads;
+    const here = () => drawn === _feedsReads && document.getElementById('manage-loc-id').value === locId;      // '' once closed
     const say = (tone, words) => {
         if (!here()) return;
         status.className = `flex-grow-1 fw-bold text-${tone}`;
