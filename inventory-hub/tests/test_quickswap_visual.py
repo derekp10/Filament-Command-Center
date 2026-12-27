@@ -177,7 +177,13 @@ def _render_quickswap_fetch_urls() -> typing.List[str]:
     body = src[start:end]
     assert "printer_pool" in body and "grid.innerHTML = html" in body, (
         "could not isolate renderQuickSwapSection in inv_quickswap.js; update this canary")
-    return [m.group(2) for m in re.finditer(r"fetch\(\s*([`'\"])(.*?)\1", body)]
+    # A read it shares with the other views is inv_core.js's own (the toolheads: window.fccPrinterMap).
+    with open(os.path.join(os.path.dirname(QUICKSWAP_JS), "inv_core.js"), encoding="utf-8") as fh:
+        core = fh.read()
+    for name in sorted(set(re.findall(r"window\.(fcc\w+)\(", body))):
+        shared = re.search(rf"^window\.{name} = .*?^\}};$", core, re.S | re.M)
+        body += shared.group(0) if shared else ""
+    return [m.group(2) for m in re.finditer(r"(?:fetchT?|fccRead)\(\s*([`'\"])(.*?)\1", body)]
 
 
 def test_grid_stub_answers_every_request_renderQuickSwapSection_makes():
