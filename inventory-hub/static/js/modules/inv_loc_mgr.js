@@ -582,7 +582,7 @@ const _feedsOptions = (printers, target) => {
     });
     opts.push(..._printerSentinelOptions(printers));
     if (target && !opts.some((o) => o.value.toUpperCase() === target)) {
-        opts.push({ value: target, label: `${target} — not in your printers any more`, search: target.toLowerCase() });
+        opts.push({ value: target, label: `${target} — not a toolhead FCC knows`, search: target.toLowerCase() });
     }
     return opts;
 };
@@ -642,7 +642,7 @@ const _comboHydrate = (slot, options) => {
             <div class="feeds-combo-item px-3 py-2 text-light fw-bold" data-value="${esc(o.value)}"
                  style="cursor:pointer; font-size:1rem;">${esc(o.label)}</div>`).join('');
         Array.from(list.querySelectorAll('.feeds-combo-item')).forEach(el => {
-            el.addEventListener('click', () => pick(el.dataset.value));
+            el.addEventListener('click', () => take(el));
             el.addEventListener('mouseenter', (e) => {
                 if (window.fccMouseMoved(e)) { clearKb(); el.classList.add('kb-active'); }
             });
@@ -652,22 +652,29 @@ const _comboHydrate = (slot, options) => {
         }
     };
 
-    const pick = (value) => { sel.value = value; close(); };
-    // The lit row, else the first match of what was typed. A box only looked at keeps the toolhead it
-    // has: it took "— None", the first row, and the next Save cleared the slot's feed.
-    const take = (lit) => {
-        const row = lit || (input.value !== label() ? list.querySelector('.feeds-combo-item') : null);
-        if (row) pick(row.dataset.value); else close();
-    };
+    // Takes a row of the list; with none, the box keeps the toolhead it has: one only looked at took
+    // "— None", the first row, and the next Save cleared the slot's feed.
+    const take = (row) => { if (row) sel.value = row.dataset.value; close(); };
+    const typed = () => input.value !== label();
 
     // Every toolhead until something is typed; a box come back to half-way goes on from there.
-    const show = () => { filter(input.value === label() ? '' : input.value); open(); };
+    const show = () => { filter(typed() ? input.value : ''); open(); };
     input.addEventListener('focus', show);
     input.addEventListener('input', show);
     // What is typed takes the place of the toolhead's name, after a click as after a Tab.
     input.addEventListener('click', () => {
-        if (input.value === label() && input.selectionStart === input.selectionEnd) input.select();
+        if (list.style.display === 'none') show();
+        if (!typed() && input.selectionStart === input.selectionEnd) input.select();
     });
+    // Leaving the box, by a Tab or a press elsewhere (💾 Save's too), takes the row the arrows lit, or
+    // what was typed when it names one toolhead alone. The mouse resting on the list picks nothing.
+    input.addEventListener('blur', () => {
+        if (document.activeElement === input) return;      // the whole browser window lost the keyboard
+        const rows = list.querySelectorAll('.feeds-combo-item');
+        take(byArrows ? list.querySelector('.kb-active') : (typed() && rows.length === 1 ? rows[0] : null));
+    });
+    // A press on the list leaves the keyboard in the box.
+    list.addEventListener('mousedown', (e) => e.preventDefault());
     input.addEventListener('keydown', (e) => {
         // Escape closes the dropdown only (when open) — handled BEFORE the
         // empty-list guard below so a "No matches" filter can still be escaped
@@ -682,8 +689,6 @@ const _comboHydrate = (slot, options) => {
             return;
         }
         if (list.style.display === 'none') return;
-        // A Tab goes on to the next box; the mouse resting on this one's list picks nothing for it.
-        if (e.key === 'Tab') { take(byArrows ? list.querySelector('.kb-active') : null); return; }
         const items = Array.from(list.querySelectorAll('.feeds-combo-item'));
         if (!items.length) return;
         const idx = items.findIndex(el => el.classList.contains('kb-active'));
@@ -695,12 +700,8 @@ const _comboHydrate = (slot, options) => {
             light(items[(idx > 0 ? idx : items.length) - 1]);
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            take(items[idx]);
+            take(items[idx] || (typed() ? items[0] : null));
         }
-    });
-    // Click outside closes.
-    document.addEventListener('click', (e) => {
-        if (!host.contains(e.target)) close();
     });
 };
 
@@ -730,7 +731,7 @@ const _feedsRead = (loc, maxSlots) => {
     _feedsClear(`<div class="text-light" role="status" style="font-size:1rem;">Reading ${esc(id)}'s feeds…</div>`);
     const read = _feedsReads;
     return Promise.all([
-        window.fccPrinterMap(),
+        window.fccPrinterMap(true),
         window.fccRead(`/api/dryer_box/${encodeURIComponent(id)}/bindings`, `${id}'s feeds can't be shown`),
     ]).then(([map, box]) => {
         if (read !== _feedsReads) return false;
@@ -925,8 +926,7 @@ window.saveFeedsSection = () => {
                 }
             } else {
                 status.className = 'flex-grow-1 fw-bold text-danger';
-                const errs = (body.errors || []).map(e => `${e.slot === '*' ? '' : `Slot ${e.slot} → `}${e.target}: ${e.reason}`).join('; ');
-                const why = errs || body.msg || body.error || 'Save failed';
+                const why = window.fccFeedsRefused(body);
                 status.innerText = why;
                 showToast(`❌ Feeds save rejected: ${why}`, 'error', 7000);
             }

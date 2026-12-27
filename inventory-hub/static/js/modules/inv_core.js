@@ -2773,17 +2773,23 @@ window.fccRead = (url, so) => window.fetchT(url).then(async (r) => {
     return { body: null, why: (body && body.msg) || `${said}, so ${so}. Try again in a moment.` };
 }, () => ({ body: null, why: `FCC didn't answer, so ${so}. Try again in a moment.` }));
 
-// Every printer's toolheads, { "<printer>": [{ location_id, position }, …] }, read once and kept:
-// { printers, why }, one of them null. A read that failed is never kept, nor taken for "no
-// printers": the page held an empty list until a reload, and every box's feeds drew as "— None".
-window.fccPrinterMap = () => {
-    if (state.printerMap) return Promise.resolve({ printers: state.printerMap, why: null });
+// Every printer's toolheads, { "<printer>": [{ location_id, position }, …] }: { printers, why }, one
+// of them null. Kept in state.printerMap for a view that redraws; a window that opens reads them
+// again (`fresh`: another browser may have added one). A read that failed is never kept, nor taken
+// for "no printers": the page held an empty list until a reload, and every box's feeds drew as
+// "— None".
+window.fccPrinterMap = (fresh = false) => {
+    if (state.printerMap && !fresh) return Promise.resolve({ printers: state.printerMap, why: null });
     return window.fccRead('/api/printer_map', "the toolheads can't be listed").then(({ body, why }) => {
         if (why) return { printers: null, why };
         state.printerMap = body.printers || {};
         return { printers: state.printerMap, why: null };
     });
 };
+
+// Why FCC refused to save a box's feeds, in words: its msg, else what is wrong with each slot's.
+window.fccFeedsRefused = (body) => body.msg || (body.errors || [])
+    .map((e) => `${e.slot === '*' ? '' : `Slot ${e.slot} → `}${e.target}: ${e.reason}`).join('; ') || body.error || 'FCC refused it.';
 
 // L286 final: the click-to-toggle indicator is the only pause path. The
 // old onmouseenter/onmouseleave hover-pause was removed in the dashboard

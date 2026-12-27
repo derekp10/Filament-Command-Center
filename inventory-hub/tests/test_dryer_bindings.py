@@ -158,12 +158,11 @@ def test_validate_rejects_printer_row_not_in_printer_map(sample_locs, printer_ma
     # A non-dual-role Printer PARENT row (e.g. XL, whose real load targets are
     # XL-1..XL-5) is absent from printer_map, so it must STILL be rejected — but
     # for the correct reason (no printer lists it), not the blanket
-    # "not a toolhead" type rejection that used to fire for every Printer row.
+    # "type 'Printer' is not a toolhead" that used to fire for every Printer row.
     locs = sample_locs + [{"LocationID": "XL", "Type": "Printer", "Max Spools": "0"}]
     errors = locations_db.validate_slot_targets({"1": "XL"}, locs, printer_map)
     assert len(errors) == 1
     assert errors[0][2] == locations_db.NO_SUCH_FEED
-    assert "not a toolhead" not in errors[0][2]
 
 
 def test_validate_allows_mix_of_null_and_real_targets(sample_locs, printer_map):

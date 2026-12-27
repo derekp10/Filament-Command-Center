@@ -65,8 +65,7 @@
                 if (ok) {
                     showToast(`🔗✖ ${box} detached from ${head}`, 'success', 4000);
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${body.msg || errs || body.error || 'Unbind failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
                 // Either way the grid repaints, so it never keeps offering a stale Unbind.
                 if (window.renderQuickSwapSection && currentLoc) window.renderQuickSwapSection(currentLoc);
@@ -168,6 +167,17 @@
     // can skip the DOM swap — and the flicker / focus loss — when nothing
     // actually changed since the previous tick.
     let _lastQsHtml = null;
+    // The line the section says with no slots to show: its own ("No dryer box slots are bound…", with
+    // 🔗 Link a slot…), or `html`. Written only when it changes: a heartbeat leaves the keyboard on
+    // that button.
+    let _emptyOwn = null, _emptySays = null;
+    const _sayEmpty = (html) => {
+        const el = document.getElementById('quickswap-empty');
+        if (_emptyOwn === null) _emptyOwn = _emptySays = el.innerHTML;
+        const says = html || _emptyOwn;
+        if (says !== _emptySays) { el.innerHTML = says; _emptySays = says; }
+        el.style.display = 'block';
+    };
 
     const renderQuickSwapSection = (loc, opts = {}) => {
         const silent = !!(opts && opts.silent);
@@ -184,26 +194,26 @@
         }
         currentLoc = loc;
         section.style.display = 'block';
+        const grid = document.getElementById('quickswap-grid');
+        const empty = document.getElementById('quickswap-empty');
+        // The last window's slots go at once. Silent (heartbeat) refreshes must NOT blank the grid
+        // up-front — that's the flicker + focus-loss. They commit only the final HTML, and only if
+        // it changed (see the content-hash guard below).
+        if (!silent) { grid.innerHTML = ''; empty.style.display = 'none'; _lastQsHtml = null; }
 
-        window.fccPrinterMap().then(({ printers: printerMap, why }) => {
+        // Another place's window took the section meanwhile: its own answers draw it.
+        const gone = () => !currentLoc || currentLoc.LocationID !== loc.LocationID;
+        // Not "no printer lists this place", nor "no slots are bound": a heartbeat's refresh keeps
+        // what is drawn, and asks again at the next.
+        const unread = (why) => { if (!silent) _sayEmpty(`⚠️ ${_escapeHtml(why)}`); };
+
+        window.fccPrinterMap(!silent).then(({ printers: printerMap, why }) => {
+            if (gone()) return;
             const printerName = isPrinter
                 ? resolvePrinterNameForPrinterLoc(loc, printerMap)
                 : resolvePrinterNameForToolhead(loc.LocationID, printerMap);
-            const grid = document.getElementById('quickswap-grid');
-            const empty = document.getElementById('quickswap-empty');
-            // Silent (heartbeat) refreshes must NOT blank the grid up-front —
-            // that's the flicker + focus-loss. They commit only the final HTML,
-            // and only if it changed (see the content-hash guard below).
-            if (!silent) grid.innerHTML = '';
-            if (why) {
-                // Not "no printer lists this place": the heartbeat's next refresh asks again.
-                if (silent) return;
-                empty.style.display = 'block';
-                empty.textContent = `⚠️ ${why}`;
-                return;
-            }
+            if (why) { unread(why); return; }
             if (!printerName) {
-                empty.style.display = 'block';
                 // Group 55: a printer's toolheads are set on its Printer row in the ⚙️
                 // window (config.json's printer_map, which this used to name, only seeds
                 // an install that has no Printer row with toolheads yet). A Printer row
@@ -211,15 +221,16 @@
                 // be added to its printer (Group 55 review, R2-7).
                 const where = '<span class="text-info fw-bold">⚙️</span> window, under ' +
                     '<span class="text-info fw-bold">🖨️ Printers &amp; Toolheads</span>, to use Quick-Swap.';
-                empty.innerHTML = isPrinter
+                _sayEmpty(isPrinter
                     ? '⚠️ This printer has no toolheads yet. Add them in the ' + where
-                    : '⚠️ No printer lists this place as one of its toolheads yet. Add it to its printer in the ' + where;
+                    : '⚠️ No printer lists this place as one of its toolheads yet. Add it to its printer in the ' + where);
                 return;
             }
 
-            fetch(`/api/machine/${encodeURIComponent(printerName)}/toolhead_slots`)
-                .then(r => r.ok ? r.json() : { toolheads: {} })
-                .then(body => {
+            window.fccRead(`/api/machine/${encodeURIComponent(printerName)}/toolhead_slots`, `the slots that feed ${loc.LocationID} can't be shown`)
+                .then(({ body, why: slotsWhy }) => {
+                    if (gone()) return;
+                    if (slotsWhy) { unread(slotsWhy); return; }
                     const toolheadMap = body.toolheads || {};
                     const currentUp = String(loc.LocationID).toUpperCase();
 
@@ -241,7 +252,7 @@
                     const printerPool = body.printer_pool || [];
 
                     if (!entries.length && !printerPool.length) {
-                        empty.style.display = 'block';
+                        _sayEmpty();
                         // Silent path skipped the up-front clear; if the view
                         // just transitioned to empty, clear the stale grid once.
                         if (silent && grid.innerHTML !== '') { grid.innerHTML = ''; _lastQsHtml = ''; }
@@ -286,7 +297,7 @@
                             return uniqueBoxes.map(b => [b, readOk ? (body.contents[b] || []) : []]);
                         })
                     .then(boxContents => {
-                        if (!boxContents) return;
+                        if (!boxContents || gone()) return;
                         const slotMap = {};
                         // Every item claiming a slot (Group 42 review): two claims
                         // showed the last card while /api/quickswap moved the first.
@@ -1577,7 +1588,7 @@
     // writes one binding: slot → currentLoc.LocationID. For virtual printers,
     // the first toolhead of the printer is used as the bind target (user can
     // always refine via the full Feeds editor afterward).
-    const _pickerState = { slots: [], filtered: [], activeIdx: -1, targetToolhead: null };
+    const _pickerState = { slots: [], why: null, filtered: [], activeIdx: -1, targetToolhead: null };
 
     const _pickerCloseOnOutside = (e) => {
         const ov = document.getElementById('fcc-bind-picker-overlay');
@@ -1593,7 +1604,8 @@
         const el = document.getElementById('fcc-bind-picker-list');
         if (!el) return;
         if (!_pickerState.filtered.length) {
-            el.innerHTML = '<div class="text-warning py-3 fw-bold" style="font-size:1rem;">No matching slots.</div>';
+            el.innerHTML = `<div class="text-warning py-3 fw-bold" style="font-size:1rem;">${
+                _pickerState.why ? `⚠️ ${_escapeHtml(_pickerState.why)}` : 'No matching slots.'}</div>`;
             return;
         }
         const th = String(_pickerState.targetToolhead || '').toUpperCase();
@@ -1667,17 +1679,15 @@
         _renderPickerList();
     };
 
+    // Every box's slots, or why FCC can't list them, in the picker. Read as it opens, and again
+    // so a slot linked or unlinked shows at once.
     const _refreshPickerListing = () => {
-        // Re-fetch the slot list so bound→unbound (or vice versa) changes
-        // land immediately in the open picker.
         const search = document.getElementById('fcc-bind-picker-search');
-        return fetch('/api/dryer_boxes/slots')
-            .then(r => r.json())
-            .then(body => {
-                _pickerState.slots = body.slots || [];
-                _pickerFilter(search ? search.value : '');
-            })
-            .catch(() => { /* best-effort */ });
+        return window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
+            _pickerState.slots = why ? [] : body.slots || [];
+            _pickerState.why = why;
+            _pickerFilter(search ? search.value : '');
+        });
     };
 
     const _pickerCommit = () => {
@@ -1716,8 +1726,7 @@
                         window.renderQuickSwapSection(currentLoc);
                     }
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Binding failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
             })
             .catch(e => {
@@ -1757,8 +1766,7 @@
                         window.renderQuickSwapSection(currentLoc);
                     }
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Unbind failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
             })
             .catch(e => {
@@ -1838,23 +1846,11 @@
         _updatePickerToolheadLabel(toolheadOptions[0].value);
         search.value = '';
 
-        fetch('/api/dryer_boxes/slots')
-            .then(r => r.json())
-            .then(body => {
-                _pickerState.slots = body.slots || [];
-                _pickerFilter('');
-                ov.style.display = 'block';
-                search.focus();
-                document.addEventListener('click', _pickerCloseOnOutside, true);
-            })
-            .catch(e => {
-                console.error(e);
-                showToast('Could not load dryer box slots', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Bind picker failed to load dryer box slots: ${_escapeHtml(e && e.message ? e.message : 'fetch failed')}`,
-                    'ERROR'
-                );
-            });
+        _refreshPickerListing().then(() => {
+            ov.style.display = 'block';
+            search.focus();
+            document.addEventListener('click', _pickerCloseOnOutside, true);
+        });
 
         search.oninput = () => _pickerFilter(search.value);
         search.onkeydown = (e) => {

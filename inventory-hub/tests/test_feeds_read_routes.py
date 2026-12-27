@@ -4,8 +4,11 @@ file, in words, and never answer as if there were nothing in it.
 - GET /api/dryer_box/<id>/bindings said "not_a_dryer_box" of a real box, and the page drew it as a
   box whose slots feed nothing.
 - GET /api/printer_map said the printers have no toolheads, 200, and the page kept that for its life.
-- PUT /api/dryer_box/<id>/bindings refused every toolhead ("not registered in printer_map"), and
-  said that of one no printer has any more, which the page now shows and sends as it is.
+- PUT /api/dryer_box/<id>/bindings refused every toolhead ("not registered in printer_map").
+- a toolhead's window: "No dryer box slots are bound to this toolhead yet", an empty list of slots
+  to link, and "is not a dryer box" for a slot linked or unlinked.
+A feed to a toolhead that is gone (its row deleted, or no printer lists it) stays as it is, with a
+warning, whatever else of the box is saved: linking another slot of its box was refused for it.
 
 The page's half is tests/test_feeds_read_page.py. RED on 1cddaa0d, but for the cases named as pins.
 """
@@ -96,9 +99,12 @@ def test_a_boxs_feeds_with_the_file_unread_are_no_missing_box(client, unread):
     assert (r.status_code, r.get_json()) == (502, {"error": "locations_unread", "msg": SAID.format("FCC can't show LR-MDB-1's feeds")})
 
 
-def test_the_toolheads_with_the_file_unread_are_no_empty_list(client, unread):
-    r = client.get("/api/printer_map")
-    assert (r.status_code, r.get_json()) == (502, {"error": "locations_unread", "msg": SAID.format("FCC can't list the toolheads")})
+@pytest.mark.parametrize("url, cant", [("/api/printer_map", "FCC can't list the toolheads"),
+                                       ("/api/dryer_boxes/slots", "FCC can't list the dryer boxes' slots"),
+                                       ("/api/machine/XL/toolhead_slots", "FCC can't tell which slots feed its toolheads")])
+def test_a_list_with_the_file_unread_is_no_empty_list(client, unread, url, cant):
+    r = client.get(url)
+    assert (r.status_code, r.get_json()) == (502, {"error": "locations_unread", "msg": SAID.format(cant)})
 
 
 def test_the_toolheads_are_listed_as_before(client, locs):
@@ -107,11 +113,12 @@ def test_the_toolheads_are_listed_as_before(client, locs):
         "XL": [{"location_id": "XL-1", "position": 0}, {"location_id": "XL-2", "position": 1}]}
 
 
-def test_a_save_with_the_file_unread_says_so_and_changes_nothing(client, unread, log):
+@pytest.mark.parametrize("url, body", [("bindings", {"slot_targets": {"1": "XL-2"}}), ("bindings/2", {"target": "XL-2"}), ("bindings/1", {"target": None})])
+def test_a_save_with_the_file_unread_says_so_and_changes_nothing(client, unread, log, url, body):
     before = unread.read_bytes()
-    r = client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2"}})
+    r = client.put(f"/api/dryer_box/LR-MDB-1/{url}", json=body)
     assert (r.status_code, r.get_json()) == (502, {"error": "locations_unread", "msg": SAID.format("LR-MDB-1's feeds weren't saved")})
-    assert log == [("ERROR", "❌ Feeds of <b>LR-MDB-1</b> weren't saved: FCC couldn't read the locations file.")]
+    assert log == [("ERROR", "❌ Couldn't read the locations file, so LR-MDB-1's feeds weren't saved.")]
     assert unread.read_bytes() == before
 
 
@@ -134,15 +141,54 @@ def test_a_file_that_goes_unread_between_the_check_and_the_save_is_said_too(clie
     assert locs.read_bytes() == before
 
 
+GONE = "not a toolhead FCC knows (pick another, or None)"
+
+
+def _box(locs):
+    return next(x for x in json.loads(locs.read_text(encoding="utf-8")) if isinstance(x, dict) and x["LocationID"] == "LR-MDB-1")["extra"]["slot_targets"]
+
+
 @pytest.mark.parametrize("gone", ["OLD-9", "PRINTER:OLD", "XL"])
 def test_a_feed_no_printer_has_is_refused_in_words(client, locs, log, gone):
     before = locs.read_bytes()
     r = client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2", "2": gone}})
-    assert (r.status_code, r.get_json()["errors"]) == (
-        400, [{"slot": "2", "target": gone, "reason": "not in your printers any more: pick another toolhead, or None"}])
-    assert log[-1] == ("ERROR", f"❌ Feeds save rejected on <b>LR-MDB-1</b>: slot 2 → {gone}: not in your printers any more: "
-                                "pick another toolhead, or None")
+    assert (r.status_code, r.get_json()["errors"]) == (400, [{"slot": "2", "target": gone, "reason": GONE}])
+    assert log[-1] == ("ERROR", f"❌ Feeds save rejected on <b>LR-MDB-1</b>: slot 2 → {gone}: {GONE}")
     assert locs.read_bytes() == before
+
+
+@pytest.mark.parametrize("url, body, after", [
+    ("bindings", {"slot_targets": {"1": "XL-2", "2": "old-9"}}, {"1": "XL-2", "2": "OLD-9"}),
+    ("bindings", {"slot_targets": {"1": "XL-1", "2": None}}, {"1": "XL-1"}),
+    ("bindings/1", {"target": "XL-2"}, {"1": "XL-2", "2": "OLD-9"}),
+    ("bindings/1", {"target": None}, {"2": "OLD-9"}),
+    ("bindings/2", {"target": None}, {"1": "XL-1"}),
+], ids=["a Save", "a Save that clears it", "another slot linked", "another slot unlinked", "the slot itself unlinked"])
+def test_a_feed_to_a_toolhead_that_is_gone_holds_nothing_up(client, locs, log, url, body, after):
+    rows = json.loads(locs.read_text(encoding="utf-8"))
+    rows[3]["extra"]["slot_targets"] = {"1": "XL-1", "2": "OLD-9"}
+    locs.write_text(json.dumps(rows), encoding="utf-8")
+    r = client.put(f"/api/dryer_box/LR-MDB-1/{url}", json=body)
+    assert (r.status_code, _box(locs)) == (200, after), r.get_json()
+    kept = [{"slot": "2", "target": "OLD-9", "reason": GONE}] if "2" in after else []
+    assert [{**w, "target": w["target"].upper()} for w in r.get_json()["warnings"]] == kept
+    assert len([m for c, m in log if c == "WARNING" and GONE in m]) == len(kept)
+
+
+@pytest.mark.parametrize("odd", [[], ["1"], "", 0])
+def test_feeds_that_are_no_feeds_are_refused(client, locs, log, odd):
+    """A pin."""
+    before = locs.read_bytes()
+    assert client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": odd}).status_code == 400
+    assert locs.read_bytes() == before
+
+
+def test_a_row_that_is_no_location_holds_nothing_up(client, locs, log):
+    """A hand edit: an HTML 500 at a Save, and for a toolhead's slots."""
+    locs.write_text(json.dumps(["a hand edit", *ROWS]), encoding="utf-8")
+    assert client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2"}}).status_code == 200
+    assert _box(locs) == {"1": "XL-2"}
+    assert client.get("/api/machine/XL/toolhead_slots").get_json()["toolheads"] == {"XL-1": [], "XL-2": [{"box": "LR-MDB-1", "slot": "1"}]}
 
 
 def test_a_save_still_saves(client, locs, log):

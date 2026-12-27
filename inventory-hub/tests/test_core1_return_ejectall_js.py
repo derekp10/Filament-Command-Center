@@ -153,14 +153,16 @@ def place_row_js() -> str:
 
 
 def core_reads_js() -> str:
-    """inv_core.js's own `window.fccRead` and `window.fccPrinterMap` statements, a view's read that
-    says why it failed and the printers' toolheads read through it: the prelude runs them, for a
-    scenario that loads Quick-Swap or the Location Manager without inv_core.js."""
+    """inv_core.js's own `window.fccRead`, `window.fccPrinterMap` and `window.fccFeedsRefused`
+    statements (a view's read that says why it failed, the printers' toolheads read through it, and
+    a refused save of a box's feeds in words): the prelude runs them, for a scenario that loads
+    Quick-Swap or the Location Manager without inv_core.js."""
     src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
     found = (re.findall(r"^window\.fccRead = .*?^\}, .*?;$", src, re.S | re.M)
-             + re.findall(r"^window\.fccPrinterMap = .*?^\};$", src, re.S | re.M))
-    if len(found) != 2:
-        raise AssertionError(f"inv_core.js must hold window.fccRead and window.fccPrinterMap once each (found {len(found)}).")
+             + re.findall(r"^window\.fccPrinterMap = .*?^\};$", src, re.S | re.M)
+             + re.findall(r"^window\.fccFeedsRefused = .*?;$", src, re.S | re.M))
+    if len(found) != 3:
+        raise AssertionError(f"inv_core.js must hold window.fccRead, fccPrinterMap and fccFeedsRefused once each (found {len(found)}).")
     return "\n".join(found)
 
 

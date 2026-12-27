@@ -11,7 +11,8 @@ Now the section is emptied as a window opens, says what couldn't be read, with �
 Save is off until this box's feeds are on screen. A feed to a toolhead no printer has any more
 is shown as it is: it drew as "— None" too.
 
-Also here: what a click and a Tab do in a slot's box.
+Also here: what a click and a Tab do in a slot's box, and a toolhead's Quick-Swap section, which
+reads the same list.
 
 The location window's real markup and modules in `isolated_page` (test_place_window_text_71's
 `window`), FCC's answers made up in the page, nothing sent anywhere. The routes are in
@@ -72,6 +73,7 @@ def feeds(window):  # noqa: F811
     page = window
     page.evaluate(FETCH)
     page.set_viewport_size({"width": 1366, "height": 1300})     # with no Bootstrap here the window is a long page
+    page.add_style_tag(content=".position-relative { position: relative } .position-absolute { position: absolute } .w-100 { width: 100% }")
     return page
 
 
@@ -127,6 +129,10 @@ def test_feeds_that_couldnt_be_read_are_said_and_never_saved(feeds, what, answer
     seen = page.evaluate(SEEN)
     assert seen["slots"] == ["XL-4", "", "PRINTER:XL", ""] and seen["order"] == "rtl" and seen["save"] and seen["turn"] and seen["open"], seen
     assert "Try again" not in seen["rows"]
+    page.wait_for_timeout(200)
+    page.mouse.down(click_count=2)                           # a double click on Try again: its second press
+    page.mouse.up(click_count=2)
+    assert _lists(page) == [False] * 4, "it opened the slot's box that had come up there"
     assert _save(page) == [["PUT", "/api/dryer_box/Bin%202/bindings", {"slot_targets": {"1": "XL-4", "2": None, "3": "PRINTER:XL", "4": None}}],
                            ["PUT", "/api/dryer_box/Bin%202/slot_order", {"order": "rtl"}]]
 
@@ -140,17 +146,105 @@ def test_the_toolheads_fcc_couldnt_read_are_read_again_at_the_next_window(feeds)
     assert page.evaluate(SEEN)["slots"] == ["XL-4", "", "PRINTER:XL", ""]
 
 
-def test_a_toolheads_window_keeps_no_empty_list_either(feeds):
-    """Quick-Swap's section reads the same list first when a toolhead's window opens first."""
+def test_the_toolheads_are_read_with_every_boxs_feeds(feeds):
+    """Another browser added XL-5 since this page read them: the slot it feeds said no printer has it."""
     page = feeds
-    page.add_script_tag(content=(HUB / "static/js/modules/inv_quickswap.js").read_text(encoding="utf-8"))
-    _open(page, "RCOI-1", **{"/api/printer_map": UNREAD})
-    page.wait_for_function("() => document.getElementById('quickswap-empty').getClientRects().length > 0")
-    said = page.locator("#quickswap-empty").inner_text()
-    assert "a made-up reason" in said and "No printer lists this place" not in said, said
-    assert page.evaluate("() => state.printerMap") is None
-    _open(page, BOX)
-    assert page.evaluate(SEEN)["slots"] == ["XL-4", "", "PRINTER:XL", ""]
+    fewer = {"body": {"printers": {"XL": HEADS["body"]["printers"]["XL"][:4]}}}
+    _open(page, OTHER, **{"/api/printer_map": fewer})
+    _open(page, OTHER)
+    assert page.evaluate(SEEN)["boxes"][3] == "XL-5 — Toolhead 5 on XL"
+
+
+# --- a toolhead's Quick-Swap section ------------------------------------------------------------
+
+RCOI = {"body": {"printers": {**HEADS["body"]["printers"], "R": [{"location_id": "RCOI-1", "position": 0}, {"location_id": "RCOI-2", "position": 1}]}}}
+FEEDS_IT = {"/api/printer_map": RCOI, "/api/machine/": {"body": {"toolheads": {"RCOI-1": [{"box": BOX, "slot": "1"}], "RCOI-2": []}, "printer_pool": []}},
+            "/api/get_contents?ids": {"body": {"read_ok": True, "contents": {BOX: []}}}}
+UNSLOTTED = "No dryer box slots are bound to this toolhead yet."
+QUICKSWAP = r"""() => { const el = document.getElementById('quickswap-empty'), on = el.getClientRects().length > 0;
+    return { says: on ? el.innerText.replace(/\s+/g, ' ').trim() : '', link: on && !!el.querySelector('[onclick*="openBindSlotPicker"]'),
+        slots: Array.from(document.querySelectorAll('#quickswap-grid .fcc-qs-slot')).map((b) => `${b.dataset.box}|${b.dataset.slot}`) }; }"""
+
+
+@pytest.fixture
+def heads(feeds):
+    feeds.add_script_tag(content=(HUB / "static/js/modules/inv_quickswap.js").read_text(encoding="utf-8"))
+    return feeds
+
+
+def _head(page, head, **answers):
+    page.evaluate("() => { state.printerMap = null; }")
+    _open(page, head, **{**FEEDS_IT, **answers})
+    page.wait_for_timeout(60)
+    return page.evaluate(QUICKSWAP)
+
+
+@pytest.mark.parametrize("what", ["/api/printer_map", "/api/machine/"], ids=["the toolheads", "their slots"])
+@pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES], ids=[f[0] for f in FAILURES])
+def test_a_toolheads_slots_that_couldnt_be_read_are_said(heads, what, answer, says):
+    """They read as "No dryer box slots are bound to this toolhead yet", or "No printer lists this
+    place", and that list was kept as an empty one."""
+    page = heads
+    _head(page, "RCOI-1", **{what: answer})
+    page.wait_for_function("() => document.getElementById('quickswap-empty').innerText.includes('⚠️')", timeout=3000)
+    seen = page.evaluate(QUICKSWAP)
+    assert says in seen["says"] and UNSLOTTED not in seen["says"] and "No printer lists" not in seen["says"], seen
+    if what == "/api/printer_map":
+        assert page.evaluate("() => state.printerMap") is None
+    assert _head(page, "RCOI-2") == {"says": f"{UNSLOTTED} 🔗 Link a slot…", "link": True, "slots": []}, "the last window's words stayed"
+
+
+def test_the_last_toolheads_slots_go_as_the_next_one_opens(heads):
+    """They stayed until its own were read, and a late answer about the first drew them there."""
+    page = heads
+    assert _head(page, "RCOI-1")["slots"]
+    slow = {**GOOD, **FEEDS_IT, "/api/printer_map": {**RCOI, "held": "map"}}
+    page.evaluate("(a) => { window.__answers = a; }", slow)
+    page.evaluate("() => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-1'))")
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, "/api/printer_map": {**RCOI, "held": "next"}})
+    page.evaluate("() => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-2'))")
+    assert page.evaluate(QUICKSWAP) == {"says": "", "link": False, "slots": []}
+    page.evaluate("() => { window.__let.next(); window.__let.map(); }")
+    page.wait_for_timeout(100)
+    assert page.evaluate(QUICKSWAP) == {"says": f"{UNSLOTTED} 🔗 Link a slot…", "link": True, "slots": []}
+
+
+def test_the_link_button_keeps_the_keyboard_through_a_refresh(heads):
+    page = heads
+    _head(page, "RCOI-2")
+    page.locator("#quickswap-empty button").focus()
+    page.evaluate("() => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-2'), { silent: true })")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => document.activeElement.textContent.includes('Link a slot')")
+
+
+def test_a_place_no_printer_lists_leaves_its_words_behind_too(heads):
+    page = heads
+    assert "No printer lists this place" in _head(page, "RCOI-1", **{"/api/printer_map": HEADS})["says"]
+    assert _head(page, "RCOI-2")["link"]
+
+
+def test_the_slots_come_back_at_the_next_refresh(heads):
+    """Drawn, emptied by a read that failed, then the same slots read again: they counted as drawn."""
+    page = heads
+    drawn = _head(page, "RCOI-1")
+    assert drawn == {"says": "", "link": False, "slots": [f"{BOX}|1"]}
+    assert _head(page, "RCOI-1", **{"/api/printer_map": UNREAD})["slots"] == []
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT})
+    page.evaluate("() => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-1'), { silent: true })")
+    page.wait_for_timeout(100)
+    assert page.evaluate(QUICKSWAP) == drawn
+
+
+@pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES[:3]], ids=[f[0] for f in FAILURES[:3]])
+def test_the_box_slots_to_link_that_couldnt_be_read_are_said(heads, answer, says):
+    """Its list said "No matching slots." """
+    page = heads
+    _head(page, "RCOI-2", **{"/api/dryer_boxes/slots": answer})
+    page.evaluate("() => { window.__toasts = []; window.openBindSlotPicker(); }")
+    page.wait_for_timeout(100)
+    shown = page.locator("#fcc-bind-picker-list").inner_text() + " ".join(str(t) for t in page.evaluate("() => window.__toasts"))
+    assert says in shown and "No matching slots" not in shown, shown
 
 
 def test_a_late_answer_about_the_box_open_before_draws_nothing(feeds):
@@ -180,7 +274,7 @@ def test_another_box_in_the_same_window_takes_the_last_ones_feeds_away_at_once(f
 
 @pytest.mark.parametrize("stored", ["OLD-9", "PRINTER:OLD"])
 def test_a_feed_to_a_toolhead_no_printer_has_is_shown_and_sent_as_it_is(feeds, stored):
-    """FCC refuses it, naming the slot, until the person picks another: a Save cleared it unseen."""
+    """FCC keeps it, and says so, until the person picks another: a Save cleared it unseen."""
     page = feeds
     _open(page, BOX, **{"Bin%202/bindings": {"body": {"slot_targets": {"1": "XL-4", "2": stored}, "slot_order": "ltr"}}})
     seen = page.evaluate(SEEN)
@@ -195,7 +289,27 @@ def test_a_feed_to_a_toolhead_no_printer_has_is_shown_and_sent_as_it_is(feeds, s
     assert page.evaluate(SEEN)["slots"] == ["XL-4", "XL-2", "", ""]
 
 
+def test_a_places_id_and_fccs_words_are_text(feeds):
+    page = feeds
+    odd = "<b>made</b> & up"
+    page.evaluate("() => { state.allLocations.push({ LocationID: 'A<b>b</b>', Type: 'Dryer Box', 'Max Spools': '2' }); }")
+    _open(page, "A<b>b</b>", **{"/bindings": {**UNREAD, "held": "odd", "body": {"msg": odd}}})
+    assert page.locator("#feeds-rows").text_content() == "Reading A<b>b</b>'s feeds…"
+    page.evaluate("() => window.__let.odd()")
+    page.wait_for_timeout(50)
+    assert odd in page.locator("#feeds-rows").text_content() and page.locator("#feeds-rows b").count() == 0
+
+
+def test_a_toolheads_window_leaves_the_flag_for_no_later_box(feeds):
+    page = feeds
+    page.evaluate("() => { window._fccAutoExpandFeeds = true; }")
+    _open(page, "RCOI-1")
+    _open(page, BOX)
+    assert not page.evaluate(SEEN)["open"]
+
+
 def test_edit_full_bindings_opens_the_section_on_a_failed_read_too(feeds):
+    """A pin."""
     page = feeds
     page.evaluate("() => { window._fccAutoExpandFeeds = true; }")
     _open(page, BOX, **{"Bin%202/bindings": UNREAD})
@@ -245,10 +359,12 @@ def test_what_is_typed_after_a_click_takes_the_place_of_the_boxs_words(feeds):
     assert page.evaluate(SEEN)["slots"][0] == "XL-2"
 
 
-@pytest.mark.parametrize("did, slot", [("typed", "XL-2"), ("arrows", "XL-1"), ("looked", "XL-4"), ("typed nothing it has", "XL-4"), ("mouse", "XL-4")])
+@pytest.mark.parametrize("did, slot", [("typed", "XL-2"), ("arrows", "XL-1"), ("looked", "XL-4"), ("typed nothing it has", "XL-4"),
+                                      ("typed what several have", "XL-4"), ("emptied", "XL-4"), ("mouse", "XL-4")])
 def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds, did, slot):
-    """Its list stayed open over the next box, and what was typed was lost. The mouse passing over
-    the list picks nothing for a person who only tabs through."""
+    """Its list stayed open over the next box, and what was typed was lost. What names several
+    toolheads names none, and the mouse passing over the list picks nothing for a person who only
+    tabs through."""
     page = feeds
     boxes = _boxes(page)
     page.locator("#feeds-toggle-btn").focus()
@@ -261,6 +377,10 @@ def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds,
         page.keyboard.press("ArrowDown")
     elif did == "typed nothing it has":
         page.keyboard.type("zzz")
+    elif did == "typed what several have":
+        page.keyboard.type("xl")
+    elif did == "emptied":
+        page.keyboard.press("Delete")
     elif did == "mouse":
         row = page.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item").nth(3).bounding_box()
         page.mouse.move(4, 4)                                # it is on the page already, and moves onto the list
@@ -271,3 +391,43 @@ def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds,
     assert boxes.nth(0).input_value() == f"{slot} — Toolhead {slot[-1]} on XL"
     assert _lists(page) == [False, True, False, False], "the first box's list is still open"
     assert page.evaluate("() => document.activeElement.dataset.slot") == "2"
+
+
+@pytest.mark.parametrize("typed, sends", [("xl-2", "XL-2"), ("xl", "XL-4"), ("zzz", "XL-4")])
+def test_a_save_pressed_right_after_typing_sends_what_was_typed(feeds, typed, sends):
+    """The box went back to the toolhead it had, and Save saved that one: "✅ Saved"."""
+    page = feeds
+    boxes = _boxes(page)
+    boxes.nth(0).click()
+    page.keyboard.type(typed)
+    page.locator("#feeds-save-btn").click()
+    page.wait_for_timeout(30)
+    assert page.evaluate("() => window.__sent")[0][2]["slot_targets"]["1"] == sends
+    assert boxes.nth(0).input_value() == f"{sends} — Toolhead {sends[-1]} on XL"
+
+
+def test_another_window_taking_the_keyboard_leaves_what_was_typed(feeds):
+    page = feeds
+    boxes = _boxes(page)
+    boxes.nth(0).click()
+    page.keyboard.type("xl-2")
+    page.evaluate("() => document.activeElement.dispatchEvent(new FocusEvent('blur'))")       # the box is still the page's active one
+    assert boxes.nth(0).input_value() == "xl-2" and _lists(page)[0]
+
+
+def test_a_toolhead_picked_with_the_mouse_leaves_the_keyboard_in_its_box(feeds):
+    """A Tab goes on to the next slot, and a click opens the list again (after an Enter it did
+    nothing: the box had the keyboard already)."""
+    page = feeds
+    boxes = _boxes(page)
+    boxes.nth(1).click()
+    page.locator("#feeds-rows .feeds-combo-list").nth(1).get_by_text("XL-3 — ").click()
+    assert (page.evaluate(SEEN)["slots"][1], _lists(page)) == ("XL-3", [False] * 4)
+    page.keyboard.press("Tab")
+    assert page.evaluate("() => document.activeElement.dataset.slot") == "3"
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    assert (page.evaluate(SEEN)["slots"][1:3], _lists(page)) == (["XL-3", "XL-1"], [False] * 4)
+    boxes.nth(2).click()
+    assert _lists(page) == [False, False, True, False]
