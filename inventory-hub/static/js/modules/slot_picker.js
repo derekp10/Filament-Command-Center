@@ -1038,7 +1038,10 @@
                 return;
             }
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');
-            if (tile && _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click') !== 'refused') shield();
+            if (!tile) return;
+            const how = _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click');
+            // One refused leaves the picker as it was, unless an audit or a bulk move closed it.
+            if (how !== 'refused' || s.settled) shield();
         };
         const onFocus = (e) => {
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');

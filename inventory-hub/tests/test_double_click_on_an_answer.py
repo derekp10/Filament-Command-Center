@@ -81,7 +81,7 @@ def test_the_second_press_on_an_answer_reaches_nothing_behind_the_question(apage
     assert "click" in _heard(page), "a press of its own, later, is a person's"
 
 
-@pytest.mark.parametrize("name, answer", [c for c in CASES if c.id.endswith(("no", "store", "yes", "cancel"))])
+@pytest.mark.parametrize("name, answer", [c for c in CASES if c.id.endswith(("no", "store", "yes", "cancel", "='cancel']"))])
 def test_a_key_on_an_answer_holds_no_press_of_the_mouse(apage, name, answer):  # noqa: F811
     """A Space is no first press of a double click: the mouse's next press is a person's own, at
     the spot of the one that asked too."""
@@ -105,7 +105,8 @@ def test_a_key_on_an_answer_holds_no_press_of_the_mouse(apage, name, answer):  #
 @pytest.mark.parametrize("answer, left", [("#fcc-escape-no", True), ("#fcc-escape-yes", False)])
 def test_force_locations_cancel_question_moves_nothing(details, answer, left):  # noqa: F811
     """Its list lies under the question, and a double click on a place there moves the spool: one on
-    "No, go back" sent the spool wherever the mouse was, with no place picked."""
+    "No, go back" sent the spool wherever the mouse was, with no place picked. "Yes, close" uncovers
+    the page."""
     page = details
     _force_location(page)
     page.locator(".swal2-cancel").click()
@@ -113,18 +114,36 @@ def test_force_locations_cancel_question_moves_nothing(details, answer, left):  
     page.wait_for_timeout(750)
     b = page.locator(answer).bounding_box()
     at = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
-    page.add_style_tag(content=f".swal-loc-item:nth-child(3) {COVER.replace('30000', '1')}")
+    page.evaluate(BEHIND)
+    page.add_style_tag(content=f".swal-loc-item:nth-child(3) {COVER.replace('30000', '2')}")
     _press(page, at)
     page.wait_for_function("() => !document.getElementById('fcc-escape-confirm-overlay')")
     page.wait_for_timeout(100)
+    _heard(page)
     _press(page, at, count=2)
     page.wait_for_timeout(100)
+    assert _heard(page) == []
     assert posts_to(page, "/api/manage_contents") == [], "the spool moved"
     assert page.locator(".swal-loc-item").count() == (len(PLACES) + 1 if left else 0)
     if left:
         page.wait_for_timeout(700)
         page.mouse.dblclick(*at)                           # a double click of its own, on the place there
         assert _moved_to(page) == [(57, BOX2)]
+
+
+@pytest.mark.parametrize("started", ["bulkMoveActive", "auditActive"])
+def test_a_tile_pressed_once_an_audit_or_a_bulk_move_started_closes_the_picker_for_good(apage, started):  # noqa: F811
+    """The picker closes itself then, and the press picks nothing: its second one went on."""
+    page = apage
+    page.evaluate(BEHIND)
+    at = _ask(page, "picker", ".fcc-sp-tile[data-sp-idx='0']")
+    page.evaluate("(f) => { state[f] = true; }", started)
+    _press(page, at)
+    page.wait_for_function("(sel) => !document.querySelector(sel)", arg=SP)
+    _heard(page)
+    _later(page, 120)
+    _press(page, at, count=2)
+    assert _heard(page) == []
 
 
 COVER = "{ position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; z-index: 30000 !important; }"

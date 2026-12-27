@@ -107,7 +107,7 @@ def api_dryer_box_bindings_put(loc_id):
     slot_targets = data.get('slot_targets')
     if slot_targets is None:
         state.add_log_entry(
-            f"❌ Feeds save rejected on <b>{loc_id}</b>: missing slot_targets",
+            f"❌ Feeds save rejected on <b>{state.esc(loc_id)}</b>: missing slot_targets",
             "ERROR", "ff0000"
         )
         return jsonify({"error": "missing_slot_targets"}), 400
@@ -119,7 +119,7 @@ def api_dryer_box_bindings_put(loc_id):
     if not ok:
         reasons = "; ".join(f"slot {e[0]} → {e[1]}: {e[2]}" for e in errors) or "validation failed"
         state.add_log_entry(
-            f"❌ Feeds save rejected on <b>{loc_id}</b>: {reasons}",
+            f"❌ Feeds save rejected on <b>{state.esc(loc_id)}</b>: {state.esc(reasons)}",
             "ERROR", "ff0000"
         )
         return jsonify({
@@ -130,13 +130,13 @@ def api_dryer_box_bindings_put(loc_id):
             ],
         }), 400
     state.add_log_entry(
-        f"🔗 Bindings updated for <b>{loc_id}</b>"
+        f"🔗 Bindings updated for <b>{state.esc(loc_id)}</b>"
         + (f" ⚠️ {len(warnings)} warning(s)" if warnings else ""),
         "INFO", "00d4ff"
     )
     for w_slot, w_target, w_reason in warnings:
         state.add_log_entry(
-            f"⚠️ Binding warning on <b>{loc_id}</b> slot {w_slot} → {w_target}: {w_reason}",
+            f"⚠️ Binding warning on <b>{state.esc(loc_id)}</b> slot {state.esc(w_slot)} → {state.esc(w_target)}: {state.esc(w_reason)}",
             "WARNING", "ffaa00"
         )
     return jsonify({
@@ -199,8 +199,8 @@ def api_printer_map():
 
     L271 Phase 4 (step 3): now sourced from the first-class Printer rows'
     toolheads[] (via get_active_printer_map) instead of config.json — the same
-    {entries, printers} shape, so the 4 JS modules that fetch /api/printer_map
-    are unchanged (compat shim). Dual-read: falls back to config until folded.
+    {entries, printers} shape, so the JS modules that fetch /api/printer_map
+    are unchanged (compat shim).
     """
     loc_rows, why = locations_db.load_locations_checked()
     if why:
@@ -645,7 +645,7 @@ def api_single_slot_binding_put(loc_id, slot):
     current = (locations_db.dryer_box_feeds(rows, loc_id) or {}).get("slot_targets")
     if current is None:
         state.add_log_entry(
-            f"❌ Binding rejected: <b>{loc_id}</b> is not a dryer box",
+            f"❌ Binding rejected: <b>{state.esc(loc_id)}</b> is not a dryer box",
             "ERROR", "ff0000"
         )
         return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
@@ -658,7 +658,7 @@ def api_single_slot_binding_put(loc_id, slot):
         if bound_now and bound_now != expected:
             msg = (f"{loc_id} is attached to {bound_now} now, not {expected}, so nothing was changed. "
                    f"Reopen {expected} to see where it is.")
-            state.add_log_entry(f"⚠️ Unbind refused: {msg}", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Unbind refused: {state.esc(msg)}", "WARNING", "ffaa00")
             return jsonify({"error": "binding_moved", "msg": msg, "location": loc_id,
                             "slot": slot, "bound_to": bound_now}), 409
     next_targets = dict(current)
@@ -672,7 +672,7 @@ def api_single_slot_binding_put(loc_id, slot):
     if not ok:
         reasons = "; ".join(f"slot {e[0]} → {e[1]}: {e[2]}" for e in errors) or "validation failed"
         state.add_log_entry(
-            f"❌ Binding rejected on <b>{loc_id}</b>: {reasons}",
+            f"❌ Binding rejected on <b>{state.esc(loc_id)}</b>: {state.esc(reasons)}",
             "ERROR", "ff0000"
         )
         return jsonify({
@@ -682,13 +682,13 @@ def api_single_slot_binding_put(loc_id, slot):
         }), 400
     suffix = f" → {target}" if target else " → (none)"
     state.add_log_entry(
-        f"🔗 {loc_id} slot {slot}{suffix}"
+        f"🔗 {state.esc(loc_id)} slot {state.esc(slot)}{state.esc(suffix)}"
         + (f" ⚠️ {len(warnings)} warning(s)" if warnings else ""),
         "INFO", "00d4ff"
     )
     for w_slot, w_target, w_reason in warnings:
         state.add_log_entry(
-            f"⚠️ Binding warning on <b>{loc_id}</b> slot {w_slot} → {w_target}: {w_reason}",
+            f"⚠️ Binding warning on <b>{state.esc(loc_id)}</b> slot {state.esc(w_slot)} → {state.esc(w_target)}: {state.esc(w_reason)}",
             "WARNING", "ffaa00"
         )
     return jsonify({

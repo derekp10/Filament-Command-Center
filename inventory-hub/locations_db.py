@@ -2418,7 +2418,6 @@ def set_dryer_box_bindings(loc_id, slot_targets, printer_map):
 
 def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
     """Body of `set_dryer_box_bindings`. Caller MUST hold locations_write_lock()."""
-    forget_read_failure()
     loc_list = load_locations_list()
     if last_read_failed():
         return False, [("*", loc_id, "couldn't read the locations file, so nothing was saved: try again in a moment")], []

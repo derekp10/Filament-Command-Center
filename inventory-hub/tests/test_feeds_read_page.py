@@ -26,7 +26,7 @@ from test_place_window_text_71 import HUB, window  # noqa: F401  (window: the fi
 from test_scanner_safe_dialogs_61_js import page61  # noqa: F401  (window stands on it)
 
 FETCH = r"""() => {
-    window.__sent = [];
+    window.__sent = []; window.__got = [];
     window.__let = {};                    // a held answer's name: lets it go
     window.__limits = [];
     AbortSignal.timeout = (ms) => {       // a request nobody answers is given up on, sooner here
@@ -37,9 +37,12 @@ FETCH = r"""() => {
     };
     window.fetch = (url, opts = {}) => {
         const u = String(url), method = (opts.method || 'GET').toUpperCase();
+        if (method === 'GET') window.__got.push(u);
         if (method !== 'GET') window.__sent.push([method, u, JSON.parse(opts.body || 'null')]);
-        const key = Object.keys(window.__answers).filter((k) => u.includes(k)).sort((a, b) => b.length - a.length)[0];
-        let a = method === 'GET' ? window.__answers[key] : { body: { slot_targets: {}, warnings: [], order: 'ltr' } };
+        const key = method === 'GET' ? Object.keys(window.__answers).filter((k) => u.includes(k)).sort((a, b) => b.length - a.length)[0]
+            : `${method} ${u.split('/').pop()}`;             // "PUT bindings", "PUT slot_order"
+        let a = window.__answers[key];
+        if (a === undefined && method !== 'GET') a = { body: { slot_targets: {}, warnings: [], order: 'ltr' } };
         if (a === undefined) a = { body: {} };
         const answer = () => ({ ok: !(a.status >= 400), status: a.status || 200, headers: { get: () => null },
             json: () => (a.html ? Promise.reject(new SyntaxError('Unexpected token <')) : Promise.resolve(JSON.parse(JSON.stringify(a.body)))) });
@@ -129,10 +132,6 @@ def test_feeds_that_couldnt_be_read_are_said_and_never_saved(feeds, what, answer
     seen = page.evaluate(SEEN)
     assert seen["slots"] == ["XL-4", "", "PRINTER:XL", ""] and seen["order"] == "rtl" and seen["save"] and seen["turn"] and seen["open"], seen
     assert "Try again" not in seen["rows"]
-    page.wait_for_timeout(200)
-    page.mouse.down(click_count=2)                           # a double click on Try again: its second press
-    page.mouse.up(click_count=2)
-    assert _lists(page) == [False] * 4, "it opened the slot's box that had come up there"
     assert _save(page) == [["PUT", "/api/dryer_box/Bin%202/bindings", {"slot_targets": {"1": "XL-4", "2": None, "3": "PRINTER:XL", "4": None}}],
                            ["PUT", "/api/dryer_box/Bin%202/slot_order", {"order": "rtl"}]]
 
@@ -194,6 +193,24 @@ def test_a_toolheads_slots_that_couldnt_be_read_are_said(heads, what, answer, sa
     assert _head(page, "RCOI-2") == {"says": f"{UNSLOTTED} 🔗 Link a slot…", "link": True, "slots": []}, "the last window's words stayed"
 
 
+def test_fccs_words_there_are_text(heads):
+    odd = "<b>made</b> & up"
+    seen = _head(heads, "RCOI-1", **{"/api/printer_map": {"status": 502, "body": {"msg": odd}}})
+    assert odd in seen["says"] and heads.locator("#quickswap-empty b").count() == 0, seen
+
+
+@pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES], ids=[f[0] for f in FAILURES])
+def test_settings_says_why_it_cant_list_the_toolheads(feeds, answer, says):
+    """⚙️ Settings, 🖨️ Printers & Toolheads. An answer in words drew an editor with no toolheads."""
+    page = feeds
+    page.add_script_tag(content=(HUB / "static/js/modules/inv_settings.js").read_text(encoding="utf-8"))
+    page.evaluate("""(a) => { window.__answers = { '/api/printer_map': a };
+        document.body.insertAdjacentHTML('beforeend', '<div id="config-printer-map"></div>'); window.renderPrinterMap(); }""", answer)
+    host = page.locator("#config-printer-map")
+    host.locator(".alert").wait_for(timeout=3000)
+    assert says in host.inner_text() and host.locator("#pm-save, #pm-add").count() == 0, host.inner_text()
+
+
 def test_the_last_toolheads_slots_go_as_the_next_one_opens(heads):
     """They stayed until its own were read, and a late answer about the first drew them there."""
     page = heads
@@ -215,7 +232,8 @@ def test_the_link_button_keeps_the_keyboard_through_a_refresh(heads):
     page.locator("#quickswap-empty button").focus()
     page.evaluate("() => window.renderQuickSwapSection(window.fccPlaceRow('RCOI-2'), { silent: true })")
     page.wait_for_timeout(100)
-    assert page.evaluate("() => document.activeElement.textContent.includes('Link a slot')")
+    assert page.evaluate("() => document.activeElement.tagName === 'BUTTON' && document.activeElement.textContent.includes('Link a slot')")
+    assert page.evaluate("() => window.__got.filter((u) => u === '/api/printer_map').length") == 1, "each heartbeat asked for the toolheads again"
 
 
 def test_a_place_no_printer_lists_leaves_its_words_behind_too(heads):
@@ -247,6 +265,44 @@ def test_the_box_slots_to_link_that_couldnt_be_read_are_said(heads, answer, says
     assert says in shown and "No matching slots" not in shown, shown
 
 
+STATUS = "() => document.getElementById('feeds-status').innerText"
+
+
+def test_a_save_answered_once_another_box_is_open_says_nothing_under_it(feeds):
+    """It said "✅ Saved 4 binding(s)", or why the first box's were refused, under the next one."""
+    page = feeds
+    for said, tone in ({"body": {"slot_targets": {}, "warnings": []}}, "success"), \
+                      ({"status": 400, "body": {"errors": [{"slot": "2", "target": "NOPE", "reason": "made up"}]}}, "error"):
+        _open(page, OTHER, **{"PUT bindings": {**said, "held": "save"}, "PUT slot_order": {"status": 400, "body": {"msg": "A made-up order."}}})
+        page.evaluate("() => { window.__toasts = []; window.saveFeedsSection(); }")
+        assert page.evaluate(STATUS) == "Saving…"
+        _open(page, BOX)
+        page.evaluate("() => window.__let.save()")
+        page.wait_for_timeout(60)
+        assert page.evaluate(STATUS) == ""
+        toasts = page.evaluate("() => window.__toasts")
+        assert any(OTHER in str(t) and tone in str(t) for t in toasts), f"nothing said which box it was: {toasts}"
+
+
+def test_a_save_fcc_never_answers_is_given_up_on(feeds):
+    """"Saving…" stayed up for as long as the browser waited, and the slot order was never sent."""
+    page = feeds
+    _open(page, BOX, **{"PUT bindings": "never"})
+    page.evaluate("() => window.saveFeedsSection()")
+    page.wait_for_function("() => document.getElementById('feeds-status').innerText.includes(\"FCC didn't answer\")", timeout=3000)
+    page.wait_for_function("() => window.__sent.some((s) => s[1].endsWith('/slot_order'))", timeout=3000)
+
+
+@pytest.mark.parametrize("answer, says", [({"status": 502, "body": {"error": "locations_unread", "msg": "Couldn't read it, made up."}}, "Couldn't read it, made up."),
+                                          ({"status": 400, "body": {"errors": [{"slot": "*", "target": "Bin 2", "reason": "made up"}]}}, "Bin 2: made up"),
+                                          ({"status": 400, "body": {"error": "missing_slot_targets"}}, "missing_slot_targets")])
+def test_a_refused_save_says_why_under_its_button(feeds, answer, says):
+    page = feeds
+    _open(page, BOX, **{"PUT bindings": answer})
+    _save(page)
+    assert page.evaluate(STATUS) == says
+
+
 def test_a_late_answer_about_the_box_open_before_draws_nothing(feeds):
     page = feeds
     _open(page, OTHER, **{"PM-DB-XL-L/bindings": {**OTHERS, "held": "late"}})
@@ -265,11 +321,22 @@ def test_another_box_in_the_same_window_takes_the_last_ones_feeds_away_at_once(f
     page.evaluate("(a) => { window.__answers = a; }", {**GOOD, "/api/get_contents": {"body": [], "held": "contents"}})
     page.evaluate("(id) => window.openManage(id)", BOX)
     assert page.locator("#manage-loc-id").input_value() == BOX
-    assert page.evaluate(SEEN)["slots"] == []
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"], seen["section"]) == ([], False), seen
     assert _save(page) == []
     page.evaluate("() => window.__let.contents()")
     page.wait_for_function("() => document.querySelectorAll('#feeds-rows select.feeds-select').length === 4")
     assert page.evaluate(SEEN)["slots"] == ["XL-4", "", "PRINTER:XL", ""]
+
+
+def test_the_same_box_opened_again_keeps_what_was_picked_while_its_contents_are_read(feeds):
+    """Its label scanned again, say: its feeds are its own until they are read afresh."""
+    page = feeds
+    boxes = _boxes(page)
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, "/api/get_contents": {"body": [], "held": "contents"}})
+    page.evaluate("(id) => window.openManage(id)", BOX)
+    assert boxes.nth(0).is_visible() and _save(page)[0][2]["slot_targets"]["1"] == "XL-4"
+    page.evaluate("() => window.__let.contents()")
 
 
 @pytest.mark.parametrize("stored", ["OLD-9", "PRINTER:OLD"])
@@ -316,6 +383,38 @@ def test_edit_full_bindings_opens_the_section_on_a_failed_read_too(feeds):
     assert page.evaluate(SEEN)["open"], "the person came for the feeds, and nothing said why there are none"
     _open(page, OTHER)
     assert not page.evaluate(SEEN)["open"], "the next box's section opened by itself"
+
+
+def test_a_double_click_on_try_again_reaches_no_box_that_comes_up_there(feeds):
+    """Slot 1's covers the page here, the worst place it can come up."""
+    page = feeds
+    _open(page, BOX, **{"Bin%202/bindings": UNREAD})
+    _show(page)
+    page.add_style_tag(content="#feeds-rows .feeds-combo-input[data-slot='1'] { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 30000; }")
+    page.evaluate("(a) => { window.__answers = a; }", GOOD)
+    b = _try_again(page).bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.mouse.down()
+    page.mouse.up()
+    page.wait_for_function("() => document.querySelectorAll('#feeds-rows select.feeds-select').length === 4")
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    assert _lists(page) == [False] * 4
+    page.wait_for_timeout(750)
+    page.mouse.down()
+    page.mouse.up()
+    assert _lists(page)[0], "a press of its own, later, is a person's"
+
+
+def test_a_box_that_has_no_slots_any_more_saves_nothing(feeds):
+    """Its Max Spools set to 0 in the location's editor, and the same box opened again."""
+    page = feeds
+    _open(page, BOX)
+    page.evaluate("(id) => { window.fccPlaceRow(id)['Max Spools'] = '0'; }", BOX)
+    _open(page, BOX)
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"], seen["save"]) == ([], False), seen
+    assert _save(page) == []
 
 
 def test_try_again_from_the_keyboard_leaves_the_keyboard_in_the_section(feeds):
@@ -391,6 +490,31 @@ def test_tab_takes_what_was_typed_or_lit_by_the_arrows_and_shuts_the_list(feeds,
     assert boxes.nth(0).input_value() == f"{slot} — Toolhead {slot[-1]} on XL"
     assert _lists(page) == [False, True, False, False], "the first box's list is still open"
     assert page.evaluate("() => document.activeElement.dataset.slot") == "2"
+
+
+def test_a_click_with_words_selected_leaves_the_selection(feeds):
+    """Dragged over half the words: the click that ends the drag selected them all."""
+    page = feeds
+    box = _boxes(page).nth(0)
+    box.click()
+    box.evaluate("(el) => el.setSelectionRange(0, 4)")
+    box.dispatch_event("click")
+    assert box.evaluate("(el) => el.value.slice(el.selectionStart, el.selectionEnd)") == "XL-4"
+
+
+@pytest.mark.parametrize("label", ["ID:57", "LOC:XL-2"])
+def test_a_label_scanned_in_a_slots_box_is_a_scan(feeds, label):
+    """It landed in the box, "No matches", and went nowhere: no toast, no log line."""
+    page = feeds
+    page.evaluate("() => { window.__scans = []; window.processScan = (text, source) => window.__scans.push([text, source]); }")
+    boxes = _boxes(page)
+    boxes.nth(0).click()
+    page.keyboard.type(label)
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => window.__scans.length", timeout=3000)
+    assert page.evaluate("() => window.__scans.map((s) => s[0])") == [label]
+    seen = page.evaluate(SEEN)
+    assert (seen["slots"][0], seen["boxes"][0]) == ("XL-4", "XL-4 — Toolhead 4 on XL"), seen
 
 
 @pytest.mark.parametrize("typed, sends", [("xl-2", "XL-2"), ("xl", "XL-4"), ("zzz", "XL-4")])

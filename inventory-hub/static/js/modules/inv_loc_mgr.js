@@ -705,6 +705,12 @@ const _comboHydrate = (slot, options) => {
     });
 };
 
+// A label scanned while a slot's box has the keyboard is a scan, as anywhere in this window, and the
+// box says its toolhead again: it stayed there ("No matches") and went nowhere.
+if (window.installFieldScanCapture) {
+    window.installFieldScanCapture({ labels: true, match: (el) => !!el.classList && el.classList.contains('feeds-combo-input') });
+}
+
 // Save sends every slot as the section shows it, so the section shows a box's feeds only once they
 // are read, whole, and until then there is nothing to save. A read that failed drew every slot as
 // "— None", and one with no answer left the feeds of the box opened before it: Save wrote those.
@@ -811,9 +817,14 @@ window.saveFeedsSection = () => {
     const locId = document.getElementById('manage-loc-id').value;
     if (!locId || _feedsOf !== locId) return;      // nothing of this box's to save (the button is off)
     const status = document.getElementById('feeds-status');
-    status.className = 'flex-grow-1 fw-bold text-info';
-    status.style.fontSize = '1rem';
-    status.innerText = 'Saving…';
+    // Under the button only while this box is the one open: a late answer said "✅ Saved" under the
+    // next one. The toasts name the box.
+    const say = (tone, words) => {
+        if (document.getElementById('manage-loc-id').value !== locId) return;
+        status.className = `flex-grow-1 fw-bold text-${tone}`;
+        status.innerText = words;
+    };
+    say('info', 'Saving…');
 
     // Collect slot_targets from all hidden <select> elements inside the
     // combobox wrappers. Empty-string values map to None.
@@ -857,12 +868,11 @@ window.saveFeedsSection = () => {
     // writes the refusal's Activity Log line. No answer is said the same way,
     // with a log line from here.
     const slotOrderNotSaved = (why) => {
-        if (!status.className.includes('text-danger')) status.className = 'flex-grow-1 fw-bold text-warning';
         const before = status.innerText && status.innerText !== 'Saving…' ? `${status.innerText}\n` : '';
-        status.innerText = `${before}⚠️ ${why}`;
+        say(status.className.includes('text-danger') ? 'danger' : 'warning', `${before}⚠️ ${why}`);
         showToast(`❌ ${why}`, 'error', 7000);
     };
-    const putSlotOrder = () => fetch(`/api/dryer_box/${encodeURIComponent(locId)}/slot_order`, {
+    const putSlotOrder = () => window.fetchT(`/api/dryer_box/${encodeURIComponent(locId)}/slot_order`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ order }),
@@ -894,12 +904,12 @@ window.saveFeedsSection = () => {
         // review of Group 67 (B5): with no answer FCC can't tell whether it was saved, and
         // saving it again is safe (it sets the order, whatever it was); (B3) the place id is
         // outside text in an Activity Log line, which draws as HTML.
-        const why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again.";
-        slotOrderNotSaved(why);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Slot order for ${(window.escHtml || String)(locId)}: ${why}`, 'WARNING');   // log-text-ok: constant words
+        const why = (box) => `FCC didn't answer, so it can't tell whether ${box}'s slot order was saved. Save again to send it again.`;
+        slotOrderNotSaved(why(locId));
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${why((window.escHtml || String)(locId))}`, 'WARNING');   // log-text-ok: its one name is escaped
     }).catch((e) => { console.error(e); });
 
-    fetch(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
+    window.fetchT(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_targets }),
@@ -907,7 +917,7 @@ window.saveFeedsSection = () => {
         // Group 67.3: an answer that isn't JSON (an error page) is no "network error".
         .then(async r => {
             try { return { ok: r.ok, body: await r.json() }; } catch (e) {
-                return { ok: false, body: { error: `FCC answered HTTP ${r.status}, so the feeds weren't saved.` } };
+                return { ok: false, body: { msg: `FCC answered HTTP ${r.status}, so ${locId}'s feeds weren't saved.` } };
             }
         })
         .then(({ ok, body }) => {
@@ -915,29 +925,25 @@ window.saveFeedsSection = () => {
                 const count = Object.keys(body.slot_targets || {}).length;
                 const warnings = body.warnings || [];
                 if (warnings.length) {
-                    status.className = 'flex-grow-1 fw-bold text-warning';
                     const wTxt = warnings.map(w => `⚠️ Slot ${w.slot} → ${w.target}: ${w.reason}`).join('\n');
-                    status.innerText = `Saved ${count} binding(s) — ${warnings.length} warning(s)\n${wTxt}`;
-                    showToast(`⚠️ Feeds saved with ${warnings.length} warning(s) — see log`, 'warning', 7000);
+                    say('warning', `Saved ${count} binding(s) — ${warnings.length} warning(s)\n${wTxt}`);
+                    showToast(`⚠️ Saved feeds for ${locId} with ${warnings.length} warning(s) — see log`, 'warning', 7000);
                 } else {
-                    status.className = 'flex-grow-1 fw-bold text-success';
-                    status.innerText = `✅ Saved ${count} binding(s)`;
+                    say('success', `✅ Saved ${count} binding(s)`);
                     showToast(`🔗 Saved feeds for ${locId}`, 'success', 2500);
                 }
             } else {
-                status.className = 'flex-grow-1 fw-bold text-danger';
                 const why = window.fccFeedsRefused(body);
-                status.innerText = why;
-                showToast(`❌ Feeds save rejected: ${why}`, 'error', 7000);
+                say('danger', why);
+                showToast(`❌ ${body.msg ? why : `${locId}'s feeds weren't saved: ${why}`}`, 'error', 7000);
             }
         })
         .catch(e => {
             console.error(e);
-            status.className = 'flex-grow-1 fw-bold text-danger';
             // The review of Group 67 (B5): with no answer FCC can't tell whether they were
             // saved, and saving again is safe (the Save sends every slot's feed); (B3) the
             // place id and the error's words escaped for the Activity Log.
-            status.innerText = "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.";
+            say('danger', "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.");
             showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. Save again to send them again.`, 'error', 7000);
             const _e = window.escHtml || String;
             if (window.logClientEvent) window.logClientEvent(

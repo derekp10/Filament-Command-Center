@@ -102,12 +102,12 @@ def test_an_order_with_no_answer_says_so(tmp_path):
     """RED on 508843bc: swallowed (`.catch(() => {})`). RED on ae9e6595 (B5): "wasn't
     saved", of a write that may have landed."""
     res = _run(tmp_path, SAVED, "__reject__")
-    why = "FCC didn't answer, so it can't tell whether the slot order was saved. Save again to send it again."
+    why = "FCC didn't answer, so it can't tell whether LR-MDB-1's slot order was saved. Save again to send it again."
     assert res["order"] == "ltr" and res["redrawn"] == 0, res
     assert res["status"] == f"✅ Saved 1 binding(s)\n⚠️ {why}", res["status"]
     assert _toasts(res)[-1] == (f"❌ {why}", "error", 7000), res
     assert [(entry["msg"], entry["level"]) for entry in res["logs"]] == [
-        (f"⚠️ Slot order for LR-MDB-1: {why}", "WARNING")], res["logs"]
+        (f"⚠️ {why}", "WARNING")], res["logs"]
 
 
 def test_an_answer_that_isnt_json_is_said_as_its_status(tmp_path):
@@ -124,7 +124,7 @@ def test_both_refused_stays_red_with_both_said(tmp_path):
     res = _run(tmp_path, bad, REFUSED)
     assert "text-danger" in res["cls"], res["cls"]
     assert res["status"] == f"Slot 2 → NOPE: no such toolhead\n⚠️ {REFUSED['body']['msg']}", res["status"]
-    assert _toasts(res) == [("❌ Feeds save rejected: Slot 2 → NOPE: no such toolhead", "error", 7000),
+    assert _toasts(res) == [("❌ LR-MDB-1's feeds weren't saved: Slot 2 → NOPE: no such toolhead", "error", 7000),
                             (f"❌ {REFUSED['body']['msg']}", "error", 7000)], res
 
 
@@ -154,14 +154,13 @@ def test_a_place_id_with_markup_is_escaped_in_the_pages_log_lines(tmp_path):
     res = _run(tmp_path, "__reject__", "__reject__", loc="A&B<s>", prelude=ESC)
     assert [entry["msg"] for entry in res["logs"]] == [
         "❌ Feeds for A&amp;B&lt;s&gt;: FCC didn't answer, so it can't tell whether they were saved (Failed to fetch).",
-        "⚠️ Slot order for A&amp;B&lt;s&gt;: FCC didn't answer, so it can't tell whether the slot order was "
+        "⚠️ FCC didn't answer, so it can't tell whether A&amp;B&lt;s&gt;'s slot order was "
         "saved. Save again to send it again."], res["logs"]
 
 
 def test_a_feeds_answer_that_isnt_json_is_no_network_error(tmp_path):
     """RED on 508843bc: an error page read as "network error"."""
     res = _run(tmp_path, "__html__", ORDER_OK)
-    assert res["status"] == "FCC answered HTTP 502, so the feeds weren't saved.", res["status"]
-    assert _toasts(res) == [("❌ Feeds save rejected: FCC answered HTTP 502, so the feeds weren't saved.",
-                             "error", 7000)], res
+    assert res["status"] == "FCC answered HTTP 502, so LR-MDB-1's feeds weren't saved.", res["status"]
+    assert _toasts(res) == [("❌ FCC answered HTTP 502, so LR-MDB-1's feeds weren't saved.", "error", 7000)], res
     assert not [entry for entry in res["logs"] if "network" in entry["msg"]], res["logs"]

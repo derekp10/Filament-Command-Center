@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -113,6 +114,36 @@ def test_the_toolheads_are_listed_as_before(client, locs):
         "XL": [{"location_id": "XL-1", "position": 0}, {"location_id": "XL-2", "position": 1}]}
 
 
+def test_why_the_file_couldnt_be_read_is_in_the_servers_log(client, unread, monkeypatch):
+    said = []
+    monkeypatch.setattr(state.logger, "warning", lambda msg, *a: said.append(msg))
+    client.get("/api/printer_map")
+    assert len(said) == 1 and "locations.json couldn't be read (" in said[0] and "so FCC can't list the toolheads" in said[0], said
+
+
+ODD = "<i>old</i> & odd"             # an id from before FCC refused such characters
+
+
+@pytest.mark.parametrize("url, body", [("bindings", {"slot_targets": {"1": "NO<b>PE"}}), ("bindings", {}), ("bindings", {"slot_targets": {"2": "OLD-9<b>"}}),
+                                       ("bindings/1", {"target": "NO<b>PE"}), ("bindings/2", {"target": None, "expected_target": "XL-1"}), ("bindings/1", {"target": "XL-1"})])
+def test_the_activity_log_draws_a_places_id_as_text(client, locs, log, url, body):
+    """The log draws HTML. RED on 1cddaa0d, the Save of a full box and of one slot alike."""
+    rows = json.loads(locs.read_text(encoding="utf-8"))
+    rows.append({"LocationID": ODD, "Type": "Dryer Box", "Max Spools": "2", "extra": {"slot_targets": {"2": "OLD-9<b>"}}})
+    locs.write_text(json.dumps(rows), encoding="utf-8")
+    client.put(f"/api/dryer_box/{quote(ODD, safe='')}/{url}", json=body)
+    assert log
+    for _, msg in log:
+        assert "<i>" not in msg and "<B>" not in msg and msg.count("<b>") == msg.count("</b>"), msg
+        assert "&lt;i&gt;old&lt;/i&gt; &amp; odd" in msg, msg
+
+
+@pytest.mark.parametrize("url", ["bindings", "bindings/1"])
+def test_a_place_that_isnt_there_is_text_in_the_log_too(client, unread, log, url):
+    client.put(f"/api/dryer_box/{quote(ODD, safe='')}/{url}", json={"slot_targets": {}, "target": "XL-1"})
+    assert log and all("<i>" not in msg for _, msg in log), log
+
+
 @pytest.mark.parametrize("url, body", [("bindings", {"slot_targets": {"1": "XL-2"}}), ("bindings/2", {"target": "XL-2"}), ("bindings/1", {"target": None})])
 def test_a_save_with_the_file_unread_says_so_and_changes_nothing(client, unread, log, url, body):
     before = unread.read_bytes()
@@ -189,6 +220,13 @@ def test_a_row_that_is_no_location_holds_nothing_up(client, locs, log):
     assert client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2"}}).status_code == 200
     assert _box(locs) == {"1": "XL-2"}
     assert client.get("/api/machine/XL/toolhead_slots").get_json()["toolheads"] == {"XL-1": [], "XL-2": [{"box": "LR-MDB-1", "slot": "1"}]}
+
+
+def test_a_row_that_is_no_location_hides_no_toolheads_slots(locs):
+    """The heartbeat's own read of them: an HTML 500 for every widget."""
+    locs.write_text(json.dumps(["a hand edit", *ROWS]), encoding="utf-8")
+    heads = {"XL-1": {"printer_name": "XL", "position": 0}}
+    assert locations_db.get_bindings_for_machine("XL", heads)["toolheads"] == {"XL-1": [{"box": "LR-MDB-1", "slot": "1"}]}
 
 
 def test_a_save_still_saves(client, locs, log):
