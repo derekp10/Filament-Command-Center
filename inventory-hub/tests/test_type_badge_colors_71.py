@@ -15,7 +15,6 @@ import json
 import os
 import sys
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -52,11 +51,13 @@ def fcc(monkeypatch):
     how the next writes end."""
     rows = [dict(r) for r in ROWS]
     cfg, written, log, shades = {"other": 1}, [], [], []
-    ends = {"with": (True, None), "slow": 0}
+    ends = {"with": (True, None)}
 
-    def write(changes):
-        written.append({k: dict(v) if isinstance(v, dict) else v for k, v in changes.items()})
-        time.sleep(ends["slow"])
+    def write(change):
+        changes = change(dict(cfg))
+        if not changes:
+            return True, None
+        written.append({k: dict(v) for k, v in changes.items()})
         if ends["with"][0]:
             cfg.update(changes)
         return ends["with"]
@@ -67,7 +68,6 @@ def fcc(monkeypatch):
 
     monkeypatch.setattr(config_loader, "_write_merged_config", write)
     monkeypatch.setattr(config_loader, "load_config", lambda: dict(cfg))
-    monkeypatch.setattr(config_loader, "load_config_raw", lambda: dict(cfg))
     monkeypatch.setattr(locations_db, "load_locations_list", lambda: [dict(r) for r in rows])
     monkeypatch.setattr(locations_db, "last_read_failed", lambda: False)
     monkeypatch.setattr(spoolman_api, "get_all_locations", lambda: [])
@@ -197,7 +197,8 @@ def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
     fcc.ends["with"] = (False, "config write failed: <disk full>")
     r = fcc.pick("Parts <b>Bin</b>", "#123456")
     assert r.status_code == 500 and r.get_json()["msg"] == (
-        "Couldn't save the color for Parts <b>Bin</b>: FCC's settings file couldn't be read or written. Try again in a moment.")
+        "Couldn't save the color for Parts <b>Bin</b>: FCC's settings file couldn't be read or written. "
+        "Try again in a moment; if it fails again, the Activity Log says why.")
     assert fcc.log == [("WARNING", "⚠️ Couldn't save the badge color for Parts &lt;b&gt;Bin&lt;/b&gt;: "
                                    "config write failed: &lt;disk full&gt;")]
     assert fcc.shades == ["ffaa00"]
@@ -207,7 +208,7 @@ def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
 def real_config():
     """config_loader's own functions, taken before `fcc` stands in for them (conftest's guard of
     dev's real file with them)."""
-    return {name: getattr(config_loader, name) for name in ("_write_merged_config", "load_config", "load_config_raw")}
+    return {name: getattr(config_loader, name) for name in ("_write_merged_config", "load_config")}
 
 
 @pytest.fixture
@@ -215,6 +216,7 @@ def files(real_config, fcc, monkeypatch, tmp_path):
     """The same FCC over a real config.json, written by config_loader itself."""
     for name, fn in real_config.items():
         monkeypatch.setattr(config_loader, name, fn)
+    monkeypatch.setattr(config_loader, "_BUSY_WAITS", (0, 0))
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"spoolman_port": 1234, "mine": "kept"}), encoding="utf-8")
     monkeypatch.setattr(config_loader, "get_config_path", lambda: (str(path), "TEST"))
@@ -236,16 +238,36 @@ def test_a_pick_mends_a_broken_settings_file_from_its_last_good_copy(files):
                             "type_badge_colors": {"Room": "#111111", "Printer": "#222222", "Attic": "#444444"}}
 
 
+@pytest.mark.parametrize("kind, color, then", [
+    ("Printer", "#333333", {"Room": "#111111", "Attic": "#222222", "Printer": "#333333"}),
+    ("Attic", None, {"Room": "#111111"})])
+def test_a_settings_file_that_is_only_busy_loses_no_color(files, monkeypatch, kind, color, then):
+    """A backup program holds it for a moment. Its last good copy is from before the color picked
+    last: worked out from that, a pick lost that color, and its own default back did nothing."""
+    assert files.pick("Room", "#111111").status_code == files.pick("Attic", "#222222").status_code == 200
+    left = [1]
+
+    def held(file, mode="r", *a, **k):
+        if str(file) == str(files.path) and "r" in mode and left:
+            left.pop()
+            raise PermissionError(13, "Permission denied", str(file))
+        return open(file, mode, *a, **k)
+
+    monkeypatch.setattr(config_loader, "open", held, raising=False)
+    assert files.pick(kind, color).get_json() == {"success": True} and left == []
+    assert files.read() == {"spoolman_port": 1234, "mine": "kept", "type_badge_colors": then}
+
+
 def test_a_broken_settings_file_with_no_good_copy_is_left_as_it_is(files):
     """config_loader.load_config answers for it with FCC's defaults, which hold no color."""
     broken = '{"type_badge_colors": {"Room": "#111111"} "mine": "kept"}'
     files.path.write_text(broken, encoding="utf-8")
     r = files.pick("Attic", "#333333")
     assert r.status_code == 500 and r.get_json()["msg"] == (
-        "Couldn't save the color for Attic: FCC's settings file couldn't be read or written. Try again in a moment.")
+        "Couldn't save the color for Attic: FCC's settings file couldn't be read or written. "
+        "Try again in a moment; if it fails again, the Activity Log says why.")
     assert files.path.read_text(encoding="utf-8") == broken
-    assert files.log[-1] == ("WARNING", "⚠️ Couldn't save the badge color for Attic: config.json couldn't be read, "
-                                        "and there is no good copy of it")
+    assert files.log[-1][1].startswith("⚠️ Couldn't save the badge color for Attic: refusing to save: ")
 
 
 def test_a_pick_is_one_line_in_the_activity_log(fcc):
@@ -258,13 +280,12 @@ def test_a_pick_is_one_line_in_the_activity_log(fcc):
     assert fcc.shades == ["3d2c66", "123456", None]     # the color picked is the line's own mark
 
 
-def test_two_kinds_picked_at_once_are_both_kept(fcc):
+def test_two_kinds_picked_at_once_are_both_kept(files):
     """Each pick reads the colors, changes one and writes them all."""
-    fcc.ends["slow"] = 0.1
     picks = [("Room", "#111111"), ("Printer", "#222222"), ("Attic", "#333333")]
     threads = [threading.Thread(target=type_badges.set_color, args=p) for p in picks]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert fcc.cfg["type_badge_colors"] == dict(picks)
+    assert files.read()["type_badge_colors"] == dict(picks)

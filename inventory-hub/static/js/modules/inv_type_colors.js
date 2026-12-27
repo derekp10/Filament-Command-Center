@@ -247,7 +247,7 @@
         if (!btn.hasAttribute('data-tc-reset')) { _choose(btn, k); return; }
         // A color still being chosen for this row is dropped, another row's is saved.
         if (_open && _open.kind === k.kind) _open = null; else _take();
-        window.fccShieldNextPress();        // the button goes: a double click's second press finds nothing there
+        window.fccShieldNextPress();        // a double click's second press can slip onto Change color…, beside it
         _save(k.kind, null);
     });
     // An Enter let go here that the page never heard go down closed the color box: until 700 ms
@@ -278,7 +278,8 @@
     white-space:nowrap; }
 #config-type-colors .fcc-tc-said[data-bad], #config-type-colors .fcc-tc-unread { color:#ffda6a; font-size:var(--fcc-fs-small); }
 #config-type-colors .fcc-tc-unread { margin:.5rem 0; }
-#config-type-colors .fcc-tc-do { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-left:auto; }
+/* Where the two take a line each, Back to the default comes under Change color…, never in its place. */
+#config-type-colors .fcc-tc-do { display:flex; flex-wrap:wrap-reverse; justify-content:flex-end; gap:.5rem; margin-left:auto; }
 #config-type-colors [data-tc-reset][data-off] { visibility:hidden; }
 @media (max-width:575.98px) {
     #config-type-colors .fcc-tc-do { flex:1 1 100%; }

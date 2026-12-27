@@ -130,6 +130,11 @@ def _let_go(page):
     page.evaluate("() => window.__letGo()")
 
 
+def _stop_the_clock(page):
+    """So the second press of a double one comes in time, however slow this PC is."""
+    page.evaluate("() => { const now = Date.now(); Date.now = () => now; }")
+
+
 def _keyboard_on(page):
     return page.evaluate("""() => { const a = document.activeElement, r = a.closest('[data-tc-kind]');
         return [r && r.dataset.tcKind, a.hasAttribute('data-tc-pick') ? 'pick' : (a.hasAttribute('data-tc-reset') ? 'reset' : a.tagName)]; }""")
@@ -233,6 +238,7 @@ def test_back_to_the_default_and_a_double_enter_on_it(card):
     _said(page, "Room", "Saved.")
     opened = len(page.evaluate("window.__opened"))
     page.locator(_of("Room", RESET)).focus()
+    _stop_the_clock(page)
     page.keyboard.press("Enter")
     page.wait_for_selector(_of("Room", RESET), state="hidden")
     _said(page, "Room", "Saved.")
@@ -419,7 +425,8 @@ def test_with_no_answer_at_all_the_list_never_says_it_shows_what_fcc_has(card):
 @pytest.mark.parametrize("how, words", [
     ("no answer", "FCC didn't answer, and the Room badge color isn't saved. Try again in a moment."),
     ("not JSON", "FCC's answer couldn't be read, and the Room badge color isn't saved. Try again in a moment."),
-    ("refused", "Couldn't save the color for Room: FCC's settings file couldn't be read or written. Try again in a moment.")])
+    ("refused", "Couldn't save the color for Room: FCC's settings file couldn't be read or written. "
+                "Try again in a moment; if it fails again, the Activity Log says why.")])
 def test_a_color_that_isnt_saved_is_said_and_the_row_shows_what_fcc_has(card, how, words):
     page, fcc_ = card.page, card.fcc
     if how == "refused":
@@ -497,6 +504,7 @@ def test_a_list_that_cant_be_read_says_so_and_tries_again(card, monkeypatch):
         assert "The list shows what FCC said last." in text and page.locator(CARD + " [data-tc-kind]").count() == 6
         assert contrast_offenders(page.locator(CARD)) == []
     _hold(page, "GET")
+    _stop_the_clock(page)
     page.locator(CARD + " [data-tc-retry]").focus()
     page.keyboard.press("Enter")
     # It says it is trying, and a second press meanwhile asks nothing more.
@@ -523,6 +531,7 @@ def test_a_double_click_on_try_again_presses_nothing_more(card, width):
     page.locator(CARD + " [data-tc-retry]").scroll_into_view_if_needed()
     at = page.locator(CARD + " [data-tc-retry]").bounding_box()
     spot = (at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    _stop_the_clock(page)
     page.mouse.click(*spot)
     page.wait_for_selector(CARD + " [data-tc-retry]", state="hidden")
     # Whatever lies there now: a row's button, put there.
@@ -603,6 +612,21 @@ def test_a_row_keeps_room_for_its_words(card):
     assert page.evaluate(tall, CARD + " [data-tc-kind]") == before
 
 
+def test_back_to_the_default_never_comes_where_change_color_was(card):
+    """On a phone too narrow for both on one line, a second tap there undid the color just saved."""
+    page = card.page
+    page.set_viewport_size({"width": 300, "height": 900})
+    at = """([row, what]) => { const r = document.querySelector(row), b = r.querySelector(what).getBoundingClientRect();
+        return [Math.round(b.top - r.getBoundingClientRect().top), Math.round(b.height)]; }"""
+    page.evaluate("() => document.documentElement.setAttribute('data-fcc-text-size', 'xlarge')")
+    was = page.evaluate(at, [_of("Attic"), PICK])
+    page.locator(_of("Attic", PICK)).click()
+    _choose(page, "#224466")
+    _said(page, "Attic", "Saved.")
+    reset = page.evaluate(at, [_of("Attic"), RESET])
+    assert page.evaluate(at, [_of("Attic"), PICK]) == was and reset[0] >= was[0] + was[1], (was, reset)
+
+
 def test_the_hidden_color_input_never_makes_settings_scroll_sideways(card):
     """It lies under the last button pressed, and stayed out there in a window made narrower since."""
     page = card.page
@@ -651,22 +675,32 @@ def test_back_to_the_default_drops_a_color_still_being_chosen(card):
     assert card.fcc.cfg["type_badge_colors"] == {} and _fills(page, "Room") == ["rgb(248, 249, 250)"] * 2
 
 
-def test_a_double_tap_on_back_to_the_default_presses_nothing_more(card):
-    """On a phone the row's other button moves to where it was."""
+@pytest.mark.parametrize("width, size", [(300, "xlarge"), (390, "standard"), (1600, "standard")])
+def test_a_double_click_on_back_to_the_default_presses_nothing_more(card, width, size):
+    """Change color… is right beside it, or right above it where each takes a line: a second press
+    that slips onto it opened the color box."""
     page = card.page
-    page.set_viewport_size({"width": 360, "height": 800})
-    page.evaluate("() => { document.documentElement.setAttribute('data-fcc-text-size', 'xlarge'); }")
+    page.set_viewport_size({"width": width, "height": 800})
+    page.evaluate("(s) => document.documentElement.setAttribute('data-fcc-text-size', s)", size)
     page.locator(_of("Room", PICK)).click()
     _choose(page, "#c3cad3")
     _said(page, "Room", "Saved.")
     page.locator(_of("Room", RESET)).scroll_into_view_if_needed()
-    at = page.locator(_of("Room", RESET)).bounding_box()
-    spot = (at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
-    page.mouse.click(*spot)
+    reset, pick = (page.locator(_of("Room", b)).bounding_box() for b in (RESET, PICK))
+    beside = reset["y"] == pick["y"]
+    assert beside == (width != 300)
+    if beside:
+        middle = pick["y"] + pick["height"] / 2
+        spots = [(reset["x"] + reset["width"] - 2, middle), (pick["x"] + 2, middle)]
+    else:
+        middle = pick["x"] + pick["width"] / 2
+        spots = [(middle, reset["y"] + 2), (middle, pick["y"] + pick["height"] - 2)]
+    _stop_the_clock(page)
+    page.mouse.click(*spots[0])
     page.wait_for_selector(_of("Room", RESET), state="hidden")
     _said(page, "Room", "Saved.")
-    assert page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('button') !== null", list(spot))
-    page.mouse.click(*spot, click_count=2)
+    assert page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('button').hasAttribute('data-tc-pick')", list(spots[1]))
+    page.mouse.click(*spots[1], click_count=2)
     page.wait_for_timeout(100)
     assert page.evaluate("window.__opened.length") == 1 and [p["color"] for p in _posts(page)] == ["#c3cad3", None]
 

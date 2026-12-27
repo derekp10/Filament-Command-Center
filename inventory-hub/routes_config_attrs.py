@@ -202,7 +202,7 @@ def api_type_badge_set():
                             "WARNING", "ffaa00")
         return jsonify({"success": False, "error": "not_saved",
                         "msg": f"Couldn't save the color for {what}: FCC's settings file couldn't be read or written. "
-                               "Try again in a moment."}), 500
+                               "Try again in a moment; if it fails again, the Activity Log says why."}), 500
     now = type_badges.color_of(color)
     if now:
         state.add_log_entry(f"🎨 Badge color for {state.esc(what)}: {now}.", "INFO", now.lstrip('#'))

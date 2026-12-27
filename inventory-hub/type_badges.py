@@ -17,7 +17,6 @@ A value in the file that isn't one of ours (edited by hand) is read as no pick. 
 are in routes_config_attrs.py (/api/type_badges).
 """
 import re
-import threading
 
 import config_loader  # type: ignore
 import locations_db  # type: ignore
@@ -37,7 +36,6 @@ OWN_LISTS = frozenset({"Virtual", "Unknown", "Spoolman Native"})   # Unassigned'
 UNREAD_WORDS = "FCC couldn't read the locations file, so it can't list your kinds of location. Try again in a moment."
 
 _COLOR = re.compile(r"#[0-9a-f]{6}")
-_LOCK = threading.Lock()
 
 
 class Unread(Exception):
@@ -132,35 +130,25 @@ def kinds():
 
 def set_color(kind, color):
     """Gives `kind` a color, or with None its default back. Written straight into config.json
-    through config_loader's merged write, never touching another key. Answers (ok, error).
-    ValueError for a kind with no color to pick or a value that is no color."""
+    through config_loader's merged write, never touching another key, and worked out from the very
+    config it is written onto. Answers (ok, error). ValueError for a kind with no color to pick or
+    a value that is no color."""
     key = kind_of(kind)
     if not key:
         raise ValueError("kind")
     value = None if color is None else color_of(color)
     if color is not None and value is None:
         raise ValueError("color")
-    # One change at a time: each reads the colors, changes one and writes them all back.
-    with _LOCK:
-        # From the file itself, or, when it can't be read, the last good copy the write below
-        # mends it from: load_config may answer with FCC's defaults, and writing the colors back
-        # from those would lose every other one.
-        cfg = config_loader.load_config_raw()
-        if cfg is None:
-            cfg = config_loader._try_load_backup()
-        if cfg is None:
-            return False, "config.json couldn't be read, and there is no good copy of it"
+
+    def change(cfg):
         picked = colors(cfg)
-        old = find(picked, key)
-        if value is None and old is None:
-            return True, None
-        if old is not None and picked[old] == value:
-            return True, None
-        if old is not None:
-            del picked[old]
+        if picked.pop(find(picked, key), None) == value:
+            return None
         if value is not None:
             picked[key] = value
-        return config_loader._write_merged_config({SETTING: picked})
+        return {SETTING: picked}
+
+    return config_loader._write_merged_config(change)
 
 
 def kind_words(kind):
