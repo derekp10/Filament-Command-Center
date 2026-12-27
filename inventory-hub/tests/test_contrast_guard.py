@@ -3083,6 +3083,9 @@ def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Pag
     rows = [{"LocationID": f"P-{i}", "Name": f"Place {i}", "Type": t, "Occupancy": "0/1", "Max Spools": "1", "parent_id": None}
             for i, t in enumerate(types)]
     rows[-1]["TypeColor"] = "#c3cad3"
+    # FCC's answer always holds this row; the page adds it to one that doesn't.
+    rows.insert(0, {"LocationID": "Unassigned", "Name": "Workbench / Unsorted", "Type": "Virtual", "Occupancy": "0 items",
+                    "Max Spools": 0, "parent_id": None, "Synthesized": True})
     kinds = [{"kind": "Printer", "types": ["Printer"], "count": 2, "color": None},
              {"kind": "Tool Head", "types": ["Tool Head", "MMU Slot"], "count": 6, "color": None},
              {"kind": "Attic", "types": ["Attic"], "count": 1, "color": "#c3cad3"}]
@@ -3095,7 +3098,7 @@ def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Pag
     page.wait_for_function("() => typeof window.openConfigModal === 'function'")
 
     _shown(page, "locMgrModal", "() => window.openLocationsModal()")
-    expect(page.locator("#location-table .col-type .badge")).to_have_count(len(types), timeout=10000)
+    expect(page.locator("#location-table .col-type .badge")).to_have_count(len(rows), timeout=10000)
     table = page.locator("#location-table")
     of_badges = lambda found: [o for o in found if "badge" in str(o.get("className") or "") and o["text"] in types]  # noqa: E731
     assert {o["text"] for o in of_badges(conftest.contrast_offenders(table, min_ratio=100))} == set(types)
