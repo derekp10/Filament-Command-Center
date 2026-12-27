@@ -1049,7 +1049,7 @@ body {
     pointer-events: auto;
     user-select: none;
     /* Group 71.7: a run with no space in it (an address, a link) breaks at the edge, where it ran
-       past it and off a phone's screen. Words that fit are drawn as before. */
+       past it and off a phone's screen. */
     overflow-wrap: anywhere;
 }
 /* On a phone, held upright or sideways, a long toast's words are smaller, so it covers less of the
@@ -1057,6 +1057,10 @@ body {
    good for desktop or large screens. B is best for mobile"). */
 @media (max-width: 575.98px), (max-height: 480px) {
     .toast-msg[data-long] { font-size: 1.25rem; }
+}
+/* Room for FCC's longest words ("Unknown/Invalid") to stand whole there, at any Text size. */
+@media (max-width: 575.98px) {
+    .toast-msg { padding-inline: 14px; font-size: min(2rem, 8.5vw); }
 }
 
 @keyframes popIn {

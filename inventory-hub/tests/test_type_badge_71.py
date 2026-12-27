@@ -27,7 +27,7 @@ from test_place_window_text_71 import _row, page61, window  # noqa: F401  (the f
 
 HEADS = sorted(locations_db.TOOLHEAD_TYPES)
 KNOWN = sorted(locations_db.KNOWN_TYPES)
-OWN = ["MMU Buffer", "Toolbox", "Tool Cart", "Big Shelf", "Print Room", "constructor", "3D Rack"]
+OWN = ["MMU Buffer", "Toolbox", "Tool Cart", "Big Shelf", "Print Room", "constructor", "3D Rack", 'Parts <b title="x">Bin</b> & more']
 
 # Bootstrap's badge, whose stylesheet isn't here.
 BADGE = """.badge { display: inline-block; color: #fff; font-weight: 700; padding: .35em .65em; }

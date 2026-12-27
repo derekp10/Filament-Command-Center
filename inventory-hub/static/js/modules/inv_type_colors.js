@@ -10,14 +10,18 @@
  * Change color… is a button that opens the browser's own color box, on one hidden color input
  * kept outside the rows: a scan typed while the keyboard is on the button still reaches the scan
  * accumulator (which skips every input). The row's badge follows the color as it is chosen;
- * closing the box saves it.
+ * closing the box saves it. The keys typed in the open box never reach the page, its Enter's
+ * release aside: the next Enter (a double press's, or a scanner's that ends with CR LF) presses
+ * nothing, or the box opened again and took the next scan too.
  *
- * The rows are drawn once and then changed in place, and on a screen with room for both buttons
- * nothing moves as a color is saved: the press on another row's Change color… is what closes the
- * open color box, so a save's answer can come between that press and its release.
+ * The rows are drawn once and then changed in place, and none moves by itself: the press on
+ * another row's Change color… is what closes the open color box, so a save's answer can come
+ * between that press and its release. So a row says how its save went in two words with room kept
+ * for them (the toast says why it failed), and the notice of a list that couldn't be read is
+ * under the rows.
  *
- * Every name it reads of another module (fetchT, fetchLocations, typeBadgeHtml, showToast) is
- * read when the code runs, never while this file loads.
+ * Every name it reads of another module (fetchT, fetchLocations, typeBadgeHtml, showToast, the
+ * press helpers) is read when the code runs, never while this file loads.
  */
 (function () {
     'use strict';
@@ -34,7 +38,7 @@
     let _readSeq = 0;
     let _reading = false;
     let _readFailed = null;      // the words of the last read that failed, else null
-    let _open = null;            // the color box: {kind, color}, `color` null until one is chosen
+    let _open = null;            // the color box: {kind, from: the color it opened on, color: the one chosen, or null}
     const _out = new Map();      // kind → {color: the pick on its way, again: {color} made meanwhile, or null}
     const _saved = new Map();    // kind → {color, at: the last read sent before it was saved}
 
@@ -49,11 +53,11 @@
     const FRAME = `<div class="fcc-tc-note">Each kind of location has its own badge color, in the Locations list and in a
             location's own window. A color you pick here is saved at once, for every browser, with no Save needed. The words
             on a badge turn light or dark to suit its color.</div>
+        <div data-tc-rows><div class="fcc-tc-note">Loading…</div></div>
         <div class="fcc-tc-unread" data-tc-unread hidden><span role="status" data-tc-why></span>
             <button type="button" class="btn btn-sm btn-outline-info" data-tc-retry></button></div>
-        <div data-tc-rows><div class="fcc-tc-note">Loading…</div></div>
         <div class="fcc-tc-note fcc-tc-foot">Unassigned and Unknown keep their own look.</div>
-        <input type="color" class="fcc-tc-input" data-tc-input tabindex="-1" aria-hidden="true">`;
+        <div class="fcc-tc-over"><input type="color" class="fcc-tc-input" data-tc-input tabindex="-1" aria-hidden="true"></div>`;
     const _rowHtml = (k) => `<div class="fcc-tc-kind" data-tc-kind="${esc(k.kind)}">
             <div class="fcc-tc-words"><span data-tc-badges></span> <span class="fcc-tc-count" data-tc-count></span>
                 <span class="fcc-tc-said" data-tc-said role="status"></span></div>
@@ -79,12 +83,13 @@
         reset.toggleAttribute('data-off', !k.color);
     }
 
-    // The words under a kind's row; none takes them away.
-    function _say(kind, text, tone) {
+    // How a kind's last save went, on its row; none takes the words away. Two words at most: the
+    // row keeps room for them.
+    function _say(kind, text) {
         const row = _row(kind), line = row && row.querySelector('[data-tc-said]');
         if (!line) return;
         line.textContent = text || '';
-        line.dataset.tone = tone || '';
+        line.toggleAttribute('data-bad', !!text && text !== 'Saved.');
     }
 
     function _paint() {
@@ -163,22 +168,24 @@
         const { answered, data } = await _ask({
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, color }),
         });
-        const saved = !!data && data.success === true;
-        const refused = !saved && !!data && typeof data.msg === 'string';
-        let words = color ? 'Saved.' : 'Back to its default.';
-        if (saved) {
+        const refused = !!data && data.success !== true && typeof data.msg === 'string';
+        let said = 'Saved.', why = '';
+        if (data && data.success === true) {
             _saved.set(kind, { color, at: _readSeq });
             if (_kind(kind)) _kind(kind).color = color;
         } else if (refused) {
-            words = data.msg;
+            [said, why] = ['Not saved.', data.msg];
         } else {
-            words = `${answered ? "FCC's answer couldn't be read" : "FCC didn't answer"}, so the page can't tell whether that was saved.`
-                + (await _refresh() ? ' The list shows what FCC has.' : '');
+            // What FCC has now says whether it was.
+            const lost = answered ? "FCC's answer couldn't be read" : "FCC didn't answer", what = `the ${_words(k)} badge color`;
+            const read = await _refresh(), now = _kind(kind);
+            if (!read) [said, why] = ['No answer.', `${lost}, so the page can't tell whether ${what} was saved.`];
+            else if ((now ? now.color : null) !== color) [said, why] = ['Not saved.', `${lost}, and ${what} isn't saved. Try again in a moment.`];
         }
         _out.delete(kind);
         _paint();
-        _say(kind, words, saved ? '' : 'warn');
-        if (!saved) toast(words, 'warning', 7000);
+        _say(kind, _open && _open.kind === kind ? '' : said);
+        if (why) toast(why, 'warning', 7000);
         if (!refused && window.fetchLocations) window.fetchLocations();
         if (mine.again) _save(kind, mine.again.color);     // nothing goes when FCC has that color now
     }
@@ -195,15 +202,17 @@
         input.style.width = `${at.width}px`;
         input.style.height = `${at.height}px`;
         input.value = _fill(k, _has(k));
-        _open = { kind: k.kind, color: null };
+        _open = { kind: k.kind, from: input.value, color: null };
+        _say(k.kind, '');
+        _enter = false;         // one that opens the box is let go inside it
         input.click();
     };
-    // The badge as it will look, while a color is being chosen. The color the kind has already
-    // is no pick: its badge is drawn as it is.
+    // The badge as it will look, while a color is being chosen. The color the box opened on is
+    // no pick: an Escape puts it back, and the browser says no more of that box.
     const _follow = (value) => {
         const k = _open && _kind(_open.kind);
         if (!k) return;
-        _open.color = value === _fill(k, _has(k)) ? null : value;
+        _open.color = value === _open.from ? null : value;
         _dress(k);
     };
 
@@ -227,7 +236,11 @@
     document.addEventListener('click', (e) => {
         const btn = e.target.closest ? e.target.closest('#config-type-colors button') : null;
         if (!btn) return;
-        if (btn.hasAttribute('data-tc-retry')) { if (!_reading) _refresh(); return; }
+        if (btn.hasAttribute('data-tc-retry')) {
+            window.fccShieldNextPress();    // it goes too, once FCC has answered
+            if (!_reading) _refresh();
+            return;
+        }
         const k = _kind(btn.closest('[data-tc-kind]').dataset.tcKind);
         if (!k) return;
         if (!btn.hasAttribute('data-tc-reset')) { _choose(btn, k); return; }
@@ -236,6 +249,18 @@
         window.fccShieldNextPress();        // the button goes: a double click's second press finds nothing there
         _save(k.kind, null);
     });
+    // An Enter let go here that the page never heard go down closed the color box: until 700 ms
+    // later no Enter or Space presses a button of the card, so the next scan is read whole.
+    let _enter = false, _quiet = 0;
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') _enter = true;
+        if (Date.now() < _quiet && e.target.closest && e.target.closest('#config-type-colors')) window.fccQuietKey(e, _quiet);
+    }, true);
+    document.addEventListener('keyup', (e) => {
+        if (e.key !== 'Enter') return;
+        if (!_enter) _quiet = Date.now() + 700;
+        _enter = false;
+    }, true);
 
     // --- the look ---------------------------------------------------------------------------
 
@@ -248,15 +273,20 @@
 #config-type-colors .fcc-tc-words { flex:1 1 12rem; min-width:0; }
 #config-type-colors .fcc-tc-words .badge { white-space:normal; overflow-wrap:anywhere; text-align:left; margin:.1rem 0; }
 #config-type-colors .fcc-tc-count { color:#ced4da; font-size:var(--fcc-fs-small); margin-left:.15rem; white-space:nowrap; }
-#config-type-colors .fcc-tc-said { display:inline-block; min-width:3.5rem; margin-left:.35rem; color:#75b798; font-size:var(--fcc-fs-small); }
-#config-type-colors .fcc-tc-said[data-tone="warn"] { display:block; margin:.15rem 0 0; }
-#config-type-colors .fcc-tc-said[data-tone="warn"], #config-type-colors .fcc-tc-unread { color:#ffda6a; font-size:var(--fcc-fs-small); }
-#config-type-colors .fcc-tc-unread { margin:0 0 .5rem; }
+#config-type-colors .fcc-tc-said { display:inline-block; min-width:4.75rem; margin-left:.35rem; color:#75b798; font-size:var(--fcc-fs-small);
+    white-space:nowrap; }
+#config-type-colors .fcc-tc-said[data-bad], #config-type-colors .fcc-tc-unread { color:#ffda6a; font-size:var(--fcc-fs-small); }
+#config-type-colors .fcc-tc-unread { margin:.5rem 0; }
 #config-type-colors .fcc-tc-do { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-left:auto; }
 #config-type-colors [data-tc-reset][data-off] { visibility:hidden; }
-@media (max-width:575.98px) { #config-type-colors [data-tc-reset][data-off] { display:none; } }
+@media (max-width:575.98px) {
+    #config-type-colors .fcc-tc-do { flex:1 1 100%; }
+    #config-type-colors [data-tc-reset][data-off] { display:none; }
+}
 #config-type-colors .fcc-tc-swatch { display:inline-block; width:1rem; height:1rem; margin-right:.4rem; vertical-align:-.15rem;
     border:1px solid #ced4da; border-radius:3px; }
+/* It keeps the place of the last button pressed, and a card made narrower since must not grow to hold it. */
+#config-type-colors .fcc-tc-over { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
 #config-type-colors .fcc-tc-input { position:absolute; opacity:0; pointer-events:none; padding:0; border:0; }
 `;
     if (!document.getElementById('fcc-type-colors-style')) {

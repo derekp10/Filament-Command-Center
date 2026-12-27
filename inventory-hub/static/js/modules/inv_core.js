@@ -2436,7 +2436,7 @@ const _toastAt = (e) => {
     }));
 })();
 
-const TOAST_LONG_CHARS = 90;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
+const TOAST_LONG_CHARS = 45;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
 const showToast = (msg, type = 'info', duration) => {
     const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
@@ -3229,15 +3229,13 @@ window.typeBadgeLook = (() => {
         return Object.prototype.hasOwnProperty.call(byType, t) ? byType[t] : other;
     };
 })();
-// Its style, for a badge already on the page (Settings' live preview).
-window.typeBadgeStyle = (type, picked) => {
-    const look = window.typeBadgeLook(type, picked);
-    return `background-color:${look.fill}; color:${look.ink}; border:${look.border || '1px solid'} ${look.edge}; `
-        + `box-shadow:${look.shadow || '1px 1px 3px rgba(0,0,0,0.5)'};`;
-};
 // The badge: `cls` and `style` are more of each, for the place it is drawn in.
-window.typeBadgeHtml = (type, picked, cls, style) =>
-    `<span class="badge${cls ? ` ${cls}` : ''}" style="${window.typeBadgeStyle(type, picked)}${style ? ` ${style}` : ''}">${window.escHtml(type)}</span>`;
+window.typeBadgeHtml = (type, picked, cls, style) => {
+    const look = window.typeBadgeLook(type, picked);
+    return `<span class="badge${cls ? ` ${cls}` : ''}" style="background-color:${look.fill}; color:${look.ink}; `
+        + `border:${look.border || '1px solid'} ${look.edge}; box-shadow:${look.shadow || '1px 1px 3px rgba(0,0,0,0.5)'};`
+        + `${style ? ` ${style}` : ''}">${window.escHtml(type)}</span>`;
+};
 
 // Group-34 Phase 0 — the shared parent_id tree primitive. The
 // LocationID→parent_id walk was duplicated across _renderLocationsPayload (the

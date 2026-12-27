@@ -141,11 +141,14 @@ def set_color(kind, color):
         raise ValueError("color")
     # One change at a time: each reads the colors, changes one and writes them all back.
     with _LOCK:
-        # From the file itself: load_config answers for one it can't read with the last backup,
-        # or the defaults, and the other colors would be written back from that.
+        # From the file itself, or, when it can't be read, the last good copy the write below
+        # mends it from: load_config may answer with FCC's defaults, and writing the colors back
+        # from those would lose every other one.
         cfg = config_loader.load_config_raw()
         if cfg is None:
-            return False, "config.json couldn't be read"
+            cfg = config_loader._try_load_backup()
+        if cfg is None:
+            return False, "config.json couldn't be read, and there is no good copy of it"
         picked = colors(cfg)
         old = find(picked, key)
         if value is None and old is None:

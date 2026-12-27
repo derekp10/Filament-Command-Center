@@ -6,11 +6,12 @@ type_badge_colors holds the picked ones only; every toolhead Type shares one, an
 and a virtual room; /api/locations (the heartbeat's locations too) carries a row's color as its
 TypeColor, so every browser draws it with the row.
 
-On the real routes, over made-up places and a config in memory (nothing is written to disk). No
-Spoolman, no printer, no browser: offline.
+On the real routes, over made-up places and a config in memory, or (`files`) a real config.json
+in a temp folder. No Spoolman, no printer, no browser: offline.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -194,19 +195,49 @@ def test_a_color_that_wasnt_saved_is_said_in_words_and_in_the_activity_log(fcc):
                                    "config write failed: &lt;disk full&gt;")]
 
 
-def test_a_settings_file_that_cant_be_read_is_never_written_from_what_stands_in_for_it(fcc, monkeypatch):
-    """config_loader.load_config answers for such a file with the last backup, or the defaults: the
-    colors picked since would be gone."""
-    fcc.pick("Room", "#111111")
-    fcc.pick("Printer", "#222222")
-    n = len(fcc.written)
-    monkeypatch.setattr(config_loader, "load_config", lambda: {"type_badge_colors": {"Room": "#111111"}})
-    monkeypatch.setattr(config_loader, "load_config_raw", lambda: None)
-    r = fcc.pick("Attic", "#333333")
+@pytest.fixture
+def real_config():
+    """config_loader's own functions, taken before `fcc` stands in for them (conftest's guard of
+    dev's real file with them)."""
+    return {name: getattr(config_loader, name) for name in ("_write_merged_config", "load_config", "load_config_raw")}
+
+
+@pytest.fixture
+def files(real_config, fcc, monkeypatch, tmp_path):
+    """The same FCC over a real config.json, written by config_loader itself."""
+    for name, fn in real_config.items():
+        monkeypatch.setattr(config_loader, name, fn)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"spoolman_port": 1234, "mine": "kept"}), encoding="utf-8")
+    monkeypatch.setattr(config_loader, "get_config_path", lambda: (str(path), "TEST"))
+    monkeypatch.setattr(config_loader, "get_config_backup_path", lambda: str(path) + ".bak")
+    fcc.path, fcc.read = path, lambda: json.loads(path.read_text(encoding="utf-8"))
+    return fcc
+
+
+def test_a_pick_mends_a_broken_settings_file_from_its_last_good_copy(files):
+    """As every other setting's save does; the colors that copy holds stay."""
+    for kind, color in (("Room", "#111111"), ("Printer", "#222222"), ("Room", "#333333")):
+        assert files.pick(kind, color).status_code == 200
+    whole = files.path.read_text(encoding="utf-8")
+    assert files.read() == {"spoolman_port": 1234, "mine": "kept", "type_badge_colors": {"Room": "#333333", "Printer": "#222222"}}
+    files.path.write_text(whole.replace(",", "", 1), encoding="utf-8")         # a comma lost by hand
+    assert files.pick("Attic", "#444444").get_json() == {"success": True}
+    # Its last good copy is from before the last change.
+    assert files.read() == {"spoolman_port": 1234, "mine": "kept",
+                            "type_badge_colors": {"Room": "#111111", "Printer": "#222222", "Attic": "#444444"}}
+
+
+def test_a_broken_settings_file_with_no_good_copy_is_left_as_it_is(files):
+    """config_loader.load_config answers for it with FCC's defaults, which hold no color."""
+    broken = '{"type_badge_colors": {"Room": "#111111"} "mine": "kept"}'
+    files.path.write_text(broken, encoding="utf-8")
+    r = files.pick("Attic", "#333333")
     assert r.status_code == 500 and r.get_json()["msg"] == (
         "Couldn't save the color for Attic: FCC's settings file couldn't be read or written. Try again in a moment.")
-    assert len(fcc.written) == n and fcc.cfg["type_badge_colors"] == {"Room": "#111111", "Printer": "#222222"}
-    assert fcc.log[-1] == ("WARNING", "⚠️ Couldn't save the badge color for Attic: config.json couldn't be read")
+    assert files.path.read_text(encoding="utf-8") == broken
+    assert files.log[-1] == ("WARNING", "⚠️ Couldn't save the badge color for Attic: config.json couldn't be read, "
+                                        "and there is no good copy of it")
 
 
 def test_a_pick_is_one_line_in_the_activity_log(fcc):

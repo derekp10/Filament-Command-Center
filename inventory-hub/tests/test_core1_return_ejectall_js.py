@@ -334,14 +334,16 @@ __SCENARIO__
 """
 
 # window.escHtml and window.fccPlaceRow, as inv_core.js defines them (esc_html_js(),
-# place_row_js()), in the prelude: every driver built on DRIVER_JS has them, the harnesses
+# place_row_js()), and a location Type's badge with its words alone (window.typeBadgeHtml,
+# Group 71.5), in the prelude: every driver built on DRIVER_JS has them, the harnesses
 # that import it included.
 _FETCHT_LINE = "  globalThis.fetchT = (url, opts) => globalThis.fetch(url, opts);\n"
 assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anchor the escHtml line"
 DRIVER_JS = DRIVER_JS.replace(
     _FETCHT_LINE,
     _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n"
-    + place_row_js() + "\n", 1)
+    + place_row_js() + "\n"
+    + "  globalThis.typeBadgeHtml = (type) => `<span class=\"badge\">${globalThis.escHtml(type)}</span>`;\n", 1)
 assert DRIVER_JS.count("__TOAST_MS__") == 1, "the driver's stand-in for showToast changed; re-anchor its times"
 DRIVER_JS = DRIVER_JS.replace("__TOAST_MS__", toast_times_js(), 1)
 
