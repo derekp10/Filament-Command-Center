@@ -331,15 +331,26 @@ def test_why_the_slots_couldnt_be_read_stays_when_an_older_answer_comes(heads):
     assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["says"]) == ([], "⚠️ " + UNREAD["body"]["msg"])
 
 
-def test_a_heartbeat_that_couldnt_read_the_slots_holds_up_no_window(heads):
-    """A pin."""
+@pytest.mark.parametrize("what, answer", [("/api/machine/", UNREAD), ("/api/get_contents?ids", {"body": {"read_ok": False, "contents": {}}})], ids=["the slots", "their spools"])
+def test_a_heartbeat_that_couldnt_read_holds_up_no_window(heads, what, answer):
+    """The window's own answer came after it, and good: it must draw. (The slots: a pin.)"""
     page = heads
     _head(page, "RCOI-1")
-    _draw(page, False, **{**_holds(57), "/api/printer_map": {**RCOI, "held": "map"}})
-    _draw(page, True, **{"/api/machine/": UNREAD})
-    page.evaluate("(a) => { window.__answers = a; window.__let.map(); }", {**GOOD, **FEEDS_IT, **_holds(57)})
+    _draw(page, False, **_holds(57, held="late"))
+    _draw(page, True, **{what: answer})
+    page.evaluate("() => window.__let.late()")
     page.wait_for_timeout(60)
     assert page.evaluate(DRAWN) == ["57"]
+
+
+def test_a_heartbeat_that_finds_the_same_slots_leaves_their_tiles_be(heads):
+    """A pin: drawn again, they flicker, and a tile under the mouse loses its press."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    _draw(page, True, **_holds(57))
+    page.evaluate("() => { document.querySelector('#quickswap-grid [data-spool-id]').dataset.same = '1'; }")
+    _draw(page, True, **_holds(57))
+    assert page.locator("#quickswap-grid [data-same]").count() == 1
 
 
 @pytest.mark.parametrize("late", ["the window's own", "a heartbeat's"])
@@ -423,13 +434,13 @@ def test_a_key_on_the_lists_close_button_holds_no_press_of_the_mouse(heads):
     page.evaluate("() => window.openBindSlotPicker()")
     page.locator(".fcc-bind-picker-item").wait_for()
     page.wait_for_timeout(750)
-    at = (5, 5)
-    page.evaluate("() => document.addEventListener('click', (e) => e.stopImmediatePropagation(), { capture: true, once: true })")
-    _press(page, at)                                         # on the page beside the list, which stays open
+    b = page.locator("#fcc-bind-picker-overlay h5").bounding_box()
+    at = (b["x"] + 5, b["y"] + 5)
+    _press(page, at)                                         # on its title: it stays open
     page.locator("#fcc-bind-picker-close").focus()
     page.keyboard.press("Space")
     page.locator("#fcc-bind-picker-overlay").wait_for(state="hidden")
-    page.evaluate("() => { window.__behind = 0; }")
+    assert page.evaluate("() => window.__behind") == 0
     _press(page, at)
     assert page.evaluate("() => window.__behind") > 0
 
@@ -451,6 +462,78 @@ def test_a_double_click_that_opens_the_list_of_slots_links_none(heads):
     _press(page, at)
     page.wait_for_timeout(60)
     assert len(page.evaluate("() => window.__sent")) == 1
+
+
+@pytest.mark.parametrize("button", ["#quickswap-bind-slot-btn", "#quickswap-empty button"])
+def test_a_double_enter_that_opens_the_list_of_slots_links_none(heads, button):
+    """The first opens it, with its first slot lit and the keyboard in its search; the second linked it."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", None), ("2", "XL-1")))
+    page.locator(button).focus()
+    page.keyboard.press("Enter")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    page.wait_for_timeout(200)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == []
+    page.wait_for_timeout(600)
+    page.keyboard.press("Enter")                             # a press of its own
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == [["PUT", "/api/dryer_box/Bin%202/bindings/1", {"target": "RCOI-2"}]]
+
+
+@pytest.mark.parametrize("second", ["pressed again", "held down"])
+def test_a_double_shift_delete_unlinks_one_slot(heads, second):
+    """Searched for by its toolhead, the slot leaves the list once it is unlinked, and the next one is
+    under the highlight."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", None), ("2", "XL-1"), ("3", "XL-1")))
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    page.keyboard.type("xl-1")
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **_listed(("1", None), ("2", None), ("3", "XL-1"))})
+    page.keyboard.down("Shift")
+    page.keyboard.down("Delete")
+    for _ in range(3 if second == "held down" else 1):
+        page.wait_for_timeout(300)
+        if second == "pressed again":
+            page.keyboard.up("Delete")
+        page.keyboard.down("Delete")
+    page.wait_for_timeout(60)
+    one = ["PUT", "/api/dryer_box/Bin%202/bindings/2", {"target": None}]
+    assert page.evaluate("() => window.__sent") == [one]
+    page.keyboard.up("Delete")
+    page.wait_for_timeout(700)
+    page.keyboard.press("Delete")                            # a press of its own
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == [one, ["PUT", "/api/dryer_box/Bin%202/bindings/3", {"target": None}]]
+
+
+@pytest.mark.parametrize("then", ["closed", "another one's window", "a dryer box's window"])
+def test_the_list_of_slots_comes_up_only_in_the_window_it_was_asked_in(heads, then):
+    """Answered once that had gone, it stood open in the next one, linking slots to the toolhead before."""
+    page = heads
+    listed = _listed(("1", None))
+    _head(page, "RCOI-2", **listed)
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }",
+                  {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": {**listed["/api/dryer_boxes/slots"], "held": "list"}})
+    if then == "closed":                                     # and the same one opened again
+        page.evaluate("() => { modals.manageModal.hide = () => {}; window.closeManage(); window.closeBindSlotPicker(); }")
+        _head(page, "RCOI-2")
+    elif then == "a dryer box's window":
+        _open(page, BOX)
+    else:
+        _head(page, "RCOI-1")
+    page.evaluate("() => window.__let.list()")
+    page.wait_for_timeout(60)
+    if then == "a dryer box's window":
+        _head(page, "RCOI-1")
+    assert not page.locator("#fcc-bind-picker-overlay").is_visible()
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, **listed})
+    page.locator(".fcc-bind-picker-item").wait_for(timeout=3000)
+    _open(page, BOX)                                         # and one that is up goes with its window
+    _head(page, "RCOI-1")
+    assert not page.locator("#fcc-bind-picker-overlay").is_visible()
 
 
 @pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES[:3]], ids=[f[0] for f in FAILURES[:3]])
@@ -495,14 +578,18 @@ def test_a_save_fcc_never_answers_is_given_up_on(feeds, what):
     assert "Save again to send" in page.evaluate(STATUS)
 
 
+@pytest.mark.parametrize("then", ["another box is opened", "its window is closed"])
 @pytest.mark.parametrize("what", ["PUT bindings", "PUT slot_order"])
-def test_a_save_fcc_never_answered_with_another_box_open_says_where_to_look(feeds, what):
+def test_a_save_fcc_never_answered_says_where_to_look_once_its_section_is_gone(feeds, what, then):
     """"Save again to send them again": opened again, the box shows the feeds FCC has, and that is what
     a Save sends."""
     page = feeds
     _open(page, OTHER, **{what: "never"})
     page.evaluate("() => { window.__toasts = []; window.saveFeedsSection(); }")
-    _open(page, BOX, **{what: "never"})
+    if then == "its window is closed":
+        page.evaluate("() => { modals.manageModal.hide = () => {}; window.closeManage(); }")
+    else:
+        _open(page, BOX, **{what: "never"})
     page.wait_for_function("() => window.__toasts.some((t) => t.msg.includes(\"FCC didn't answer\"))", timeout=3000)
     said = " ".join(t["msg"] for t in page.evaluate("() => window.__toasts"))
     assert f"Open {OTHER}'s Feeds to see what FCC has." in said and "Save again" not in said, said

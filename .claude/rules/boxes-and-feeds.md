@@ -42,7 +42,7 @@ The toolhead's Quick-Swap grid labels it "🔗 attached — follows #50", or a s
 
 ## Quick-Swap
 
-**Quick-Swap**: Location Manager → open a toolhead (Tool Head / MMU Slot / No MMU Direct Load) → "⚡ Quick-Swap Slots" grid aggregates every (box, slot) feeding that toolhead. Each drawing has its number: an older answer never draws over a newer one, nor a heartbeat's under the keyboard. Its 🔗 Link a slot… opens "Bind a Slot", which links or unlinks a slot at one press, unasked, so each press there shields the next (its list moves under the pointer). Tap or keyboard-nav + Enter to swap. `Q` focuses the grid; arrow keys move; Enter triggers confirm overlay (inline div, never nested Swal).
+**Quick-Swap**: Location Manager → open a toolhead (Tool Head / MMU Slot / No MMU Direct Load) → "⚡ Quick-Swap Slots" grid aggregates every (box, slot) feeding that toolhead. Each drawing has its number: an older answer never draws over a newer one, nor a heartbeat's under the keyboard. Its 🔗 Link a slot… opens "Bind a Slot", which links or unlinks a slot at one press, unasked, while its list moves under the pointer and the highlight: a double press there, by mouse or key, does what one does, and the list comes up only in the window it was asked in. Tap or keyboard-nav + Enter to swap. `Q` focuses the grid; arrow keys move; Enter triggers confirm overlay (inline div, never nested Swal).
 
 ## More toolheads later
 
