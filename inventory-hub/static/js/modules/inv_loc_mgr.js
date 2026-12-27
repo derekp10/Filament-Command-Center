@@ -587,10 +587,11 @@ const _feedsOptions = (printers, target) => {
     return opts;
 };
 
-const buildFeedsCombobox = (slot, optionList, currentTarget) => {
-    const comboId = `feeds-combo-${slot}`;
-    // A toolhead's id and a printer's name are text here (Group 71.2).
+const buildFeedsCombobox = (slotNo, optionList, currentTarget) => {
+    // A slot, a toolhead's id and a printer's name are text here (Group 71.2).
     const esc = window.escHtml || ((s) => s);
+    const slot = esc(slotNo);
+    const comboId = `feeds-combo-${slot}`;
     // Preserve a hidden <select> so window.saveFeedsSection keeps working.
     const selOpts = optionList.map(o => {
         const sel = o.value.toUpperCase() === currentTarget ? ' selected' : '';
@@ -636,6 +637,7 @@ const _comboHydrate = (slot, options) => {
     const light = (el) => { clearKb(); byArrows = true; el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); };
 
     const filter = (q) => {
+        byArrows = false;      // the row they lit goes with the list it was in
         const needle = (q || '').trim().toLowerCase();
         const matches = !needle ? options : options.filter(o => o.search.includes(needle));
         list.innerHTML = matches.map(o => `
@@ -656,6 +658,14 @@ const _comboHydrate = (slot, options) => {
     // "— None", the first row, and the next Save cleared the slot's feed.
     const take = (row) => { if (row) sel.value = row.dataset.value; close(); };
     const typed = () => input.value !== label();
+    // The row that what is typed names, alone: a whole id is that toolhead's, though XL-10 and its
+    // printer's pool hold "xl-1" in their names too.
+    const named = () => {
+        if (!typed()) return null;
+        const rows = Array.from(list.querySelectorAll('.feeds-combo-item'));
+        const id = input.value.trim().toLowerCase();
+        return rows.find((row) => id && row.dataset.value.toLowerCase() === id) || (rows.length === 1 ? rows[0] : null);
+    };
 
     // Every toolhead until something is typed; a box come back to half-way goes on from there.
     const show = () => { filter(typed() ? input.value : ''); open(); };
@@ -670,8 +680,7 @@ const _comboHydrate = (slot, options) => {
     // what was typed when it names one toolhead alone. The mouse resting on the list picks nothing.
     input.addEventListener('blur', () => {
         if (document.activeElement === input) return;      // the whole browser window lost the keyboard
-        const rows = list.querySelectorAll('.feeds-combo-item');
-        take(byArrows ? list.querySelector('.kb-active') : (typed() && rows.length === 1 ? rows[0] : null));
+        take(byArrows ? list.querySelector('.kb-active') : named());
     });
     // A press on the list leaves the keyboard in the box.
     list.addEventListener('mousedown', (e) => e.preventDefault());
@@ -700,7 +709,7 @@ const _comboHydrate = (slot, options) => {
             light(items[(idx > 0 ? idx : items.length) - 1]);
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            take(items[idx] || (typed() ? items[0] : null));
+            take(items[idx] || named() || (typed() ? items[0] : null));
         }
     });
 };
@@ -716,6 +725,7 @@ if (window.installFieldScanCapture) {
 // "— None", and one with no answer left the feeds of the box opened before it: Save wrote those.
 let _feedsOf = null;       // the box whose feeds are on screen
 let _feedsReads = 0;       // the newest read; an older one's answer draws nothing
+const _feedsSaves = new Map();      // a box → its Save, until it is answered: one at a time
 
 const _feedsClear = (html = '') => {
     _feedsOf = null;
@@ -736,10 +746,12 @@ const _feedsRead = (loc, maxSlots) => {
     const id = loc.LocationID, esc = window.escHtml || String;
     _feedsClear(`<div class="text-light" role="status" style="font-size:1rem;">Reading ${esc(id)}'s feeds…</div>`);
     const read = _feedsReads;
-    return Promise.all([
+    // After its own Save, when one is out (the box opened again meanwhile): read before that landed,
+    // they were the old ones, drawn over what was saved.
+    return Promise.resolve(_feedsSaves.get(id)).then(() => Promise.all([
         window.fccPrinterMap(true),
         window.fccRead(`/api/dryer_box/${encodeURIComponent(id)}/bindings`, `${id}'s feeds can't be shown`),
-    ]).then(([map, box]) => {
+    ])).then(([map, box]) => {
         if (read !== _feedsReads) return false;
         const rows = document.getElementById('feeds-rows');
         const why = box.why || map.why;
@@ -754,7 +766,11 @@ const _feedsRead = (loc, maxSlots) => {
             return true;
         }
         const targets = box.body.slot_targets || {};
-        const slots = Array.from({ length: maxSlots }, (_, i) => String(i + 1)).map((slot) => {
+        // The slots this page counts, and any other that feeds something (the box's Max Spools was
+        // changed): a Save clears each one it doesn't send.
+        const counted = Array.from({ length: maxSlots }, (_, i) => String(i + 1));
+        const fed = Object.keys(targets).filter((slot) => targets[slot]);
+        const slots = [...new Set([...counted, ...fed])].map((slot) => {
             const target = String(targets[slot] || '').toUpperCase();
             return { slot, target, options: _feedsOptions(map.printers, target) };
         });
@@ -815,15 +831,20 @@ window.toggleFeedsSection = () => {
 
 window.saveFeedsSection = () => {
     const locId = document.getElementById('manage-loc-id').value;
-    if (!locId || _feedsOf !== locId) return;      // nothing of this box's to save (the button is off)
+    if (!locId || _feedsOf !== locId || _feedsSaves.has(locId)) return;      // nothing of this box's to save (the button is off)
     const status = document.getElementById('feeds-status');
-    // Under the button only while this box is the one open: a late answer said "✅ Saved" under the
-    // next one. The toasts name the box.
+    const button = document.getElementById('feeds-save-btn');
+    button.disabled = true;
+    // Said under the button only while the section it was pressed in is up: a late answer said
+    // "✅ Saved" under the next box, or under this one's old feeds. The toasts name the box.
+    const drawn = _feedsReads, here = () => drawn === _feedsReads;
     const say = (tone, words) => {
-        if (document.getElementById('manage-loc-id').value !== locId) return;
+        if (!here()) return;
         status.className = `flex-grow-1 fw-bold text-${tone}`;
         status.innerText = words;
     };
+    // What to do about a Save with no answer: once its section is gone, these feeds are only in FCC.
+    const again = (what, box = locId) => (here() ? `Save again to send ${what} again.` : `Open ${box}'s Feeds to see what FCC has.`);
     say('info', 'Saving…');
 
     // Collect slot_targets from all hidden <select> elements inside the
@@ -904,12 +925,12 @@ window.saveFeedsSection = () => {
         // review of Group 67 (B5): with no answer FCC can't tell whether it was saved, and
         // saving it again is safe (it sets the order, whatever it was); (B3) the place id is
         // outside text in an Activity Log line, which draws as HTML.
-        const why = (box) => `FCC didn't answer, so it can't tell whether ${box}'s slot order was saved. Save again to send it again.`;
+        const why = (box) => `FCC didn't answer, so it can't tell whether ${box}'s slot order was saved. ${again('it', box)}`;
         slotOrderNotSaved(why(locId));
         if (window.logClientEvent) window.logClientEvent(`⚠️ ${why((window.escHtml || String)(locId))}`, 'WARNING');   // log-text-ok: its one name is escaped
     }).catch((e) => { console.error(e); });
 
-    window.fetchT(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
+    _feedsSaves.set(locId, window.fetchT(`/api/dryer_box/${encodeURIComponent(locId)}/bindings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ slot_targets }),
@@ -943,8 +964,8 @@ window.saveFeedsSection = () => {
             // The review of Group 67 (B5): with no answer FCC can't tell whether they were
             // saved, and saving again is safe (the Save sends every slot's feed); (B3) the
             // place id and the error's words escaped for the Activity Log.
-            say('danger', "FCC didn't answer, so it can't tell whether the feeds were saved. Save again to send them again.");
-            showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. Save again to send them again.`, 'error', 7000);
+            say('danger', `FCC didn't answer, so it can't tell whether the feeds were saved. ${again('them')}`);
+            showToast(`❌ FCC didn't answer, so it can't tell whether the feeds for ${locId} were saved. ${again('them')}`, 'error', 7000);
             const _e = window.escHtml || String;
             if (window.logClientEvent) window.logClientEvent(
                 `❌ Feeds for ${_e(locId)}: FCC didn't answer, so it can't tell whether they were saved `
@@ -956,7 +977,13 @@ window.saveFeedsSection = () => {
         // it safe to run slot_order's whole-file read-modify-write. Runs on
         // the failure path too: slot order is an independent user preference,
         // not part of the binding payload.
-        .finally(() => { putSlotOrder(); });
+        .finally(putSlotOrder)
+        .finally(() => {
+            _feedsSaves.delete(locId);
+            if (!here()) return;
+            button.disabled = false;
+            if (document.activeElement === document.body) window.fccFocusQuietly(button);      // it left with the press
+        }));
 };
 
 window.renderFeedsSection = renderFeedsSection;

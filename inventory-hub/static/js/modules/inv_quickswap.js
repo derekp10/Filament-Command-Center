@@ -167,6 +167,8 @@
     // can skip the DOM swap — and the flicker / focus loss — when nothing
     // actually changed since the previous tick.
     let _lastQsHtml = null;
+    // Each drawing of the section has its number; one asked for before what is drawn draws nothing.
+    let _qsAsked = 0, _qsDrawn = 0;
     // The line the section says with no slots to show: its own ("No dryer box slots are bound…", with
     // 🔗 Link a slot…), or `html`. Written only when it changes: a heartbeat leaves the keyboard on
     // that button.
@@ -199,10 +201,12 @@
         // The last window's slots go at once. Silent (heartbeat) refreshes must NOT blank the grid
         // up-front — that's the flicker + focus-loss. They commit only the final HTML, and only if
         // it changed (see the content-hash guard below).
-        if (!silent) { grid.innerHTML = ''; empty.style.display = 'none'; _lastQsHtml = null; }
+        const mine = ++_qsAsked;
+        if (!silent) { grid.innerHTML = ''; empty.style.display = 'none'; _lastQsHtml = null; _qsDrawn = mine; }
 
-        // Another place's window took the section meanwhile: its own answers draw it.
-        const gone = () => !currentLoc || currentLoc.LocationID !== loc.LocationID;
+        // The section shows no toolhead now, or something newer: another place's window, a change's
+        // own drawing, a heartbeat that was answered first.
+        const gone = () => !currentLoc || mine < _qsDrawn;
         // Not "no printer lists this place", nor "no slots are bound": a heartbeat's refresh keeps
         // what is drawn, and asks again at the next.
         const unread = (why) => { if (!silent) _sayEmpty(`⚠️ ${_escapeHtml(why)}`); };
@@ -252,6 +256,7 @@
                     const printerPool = body.printer_pool || [];
 
                     if (!entries.length && !printerPool.length) {
+                        _qsDrawn = mine;
                         _sayEmpty();
                         // Silent path skipped the up-front clear; if the view
                         // just transitioned to empty, clear the stale grid once.
@@ -519,10 +524,13 @@
                                 });
                         }
 
+                        _qsDrawn = mine;
                         // Non-silent always commits (preserves the open path).
                         // Silent commits only when the content actually changed,
-                        // so an unchanged heartbeat tick is a no-op (no flicker).
-                        if (!silent || html !== _lastQsHtml) grid.innerHTML = html;
+                        // so an unchanged heartbeat tick is a no-op (no flicker), and
+                        // not under a keyboard that came to the grid meanwhile.
+                        if (silent && (html === _lastQsHtml || grid.contains(document.activeElement))) return;
+                        grid.innerHTML = html;
                         _lastQsHtml = html;
                     });
                 });
@@ -1589,6 +1597,9 @@
     // the first toolhead of the printer is used as the bind target (user can
     // always refine via the full Feeds editor afterward).
     const _pickerState = { slots: [], why: null, filtered: [], activeIdx: -1, targetToolhead: null };
+    // The list comes up, closes, or moves its slots under the pointer: the second press of a double
+    // click linked or unlinked whichever slot had come there, unasked.
+    const _pickerShield = (e) => { if ((!e || e.detail) && window.fccShieldNextPress) window.fccShieldNextPress(); };
 
     const _pickerCloseOnOutside = (e) => {
         const ov = document.getElementById('fcc-bind-picker-overlay');
@@ -1649,6 +1660,7 @@
                 // Clicks on the Unbind button handle themselves — don't
                 // also trigger the row's bind action.
                 if (e.target && e.target.closest('.fcc-bind-picker-unbind')) return;
+                _pickerShield(e);
                 _pickerState.activeIdx = parseInt(row.dataset.idx, 10);
                 _pickerCommit();
             });
@@ -1656,6 +1668,7 @@
         Array.from(el.querySelectorAll('.fcc-bind-picker-unbind')).forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                _pickerShield(e);
                 const idx = parseInt(btn.dataset.idx, 10);
                 _pickerState.activeIdx = idx;
                 _pickerUnbind();
@@ -1846,6 +1859,7 @@
         _updatePickerToolheadLabel(toolheadOptions[0].value);
         search.value = '';
 
+        _pickerShield();
         _refreshPickerListing().then(() => {
             ov.style.display = 'block';
             search.focus();
@@ -1887,7 +1901,7 @@
                 _pickerUnbind();
             }
         };
-        close.onclick = window.closeBindSlotPicker;
+        close.onclick = (e) => { _pickerShield(e); window.closeBindSlotPicker(); };
     };
 
     window.closeBindSlotPicker = () => {

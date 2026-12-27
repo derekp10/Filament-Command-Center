@@ -40,16 +40,17 @@ from app_core import app
 # (<path:loc_id>: an id may hold a "/", "BIN 1/2")
 # ---------------------------------------------------------------------------
 
-def _locations_unread(why, cant, save=False):
+def _locations_unread(why, cant, save=False, action=None):
     """A locations file FCC couldn't read (`why`, for hub.log), answered as such (Group 67.6): never
     as a place that isn't there, nor as printers with no toolheads, which the page showed, and
-    saved, as a box whose slots feed nothing. `cant`: what FCC can't do without it; a save that
-    wasn't made (`save`) is an Activity Log line too."""
+    saved, as a box whose slots feed nothing. `cant`: what FCC can't do without it; a save or a move
+    that wasn't made (`save`) is an Activity Log line too. `action`: a Quick-Swap route's own, which
+    puts its words in `error`."""
     state.logger.warning(f"locations.json couldn't be read ({why}), so {cant}.")
     if save:
         state.add_log_entry(f"❌ Couldn't read the locations file, so {state.esc(cant)}.", "ERROR", "ff0000")
-    return jsonify({"error": "locations_unread",
-                    "msg": f"Couldn't read the locations file, so {cant}. Try again in a moment."}), 502
+    said = f"Couldn't read the locations file, so {cant}. Try again in a moment."
+    return jsonify({"action": action, "error": said} if action else {"error": "locations_unread", "msg": said}), 502
 
 
 @app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['GET'])
@@ -66,10 +67,13 @@ def api_dryer_box_bindings_get(loc_id):
 
 @app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['GET'])
 def api_dryer_box_slot_order_get(loc_id):
-    order = locations_db.get_dryer_box_slot_order(loc_id)
-    if order is None:
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, f"FCC can't show {loc_id}'s slot order")
+    box = locations_db.dryer_box_feeds(rows, loc_id)
+    if box is None:
         return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
-    return jsonify({"location": loc_id, "order": order})
+    return jsonify({"location": loc_id, "order": box["slot_order"]})
 
 
 @app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['PUT'])
@@ -91,9 +95,9 @@ def api_dryer_box_slot_order_put(loc_id):
             "WARNING", "ffaa00",
         )
         return jsonify({"error": "invalid_request", "location": loc_id, "msg": msg}), 400
-    # Read back the stored (normalized) value so the response + log entry
-    # reflect exactly what's on disk, not the caller's input casing.
-    normalized = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
+    # As it was saved, whatever the caller's casing; not read back, since a file FCC can't read
+    # by now answered "ltr" for a box just turned.
+    normalized = str(order).strip().lower()
     state.add_log_entry(
         f"🔁 Slot order for <b>{where}</b> set to {normalized.upper()}",
         "INFO", "00d4ff",
@@ -141,7 +145,7 @@ def api_dryer_box_bindings_put(loc_id):
         )
     return jsonify({
         "location": loc_id,
-        "slot_targets": locations_db.get_dryer_box_bindings(loc_id) or {},
+        "slot_targets": locations_db.fed_slots(slot_targets),
         "warnings": [
             {"slot": w[0], "target": w[1], "reason": w[2]} for w in warnings
         ],
@@ -694,7 +698,7 @@ def api_single_slot_binding_put(loc_id, slot):
     return jsonify({
         "location": loc_id,
         "slot": slot,
-        "slot_targets": locations_db.get_dryer_box_bindings(loc_id) or {},
+        "slot_targets": locations_db.fed_slots(next_targets),
         "warnings": [{"slot": w[0], "target": w[1], "reason": w[2]} for w in warnings],
     })
 
@@ -1098,7 +1102,9 @@ def api_quickswap_return():
     # Read locations.json once and hand it to every consumer: the printer_map
     # build (which would otherwise reload the file itself), the Printer-row
     # lookup below, and the destination search in step 2.
-    loc_list = locations_db.load_locations_list()
+    loc_list, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "nothing was moved", save=True, action="return_failed")
     printer_map = locations_db.get_active_printer_map(loc_list)  # L271 P4 step 2: Printer-row toolheads[]
 
     # Build the list of toolhead IDs we should check:
@@ -1488,8 +1494,11 @@ def api_quickswap():
 
     # Verify the binding actually exists. Guards against stale UI state
     # racing against a concurrent binding edit elsewhere.
-    bindings = locations_db.get_dryer_box_bindings(box)
-    if bindings is None:
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "nothing was moved", save=True, action="quickswap_failed")
+    feeds = locations_db.dryer_box_feeds(rows, box)
+    if feeds is None:
         state.add_log_entry(
             f"❌ Quick-swap rejected: <b>{box}</b> is not a dryer box",
             "ERROR", "ff0000"
@@ -1499,7 +1508,7 @@ def api_quickswap():
             "box": box,
             "error": "not a dryer box",
         }), 404
-    bound_target = bindings.get(slot)
+    bound_target = feeds["slot_targets"].get(slot)
     if not bound_target or str(bound_target).upper() != toolhead:
         state.add_log_entry(
             f"⚠️ Quick-swap: stale binding — <b>{box}:SLOT:{slot}</b> is "

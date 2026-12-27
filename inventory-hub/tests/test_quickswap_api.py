@@ -60,8 +60,9 @@ def test_find_spool_in_slot_empty_inputs():
 # /api/quickswap — happy path + guards
 # ---------------------------------------------------------------------------
 
-def _patch_bindings(return_value):
-    return patch.object(app_module.locations_db, "get_dryer_box_bindings", return_value=return_value)
+def _patch_bindings(slot_targets):
+    return patch.object(app_module.locations_db, "dryer_box_feeds",
+                        return_value=None if slot_targets is None else {"slot_targets": slot_targets})
 
 
 def test_quickswap_happy_path(client):
@@ -85,7 +86,7 @@ def test_quickswap_missing_body_fields(client):
 
 
 def test_quickswap_rejects_non_dryer_box(client):
-    # get_dryer_box_bindings returns None when location isn't a Dryer Box.
+    # dryer_box_feeds answers None when the location isn't a Dryer Box.
     with _patch_bindings(None), \
          patch.object(app_module.logic, "perform_smart_move") as mv:
         r = client.post("/api/quickswap", json={"toolhead": "XL-1", "box": "XL-2", "slot": "1"})

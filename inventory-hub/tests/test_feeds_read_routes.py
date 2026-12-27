@@ -6,7 +6,9 @@ file, in words, and never answer as if there were nothing in it.
 - GET /api/printer_map said the printers have no toolheads, 200, and the page kept that for its life.
 - PUT /api/dryer_box/<id>/bindings refused every toolhead ("not registered in printer_map").
 - a toolhead's window: "No dryer box slots are bound to this toolhead yet", an empty list of slots
-  to link, and "is not a dryer box" for a slot linked or unlinked.
+  to link, and "is not a dryer box" for a slot linked or unlinked, or tapped to load its spool.
+A Save that landed is answered from what it saved: read again, a file a backup held by then gave "ltr"
+for a box just turned, and no feeds for one just given some.
 A feed to a toolhead that is gone (its row deleted, or no printer lists it) stays as it is, with a
 warning, whatever else of the box is saved: linking another slot of its box was refused for it.
 
@@ -155,16 +157,54 @@ def test_a_save_with_the_file_unread_says_so_and_changes_nothing(client, unread,
     assert unread.read_bytes() == before
 
 
+@pytest.mark.parametrize("url, body, key, want", [
+    ("bindings", {"slot_targets": {"1": " xl-2", "2": None}}, "slot_targets", {"1": "XL-2"}),
+    ("bindings/2", {"target": "xl-2"}, "slot_targets", {"1": "XL-1", "2": "XL-2"}),
+    ("slot_order", {"order": "RTL"}, "order", "rtl"),
+])
+def test_a_save_that_landed_is_answered_as_it_was_saved(client, locs, log, monkeypatch, url, body, key, want):
+    """A backup holds the file right after FCC wrote it. A box just turned was drawn the old way round."""
+    save = locations_db.save_locations_list
+
+    def then_the_disk_refuses(rows):
+        saved = save(rows)
+        monkeypatch.setattr(locations_db, "load_locations_list", _refused)
+        return saved
+
+    monkeypatch.setattr(locations_db, "save_locations_list", then_the_disk_refuses)
+    r = client.put(f"/api/dryer_box/LR-MDB-1/{url}", json=body)
+    assert (r.status_code, r.get_json().get(key)) == (200, want)
+    assert _extra(locs)["slot_order" if key == "order" else key] == want
+    assert key != "order" or "set to RTL" in log[-1][1], log
+
+
+def _refused():
+    """The disk refuses the file, as load_locations_list answers it."""
+    locations_db._LAST_READ.failed = True
+    return []
+
+
+@pytest.mark.parametrize("url, sent, action", [("quickswap", {"toolhead": "XL-1", "box": "LR-MDB-1", "slot": "1"}, "quickswap_failed"),
+                                               ("quickswap/return", {"toolhead": "XL-1"}, "return_failed")])
+def test_a_slot_tapped_or_a_return_with_the_file_unread_says_so_and_moves_nothing(client, unread, log, monkeypatch, url, sent, action):
+    """"Not a dryer box", "not a registered toolhead", or an HTML 500. The page shows `error`."""
+    monkeypatch.setattr(app_module.logic, "perform_smart_move", lambda *a, **k: pytest.fail("a spool was moved"))
+    r = client.post(f"/api/{url}", json=sent)
+    assert (r.status_code, r.get_json()["action"], r.get_json()["error"]) == (502, action, SAID.format("nothing was moved")), r.get_data(as_text=True)[:200]
+    assert log == [("ERROR", "❌ Couldn't read the locations file, so nothing was moved.")]
+
+
+def test_a_boxs_slot_order_with_the_file_unread_is_no_missing_box(client, unread):
+    r = client.get("/api/dryer_box/LR-MDB-1/slot_order")
+    assert (r.status_code, r.get_json()) == (502, {"error": "locations_unread", "msg": SAID.format("FCC can't show LR-MDB-1's slot order")})
+
+
 def test_a_file_that_goes_unread_between_the_check_and_the_save_is_said_too(client, locs, log, monkeypatch):
     real = locations_db.get_active_printer_map
 
     def then_the_disk_refuses(*a):
-        monkeypatch.setattr(locations_db, "load_locations_list", refused)
+        monkeypatch.setattr(locations_db, "load_locations_list", _refused)
         return real(*a)
-
-    def refused():
-        locations_db._LAST_READ.failed = True
-        return []
 
     monkeypatch.setattr(locations_db, "get_active_printer_map", then_the_disk_refuses)
     before = locs.read_bytes()
@@ -177,8 +217,12 @@ def test_a_file_that_goes_unread_between_the_check_and_the_save_is_said_too(clie
 GONE = "not a toolhead FCC knows (pick another, or None)"
 
 
+def _extra(locs):
+    return next(x for x in json.loads(locs.read_text(encoding="utf-8")) if isinstance(x, dict) and x["LocationID"] == "LR-MDB-1")["extra"]
+
+
 def _box(locs):
-    return next(x for x in json.loads(locs.read_text(encoding="utf-8")) if isinstance(x, dict) and x["LocationID"] == "LR-MDB-1")["extra"]["slot_targets"]
+    return _extra(locs)["slot_targets"]
 
 
 @pytest.mark.parametrize("gone", ["OLD-9", "PRINTER:OLD", "XL"])
@@ -235,5 +279,4 @@ def test_a_save_still_saves(client, locs, log):
     """A pin."""
     r = client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2", "2": None}})
     assert (r.status_code, r.get_json()["slot_targets"]) == (200, {"1": "XL-2"})
-    box = next(x for x in json.loads(locs.read_text(encoding="utf-8")) if x["LocationID"] == "LR-MDB-1")
-    assert box["extra"] == {"slot_targets": {"1": "XL-2"}, "slot_order": "RTL"}
+    assert _extra(locs) == {"slot_targets": {"1": "XL-2"}, "slot_order": "RTL"}
