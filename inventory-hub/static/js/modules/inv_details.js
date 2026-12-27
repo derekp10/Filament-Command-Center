@@ -1270,8 +1270,11 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         const ov = confirmHandle.element;
                         const escYes = ov.querySelector('#fcc-escape-yes');
                         const escNo = ov.querySelector('#fcc-escape-no');
-                        escYes.addEventListener('click', () => Swal.close());
-                        escNo.addEventListener('click', hideConfirmOverlay);
+                        // The list lies under them, and a double click there moves the spool (21.5):
+                        // one on "No, go back" did, with nobody having picked a place.
+                        const closing = window.fccClosingClick || ((fn) => fn);
+                        escYes.addEventListener('click', closing(() => Swal.close()));
+                        escNo.addEventListener('click', closing(hideConfirmOverlay));
                         // Arrow keys switch focus between Yes/No buttons. Tab is
                         // mountOverlay's (trapTab, Group 62.4): it also brings a focus
                         // left outside back, which a handler on this overlay never heard.

@@ -9,12 +9,15 @@ something else under the pointer.
 
 The real modules in `isolated_page` (test_question_arming_62_3_js's), real mouse presses, no
 network. Behind each question lies a control as big as the page: what it hears is what the
-second press reached. RED on 1cddaa0d for every double click here.
+second press reached. Force Location's "Cancel Override?" is here too: its list lies behind it,
+and a double click on a place there moves the spool. RED on 1cddaa0d for every double click here.
 """
 from __future__ import annotations
 
 import pytest
 
+from edit_filament_harness import posts_to
+from test_place_ids_escaped_71_js import BOX2, PLACES, _force_location, _moved_to, details  # noqa: F401  (details: the fixture)
 from test_question_arming_62_3_js import RECORD, THREE_WAY, YES_NO, _later, apage  # noqa: F401  (apage: the fixture)
 from test_slot_picker_double_enter_62_10_js import BOX_MODEL, OCCUPIED_MODEL
 
@@ -80,15 +83,48 @@ def test_the_second_press_on_an_answer_reaches_nothing_behind_the_question(apage
 
 @pytest.mark.parametrize("name, answer", [c for c in CASES if c.id.endswith(("no", "store", "yes", "cancel"))])
 def test_a_key_on_an_answer_holds_no_press_of_the_mouse(apage, name, answer):  # noqa: F811
-    """A Space is no first press of a double click: the mouse's next press is a person's own."""
+    """A Space is no first press of a double click: the mouse's next press is a person's own, at
+    the spot of the one that asked too."""
     page = apage
+    root = QUESTIONS[name][2]
     page.evaluate(BEHIND)
     at = _ask(page, name, answer)
-    page.locator(f"{QUESTIONS[name][2]} {answer}").focus()
+    page.evaluate("(s) => { document.querySelector(s).style.pointerEvents = 'none'; }", root)
+    _press(page, at)                                       # the last press is this one, on the page
+    page.evaluate("(s) => { document.querySelector(s).style.pointerEvents = ''; }", root)
+    _heard(page)
+    _later(page, 200)
+    page.locator(f"{root} {answer}").focus()
     page.keyboard.press("Space")
-    page.wait_for_function("(sel) => !document.querySelector(sel)", arg=QUESTIONS[name][2])
+    page.wait_for_function("(sel) => !document.querySelector(sel)", arg=root)
+    _later(page, 100)
     _press(page, at)
     assert "click" in _heard(page)
+
+
+@pytest.mark.parametrize("answer, left", [("#fcc-escape-no", True), ("#fcc-escape-yes", False)])
+def test_force_locations_cancel_question_moves_nothing(details, answer, left):  # noqa: F811
+    """Its list lies under the question, and a double click on a place there moves the spool: one on
+    "No, go back" sent the spool wherever the mouse was, with no place picked."""
+    page = details
+    _force_location(page)
+    page.locator(".swal2-cancel").click()
+    page.wait_for_selector(answer)
+    page.wait_for_timeout(750)
+    b = page.locator(answer).bounding_box()
+    at = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.add_style_tag(content=f".swal-loc-item:nth-child(3) {COVER.replace('30000', '1')}")
+    _press(page, at)
+    page.wait_for_function("() => !document.getElementById('fcc-escape-confirm-overlay')")
+    page.wait_for_timeout(100)
+    _press(page, at, count=2)
+    page.wait_for_timeout(100)
+    assert posts_to(page, "/api/manage_contents") == [], "the spool moved"
+    assert page.locator(".swal-loc-item").count() == (len(PLACES) + 1 if left else 0)
+    if left:
+        page.wait_for_timeout(700)
+        page.mouse.dblclick(*at)                           # a double click of its own, on the place there
+        assert _moved_to(page) == [(57, BOX2)]
 
 
 COVER = "{ position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; z-index: 30000 !important; }"
