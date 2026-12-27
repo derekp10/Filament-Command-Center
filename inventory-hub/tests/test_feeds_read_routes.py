@@ -139,9 +139,11 @@ def test_the_activity_log_draws_a_places_id_as_text(client, locs, log, url, body
 
 
 @pytest.mark.parametrize("url", ["bindings", "bindings/1"])
-def test_a_place_that_isnt_there_is_text_in_the_log_too(client, unread, log, url):
-    client.put(f"/api/dryer_box/{quote(ODD, safe='')}/{url}", json={"slot_targets": {}, "target": "XL-1"})
-    assert log and all("<i>" not in msg for _, msg in log), log
+def test_a_place_that_isnt_there_is_text_in_the_log_too(client, locs, log, url):
+    for text in (locs.read_text(encoding="utf-8"), "[{"):              # no such place, then no file FCC can read
+        locs.write_text(text, encoding="utf-8")
+        client.put(f"/api/dryer_box/{quote(ODD, safe='')}/{url}", json={"slot_targets": {}, "target": "XL-1"})
+        assert "<i>" not in log.pop()[1]
 
 
 @pytest.mark.parametrize("url, body", [("bindings", {"slot_targets": {"1": "XL-2"}}), ("bindings/2", {"target": "XL-2"}), ("bindings/1", {"target": None})])

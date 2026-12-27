@@ -254,6 +254,18 @@ def test_the_slots_come_back_at_the_next_refresh(heads):
     assert page.evaluate(QUICKSWAP) == drawn
 
 
+@pytest.mark.parametrize("head", ["RCOI-1", "RCOI-2"], ids=["its slots", "its words"])
+def test_a_heartbeats_refresh_that_couldnt_be_read_keeps_what_is_drawn(heads, head):
+    """It asks again at the next: a blip of one is no news to a person."""
+    page = heads
+    drawn = _head(page, head)
+    assert drawn["slots"] or drawn["link"], drawn
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, "/api/machine/": UNREAD})
+    page.evaluate("(id) => window.renderQuickSwapSection(window.fccPlaceRow(id), { silent: true })", head)
+    page.wait_for_timeout(100)
+    assert page.evaluate(QUICKSWAP) == drawn
+
+
 @pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES[:3]], ids=[f[0] for f in FAILURES[:3]])
 def test_the_box_slots_to_link_that_couldnt_be_read_are_said(heads, answer, says):
     """Its list said "No matching slots." """
@@ -284,10 +296,11 @@ def test_a_save_answered_once_another_box_is_open_says_nothing_under_it(feeds):
         assert any(OTHER in str(t) and tone in str(t) for t in toasts), f"nothing said which box it was: {toasts}"
 
 
-def test_a_save_fcc_never_answers_is_given_up_on(feeds):
+@pytest.mark.parametrize("what", ["PUT bindings", "PUT slot_order"])
+def test_a_save_fcc_never_answers_is_given_up_on(feeds, what):
     """"Saving…" stayed up for as long as the browser waited, and the slot order was never sent."""
     page = feeds
-    _open(page, BOX, **{"PUT bindings": "never"})
+    _open(page, BOX, **{what: "never"})
     page.evaluate("() => window.saveFeedsSection()")
     page.wait_for_function("() => document.getElementById('feeds-status').innerText.includes(\"FCC didn't answer\")", timeout=3000)
     page.wait_for_function("() => window.__sent.some((s) => s[1].endsWith('/slot_order'))", timeout=3000)
