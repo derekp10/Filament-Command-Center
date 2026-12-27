@@ -464,18 +464,18 @@ def test_a_double_click_that_opens_the_list_of_slots_links_none(heads):
     assert len(page.evaluate("() => window.__sent")) == 1
 
 
-@pytest.mark.parametrize("button", ["#quickswap-bind-slot-btn", "#quickswap-empty button"])
-def test_a_double_enter_that_opens_the_list_of_slots_links_none(heads, button):
-    """The first opens it, with its first slot lit and the keyboard in its search; the second linked it."""
+@pytest.mark.parametrize("button, key", [("#quickswap-bind-slot-btn", "Enter"), ("#quickswap-empty button", "Enter"), ("#quickswap-bind-slot-btn", "Space")])
+def test_a_double_press_of_a_key_that_opens_the_list_of_slots_links_none(heads, button, key):
+    """The first opens it, with its first slot lit and the keyboard in its search; an Enter linked it."""
     page = heads
     _head(page, "RCOI-2", **_listed(("1", None), ("2", "XL-1")))
     page.locator(button).focus()
-    page.keyboard.press("Enter")
+    page.keyboard.press(key)
     page.locator(".fcc-bind-picker-item").first.wait_for()
     page.wait_for_timeout(200)
-    page.keyboard.press("Enter")
+    page.keyboard.press(key)
     page.wait_for_timeout(60)
-    assert page.evaluate("() => window.__sent") == []
+    assert (page.evaluate("() => window.__sent"), page.locator("#fcc-bind-picker-search").input_value()) == ([], "")
     page.wait_for_timeout(600)
     page.keyboard.press("Enter")                             # a press of its own
     page.wait_for_timeout(60)
