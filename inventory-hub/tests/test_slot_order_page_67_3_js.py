@@ -59,6 +59,7 @@ window.__respond = (url) => {
   if (url.endsWith('/slot_order')) return ANSWERS.slot_order;
   return { body: {} };
 };
+_feedsOf = LOC;                    // its feeds are read and on screen (tests/test_feeds_read_page.py)
 window.saveFeedsSection();
 await __settle(80);
 const st = document.getElementById('feeds-status');
@@ -122,8 +123,8 @@ def test_both_refused_stays_red_with_both_said(tmp_path):
                                    "errors": [{"slot": "2", "target": "NOPE", "reason": "no such toolhead"}]}}
     res = _run(tmp_path, bad, REFUSED)
     assert "text-danger" in res["cls"], res["cls"]
-    assert res["status"] == f"Slot 2: no such toolhead\n⚠️ {REFUSED['body']['msg']}", res["status"]
-    assert _toasts(res) == [("❌ Feeds save rejected: Slot 2: no such toolhead", "error", 7000),
+    assert res["status"] == f"Slot 2 → NOPE: no such toolhead\n⚠️ {REFUSED['body']['msg']}", res["status"]
+    assert _toasts(res) == [("❌ Feeds save rejected: Slot 2 → NOPE: no such toolhead", "error", 7000),
                             (f"❌ {REFUSED['body']['msg']}", "error", 7000)], res
 
 

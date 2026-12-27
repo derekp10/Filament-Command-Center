@@ -723,8 +723,8 @@ def test_each_row_says_where_fcc_has_it_and_what_the_audit_says_of_it(live, env)
 
 def test_a_head_the_locations_list_lacks_reads_from_the_printers_heads(live, env):
     """No Locations list yet (the first seconds after a load, or a head not in it): the
-    printers' heads, state.printerMap in /api/printer_map's shape (inv_loc_mgr.js's
-    fetchPrinterMap: printer name to its heads), say #250 is on a head. Review of
+    printers' heads, state.printerMap in /api/printer_map's shape (inv_core.js's
+    fccPrinterMap: printer name to its heads), say #250 is on a head. Review of
     7e3720f, P-6: RED there, where the map's keys, printer names, were read as head ids
     and the row read "📍 XL-2"."""
     glow(env)

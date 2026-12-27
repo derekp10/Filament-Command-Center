@@ -120,7 +120,7 @@ def test_validate_rejects_unknown_location(sample_locs, printer_map):
     )
     assert len(errors) == 1
     slot, target, reason = errors[0]
-    assert slot == "1" and target == "XL-999" and "unknown" in reason
+    assert (slot, target, reason) == ("1", "XL-999", locations_db.NO_SUCH_FEED)
 
 
 def test_validate_rejects_non_toolhead_type(sample_locs, printer_map):
@@ -139,7 +139,7 @@ def test_validate_rejects_toolhead_not_in_printer_map(sample_locs, printer_map):
         {"1": "XL-5"}, sample_locs, pm
     )
     assert len(errors) == 1
-    assert "printer_map" in errors[0][2]
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
 
 
 def test_validate_accepts_dual_role_printer_row(sample_locs, printer_map):
@@ -157,12 +157,12 @@ def test_validate_accepts_dual_role_printer_row(sample_locs, printer_map):
 def test_validate_rejects_printer_row_not_in_printer_map(sample_locs, printer_map):
     # A non-dual-role Printer PARENT row (e.g. XL, whose real load targets are
     # XL-1..XL-5) is absent from printer_map, so it must STILL be rejected — but
-    # for the correct reason ("not registered in printer_map"), not the blanket
+    # for the correct reason (no printer lists it), not the blanket
     # "not a toolhead" type rejection that used to fire for every Printer row.
     locs = sample_locs + [{"LocationID": "XL", "Type": "Printer", "Max Spools": "0"}]
     errors = locations_db.validate_slot_targets({"1": "XL"}, locs, printer_map)
     assert len(errors) == 1
-    assert "printer_map" in errors[0][2]
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
     assert "not a toolhead" not in errors[0][2]
 
 
@@ -190,7 +190,7 @@ def test_validate_rejects_printer_sentinel_with_unknown_prefix(sample_locs, prin
         {"1": "PRINTER:GHOST"}, sample_locs, printer_map
     )
     assert len(errors) == 1
-    assert "unknown printer id" in errors[0][2].lower()
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
 
 
 def test_validate_rejects_empty_printer_sentinel(sample_locs, printer_map):

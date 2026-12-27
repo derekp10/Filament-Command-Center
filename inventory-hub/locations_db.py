@@ -2016,6 +2016,10 @@ def is_printer_sentinel(target):
     return target.strip().upper().startswith('PRINTER:')
 
 
+# Said to the person whose Save FCC refused, after the slot and what it feeds.
+NO_SUCH_FEED = "not in your printers any more: pick another toolhead, or None"
+
+
 def validate_slot_targets(slot_targets, loc_list, printer_map):
     """Return a list of (slot, target, reason) tuples for any invalid
     entries. Empty list means the mapping is valid.
@@ -2043,13 +2047,13 @@ def validate_slot_targets(slot_targets, loc_list, printer_map):
             if not suffix:
                 errors.append((str(slot), target, "PRINTER: sentinel missing id"))
             elif suffix not in printer_prefixes:
-                errors.append((str(slot), target, f"unknown printer id '{suffix}'"))
+                errors.append((str(slot), target, NO_SUCH_FEED))
             continue
 
         tgt_norm = str(target).strip().upper()
         row = loc_map.get(tgt_norm)
         if not row:
-            errors.append((str(slot), target, "unknown location"))
+            errors.append((str(slot), target, NO_SUCH_FEED))
             continue
         # Accept toolhead-typed rows AND dual-role Printer rows (Core One). The
         # printer_map membership check below is the real gate: a non-dual-role
@@ -2062,32 +2066,32 @@ def validate_slot_targets(slot_targets, loc_list, printer_map):
             errors.append((str(slot), target, f"type '{row.get('Type')}' is not a toolhead"))
             continue
         if tgt_norm not in {k.upper() for k in printer_map.keys()}:
-            errors.append((str(slot), target, "not registered in printer_map"))
+            errors.append((str(slot), target, NO_SUCH_FEED))
     return errors
 
 
-def get_dryer_box_bindings(loc_id):
-    """Read slot_targets for a dryer box. Returns {} if the box has none
-    or if loc_id isn't a Dryer Box."""
-    loc_list = load_locations_list()
-    _, row = _find_location(loc_list, loc_id)
+def dryer_box_feeds(rows, loc_id):
+    """The Dryer Box `loc_id` among `rows`: {"slot_targets": what each slot feeds, "slot_order":
+    'ltr' or 'rtl'}. None when it isn't there, or isn't a Dryer Box."""
+    _, row = _find_location(rows, loc_id)
     if not row or row.get('Type') != DRYER_BOX_TYPE:
-        return None  # distinct from empty-dict to signal "not found"
-    return bindings_from_row(row)
+        return None
+    extra = row.get('extra')
+    order = str(extra.get('slot_order') or '').strip().lower() if isinstance(extra, dict) else ''
+    return {"slot_targets": bindings_from_row(row), "slot_order": order if order in ('ltr', 'rtl') else 'ltr'}
+
+
+def get_dryer_box_bindings(loc_id):
+    """What each slot of a dryer box feeds: {} when none feeds anything, None when loc_id isn't a
+    Dryer Box, or FCC couldn't read the locations file (load_locations_checked tells them apart)."""
+    box = dryer_box_feeds(load_locations_list(), loc_id)
+    return box and box["slot_targets"]
 
 
 def get_dryer_box_slot_order(loc_id):
-    """Return the render order for a dryer box's slot grid ('ltr' or 'rtl').
-    Defaults to 'ltr' when unset. Returns None if the location is missing or
-    isn't a Dryer Box.
-    """
-    loc_list = load_locations_list()
-    _, row = _find_location(loc_list, loc_id)
-    if not row or row.get('Type') != DRYER_BOX_TYPE:
-        return None
-    extra = row.get('extra') or {}
-    order = str(extra.get('slot_order') or '').strip().lower()
-    return order if order in ('ltr', 'rtl') else 'ltr'
+    """The render order of a dryer box's slot grid ('ltr' or 'rtl'); None as get_dryer_box_bindings."""
+    box = dryer_box_feeds(load_locations_list(), loc_id)
+    return box and box["slot_order"]
 
 
 def set_dryer_box_slot_order(loc_id, order):
@@ -2414,7 +2418,10 @@ def set_dryer_box_bindings(loc_id, slot_targets, printer_map):
 
 def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
     """Body of `set_dryer_box_bindings`. Caller MUST hold locations_write_lock()."""
+    forget_read_failure()
     loc_list = load_locations_list()
+    if last_read_failed():
+        return False, [("*", loc_id, "couldn't read the locations file, so nothing was saved: try again in a moment")], []
     idx, row = _find_location(loc_list, loc_id)
     if idx is None:
         return False, [("*", loc_id, "location not found")], []

@@ -251,6 +251,12 @@ window.openManage = (id) => {
     // CMD:SLOT scan for this one (a failed read draws no grid to replace them).
     state.currentGrid = {};
     state.currentGridClaims = {};
+    // Nor may its feeds be saved here: this place's come once its contents are read.
+    if (String(shownId) !== String(id)) {
+        _feedsClear();
+        const feedsSection = document.getElementById('manage-feeds-section');
+        if (feedsSection) feedsSection.style.display = 'none';
+    }
 
     const isGrid = _isGridLoc(loc);
 
@@ -506,17 +512,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // Phase 2: Slot → Toolhead Feeds (Dryer Box only)
 // ---------------------------------------------------------------------------
 
-// Cached printer_map fetched from /api/printer_map. Shape:
-//   { printers: { "🦝 XL": [{location_id, position}, ...] } }
+// Every printer's toolheads, once read (window.fccPrinterMap, inv_core.js).
 state.printerMap = state.printerMap || null;
-
-const fetchPrinterMap = () => {
-    if (state.printerMap) return Promise.resolve(state.printerMap);
-    return fetch('/api/printer_map')
-        .then(r => r.json())
-        .then(data => { state.printerMap = data.printers || {}; return state.printerMap; })
-        .catch(e => { console.warn("printer_map fetch failed", e); return {}; });
-};
 
 // Best-effort PrusaLink state probe for a given toolhead location (e.g.
 // "CORE1-M0"). Resolves to null on any failure (fail-open — UI should
@@ -570,24 +567,28 @@ const _printerSentinelOptions = (printers) => {
     return opts;
 };
 
-const buildFeedsCombobox = (slot, printers, currentTarget) => {
-    const comboId = `feeds-combo-${slot}`;
-    const optionList = [
-        { value: '', label: '— None (staging / drying)', search: 'none staging drying' }
-    ];
+// What a slot can feed: nothing, a toolhead, or a printer's pool. `target`, the slot's own feed, is
+// among them whatever it is: one no printer has any more drew as "— None", and Save cleared it.
+const _feedsOptions = (printers, target) => {
+    const opts = [{ value: '', label: '— None (staging / drying)', search: 'none staging drying' }];
     Object.keys(printers).sort().forEach(printerName => {
         (printers[printerName] || []).forEach(e => {
-            const human = `${e.location_id} — Toolhead ${e.position + 1} on ${printerName}`;
-            optionList.push({
+            opts.push({
                 value: e.location_id,
-                label: human,
+                label: `${e.location_id} — Toolhead ${e.position + 1} on ${printerName}`,
                 search: `${e.location_id} ${printerName} toolhead ${e.position + 1}`.toLowerCase(),
-                printer: printerName,
             });
         });
     });
-    optionList.push(..._printerSentinelOptions(printers));
+    opts.push(..._printerSentinelOptions(printers));
+    if (target && !opts.some((o) => o.value.toUpperCase() === target)) {
+        opts.push({ value: target, label: `${target} — not in your printers any more`, search: target.toLowerCase() });
+    }
+    return opts;
+};
 
+const buildFeedsCombobox = (slot, optionList, currentTarget) => {
+    const comboId = `feeds-combo-${slot}`;
     // A toolhead's id and a printer's name are text here (Group 71.2).
     const esc = window.escHtml || ((s) => s);
     // Preserve a hidden <select> so window.saveFeedsSection keeps working.
@@ -618,39 +619,21 @@ const buildFeedsCombobox = (slot, printers, currentTarget) => {
         </div>`;
 };
 
-const _comboHydrate = (slot, printers) => {
+const _comboHydrate = (slot, options) => {
     const host = document.getElementById(`feeds-combo-${slot}`);
     if (!host) return;
     const esc = window.escHtml || ((s) => s);
     const input = host.querySelector('.feeds-combo-input');
     const list = host.querySelector('.feeds-combo-list');
     const sel = host.querySelector('.feeds-select');
-
-    const _options = () => {
-        const opts = [
-            { value: '', label: '— None (staging / drying)', search: 'none staging drying' }
-        ];
-        Object.keys(printers).sort().forEach(printerName => {
-            (printers[printerName] || []).forEach(e => {
-                opts.push({
-                    value: e.location_id,
-                    label: `${e.location_id} — Toolhead ${e.position + 1} on ${printerName}`,
-                    search: `${e.location_id} ${printerName} toolhead ${e.position + 1}`.toLowerCase(),
-                });
-            });
-        });
-        opts.push(..._printerSentinelOptions(printers));
-        return opts;
-    };
-
-    const options = _options();
+    let byArrows = false;      // the lit row is the arrows' pick, not the mouse passing over it
 
     const label = () => (options.find((o) => o.value === sel.value) || options[0]).label;
     const open = () => { list.style.display = 'block'; };
     // However the list closes, the box says the toolhead its slot has: the one a Save sends.
     const close = () => { list.style.display = 'none'; clearKb(); input.value = label(); };
-    const clearKb = () => list.querySelectorAll('.kb-active').forEach(el => el.classList.remove('kb-active'));
-    const light = (el) => { clearKb(); el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); };
+    const clearKb = () => { byArrows = false; list.querySelectorAll('.kb-active').forEach(el => el.classList.remove('kb-active')); };
+    const light = (el) => { clearKb(); byArrows = true; el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); };
 
     const filter = (q) => {
         const needle = (q || '').trim().toLowerCase();
@@ -670,11 +653,21 @@ const _comboHydrate = (slot, printers) => {
     };
 
     const pick = (value) => { sel.value = value; close(); };
+    // The lit row, else the first match of what was typed. A box only looked at keeps the toolhead it
+    // has: it took "— None", the first row, and the next Save cleared the slot's feed.
+    const take = (lit) => {
+        const row = lit || (input.value !== label() ? list.querySelector('.feeds-combo-item') : null);
+        if (row) pick(row.dataset.value); else close();
+    };
 
     // Every toolhead until something is typed; a box come back to half-way goes on from there.
     const show = () => { filter(input.value === label() ? '' : input.value); open(); };
     input.addEventListener('focus', show);
     input.addEventListener('input', show);
+    // What is typed takes the place of the toolhead's name, after a click as after a Tab.
+    input.addEventListener('click', () => {
+        if (input.value === label() && input.selectionStart === input.selectionEnd) input.select();
+    });
     input.addEventListener('keydown', (e) => {
         // Escape closes the dropdown only (when open) — handled BEFORE the
         // empty-list guard below so a "No matches" filter can still be escaped
@@ -689,6 +682,8 @@ const _comboHydrate = (slot, printers) => {
             return;
         }
         if (list.style.display === 'none') return;
+        // A Tab goes on to the next box; the mouse resting on this one's list picks nothing for it.
+        if (e.key === 'Tab') { take(byArrows ? list.querySelector('.kb-active') : null); return; }
         const items = Array.from(list.querySelectorAll('.feeds-combo-item'));
         if (!items.length) return;
         const idx = items.findIndex(el => el.classList.contains('kb-active'));
@@ -700,10 +695,7 @@ const _comboHydrate = (slot, printers) => {
             light(items[(idx > 0 ? idx : items.length) - 1]);
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            // The first match of what was typed. A box only looked at keeps the toolhead it has: it
-            // took "— None", the first row, and the next Save cleared the slot's feed.
-            if (idx >= 0 || input.value !== label()) pick(items[Math.max(idx, 0)].dataset.value);
-            else close();
+            take(items[idx]);
         }
     });
     // Click outside closes.
@@ -712,9 +704,72 @@ const _comboHydrate = (slot, printers) => {
     });
 };
 
+// Save sends every slot as the section shows it, so the section shows a box's feeds only once they
+// are read, whole, and until then there is nothing to save. A read that failed drew every slot as
+// "— None", and one with no answer left the feeds of the box opened before it: Save wrote those.
+let _feedsOf = null;       // the box whose feeds are on screen
+let _feedsReads = 0;       // the newest read; an older one's answer draws nothing
+
+const _feedsClear = (html = '') => {
+    _feedsOf = null;
+    _feedsReads += 1;
+    const rows = document.getElementById('feeds-rows');
+    if (rows) rows.innerHTML = html;
+    document.querySelectorAll('input[name="feeds-slot-order"]').forEach((r) => { r.checked = false; });
+    _feedsUsable(false);
+};
+const _feedsUsable = (on) => ['feeds-save-btn', 'feeds-slot-order-ltr', 'feeds-slot-order-rtl'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = !on;
+});
+
+// `loc`'s feeds read and drawn, or why they couldn't be, with a Try again. Resolves whether it drew
+// (false: another box, or a newer read, has the section now).
+const _feedsRead = (loc, maxSlots) => {
+    const id = loc.LocationID, esc = window.escHtml || String;
+    _feedsClear(`<div class="text-light" role="status" style="font-size:1rem;">Reading ${esc(id)}'s feeds…</div>`);
+    const read = _feedsReads;
+    return Promise.all([
+        window.fccPrinterMap(),
+        window.fccRead(`/api/dryer_box/${encodeURIComponent(id)}/bindings`, `${id}'s feeds can't be shown`),
+    ]).then(([map, box]) => {
+        if (read !== _feedsReads) return false;
+        const rows = document.getElementById('feeds-rows');
+        const why = box.why || map.why;
+        if (why) {
+            rows.innerHTML = `<div class="fcc-feeds-unread" role="status">⚠️ ${esc(why)} Save is off until they are read.
+                <button type="button" class="btn btn-sm btn-outline-info ms-1">↻ Try again</button></div>`;
+            rows.querySelector('button').onclick = window.fccClosingClick(() => {
+                // The button goes with its notice: a keyboard that was on it stays in the section.
+                window.fccFocusQuietly(rows);
+                _feedsRead(loc, maxSlots);
+            });
+            return true;
+        }
+        const targets = box.body.slot_targets || {};
+        const slots = Array.from({ length: maxSlots }, (_, i) => String(i + 1)).map((slot) => {
+            const target = String(targets[slot] || '').toUpperCase();
+            return { slot, target, options: _feedsOptions(map.printers, target) };
+        });
+        rows.innerHTML = slots.map((s) => buildFeedsCombobox(s.slot, s.options, s.target)).join('');
+        slots.forEach((s) => _comboHydrate(s.slot, s.options));
+        const order = String(box.body.slot_order || 'ltr').toLowerCase() === 'rtl' ? 'rtl' : 'ltr';
+        const radio = document.getElementById(`feeds-slot-order-${order}`);
+        if (radio) radio.checked = true;
+        _feedsOf = id;
+        _feedsUsable(true);
+        return true;
+    });
+};
+
 const renderFeedsSection = (loc) => {
     const section = document.getElementById('manage-feeds-section');
     if (!section) return;
+    // One-shot, this window's: "Edit Full Bindings" (a toolhead's window, the slot picker) opens
+    // the Feeds with it.
+    const expand = !!window._fccAutoExpandFeeds;
+    window._fccAutoExpandFeeds = false;
+    _feedsClear();
 
     if (loc.Type !== 'Dryer Box') {
         section.style.display = 'none';
@@ -733,49 +788,12 @@ const renderFeedsSection = (loc) => {
         return;
     }
 
-    Promise.all([
-        fetchPrinterMap(),
-        fetch(`/api/dryer_box/${encodeURIComponent(loc.LocationID)}/bindings`)
-            .then(r => r.ok ? r.json() : { slot_targets: {}, slot_order: 'ltr' }),
-    ]).then(([printers, bindingsResp]) => {
-        const targets = bindingsResp.slot_targets || {};
-        const order = (bindingsResp.slot_order || 'ltr').toLowerCase();
-        const rows = document.getElementById('feeds-rows');
-        rows.innerHTML = '';
-        for (let slot = 1; slot <= maxSlots; slot++) {
-            const currentTarget = (targets[String(slot)] || '').toUpperCase();
-            rows.insertAdjacentHTML('beforeend', buildFeedsCombobox(slot, printers, currentTarget));
-        }
-        for (let slot = 1; slot <= maxSlots; slot++) {
-            _comboHydrate(slot, printers);
-        }
-
-        // Sync the slot-order radio group with persisted value.
-        const ltrRadio = document.getElementById('feeds-slot-order-ltr');
-        const rtlRadio = document.getElementById('feeds-slot-order-rtl');
-        if (ltrRadio && rtlRadio) {
-            ltrRadio.checked = order !== 'rtl';
-            rtlRadio.checked = order === 'rtl';
-        }
-
-        // One-shot: if the user came here via "Edit Full Bindings" from a
-        // toolhead, auto-expand the Feeds body and scroll it into view so
-        // they don't have to click Show and hunt for it.
-        if (window._fccAutoExpandFeeds) {
-            window._fccAutoExpandFeeds = false;
-            const body = document.getElementById('feeds-body');
-            const btn = document.getElementById('feeds-toggle-btn');
-            if (body) body.style.display = 'block';
-            if (btn) btn.innerText = 'Hide';
-            // Let the layout settle before scrolling so the target has its
-            // final height.
-            requestAnimationFrame(() => {
-                const anchor = document.getElementById('manage-feeds-section');
-                if (anchor && anchor.scrollIntoView) {
-                    anchor.scrollIntoView({ block: 'start', behavior: 'smooth' });
-                }
-            });
-        }
+    _feedsRead(loc, maxSlots).then((drawn) => {
+        if (!drawn || !expand) return;
+        document.getElementById('feeds-body').style.display = 'block';
+        document.getElementById('feeds-toggle-btn').innerText = 'Hide';
+        // Let the layout settle before scrolling so the target has its final height.
+        requestAnimationFrame(() => section.scrollIntoView({ block: 'start', behavior: 'smooth' }));
     });
 };
 
@@ -790,7 +808,7 @@ window.toggleFeedsSection = () => {
 
 window.saveFeedsSection = () => {
     const locId = document.getElementById('manage-loc-id').value;
-    if (!locId) return;
+    if (!locId || _feedsOf !== locId) return;      // nothing of this box's to save (the button is off)
     const status = document.getElementById('feeds-status');
     status.className = 'flex-grow-1 fw-bold text-info';
     status.style.fontSize = '1rem';
@@ -907,9 +925,10 @@ window.saveFeedsSection = () => {
                 }
             } else {
                 status.className = 'flex-grow-1 fw-bold text-danger';
-                const errs = (body.errors || []).map(e => `Slot ${e.slot}: ${e.reason}`).join('; ');
-                status.innerText = errs || body.error || 'Save failed';
-                showToast(`❌ Feeds save rejected: ${errs || body.error}`, 'error', 7000);
+                const errs = (body.errors || []).map(e => `${e.slot === '*' ? '' : `Slot ${e.slot} → `}${e.target}: ${e.reason}`).join('; ');
+                const why = errs || body.msg || body.error || 'Save failed';
+                status.innerText = why;
+                showToast(`❌ Feeds save rejected: ${why}`, 'error', 7000);
             }
         })
         .catch(e => {

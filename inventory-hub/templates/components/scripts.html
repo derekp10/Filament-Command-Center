@@ -91,8 +91,8 @@
 <script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=4.1"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_weigh_out.js') }}?v=2.12"></script>
 
-<!-- Phase 3: Quick-Swap. It reads state.printerMap (cached by inv_loc_mgr.js's
-     fetchPrinterMap) when it draws its grid, never while it loads, so the order
+<!-- Phase 3: Quick-Swap. It reads the printers' toolheads (inv_core.js's
+     fccPrinterMap) when it draws its grid, never while it loads, so the order
      is no load-time need (tests/test_load_order_canary_js.py checks those); kept
      after inv_loc_mgr.js all the same. The shortcuts registry is its own tag below. -->
 <script src="{{ url_for('static', filename='js/modules/inv_quickswap.js') }}?v=1.7"></script>

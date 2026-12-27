@@ -185,15 +185,7 @@
         currentLoc = loc;
         section.style.display = 'block';
 
-        // Need the printer_map (cached in state.printerMap by inv_loc_mgr.fetchPrinterMap).
-        const ensurePM = state.printerMap
-            ? Promise.resolve(state.printerMap)
-            : fetch('/api/printer_map').then(r => r.json()).then(d => {
-                state.printerMap = d.printers || {};
-                return state.printerMap;
-            });
-
-        ensurePM.then(printerMap => {
+        window.fccPrinterMap().then(({ printers: printerMap, why }) => {
             const printerName = isPrinter
                 ? resolvePrinterNameForPrinterLoc(loc, printerMap)
                 : resolvePrinterNameForToolhead(loc.LocationID, printerMap);
@@ -203,6 +195,13 @@
             // that's the flicker + focus-loss. They commit only the final HTML,
             // and only if it changed (see the content-hash guard below).
             if (!silent) grid.innerHTML = '';
+            if (why) {
+                // Not "no printer lists this place": the heartbeat's next refresh asks again.
+                if (silent) return;
+                empty.style.display = 'block';
+                empty.textContent = `⚠️ ${why}`;
+                return;
+            }
             if (!printerName) {
                 empty.style.display = 'block';
                 // Group 55: a printer's toolheads are set on its Printer row in the ⚙️

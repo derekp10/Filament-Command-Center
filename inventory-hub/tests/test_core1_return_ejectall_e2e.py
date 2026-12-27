@@ -84,7 +84,7 @@ OVERLAY_JS = """() => ({
   body: document.getElementById('fcc-quickswap-confirm-body').textContent,
 })"""
 
-# The fake printer's printer_map group, merged the way fetchPrinterMap caches it.
+# The fake printer's printer_map group, merged the way fccPrinterMap caches it.
 USE_P1_JS = """(row) => {
     state.printerMap = Object.assign({}, state.printerMap || {}, { [row.Name]: row.toolheads });
     window.renderQuickSwapSection(row);

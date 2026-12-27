@@ -2764,6 +2764,27 @@ const setProcessing = (s, opts = {}) => {
 window.fetchT = (url, opts = {}, ms = 15000) =>
     fetch(url, { ...opts, signal: opts.signal || AbortSignal.timeout(ms) });
 
+// A GET's JSON answer, or why there is none, in words a person reads: { body, why }, one of them
+// null. `so`: what the view can't do without it ("Bin 2's feeds can't be shown").
+window.fccRead = (url, so) => window.fetchT(url).then(async (r) => {
+    const body = await r.json().catch(() => null);
+    if (r.ok && body) return { body, why: null };
+    const said = r.ok ? "FCC's answer couldn't be read" : `FCC answered HTTP ${r.status}`;
+    return { body: null, why: (body && body.msg) || `${said}, so ${so}. Try again in a moment.` };
+}, () => ({ body: null, why: `FCC didn't answer, so ${so}. Try again in a moment.` }));
+
+// Every printer's toolheads, { "<printer>": [{ location_id, position }, …] }, read once and kept:
+// { printers, why }, one of them null. A read that failed is never kept, nor taken for "no
+// printers": the page held an empty list until a reload, and every box's feeds drew as "— None".
+window.fccPrinterMap = () => {
+    if (state.printerMap) return Promise.resolve({ printers: state.printerMap, why: null });
+    return window.fccRead('/api/printer_map', "the toolheads can't be listed").then(({ body, why }) => {
+        if (why) return { printers: null, why };
+        state.printerMap = body.printers || {};
+        return { printers: state.printerMap, why: null };
+    });
+};
+
 // L286 final: the click-to-toggle indicator is the only pause path. The
 // old onmouseenter/onmouseleave hover-pause was removed in the dashboard
 // template — it caused accidental pauses Derek didn't realize were active.

@@ -639,8 +639,8 @@
         if (!host) return;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading toolheads…</div>`;
         try {
-            const r = await fetch('/api/printer_map');
-            const d = await r.json();
+            const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
+            if (why) throw new Error(why);
             pmRender(d.entries || [], d.printer_creds || {}, d.printer_rows);
             if (opts && opts.focusMissing) {
                 const ip = Array.from(host.querySelectorAll('.pc-row .pc-ip')).find((el) => !el.value.trim());

@@ -40,13 +40,25 @@ from app_core import app
 # (<path:loc_id>: an id may hold a "/", "BIN 1/2")
 # ---------------------------------------------------------------------------
 
+def _locations_unread(cant):
+    """A locations file FCC couldn't read, answered as such (Group 67.6): never as a place that
+    isn't there, nor as printers with no toolheads, which the page showed, and saved, as a box
+    whose slots feed nothing. `cant`: what FCC can't do without it."""
+    return jsonify({"error": "locations_unread",
+                    "msg": f"Couldn't read the locations file, so {cant}. Try again in a moment."}), 502
+
+
 @app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['GET'])
 def api_dryer_box_bindings_get(loc_id):
-    bindings = locations_db.get_dryer_box_bindings(loc_id)
-    if bindings is None:
-        return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
-    order = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
-    return jsonify({"location": loc_id, "slot_targets": bindings, "slot_order": order})
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        state.logger.warning(f"Feeds of {loc_id}: FCC couldn't read locations.json: {why}")
+        return _locations_unread(f"FCC can't show {loc_id}'s feeds")
+    box = locations_db.dryer_box_feeds(rows, loc_id)
+    if box is None:
+        return jsonify({"error": "not_a_dryer_box", "location": loc_id,
+                        "msg": f"{loc_id} isn't a dryer box in FCC any more, so it has no feeds."}), 404
+    return jsonify({"location": loc_id, **box})
 
 
 @app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['GET'])
@@ -96,7 +108,13 @@ def api_dryer_box_bindings_put(loc_id):
             "ERROR", "ff0000"
         )
         return jsonify({"error": "missing_slot_targets"}), 400
-    printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        state.logger.warning(f"Feeds of {loc_id}: FCC couldn't read locations.json: {why}")
+        state.add_log_entry(f"❌ Feeds of <b>{state.esc(loc_id)}</b> weren't saved: FCC couldn't read the locations file.",
+                            "ERROR", "ff0000")
+        return _locations_unread(f"{loc_id}'s feeds weren't saved")
+    printer_map = locations_db.get_active_printer_map(rows)
     ok, errors, warnings = locations_db.set_dryer_box_bindings(loc_id, slot_targets, printer_map)
     if not ok:
         reasons = "; ".join(f"slot {e[0]} → {e[1]}: {e[2]}" for e in errors) or "validation failed"
@@ -184,7 +202,10 @@ def api_printer_map():
     {entries, printers} shape, so the 4 JS modules that fetch /api/printer_map
     are unchanged (compat shim). Dual-read: falls back to config until folded.
     """
-    loc_rows = locations_db.load_locations_list()
+    loc_rows, why = locations_db.load_locations_checked()
+    if why:
+        state.logger.warning(f"The printers' toolheads: FCC couldn't read locations.json: {why}")
+        return _locations_unread("FCC can't list the toolheads")
     printer_map = locations_db.get_active_printer_map(loc_rows)
     grouped = {}
     for loc_id, info in printer_map.items():

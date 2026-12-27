@@ -975,6 +975,24 @@ def test_manage_read_notice_has_no_gray_on_gray_text(page: Page, open_manage_mod
 
 
 @pytest.mark.usefixtures("require_server")
+def test_the_feeds_read_notice_is_readable(page: Page, open_manage_modal, assert_contrast):
+    """A dryer box whose feeds FCC couldn't read says why, with ↻ Try again, where its slots would
+    be. Read-only: the read is answered in the page."""
+    import conftest
+
+    page.route(f"**/api/dryer_box/{TEST_BOX}/bindings", lambda route: route.fulfill(
+        status=502, content_type="application/json",
+        body='{"error": "locations_unread", "msg": "Couldn\'t read the locations file, so FCC can\'t show PM-DB-1\'s feeds. Try again in a moment."}'))
+    open_manage_modal(TEST_BOX)
+    page.locator("#feeds-toggle-btn").click()
+    notice = page.locator("#feeds-rows .fcc-feeds-unread")
+    expect(notice.get_by_role("button", name="Try again")).to_be_visible(timeout=8000)
+    seen = " ".join(o["text"] for o in conftest.contrast_offenders(page.locator("#feeds-body"), min_ratio=100))
+    assert "Couldn't read the locations file" in seen and "Try again" in seen, f"the notice isn't scored: {seen}"
+    assert_contrast(page.locator("#feeds-body"))
+
+
+@pytest.mark.usefixtures("require_server")
 def test_backlog_read_notice_has_no_gray_on_gray_text(page: Page, base_url: str):
     """Shown when a backlog refresh fails while the window lists rows: the
     first answer lists one (fake) row, every later one fails. Read-only, with

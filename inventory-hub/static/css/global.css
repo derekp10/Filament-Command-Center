@@ -373,7 +373,8 @@ body {
 #fil-spool-count[data-read="failed"] {
     border: 1px dashed currentColor;
 }
-.fcc-fil-read-notice {
+.fcc-fil-read-notice,
+.fcc-feeds-unread {
     background: #2b2200;
     color: #ffd54a;
     border: 1px solid #ffd54a;
@@ -383,6 +384,8 @@ body {
     font-weight: bold;
     font-size: var(--fcc-fs-small);
 }
+/* A dryer box's feeds FCC couldn't read, in the size of that section's own words. */
+.fcc-feeds-unread { font-size: 1rem; }
 @media (max-width: 991.98px) {
     .navbar {
         height: auto;
