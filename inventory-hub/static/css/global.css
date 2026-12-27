@@ -1060,7 +1060,7 @@ body {
 }
 /* Room for FCC's longest words ("Unknown/Invalid") to stand whole there, at any Text size. */
 @media (max-width: 575.98px) {
-    .toast-msg { padding-inline: 14px; font-size: min(2rem, 8.5vw); }
+    .toast-msg { padding-inline: 14px; font-size: max(var(--fcc-fs-small), min(2rem, 8.5vw)); }
 }
 
 @keyframes popIn {
