@@ -26,7 +26,7 @@ from test_core1_return_ejectall_js import pytestmark, run_js  # noqa: F401  (pyt
 GRID = """
 state.printerMap = { 'XL': [{ location_id: 'XL-2', position: 1 }] };
 state.heldSpools = __BUFFER__;
-window.SpoolCardBuilder = { buildCard: (it) => `CARD#${it.id}` };
+window.SpoolCardBuilder.buildCard = (it) => `CARD#${it.id}`;     // its jsArg is the real one (71.2)
 window.makeSwatchHtml = () => '';
 const answers = __ANSWERS__;
 let machineReads = 0;
@@ -78,7 +78,7 @@ SINGLE = [{"box": "PM-DB-2", "slot": "1", "single_slot": True}]
 
 
 def _grid(tmp_path, answers, entries=SINGLE, buffer=(), click=False, deposit=False):
-    res = run_js(tmp_path, ["inv_quickswap.js"], (GRID
+    res = run_js(tmp_path, ["ui_builder.js", "inv_quickswap.js"], (GRID
                  .replace("__ANSWERS__", json.dumps(answers))
                  .replace("__ENTRIES__", json.dumps(entries))
                  .replace("__BUFFER__", json.dumps([{"id": b, "display": f"#{b}"} for b in buffer]))

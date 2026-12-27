@@ -14,6 +14,14 @@ Blue" into a box, its Unslotted Items card read "Robin'S & Blue" and held a real
 element. The picker and Printer Status variants already escaped theirs: they are
 pinned here not to escape twice. RED on 99f4827 unless a test says it pins what was
 already right.
+
+Group 71.2: a place, a slot and a toolhead are text as well, and each button acts on the
+very place its card names. The cards wrote them into their HTML and between quotes in
+their handlers as they came, so in a place called "O'Brien <b>Shelf</b>" the 📍 badge, ✋,
+⏏️ and ↩️ did nothing (a handler that didn't compile), and the ↩️'s own strip opened "Bin2"
+for "Bin 2". Group 71.1: the line above the weight says the spool's old label's number,
+"Legacy: 42" (a card a test staged with one read "[Legacy:"; the server never sent it).
+RED on 03e6524b unless a test says it pins what was already right.
 """
 from __future__ import annotations
 
@@ -96,3 +104,142 @@ def test_an_ordinary_spools_card_is_the_same_words(cards):
                 details={"color_name": "Red", "brand": "Some Brand", "material": "PLA", "weight": 500})
     got = cards.evaluate(BUILD, [item, "loc_list", {"locId": "LR-MDB-1", "index": 0}])
     assert "PLA Some Brand Red" in got["text"] and "&" not in got["text"], got["text"]
+
+
+# --- Group 71.1: the old label's number --------------------------------------------------
+
+LEGACY_LINE = """([item, mode, opts]) => {
+    const host = document.createElement('div');
+    host.innerHTML = window.SpoolCardBuilder.buildCard(item, mode, opts);
+    const line = host.querySelector('.fcc-subtext');
+    return line ? line.textContent.trim() : null;
+}"""
+CORE_CARDS = [("search", {}), ("loc_list", {"locId": "SHELF-1", "index": 0}), ("buffer", {"isFirst": True, "index": 0})]
+
+
+@pytest.mark.parametrize("mode, opts", CORE_CARDS, ids=[c[0] for c in CORE_CARDS])
+def test_a_spool_card_says_its_old_labels_number(cards, mode, opts):
+    def line(legacy, **more):
+        return cards.evaluate(LEGACY_LINE, [dict(ITEM, details=dict(ITEM["details"], external_id=legacy), **more), mode, opts])
+    assert line("42") == "Legacy: 42"
+    assert line("Row 12 b") == "Legacy: Row 12 b"       # whole, not its first word
+    assert line(LEGACY) == f"Legacy: {LEGACY}"          # as text (no element: the test above)
+    assert line("") == "" and line(None) == ""
+
+
+def test_a_filaments_card_says_no_old_number(cards):
+    """Pins what was already right: a filament's own number is not a spool's old label."""
+    item = dict(ITEM, type="filament", id=5, details=dict(ITEM["details"], external_id="42"))
+    assert cards.evaluate(LEGACY_LINE, [item, "search", {}]) == ""
+
+
+# --- Group 71.2: a place is text in a card, and its buttons act on that place ---------------
+
+PLACE = "O'Brien <b>Shelf</b> & \"2\""
+SLOT = "2<u>b</u>"
+HEAD = "HEAD <i>'1'</i>"
+PLACED = dict(ITEM, location=PLACE, slot=SLOT)
+GHOST = dict(PLACED, is_ghost=True, deployed_to=HEAD)
+
+# Builds the card, then presses everything in it that has a handler, each with recorders in
+# place of the functions a handler calls. `made`: the elements a place's markup became.
+PRESS_ALL = """([item, mode, opts]) => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    host.innerHTML = window.SpoolCardBuilder.buildCard(item, mode, opts);
+    const calls = [], errors = [];
+    for (const name of ['openManage', 'ejectSpool', 'returnDeployedSpool', 'moveSpoolFromCard', 'processScan',
+                        'openSpoolDetails', 'openEditWizard', 'labelPrintPress', 'openQuickWeigh', 'quickSwapTap',
+                        'removeBufferItem', 'prevBuffer', 'nextBuffer', 'handleSlotInteraction']) {
+        window[name] = (...args) => { calls.push([name, ...args.map((a) => (a instanceof Element ? { ...a.dataset } : a))]); };
+    }
+    const onError = (e) => { errors.push(String(e.message)); e.preventDefault(); };
+    window.addEventListener('error', onError);
+    for (const el of host.querySelectorAll('[onclick]')) {
+        try { el.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true })); } catch (e) { errors.push(String(e)); }
+    }
+    window.removeEventListener('error', onError);
+    const out = { calls, errors, made: host.querySelectorAll('b, i, u').length,
+                  text: host.textContent.replace(/\\s+/g, ' '),
+                  titles: Array.from(host.querySelectorAll('[title]')).map((e) => e.title) };
+    host.remove();
+    return out;
+}"""
+
+
+def _pressed(page, item, mode, opts):
+    got = page.evaluate(PRESS_ALL, [item, mode, opts])
+    assert got["errors"] == [], got["errors"]
+    got["of"] = lambda name: [c[1:] for c in got["calls"] if c[0] == name]
+    return got
+
+
+def _words(text):
+    return " ".join(text.split())
+
+
+def test_the_search_cards_place_badge_opens_that_place(cards):
+    got = _pressed(cards, PLACED, "search", {})
+    assert got["made"] == 0 and _words(PLACE) in _words(got["text"]), got["text"]
+    assert got["of"]("openManage") == [[PLACE]]
+    assert got["of"]("moveSpoolFromCard") == [[303, "search"]]
+    got = _pressed(cards, GHOST, "search", {})
+    assert got["made"] == 0 and _words(f"Deployed: {PLACE} (Slot {SLOT})") in _words(got["text"]), got["text"]
+    assert got["of"]("openManage") == [[PLACE]]
+
+
+def test_the_buffer_cards_place_badge_opens_that_place(cards):
+    opts = {"isFirst": True, "index": 0}
+    got = _pressed(cards, PLACED, "buffer", opts)
+    assert got["made"] == 0 and _words(PLACE) in _words(got["text"]), got["text"]
+    assert got["of"]("openManage") == [[PLACE]]
+    got = _pressed(cards, GHOST, "buffer", opts)
+    assert got["made"] == 0 and _words(f"Deployed: {PLACE} (Slot {SLOT})") in _words(got["text"]), got["text"]
+    assert got["of"]("openManage") == [[PLACE]]
+
+
+def test_the_list_cards_buttons_act_on_that_place(cards):
+    """The card itself and ✋ PICK take the spool into the buffer from there; 🗑️ takes it off."""
+    got = _pressed(cards, PLACED, "loc_list", {"locId": PLACE, "index": 0})
+    assert got["made"] == 0, got["text"]
+    assert sorted(got["of"]("ejectSpool")) == sorted([[303, PLACE, True], [303, PLACE, True], [303, PLACE, False]])
+
+
+def test_a_deployed_list_cards_return_names_its_box_its_slot_and_its_toolhead(cards):
+    got = _pressed(cards, GHOST, "loc_list", {"locId": "A Room", "index": 0})
+    assert got["made"] == 0 and _words(HEAD) in _words(got["text"]), got["text"]
+    assert got["of"]("returnDeployedSpool") == [[PLACE, 303, SLOT, HEAD, "A Room"]]
+
+
+def test_the_grids_buttons_act_on_that_place(cards):
+    opts = {"slotNum": 2, "locId": PLACE}
+    got = _pressed(cards, PLACED, "loc_grid", opts)
+    assert got["made"] == 0
+    assert sorted(got["of"]("ejectSpool")) == sorted([[303, PLACE, True], [303, PLACE, False]])
+    got = _pressed(cards, GHOST, "loc_grid", opts)
+    assert got["made"] == 0 and _words(HEAD) in _words(got["text"]), got["text"]
+    assert got["of"]("returnDeployedSpool") == [[PLACE, 303, 2, HEAD, PLACE]]
+    assert got["of"]("ejectSpool") == [[303, PLACE, False]]
+    assert any(HEAD in t for t in got["titles"]), got["titles"]
+
+
+def test_the_quick_swap_card_keeps_its_box_its_slot_and_its_toolhead_whole(cards):
+    """Its tap reads them back from the card (`dataset`); its ⏏️ names the box."""
+    name = "Robin's <Egg> & \"Blue\""
+    got = _pressed(cards, dict(PLACED, display=name), "quickswap",
+                   {"box": PLACE, "slot": SLOT, "toolhead": HEAD, "showToolhead": True, "titleAttr": f"From {PLACE}"})
+    assert got["made"] == 0, got["text"]
+    assert _words(f"Slot {SLOT}") in _words(got["text"]) and _words(f"→ {HEAD}") in _words(got["text"]), got["text"]
+    [[card]] = got["of"]("quickSwapTap")
+    assert {k: card[k] for k in ("box", "slot", "toolhead", "spoolLabel")} == {
+        "box": PLACE, "slot": SLOT, "toolhead": HEAD, "spoolLabel": name}
+    assert got["of"]("ejectSpool") == [[303, PLACE, False]]
+    assert f"From {PLACE}" in got["titles"], got["titles"]
+
+
+@pytest.mark.parametrize("place", ["Bin 2", "SHELF-2"])
+def test_a_place_with_a_space_keeps_it(cards, place):
+    """"Bin 2" went to the ↩️ as "Bin2" (its strip kept letters, digits and _.:- only)."""
+    item = dict(ITEM, location=place, slot="2", is_ghost=True, deployed_to="Head 1")
+    got = _pressed(cards, item, "loc_list", {"locId": place, "index": 0})
+    assert got["of"]("returnDeployedSpool") == [[place, 303, "2", "Head 1", place]]

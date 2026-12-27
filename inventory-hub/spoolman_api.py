@@ -1502,7 +1502,7 @@ def _unarchive_destination(existing, prev_loc, remaining):
         if in_use:
             return loc, None
         why = f"FCC couldn't read {lid} from Spoolman" if in_use is None else f"{lid} no longer exists"
-    elif lid in printer_map or str(rows[lid].get('Type', '')).strip() in (locations_db.TOOLHEAD_TYPES | {'Printer'}):
+    elif lid in printer_map or locations_db.is_head_or_printer_type(str(rows[lid].get('Type', '')).strip()):
         try:
             holders = [r.get('id') for r in (get_spools_at_location_detailed_strict(lid) or [])
                        if not r.get('is_ghost') and str(r.get('id')) != str(sid)
@@ -4343,6 +4343,7 @@ def format_spool_display(spool_data):
             "slot": slot,
             "details": {
                 "id": sid,
+                "external_id": ext_id,   # its old label's number, '' for none (Group 71.1)
                 "brand": brand,
                 "material": smart_mat,
                 "color_name": col_name,

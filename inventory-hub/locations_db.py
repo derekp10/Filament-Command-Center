@@ -111,6 +111,63 @@ _WALL_TYPE_ALIASES = {WALL_TYPE, 'Wall'}
 # A Section leaf may still be on disk as its pre-rename Type 'Shelf'.
 _SECTION_TYPE_ALIASES = {SECTION_TYPE, 'Shelf'}
 
+ROOM_TYPE = 'Room'
+VIRTUAL_ROOM_TYPE = 'Virtual Room'
+
+# Group 71.4: every Type FCC tells apart: the location editor's own list (inv_loc_mgr.js's
+# _LOC_BUILTIN_TYPES) and the ones /api/locations makes rows with.
+KNOWN_TYPES = TOOLHEAD_TYPES | {
+    PRINTER_ROW_TYPE, DRYER_BOX_TYPE, ROOM_TYPE, VIRTUAL_ROOM_TYPE, WALL_TYPE, ROW_TYPE, SECTION_TYPE,
+    'Shelf', 'Storage', 'Cart', 'Sliding Drawer', 'Virtual', 'Unknown', 'Spoolman Native'}
+_KNOWN_TYPE_BY_WORDS = {t.lower(): t for t in KNOWN_TYPES}
+
+
+def canonical_type(value):
+    """The one rule for a location's Type (Group 71.4): one that reads as a Type FCC knows,
+    spacing and case aside (' dryer  box '), is that Type; any other is a person's own, as
+    typed with its spacing tidied. What isn't text is answered as it is.
+
+    Applied where every row comes from (load_locations_list) and as a location is saved, never
+    at the readers: about 140 of them, here and on the page, compare a Type exactly, trimmed or
+    without case, each its own way, so a hand-edited Type was a Dryer Box or a toolhead at some
+    doors and a plain shelf at the rest (two spools on one head)."""
+    if not isinstance(value, str):
+        return value
+    words = " ".join(value.split())
+    return _KNOWN_TYPE_BY_WORDS.get(words.lower(), words)
+
+
+def is_head_or_printer_type(value):
+    """Whether a row's Type is a toolhead's or a printer's (read as this runs, so a head Type
+    added to TOOLHEAD_TYPES counts)."""
+    return isinstance(value, str) and (value in TOOLHEAD_TYPES or value == PRINTER_ROW_TYPE)
+
+
+def is_room_type(value):
+    return value in (ROOM_TYPE, VIRTUAL_ROOM_TYPE)
+
+
+# Group 71.2 (Derek, 2026-12-26): what a new location's ID can't have in it. The page draws
+# several QR codes with an ID's quotes taken out, so such a code names a place that isn't there.
+# A place that has one already keeps its ID (id_refusal is asked about a new one only).
+# inv_loc_mgr.js says the same words.
+ID_REFUSED_CHARS = "'\"<>"
+ID_REFUSED_WORDS = "A Location ID can't have ' \" < or > in it. Use letters, numbers, spaces, - or _."
+
+
+def id_refusal(new_id):
+    """Why a location can't be given `new_id`, in words, or None. Its label couldn't be read
+    back ("LOC:BIN:SLOT:3" is slot 3 of BIN, any scan holding CMD: a command), or it is one of
+    FCC's own lists, which would stand for it in the list and refuse its delete."""
+    up = str(new_id).strip().upper()
+    if any(c in up for c in ID_REFUSED_CHARS):
+        return ID_REFUSED_WORDS
+    if ':SLOT:' in up or 'CMD:' in up:
+        return "A Location ID can't have :SLOT: or CMD: in it: FCC's own labels use them."
+    if up in ('UNASSIGNED', 'UNKNOWN'):
+        return f"{up.capitalize()} is one of FCC's own lists, so a location can't have that ID."
+    return None
+
 
 def _ensure_data_dir():
     """Make sure the parent directory of JSON_FILE exists before any
@@ -305,6 +362,11 @@ def load_locations_list():
 
     # Ensure we always return a list
     if isinstance(data, list):
+        # Group 71.4: the one place a row's Type is read by the one Type rule. A save made from
+        # these rows writes the Type so.
+        for row in data:
+            if isinstance(row, dict) and isinstance(row.get('Type'), str):
+                row['Type'] = canonical_type(row['Type'])
         return data
     # The review of Group 67 (A2): a root that isn't a list holds rows FCC can't read,
     # so it is a failed read, never "no locations": it read as an empty file, the
@@ -1525,7 +1587,7 @@ def printer_owning_toolhead(loc_list, toolhead_id):
     return None
 
 
-def register_toolhead_on_printer(loc_list, toolhead_row):
+def register_toolhead_on_printer(loc_list, toolhead_row, join=True):
     """The Location-Manager half of the toolhead sync: a toolhead-type row whose
     parent is a Printer row joins that printer's ``toolheads[]`` — but only when
     its slicer tool number is unambiguous, because a head's ``position`` is the
@@ -1538,7 +1600,8 @@ def register_toolhead_on_printer(loc_list, toolhead_row):
     Returns ``(printer_id, warning)``: the printer's LocationID when the head was
     added, else None, plus a user-facing warning when it could not be. A row
     that isn't a toolhead under a Printer, or is already listed, is (None, None).
-    Does not persist.
+    Does not persist. `join=False` never adds one: it only says that the printer
+    doesn't list it (Group 71's review: a head whose Type was typed by hand).
     """
     if not isinstance(toolhead_row, dict):
         return None, None
@@ -1553,6 +1616,8 @@ def register_toolhead_on_printer(loc_list, toolhead_row):
     manual = (f"{th} isn't on printer {pid}'s toolhead list yet, so printer status, "
               f"feeds and print deducts won't see it — add it in ⚙️ Settings → Toolheads "
               f"with its tool number.")
+    if not join:
+        return None, manual
     suffix = th[len(pid) + 1:] if th.startswith(pid + '-') else ''
     if not suffix.isdigit() or int(suffix) < 1:
         return None, manual + f" (Automatic only for ids like {pid}-1, {pid}-2, …)"

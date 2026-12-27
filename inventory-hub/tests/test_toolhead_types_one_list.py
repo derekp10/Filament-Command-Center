@@ -3,10 +3,9 @@
 The backend decides "is this row a toolhead?" with one list,
 locations_db.TOOLHEAD_TYPES ('Tool Head', 'MMU Slot', 'No MMU Direct Load'), mostly
 read as `str(row.get('Type', '')).strip() in TOOLHEAD_TYPES`, exact and
-case-sensitive (the move engine's one-spool rule, logic._is_single_occupancy and
-_holds_one_spool, locations_db.validate_slot_targets and the slot-label scan's target
-check in routes_scan.py compare it untrimmed; that check reads the list itself since
-the Group 53 review, so no backend module keeps a copy).
+case-sensitive (no backend module keeps a copy of the list: Group 53's review). Since
+Group 71.4 the loader reads every row's Type by one rule (locations_db.canonical_type),
+so a Type typed another way reaches every door, and the page, as the one it is.
 The page had 16 checks of its own: hand-written copies of that list (two of them
 lower-cased) and four substring tests ("tool" / "mmu" / "direct load"). They
 agreed, but a new head Type would have had to be added to every copy, and a
@@ -909,7 +908,8 @@ def _run_helpers(tmp_path) -> dict:
 def test_the_helpers_behave(tmp_path):
     out = _run_helpers(tmp_path)
     # Only the three window properties: nothing else leaks onto the page.
-    assert out["added"] == ["TOOLHEAD_TYPES", "isHeadOrPrinterType", "isToolheadType"], out["added"]
+    assert out["added"] == ["TOOLHEAD_TYPES", "isHeadOrPrinterType", "isOneSpoolHeadRow", "isToolheadType"], \
+        out["added"]
     assert out["isArray"] and out["frozen"], out
     assert sorted(out["list"]) == sorted(locations_db.TOOLHEAD_TYPES), out["list"]
     assert out["pushThrew"] == "TypeError" and out["listAfterPush"] == out["list"], (
@@ -981,10 +981,11 @@ LOC_MGR = ["inv_core.js", "ui_builder.js", "inv_loc_mgr.js"]
 
 @needs_node
 def test_eject_modes_head_check(tmp_path):
-    """inv_cmd.js's _isSingleHeadRow: a toolhead label in eject mode ejects its spool."""
+    """window.isOneSpoolHeadRow, which eject mode asks (a toolhead label in eject mode ejects
+    its spool) and so does the Location Manager's two-spools banner (Group 71.4: one helper)."""
     res = run_js(tmp_path, CMD, _scenario("""
 const got = {};
-for (const r of rows) got[r.LocationID] = _isSingleHeadRow(r, r.LocationID.toUpperCase());
+for (const r of rows) got[r.LocationID] = window.isOneSpoolHeadRow(r);
 return { got };"""))
     assert res["unhandled"] == [], res["unhandled"]
     # CORE1: a Printer row that is its own only head.
@@ -1059,13 +1060,13 @@ def test_a_buffer_scanned_onto_a_head_sends_only_its_top_spool(tmp_path, target,
 
 @needs_node
 def test_the_location_managers_head_checks(tmp_path):
-    """inv_loc_mgr.js: _isOneSpoolHeadRow (the two-spools banner), _isPrinterTopologyType
+    """inv_loc_mgr.js: the two-spools banner's head check, _isPrinterTopologyType
     (a saved Printer or head drops the cached printer map), _ownHeadOf (the head a
     buffered spool leaves) and the title's "Move all →" (never on a one-spool place)."""
     res = run_js(tmp_path, LOC_MGR, _scenario("""
 const oneSpool = {}, own = {}, moveAll = {};
 for (const r of rows) {
-  oneSpool[r.LocationID] = _isOneSpoolHeadRow(r, r.LocationID.toUpperCase());
+  oneSpool[r.LocationID] = window.isOneSpoolHeadRow(r);
   state.heldSpools = [{ id: 5, location: r.LocationID, is_ghost: false }];
   own[r.LocationID] = _ownHeadOf('5');
   window.updateManageTitle(r);

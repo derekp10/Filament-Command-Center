@@ -417,6 +417,9 @@ def test_a_persons_d_sets_the_default_and_leaves_the_next_label_whole(weigh):
     press(page, "d", 0, enter=False)
     s = _seen(page)
     assert s["mode"] == "net" and s["buffer"] == "", s
+    # The page empties the buffer once more in a timer of its own (clearScanBuffer), which a busy
+    # page runs late: after the next label's first keys, it cut the label.
+    page.evaluate("() => new Promise((done) => setTimeout(done, 0))")
     later(page, 600)
     press(page, "ID:57", 5)
     assert _seen(page)["scans"] == ["ID:57"]

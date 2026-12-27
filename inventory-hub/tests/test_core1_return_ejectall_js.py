@@ -137,6 +137,35 @@ def esc_html_js() -> str:
             "the node driver defines window.escHtml from it.")
     return found[0]
 
+
+def place_row_js() -> str:
+    """inv_core.js's own `window.fccPlaceRow = ...;` statement, the page's lookup of a place's
+    row by its id (Group 71.2). The driver's prelude runs it, as it does esc_html_js()'s, so a
+    scenario that loads the Location Manager without inv_core.js finds a place as the page does.
+    Fails loudly when the statement can't be found."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = re.findall(r"^window\.fccPlaceRow = .*?^\};$", src, re.S | re.M)
+    if len(found) != 1:
+        raise AssertionError(
+            f"inv_core.js must hold one `window.fccPlaceRow = ...}};` statement (found {len(found)}): "
+            "the node driver runs it.")
+    return found[0]
+
+
+def toast_times_js() -> str:
+    """inv_core.js's own TOAST_MS object, as it is written there: how long a toast whose
+    caller names no time stays, by its type (Group 71.6). The drivers' stand-in for
+    showToast records that time, so a test reads what the page would do. Fails loudly
+    when the line can't be found."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = re.findall(r"^const TOAST_MS = (\{[^{}]*\});$", src, re.M)
+    if len(found) != 1:
+        raise AssertionError(
+            f"inv_core.js must hold one `const TOAST_MS = {{ ... }};` line (found {len(found)}): "
+            "the node drivers' stand-in for showToast reads its times from it.")
+    return found[0]
+
+
 # The driver. `prelude` and `scenario` are stringified and evaluated INSIDE the
 # vm context, so every object they build belongs to the modules' realm.
 DRIVER_JS = r"""
@@ -215,7 +244,11 @@ function prelude() {
   globalThis.bootstrap = { Modal: { getInstance: () => null, getOrCreateInstance: () => ({ show() {}, hide() {} }) } };
   globalThis.generateSafeQR = () => {};
   globalThis.setProcessing = () => {};
-  globalThis.showToast = (msg, type = 'info', duration = 2000) => { rec.toasts.push({ msg: String(msg), type, duration }); };
+  // A toast with no time of its own stays as long as the page's own showToast says
+  // (toast_times_js(), Group 71.6).
+  const toastMs = __TOAST_MS__;
+  globalThis.showToast = (msg, type = 'info', duration) => { rec.toasts.push({ msg: String(msg), type,
+    duration: Number.isFinite(duration) ? duration : (toastMs[type] || toastMs.info) }); };
   globalThis.logClientEvent = (msg, level = 'INFO') => { rec.logs.push({ msg: String(msg), level }); };
   globalThis.promptSafety = (msg, cb) => { rec.safety.push(String(msg)); globalThis.__safetyCb = cb; };
   globalThis.requestConfirmation = () => {};
@@ -300,13 +333,19 @@ __SCENARIO__
 });
 """
 
-# window.escHtml, as inv_core.js defines it (esc_html_js()), in the prelude: every
-# driver built on DRIVER_JS has it, the harnesses that import it included.
+# window.escHtml and window.fccPlaceRow, as inv_core.js defines them (esc_html_js(),
+# place_row_js()), and a location Type's badge with its words alone (window.typeBadgeHtml,
+# Group 71.5), in the prelude: every driver built on DRIVER_JS has them, the harnesses
+# that import it included.
 _FETCHT_LINE = "  globalThis.fetchT = (url, opts) => globalThis.fetch(url, opts);\n"
 assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anchor the escHtml line"
 DRIVER_JS = DRIVER_JS.replace(
     _FETCHT_LINE,
-    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n", 1)
+    _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n"
+    + place_row_js() + "\n"
+    + "  globalThis.typeBadgeHtml = (type) => `<span class=\"badge\">${globalThis.escHtml(type)}</span>`;\n", 1)
+assert DRIVER_JS.count("__TOAST_MS__") == 1, "the driver's stand-in for showToast changed; re-anchor its times"
+DRIVER_JS = DRIVER_JS.replace("__TOAST_MS__", toast_times_js(), 1)
 
 
 def run_js(tmp_path: Path, modules: list[str], scenario: str) -> dict:

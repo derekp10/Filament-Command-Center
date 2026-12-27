@@ -307,7 +307,7 @@ window.auditPressRefused = (cmd) => {
 window.bulkMovePressWaits = (what) => {
     if (!state.bulkMoveActive) return false;
     showToast(`${what} waits until the bulk move is finished or cancelled`, 'info', 4000);
-    if (window.logClientEvent) window.logClientEvent(`ℹ️ ${what} ignored: a bulk move is armed — finish or cancel it first`, 'INFO');
+    if (window.logClientEvent) window.logClientEvent(`ℹ️ ${what} ignored: a bulk move is armed — finish or cancel it first`, 'INFO');   // log-text-ok: a button's own name
     return true;
 };
 
@@ -390,11 +390,13 @@ const updateDeckVisuals = () => {
     if (state.dropMode) {
         if (dropBtn) dropBtn.classList.add('drop-mode-active');
         if (bufCol) bufCol.classList.add('drop-mode-active');
-        showToast("DROP MODE: Scan to delete", "warning");
+        // 4 s, not a warning's 7 (Group 71.6): it says the mode is on, nothing went wrong, and
+        // the next scan comes at once; the lit DROP tile goes on saying it.
+        showToast("DROP MODE: Scan to delete", "warning", 4000);
     } else if (state.ejectMode) {
         if (ejectBtn) ejectBtn.classList.add('eject-mode-active');
         if (bufCol) bufCol.classList.add('eject-mode-active');
-        showToast("EJECT MODE: Scan to remove spool", "warning");
+        showToast("EJECT MODE: Scan to remove spool", "warning", 4000);   // as DROP MODE's
     }
 };
 
@@ -2509,7 +2511,7 @@ window.commitBulkMove = () => {
     const _parkNotAnswered = () => {
         const msg = "FCC didn't answer, so the park may not have finished. Check the Activity Log before moving anything.";
         _parkRefused(msg);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
         if (typeof updateLogState === 'function') updateLogState(true);
     };
 
@@ -3385,21 +3387,13 @@ const ejectAllFromScan = () => {
 const _ejectModeOwnsScans = () => state.ejectMode && !state.auditActive && !state.bulkMoveActive;
 const _ejectModeWarn = (msg) => {
     showToast(msg, 'warning', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
-};
-const _isSingleHeadRow = (row, id) => {
-    if (!row) return false;
-    if (window.isToolheadType(row.Type)) return true;
-    // A dual-role printer that is its own (only) head, the old Core One shape.
-    if (row.Type !== 'Printer') return false;
-    const heads = (row.toolheads || []).map(t => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
-    return heads.length > 0 && heads.every(h => h === id);
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(msg)}`, 'WARNING');
 };
 const _ejectModeLocationScan = (res) => {
     const id = String(res.id || '').toUpperCase();
     const rows = state.allLocations || [];
     const row = rows.find(l => String(l.LocationID || '').toUpperCase() === id);
-    if (!_isSingleHeadRow(row, id)) {
+    if (!window.isOneSpoolHeadRow(row)) {
         _ejectModeWarn(`Eject mode: ${id} isn't a toolhead, so nothing was ejected. Scan a spool or a toolhead label, or turn eject mode off.`);
         return;
     }
@@ -3621,7 +3615,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
         if (cancelQr) {
             const said = 'That cancel QR belongs to a dialog that has closed — ignored';
             if (openQuestion.flash) openQuestion.flash(said);
-            if (window.logClientEvent) window.logClientEvent(`ℹ️ ${said} ("${escLog(text)}")`, 'INFO');
+            if (window.logClientEvent) window.logClientEvent(`ℹ️ ${said} ("${escLog(text)}")`, 'INFO');   // log-text-ok: constant words
             unread();
             return;
         }
@@ -3706,7 +3700,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if ((staleCancel || secondCancel) && (state.auditActive || state.bulkMoveActive)) {
         const said = staleCancel ? 'That cancel QR belongs to a dialog that has closed — ignored' : 'Ignored a second read of CMD:CANCEL';
         showToast(said, 'info', 4000);
-        if (window.logClientEvent) window.logClientEvent(`ℹ️ Scan "${escLog(text)}" ignored: ${said}`, 'INFO');
+        if (window.logClientEvent) window.logClientEvent(`ℹ️ Scan "${escLog(text)}" ignored: ${said}`, 'INFO');   // log-text-ok: constant words
         return;
     }
     // Group 58 (Derek, 2026-11-03): the audit's report window takes no scan. It goes, and
@@ -3874,7 +3868,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
         const why = pending ? "the dialog isn't on screen yet — scan again once it is visible"
                             : 'that confirmation was dismissed';
         showToast(`Confirm scan ignored: ${why}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Confirm scan ignored: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Confirm scan ignored: ${why}`, 'WARNING');   // log-text-ok: constant words
     };
     const onScreen = (id) => !!(window.isGatingModalOnScreen && window.isGatingModalOnScreen(id));
     // Group 58 review: the audit's panel (z 20000) covers a gating dialog (z 1100), so
@@ -3987,8 +3981,10 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // Buffer Empty → treat as pickup: read slot contents and
                     // put the spool in the buffer. Log explicitly on success
                     // so the user's Activity Log reflects what happened.
-                    fetch(`/api/get_contents?id=${res.location}`)
-                        .then(r => r.json())
+                    // Read strictly: the plain read answers [] when Spoolman doesn't, and a
+                    // full slot was called empty (Group 71's review).
+                    fetch(`/api/get_contents?id=${encodeURIComponent(res.location)}&strict=1`)
+                        .then(r => { if (!r.ok) throw new Error("FCC couldn't read it from Spoolman"); return r.json(); })
                         .then(items => {
                             const item = items.find(i => String(i.slot) === String(res.slot));
                             if (item) {
@@ -3998,12 +3994,12 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                                     state.heldSpools.unshift({ id: item.id, display: item.display, color: item.color, color_direction: item.color_direction, remaining_weight: item.remaining_weight, details: item.details, archived: item.archived });
                                     renderBuffer();
                                     showToast(`✋ Picked up #${item.id} from ${res.location}:SLOT:${res.slot}`, 'success', 2500);
-                                    fetch('/api/log_event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: `✋ Pickup: Spool #${item.id} from <b>${res.location}:SLOT:${res.slot}</b>`, level: 'INFO' }) });
+                                    if (window.logClientEvent) window.logClientEvent(`✋ Pickup: Spool #${item.id} from <b>${escLog(res.location)}:SLOT:${escLog(res.slot)}</b>`, 'INFO');
                                 }
                             } else {
                                 showToast(`Slot ${res.slot} on ${res.location} is empty — opening manager`, 'info', 3000);
                                 if (window.logClientEvent) window.logClientEvent(
-                                    `⚠️ Slot scan ${res.location}:SLOT:${res.slot} — slot is empty (opened manager)`,
+                                    `⚠️ Slot scan ${escLog(res.location)}:SLOT:${escLog(res.slot)} — slot is empty (opened manager)`,
                                     'WARNING'
                                 );
                                 openManage(res.location);
@@ -4011,17 +4007,17 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                         })
                         .catch(e => {
                             console.error(e);
-                            showToast("Error looking up slot", "error", 5000);
+                            showToast(`Couldn't read ${res.location} slot ${res.slot} from Spoolman, so nothing was picked up. Scan it again in a moment.`, 'error', 7000);
                             if (window.logClientEvent) window.logClientEvent(
-                                `❌ Slot pickup failed for ${res.location}:SLOT:${res.slot}: ${e && e.message ? e.message : 'network error'}`,
+                                `❌ Slot pickup failed for ${escLog(res.location)}:SLOT:${escLog(res.slot)}: ${escLog(e && e.message ? e.message : 'network error')}`,
                                 'ERROR'
                             );
                         });
                 } else if (res.action === 'assignment_bad_slot') {
                     const limit = res.max_slots != null ? ` (has ${res.max_slots} slots)` : '';
-                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 5000);
+                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 7000);
                 } else if (res.action === 'assignment_bad_target') {
-                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 5000);
+                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 7000);
                 } else if (res.action === 'assignment_requires_confirm') {
                     // The server asks before it loads: a printing head (the
                     // yes / no), or a bound slot's head already running a spool
@@ -4075,7 +4071,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                                             const what = (r2 && (r2.msg || r2.action)) || 'no answer';
                                             showToast(`⚠️ Assign after confirm: ${what} — check the Activity Log`, 'warning', 7000);
                                             if (window.logClientEvent) window.logClientEvent(
-                                                `⚠️ Slot-scan confirm replay got an unexpected answer: ${what}`, 'WARNING');
+                                                `⚠️ Slot-scan confirm replay got an unexpected answer: ${escLog(what)}`, 'WARNING');
                                         }
                                     }
                                     document.dispatchEvent(
@@ -4115,7 +4111,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 if (!text.toUpperCase().startsWith('LOC:')) {
                     const msg = "⚠️ Legacy Location Label Scanned! Features may be limited. Print a new LOC: label when possible.";
                     showToast(msg, "warning", 3500);
-                    fetch('/api/log_event', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({msg: "SCAN LOG: Legacy Location Barcode Scanned (" + text + ")", level: "WARNING"}) });
+                    if (window.logClientEvent) window.logClientEvent(`SCAN LOG: Legacy Location Barcode Scanned (${escLog(text)})`, 'WARNING');
                 }
                 // The double-scan rule: the same label again right after it opened
                 // the manager or Quick-Picked its spool clears that and opens the
@@ -4133,7 +4129,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // printer. Detect single-occupancy targets up-front and
                     // pass only the topmost spool; keep the rest in the buffer
                     // so the user can scan their next destination.
-                    const locData = state.allLocations.find(l => l.LocationID === res.id);
+                    const locData = window.fccPlaceRow(res.id);
                     const locType = (locData && locData.Type) ? String(locData.Type).toLowerCase() : '';
                     // L271 Phase 5: Wall Shelf/Row are structural grouping nodes —
                     // never seat spools on them (keep the buffer so the user can rescan).
@@ -4178,7 +4174,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     state.lastScannedLoc = null;
                     return;
                 }
-                const locData = state.allLocations.find(l => l.LocationID === res.id);
+                const locData = window.fccPlaceRow(res.id);
                 const spool = _quickPickItem(locData, res);
                 if (spool) {
                     state.heldSpools.unshift({ id: spool.id, display: spool.display, color: spool.color, color_direction: spool.color_direction, remaining_weight: spool.remaining_weight, details: spool.details, archived: spool.archived, location: spool.location, is_ghost: spool.is_ghost, slot: spool.slot, deployed_to: spool.deployed_to });
@@ -4199,14 +4195,14 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // "is empty" would be a guess. The manager re-reads it.
                     showToast(`Couldn't read ${res.id} from Spoolman — opening it so you can check.`, 'warning', 7000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `⚠️ Location scan ${res.id} — ${res.contents_error} (opened manager)`, 'WARNING');
+                        `⚠️ Location scan ${escLog(res.id)} — ${escLog(res.contents_error)} (opened manager)`, 'WARNING');
                     openManage(res.id); _noteScannedLoc(res.id);
                     return;
                 }
                 if (!res.contents || res.contents.length === 0) {
                     showToast(`📭 ${res.id} is empty — no spools here. Use the manager to add one.`, 'info', 6000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `📭 Location scan ${res.id} — no spools attached (opened manager)`,
+                        `📭 Location scan ${escLog(res.id)} — no spools attached (opened manager)`,
                         'WARNING'
                     );
                     openManage(res.id); _noteScannedLoc(res.id);
@@ -4501,7 +4497,7 @@ const performContextAssign = (tid, slot = null, confirmedHeads = [], spoolIdsOve
             setProcessing(false);
             showToast(`❌ Assign to ${tid} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
             if (window.logClientEvent) window.logClientEvent(
-                `❌ Assign to ${tid} got no answer: ${(e && e.message) || 'network error'}`, 'ERROR');
+                `❌ Assign to ${(window.escHtml || String)(tid)} got no answer: ${(window.escHtml || String)((e && e.message) || 'network error')}`, 'ERROR');
             end('failed');
         };
         // A question the user cancelled moved nothing; a replaced one, or one
@@ -4985,7 +4981,7 @@ const _placeBufferWithPicker = async (box, ids = null) => {
     if (_pickerLoop) {
         const why = `Still placing your buffer into ${_pickerLoop.box}: finish or cancel that first`;
         showToast(why, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ LOC:${box} ignored: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ LOC:${(window.escHtml || String)(box)} ignored: ${(window.escHtml || String)(why)}`, 'WARNING');
         return;
     }
     const queue = (Array.isArray(ids) && ids.length ? ids : state.heldSpools.map(s => s.id)).map(id => ({ id }));
@@ -5036,7 +5032,7 @@ const _summarizePickerLoop = (loop, queue) => {
         if (loop.stop === 'stopped' && !loop.placed.length && left.length) {
             showToast(`Nothing placed in ${loop.box}: ${left[0]} stays in your buffer`, 'info', 4000);
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Slot picker for ${loop.box} closed — ${left[0]} stays in the buffer, nothing moved`, 'INFO');
+                `ℹ️ Slot picker for ${(window.escHtml || String)(loop.box)} closed — ${left[0]} stays in the buffer, nothing moved`, 'INFO');
         }
         return;
     }
@@ -5048,7 +5044,7 @@ const _summarizePickerLoop = (loop, queue) => {
     const text = `📦 ${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`;
     showToast(text, (left.length || loop.stop) ? 'info' : 'success', 6000);
     if (window.logClientEvent) window.logClientEvent(
-        `${loop.stop === 'failed' ? '⚠️' : 'ℹ️'} Box picker for ${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`,
+        `${loop.stop === 'failed' ? '⚠️' : 'ℹ️'} Box picker for ${(window.escHtml || String)(`${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`)}`,
         loop.stop === 'failed' ? 'WARNING' : 'INFO');
 };
 window._placeBufferWithPicker = _placeBufferWithPicker;
@@ -5068,7 +5064,7 @@ const UNDO_TIMEOUT_MS = 120000;     // a big park's Undo reads and writes every 
 const _undoNotAnswered = () => {
     const msg = "FCC didn't answer, so the Undo may not have finished. Check the Activity Log before pressing it again.";
     showToast(msg, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
     if (typeof updateLogState === 'function') updateLogState(true);
 };
 
@@ -5078,7 +5074,7 @@ const _undoNotAnswered = () => {
 const _undoNotAsked = () => {
     const msg = "FCC didn't answer, so nothing was undone. Try again in a moment.";
     showToast(msg, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
 };
 
 const triggerUndo = (opts = {}) => {

@@ -953,8 +953,10 @@ body {
     text-align: center;
     width: 80%;
     max-width: 37.5rem;
-    pointer-events: none;
+    pointer-events: none;      /* the space between toasts; a toast itself takes the pointer */
 }
+/* A press that began on the page is the page's to its end, a toast come up under it or not (inv_core.js). */
+.fcc-press-on-page .toast-msg { pointer-events: none; }
 
 /* While the ⌨️ shortcut list is up (20200 / 20201, above every overlay; the class is
    shortcuts_registry.js's), a scan's toast is drawn over it: scans work under the list,
@@ -1042,6 +1044,23 @@ body {
     font-weight: bold;
     margin-bottom: 20px;
     animation: popIn 0.3s ease-out;
+    /* Group 71.6b: a click on it clears it and goes no further (inv_core.js, showToast). Its
+       words can't be selected: a finger held on it, or a Ctrl+A, would take them in. */
+    pointer-events: auto;
+    user-select: none;
+    /* Group 71.7: a run with no space in it (an address, a link) breaks at the edge, where it ran
+       past it and off a phone's screen. */
+    overflow-wrap: anywhere;
+}
+/* On a phone, held upright or sideways, a long toast's words are smaller, so it covers less of the
+   screen. On a bigger screen they stay big, to be read from farther away (Derek, 2026-12-26: "A is
+   good for desktop or large screens. B is best for mobile"). */
+@media (max-width: 575.98px), (max-height: 480px) {
+    .toast-msg[data-long] { font-size: 1.25rem; }
+}
+/* Room for FCC's longest words ("Unknown/Invalid") to stand whole there, at any Text size. */
+@media (max-width: 575.98px) {
+    .toast-msg { padding-inline: 14px; font-size: max(var(--fcc-fs-small), min(2rem, 8.5vw)); }
 }
 
 @keyframes popIn {
@@ -1395,10 +1414,20 @@ body {
     padding: 0.25rem 0.5rem !important;
 }
 
+/* An old label's number can be long with no space in it (Spoolman's own import writes one):
+   it wraps in its own room, and the weight beside it stays on the card (Group 71). */
+.fcc-subtext, .text-line-1 { overflow-wrap: anywhere; }
+/* A DEPLOYED tile's number, in the middle of what its weight leaves it, the weight at the
+   right: under the number when one line can't hold both. */
+.fcc-tile-number-row { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; }
+.fcc-tile-number { flex: auto; }
+.fcc-tile-weight { flex: none; white-space: nowrap; }
+
 .fcc-subtext {
-    font-size: 0.85rem;
-    color: #aaa;
-    /* On a card's lightest edge: the one look's halo (50.8), its own dimmer grey. */
+    font-size: var(--fcc-fs-small);
+    /* A card's old label number, on its lightest edge: the one look, white in the halo
+       (50.8). Its own grey (#aaa) all but vanished on a light spool (Group 71.1). */
+    color: #fff;
     text-shadow: var(--fcc-text-halo);
 }
 

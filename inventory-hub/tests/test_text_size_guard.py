@@ -393,8 +393,8 @@ SAMPLE_QUESTION = {
 SAMPLE_LOST = {"id": 8099, "type": "spool", "display": "#8099 Prusament PLA (Galaxy Black)", "color": "111111",
                "color_direction": "longitudinal", "remaining_weight": 605, "archived": False, "location": "UNKNOWN",
                "is_ghost": False, "slot": "", "deployed_to": None,
-               "details": {"id": 8099, "brand": "Prusament", "material": "PLA", "color_name": "Galaxy Black",
-                           "weight": 605, "temp": "", "needs_label_print": False,
+               "details": {"id": 8099, "external_id": "42", "brand": "Prusament", "material": "PLA",
+                           "color_name": "Galaxy Black", "weight": 605, "temp": "", "needs_label_print": False,
                            "lost_from": {"place": "LR-MDB-1", "slot": "2", "on": "2026-11-01"}}}
 SAMPLE_LOST_DETAILS = {"id": 8099, "location": "UNKNOWN", "archived": False, "extra": {}, "initial_weight": 1000,
                        "used_weight": 395, "remaining_weight": 605, "comment": "",

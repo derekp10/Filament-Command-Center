@@ -218,7 +218,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
             if (window.closeAuditPanel) window.closeAuditPanel();
             window.openNewSpoolFromFilamentWizard(parentFilamentId);
         } else if (window.showToast) {
-            window.showToast('Add-new path unavailable (missing filament id)', 'error', 5000);
+            window.showToast('Add-new path unavailable (missing filament id)', 'error', 7000);
         }
         onAbort();
     };

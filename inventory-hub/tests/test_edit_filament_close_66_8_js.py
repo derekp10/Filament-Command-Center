@@ -73,7 +73,8 @@ def test_keep_editing_keeps_the_window_and_the_edit(ef, how):
     if how == "click":
         ef.locator("#editfil-esc-no").click()
     elif how == "enter":
-        assert ef.evaluate("() => document.activeElement && document.activeElement.id") == "editfil-esc-no"
+        # The question takes the keyboard a moment after it is drawn (mountOverlay's setTimeout).
+        ef.wait_for_function("() => document.activeElement && document.activeElement.id === 'editfil-esc-no'")
         ef.keyboard.press("Enter")
     else:
         ef.keyboard.press("Escape")

@@ -53,7 +53,8 @@ import json
 import re
 import subprocess
 
-from test_core1_return_ejectall_js import MODULES, NODE, RESULT_MARK, pytestmark  # noqa: F401  (skip without node)
+from test_core1_return_ejectall_js import (  # noqa: F401  (pytestmark: skip without node)
+    MODULES, NODE, RESULT_MARK, pytestmark, toast_times_js)
 
 CARD_BG = "#17181b"
 WORDS = {"end": "when the print ended", "start": "when the print started", "during": "during the print"}
@@ -484,7 +485,11 @@ function prelude() {
   globalThis.setInterval = () => 0;
   globalThis.clearInterval = () => {};
   globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
-  globalThis.showToast = (msg, type = 'info', duration = 2000) => { rec.toasts.push({ msg: String(msg), type, duration }); };
+  // A toast with no time of its own stays as long as the page's own showToast says
+  // (toast_times_js(), Group 71.6).
+  const toastMs = __TOAST_MS__;
+  globalThis.showToast = (msg, type = 'info', duration) => { rec.toasts.push({ msg: String(msg), type,
+    duration: Number.isFinite(duration) ? duration : (toastMs[type] || toastMs.info) }); };
   globalThis.__respond = () => null;
   globalThis.fetch = (url, opts) => {
     const o = opts || {}; const u = String(url); const method = String(o.method || 'GET').toUpperCase();
@@ -546,6 +551,7 @@ def run(tmp_path, scenario: str, data: dict) -> dict:
     body = scenario.replace("__DATA__", json.dumps(data))
     driver = (DRIVER_JS
               .replace("__MODULE_PATHS__", json.dumps([str(MODULES / m) for m in ("overlay_mount.js", "cancel_review.js")]))
+              .replace("__TOAST_MS__", toast_times_js(), 1)
               .replace("__SCENARIO__", json.dumps(body)))
     script = tmp_path / "driver.js"
     script.write_text(driver, encoding="utf-8")

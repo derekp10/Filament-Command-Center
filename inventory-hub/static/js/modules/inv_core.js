@@ -307,6 +307,22 @@ const armedClick = (fn, ms) => {
 };
 window.armedClick = armedClick;
 
+// Whether the mouse itself brought a mouseenter's row under it, by a move or by its wheel. A browser
+// says so too when the page moves under a mouse at rest (a toast over a list goes, the arrows scroll
+// the list), and the arrows lost their pick to the row under it (Group 71's review). What the wheel
+// brings there is the mouse's own until a key is pressed; a toast takes the wheel, and moves nothing.
+(() => {
+    let at = '', wheeled = false;
+    const spot = (e) => `${e.screenX},${e.screenY}`;
+    window.fccMouseMoved = (e) => wheeled || spot(e) !== at;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const hear = (type, fn) => document.addEventListener(type, fn, { capture: true, passive: true });
+    hear('mousemove', (e) => { at = spot(e); });
+    hear('mouseover', (e) => { at = at || spot(e); });            // a page that loaded under a mouse at rest
+    hear('wheel', (e) => { wheeled = !(e.target.closest && e.target.closest('#toast-container')); });
+    hear('keydown', () => { wheeled = false; });
+})();
+
 // --- THE SECOND PRESS AFTER A WINDOW CLOSES UNDER THE POINTER (Group 62.3) ---
 // window.fccShieldNextPress(): called as a press closes the window it was on (the Print
 // Queue's 📄 Send), so the second press of that double click, which would land on
@@ -317,12 +333,13 @@ window.armedClick = armedClick;
 // is no press; any other press ends the shield.
 (() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-    let last = null;      // the last primary press: { at, x, y, slop }
+    let last = null;      // the last primary press: { at, x, y, slop, first: the one whose double click it ends }
     let shield = null;    // the press whose double click's second press reaches nothing
     let eating = 0;
     const isSecond = (first, e, now) => !!first && typeof e.clientX === 'number'
         && now - first.at < QUESTION_ARM_MS
         && Math.abs(e.clientX - first.x) <= first.slop && Math.abs(e.clientY - first.y) <= first.slop;
+    window.fccLastPress = () => last;      // a toast asks, and marks its own (Group 71.6b)
     document.addEventListener('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
@@ -330,12 +347,14 @@ window.armedClick = armedClick;
         shield = null;            // one press: this one, or one elsewhere, ends it
         eating = 0;
         if (isSecond(s, e, now)) {
+            shield = s;           // the third of three quick presses too (Group 71's review)
             eating = now;
             e.preventDefault();
             e.stopImmediatePropagation();
             return;
         }
-        last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40 };
+        const first = isSecond(last, e, now) ? last : null;
+        last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40, first };
     }, true);
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
         document.addEventListener(type, (e) => {
@@ -729,7 +748,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // replaced yes / no left no trace); never toasted as "Cancelled".
         const said = threeWay ? title : `${first.printer_name || 'A printer'} is ${first.state || 'PRINTING'}`;
         if (window.logClientEvent) window.logClientEvent(
-            `ℹ️ "${said}" was replaced by another question — nothing moved`, 'INFO');
+            `ℹ️ "${escHtml(said)}" was replaced by another question — nothing moved`, 'INFO');
         if (onCancel) onCancel({ superseded: true });
     };
     const prior = _openMoveConfirms[overlayId];
@@ -1161,7 +1180,7 @@ window.askMoveConfirm = (answer, ctx = {}) => {
             } else {
                 toast('Cancelled — nothing moved', 'info', 4000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `ℹ️ Cancelled "${answer.title || 'a load question'}" — nothing moved`, 'INFO');
+                    `ℹ️ Cancelled "${escHtml(answer.title || 'a load question')}" — nothing moved`, 'INFO');
             }
             if (ctx.onCancel) ctx.onCancel(info);
         };
@@ -2290,11 +2309,141 @@ window.escAttr = escAttr;
 // Spoolman 0.27). MUST match spoolman_api.DELETE_EXTRA_SENTINEL.
 window.FCC_DELETE_EXTRA = '__FCC_DELETE_EXTRA__';
 
-const showToast = (msg, type = 'info', duration = 2000) => {
+// How long a toast stays when its caller names no time (Group 71.6): long enough to read.
+// It was 2 s whatever it said, so an error raised without one was gone before anyone read
+// it. A caller's own time wins; an error's is 7 s at least (tests/test_toast_durations.py).
+const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
+
+// --- A CLICK ON A TOAST CLEARS IT AND GOES NO FURTHER (Group 71.6b; Derek, 2026-12-26, (a)) ---
+// The toast layer took no pointer at all, so "Click to dismiss" pressed whatever lay under the
+// toast: on a red one over a box's slots it put a spool in one, and the toast stayed. A toast
+// takes the pointer now (global.css; the space between two lets a click through), and nobody
+// hears a press on one but the page's capture-phase listeners of its pointerdown
+// (fccShieldNextPress's recorder among them). Its mousedown does nothing, so the keyboard stays
+// in the box it was in. The second press of its double click is shielded, or it would land on
+// what lay under the toast; a quick run of presses that began on something else (a double click
+// that raised the toast, or closed what lay over it) clears nothing. A press that began on the
+// page is the page's to its end, whatever comes up under it.
+//
+// The stack stands in the middle of the page, so a toast that joins it or leaves it moves the rest
+// from under a click on its way: to one of them, or to what one has just uncovered. So (Group 71's
+// review) a press goes by how the stack stood before the first change of the last TOAST_CHANGED_MS
+// (`_toastAt`), because nobody sees a change and presses by it sooner:
+// - where a toast was, it is that toast's, wherever it is now. Once that one has gone, it is the
+//   page's, unless another toast lies there now: nobody aimed at what the two have covered;
+// - anywhere else it is the page's, whatever has come up there: they all let presses through that
+//   long.
+// One a person clears leaves its room to the others until TOAST_ROOM_MS after the last of them, or
+// until another comes or ends, so they stay put while they are cleared one by one. One that ends
+// by itself, gone from sight at once, keeps the presses of its first TOAST_ENDED_MS.
+const TOAST_CHANGED_MS = 400;      // as the print queue's window holds a press off what has just moved
+const TOAST_ROOM_MS = 1000;
+const TOAST_ENDED_MS = 200;
+let _toastsStood = [];             // how they stood before each change: { toasts: [{ el, place }], letting: what lets presses through since }
+let _toastRooms = [];              // what those a person cleared have left in the stack, and the timer that closes them
+let _toastRoomsEnd = 0;
+let _toastPress = null;            // the last press, when it was a toast's: { el, clears, at }
+const _toasts = (which) => Array.from((document.getElementById('toast-container') || {}).children || [])
+    .filter((el) => /\btoast-msg\b/.test(el.className) && which(el.style));
+const _toastsTaking = () => _toasts((style) => !style.pointerEvents);      // up, or over a moment ago
+const _stillLetting = (stood) => stood.letting.some((a) => a.playState !== 'finished');
+// Where a toast stands in the stack: it is drawn smaller while it pops in.
+const _placeOf = (el) => {
+    const c = document.getElementById('toast-container').getBoundingClientRect();
+    const left = c.left + el.offsetLeft, top = c.top + el.offsetTop;
+    return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
+};
+const _pressIn = (e, place) => e.clientX >= place.left && e.clientX <= place.right
+    && e.clientY >= place.top && e.clientY <= place.bottom;
+// Every change of the stack is made here.
+const _changeToasts = (change) => {
+    const toasts = _toastsTaking().map((el) => ({ el, place: _placeOf(el) }));
+    change();
+    _toastRooms.splice(0).forEach((room) => room.remove());
+    const letting = _toastsTaking().filter((el) => !!el.animate).map((el) => el.animate({ pointerEvents: ['none', 'none'] }, TOAST_CHANGED_MS));
+    _toastsStood = _toastsStood.filter(_stillLetting).concat({ toasts, letting });
+};
+// `ended`: its time is over. Else a person cleared it (a click, an Escape, a screen reader's press).
+const _clearToast = (el, ended) => {
+    if (el.style.opacity === '0') return;
+    el.style.opacity = '0';
+    // On its way out it catches nothing, but for a click that was on its way to it (above).
+    if (ended) setTimeout(() => { el.style.pointerEvents = 'none'; }, TOAST_ENDED_MS);
+    else {
+        el.style.pointerEvents = 'none';
+        clearTimeout(_toastRoomsEnd);
+        _toastRoomsEnd = setTimeout(() => _changeToasts(() => {}), TOAST_ROOM_MS);
+    }
+    setTimeout(() => {
+        if (ended || !_toasts((style) => style.opacity !== '0').length) {
+            _changeToasts(() => el.remove());
+            return;
+        }
+        const room = document.createElement('div');
+        room.className = 'toast-room';
+        room.style.cssText = `height:${el.offsetHeight}px;margin-bottom:${getComputedStyle(el).marginBottom}`;
+        el.replaceWith(room);
+        _toastRooms.push(room);
+    }, 300);
+};
+// Whether a toast would be on top at a spot: an overlay lies over them, and keeps its presses.
+const _toastsLieOnTopAt = (x, y) => {
+    const c = document.getElementById('toast-container');
+    const b = c.getBoundingClientRect();
+    const spot = document.createElement('i');
+    spot.style.cssText = `position:absolute;left:${x - b.left - 1}px;top:${y - b.top - 1}px;width:3px;height:3px;pointer-events:auto`;
+    c.appendChild(spot);
+    const on = document.elementFromPoint(x, y) === spot;
+    spot.remove();
+    return on;
+};
+// The toast a press is for (above), or null: the page's.
+const _toastAt = (e) => {
+    const now = _toastsTaking().find((el) => _pressIn(e, _placeOf(el)));
+    const before = _toastsStood.find(_stillLetting);
+    const el = before ? (before.toasts.find((t) => _pressIn(e, t.place)) || {}).el : now;
+    return el && (!el.style.pointerEvents || now) && _toastsLieOnTopAt(e.clientX, e.clientY) ? el : null;
+};
+(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const hear = (type, fn) => document.addEventListener(type, fn, true);
+    hear('pointerdown', (e) => {
+        const el = _toastAt(e);
+        const press = e.button > 0 ? {} : window.fccLastPress();       // the recorder hears no right or middle press
+        press.onToast = !!el && (!press.first || press.first.onToast);
+        // One that has gone already is cleared: its place only keeps this press from the page.
+        _toastPress = el && { el, clears: press.onToast && !el.style.pointerEvents, at: [e.clientX, e.clientY] };
+        // The page's: the toasts let it through (global.css) till its click, or till the next press.
+        document.body.classList.toggle('fcc-press-on-page', !el);
+    });
+    hear('click', (e) => { if (e.detail) document.body.classList.remove('fcc-press-on-page'); });      // not a key's or code's
+    const root = document.documentElement;
+    if (root && typeof root.addEventListener === 'function') {
+        root.addEventListener('pointerdown', (e) => { if (_toastPress) e.stopImmediatePropagation(); }, true);
+    }
+    ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => hear(type, (e) => {
+        if (!_toastPress || (type === 'click' && !e.detail)) return;       // a click from a key or from code: no press
+        const { el, clears, at } = _toastPress;
+        // What the browser does by itself: the keyboard moved, a box ticked, a link followed.
+        if (type === 'mousedown' || type === 'click') e.preventDefault();
+        e.stopImmediatePropagation();
+        const letGoThere = () => _pressIn(e, _placeOf(el))
+            || Math.max(Math.abs(e.clientX - at[0]), Math.abs(e.clientY - at[1])) <= 16;
+        if (type === 'click' && clears && letGoThere()) {
+            window.fccShieldNextPress();
+            _clearToast(el);
+        }
+    }));
+})();
+
+const TOAST_LONG_CHARS = 45;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
+const showToast = (msg, type = 'info', duration) => {
+    const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
     el.className = 'toast-msg toast-' + type;
+    if (el.dataset && String(msg).length > TOAST_LONG_CHARS) el.dataset.long = '1';     // no dataset: a node test's stand-in
     el.innerText = msg;
     const borderByType = { error: '#f44', warning: '#fc0', success: '#0f0', info: '#00d4ff' };
     el.style.borderColor = borderByType[type] || borderByType.info;
@@ -2303,13 +2452,11 @@ const showToast = (msg, type = 'info', duration = 2000) => {
     // Click anywhere on the toast dismisses it immediately. The Activity
     // Log is the durable record — toasts are just "here, now" feedback,
     // so getting them out of the way on a click is a clean UX.
-    const dismiss = () => {
-        el.style.opacity = '0';
-        setTimeout(() => el.remove(), 300);
-    };
-    el.addEventListener('click', dismiss, { once: true });
-    c.appendChild(el);
-    setTimeout(dismiss, duration);
+    // From code or a screen reader: a pointer's click never gets here (above).
+    el.addEventListener('click', (e) => { e.stopPropagation(); _clearToast(el); });
+    _changeToasts(() => c.appendChild(el));
+    const dismiss = () => _clearToast(el, true);
+    setTimeout(dismiss, stays);
 };
 // `showToast` is a top-level `const` in this classic (non-module) script, so it
 // lives in the global LEXICAL environment — bare `showToast(...)` resolves, but
@@ -2357,7 +2504,8 @@ if (!window.__fccToastEscapeBound) {
         // mid-fade there's nothing left to dismiss — but we've still safely
         // consumed the keypress so it can't reach the modal.
         const live = toasts.filter((t) => t.style.opacity !== '0');
-        if (live.length) live[live.length - 1].click();
+        // Not through a click: the page's own listeners heard that one, and a key shields no press.
+        if (live.length) _clearToast(live[live.length - 1]);
     }, true);
 }
 
@@ -2414,7 +2562,7 @@ window.withPrinterCheck = (printerName, promise, { timeoutMs = PRINTER_CHECK_TIM
                 setTimeout(() => { if (gen === _printerPillGen) _printerCheckPill(null); }, 4000);
             }
             if (window.logClientEvent) window.logClientEvent(
-                `⚠️ ${name} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
+                `⚠️ ${escHtml(name)} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
                 'WARNING');
             return fallback;
         }
@@ -2485,6 +2633,15 @@ window.isPrinterRowNotHead = (row, rows = null) => {
         && (Array.isArray(r.toolheads) ? r.toolheads : [])
             .some(t => String((t && t.location_id) || '').trim().toUpperCase() === id));
 };
+// A place's row by its id: as written first, else whatever its case, which is how the
+// server finds one. A spool's Location is Spoolman's own text ("lr-mdb-1" typed there),
+// and a scan's answer and the heartbeat give an id in capitals. Null when there is none.
+window.fccPlaceRow = (id) => {
+    const rows = state.allLocations || [];
+    const up = String(id == null ? '' : id).trim().toUpperCase();
+    return rows.find((l) => l.LocationID === id)
+        || (up && rows.find((l) => String(l.LocationID == null ? '' : l.LocationID).trim().toUpperCase() === up)) || null;
+};
 // A multi-slot Dryer Box (the box picker's rows); and a single-slot one,
 // locations_db._is_single_slot_dryer_box's rule (Max Spools "1" or "0"; a blank
 // isn't managed).
@@ -2500,10 +2657,11 @@ window.isSingleSlotBox = (row) => {
 // The browser's copy of locations_db.TOOLHEAD_TYPES, and its only one:
 // tests/test_toolhead_types_one_list.py keeps the two equal and fails on another
 // quoted copy of a head Type in the page's scripts, or a test of a Type for a
-// head Type's words (its rules 2 and 3). A row is a head when its Type, trimmed,
-// is exactly one of these, as most backend reads go (the move engine's one-spool
-// rule, locations_db.validate_slot_targets and the slot-label scan's target check
-// compare it untrimmed). Never a
+// head Type's words (its rules 2 and 3). A row is a head when its Type is exactly
+// one of these: the server reads every row's Type by one rule as it loads the
+// locations file (locations_db.canonical_type, Group 71.4), so one typed
+// ' dryer box ' reaches the page as 'Dryer Box' and no test here needs to allow
+// for spacing or case. Never a
 // substring: a custom "Toolbox" or "MMU Buffer" is no head. Call the helpers
 // when the code runs; never copy the list or keep it from load. The block
 // defines window properties only (a top-level name here would be shared with
@@ -2514,6 +2672,16 @@ window.isToolheadType = (type) => window.TOOLHEAD_TYPES.includes(String(type == 
 // A head, or a Printer row (locations_db.PRINTER_ROW_TYPE).
 window.isHeadOrPrinterType = (type) => window.isToolheadType(type)
     || String(type == null ? '' : type).trim() === 'Printer';
+// A row that holds one spool because it is a head: a toolhead, or a printer that is its
+// own only head (the old Core One shape). Eject mode's place scans and the "two spools on
+// one head" banner each kept a copy (Group 71.4).
+window.isOneSpoolHeadRow = (row) => {
+    if (!row || !window.isHeadOrPrinterType(row.Type)) return false;
+    if (window.isToolheadType(row.Type)) return true;
+    const id = String(row.LocationID || '').toUpperCase();
+    const heads = (row.toolheads || []).map((t) => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
+    return heads.length > 0 && heads.every((h) => h === id);
+};
 // @fcc-toolhead-types:end
 
 // A client probe of a head, with the pill and the timeout race (every client
@@ -2998,6 +3166,77 @@ const rgbText = (hex) => {
 };
 window.rgbText = rgbText;
 
+// --- A LOCATION TYPE'S BADGE (Group 71.5; Derek, 2026-12-26) ---
+// One look a Type wherever its badge is drawn (the Locations list, a location's own window, the
+// parent picker, Settings' 🎨 Location badge colors). The list and the window each looked for
+// words in the Type before, and disagreed: a Tool Head was grey and an MMU Slot red, a Room white
+// in one and grey in the other. The toolheads wear a dark shade of their printer's purple: in the
+// printer's own they all read as printers. A Type a person made up is grey, whatever words are in it.
+// `picked` is the color a person gave the Type in Settings (the row's TypeColor, type_badges.py).
+window.typeBadgeLook = (() => {
+    const mix = (from, to, share) => {
+        const a = hexToRgb(from), b = hexToRgb(to);
+        return '#' + ['r', 'g', 'b'].map(c => Math.round(a[c] + (b[c] - a[c]) * share).toString(16).padStart(2, '0')).join('');
+    };
+    const luminance = (hex) => {
+        const c = hexToRgb(hex);
+        const of = (v) => (v <= 10 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * of(c.r) + 0.7152 * of(c.g) + 0.0722 * of(c.b);
+    };
+    const contrast = (a, b) => {
+        const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+        return (high + 0.05) / (low + 0.05);
+    };
+    // A picked color's own words and edge. The words lean toward the color, softer on the eyes
+    // than pure white or black, and turn pure where the color needs it to stay readable (4.5:1
+    // is the least any color gives).
+    const made = new Map();
+    const from = (fill) => {
+        if (!made.has(fill)) {
+            const far = contrast(fill, '#ffffff') >= contrast(fill, '#000000') ? '#ffffff' : '#000000';
+            const ink = [0.82, 0.86, 0.9, 0.94, 0.98].map(share => mix(fill, far, share))
+                .find(soft => contrast(fill, soft) >= 5.5) || far;
+            made.set(fill, { fill, ink, edge: mix(fill, '#ffffff', 0.42) });
+        }
+        return made.get(fill);
+    };
+    const room = { fill: '#f8f9fa', ink: '#212529', edge: '#ffffff', shadow: '0 0 5px rgba(255,255,255,0.5)' };
+    const green = { fill: '#198754', ink: '#ffffff', edge: '#88ff88' };
+    const byType = {
+        'Printer': { fill: '#6f42c1', ink: '#ffffff', edge: '#a98eda' },
+        'Dryer Box': { fill: '#ffc107', ink: '#212529', edge: '#ffffff' },
+        'Storage': { fill: '#0d6efd', ink: '#ffffff', edge: '#8888ff' },
+        'Room': room,
+        'Virtual Room': room,
+        'Wall Shelf': { fill: '#1f5a52', ink: '#ffffff', edge: '#6dd5c9' },
+        'Row': { fill: '#34506e', ink: '#ffffff', edge: '#9ad0ff' },
+        'Section': green,
+        'Shelf': green,
+        'Cart': { fill: '#0dcaf0', ink: '#212529', edge: '#ffffff' },
+        // Unassigned: hollow, since nothing is really there.
+        'Virtual': { fill: 'transparent', ink: '#f8f9fa', edge: '#aaaaaa', border: '2px dashed',
+            shadow: 'inset 0 0 5px rgba(255,255,255,0.2)' },
+        // ❓ Unknown: a yellow caution band.
+        'Unknown': { fill: '#ffc107', ink: '#212529', edge: '#ffd54a', shadow: '0 0 6px rgba(255,193,7,0.6)' },
+    };
+    const head = { fill: '#3d2c66', ink: '#ffffff', edge: '#8f74cc' };
+    const other = { fill: '#6c757d', ink: '#ffffff', edge: '#555555' };
+    return (type, picked) => {
+        const color = normalizeHex(picked);
+        if (color) return from(color);
+        const t = String(type == null ? '' : type).trim();
+        if (window.isToolheadType(t)) return head;
+        return Object.prototype.hasOwnProperty.call(byType, t) ? byType[t] : other;
+    };
+})();
+// The badge: `cls` and `style` are more of each, for the place it is drawn in.
+window.typeBadgeHtml = (type, picked, cls, style) => {
+    const look = window.typeBadgeLook(type, picked);
+    return `<span class="badge${cls ? ` ${cls}` : ''}" style="background-color:${look.fill}; color:${look.ink}; `
+        + `border:${look.border || '1px solid'} ${look.edge}; box-shadow:${look.shadow || '1px 1px 3px rgba(0,0,0,0.5)'};`
+        + `${style ? ` ${style}` : ''}">${window.escHtml(type)}</span>`;
+};
+
 // Group-34 Phase 0 — the shared parent_id tree primitive. The
 // LocationID→parent_id walk was duplicated across _renderLocationsPayload (the
 // LM render), _locDescendants (cycle guard) and _locBreadcrumbChain (the Edit
@@ -3042,6 +3281,7 @@ window.buildLocationTree = function buildLocationTree(rows, opts) {
 // L206: split fetch + render so the bulk-pulse dispatcher can hand
 // pre-fetched data into _renderLocationsPayload without another round-trip.
 let _fetchLocationsInflight = false;
+let _fetchLocationsAgain = false;
 
 // --- reads-1 (Group 52 review): "Spoolman didn't answer" instead of 0/N ------
 // The table's counts come from Spoolman's spool list. When that read fails the
@@ -3340,33 +3580,8 @@ const _renderLocationsPayload = (d, read) => {
                         statusHtml = `<span style="color:#666; font-style:italic; font-weight:bold;">--</span>`;
                     }
 
-                    // 4. Type Badge (Rainbow Logic + Visible Virtual)
-                    let badgeClass = 'bg-secondary';
-                    let badgeStyle = 'border:1px solid #555;';
-
-                    // Color Mapping
-                    const t = l.Type || '';
-                    if (t.includes('Dryer')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Storage')) { badgeClass = 'bg-primary'; badgeStyle = 'border:1px solid #88f;'; }
-                    else if (t.includes('MMU')) { badgeClass = 'bg-danger'; badgeStyle = 'border:1px solid #f88;'; } // toolhead-type-ok: a badge colour only
-                    // L271 Phase 5 — Room > Wall Shelf > Row > Section. Wall Shelf
-                    // + Row are structural groupings; Section is the spool leaf.
-                    // Exact matches MUST precede the generic 'Shelf' includes
-                    // ('Wall Shelf' contains 'Shelf').
-                    else if (t === 'Wall Shelf') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #6dd5c9; background-color:#1f5a52 !important; color:#fff;'; }
-                    else if (t === 'Row') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #9ad0ff; background-color:#34506e !important; color:#fff;'; }
-                    else if (t === 'Section') { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Shelf')) { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Cart')) { badgeClass = 'bg-info text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Printer') || t.includes('Toolhead')) { badgeClass = 'bg-dark'; badgeStyle = 'border:1px solid #f0f; background-color: #aa00ff !important; color: #fff;'; } // toolhead-type-ok: a badge colour only
-                    else if (t.includes('Room')) { badgeClass = 'bg-light text-dark'; badgeStyle = 'border:1px solid #fff; box-shadow: 0 0 5px rgba(255,255,255,0.5);'; }
-                    // [ALEX FIX] Ghostly, Hollow Look for Virtual
-                    else if (t.includes('Virtual')) { badgeClass = 'bg-transparent text-light'; badgeStyle = 'border:2px dashed #aaa; box-shadow: inset 0 0 5px rgba(255,255,255,0.2);'; }
-                    // 18.1 — Unknown bucket: yellow caution band so the row
-                    // stands out at the bottom of the table.
-                    else if (t.includes('Unknown')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #ffd54a; box-shadow: 0 0 6px rgba(255,193,7,0.6);'; }
-
-                    const typeBadge = `<span class="badge ${badgeClass}" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); ${badgeStyle}">${escHtml(l.Type)}</span>`;
+                    // 4. Type Badge
+                    const typeBadge = window.typeBadgeHtml(l.Type, l.TypeColor);
 
                     // L271 Phase 3.5: depth-based indent + a real expand/collapse
                     // toggle driven by the tree (entry.hasKids), replacing the
@@ -3473,12 +3688,18 @@ window.toggleLocPinPrinters = () => {
 };
 
 const fetchLocations = () => {
+    // Asked while a read is out: that one may have left before what was just saved (two badge
+    // colors picked one after the other, Group 71.5), so one more goes once it is in.
+    _fetchLocationsAgain = _fetchLocationsInflight;
     if (_fetchLocationsInflight) return;
     _fetchLocationsInflight = true;
     fetch('/api/locations')
         .then(r => r.json().then(d => _renderLocationsPayload(d, _locationsReadFromHeaders(r))))
         .catch(e => console.warn("fetchLocations failed:", e))
-        .finally(() => { _fetchLocationsInflight = false; });
+        .finally(() => {
+            _fetchLocationsInflight = false;
+            if (_fetchLocationsAgain) fetchLocations();
+        });
 };
 window._renderLocationsPayload = _renderLocationsPayload;
 window.fetchLocations = fetchLocations;
@@ -3944,12 +4165,15 @@ const isGatingModalOnScreen = (id) => {
     // Shown is not visible: a mountOverlay panel (z 20000) can sit on top of a
     // Bootstrap modal (z 1100), e.g. "Clear entire Buffer?" behind the bulk-move
     // panel. Hit-test the dialog's centre so a CONFIRM scan never fires a dialog
-    // nobody can see (2026-09-12 review).
+    // nobody can see (2026-09-12 review). A toast is no cover: it comes up in the middle of
+    // the screen, over the dialog's own, and since it takes the pointer (Group 71.6b) it would
+    // be the hit, and "Scan to confirm" and Enter would do nothing until it had gone.
     const content = el.querySelector('.modal-content');
     if (!content) return true;
     const r = content.getBoundingClientRect();
     if (!r.width || !r.height) return false;
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const hit = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        .find((n) => !n.closest('#toast-container'));
     return !!hit && el.contains(hit);
 };
 window.isGatingModalOnScreen = isGatingModalOnScreen;

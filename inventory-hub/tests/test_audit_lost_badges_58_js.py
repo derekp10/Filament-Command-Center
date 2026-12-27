@@ -37,9 +37,9 @@ TITLE = f"Marked lost by {BY}"
 # The plain badge, as it was: an old spool at Unknown no audit lost.
 PLAIN = ('<span class="badge bg-warning text-dark loc-badge-hover" onclick="%s" style="cursor:pointer; '
          'font-size: 1.1rem;" title="Physically lost — last known location unknown">❓ Unknown</span>')
-SEARCH_CLICK = ("event.stopPropagation(); if(window.openManage) { window.openManage('UNKNOWN'); "
+SEARCH_CLICK = ("event.stopPropagation(); if(window.openManage) { window.openManage(&quot;UNKNOWN&quot;); "
                 "if(window.SearchEngine && window.SearchEngine.offcanvas){window.SearchEngine.offcanvas.hide();} }")
-BUFFER_CLICK = "event.stopPropagation(); if(window.openManage) window.openManage('UNKNOWN')"
+BUFFER_CLICK = "event.stopPropagation(); if(window.openManage) window.openManage(&quot;UNKNOWN&quot;)"
 DETAILS = SCAN + ["inv_details.js"]
 
 CARD_PRELUDE = r"""

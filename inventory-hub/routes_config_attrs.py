@@ -29,6 +29,7 @@ import config_loader  # type: ignore
 import config_schema  # type: ignore
 import spoolman_api  # type: ignore
 import attr_migration  # type: ignore
+import type_badges  # type: ignore
 
 from app_core import app
 
@@ -167,6 +168,47 @@ def api_config_import():
     state.add_log_entry(
         f"⚙️ Config imported ({len(result.get('saved') or [])} settings, {len(ignored)} ignored)", "INFO")
     return jsonify({"ok": True, "saved": result.get('saved'), "ignored": ignored, "diff": diff})
+
+
+# --- LOCATION BADGE COLORS (Group 71.5; type_badges.py) -----------------------
+@app.route('/api/type_badges', methods=['GET'])
+def api_type_badges():
+    """⚙️ Settings' 🎨 Location badge colors (Group 71.5): the kinds of the person's locations,
+    each with the Types its badges say, how many there are and the color picked for it (None:
+    its default). 503 in words while the locations file can't be read."""
+    try:
+        return jsonify({"success": True, "kinds": type_badges.kinds()})
+    except type_badges.Unread as e:
+        return jsonify({"success": False, "error": "locations_unread", "msg": e.words}), 503
+
+
+@app.route('/api/type_badges', methods=['POST'])
+def api_type_badge_set():
+    """{kind, color: '#rrggbb' | null}: the color of a kind's badges, for every browser; null is
+    its default back."""
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    kind, color = body.get('kind'), body.get('color')
+    try:
+        if 'color' not in body:
+            raise ValueError("color")
+        ok, err = type_badges.set_color(kind, color)
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_color",
+                        "msg": "Name a kind of location and a color like #3d2c66, or no color for its default."}), 400
+    what = type_badges.kind_words(kind)
+    if not ok:
+        state.add_log_entry(f"⚠️ Couldn't save the badge color for {state.esc(what)}: {state.esc(err or '')}",
+                            "WARNING", "ffaa00")
+        return jsonify({"success": False, "error": "not_saved",
+                        "msg": f"Couldn't save the color for {what}: FCC's settings file couldn't be read or written. "
+                               "Try again in a moment; if it fails again, the Activity Log says why."}), 500
+    now = type_badges.color_of(color)
+    if now:
+        state.add_log_entry(f"🎨 Badge color for {state.esc(what)}: {now}.", "INFO", now.lstrip('#'))
+    else:
+        state.add_log_entry(f"🎨 Badge color for {state.esc(what)}: back to its default.")
+    return jsonify({"success": True})
 
 
 # --- FILAMENT ATTRIBUTES MANAGER (L58) ----------------------------------------

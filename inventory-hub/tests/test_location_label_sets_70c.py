@@ -459,7 +459,8 @@ def test_the_kinds_list_is_a_small_tree_and_a_change_is_saved(client, places, mo
     _rows, cfg = places
     written = []
 
-    def write(changes):
+    def write(change):
+        changes = change(dict(cfg))
         written.append(dict(changes))
         cfg.update(changes)
         return True, None

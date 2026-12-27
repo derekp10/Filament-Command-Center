@@ -102,7 +102,7 @@ def clock(monkeypatch):
 @pytest.fixture
 def board(isolated_page, client, queue, records, clock, monkeypatch):
     monkeypatch.setattr(config_loader, "_write_merged_config",
-                        lambda changes: (records.cfg.update(changes), (True, None))[1])
+                        lambda change: (records.cfg.update(change(dict(records.cfg))), (True, None))[1])
     page = isolated_page
     page.set_default_timeout(15_000)
     page.expose_function("__fccServer", flask_server(client))

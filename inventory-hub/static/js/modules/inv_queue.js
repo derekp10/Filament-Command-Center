@@ -159,7 +159,7 @@ const _pressAgainMs = (scan) => {
     const set = scan ? window.fccLabelScanAgainMs : window.fccLabelPressAgainMs;
     return typeof set === 'number' ? set : (scan ? SCAN_AGAIN_MS : PRESS_AGAIN_MS);
 };
-const _saidFromQr = (words) => { if (window.logClientEvent) window.logClientEvent(words, 'INFO'); };
+const _saidFromQr = (words) => { if (window.logClientEvent) window.logClientEvent(_queueEsc(words), 'INFO'); };
 window.labelPrintPress = (item, opts) => {
     if (!item || item.id == null) return;
     if (!item.type) item.type = 'spool';
@@ -801,7 +801,7 @@ window.printQueueCSV = () => {
                 // Error toasts ride ≥7s so a failed export doesn't slip past while the
                 // user is blind-scanning; FCC never saw this one, so the page logs it.
                 showToast(`⚠️ ${words}`, 'warning', 7000);
-                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${words}`, 'WARNING');
+                if (window.logClientEvent) window.logClientEvent(`⚠️ Print Queue: ${words}`, 'WARNING');   // log-text-ok: constant words
                 return;
             }
             const gone = Array.isArray(res.gone) ? res.gone : [];
@@ -854,7 +854,7 @@ window.printQueueCSV = () => {
 // Multi-Spool Filaments Found" when Spoolman hadn't answered).
 const _multiSpoolSays = (words) => {
     showToast(`⚠️ ${words}`, 'warning', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ Multi-Spool Search: ${words}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ Multi-Spool Search: ${words}`, 'WARNING');   // log-text-ok: constant words
 };
 window.findMultiSpoolFilaments = () => {
     setProcessing(true);
