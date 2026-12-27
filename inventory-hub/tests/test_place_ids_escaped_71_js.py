@@ -107,6 +107,8 @@ window.__si = window.setInterval; window.setInterval = () => 0;
 QS_READY = r"""([locs, map]) => {
     window.setInterval = window.__si;
     state.allLocations = locs; state.printerMap = map; state.heldSpools = [];
+    // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+    window.__answers['/api/printer_map'] = { printers: map };
     window.showToast = (m, t, ms) => window.__toasts.push({ m, t, ms });
     window.logClientEvent = (m, lvl) => window.__logs.push(m);
     window.openManage = (...a) => window.__opened.push(a);

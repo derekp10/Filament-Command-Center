@@ -411,6 +411,8 @@ const spools = __SPOOLS__;
 const slots = __SLOTS__;
 const unq = (v) => String(v == null ? '' : v).replace(/"/g, '').trim();
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   const gc = url.match(/^\\/api\\/get_contents\\?id=(.+)$/);
   if (gc) {
@@ -520,6 +522,7 @@ def test_return_on_xl_ignores_another_printers_lookalike_head(tmp_path):
 
 BIND_PICKER_SCENARIO = PRINTERS_JS + """
 window.__respond = (url) => {
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   if (url === '/api/dryer_boxes/slots') {
     return { body: { slots: [{ box: 'CR-DB-1', box_name: 'Core box', slot: '1', target: null }] } };

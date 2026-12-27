@@ -35,6 +35,8 @@ const perBox = (id) => {
   return null;
 };
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) {
     machineReads += 1;
     return { body: { toolheads: { 'XL-2': __ENTRIES__ }, printer_pool: [] } };
@@ -219,6 +221,7 @@ state.allLocations = [row, { LocationID: 'PM-DB-4', Type: 'Dryer Box', 'Max Spoo
                       { LocationID: 'CR-CT-2-R1', Type: 'Cart Row', 'Max Spools': '0' }];
 state.printerMap = { 'INDX': [{ location_id: 'RCOI-1', position: 0 }] };
 window.__respond = (url) => {
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   if (url === '/api/get_contents?id=RCOI-1') return { body: [{ id: 61, display: '#61', location: 'RCOI-1', slot: '' }] };
   if (url === '/api/spools/61') return { body: { success: true, data: { id: 61, location: 'RCOI-1',
