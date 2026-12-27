@@ -375,6 +375,12 @@ window.armedClick = armedClick;
         const now = Date.now();
         if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last);
     };
+    // fn as the click of a button that closes the window it is on (a question's answer): a
+    // key's click (`detail` 0) is no first press of a double click.
+    window.fccClosingClick = (fn) => (e) => {
+        if (e && e.detail) window.fccShieldNextPress();
+        return fn();
+    };
 })();
 
 // --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
@@ -778,9 +784,9 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // The yes and the store take no click until a double click on the button that
     // asked has passed (Group 62.3); Cancel takes one at once.
     const armMs = questionArmMs(armAfterMs);
-    if (yesBtn) yesBtn.onclick = armedClick(yes, armMs);
-    if (storeBtn) storeBtn.onclick = armedClick(store, armMs);
-    if (noBtn) noBtn.onclick = no;
+    if (yesBtn) yesBtn.onclick = armedClick(window.fccClosingClick(yes), armMs);
+    if (storeBtn) storeBtn.onclick = armedClick(window.fccClosingClick(store), armMs);
+    if (noBtn) noBtn.onclick = window.fccClosingClick(no);
     // The hint says what Enter does on the button that has the focus (Group 50
     // review: "Enter cancels" stayed up with the focus on Continue Anyway).
     const hintEl = ov.querySelector('.fcc-apc-hint');

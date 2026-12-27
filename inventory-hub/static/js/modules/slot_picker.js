@@ -1012,10 +1012,14 @@
         // Delegated on the root, so a re-render (setContent) keeps them.
         const onClick = (e) => {
             if (s.settled) return;
+            // A press here closes the picker, or draws something else under the pointer, which
+            // took the second press of a double click: one on Back or Retry picked a slot.
+            const shield = () => { if (e.detail && window.fccShieldNextPress) window.fccShieldNextPress(); };
             const act = e.target.closest && e.target.closest('[data-sp-act]');
             if (act) {
                 e.preventDefault();
                 const a = act.getAttribute('data-sp-act');
+                if (a !== 'help') shield();
                 if (a === 'cancel') _finish(s, null);
                 else if (a === 'retry') _load(s);
                 else if (a === 'feeds') _editFeeds(s);
@@ -1029,11 +1033,12 @@
                 // Armed (62.3), but never against a click the keyboard made (a Space,
                 // `detail` 0): it is no double click's second press (the review of Group 62).
                 if (key !== 'back' && e.detail !== 0 && s.choiceArmedAt && Date.now() < s.choiceArmedAt) return;
+                shield();
                 _choose(s, key);
                 return;
             }
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');
-            if (tile) _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click');
+            if (tile && _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click') !== 'refused') shield();
         };
         const onFocus = (e) => {
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');
