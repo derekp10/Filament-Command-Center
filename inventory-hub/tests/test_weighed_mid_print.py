@@ -783,6 +783,92 @@ def test_the_rest_of_a_run_out_gets_its_card_when_another_spool_waited(printing,
         "and FCC couldn't tell how much of it the scale counted: left as set on the card."] if why == "held" else [])
 
 
+def _waiting(p, monkeypatch, why, *sids):
+    """A cancelled print's card after its first Apply: #42's record had 5 g of its 30.08 g and is charged those,
+    and the rows of `sids` wait, held or with a write that failed."""
+    p.spool(42)["used_weight"] = 995.0
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    _end(p.at("13:14").tick("PRINTING", 0.42), "STOPPED")
+    real = print_deduct.spoolman_api.update_spool
+    for sid in sids if why == "held" else ():
+        p.at("15:05").weigh(sid, 1000.0 - p.used(sid))
+    if why != "held":
+        monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", lambda sid, data, *a, **k: (
+            False if int(sid) in sids else real(sid, data, *a, **k)))
+    out = _post(p.at("15:10"))
+    monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", real)
+    assert [r["sid"] for r in p.card["spools"]] == list(sids) and (p.used(42), p.rest) == (1000.0, None), out
+    p.log.clear()
+    return p
+
+
+WAITED = pytest.mark.parametrize("why", ["held", "a write failed"])
+
+
+@WAITED
+@pytest.mark.parametrize("typed, rest", [({229: 54.2}, 25.08), ({229: 79.28}, None), ({229: 64.2}, 15.08),
+                                         ({229: 90.0}, None), ({229: 40.0}, 25.08)])
+def test_the_rest_of_a_run_out_typed_for_the_spool_that_waited(printing, monkeypatch, why, typed, rest):
+    """FCC said that 25.08 g of #42's share didn't fit, so the person types them for #229, whose row waited: the
+    whole print was charged, and a new card asked for those grams once more."""
+    p = _waiting(printing, monkeypatch, why, 229)
+    out = _post(p.at("15:12"), typed=typed)
+    assert p.used(229) == 10.0 + typed[229] and p.card is None, out
+    assert (p.rest or {}).get("unresolved_usage") == (rest and {"4": rest}), (p.rest, out)
+    assert out.get("shortfall_card_g") == rest, out
+    if rest is None:
+        assert not [m for _c, m, _h in p.log if "couldn't be charged" in m or "wasn't charged" in m], p.log
+
+
+@WAITED
+@pytest.mark.parametrize("typed, rest", [({229: 79.28, 243: 50.24}, None), ({229: 54.2, 243: 100.4}, None),
+                                         ({229: 79.28, 243: 100.4}, None), ({229: 54.2, 243: 75.32}, 25.08)])
+def test_and_beside_another_row_typed_otherwise(printing, monkeypatch, why, typed, rest):
+    p = _waiting(printing, monkeypatch, why, 229, 243)
+    out = _post(p.at("15:12"), typed=typed)
+    assert (p.used(229), p.used(243)) == (10.0 + typed[229], round(100.0 + typed[243], 2)) and p.card is None, out
+    assert (p.rest or {}).get("unresolved_usage") == (rest and {"4": rest}), (p.rest, out)
+
+
+def test_a_waiting_row_typed_higher_and_held_again_keeps_the_rest(printing, monkeypatch):
+    """Until that spool is charged, those grams went to nobody."""
+    p = _waiting(printing, monkeypatch, "held", 229)
+    p.at("15:11").weigh(229, 980.0)
+    out = _post(p.at("15:12"), typed={229: 79.28})
+    assert out["held"] and p.used(229) == 20.0, out
+    assert p.card["left_by_head"] == {"4": {"grams": 25.08, "spools": [[42, "RCOI-5"]]}}
+    out = _post(p.at("15:14"), typed={229: 79.28})
+    assert (p.used(229), p.card, p.rest) == (99.28, None, None), out
+
+
+@WAITED
+def test_a_waiting_card_that_is_discarded_still_asks_about_the_rest(printing, monkeypatch, why):
+    """Discard is how a person settles a spool the scale has: the log said "no weight deducted", though the first
+    Apply had charged 102.22 g, and nothing asked about the 25.08 g #42 couldn't take."""
+    p = _waiting(printing, monkeypatch, why, 229)
+    out = app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={
+        "printer_name": INDX, "job_id": str(JOB)}).get_json()
+    assert out == {"status": "dismissed", "charged_before_g": 102.22,
+                   "shortfall_card": f"{JOB}#shortfall", "shortfall_card_g": 25.08}
+    assert p.card is None and p.used(229) == 10.0 and p.rest["unresolved_usage"] == {"4": 25.08}
+    assert (p.ledger["grams"], p.ledger["dismissed"], p.ledger["shortfall"]) == (102.22, True, 25.08)
+    first, second = [_shown(m) for _c, m, _h in p.log]
+    assert first == (f"🚫 Dismissed cancel-deduct review for {INDX} (job {JOB}): nothing more was deducted. An earlier "
+                     "Apply had charged 102.22g.")
+    assert second == (f"⚠️ {INDX}: 25.08g of '{FILE}' couldn't be charged to the spool(s) picked (#42 Acme PETG "
+                      "(White)'s record hit 0 g on RCOI-5) — pick another in 🛑 Review, or Discard.")
+
+
+def test_a_card_nobody_applied_is_discarded_as_before(printing):
+    _end(printing.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    out = app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={
+        "printer_name": INDX, "job_id": str(JOB)}).get_json()
+    assert out == {"status": "dismissed"} and printing.rest is None
+    assert [m for _c, m, _h in printing.log][-1] == (
+        f"🚫 Dismissed cancel-deduct review for {INDX} (job {JOB}) — no weight deducted.")
+
+
 @pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
 @pytest.mark.parametrize("then", ["left alone", "typed again"])
 def test_one_whose_weight_was_typed_on_spoolmans_page_is_held_once_too(printing, end, then):

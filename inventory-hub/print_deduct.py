@@ -3765,7 +3765,8 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
         r["prefill"] = 0.0 if info.get("stamp") else grams
     # A card with no print-end read: FCC saw the print end all the same.
     for r in rows or []:
-        info = _weighed_once_over(r.get('sid'), r.get('toolhead'), (began or {}).get("over")) if end_at is None else None
+        over = (began or {}).get("over") if end_at is None else None
+        info = _weighed_once_over(r.get('sid'), r.get('toolhead'), over)
         if info is not None:
             r["weighed"] = {"words": _weighed_words(info, round(float(r.get('grams') or 0), 2)), "known_order": True,
                             "stamp_at": info["stamp"].get("at")}
@@ -7366,13 +7367,78 @@ def _card_leftover(rec, applied, asked=None):
     return left, drained
 
 
-def _with_earlier_rest(rec, left, drained):
+def _with_earlier_rest(rec, left, drained, over=None, missing=None):
     """_card_leftover's answer for this Apply, with what earlier Applies of the card left (`left_by_head`)
-    while one of its spools was held or its write failed: its last Apply opens the card for them all."""
-    for line, was in (rec.get("left_by_head") or {}).items():
-        left[line] = round(left.get(line, 0.0) + float(was.get("grams") or 0), 2)
-        drained[line] = [tuple(s) for s in was.get("spools") or []] + drained.get(line, [])
+    while one of its spools was held or its write failed: its last Apply opens the card for them all.
+    `over` ({line: grams}, _typed_over): grams typed for a spool above its row's own are those, its own
+    head's first; the card asked for them again. `missing`: what the print still misses, never more than that."""
+    earlier = {line: float(was.get("grams") or 0) for line, was in (rec.get("left_by_head") or {}).items()}
+    over = dict(over or {})
+    for own in (True, False):
+        for line in earlier:
+            for typed in over:
+                if (typed == line) is own:
+                    g = min(earlier[line], over[typed])
+                    earlier[line], over[typed] = earlier[line] - g, over[typed] - g
+    extra = 0.0 if missing is None else max(0.0, sum(earlier.values()) + sum(left.values()) - missing)
+    for line, g in earlier.items():
+        g, extra = max(0.0, g - extra), max(0.0, extra - g)
+        if g > 0.05:
+            left[line] = round(left.get(line, 0.0) + g, 2)
+            drained[line] = [tuple(s) for s in rec["left_by_head"][line].get("spools") or []] + drained.get(line, [])
     return left, drained
+
+
+def _typed_over(over, charges, waiting):
+    """{line: grams} of what an Apply typed above its card's figures (`over`, _rows_left_off), for the rows whose
+    spool was charged: not one of `waiting`, whose write failed or that was held."""
+    went, out = {}, {}
+    for c in charges if isinstance(charges, list) else []:
+        if isinstance(c, dict) and c.get("row") is not None:
+            went.setdefault(str(c["row"]), set()).add(str(c.get("sid")))
+    waiting = {str(s) for s in waiting}
+    for e in over or []:
+        if not went.get(str(e.get("sid")), {str(e.get("sid"))}) & waiting:
+            out[e.get("line")] = out.get(e.get("line"), 0.0) + float(e.get("grams") or 0)
+    return out
+
+
+def _open_rest_card(printer, job_id, rec, left, drained):
+    """43.2: what the spools picked on a review couldn't take (`left`, `drained`: _card_leftover), on an
+    uncharged-grams card of its own once that review is settled, so it can be picked again. Stashed before the
+    ledger write, like the deducts. The card; None for less than such a card's least, or when FCC couldn't
+    write it, which is said."""
+    if not left or sum(left.values()) < max(0.05, _shortfall_review_min_g()):
+        return None
+    # Round 2 (R3): every spool a head's line emptied, not only its last.
+    gone = [{"sid": sid, "position": line, "toolhead": th, "remaining": 0.0, "grams": 0.0}
+            for line, spools in drained.items() for sid, th in spools]
+    try:
+        return _stash_shortfall_review(
+            printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
+            uncharged=left, details=gone, heads=rec.get("heads_at_end") or [], picked=True,
+            **_given(heads_source=rec.get("heads_source"),
+                     heads_read_at=rec.get("heads_read_at"),
+                     # Group 65 fix review 4 (RY1): the card's lost contact, kept,
+                     # and (fix review 5, RZ1) what FCC saw each head print by then.
+                     lost_contact=rec.get("lost_contact") or None,
+                     seen_by_head=rec.get("seen_by_head") or None,
+                     on_since=rec.get("on_since") or None))
+    except Exception as e:
+        state.add_log_entry(
+            f"❌ {printer}: couldn't open a review card for the grams the picked spools "
+            f"couldn't take ({_esc(e)}) — weigh the spools to true up.", "ERROR", "ff4444")
+        return None
+
+
+def _say_rest_card(printer, rec, card):
+    """The Activity Log line of _open_rest_card's card."""
+    state.add_log_entry(
+        f"⚠️ {printer}: {card['total_grams']:.2f}g of '{_esc(rec.get('filename'))}' couldn't "
+        f"be charged to the spool(s) picked "
+        f"({_named(_shortfall_reasons(card), card.get('spool_names'))}) — pick another "
+        f"in 🛑 Review, or Discard.", "WARNING", "ffaa00",
+        meta={"type": "cancel_deduct_pending", "printer_name": printer, "job_id": card["job_id"]})
 
 
 def _note_drained(card, drained):
@@ -8412,7 +8478,8 @@ def api_cancel_deduct_confirm():
                 if carried > 0.005:
                     retry_rec["clamped_g"] = carried
                 left, drained = _with_earlier_rest(
-                    rec, *_card_leftover(dict(done, unresolved_usage={}), applied, asked))
+                    rec, *_card_leftover(dict(done, unresolved_usage={}), applied, asked),
+                    over=_typed_over(rows_over, data.get('charges'), failed_sids))
                 if left:
                     retry_rec["left_by_head"] = {line: {"grams": g, "spools": drained.get(line) or []}
                                                  for line, g in left.items()}
@@ -8526,28 +8593,12 @@ def api_cancel_deduct_confirm():
         # near-empty pick, archived or not) go to a new uncharged-grams card, so
         # they can be picked again. Heads nobody picked stay as their card said:
         # logged as uncharged. Stashed before the ledger write, like the deducts.
-        residue, drained = _with_earlier_rest(
-            rec, *_card_leftover(dict(rec, unresolved_usage={}), applied, asked))
-        if residue and sum(residue.values()) >= max(0.05, _shortfall_review_min_g()):
-            # Round 2 (R3): every spool a head's line emptied, not only its last.
-            gone = [{"sid": sid, "position": line, "toolhead": th, "remaining": 0.0, "grams": 0.0}
-                    for line, spools in drained.items() for sid, th in spools]
-            try:
-                residue_card = _stash_shortfall_review(
-                    printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
-                    uncharged=residue, details=gone, heads=rec.get("heads_at_end") or [],
-                    picked=True,
-                    **_given(heads_source=rec.get("heads_source"),
-                             heads_read_at=rec.get("heads_read_at"),
-                             # Group 65 fix review 4 (RY1): the card's lost contact, kept,
-                             # and (fix review 5, RZ1) what FCC saw each head print by then.
-                             lost_contact=rec.get("lost_contact") or None,
-                             seen_by_head=rec.get("seen_by_head") or None,
-                             on_since=rec.get("on_since") or None))
-            except Exception as e:
-                state.add_log_entry(
-                    f"❌ {printer}: couldn't open a review card for the grams the picked spools "
-                    f"couldn't take ({_esc(e)}) — weigh the spools to true up.", "ERROR", "ff4444")
+        on_purpose = taken_off + _weighed_rows_left(weighed_rows, rec_rows, asked, _charged_row_sids(charges, asked))
+        missing = (requested_total - applied_total - float(rec.get("weighed_left_g") or 0)
+                   - _left_in_ask(on_purpose, requested_keys))
+        residue_card = _open_rest_card(printer, job_id, rec, *_with_earlier_rest(
+            rec, *_card_leftover(dict(rec, unresolved_usage={}), applied, asked),
+            over=_typed_over(rows_over, data.get('charges'), ()), missing=missing))
     shortfall = None
     if requested_total is not None:
         # What the job asked that no spool took: a tool left unpicked, or a clamp
@@ -8597,13 +8648,7 @@ def api_cancel_deduct_confirm():
             resp["shortfall_card"] = residue_card["job_id"]
             # Group 64 fix review 3 (TP8): the new card's own grams, for the page's words.
             resp["shortfall_card_g"] = residue_card["total_grams"]
-            state.add_log_entry(
-                f"⚠️ {printer}: {residue_card['total_grams']:.2f}g of '{_esc(rec.get('filename'))}' couldn't "
-                f"be charged to the spool(s) picked "
-                f"({_named(_shortfall_reasons(residue_card), residue_card.get('spool_names'))}) — pick another "
-                f"in 🛑 Review, or Discard.", "WARNING", "ffaa00",
-                meta={"type": "cancel_deduct_pending", "printer_name": printer,
-                      "job_id": residue_card["job_id"]})
+            _say_rest_card(printer, rec, residue_card)
         # Round 2 (R2): the grams no spool took, per head with the spools FCC saw
         # there (Derek: "a note about xx grams not being deducted from Spool X or
         # spool Y"); the heads nobody placed are said even beside a new card.
@@ -8849,7 +8894,9 @@ def _low_stock_after_review(applied, printer, job_id):
 def api_cancel_deduct_dismiss():
     """Dismiss a pending cancel review without deducting. Body:
     {printer_name, job_id}. Records the ledger (so it can't re-surface) and pops
-    the pending record."""
+    the pending record. A card an earlier Apply kept says what that charged
+    (`charged_before_g`), and what its spools couldn't take gets its own card
+    (_open_rest_card), as from its last Apply."""
     data = request.json or {}
     printer = data.get('printer_name')
     job_id = data.get('job_id')
@@ -8860,9 +8907,12 @@ def api_cancel_deduct_dismiss():
         return jsonify({"status": "already_handled"})
     # A retried or kept card may already have charged part of the job (43.2):
     # the entry records that, not 0.
+    before, card = round(float(rec.get('applied_g') or 0), 2), None
+    if rec.get("kind") != "shortfall" and not print_deduct_ledger._is_blank_job(job_id):
+        card = _open_rest_card(printer, job_id, rec, *_with_earlier_rest(rec, {}, {}))
     print_deduct_ledger.record_deduct(
         printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
-        grams=round(float(rec.get('applied_g') or 0), 2), dismissed=True)
+        grams=before, dismissed=True, **_given(shortfall=card and card["total_grams"]))
     if rec.get("kind") == "shortfall":
         state.add_log_entry(
             f"🚫 Dismissed the uncharged-grams review for {printer} (job {rec.get('shortfall_of')}): "
@@ -8871,5 +8921,11 @@ def api_cancel_deduct_dismiss():
     else:
         state.add_log_entry(
             f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}) — "
-            f"no weight deducted.", "INFO")
-    return jsonify({"status": "dismissed"})
+            f"no weight deducted." if before <= 0 else
+            f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}): nothing more was deducted. An "
+            f"earlier Apply had charged {before:.2f}g.", "INFO")
+        if card:
+            _say_rest_card(printer, rec, card)
+    return jsonify({"status": "dismissed", **_given(
+        charged_before_g=before if before > 0 and rec.get("kind") != "shortfall" else None,
+        shortfall_card=card and card["job_id"], shortfall_card_g=card and card["total_grams"])})

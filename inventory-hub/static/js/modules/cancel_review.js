@@ -3174,12 +3174,20 @@
                     });
                     const d = await r.json();
                     if (d.status === 'dismissed' || d.status === 'already_handled') {
-                        const words = d.status === 'dismissed' ? 'Review discarded (no deduct).' : 'Already handled elsewhere.';
-                        toast(words, 'info');
+                        // An earlier Apply of a card that waited had charged some of it, and what its
+                        // spools couldn't take gets a card of its own now, as from its last Apply.
+                        const before = Number(d.charged_before_g) || 0;
+                        const words = d.status !== 'dismissed' ? 'Already handled elsewhere.'
+                            : (before > 0 ? `Review discarded: nothing more was charged (${fmtG(before)}g were, by an earlier Apply).`
+                                : 'Review discarded (no deduct).')
+                              + (d.shortfall_card ? ` ${fmtG(d.shortfall_card_g)}g couldn't be charged to the spool picked then — `
+                                  + 'they\'re on a new card: pick another spool, or Discard.' : '');
+                        if (d.shortfall_card) toast(words, 'warning', 7000); else toast(words, 'info');
                         // Group 64 fix review: the next card slides up under the pointer
                         // here too, as after Confirm (R1).
                         if (window.fccShieldNextPress) window.fccShieldNextPress();
                         card.remove(); updateCount(); refreshBadge();
+                        if (d.shortfall_card) await showNewCard(printer, d.shortfall_card);
                         if (body.querySelector('.fcc-cr-card')) sayOnPanel(words);     // PI1
                         closeIfEmpty();
                     } else {

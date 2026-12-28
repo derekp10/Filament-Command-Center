@@ -463,6 +463,41 @@ def test_a_discard_shields_the_press_behind_it_too(tmp_path):
     assert res["gone"] is True and res["shields"] == 1, res
 
 
+DISCARD_REST_JS = r"""
+const __base5 = window.__respond;
+window.__respond = (url, method, body) => {
+    if (!url.startsWith('/api/cancel_deduct/dismiss')) return __base5(url, method, body);
+    D.pending = D.pending.filter((r) => r.job_id !== 'a').concat(D.rest ? [D.rest] : []);
+    return { body: D.dismiss };
+};
+const btn = cardOf('a').querySelector('.fcc-cr-discard');
+btn.click();
+await settle(750);
+btn.click();
+await settle(120);
+return { toasts: __rec.toasts, gone: !cardOf('a'), fresh: !!cardOf('a#shortfall') };
+"""
+
+
+@pytest.mark.parametrize("rest", [True, False])
+def test_a_discard_says_what_an_earlier_apply_did(tmp_path, rest):
+    """A card that waited for one of its spools had charged the others, and the page said "no deduct"; what they
+    couldn't take gets a card of its own, shown in the same panel."""
+    card = _base("a", "partial", total_grams=3.6, spools=[_row(300, 3.6, toolhead="HEAD-2", position=1)],
+                 heads_at_end=[{"toolhead": "HEAD-2", "position": 1, "sid": 300, "sids": [300]}])
+    new = _base("a#shortfall", "shortfall", rev=0, total_grams=25.08, unresolved_usage={"0": 25.08},
+                shortfall_causes={"0": {"why": "ran_out", "sid": 200, "toolhead": "HEAD-1", "archived": True}},
+                heads_at_end=[{"toolhead": "HEAD-1", "position": 0, "sid": 200, "archived": True}])
+    answer = {"status": "dismissed", "charged_before_g": 102.22,
+              **({"shortfall_card": "a#shortfall", "shortfall_card_g": 25.08} if rest else {})}
+    res = run(tmp_path, RESPOND_JS + DISCARD_REST_JS,
+              {"pending": [card], "spools": SPOOLS, "dismiss": answer, "rest": new if rest else None})
+    said = "Review discarded: nothing more was charged (102.22g were, by an earlier Apply)."
+    more = " 25.08g couldn't be charged to the spool picked then — they're on a new card: pick another spool, or Discard."
+    assert [(t["type"], t["msg"]) for t in res["toasts"]] == [("warning", said + more) if rest else ("info", said)], res
+    assert res["gone"] is True and res["fresh"] is rest, res
+
+
 HELD_JS = r"""
 const c = cardOf('h');
 c.querySelector('.fcc-cr-confirm').click();
