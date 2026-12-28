@@ -1130,6 +1130,8 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
                             "ended": info.get("ended"), "weighed_at": stamp.get("at"),
                             "weighed_on": stamp.get("how"), "known_order": bool(stamp),
                             "words": _weighed_words(info, own_g) + more_words}
+            if info.get("midway"):
+                causes[line]["during"] = True       # weighed while it printed (_weighed_midway)
             if more_words and rest > 0.05:
                 causes[line]["to_none_g"] = rest
             prefill[line] = 0.0 if stamp else round(own_g, 2)
@@ -2210,8 +2212,17 @@ def _unchanged_heads(usage_map, heads, start_spools, changed=()):
 
 def _changed_midway(unchanged, swap_log, began, end_at, start_spools=None):
     """Why FCC still asks about a print with an answered change, for its heads that never changed
-    (_unchanged_heads): a spool weighed, or whose weight changed, while it printed. None when
-    none was."""
+    (_weighed_midway). None when it needn't."""
+    return next((info["why"] for info in _weighed_midway(unchanged, swap_log, began, end_at, start_spools).values()),
+                None)
+
+
+def _weighed_midway(unchanged, swap_log, began, end_at, start_spools=None):
+    """{position: info} for each head that never changed (_unchanged_heads) whose spool FCC weighed,
+    or whose weight changed, while it printed: FCC can't tell how much of its grams the scale
+    counted. `info` is Decision 1's, marked `midway`. (One weighed at a stop FCC saw is no such
+    head: the print's end put a swap from it to itself there, print_monitor._swaps_at_end.)"""
+    out = {}
     for pos, th, sid in unchanged:
         stretch = _whole_print(swap_log, began, pos, sid, start_spools)
         used = (_spool_read(sid) or {}).get('used_weight') if stretch["on_used"] is not None else None
@@ -2219,8 +2230,8 @@ def _changed_midway(unchanged, swap_log, began, end_at, start_spools=None):
             stretch["on_used"] = None
         info = _cant_place(sid, th, stretch, float(used or 0), end_at)
         if info is not None:
-            return info["why"]
-    return None
+            out.setdefault(pos, dict(info, toolhead=th, midway=True))
+    return out
 
 
 def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
@@ -2231,9 +2242,14 @@ def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
     had = (began.get('used') or {}).get(str(pos)) or {}
     had = had if str(had.get('sid')) == str(sid) else {}
     at = [began.get('at')] + [ev.get('print_at') for ev in swap_log or [] if isinstance(ev, dict)]
-    return dict(_stretch({}, None, None, _loose(sid, pos, None, None, swap_log, start_spools)),
-                print_at=min((float(t) for t in at if t is not None), default=None),
-                on_used=had.get('used'), on_used_at=had.get('at'))
+    whole = dict(_stretch({}, None, None, _loose(sid, pos, None, None, swap_log, start_spools)),
+                 print_at=min((float(t) for t in at if t is not None), default=None),
+                 on_used=had.get('used'), on_used_at=had.get('at'))
+    start = _start_map(start_spools)
+    if had.get('at') is not None and start and start.get(pos) is None:
+        # The head was empty as the print began, and FCC put it there then.
+        whole.update(on_at=float(had['at']), loose=_loose(sid, pos, None, None, swap_log, None))
+    return whole
 
 
 def _row_stretches(row, swap_log, began=None, start_spools=None):
@@ -3432,6 +3448,10 @@ def _after_words(source):
 def _weighed_words(info, grams):
     """What a held spool's line and log line say (Decision 1), the person's words."""
     sid, head = info.get('sid'), info.get('toolhead') or "its head"
+    if info.get('midway'):
+        why = info['why']
+        return (f"{why}'s {grams:.2f} g" if why.endswith("counted this print") else
+                f"{why}, and FCC can't tell how much of this print's {grams:.2f} g the scale counted")
     ended = f" (at {_clock(info['ended'])})" if info.get('ended') else ""
     # Group 72: a spool that came off its head at an answered swap, and changed after that.
     after = "after it came off" if info.get('left') else _after_words(info.get('source'))
@@ -4593,6 +4613,7 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         except Exception:
             changed = set()  # detection is best-effort; fall through to auto-apply
     plan = asks = None
+    midway = {}
     began = end_heads.get("began") if isinstance(end_heads, dict) else None
     if changed:
         # Group 72: every change answered at the change, and nothing that speaks against the
@@ -4605,24 +4626,26 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
             state.logger.warning(f"🔁 {printer_name}: couldn't work out job {job_id}'s answered split ({e}); "
                                  f"its review asks.")
         if plan is None:
-            asks = asks if any(ev.get('asked') for ev in swap_log or [] if isinstance(ev, dict)) else None
+            # A change nobody answered is all the reason its card needs.
+            asks = asks if _answered(swap_log) or all(_same_spool(ev) for ev in swap_log or []) else None
         else:
-            state.logger.info(f"✂️ {printer_name}: job {job_id}'s changes were all answered, so no review: "
+            state.logger.info(f"✂️ {printer_name}: job {job_id} is split where its spools changed, with no review: "
                               + "; ".join(f"T{pos} " + ", ".join(
                                   f"#{part['sid']} {_stretch_grams(part['stretches']):.2f}g" for part in parts)
                                   for pos, parts in plan.items()))
     elif began:
-        # "FCC had it wrong" leaves no change, but the print would have asked without the answer: a
-        # spool weighed while it printed still asks. With no print-end read, the spools on the heads
-        # now, which it would charge.
+        # No head changed: a spool weighed while it printed is held below, as one weighed since the
+        # end is, and the others are charged. With no print-end read, the spools on the heads now,
+        # which it would charge. (An empty head's grams, or two spools', go on the card anyway.)
         try:
             on_now = heads if heads is not None else _capture_print_heads(printer_name, fb_url)
-            asks = _changed_midway(_unchanged_heads(usage_map, on_now, start_spools), swap_log, began,
-                                   _end_epoch(end_heads), start_spools)
+            alone = {_norm_pos(h.get('position')) for h in on_now or [] if len(_head_sids(h)) == 1}
+            midway = _weighed_midway([on for on in _unchanged_heads(usage_map, on_now, start_spools)
+                                      if on[0] in alone], swap_log, began, _end_epoch(end_heads), start_spools)
         except Exception as e:
             state.logger.warning(f"🔁 {printer_name}: couldn't check job {job_id}'s spools for a weighing "
                                  f"during it ({e}); charged as any print.")
-    if plan is None and (changed or asks):
+    if plan is None and changed:
         # Outside the best-effort try (Group 56 review, round 4): a review that
         # can't be written raised into it and fell through to the full-footer
         # auto-apply, the very mis-attribution 22.3 routes away from. Now it
@@ -4651,6 +4674,8 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         # since the read: held here, as Decision 1 holds a spool weighed after the end.
         for pos, info in _weighed_unseen(heads, usage_map, unseen, swap_cums.get(seen_point)).items():
             weighed.setdefault(pos, info)
+    for pos, info in midway.items():
+        weighed.setdefault(pos, info)
     if weighed:
         # Only a head this print used has grams to hold. A split head's spools are each
         # checked as they are charged (_part_now).
@@ -5038,10 +5063,19 @@ def _carry_uncharged(record, unresolved, printer_name, fb_url, active_locs=None,
     return _uncharged_tail(unresolved)
 
 
-def _still_asks(because, names=None):
-    """The end of a review's line for a print with an answered change (Group 72)."""
-    return (f" You answered at a change during this print, but FCC still asks: {_named(_esc(because), names)}."
-            if because else "")
+def _answered(swap_log):
+    """Whether a person answered at one of these swaps. One FCC put down itself, for a spool
+    weighed at a stop, was asked of nobody (print_monitor._swaps_at_end)."""
+    return any(ev.get('asked') and not ev.get('noticed') for ev in swap_log or [] if isinstance(ev, dict))
+
+
+def _still_asks(because, names=None, unanswered=None):
+    """The end of a review's line for a print with an answered change (Group 72), or for one
+    nobody was asked about (`unanswered`), whose spool was weighed while it printed."""
+    if not because:
+        return ""
+    lead = "FCC asks because" if unanswered else "You answered at a change during this print, but FCC still asks:"
+    return f" {lead} {_named(_esc(because), names)}."
 
 
 def _changed_heads_words(changed_positions, rows, heads=None):
@@ -5276,6 +5310,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                 # Scope B: a head whose spool changed during the print, which the
                 # split doesn't cover, is a set of every spool it had.
                 "sets": _held_sets(unresolved, heads, held)}
+    unanswered = bool(asks_because) and not _answered(swap_log) or None
     if not rows:
         # The replacement isn't bound right now — still recoverable via no_spool.
         # (Shouldn't usually reach here: a flagged position has a bound end spool.)
@@ -5291,11 +5326,12 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                          # and (fix review 5, RZ1 / RZ3) what its Apply holds by.
                          lost_contact=lost_contact, seen_by_head=seen_by_head or None,
                          swap_left_unseen=_swap_left_unseen(swap_log) or None,
-                         asks_because=asks_because))
+                         asks_because=asks_because, asks_unanswered=unanswered))
         return _stash_unresolved_review(printer_name, filename, job_id, 1.0,
                                         usage_map=usage_map, no_spool=True,
                                         **_given(notes={str(p): _mmu_shared_note(h) for p, h in mmu.items()} or None,
-                                                 mmu_shared=mmu or None, asks_because=asks_because))
+                                                 mmu_shared=mmu or None, asks_because=asks_because,
+                                                 asks_unanswered=unanswered))
     left_at = _swap_left_at(swap_log)
     if heads is not None:
         # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
@@ -5349,7 +5385,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
         if seen_by_head:
             record["seen_by_head"] = seen_by_head  # Group 65 fix review 5 (RZ1)
     if asks_because:
-        record["asks_because"] = asks_because
+        record.update(_given(asks_because=asks_because, asks_unanswered=unanswered))
     if heads is not None:
         # D1: one read of the heads right before the stash; a row whose head holds
         # another spool now keeps its print-end spool and says so.
@@ -5380,7 +5416,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
             f"review the grams")
     state.add_log_entry(
         f"{lead}: {total:.2f}g across {len(rows)} spool(s){uncharged}."
-        f"{_still_asks(asks_because, record.get('spool_names'))}",
+        f"{_still_asks(asks_because, record.get('spool_names'), unanswered)}",
         "WARNING", rows[0]['color'],
         meta={"type": "cancel_deduct_pending",
               "printer_name": printer_name, "job_id": str(job_id)})
@@ -5558,7 +5594,8 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
                              notes=None, phrases=None, sets=None, swap_left_at=None, end_at_s=None,
                              mmu_shared=None, lost_contact=None, figures=None,
                              start_spools=None, swap_log=None, end_at_source=None, end_back_at_s=None,
-                             path_g=None, seen_by_head=None, swap_left_unseen=None, asks_because=None):
+                             path_g=None, seen_by_head=None, swap_left_unseen=None, asks_because=None,
+                             asks_unanswered=None):
     """Stash a persistent, RECOVERABLE review for a print whose usage couldn't be
     finalized — INSTEAD of writing a destructive terminal grams=0 ledger entry that
     would permanently block recovery (the 2026-06-13 silent-loss bug). Two kinds:
@@ -5718,8 +5755,8 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
         if seen_by_head:
             record["seen_by_head"] = seen_by_head     # Group 65 fix review 5 (RZ1)
     if asks_because:
-        record["asks_because"] = asks_because
-    msg += _still_asks(asks_because, _name_spools_on(record))
+        record.update(_given(asks_because=asks_because, asks_unanswered=asks_unanswered))
+    msg += _still_asks(asks_because, _name_spools_on(record), asks_unanswered)
     cancel_review_store.add_pending(record)
     state.add_log_entry(msg, "WARNING", "ffaa00",
                         meta={"type": "cancel_deduct_pending",
@@ -6206,6 +6243,7 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
             mapping, start_spools, swap_log, swap_cums=swap_cums,
             # Decision 1: only a print-end read says how much each spool had used then.
             end_at=_end_epoch(end_heads) if mapping[1] != "late" else None, **kept,
+            **_given(began=end_heads.get("began") if isinstance(end_heads, dict) else None),
             # Group 65 fix review 4 (AY2): a job change's review is said as one, whatever its read.
             **_given(replaced=True if replaced else None))
 
@@ -6337,7 +6375,7 @@ def _figures_for_unmeasured(printer_name, filename, job_id, fb_url):
 def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_fraction, fb_url,
                                     ambiguous, usage_map, mapping, start_spools, swap_log,
                                     swap_cums=None, end_at=None, lost_contact=None, figures=None,
-                                    replaced=False):
+                                    replaced=False, began=None):
     """The cancel (or ambiguous) review from a read of the heads: the print-end
     read, or after a failed one the `late` read the start snapshot is checked
     against. Rows are the spools it names; each head FCC can't vouch for is a held
@@ -6350,7 +6388,11 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
     segment's grams, for the person to confirm (Derek's rule D1: a change during
     the print always asks). A swapped head FCC can't split, and one whose spool
     changed with no swap recorded, is a set: every spool it had, each with its own
-    grams box and nothing pre-filled (`unresolved_sets`)."""
+    grams box and nothing pre-filled (`unresolved_sets`).
+
+    `began` (print_monitor._began_with): what FCC kept of the print's start, so a row whose
+    spool was weighed, or changed weight, while it printed says so, on a head that never
+    changed too. The card keeps it, for a percentage typed later (_mark_rows_again)."""
     heads, source, read_at = mapping
     words = _heads_words(source)
     # Group 64.1: as the completion's review (a no-op after _compute_cancel_usage's
@@ -6398,7 +6440,8 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
                        seen_share=lambda r: _seen_share_on_head(r, r.get('sid'), reached_fraction,
                                                                 _seen_progress(lost_contact), figures,
                                                                 start_spools, swap_log),
-                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, start_spools=start_spools)
+                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
+                       start_spools=start_spools)
     total = round(sum(r['grams'] for r in rows) + sum(unresolved.values()), 2)
     record = {
         "printer_name": printer_name,
@@ -6417,6 +6460,8 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
         record["swap_left_unseen"] = _swap_left_unseen(swap_log)     # Group 65 fix review 5 (RZ3)
     if end_at is not None:
         record["end_at_s"] = end_at
+    if began:
+        record["began"] = began
     if source != "late":
         # D1: the late read IS a read now; any other is checked once more here.
         row_notes = _row_notes_after_end(printer_name, fb_url, heads, rows, words)
@@ -7329,7 +7374,7 @@ def _mark_rows_again(rec, rows, heads, swap_log, point=None):
                            # Group 65 fix review 4 (RY2): the share only for the spool FCC saw on the head.
                            seen_share=lambda r: _seen_share_on_head(r, r.get('sid'), point, seen, figures,
                                                                     rec.get("start_spools"), swap_log),
-                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log,
+                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=rec.get("began"),
                            start_spools=rec.get("start_spools"))
 
 
@@ -8100,7 +8145,8 @@ def api_cancel_deduct_confirm():
                                            if str(e.get("sid")) not in gone]
             retry_rec["applied_g"] = round(prior_g + sum(a['grams'] for a in applied), 2)
             if applied:
-                retry_rec.pop("asks_because", None)     # Group 72: it was asked, and answered
+                for key in ("asks_because", "asks_unanswered"):     # Group 72: it was asked, and answered
+                    retry_rec.pop(key, None)
             if rec.get("kind") == "shortfall":
                 # 43.2 — what the rows that did apply couldn't take stays on the
                 # card as lines, beside the rows still to retry; the card's total
@@ -8373,7 +8419,7 @@ def _weighed_lines_left(rec, lines):
         entry = {"line": str(line), "sid": cause.get("sid"), "grams": g,
                  "known_order": bool(cause.get("known_order"))}
         # Group 65 fix review 3 (RX2): a weighing while FCC couldn't see the print, said as one.
-        entry.update({k: True for k in ("unseen", "seen") if cause.get(k)})
+        entry.update({k: True for k in ("unseen", "seen", "during") if cause.get(k)})
         out.append(entry)
     return out
 
@@ -8397,10 +8443,11 @@ def _kept_card_words(total, kept_weighed):
         def _kind(line):
             if line.get("known_order"):
                 return "seen" if line.get("seen") else "known"
-            return "unseen" if line.get("unseen") else "unsure"
+            return next((k for k in ("unseen", "during") if line.get(k)), "unsure")
         kinds = (("known", "weighed after the print ended"),
                  ("seen", "weighed after FCC last saw the print"),
                  ("unsure", "whose weight changed after the print ended"),
+                 ("during", "whose weight changed during the print"),
                  ("unseen", "weighed while FCC couldn't see the print"))
         clauses = []
         for kind, said in kinds:

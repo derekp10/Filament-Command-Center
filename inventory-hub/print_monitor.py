@@ -569,7 +569,7 @@ def _edge_kwargs(start_spools=None, swap_log=None, heads_when=None, **more):
 
 def _on_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                     start_spools=None, swap_log=None, heads_when=None, park_heads=None,
-                    lost_contact=None):
+                    lost_contact=None, began=None):
     """Action taken when a cancel edge is detected. SLICE 5: compute the partial
     and stash it for preview-and-confirm (§9.7) — Derek reviews/nudges before it
     writes (automating the manual Connect-reading he does today). The detector
@@ -585,7 +585,8 @@ def _on_cancel_edge(printer_name, filename, job_id, progress, fb_url,
     fails stays queued. A record already there keeps its first heads read, and the
     review is computed with that one (_hold_end_heads). Group 64.3 (4): a cancel with no
     printing since an ATTENTION park (from the printer's prompt) takes the read made when
-    it first parked (`park_heads`), never one made after a spool was changed at the prompt."""
+    it first parked (`park_heads`), never one made after a spool was changed at the prompt.
+    `began` (_began_with) rides the heads read, as a completion's does."""
     # INSTANT ACK (2026-06-13): log the moment the STOPPED edge fires, BEFORE the
     # slow async gcode download+decode. On a slow XL .bgcode download the review
     # line is 30-60s out; without this the user faces silence and thinks nothing
@@ -614,6 +615,8 @@ def _on_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                                                              heads_when=heads_when)
             except Exception:
                 end_heads = None
+            if began:
+                end_heads = dict(end_heads or {}, began=began)
             rec, start_spools, swap_log, end_heads = _hold_end_heads(
                 rec, printer_name, filename, job_id, progress, "cancel", False,
                 start_spools, swap_log, end_heads)
@@ -638,7 +641,7 @@ def _on_cancel_edge(printer_name, filename, job_id, progress, fb_url,
 
 def _dispatch_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                           start_spools=None, swap_log=None, heads_when=None, park_heads=None,
-                          lost_contact=None):
+                          lost_contact=None, began=None):
     """Run the cancel-edge action OFF the heartbeat thread, so a slow gcode
     download never stalls the pulse. Synchronous when _CANCEL_DEDUCT_RUN_ASYNC
     is False (tests). Nothing runs while print-file downloads are off (Group 68.6,
@@ -647,7 +650,7 @@ def _dispatch_cancel_edge(printer_name, filename, job_id, progress, fb_url,
                       lost_contact=lost_contact):
         return
     extra = _edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
-                         lost_contact=lost_contact)
+                         lost_contact=lost_contact, began=began)
     if _CANCEL_DEDUCT_RUN_ASYNC:
         threading.Thread(
             target=_on_cancel_edge,
@@ -782,7 +785,7 @@ def _queued_completion(printer_name, job_id, filename=None):
 def _on_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
                        progress_unknown=False, unmeasured_reason="replaced",
                        start_spools=None, swap_log=None, heads_when=None, park_heads=None,
-                       lost_contact=None):
+                       lost_contact=None, began=None):
     """Action when a latched in-progress job reaches IDLE/READY WITHOUT our ever
     sampling the terminal STOPPED or FINISHED (2026-06-13): a fast cancel→restart
     that slipped the poll, or a PRINTING→offline→IDLE printer power-cycle. We
@@ -805,7 +808,8 @@ def _on_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
     edge, the print is claimed and queued before its heads read and its download,
     and a record already there keeps its first heads read (not a progress_unknown
     end, which reads and downloads nothing). Group 64.3 (4): an end with no printing
-    since an ATTENTION park (a hard reset out of the prompt) takes the park's read."""
+    since an ATTENTION park (a hard reset out of the prompt) takes the park's read.
+    `began` (_began_with) rides the heads read, as a completion's does."""
     # Group 65 fix review 3 (WX4): a completion FCC saw finish and queued (it stopped
     # before its reset latch was saved, and the next print was found after the restart)
     # stays the queue's, charged from the heads read at its end: a review stashed over it
@@ -865,6 +869,8 @@ def _on_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
                                                                  heads_when=heads_when)
                 except Exception:
                     end_heads = None
+                if began:
+                    end_heads = dict(end_heads or {}, began=began)
                 rec, start_spools, swap_log, end_heads = _hold_end_heads(
                     rec, printer_name, filename, job_id, progress, "cancel", True,
                     start_spools, swap_log, end_heads)
@@ -897,7 +903,7 @@ def _on_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
 def _dispatch_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
                              progress_unknown=False, unmeasured_reason="replaced",
                              start_spools=None, swap_log=None, heads_when=None, park_heads=None,
-                             lost_contact=None):
+                             lost_contact=None, began=None):
     """Run the ambiguous-edge action OFF the heartbeat thread (mirrors
     _dispatch_cancel_edge). Synchronous when _CANCEL_DEDUCT_RUN_ASYNC is False
     (tests). Nothing runs while print-file downloads are off (Group 68.6)."""
@@ -906,7 +912,7 @@ def _dispatch_ambiguous_edge(printer_name, filename, job_id, progress, fb_url,
         return
     kwargs = {"progress_unknown": progress_unknown, "unmeasured_reason": unmeasured_reason}
     kwargs.update(_edge_kwargs(start_spools, swap_log, heads_when, park_heads=park_heads,
-                               lost_contact=lost_contact))
+                               lost_contact=lost_contact, began=began))
     if _CANCEL_DEDUCT_RUN_ASYNC:
         threading.Thread(
             target=_on_ambiguous_edge,
@@ -1017,6 +1023,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     if not hidden:
                         entry['last_pause'] = went_on_from
                         entry.pop('unseen_run', None)
+                        if int(entry.get('misses') or 0) < _LOST_AFTER_MISSES:
+                            _keep_weighed_stop(entry, went_on_from)
                 _note_back_printing(entry, looked_at, went_on_from)
             unseen_start = _began_unseen(entry, looked_at)      # Group 72, for a print found now
             if job:
@@ -1063,7 +1071,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             # and swap log (pure reads, before they are popped below),
                             # so its review checks the heads against them.
                             'start_spools': print_deduct._validated_start_spools(entry, old_jid),
-                            'swap_log': print_deduct._validated_swap_log(entry, old_jid),
+                            'swap_log': _swaps_at_end(entry, old_jid),
+                            'began': _began_with(entry),
                             # Group 65.1 (1): FCC lost sight of it before the next job.
                             'lost_contact': _lost_contact_from(entry, cur),
                         }
@@ -1077,6 +1086,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     entry.pop('snapshot_job', None)
                     entry.pop('start_at', None)
                     entry.pop('start_used', None)
+                    entry.pop('moving_at', None)
                     # 22.3(b): and its mid-print swap history — a replacement job must
                     # never inherit the old job's swap_log (it's keyed to snapshot_job).
                     entry.pop('swap_log', None)
@@ -1107,6 +1117,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 prog = job.get('progress')
                 if isinstance(prog, (int, float)):
                     entry['progress'] = max(float(entry.get('progress', 0.0)), float(prog))
+                    if entry['progress'] >= _FIRST_SHARE:
+                        entry.setdefault('moving_at', looked_at if unseen_start is None else unseen_start)
                 # 22.3: flag a once-per-job start-spool snapshot — ONLY on a true
                 # PRINTING tick (a job first SEEN mid-pause/runout must not capture the
                 # post-swap mapping as 'start'). The snapshot_job!=jid clause makes it
@@ -1181,6 +1193,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         resumed = True
                         entry['last_pause'] = went_on_from
                         entry.pop('unseen_run', None)
+                        _keep_weighed_stop(entry, went_on_from)
             if cur in _PAUSED_CONDITION_STATES and entry.get('filename'):
                 # An ATTENTION park is noted below, in the branch that handles it.
                 _note_stop(entry, (job or {}).get('progress'), looked_at)
@@ -1381,7 +1394,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                      progress_unknown=progress_unknown,
                                      **_edge_kwargs(prev_job.get('start_spools'),
                                                     prev_job.get('swap_log'), "job_change",
-                                                    lost_contact=prev_job.get('lost_contact')))
+                                                    lost_contact=prev_job.get('lost_contact'),
+                                                    began=prev_job.get('began')))
         elif job_changed:
             # job_changed but nothing was latched to review (the previous job_id had
             # no PRINTING sample → no filename). Preserve the original INFO log.
@@ -1530,7 +1544,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 'began': _began_with(entry),        # Group 72
                 # 22.3(b): the ordered mid-print swap history rides along too (same
                 # snapshot_job guard via _validated_swap_log).
-                'swap_log': entry.get('swap_log'),
+                'swap_log': _swaps_at_end(entry, entry.get('job_id', '')),
                 # Group 64.3 (4): an end with no printing since the printer first parked
                 # at ATTENTION (a cancel from its prompt, after a filament loaded there
                 # with the printer BUSY too, or a reset out of it) names the spools read
@@ -1579,7 +1593,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             entry.get('pause_progress')),
                         'progress_sampled': 'progress' in entry,
                         'start_spools': print_deduct._validated_start_spools(entry, entry.get('job_id')),
-                        'swap_log': print_deduct._validated_swap_log(entry, entry.get('job_id')),
+                        'swap_log': _swaps_at_end(entry, entry.get('job_id')),
+                        'began': _began_with(entry),
                         'lost_contact': _lost_contact_from(entry, cur),
                     }
                     entry = _PRINT_TRACKER[printer_name] = _met_at_park(entry, pause_job, None)
@@ -1706,7 +1721,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                  park_change['progress'], fb_url,
                                  progress_unknown=not park_change.get('progress_sampled', False),
                                  **_edge_kwargs(park_change.get('start_spools'), park_change.get('swap_log'),
-                                                "job_change", lost_contact=park_change.get('lost_contact')))
+                                                "job_change", lost_contact=park_change.get('lost_contact'),
+                                                began=park_change.get('began')))
     if fire and other_end is not None:
         _say_other_end(printer_name, fire, other_end, cur)
     if fire:
@@ -1725,7 +1741,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
             # Hotfix 2026-11-11: the cancel and ambiguous reviews check the heads
             # read when the print ended against its start snapshot and swap log.
             snapshot = _edge_kwargs(print_deduct._validated_start_spools(fire, fire['job_id']),
-                                    print_deduct._validated_swap_log(fire, fire['job_id']))
+                                    print_deduct._validated_swap_log(fire, fire['job_id']),
+                                    began=fire.get('began'))
             if fire.get('park_heads') and not fire.get('lost_contact'):
                 # Group 65 review (OR5): across a stretch FCC couldn't see the printer, it
                 # can't tell whether the print resumed from the park (with that spool or
@@ -1793,23 +1810,32 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   last_pause       the pause the print last resumed from: a spool can't come off a moving
 #                    head, so one scanned after the resume came off there;
 #   unseen_run       FCC lost sight of the print since that pause: no cut to place.
+#   weighed_stops    the stops FCC weighed one of the print's spools at ({progress, at, back_at}): the
+#                    scale counted what it had printed by then, which the end puts down (_swaps_at_end);
+#   loaded           {position: {sid, used, at}}: the spool FCC put on a head that had none as the print
+#                    began, and what it had used then, so a weighing before that is no doubt.
 # `start_at`, when the print began as far as FCC can tell (its start snapshot's time, or
 # `start_unseen`, when FCC last saw the printer before a print it first saw some time after it
 # began: its card always asks), stands beside it on every print: a spool weighed after that,
 # while FCC had it on a head, may have been off it by then. And
 # `start_used`, {position: {sid, used, at}}: what each head's spool had used then, so a weight
-# changed while it was on the head shows (a change's own `to_used` says it for the new one).
+# changed while it was on the head shows (a change's own `to_used` says it for the new one). And
+# `moving_at`, when the print had printed its first share (_FIRST_SHARE): a spool weighed before
+# that, or whose reading was typed in while the printer heated, counted nothing of it.
 # Requests write these on threads of their own, so swap_log, start_spools and
 # pending_changes are replaced, never changed in place (a save or an edge may hold the old
 # one), and every change is under _PRINT_TRACKER_LOCK.
 # ---------------------------------------------------------------------------
 _ENDED_STATES = _CANCEL_TERMINAL_STATES | _COMPLETE_TERMINAL_STATES | _IDLE_READY_STATES
-_CHANGE_KEYS = ('pending_changes', 'print_answers', 'head_changed', 'answered_heads', 'last_pause', 'unseen_run')
+_CHANGE_KEYS = ('pending_changes', 'print_answers', 'head_changed', 'answered_heads', 'last_pause', 'unseen_run',
+                'weighed_stops', 'loaded')
 _CHANGE_ANSWERS = ('came_off', 'out_of_date', 'not_sure')
 # What of a change is its scan's own: the rest is the stop it was made at.
 _SCAN_KEYS = ('key', 'to_sid', 'spools', 'to_used', 'noted_at', 'said', 'instead_of')
 # A restart that kept FCC from looking for longer than this hid what the print did meanwhile.
 _UNSEEN_GAP_S = 120
+# How far a print is once it has printed something: a printer's figure goes by whole percents.
+_FIRST_SHARE = 0.01
 _LATCH_SAVE_LOCK = threading.Lock()
 _LATCH_RECOVERING = False      # a restart still reads the latch file (_recover_print_tracker_on_start)
 
@@ -1851,12 +1877,82 @@ def _start_used(spools, at):
 
 
 def _began_with(entry):
-    """For the charge of a finished print with an answered or a kept change: when it began, and
-    what each head's spool had used then ({at, used: `start_used`}), so a weight that changed on
-    a head since is found. None for any other print."""
-    if not entry.get('answered_heads'):
+    """For the end of a print: when it began, as far as a weighing is concerned (`moving_at`), and
+    what each head's spool had used then ({at, used: `start_used`}), so a weight that changed on a
+    head since is found. None for one FCC has no start of."""
+    if entry.get('start_at') is None:
         return None
-    return {'at': entry.get('start_at'), 'used': entry.get('start_used') or {}}
+    at = entry['start_at'] if 'start_unseen' in entry else entry.get('moving_at', entry['start_at'])
+    return {'at': at, 'used': dict(entry.get('loaded') or {}, **(entry.get('start_used') or {}))}
+
+
+def _weighed_at(stop, sid):
+    """FCC's weighing of `sid` while the print stood at `stop`, or None."""
+    stamp = weigh_stamps.weighed_after(sid, stop['at'])
+    return stamp if stamp and (stop.get('back_at') is None
+                               or float(stamp['at']) <= float(stop['back_at'])) else None
+
+
+def _keep_weighed_stop(entry, stop):
+    """The print goes on from `stop` (_pause_resumed_from): kept when FCC weighed one of its
+    spools there."""
+    sids = {str(s) for s in (entry.get('start_spools') or {}).values()}
+    sids.update(str(ev.get(k)) for ev in (entry.get('swap_log') or []) + (entry.get('pending_changes') or [])
+                for k in ('from_sid', 'to_sid'))
+    if any(_weighed_at(stop, sid) for sid in sids if sid.isdigit()):
+        entry['weighed_stops'] = [s for s in entry.get('weighed_stops') or [] if s['at'] != stop['at']] + [
+            {k: stop[k] for k in ('progress', 'at', 'back_at')}]
+
+
+def _swaps_at_end(entry, job_id, down=False):
+    """The print's swaps for its end (print_deduct._validated_swap_log), and with them each spool
+    FCC weighed at a stop it stayed on its head through, put down as off there and straight back
+    on: the scale counted what it had printed by then, so only the rest is charged, or filled in
+    on a card. It was charged the whole print on top. Put down here and not as it happens: which
+    spool a head had is only settled by the last answer about it. A spool weighed at any other
+    moment, FCC can't place (print_deduct._weighed_midway). `down`: FCC was down since its last
+    look. Never raises."""
+    log = print_deduct._validated_swap_log(entry, job_id)
+    try:
+        stops = list(entry.get('weighed_stops') or [])
+        if entry.get('paused_at') is not None:
+            # It stood when FCC last saw it. FCC can't tell what it did since it lost sight of it.
+            lost = down or int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES
+            stops.append({'at': float(entry['paused_at']), 'back_at': entry.get('seen_at') if lost else None,
+                          'progress': max(float(entry.get('progress') or 0.0),
+                                          float(entry.get('pause_progress') or 0.0))})
+        more = _weighed_on_their_heads(log or [], print_deduct._validated_start_spools(entry, job_id), stops)
+        return _in_print_order((log or []) + more) if more else log
+    except Exception as e:
+        state.logger.warning(f"🔁 couldn't look for spools weighed at a stop of job {job_id} ({e}); its end goes on "
+                             f"without them.")
+        return log
+
+
+def _weighed_on_their_heads(log, start_spools, stops):
+    """The swaps _swaps_at_end adds to `log`: one for each spool FCC weighed at one of `stops`, on
+    a head it was on before that stop and still is after it. `noticed`: nobody was asked."""
+    swaps, start, more = print_deduct._swaps_by_position(log), print_deduct._start_map(start_spools), []
+    for pos in sorted(set(start) | set(swaps), key=print_deduct._pos_order):
+        events = swaps.get(pos) or []
+        for on, off in zip([None] + events, events + [None]):
+            sid = on.get('to_sid') if on else start.get(pos)
+            if (sid is None or off is not None and (off.get('at') is None or str(off.get('from_sid')) != str(sid))
+                    or print_deduct._loose(sid, pos, on, off, log, start_spools)):
+                continue        # FCC can't say it was on that head all along
+            went_on = print_deduct._went_on_at(on)
+            for stop in stops:
+                stamp = _weighed_at(stop, sid)
+                if (stamp and (went_on is None or went_on <= stop['at'])
+                        and (off is None or float(off['at']) > stop['at'])):
+                    more.append({'seq': len(log) + len(more), 'position': pos, 'progress': stop['progress'],
+                                 'from_sid': sid, 'to_sid': sid, 'runout': False, 'at': stop['at'],
+                                 'back_at': stamp['at'] if stop.get('back_at') is None else stop['back_at'],
+                                 # From here on it had used what the scale said (print_deduct._cant_place).
+                                 'to_used_at': stop['at'], 'for_weighing': True, 'noticed': True,
+                                 'asked': 'came_off', 'asked_at': stamp['at'],
+                                 'key': f"weighed-{sid}-{stop['at']:.0f}"})
+    return more
 
 
 def _used_when_on(entry, change):
@@ -2136,6 +2232,9 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
             _touch_head(entry, pos, moved_at)
             waiting = _open_change(entry, pos)
             had = waiting['to_sid'] if waiting else _fed_by(entry, pos)
+            if had is None and (spool or {}).get('used_weight') is not None:
+                entry['loaded'] = dict(entry.get('loaded') or {}, **_start_used(
+                    {pos: (to_sid, spool['used_weight'])}, moved_at))
             # The spool that came off: the one the move took off; on a head emptied first, the one
             # FCC has down, unless the park's read since names another.
             from_sid = _sid(next(iter(off))) if off and str(had) not in off else had
@@ -3783,9 +3882,10 @@ def _recover_one_print_latch(name, entry, fb_url):
             _dispatch_ambiguous_edge(name, filename, job_id, progress, fb_url,
                                      progress_unknown=not progress_sampled,
                                      **_edge_kwargs(print_deduct._validated_start_spools(entry, job_id),
-                                                    print_deduct._validated_swap_log(entry, job_id),
+                                                    _swaps_at_end(entry, job_id, down=True),
                                                     "restart",
-                                                    lost_contact=_restart_contact(entry, progress, cur)))
+                                                    lost_contact=_restart_contact(entry, progress, cur),
+                                                    began=_began_with(entry)))
         new = {'state': cur, 'job_id': cur_jid, 'filename': job.get('filename'),
                'progress': float(job.get('progress') or 0.0)}
         unseen = _began_unseen(entry, time.time())      # Group 72
@@ -3823,9 +3923,10 @@ def _recover_one_print_latch(name, entry, fb_url):
         # snapshot and swap log.
         _dispatch_cancel_edge(name, filename, job_id, progress, fb_url,
                               **_edge_kwargs(print_deduct._validated_start_spools(entry, job_id),
-                                             print_deduct._validated_swap_log(entry, job_id),
+                                             _swaps_at_end(entry, job_id, down=True),
                                              "restart",
-                                             lost_contact=_restart_contact(entry, progress, cur)))
+                                             lost_contact=_restart_contact(entry, progress, cur),
+                                             began=_began_with(entry)))
         with _PRINT_TRACKER_LOCK:
             _PRINT_TRACKER[name] = {'state': cur}
         return True
@@ -3877,9 +3978,10 @@ def _recover_one_print_latch(name, entry, fb_url):
                                          progress_unknown=not progress_sampled,
                                          unmeasured_reason="unsampled",
                                          **_edge_kwargs(print_deduct._validated_start_spools(entry, job_id),
-                                                        print_deduct._validated_swap_log(entry, job_id),
+                                                        _swaps_at_end(entry, job_id, down=True),
                                                         "restart",
-                                                        lost_contact=_restart_contact(entry, progress, cur)))
+                                                        lost_contact=_restart_contact(entry, progress, cur),
+                                                        began=_began_with(entry)))
                 with _PRINT_TRACKER_LOCK:
                     _PRINT_TRACKER[name] = {'state': cur}
                 return True
@@ -3910,7 +4012,7 @@ def _recover_one_print_latch(name, entry, fb_url):
             # swap; a restart BEFORE capture has no snapshot → None → auto-apply.
             _dispatch_completion_edge(name, filename, job_id, fb_url,
                                       start_spools=print_deduct._validated_start_spools(entry, job_id),
-                                      swap_log=print_deduct._validated_swap_log(entry, job_id),
+                                      swap_log=_swaps_at_end(entry, job_id, down=True),
                                       heads_when="restart",
                                       **_edge_kwargs(lost_contact=lost, began=_began_with(entry)))
             with _PRINT_TRACKER_LOCK:
@@ -3955,9 +4057,10 @@ def _recover_one_print_latch(name, entry, fb_url):
                                  progress_unknown=not progress_sampled,
                                  unmeasured_reason="unsampled",
                                  **_edge_kwargs(print_deduct._validated_start_spools(entry, job_id),
-                                                print_deduct._validated_swap_log(entry, job_id),
+                                                _swaps_at_end(entry, job_id, down=True),
                                                 "restart",
-                                                lost_contact=_restart_contact(entry, progress, cur)))
+                                                lost_contact=_restart_contact(entry, progress, cur),
+                                                began=_began_with(entry)))
         with _PRINT_TRACKER_LOCK:
             _PRINT_TRACKER[name] = {'state': cur}
         return True

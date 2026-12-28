@@ -102,10 +102,10 @@ def _held_and_none(p):
 
 
 def _two_refused(p):
+    p.spool(42)["used_weight"] = 100.0
     p.tick("PRINTING", 0.10)
     for sid in (42, 243):
         p.sm.script("PATCH", f"/api/v1/spool/{sid}", (500, {"message": "nope"}))
-    p.spool(42)["used_weight"] = 100.0
     return _finish(p).rest
 
 

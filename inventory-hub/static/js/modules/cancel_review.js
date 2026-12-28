@@ -1079,7 +1079,8 @@
             const boxValue = weighed && fill[pos] != null ? fill[pos] : un[pos];
             const why = weighed
                 // Group 65 fix review 3 (RX2): a weighing while FCC couldn't see the print.
-                ? weighedHtml(rec, { words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen })
+                ? weighedHtml(rec, { words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen,
+                    during: !!c.during })
                 : `<div class="fcc-cr-why" style="color:#e6c074;font-size:0.9rem;margin-bottom:4px;">${named(rec, shortfallReason(c, pos))}</div>`;
             return `
                 <div class="fcc-cr-unline fcc-cr-shortline" data-pos="${esc(pos)}" data-line="${esc(line)}"${weighed ? ' data-weighed="1"' : ''}
@@ -1135,8 +1136,9 @@
         // Group 65 (fix review 3's known gap): the kinds of the held lines and rows, for the
         // title's and the banner's words: weighed after the print ('known'), a change FCC
         // can't place ('unsure'), weighed after FCC last saw the print with every gram on its
-        // line printed before that ('seen'), or weighed while FCC couldn't see it ('unseen').
-        const kindOf = (w) => (w.unseen ? 'unseen' : (w.seen ? 'seen' : (w.known_order ? 'known' : 'unsure')));
+        // line printed before that ('seen'), weighed while FCC couldn't see it ('unseen'), or
+        // weighed while it printed ('during').
+        const kindOf = (w) => (w.unseen ? 'unseen' : (w.seen ? 'seen' : (w.during ? 'during' : (w.known_order ? 'known' : 'unsure'))));
         const kinds = once(lines.map((p) => kindOf(causes[p])).concat(rows.map((s) => kindOf(s.weighed))));
         return {
             held, heldG, otherG: Math.max(0, total - heldG - retryG - unreadG), sids, kinds,
@@ -1148,6 +1150,8 @@
             onlyHeld: held.length > 0 && lines.length === Object.keys(un).length && rows.length === allRows.length,
         };
     }
+    // The kinds (shortfallHead's) that didn't come after the print, as far as FCC knows.
+    const DURING_KINDS = ['seen', 'unseen', 'during'];
     // What the card says its held spools did, after their names (`ended`: the banner's
     // "after this print ended"). Group 64's two kinds keep their words; a spool FCC weighed
     // while it couldn't see the print (Group 65, RX2 / RX4) is never said as weighed after
@@ -1157,7 +1161,8 @@
         const k = h.kinds || [];
         if (k.length === 1 && k[0] === 'seen') return `${was} after FCC last saw this print`;
         if (k.length === 1 && k[0] === 'unseen') return `${was} while FCC couldn’t see this print`;
-        if (k.includes('seen') || k.includes('unseen')) return 'changed weight during or after this print';
+        if (k.length === 1 && k[0] === 'during') return 'changed weight during this print';
+        if (k.some((kind) => DURING_KINDS.includes(kind))) return 'changed weight during or after this print';
         return `${h.known ? was : 'changed weight'} ${ended ? 'after this print ended' : 'after this print'}`;
     }
     // The banner of a card of held lines only, one of them weighed while FCC couldn't see
@@ -1179,6 +1184,12 @@
                     ${h.many ? 'their' : 'its'} grams. Check each line, then <b>Apply</b>: the grams filled in
                     if the weighing came before them, or 0 g if the scale already counted them. Or
                     <b>Discard</b>.`;
+        }
+        if (k.length === 1 && k[0] === 'during') {
+            return `FCC held these grams instead of charging them: ${who} changed weight while this print ran, and
+                    FCC can’t tell how much of it the scale counted. The grams filled in are all that
+                    ${h.many ? 'each' : 'it'} printed: change ${it} to what was printed after that, or to 0 g if the
+                    scale counted all of it, then <b>Apply</b>. Or <b>Discard</b>.`;
         }
         if (h.known) {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC after the grams
@@ -1206,7 +1217,7 @@
     }
     function shortfallBanner(rec, h) {
         const it = h.many ? 'them' : 'it';
-        if (h.onlyHeld && (h.kinds || []).some((k) => k === 'seen' || k === 'unseen')) return unseenBanner(rec, h);
+        if (h.onlyHeld && (h.kinds || []).some((k) => DURING_KINDS.includes(k))) return unseenBanner(rec, h);
         if (h.onlyHeld && h.known) {
             return `FCC held these grams instead of charging them: ${named(rec, h.who)} ${h.many ? 'were' : 'was'} weighed
                     on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with the
@@ -1556,10 +1567,12 @@
 
     // Group 72: a print whose spool changes were answered as they were made opens a card only
     // where the answers and what FCC saw don't fit. The card says which first (`asks_because`,
-    // the Activity Log line's words).
+    // the Activity Log line's words). `asks_unanswered`: nobody was asked during that print, whose
+    // spool was weighed while it printed.
     function stillAsksHtml(rec) {
         return !rec.asks_because ? '' : `<div class="fcc-cr-still-asks" style="margin-bottom:8px;color:#fff0d0;">
-                        You answered at a change during this print, but FCC still asks: ${named(rec, rec.asks_because)}.</div>`;
+                        ${rec.asks_unanswered ? 'FCC asks because' : 'You answered at a change during this print, but FCC still asks:'} ${
+                        named(rec, rec.asks_because)}.</div>`;
     }
 
     // Unresolved reviews (2026-06-13): usage couldn't be finalized at print-end.
@@ -2981,7 +2994,8 @@
                             parts.push(`${fmtG(kwG)}g on ${spoolListWords(kw.map((l) => l.sid))}, `
                                 + (kw.every((l) => l.known_order)
                                     ? 'weighed after the print, stay on the card: Apply again to leave them uncharged, or Discard.'
-                                    : 'whose weight changed after the print, stay on the card: check them, then Apply again or Discard.'));
+                                    : `whose weight changed ${kw.every((l) => l.during) ? 'during' : kw.some((l) => l.during)
+                                        ? 'during or after' : 'after'} the print, stay on the card: check them, then Apply again or Discard.`));
                         }
                         const msg = parts.join(' ');
                         toast(msg, 'warning', 7000);
