@@ -1403,36 +1403,49 @@ def _on_since(began, swap_log=None, start_spools=None):
     """From when on a spool may have printed on a head of this print, for its card to keep: the Apply asks
     whether one picked by hand was weighed since (_held_midway). {"any": when the print began}, and
     {"<position>:<sid>": when it went on} where FCC knows better: an answered change put it there, and it
-    wasn't on that head before. None when FCC kept nothing of the print's start (`began`,
-    print_monitor._began_with)."""
+    wasn't on that head before (no word on a head the print's start doesn't name). `used` is {sid: [what it
+    had used, when FCC read that]}, FCC's first read of each spool of the print. None when FCC kept nothing
+    of the print's start (`began`, print_monitor._began_with)."""
     try:
         out = {"any": float(began["at"])}
     except (TypeError, ValueError, KeyError):
         return None
     try:
+        reads = [(h.get("sid"), h) for h in (began.get("used") or {}).values()]
+        reads += [(sid, h) for on_head in (began.get("loaded") or {}).values() for sid, h in on_head.items()]
+        reads += [(ev.get("to_sid"), {"used": ev.get("to_used"), "at": ev.get("to_used_at")}) for ev in swap_log or []]
+        reads = [(float(h["at"]), str(sid), float(h["used"])) for sid, h in reads
+                 if None not in (sid, h.get("used"), h.get("at"))]
+        out["used"] = {sid: [round(g, 2), at] for at, sid, g in sorted(reads, reverse=True)}
         for pos, events in _swaps_by_position(swap_log).items():
-            been = {str(_start_map(start_spools).get(pos))}
+            first = _start_map(start_spools).get(pos)
+            if first is None:
+                continue
+            been = {str(first)}
             for ev in events:
                 been.add(str(ev.get("from_sid")))
                 sid, at = str(ev.get("to_sid")), _went_on_at(ev)
                 if sid not in been and at is not None and ev.get("asked") == "came_off" and not ev.get("unplaced"):
                     out[f"{pos}:{sid}"] = at
                 been.add(sid)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError, KeyError):
         return {"any": out["any"]}          # a swap log FCC can't read says nothing of when
     return out
 
 
 def _picked_by_hand(rec, charges):
     """{str(sid): [position]}: the lines of the card this Apply names a spool for that the card itself didn't
-    name it on: one with no spool, or another spool's row."""
+    name it on: one with no spool, or another spool's row. Never raises: the card is off the store by now."""
     rows = {str(r.get("sid")): r.get("position") for r in rec.get("spools") or [] if isinstance(r, dict)}
     causes = rec.get("shortfall_causes") if isinstance(rec.get("shortfall_causes"), dict) else {}
     out = {}
     for c in charges if isinstance(charges, list) else []:
         if not isinstance(c, dict) or str(c.get("row")) == str(c.get("sid")):
             continue
-        pos = _norm_pos(c.get("position") if c.get("row") is None else rows.get(str(c.get("row"))))
+        try:
+            pos = _norm_pos(c.get("position") if c.get("row") is None else rows.get(str(c.get("row"))))
+        except (TypeError, ValueError, OverflowError):
+            continue                        # no toolhead: the picks' own check refuses it
         cause = causes.get(str(pos)) or {}
         # The spool a line's own cause names was judged as it was charged.
         judged = [] if cause.get("why") == "two_spools" else [cause.get("sid"), *(cause.get("sids") or [])]
@@ -3027,24 +3040,59 @@ def _hold_head(rec, row, sid):
     return own
 
 
-def _held_midway(rec, row, sid, used_now, mark, end_at, lines):
-    """Decision 1 at the Apply for a spool the person picked for `lines` that didn't name it (_picked_by_hand:
-    a head empty at the end, with two spools on it, or changed with nobody asked; Spoolman silent as the print
-    ended), when FCC weighed it after that print began: the scale has a part of its grams, and they were
-    charged on top with no word. Held unsure, the grams filled in, unless the card showed that weighing; at
-    0 g when it came after a card with no end of its own to go by was made. One weighed before it went on
-    that head (_on_since) has none of the print in it, and is charged."""
-    on = rec.get("on_since") if isinstance(rec.get("on_since"), dict) else {}
-    since = min((on.get(f"{pos}:{sid}", on["any"]) for pos in lines), default=None) if "any" in on else None
-    stamp = weigh_stamps.weighed_after(sid, since) if since is not None else None
+def _shown_change(mark, info):
+    """Whether a card's mark showed the change `info` (_weighed_info) finds in a spool's weight, FCC's own
+    charges since then apart."""
     try:
-        if not stamp or end_at is not None and float(stamp["at"]) > end_at or (
+        if mark is None or mark.get("then") is None:
+            return False
+        if "ours" in mark:
+            was = float(mark["now"]) - float(mark["then"]) - float(mark.get("ours") or 0)
+            seen = info["now"] - info["then"] - info["ours"]
+        else:
+            # Group 64 full review (FX4): a mark from before the full review keeps
+            # no `ours`; it showed the change up to its `now`, FCC's charges in it.
+            was = float(mark["now"]) - float(mark["then"])
+            seen = info["now"] - info["then"]
+    except (TypeError, ValueError, KeyError):
+        return False
+    return abs(seen - was) <= 0.02
+
+
+def _held_midway(rec, row, sid, used_now, mark, end_at, pos):
+    """Decision 1 at the Apply for the line of head `pos`, when the person picked the spool for it and it
+    didn't name it (_picked_by_hand: a head empty at the end, with two spools on it, or changed with nobody
+    asked; Spoolman silent as the print ended), or, for the spool's own row, on a card with no end of its own
+    to go by or where it was held so before. FCC weighed the spool after that print began, or its weight
+    changed since some other way: the scale has a part of its grams, and they were charged on top with no
+    word. Held unsure, the grams filled in, unless the card showed that (`mark`); at 0 g when it was weighed
+    after a card with no end was made. One weighed before an answered change put it on that head (_on_since)
+    has none of the print in it, and is charged; not so for the grams another spool of that head couldn't
+    take, which were printed before that change."""
+    on = rec.get("on_since") if isinstance(rec.get("on_since"), dict) else {}
+    if "any" not in on:
+        return None
+    cause = (rec.get("shortfall_causes") or {}).get(str(pos)) or {}
+    whole = cause.get("why") in (None, "no_spool", "two_spools")        # every spool's of that head
+    stamp = weigh_stamps.weighed_after(sid, on.get(f"{pos}:{sid}", on["any"]) if whole else on["any"])
+    info = {"sid": sid, "toolhead": _hold_head(rec, row, sid), "then": None, "now": round(used_now, 2), "ours": 0.0}
+    try:
+        if not stamp:
+            had = (on.get("used") or {}).get(str(sid))
+            moved = (_weighed_info(sid, float(had[0]), used_now, float(had[1]))
+                     if had and not weigh_stamps.weighed_after(sid, had[1]) else None)
+            if moved is None or _shown_change(mark, moved) or (
+                    mark is not None and mark.get("during") and mark.get("then") is None):
+                return None
+            return dict(info, midway=True, **{k: moved[k] for k in ("then", "now", "ours")},
+                        why=f"#{sid} changed weight since this print began, and FCC can't tell whether that "
+                            "counted this print")
+        if end_at is not None and float(stamp["at"]) > end_at or (
                 mark is not None and mark.get("stamp_at") is not None
                 and float(stamp["at"]) <= float(mark["stamp_at"]) + 0.001):
             return None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, KeyError, IndexError):
         pass
-    info = {"sid": sid, "toolhead": _hold_head(rec, row, sid), "then": None, "now": round(used_now, 2), "ours": 0.0}
     made = _end_epoch({"at": rec.get("created")}) if end_at is None else None
     if made is not None and float(stamp["at"]) > made:
         return dict(info, stamp=stamp, ended=None, source=rec.get("heads_source"))
@@ -3066,28 +3114,26 @@ def _held_at_apply(rec, row, sid, used_now, shown=None, picked=()):
     the person named this spool for, which said nothing of its weighing (_held_midway)."""
     end_at = _card_end_at(rec)
     then = _card_end_used(rec, sid)
-    mark = _seen_mark(rec, row) or (shown if isinstance(shown, dict) else None)
+    own = _seen_mark(rec, row)
+    mark = own or (shown if isinstance(shown, dict) else None)
 
     def midway():
-        return _held_midway(rec, row, sid, used_now, mark, end_at, picked) if picked else None
+        here = _norm_pos(row.get("position"))
+        marked = here if own else _norm_pos((mark or {}).get("position"))
+        again = marked == here and (mark or {}).get("during")
+        for pos in [*(picked or ()), *([here] if end_at is None or again else [])]:
+            # What the scale has is said of the mark's own line; that FCC can't tell, of the spool.
+            seen = mark if mark is not None and (marked == pos or mark.get("known_order") is False) else None
+            info = _held_midway(rec, row, sid, used_now, seen, end_at, pos)
+            if info is not None:
+                return info
+        return None
     if then is not None and end_at is not None:
         info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"), same_too=True)
         if info is None:
             return _held_unseen(rec, row, sid, used_now, mark) or midway()
-        if mark is not None and mark.get("then") is not None:
-            try:
-                if "ours" in mark:
-                    was = float(mark["now"]) - float(mark["then"]) - float(mark.get("ours") or 0)
-                    seen = info["now"] - info["then"] - info["ours"]
-                else:
-                    # Group 64 full review (FX4): a mark from before the full review keeps
-                    # no `ours`; it showed the change up to its `now`, FCC's charges in it.
-                    was = float(mark["now"]) - float(mark["then"])
-                    seen = info["now"] - info["then"]
-            except (TypeError, ValueError):
-                was = None
-            if was is not None and abs(seen - was) <= 0.02:
-                return None
+        if _shown_change(mark, info):
+            return None
         return dict(info, toolhead=_hold_head(rec, row, sid))
     left = (rec.get("swap_left_at") or {}).get(str(sid))
     if left is None:
@@ -3436,7 +3482,9 @@ def _held_mark(late, grams):
         return {"weighed": mark, "prefill": fill}
     if late.get("midway"):
         return {"weighed": {"words": _weighed_words(late, grams), "known_order": False, "during": True,
-                            "stamp_at": late.get("stamp_at")}, "prefill": round(float(grams or 0), 2)}
+                            "stamp_at": late.get("stamp_at"),
+                            **({k: late.get(k) for k in ("then", "now", "ours")} if late.get("then") is not None
+                               else {})}, "prefill": round(float(grams or 0), 2)}
     words = (_unsure_weighed_words(late, grams) if unsure
              else _left_weighed_words(late, grams) if late.get("left") else _weighed_words(late, grams))
     known = bool(stamp) and not unsure
@@ -7251,6 +7299,15 @@ def _card_leftover(rec, applied, asked=None):
     return left, drained
 
 
+def _with_earlier_rest(rec, left, drained):
+    """_card_leftover's answer for this Apply, with what earlier Applies of the card left (`left_by_head`)
+    while one of its spools was held or its write failed: its last Apply opens the card for them all."""
+    for line, was in (rec.get("left_by_head") or {}).items():
+        left[line] = round(left.get(line, 0.0) + float(was.get("grams") or 0), 2)
+        drained[line] = [tuple(s) for s in was.get("spools") or []] + drained.get(line, [])
+    return left, drained
+
+
 def _note_drained(card, drained):
     """Group 43.2 — a spool an Apply just emptied is no longer the pick for its
     line: the line's cause becomes "its record hit 0 g" (archived, so the card
@@ -7743,8 +7800,8 @@ def api_cancel_deduct_confirm():
                     if isinstance(r, dict) and r.get("weighed") and rec.get("kind") != "shortfall"]
     # Group 64 full review (FX1): each spool's mark as the card showed it, before the
     # picks rebuild the rows without their marks, for the Apply's Decision 1 check.
-    shown_marks = {str(r.get("sid")): r["weighed"] for r in rec.get("spools") or []
-                   if isinstance(r, dict) and isinstance(r.get("weighed"), dict)}
+    shown_marks = {str(r.get("sid")): dict(r["weighed"], position=r.get("position"))
+                   for r in rec.get("spools") or [] if isinstance(r, dict) and isinstance(r.get("weighed"), dict)}
     by_hand = _picked_by_hand(rec, data.get("charges"))
 
     kind = rec.get("kind", "partial")
@@ -7785,6 +7842,7 @@ def api_cancel_deduct_confirm():
     # beyond, what the card showed, where the ask is fixed; read before the picks
     # replace the rows, and kept on the record (a retry carries it) for the line.
     rows_short, rows_over = _rows_left_off(rec, data.get('charges'), updates)
+    taken_off = _taken_off_doubts(rec, rows_short)
     # 43.3 — explicit picks from the card's spool picker. They become this
     # review's rows and run through the same clamped, idempotent per-spool loop
     # below. Without `charges` the old behaviour stands (a cached page, the
@@ -8235,6 +8293,7 @@ def api_cancel_deduct_confirm():
                 left_now = [l for l in _weighed_rows_left(weighed_rows, rec_rows, asked,
                                                           _charged_row_sids(charges, asked))
                             if (str(l.get("line")), str(l.get("sid"))) not in on_retry]
+            left_now += [l for l in taken_off if str(l.get("sid")) not in on_card]
             retry_rec = dict(rec)
             retry_rec["spools"] = retry_rows
             # Group 65 fix review 3 (RX3): what this Apply did that kept the card, for the
@@ -8263,11 +8322,11 @@ def api_cancel_deduct_confirm():
             if applied:
                 for key in ("asks_because", "asks_unanswered"):     # Group 72: it was asked, and answered
                     retry_rec.pop(key, None)
+            done = dict(rec, spools=[r for r in rec.get("spools", []) if r["sid"] not in failed_sids])
             if rec.get("kind") == "shortfall":
                 # 43.2 — what the rows that did apply couldn't take stays on the
                 # card as lines, beside the rows still to retry; the card's total
                 # and revision follow (it changed).
-                done = dict(rec, spools=[r for r in rec.get("spools", []) if r["sid"] not in failed_sids])
                 left, drained = _card_leftover(done, applied, asked)
                 retry_rec["unresolved_usage"] = left
                 # Fix review 5 (VS2): a weighed line this Apply left unposted (its box at 0)
@@ -8285,6 +8344,11 @@ def api_cancel_deduct_confirm():
                 carried = round(float(rec.get("clamped_g") or 0) + clamp_g, 2)
                 if carried > 0.005:
                     retry_rec["clamped_g"] = carried
+                left, drained = _with_earlier_rest(
+                    rec, *_card_leftover(dict(done, unresolved_usage={}), applied, asked))
+                if left:
+                    retry_rec["left_by_head"] = {line: {"grams": g, "spools": drained.get(line) or []}
+                                                 for line, g in left.items()}
                 if held_rows:
                     # Group 64 full review (FX7): a hold changed the card (its line now
                     # marked, 0 g filled in), so a view drawn before this Apply is refused
@@ -8295,9 +8359,11 @@ def api_cancel_deduct_confirm():
             # Re-emit the Review affordance so the retry is discoverable even if
             # the original cancel log line has scrolled off.
             held_only = all(s in held_rows for s in leftover)
+            midway = any(m["weighed"].get("during") for m in held_rows.values())
+            when = "since the print began" if midway else "after the print ended"
             state.add_log_entry(
                 f"🛑 {len(leftover)} spool(s) still need a cancel-deduct review on "
-                f"{printer} ({'weighed or changed after the print ended' if held_only else 'a deduct failed'})"
+                f"{printer} ({f'weighed or changed {when}' if held_only else 'a deduct failed'})"
                 f" — Review to {'check them' if held_only else 'retry'}.",
                 "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending",
@@ -8367,6 +8433,12 @@ def api_cancel_deduct_confirm():
                 else:
                     kept.pop("requested_keys", None)
             _note_drained(kept, drained)
+            if taken_off:
+                _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, taken_off, names)
+                kept["weighed_left_g"] = round(float(rec.get("weighed_left_g") or 0)
+                                               + _left_in_ask(taken_off, requested_keys), 2)
+                off = {str(l.get("sid")) for l in taken_off}
+                kept["rows_short"] = [e for e in (rec.get("rows_short") or []) if str(e.get("sid")) not in off]
             cancel_review_store.add_pending(kept)
             # Group 64 fix review (FS2): the card's weighed lines are no grams with no
             # spool: they wait at what the card filled in, and saying "pick another"
@@ -8387,7 +8459,8 @@ def api_cancel_deduct_confirm():
         # near-empty pick, archived or not) go to a new uncharged-grams card, so
         # they can be picked again. Heads nobody picked stay as their card said:
         # logged as uncharged. Stashed before the ledger write, like the deducts.
-        residue, drained = _card_leftover(dict(rec, unresolved_usage={}), applied, asked)
+        residue, drained = _with_earlier_rest(
+            rec, *_card_leftover(dict(rec, unresolved_usage={}), applied, asked))
         if residue and sum(residue.values()) >= max(0.05, _shortfall_review_min_g()):
             # Round 2 (R3): every spool a head's line emptied, not only its last.
             gone = [{"sid": sid, "position": line, "toolhead": th, "remaining": 0.0, "grams": 0.0}
@@ -8432,12 +8505,12 @@ def api_cancel_deduct_confirm():
     resp = {"status": "confirmed", "applied": applied, "errors": errors}
     # Group 64 review (O3 / O4): the weighed lines and rows this Apply left
     # uncharged, said once each, and handed to the page for its toast.
-    left_weighed = settled or _weighed_rows_left(weighed_rows, rec_rows, asked,
-                                                 _charged_row_sids(charges, asked))
+    left_weighed = (settled or _weighed_rows_left(weighed_rows, rec_rows, asked,
+                                                  _charged_row_sids(charges, asked))) + taken_off
     # Group 64 fix review 3 (TS1 / TP1) and 4 (US2 / US5): what of them the shortfall
     # counts (_left_in_ask: a line or row whose grams the ask holds), plus what earlier
     # Applies of this card named as left uncharged (`weighed_left_g`, carried).
-    left_row_sids = {str(l.get("sid")) for l in (settled_rows if settled else left_weighed)}
+    left_row_sids = {str(l.get("sid")) for l in (settled_rows + taken_off if settled else left_weighed)}
     left_in_shortfall = round(float(rec.get("weighed_left_g") or 0)
                               + _left_in_ask(left_weighed, requested_keys), 2)
     if left_weighed:
@@ -8637,6 +8710,21 @@ def _weighed_rows_left(weighed_rows, rec_rows, asked, charged_rows=None):
         if w.get("left"):
             entry["left"] = True               # Group 72: weighed after it came off, or at a stop
         out.append(entry)
+    return out
+
+
+def _taken_off_doubts(rec, short):
+    """What an Apply whose ask was fixed before (`short`, _rows_left_off) takes off the rows of a spool FCC
+    couldn't tell how much of it the scale counted: grams the scale has, as the person judged, and none that
+    "wasn't charged to any spool", as the uncharged line had it. As _weighed_rows_left's; a row left at 0 g
+    whole is named by that."""
+    rows = {(str(_norm_pos(r.get("position"))), str(r.get("sid"))): r for r in rec.get("spools") or []
+            if isinstance(r, dict) and isinstance(r.get("weighed"), dict) and not r["weighed"].get("known_order")}
+    out = []
+    for e in short or []:
+        row = rows.get((str(e.get("line")), str(e.get("sid"))))
+        if row is not None and float(e.get("grams") or 0) < float(row.get("grams") or 0) - 0.005:
+            out.extend(_weighed_rows_left([dict(row, grams=e["grams"])], {}, {}))
     return out
 
 

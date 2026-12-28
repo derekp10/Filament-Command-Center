@@ -515,11 +515,11 @@ def test_a_row_typed_down_then_typed_down_again_across_two_retries_adds_up(logs)
         f"and #229; and 15.32 g more on T6 · RCOI-7 left off #243's row — weigh them to true up.")
 
 
-def test_a_clamp_before_a_failed_write_is_still_said_above_at_the_retry(logs):
+def test_a_clamp_before_a_failed_write_gets_its_card_at_the_retry(logs):
     """#231 had 10 g left for its 21.9 g (its 11.9 g logged on its own line) in an
-    Apply whose #243 write was lost: the retry that commits still counts them as
-    said above. Passes by design on e777bcd: it pins that the clamp, now counted
-    where it is logged, rides on the retry."""
+    Apply whose #243 write was lost: the retry that commits opens the card for them,
+    as that Apply would have (it only called them "said above"; 2026-12-28), and the
+    line names what is on no card."""
     with Indx() as p, _measured(USAGE, {}):
         p.sm.spools[231]["used_weight"] = 990.0
         _changed_at_end(p)
@@ -530,9 +530,11 @@ def test_a_clamp_before_a_failed_write_is_still_said_above_at_the_retry(logs):
         p.sm.patch_lost.clear()
         second = _confirm({"updates": {"243": 75.32}})
     assert second["status"] == "confirmed" and second["shortfall_g"] == pytest.approx(96.18), second
+    assert second["shortfall_card_g"] == pytest.approx(11.9), second
+    assert cancel_review_store.get_pending(INDX, f"{JOB}#shortfall")["unresolved_usage"] == {"7": 11.9}
     assert _uncharged(logs) == (
-        f"{LEAD}96.18g of '{FILE}' wasn't charged to any spool: 84.28 g on T4 · RCOI-5, which had #42 "
-        f"and #229; and 11.9 g the picked spools couldn't take (said above) — weigh them to true up.")
+        f"{LEAD}84.28g of '{FILE}' wasn't charged to any spool: 84.28 g on T4 · RCOI-5, which had #42 "
+        f"and #229 — weigh them to true up.")
 
 
 def test_a_kept_cards_line_picked_with_fewer_grams_is_named_never_a_clamp(logs):
