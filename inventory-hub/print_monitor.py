@@ -1249,7 +1249,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
         # was read as a swap back) unless the read shows the spool that question is about;
         # a change it finds that still waits for its answer keeps the cut it was noted with;
         # and the park's read is taken with what FCC was told since (an answered change was
-        # recorded a second time against it).
+        # recorded a second time against it), but not for a spool scanned on before that read
+        # with no answer yet: compared with that, this found no change.
         if need_swap_snapshot:
             read_began = time.time()
             with spoolman_api.one_spool_list_read() as spool_list:    # its records name the spools below
@@ -1268,6 +1269,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                      and str(_park.get('job_id')) == str(swap_jid) else None)
                         _read = {str(print_deduct._norm_pos(_p)): str(_s) for _p, _s in snap.items()}
                         _open = {str(c.get('position')): str(c.get('to_sid')) for c in e.get('pending_changes') or []}
+                        _park_map = {_p: _s for _p, _s in (_park_map or {}).items() if _open.get(_p) != str(_s)}
                         _moved = {_p for _p in _changed_since(e, read_began) if _open.get(_p, '') != _read.get(_p)}
                         _added = print_deduct._record_swap_events(
                             e, {_p: _s for _p, _s in snap.items()
