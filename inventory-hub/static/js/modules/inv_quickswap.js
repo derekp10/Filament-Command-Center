@@ -299,9 +299,10 @@
                             const readOk = !!(body && body.read_ok === true
                                 && body.contents && typeof body.contents === 'object');
                             // A heartbeat refresh that couldn't read keeps the
-                            // tiles or the words drawn last instead of flipping
-                            // them all, or waits for the window's own answer.
-                            if (!readOk && silent) return null;
+                            // tiles drawn last instead of flipping them all, or
+                            // waits for the window's own answer. Words give way:
+                            // the slots themselves were read.
+                            if (!readOk && silent && empty.style.display !== 'block') return null;
                             if (!readOk) uniqueBoxes.forEach(b => unreadable.add(b));
                             return uniqueBoxes.map(b => [b, readOk ? (body.contents[b] || []) : []]);
                         })
@@ -1606,7 +1607,8 @@
     // click linked or unlinked whichever slot had come there, unasked.
     const _pickerShield = (e) => { if ((!e || e.detail) && window.fccShieldNextPress) window.fccShieldNextPress(); };
     let _pickerAsked = 0;      // this opening; one closed, or asked for again, before its list came shows none
-    let _pickerDeleted = 0;      // when Shift+Del last unlinked (Date.now())
+    let _pickerDrawn = 0;      // the opening whose list is on screen: an older one's answer draws nothing
+    let _pickerDeleted = 0;      // Shift+Del's last press (Date.now())
 
     const _pickerCloseOnOutside = (e) => {
         const ov = document.getElementById('fcc-bind-picker-overlay');
@@ -1683,8 +1685,8 @@
         });
     };
 
-    // The highlight starts at the first slot, or stays on `at` wherever the list moved it.
-    const _pickerFilter = (q, at = null) => {
+    // The highlight starts at the first slot, in sight.
+    const _pickerFilter = (q) => {
         const needle = (q || '').trim().toLowerCase();
         if (!needle) {
             _pickerState.filtered = _pickerState.slots.slice();
@@ -1696,14 +1698,25 @@
                 || (s.target && s.target.toLowerCase().includes(needle))
             );
         }
-        const still = at ? _pickerState.filtered.findIndex(s => s.box === at.box && s.slot === at.slot) : -1;
-        _pickerState.activeIdx = still >= 0 ? still : _pickerState.filtered.length ? 0 : -1;
+        _pickerState.activeIdx = _pickerState.filtered.length ? 0 : -1;
         _renderPickerList();
+        _pickerShowLit();
     };
-    // An Enter links the lit slot, so a key never leaves it out of sight.
+    const _pickerLit = () => document.querySelector('#fcc-bind-picker-list .kb-active');
     const _pickerShowLit = () => {
-        const lit = document.querySelector('#fcc-bind-picker-list .kb-active');
+        const lit = _pickerLit();
         if (lit && lit.scrollIntoView) lit.scrollIntoView({ block: 'nearest' });
+    };
+    // Enter and Shift+Del act on the lit slot only while it can be seen: once the wheel has taken the
+    // list elsewhere, the press shows it and does no more.
+    const _pickerSeesLit = () => {
+        const lit = _pickerLit().getBoundingClientRect(), middle = (lit.top + lit.bottom) / 2;
+        const seen = ['fcc-bind-picker-list', 'fcc-bind-picker-overlay'].every(id => {
+            const r = document.getElementById(id).getBoundingClientRect();
+            return middle > r.top && middle < r.bottom;
+        });
+        if (!seen) _pickerShowLit();
+        return seen;
     };
     const _pickerArrow = (by) => {
         const n = _pickerState.filtered.length;
@@ -1712,22 +1725,18 @@
         _pickerShowLit();
     };
 
-    // Every box's slots, or why FCC can't list them, in the picker. Read as it opens, and again so an
-    // unlinked slot shows at once: that moves the list, and the highlight stays on its slot (`keep`).
-    // An answer older than the slots on screen draws nothing: an Enter linked what it put under the
-    // highlight.
-    let _pickerReads = 0, _pickerDrawn = 0;
-    const _refreshPickerListing = (keep = false) => {
-        const search = document.getElementById('fcc-bind-picker-search');
-        const mine = ++_pickerReads;
-        return window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
-            if (mine < _pickerDrawn) return;
-            if (!why) _pickerDrawn = mine;
-            const at = keep ? _pickerState.filtered[_pickerState.activeIdx] : null;
-            _pickerState.slots = why ? [] : body.slots || [];
-            _pickerState.why = why;
-            _pickerFilter(search ? search.value : '', at);
-        });
+    // The list is read once, as it opens. A link or an unlink that was saved shows on its row where it
+    // stands, so no slot moves under the mouse or the highlight: read again, the list put another there,
+    // which the next click or Enter linked. One answered while the list is on its way goes onto it then.
+    let _pickerSaved = [];
+    const _pickerMark = () => _pickerSaved.forEach(({ box, slot, target }) => {
+        const row = _pickerState.slots.find(s => s.box === box && s.slot === slot);
+        if (row) row.target = target;
+    });
+    const _pickerShowSaved = ({ box, slot }, target) => {
+        _pickerSaved.push({ box, slot, target });
+        _pickerMark();
+        _renderPickerList();
     };
 
     const _pickerCommit = () => {
@@ -1740,7 +1749,7 @@
             showToast(`✓ ${pick.box} slot ${pick.slot} already feeds ${th}`, 'info', 3000);
             return;
         }
-        const asked = _pickerAsked;
+        const asked = _pickerAsked, was = pick.target;
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1753,15 +1762,12 @@
             .then(({ ok, body }) => {
                 if (ok) {
                     const warn = (body.warnings || []).length;
-                    const overwriteNote = pick.target
-                        ? ` (was → ${pick.target})`
-                        : '';
+                    const overwriteNote = was ? ` (was → ${was})` : '';
                     const warnTxt = warn ? ` ⚠️ ${warn} warning(s) — see log` : '';
                     showToast(`🔗 ${pick.box} slot ${pick.slot} → ${th}${overwriteNote}${warnTxt}`,
                         warn ? 'warning' : 'success', warn ? 8000 : 4000);
-                    // Answered late, it closes no list opened since: that one is read again, to show it.
-                    if (asked === _pickerAsked) window.closeBindSlotPicker();
-                    else _refreshPickerListing(true).then(_pickerShowLit);
+                    _pickerShowSaved(pick, th);
+                    if (asked === _pickerAsked) window.closeBindSlotPicker();      // answered late, it closes no list opened since
                     if (window.refreshManageView && currentLoc) {
                         window.refreshManageView(currentLoc.LocationID);
                     }
@@ -1784,9 +1790,10 @@
 
     // Clear a single slot's binding without closing the picker — the user
     // often wants to unbind and then pick a different slot in one visit.
-    const _pickerUnbind = (byKey = false) => {
+    const _pickerUnbind = () => {
         const pick = _pickerState.filtered[_pickerState.activeIdx];
         if (!pick || !pick.target) return;
+        const was = pick.target;
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1798,12 +1805,9 @@
             .then(async r => ({ ok: r.ok, body: await r.json() }))
             .then(({ ok, body }) => {
                 if (ok) {
-                    showToast(`🔗✖ ${pick.box} slot ${pick.slot} unbound (was → ${pick.target})`,
+                    showToast(`🔗✖ ${pick.box} slot ${pick.slot} unbound (was → ${was})`,
                         'success', 2500);
-                    // Keep the picker open and refresh its listing so the
-                    // now-unbound slot jumps to the top. The list stays put
-                    // under a mouse.
-                    _refreshPickerListing(true).then(() => { if (byKey) _pickerShowLit(); });
+                    _pickerShowSaved(pick, null);
                     // Also refresh the Quick-Swap grid behind us since that
                     // slot no longer appears there.
                     if (window.renderQuickSwapSection && currentLoc) {
@@ -1893,13 +1897,21 @@
         _pickerShield();
         // Nor does a double Enter's second press link the slot the list comes up with lit, or a double
         // Space's type into its search.
-        const quiet = window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0;
+        const hush = () => (window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0);
+        let quiet = hush();
         const asked = ++_pickerAsked;
-        _pickerState.filtered = [];      // whichever answer fills it, it starts at its first slot
-        _refreshPickerListing().then(() => {
+        _pickerSaved = [];
+        window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
+            if (asked < _pickerDrawn) return;
+            if (!why) _pickerDrawn = asked;
+            _pickerState.slots = why ? [] : body.slots || [];
+            _pickerState.why = why;
+            _pickerMark();
+            _pickerFilter(search.value);
             if (asked !== _pickerAsked) return;
             ov.style.display = 'block';
             search.focus();
+            _pickerShowLit();      // hidden, it couldn't be scrolled to
             document.addEventListener('click', _pickerCloseOnOutside, true);
         });
 
@@ -1926,17 +1938,18 @@
                 _pickerArrow(-1);
             } else if (e.key === 'Enter') {
                 e.preventDefault();
-                _pickerCommit();
+                if (_pickerSeesLit()) _pickerCommit();
+                else quiet = hush();
             } else if (e.key === 'Delete' && e.shiftKey) {
                 // Unbind by keyboard, a deliberate chord: the row's button left
                 // the Tab order, since search, Tab, Enter (Enter now presses a
                 // focused button) cleared a slot that may feed another head,
                 // under text saying Enter selects (Group 50 review). Held down, or
-                // pressed twice, it unlinks one: the next may be under the highlight.
+                // pressed twice, it is one press.
                 e.preventDefault();
                 if (e.repeat || Date.now() - _pickerDeleted < 700) return;
                 _pickerDeleted = Date.now();
-                _pickerUnbind(true);
+                if (_pickerSeesLit()) _pickerUnbind();
             }
         };
         close.onclick = (e) => { _pickerShield(e); window.closeBindSlotPicker(); };
