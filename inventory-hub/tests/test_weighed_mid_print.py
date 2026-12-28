@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import app as app_module  # noqa: E402
+import print_deduct  # noqa: E402
 import print_monitor  # noqa: E402
 
 from test_print_change_deduct_72 import (  # noqa: E402,F401
@@ -169,6 +170,15 @@ def test_one_ejected_since_leaves_an_empty_toolhead(weighed):
     assert (p.used(42), p.used(231), p.used(243), p.card) == (184.28, 121.9, 152.7, None)
     assert p.rest["unresolved_usage"] == {"6": 75.32} and p.rest["shortfall_causes"]["6"]["why"] == "no_spool"
     assert not p.said("named")
+
+
+def test_two_spools_on_it_at_the_end(weighed):
+    """#300 has RCOI-7 for its location too by then: that toolhead's grams alone wait, as in any print.
+    The whole print's card opened, and said "you had named #243"."""
+    weighed.at("13:40").put(300, "RCOI-7")
+    p = _finish(weighed)
+    assert (p.card, p.used(42), p.used(231), p.used(243)) == (None, 184.28, 121.9, 152.7)
+    assert p.rest["unresolved_usage"] == {"6": 75.32} and not any("named" in line for line in p.said("RCOI-7"))
 
 
 def test_one_ejected_before_a_cancel(weighed):
@@ -353,6 +363,48 @@ def test_weighed_after_fcc_lost_sight_of_the_printer_at_that_stop(printing):
 # --------------------------------------------------------------------------- #
 # Nothing to ask                                                              #
 # --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("when", ["at the stop", "while it printed"])
+@pytest.mark.parametrize("change", ["none", "elsewhere"])
+def test_spoolman_is_silent_as_the_print_ends(printing, monkeypatch, when, change):
+    """The end's own read of the toolheads fails, a later one lands. The print's card opened with #243's
+    grams filled in and no word that the scale had a part of them."""
+    p = printing.at("13:06").tick("PAUSED", 0.42)
+    if when == "at the stop":
+        p.at("13:12").weigh(243, 847.3)
+    if change == "elsewhere":
+        p.at("13:13").swap(229)
+    p.at("13:14").tick("PRINTING", 0.42)
+    if when == "while it printed":
+        p.at("13:20").tick("PRINTING", 0.50).weigh(243, 847.3)
+    p.at("15:00").tick("PRINTING", 0.99)
+    real, reads = print_deduct._capture_print_heads, []
+
+    def late(*a, **k):
+        reads.append(1)
+        return real(*a, **k) if len(reads) > 1 else None
+
+    monkeypatch.setattr(print_deduct, "_capture_print_heads", late)
+    p.at("15:10").tick("FINISHED", 1.0)
+    assert p.used(243) == 152.7
+    if change == "none":
+        _held(p, 243, 6, 75.32, _why("weighed", at="13:12" if when == "at the stop" else "13:20"))
+        assert (p.used(42), p.used(231)) == (184.28, 121.9)
+    else:
+        assert p.card["asks_because"] == "FCC read no spool on the toolheads when the print ended", p.card
+        assert (_row(p, 243)["grams"], _row(p, 243)["weighed"]["known_order"]) == (75.32, False)
+
+
+def test_one_weighed_before_it_printed_beside_an_answered_change(p):
+    """The print had begun, and #243 had printed nothing: nothing to ask, though #42 came off later."""
+    p.spool(42)["used_weight"] = 100.0
+    p.at("13:00").tick("PRINTING", 0.0)
+    p.at("13:01").weigh(243, 900.0)
+    p.at("13:03").tick("PRINTING", 0.0).at("13:04").tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(229)
+    _finish(p.at("13:09").tick("PRINTING", 0.42))
+    assert (p.card, p.rest, p.used(243), p.used(42), p.used(229)) == (None, None, 175.32, 130.08, 64.2)
+
 
 @pytest.mark.parametrize("when", ["before the print", "as the printer heated"])
 def test_a_reading_typed_in_before_it_printed_anything(p, when):

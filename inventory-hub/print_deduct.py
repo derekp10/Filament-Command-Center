@@ -2219,12 +2219,12 @@ def _changed_midway(unchanged, swap_log, began, end_at, start_spools=None):
 
 def _noticed_on_it_still(swap_log, heads):
     """The swaps, less the ones FCC put down itself for a weighing (print_monitor._swaps_at_end)
-    whose spool isn't on that head at the end: ejected since, its grams are the empty head's, as
-    in any print."""
+    whose spool isn't alone on that head at the end, or FCC couldn't read what was (`heads` None):
+    ejected since, its grams are the empty head's, and two spools' wait for a pick, as in any print."""
     on, gone = {_norm_pos(h.get('position')): {str(s) for s in _head_sids(h)} for h in heads or []}, set()
     for pos, events in _swaps_by_position(swap_log).items():
         for ev in reversed(events):
-            if not ev.get('noticed') or str(ev.get('to_sid')) in on.get(pos, ()):
+            if not ev.get('noticed') or on.get(pos) == {str(ev.get('to_sid'))}:
                 break
             gone.add(_swap_seq(ev))
     return [ev for ev in swap_log if _swap_seq(ev) not in gone] if gone else swap_log
@@ -2249,15 +2249,16 @@ def _weighed_midway(unchanged, swap_log, began, end_at, start_spools=None):
 
 def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
     """The stretch (_stretch) of a spool whose head never changed, in a print with an answered
-    change: from when the print began, as its changes say (`print_at`), or `began`
-    (print_monitor._began_with), which has what the spool had used then too."""
+    change: from when the print began, as `began` says (print_monitor._began_with), which has what
+    the spool had used then too, else its changes (`print_at`)."""
     began = began if isinstance(began, dict) else {}
     had = (began.get('used') or {}).get(str(pos)) or {}
     had = had if str(had.get('sid')) == str(sid) else {}
     # One FCC put on a head it had empty as the print began. It may have printed there all along,
     # with nobody's scan, so a weighing before that is a doubt too.
     had = had or ((began.get('loaded') or {}).get(str(pos)) or {}).get(str(sid)) or {}
-    at = [began.get('at')] + [ev.get('print_at') for ev in swap_log or [] if isinstance(ev, dict)]
+    at = ([began['at']] if began.get('at') is not None else
+          [ev.get('print_at') for ev in swap_log or [] if isinstance(ev, dict)])
     return dict(_stretch({}, None, None, _loose(sid, pos, None, None, swap_log, start_spools)),
                 print_at=min((float(t) for t in at if t is not None), default=None),
                 on_used=had.get('used'), on_used_at=had.get('at'))
@@ -4584,13 +4585,13 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         heads, source, read_at = mapping
         active_locs = _heads_as_locs(heads)
         watch = _end_watch(heads, end_heads)
-        swap_log = _noticed_on_it_still(swap_log, heads)
     else:
         # Resolve the printer's active toolheads ONCE and share it with both the swap
         # detection read and the apply, so an MMU printer's info.mmu ordering probe runs
         # once (22.4(5) pattern).
         printer_map = locations_db.get_active_printer_map()
         active_locs = _resolve_active_locs_for_printer(printer_map, printer_name, fb_url)
+    swap_log = _noticed_on_it_still(swap_log, heads)
     # 22.3: mid-print spool-swap guard. If a USED toolhead's mapped spool changed
     # during the print, the full footer would mis-attribute the whole tool's usage to
     # the replacement — route to a manual-split review instead of auto-applying. Two
@@ -5345,21 +5346,21 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                                                  mmu_shared=mmu or None, asks_because=asks_because,
                                                  asks_unanswered=unanswered))
     left_at = _swap_left_at(swap_log)
-    if heads is not None:
-        # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
-        # FCC saw only after lost contact holds a spool it weighed while it couldn't see the
-        # print, what it saw printed before that counted (the download's figures at the
-        # progress it last saw, beside its swaps').
-        seen = _seen_progress(lost_contact)
-        cums = swap_cums or {}
-        _mark_weighed_rows(rows, heads, end_at, left_at, heads_source, _swap_back_spans(swap_log),
-                           unseen=_unseen_stretch(lost_contact),
-                           # Fix review 4 (RY2): the share only for the spool FCC saw on the head.
-                           seen_share=lambda r: _seen_share_on_head(
-                               r, r.get('sid'), 1.0, seen, None, start_spools, swap_log,
-                               walked_at=lambda pos, x: _cum_at(cums.get(_swap_point({"progress": x})), pos)),
-                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
-                           start_spools=start_spools)
+    # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
+    # FCC saw only after lost contact holds a spool it weighed while it couldn't see the
+    # print, what it saw printed before that counted (the download's figures at the
+    # progress it last saw, beside its swaps'). With no print-end read too: what was
+    # weighed during the print shows without one.
+    seen = _seen_progress(lost_contact)
+    cums = swap_cums or {}
+    _mark_weighed_rows(rows, heads, end_at, left_at, heads_source, _swap_back_spans(swap_log),
+                       unseen=_unseen_stretch(lost_contact),
+                       # Fix review 4 (RY2): the share only for the spool FCC saw on the head.
+                       seen_share=lambda r: _seen_share_on_head(
+                           r, r.get('sid'), 1.0, seen, None, start_spools, swap_log,
+                           walked_at=lambda pos, x: _cum_at(cums.get(_swap_point({"progress": x})), pos)),
+                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
+                       start_spools=start_spools)
     total = round(sum(r['grams'] for r in rows) + sum(unresolved.values()), 2)
     # Group 72: not a head whose only swaps are from a spool to itself, and that has it still.
     swaps = _swaps_by_position(swap_log)
