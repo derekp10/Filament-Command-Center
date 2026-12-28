@@ -1243,20 +1243,22 @@ const _questionIsUp = () => _answersOut > 0 || (window._fccOpenMoveQuestions || 
 // Nor while somebody types, or a scan is on its way: the rest of it went to the question, and
 // a box in the window under it kept half a label, or 81 of a reading of 812 (Group 72's review).
 // Typed by hand is a second or two between two keys; a reading in a weight box waits for its
-// Enter, twenty seconds at most. An Enter ends what was typed, a scan's too.
+// Enter, twenty seconds at most. An Enter ends what was typed, a scan's too; in a note it is a
+// new line.
 let _charAt = -Infinity;        // the last character since an Enter
 const _beingTyped = () => {
     if (scanIsArriving()) return true;
     const box = document.activeElement;
-    const inBox = !!(box && (box.isContentEditable || /^(INPUT|TEXTAREA)$/.test(box.tagName || '')));
+    const inBox = !!box && /^(INPUT|TEXTAREA)$/.test(box.tagName || '');
     const reading = inBox && !!(box.classList && box.classList.contains('fcc-weight-box')) && String(box.value || '').trim() !== '';
     return Date.now() - _charAt < (reading ? 20000 : inBox ? 2000 : 300);
 };
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
         if (!e || !e.key || e.ctrlKey || e.altKey || e.metaKey) return;
-        if (e.key === 'Enter') _charAt = -Infinity;
-        else if (e.key.length === 1) _charAt = Date.now();
+        const line = e.key === 'Enter' && !!e.target && e.target.tagName === 'TEXTAREA';
+        if (e.key === 'Enter' && !line) _charAt = -Infinity;
+        else if (line || e.key.length === 1) _charAt = Date.now();
     }, true);
 }
 const _askNextChange = () => {
@@ -1338,7 +1340,7 @@ const _sendChangeAnswer = (c, answer) => {
     }).then((r) => { status = r.status; return r.json(); }).then((b) => {
         if (!b || !b.msg) throw new Error('an answer with no words');
         if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, { ...c.spools, ...b.spools });
-        else showToast(`⚠️ ${b.msg}`, 'warning', 7000, c.spools);
+        else showToast(`⚠️ ${b.msg}`, 'warning', 7000);
     }).catch((e) => {
         console.error(e);
         const said = !status ? "FCC didn't answer" : (status < 400 ? "FCC's answer couldn't be read" : `FCC answered with an error (HTTP ${status})`);

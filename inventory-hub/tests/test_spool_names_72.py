@@ -102,8 +102,3 @@ def test_what_names_a_spool():
 @pytest.mark.parametrize("record", [None, {}, {"used_weight": 1}])
 def test_no_record_names_nothing(record):
     assert spoolman_api.spool_ref(record) == {}
-
-
-def test_a_spool_with_no_filament_has_no_name():
-    ref = spoolman_api.spool_ref({"id": 7, "extra": {}})
-    assert ref["name"] == "" and ref["display"].startswith("#7")

@@ -1775,8 +1775,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   pending_changes  the changes with no answer yet (`said` once somebody said not sure),
 #                    at most one a head;
 #   print_answers    {key: the head's record before and after its answer}, for Undo;
-#   head_changed     {position: when FCC last moved a spool onto it, or took or took back an
-#                    answer about it}: a heads read begun before that may hold either spool;
+#   head_changed     {position: when FCC last moved a spool onto it, or took back an answer
+#                    about it}: a heads read begun before that may hold either spool;
 #   answered_heads   {position: the spool an answer or a kept change put on it, and when}: the
 #                    park's read stays as it was read, and each use of it applies these;
 #   last_pause       the pause the print last resumed from: a spool can't come off a moving
@@ -1861,8 +1861,9 @@ def _open_change(entry, pos):
 
 
 def _touch_head(entry, pos, now):
-    """FCC changed what is on a head, or what it was told about it: a read of the heads that
-    began before now can't be trusted there."""
+    """FCC changed what is on a head, or took back what it was told about it: a read of the heads
+    that began before now can't be trusted there. An answer touches none: a move on its way while
+    another page answered the question before it was dropped, never asked about."""
     entry['head_changed'] = dict(entry.get('head_changed') or {}, **{str(pos): now})
 
 
@@ -2362,7 +2363,6 @@ def _record_answer(entry, change, answer, now):
     _keep_swaps(entry, events)
     entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
         str(pos): {'sid': to_sid, 'used': change.get('to_used'), 'at': now}})
-    _touch_head(entry, pos, now)
     return {'before': before, 'after': _head_record(entry, pos), 'weighed': weighed,
             'since': print_deduct._swap_point(last) if last else None}
 
