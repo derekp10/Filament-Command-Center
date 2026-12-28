@@ -1189,6 +1189,53 @@ def test_one_weighed_off_its_head_is_known_though_the_head_before_got_its_next_s
             "after its share of this print ended, so the scale already counted its 27.92 g"))
 
 
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+@pytest.mark.parametrize("answer,grams,counted,on", [
+    ("came_off", 74.2, 20.0, "after it went back on its head"),
+    ("out_of_date", 104.28, 50.08, "while it was on its head")])
+def test_one_weighed_on_its_head_as_the_head_before_gets_its_next_spool_hasnt_left(p, end, answer, grams, counted, on):
+    """#243 went from RCOI-7 onto RCOI-5 at 42%, and RCOI-7 got #300 only at 70%: a change that says #243
+    came off there. Weighed at that stop, on RCOI-5 all the while, "#243 left its head at a swap" said its
+    row, 0 g filled in for all it printed after."""
+    p.usage = {4: 84.28, 6: 30.0, 7: 21.9}
+    p.figures = {0.42: {4: 30.08, 6: 20.0, 7: 9.2}, 0.70: {4: 58.0, 6: 20.0, 7: 15.3}}
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").swap(243, answer=answer)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").swap(300, pos=6)
+    p.at("13:42").weigh(243, 800.0)
+    p.at("13:43").tick("PRINTING", 0.70)
+    if end == "finished":
+        _finish(p)
+    else:
+        p.usage = {4: 80.0, 6: 28.0, 7: 20.0}
+        p.at("14:20").tick("PRINTING", 0.95).tick("STOPPED", 0.95)
+    assert "243" not in (p.card.get("swap_left_at") or {}), p.card["swap_left_at"]
+    if end == "cancelled":
+        assert {"4", "6"} & set(p.card["unresolved_sets"])      # it printed on two: the card asks for the grams
+        return
+    row = _row(p, 243)
+    assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (grams, 54.2, False), row
+    assert row["weighed"]["words"] == (
+        f"#243 was weighed on Quick-Weigh at 13:42, {on}: the scale counted the {counted:.2f} g it had printed by "
+        "13:40, and FCC can't tell how much of the other 54.20 g, which are filled in")
+
+
+def test_no_mark_claims_to_know_against_the_rows_own_stretches(back_on):
+    """Handed a time #42 left for good though it went back on: weighed after both, its row says
+    FCC can't tell, never "after its share of this print ended" with 0 g filled in."""
+    p = back_on
+    p.swap(42)
+    p.at("13:43").tick("PRINTING", 0.70).at("13:50").weigh(42, 5.0)
+    (stop, _again) = log = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
+    row = {"sid": 42, "toolhead": "RCOI-5", "position": 4, "grams": 56.36, "current_used": 995.0, "segments": [
+        {"from": None, "to": 0.42, "grams": 30.08}, {"from": 0.70, "to": None, "grams": 26.28}]}
+    for left_at in ({}, {"42": stop["at"]}):
+        (marked,) = print_deduct._mark_weighed_rows([dict(row)], [], None, left_at, swap_log=log)
+        assert not marked["weighed"]["known_order"] and marked["prefill"] == 26.28, (left_at, marked)
+
+
 def test_one_that_had_left_its_first_head_empty_isnt_said_to_have_been_on_it(p):
     """#243 went from RCOI-7 onto RCOI-5 at 42% and came off at 70%; it was on a cart when it was
     weighed, and RCOI-7 got #300 only at 85%: "while FCC still had it on its head", said the row."""

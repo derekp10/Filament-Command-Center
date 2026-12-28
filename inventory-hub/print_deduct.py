@@ -2764,29 +2764,30 @@ def _by_stop(swap_log):
     return stops
 
 
-def _left_here(stop):
-    """{str(sid): the swap that took it off} for the spools that came off a head at `stop`
-    (_by_stop): the first, for one that came off twice, as it printed nothing FCC counts between.
-    Not one only put on that head there and taken off again (the wrong label scanned; Group 72):
-    it printed nothing, so when it left its head before still stands."""
-    left, came = {}, set()
-    for ev in stop:
-        sid, pos = str(ev.get('from_sid')), _norm_pos(ev.get('position'))
-        if ev.get('from_sid') is not None and ev.get('at') is not None and sid not in left and (sid, pos) not in came:
-            left[sid] = ev
-        came.add((str(ev.get('to_sid')), pos))
-    return left
+def _off_and_on(swap_log):
+    """(off, on) for each stop of the print (_by_stop): {str(sid): the swap that took it off its head}
+    and {str(sid): the swap that put it on one}, as the heads are once the stop's swaps are all read.
 
-
-def _put_on_here(stop):
-    """{str(sid): the swap that put it on} for the spools `stop` (_by_stop) left on a head: the last
-    on each, and a spool on the last it went on. Only this stop's swaps: a head whose spool went to
-    another one has none that says it is empty."""
-    on = {}
-    for ev in stop:
-        pos, sid = _norm_pos(ev.get('position')), str(ev.get('to_sid'))
-        on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != sid}, pos: ev}
-    return {str(ev.get('to_sid')): ev for ev in on.values()}
+    `off`: the first swap, for a spool that came off twice, as it printed nothing FCC counts between.
+    Not one only put on that head there and taken off again (the wrong label scanned; Group 72): it
+    printed nothing, so when it left its head before still stands. None for a swap that comes late: a
+    head left empty as its spool went to another one gets its own swap only when the next spool goes
+    on, and where that spool is by then the swap doesn't say. Its row's own stretches do (_row_doubt,
+    _row_mark). `on`: the last on each head, and a spool on the last it went on."""
+    went, fed = {}, {}          # the head each spool was put on last, and the spool each head got last
+    for stop in _by_stop(swap_log):
+        off, on, came = {}, {}, set()
+        for ev in stop:
+            pos, sid, new = _norm_pos(ev.get('position')), str(ev.get('from_sid')), str(ev.get('to_sid'))
+            if ev.get('from_sid') is not None and ev.get('at') is not None and (sid, pos) not in came \
+                    and not off.get(sid):
+                # One FCC read on that head after another spool went on it is no late one.
+                off[sid] = None if went.get(sid, pos) != pos and fed.get(pos, sid) == sid else ev
+            came.add((new, pos))
+            on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != new}, pos: ev}
+        went.update({str(ev.get('to_sid')): pos for pos, ev in on.items()})
+        fed.update({_norm_pos(ev.get('position')): str(ev.get('to_sid')) for ev in stop})
+        yield off, {str(ev.get('to_sid')): ev for ev in on.values()}
 
 
 def _swap_left_at(swap_log):
@@ -2796,13 +2797,13 @@ def _swap_left_at(swap_log):
     it). An event recorded before swaps had a moment gives nothing."""
     out = {}
     try:
-        for stop in _by_stop(swap_log):
-            out.update({sid: float(ev['at']) for sid, ev in _left_here(stop).items()})
-            for sid in _put_on_here(stop):
+        for off, on in _off_and_on(swap_log):
+            out.update({sid: float(ev['at']) if ev else None for sid, ev in off.items()})
+            for sid in on:
                 out.pop(sid, None)      # on a head: its share goes on
     except (TypeError, ValueError):
         return {}
-    return out
+    return {sid: at for sid, at in out.items() if at is not None}
 
 
 def _swap_left_unseen(swap_log):
@@ -2815,13 +2816,13 @@ def _swap_left_unseen(swap_log):
     tell."""
     out = {}
     try:
-        for stop in _by_stop(swap_log):
-            for sid, ev in _left_here(stop).items():
-                if ev.get('unseen_from') is not None:
+        for off, on in _off_and_on(swap_log):
+            for sid, ev in off.items():
+                if ev and ev.get('unseen_from') is not None:
                     out[sid] = (float(ev['unseen_from']), float(ev['at']))
                 else:
                     out.pop(sid, None)
-            for sid in _put_on_here(stop):
+            for sid in on:
                 out.pop(sid, None)      # on a head: its share goes on
     except (TypeError, ValueError):
         return {}
@@ -2844,13 +2845,14 @@ def _swap_back_spans(swap_log):
     back cuts (_swap_point). `how` (Group 72): "back"; "moved", on another head than it
     left; "again", both are one swap, from the spool to itself (_record_answer), so it
     never left. A swap with no moment (recorded before swaps had one) gives none."""
-    out, off = {}, {}
+    out, left_since = {}, {}
     try:
-        for stop in _by_stop(swap_log):
-            off.update({sid: (float(ev['at']), _norm_pos(ev.get('position'))) for sid, ev in _left_here(stop).items()})
-            for back, ev in _put_on_here(stop).items():
+        for off, on in _off_and_on(swap_log):
+            left_since.update({sid: (float(ev['at']), _norm_pos(ev.get('position'))) if ev else (None, None)
+                               for sid, ev in off.items()})
+            for back, ev in on.items():
                 pos, on_again = _norm_pos(ev.get('position')), _went_on_at(ev)
-                left_at, left = off.pop(back, (None, None))
+                left_at, left = left_since.pop(back, (None, None))
                 if left_at is not None and on_again is not None and _swap_point(ev) is not None:
                     how = "again" if str(ev.get('from_sid')) == back else "back" if left == pos else "moved"
                     out.setdefault(back, []).append((left_at, on_again, _swap_point(ev), how))
@@ -3554,7 +3556,8 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
         if r.get("weighed") or at is None:
             continue
         stamp = weigh_stamps.weighed_after(r.get('sid'), at)
-        if not stamp:
+        # Never against the row's own stretches (Group 72): a claim to know fills in 0 g.
+        if not stamp or swap_log and _row_doubt(r, swap_log, end_at, began, start_spools):
             continue
         grams = round(float(r.get('grams') or 0), 2)
         info = {"sid": r.get('sid'), "toolhead": r.get('toolhead'), "stamp": stamp, "ended": at}
