@@ -16,6 +16,37 @@ Estimates here have run about 30% low, so plan on the upper half. "Splitting" ne
 > **Starts with:** a sample of the question (pictures, Group 59's way, below), then Derek's three calls, asked with the pictures, cold and one at a time. Nothing else waits on him.
 > **Grounded** read-only on `dev` @ `95531a6` (2026-11-17). The member is live. One claim in the item is only partly true: FCC's printing question asks only while the printer prints, never at a pause, which is where a run-out swap happens (see the item's row). Grounding also found two small items outside the group (last section). Line numbers drift, so re-grep before editing.
 
+## Re-grounded 2026-12-27 (`dev` @ `5c318d6d`)
+
+Read against today's code before building. Nothing is built yet.
+
+**What 72 waited for is there:** 62 (a question holds scans, its yes waits 700 ms, its keys are heard on the document), 64 (the start snapshot whatever the flag says, the park read with each head's `used`, one spool-list read per edge, a cancel's progress at least its last swap's point, the end check, Decision 1 and the swap stamps `at` / `back_at`) and 65 (the lost-contact stamps, a card worked out again, `uncharged_print_for`).
+
+**The line numbers below are stale:** find the functions by name. What this file sends to CLAUDE.md's rows or map goes into `.claude/rules/`.
+
+**New for Derek's call 2:**
+- **The everyday run-out.** The old spool lands in the scan buffer and is usually zeroed right away (inv_core.js, "THE SAME-SLOT SWAP'S OLD SPOOL"). As filed, "a spool weighed after it came off" opens the card, so the usual run-out would open it every time. FCC's own weighing is stamped (`weigh_stamps.weighed_after`, `_swap_left_at`), so the order is known: the scale already counted that spool's share. Proposed: charge it nothing, charge the new spool its stretch, say so in one loud Activity Log line, no card. A weight change FCC can't place still opens the card.
+- **An eject at a run-out, then the load.** The park read keeps the old spool's `used` (`park_heads`), so `from_used` comes from there and this case needs no card any more. A pause from the printer's menu has no park read, so there it still does.
+
+**Races to build against, each pinned by a test:**
+1. An answer during a park also updates that head in `park_heads` (`sid`, `sids`, `used`): the resume's diff and an end from the prompt are both made against it.
+2. A PRINTING tick pops `park_heads` into a local before the resume's diff: an answer landing between the two must not be recorded twice.
+3. The resume reads the heads off the lock. A move noted or answered after that read began must not give a reverse event (#229 → #42): the diff skips positions changed since.
+4. The resume capture's comment in `_track_print_edge` says it is safe only with one writer. The answer is a second one: revise it.
+5. The tick saves its copy of the latch after the lock, so an older copy can overwrite an answer's save: number the saves. The copy is shallow, so a request thread replaces `swap_log`, `start_spools` and `pending_changes`, and never changes them in place.
+6. A print that ended within the last poll still reads PRINTING on the latch: check the printer's state (the move's own probe memo) before noting a change.
+7. An event answered before the resume has no `back_at`: the resume tick fills it.
+8. `from_sid` follows the chain (`_start_mapping`), or `_chain_break` refuses the split.
+9. A job change pops every per-job key: `pending_changes` and `print_answers` join that list.
+10. The undo record's `print_changes` survives the chain's fold and Group 69's retry copies.
+
+**Also:**
+- An answer's words promise a split or a charge only while print-file downloads are on (`_downloads_on()`; dev's are off).
+- `uncharged_print_for` reads only the queue and the reviews: it has to learn the latch's swap events and pending changes.
+- Two questions can meet (a create that places several spools): `askPrintChange` waits until no other question is open.
+- An `unplaced` cut on a cancelled print's card (pre-filled with a note, or a set) is a builder's call.
+- Canaries added since: `tests/test_inline_handler_args.py`, `tests/test_page_log_escaped.py`, and the rule for a question's answers and a double click (`fccClosingClick`, 2026-12-27).
+
 **Read first:** [64-print-end-hardening.md](64-print-end-hardening.md) and [65-print-watch-first-steps.md](65-print-watch-first-steps.md) (what 72 needs from each is below), and [62-questions-scans-double-clicks.md](62-questions-scans-double-clicks.md) 62.2–62.4 (a question's scan hold-off, its 700 ms arming and its keys).
 
 ## Items covered (quoted from `Feature-Buglist.md`)
