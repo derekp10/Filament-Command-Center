@@ -2701,12 +2701,13 @@ def _by_stop(swap_log):
 
 def _left_here(stop):
     """{str(sid): the swap that took it off} for the spools that came off a head at `stop`
-    (_by_stop). Not one only put on that head there and taken off again (the wrong label
-    scanned; Group 72): it printed nothing, so when it left its head before still stands."""
+    (_by_stop): the first, for one that came off twice, as it printed nothing FCC counts between.
+    Not one only put on that head there and taken off again (the wrong label scanned; Group 72):
+    it printed nothing, so when it left its head before still stands."""
     left, came = {}, set()
     for ev in stop:
         sid, pos = str(ev.get('from_sid')), _norm_pos(ev.get('position'))
-        if ev.get('from_sid') is not None and ev.get('at') is not None and (sid in left or (sid, pos) not in came):
+        if ev.get('from_sid') is not None and ev.get('at') is not None and sid not in left and (sid, pos) not in came:
             left[sid] = ev
         came.add((str(ev.get('to_sid')), pos))
     return left

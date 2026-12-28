@@ -632,6 +632,31 @@ def test_one_put_right_and_weighed_that_ran_out_later(told_first):
     assert (p.used(42), p.used(229), round(p.used(300) - before, 2), p.card) == (962.2, 68.0, 26.28, None)
 
 
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+@pytest.mark.parametrize("scanned", ["at the stop", "as it prints on"])
+def test_one_put_right_and_weighed_that_came_off_at_that_stop(told_first, scanned, end):
+    """#300 is scanned before the print goes on or right after, at the same percent. A card's row
+    said nothing of the weighing then: 30.08 g the scale had, to be charged again (random print 7150)."""
+    p = told_first
+    p.at("13:08").weigh(229, 959.92)
+    if scanned == "as it prints on":
+        p.at("13:09").tick("PRINTING", 0.42)
+    before = p.used(300)
+    p.at("13:10").swap(300)
+    p.at("13:11").tick("PRINTING", 0.42)
+    if end == "finished":
+        _finish(p)
+        assert (p.used(229), round(p.used(300) - before, 2), p.card, p.rest) == (40.08, 54.2, None, None)
+        return
+    p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:40").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    row = _row(p, 229)
+    assert (row["grams"], row["prefill"], (row.get("weighed") or {}).get("known_order")) == (30.08, 0.0, True), row
+    assert row["weighed"]["words"] == (
+        "#229 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:08, after its share of this print "
+        "ended, so the scale already counted its 30.08 g")
+
+
 def test_a_change_put_right_whose_spool_is_weighed_after(p):
     """#300 went on at 13:03, FCC was told: then that it was #229 since then."""
     p.tick("PRINTING", 0.10).at("13:02").tick("PAUSED", 0.20)
@@ -782,6 +807,21 @@ def test_a_wrong_scan_at_a_later_stop_never_hides_that_it_was_weighed(back_on, e
     assert row["weighed"]["words"] == (
         "#42 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:21, after its share of this print "
         "ended, so the scale already counted its 30.08 g")
+
+
+def test_one_that_came_off_twice_at_one_percent_left_at_the_first(swapped):
+    """#42, weighed as #229 prints, goes back on at a stop at the same 42%, and off again for #300."""
+    p = swapped
+    p.at("13:10").weigh(42, 7.72)
+    p.at("13:11").tick("PAUSED", 0.42)
+    p.at("13:12").swap(42)
+    p.at("13:13").swap(300)
+    p.at("13:14").tick("PRINTING", 0.42)
+    p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:40").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    row = _row(p, 42)
+    assert (row["grams"], row["prefill"], (row.get("weighed") or {}).get("known_order")) == (30.08, 0.0, True), row
+    assert row["weighed"]["words"].startswith("#42 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:10")
 
 
 # --------------------------------------------------------------------------- #
