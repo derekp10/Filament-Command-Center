@@ -127,7 +127,8 @@ What the build does where it goes past, or changes, the calls below. For Derek t
 **After that check (2026-12-28, found by the review of `fix/weighed-mid-print`)**
 
 41. **A spool weighed while the printer was out of FCC's reach** passed for one weighed before the print went on. #229 went on at the stop at 42% and the change was answered; the printer then didn't answer for over two minutes, the print went on, #229 was weighed at the next stop, and only then did the printer answer again. Its first look was taken for the moment the print went on, so 27.92 g were charged on top of the scale, with no card. The running print's record keeps when FCC last saw the print stand (`stood_at`), and a weighing after that asks. Not at a stop whose percent hasn't moved: the print had only just gone on.
-42. **A cancelled print whose toolheads FCC couldn't read** (Spoolman silent as it ended, and again once its file had come) gave the new spool the whole toolhead's grams on its card, though the change was answered. FCC reads the toolheads once more when Spoolman answers.
+42. **A print whose toolheads FCC couldn't read as it ended** (Spoolman silent for a moment) had a card that forgot the changes: a cancelled print's gave the new spool the whole toolhead's grams though the change was answered; a finished one's did so where FCC couldn't place the change, and gave two spools down for one toolhead all of its grams each. Both cards read the toolheads late now, only to check them, and if Spoolman never answers they go by the print's own record of its spools.
+43. **A second scan before anyone answered the first** kept what the first one's spool had used, so #300, never weighed, read as one whose weight had changed during the print.
 
 **The check of what 38 to 40 changed (2026-12-28; one agent, 320K tokens, about 6,300 random prints of its own)**
 

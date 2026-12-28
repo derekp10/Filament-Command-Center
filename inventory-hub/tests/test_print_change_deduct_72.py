@@ -1735,6 +1735,78 @@ def test_a_card_keeps_the_answered_split_when_the_reads_of_the_toolheads_failed(
                     else {42: 30.08, 229: 39.92, 243: 60.0, 231: 18.0}), p.card
 
 
+def _heads_unread(monkeypatch, times):
+    """The next `times` reads of all the toolheads fail."""
+    real, left = print_deduct._capture_print_heads, [times]
+
+    def read(*a, **k):
+        left[0] -= 1
+        return None if left[0] >= 0 else real(*a, **k)
+    monkeypatch.setattr(print_deduct, "_capture_print_heads", read)
+
+
+def test_two_spools_on_one_toolhead_are_never_both_filled_in(swapped, monkeypatch):
+    """The read as the print finished failed. FCC read each toolhead by itself then, and #231 and #300, both
+    down for RCOI-8, each got all of its 21.9 g: 203.4 g on the card of a print that used 181.5."""
+    p = swapped
+    p.at("14:00").put(300, "RCOI-8")
+    _heads_unread(monkeypatch, 1)
+    _finish(p)
+    assert {r["sid"]: r["grams"] for r in p.card["spools"]} == {42: 30.08, 229: 54.2, 243: 75.32}
+    assert p.card["unresolved_usage"] == {"7": 21.9} and p.card["total_grams"] == 181.5
+    assert p.card["unresolved_notes"]["7"].startswith("RCOI-8 had two spools when FCC logged the print (#231 and #300)")
+
+
+def test_a_change_fcc_cant_place_is_never_filled_in_whole(p, monkeypatch):
+    """... and #229, scanned while it printed with no stop near, got all of RCOI-5's grams, with no word of #42."""
+    p.tick("PRINTING", 0.10).at("13:12").tick("PRINTING", 0.42)
+    p.load(229)
+    _heads_unread(monkeypatch, 1)
+    _finish(p)
+    assert {r["sid"]: r["grams"] for r in p.card["spools"]} == {243: 75.32, 231: 21.9}
+    assert p.card["unresolved_usage"] == {"4": 84.28}
+    assert [s["sid"] for s in p.card["unresolved_sets"]["4"]] == [42, 229]
+
+
+@pytest.mark.parametrize("answer", ["came_off", None])
+def test_spools_that_traded_toolheads_keep_both_their_stretches(p, monkeypatch, answer):
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42).at("13:08")
+    for sid, pos in ((243, 4), (42, 6)):
+        change = p.load(sid, pos)
+        if answer:
+            p.answer(change, answer)
+    p.at("13:14").tick("PRINTING", 0.42)
+    _heads_unread(monkeypatch, 1)
+    _finish(p)
+    assert {r["sid"]: r["grams"] for r in p.card["spools"]} == {42: 73.8, 243: 85.8, 231: 21.9}
+
+
+@pytest.mark.parametrize("end", ["STOPPED", "FINISHED"])
+@pytest.mark.parametrize("silent", ["the list", "every read"])
+def test_a_card_made_while_spoolman_is_silent_goes_by_the_prints_own_record(swapped, monkeypatch, silent, end):
+    """No read of the toolheads worked, and the card knew nothing of the change: one line of 84.28 g for
+    RCOI-5, that took one spool."""
+    p, get = swapped, spoolman_api.requests.get
+    p.at("14:59").tick("PRINTING", 0.99).at("15:00")
+
+    def down(url, *a, **k):
+        if silent == "every read" or str(url).rstrip("/").endswith("/spool"):
+            raise spoolman_api.requests.exceptions.ConnectionError("Spoolman doesn't answer")
+        return get(url, *a, **k)
+    with patch.object(spoolman_api.requests, "get", side_effect=down):
+        p.tick(end, 1.0 if end == "FINISHED" else 0.99)
+    card = p.card
+    if silent == "the list":
+        assert {r["sid"]: r["grams"] for r in card["spools"]} == {42: 30.08, 229: 54.2, 243: 75.32, 231: 21.9}
+        return
+    assert card["usage_map"] == {"4": 84.28, "6": 75.32, "7": 21.9} and not card["spools"]
+    assert [s["sid"] for s in card["unresolved_sets"]["4"]] == [42, 229]
+    assert card["unresolved_notes"]["4"].startswith(
+        "RCOI-5's spool was swapped during the print (#42 to #229 at ~42%)"), card["unresolved_notes"]
+    assert card["unresolved_notes"]["6"] == (
+        "#243 was on RCOI-7 during the print, but FCC couldn't read it from Spoolman. Pick the spool it used.")
+
+
 def test_a_figure_that_moves_while_fcc_looks_on_is_one_stop(p):
     """After five minutes at some prompts the printer tells its place in the file instead."""
     p.tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
