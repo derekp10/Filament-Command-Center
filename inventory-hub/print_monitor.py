@@ -1086,7 +1086,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     entry.pop('snapshot_job', None)
                     entry.pop('start_at', None)
                     entry.pop('start_used', None)
-                    entry.pop('moving_at', None)
+                    entry.pop('still_at', None)
                     # 22.3(b): and its mid-print swap history — a replacement job must
                     # never inherit the old job's swap_log (it's keyed to snapshot_job).
                     entry.pop('swap_log', None)
@@ -1117,8 +1117,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 prog = job.get('progress')
                 if isinstance(prog, (int, float)):
                     entry['progress'] = max(float(entry.get('progress', 0.0)), float(prog))
-                    if entry['progress'] >= _FIRST_SHARE:
-                        entry.setdefault('moving_at', looked_at if unseen_start is None else unseen_start)
+                    if entry['progress'] < _FIRST_SHARE:
+                        entry['still_at'] = looked_at
                 # 22.3: flag a once-per-job start-spool snapshot — ONLY on a true
                 # PRINTING tick (a job first SEEN mid-pause/runout must not capture the
                 # post-swap mapping as 'start'). The snapshot_job!=jid clause makes it
@@ -1820,8 +1820,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 # while FCC had it on a head, may have been off it by then. And
 # `start_used`, {position: {sid, used, at}}: what each head's spool had used then, so a weight
 # changed while it was on the head shows (a change's own `to_used` says it for the new one). And
-# `moving_at`, when the print had printed its first share (_FIRST_SHARE): a spool weighed before
-# that, or whose reading was typed in while the printer heated, counted nothing of it.
+# `still_at`, FCC's last look at it before it had printed its first share (_FIRST_SHARE): a spool
+# weighed before that, or whose reading was typed in while the printer heated, counted nothing of it.
 # Requests write these on threads of their own, so swap_log, start_spools and
 # pending_changes are replaced, never changed in place (a save or an edge may hold the old
 # one), and every change is under _PRINT_TRACKER_LOCK.
@@ -1877,12 +1877,12 @@ def _start_used(spools, at):
 
 
 def _began_with(entry):
-    """For the end of a print: when it began, as far as a weighing is concerned (`moving_at`), and
+    """For the end of a print: when it began, as far as a weighing is concerned (`still_at`), and
     what each head's spool had used then ({at, used: `start_used`, `loaded`}), so a weight that
     changed on a head since is found. None for one FCC has no start of."""
     if entry.get('start_at') is None:
         return None
-    at = entry['start_at'] if 'start_unseen' in entry else entry.get('moving_at', entry['start_at'])
+    at = entry['start_at'] if 'start_unseen' in entry else entry.get('still_at', entry['start_at'])
     return {'at': at, 'used': dict(entry.get('start_used') or {}), 'loaded': dict(entry.get('loaded') or {})}
 
 

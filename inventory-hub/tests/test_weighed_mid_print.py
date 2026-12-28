@@ -360,6 +360,18 @@ def test_weighed_after_fcc_lost_sight_of_the_printer_at_that_stop(printing):
     _held(p, 243, 6, 75.32, _why("weighed"))
 
 
+@pytest.mark.parametrize("seen_again", ["ATTENTION", "PAUSED", "PRINTING"])
+def test_weighed_while_fcc_couldnt_reach_the_printer_from_the_start(p, seen_again):
+    """At a prompt, FCC took the print to have begun only as it went on from there, after the weighing."""
+    p.spool(42)["used_weight"] = 100.0
+    p.at("13:00").tick("PRINTING", 0.0).at("13:00:10").tick("PRINTING", 0.0)
+    _blind(p, "13:00:20", "13:00:30", "13:00:40", "13:00:50", "13:19:50")
+    p.at("13:20").weigh(243, 868.4)
+    p.at("13:40").tick(seen_again, 0.70).at("13:40:10").tick(seen_again, 0.70)
+    _finish(p.at("13:41").tick("PRINTING", 0.70))
+    _held(p, 243, 6, 75.32, _why("weighed"))
+
+
 # --------------------------------------------------------------------------- #
 # Nothing to ask                                                              #
 # --------------------------------------------------------------------------- #

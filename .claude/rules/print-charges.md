@@ -132,7 +132,7 @@ A plain `.gcode` is placed through its own markers too (`bgcode_decode.m73_marke
 
 - At a stop FCC saw, the print's end puts it down as off there and straight back on, a swap to itself marked `noticed` (`_swaps_at_end`, from the stops `weighed_stops` keeps), so only what it printed after is charged, or filled in on a card. At the end, not as it happens: only the last answer settles which spool a head had. Nobody was asked, and no word says so (`asks_unanswered`).
 - At any other moment (while it printed, unseen, typed on Spoolman's own page) FCC can't place it: its grams alone wait on the uncharged-grams card, all filled in (`_weighed_midway`, the cause's `during`), and the print's other spools are charged. With a swap in the log too, or no figures in the file, the whole print's card opens.
-- A reading typed in before the print's first percent counted none of it (`moving_at`); one typed in at a stop is taken as weighed there. A spool weighed later in the print and only then scanned onto a head that began empty waits too: it may have printed there all along.
+- A reading typed in before the print's first percent counted none of it (`still_at`); one typed in at a stop is taken as weighed there. A spool weighed later in the print and only then scanned onto a head that began empty waits too: it may have printed there all along.
 
 Dev charges no print, so only the tests show this: `tests/test_print_change_latch_72.py` (the record), `tests/test_print_change_deduct_72.py` and `tests/test_weighed_mid_print.py` (the charge) and `tests/test_print_change_chain_72.py` (the whole way, from the slot scan to the charge).
 
