@@ -12,8 +12,10 @@ line up opens the card, which says why FCC still asks.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import sys
 import time
 from unittest.mock import patch
@@ -441,12 +443,22 @@ def test_one_weighed_before_it_went_back_on_owes_only_what_it_printed_after(back
 # What still asks, and why                                                    #
 # =========================================================================== #
 
-def _asks(p, why):
+def _named(words):
+    """`words` as a line shows them, the swatches aside: each spool by its number and name."""
+    return re.sub(r"#(\d+)", lambda m: f"#{m[1]} Acme PETG ({NAMES[int(m[1])]})", words)
+
+
+def _shown(line):
+    return html.unescape(re.sub(r"<[^>]+>", "", line))
+
+
+def _asks(p, why, shown=None):
     """Nothing was charged, and the card and its line say why FCC still asks."""
     assert p.card is not None and p.card["asks_because"] == why, p.card
     assert p.ledger is None and not p.said("auto-deducted")
     (line,) = p.said("still asks")
-    assert line.endswith(f" You answered at the change, but FCC still asks: {why}."), line
+    assert _shown(line).endswith(" You answered at a change during this print, but FCC still asks: "
+                                 f"{shown or _named(why)}."), line
     return p.card
 
 
@@ -481,7 +493,8 @@ def test_no_spool_on_the_head_at_the_end(swapped):
 
 def test_a_spool_fcc_cant_read(swapped):
     del swapped.sm.records["spool"][42]
-    _asks(_finish(swapped), "FCC couldn't read #42 from Spoolman")
+    why = "FCC couldn't read #42 from Spoolman"
+    _asks(_finish(swapped), why, shown=why)
 
 
 def test_the_file_gives_no_figure_for_the_swap(swapped):
@@ -634,7 +647,8 @@ def test_a_spool_fcc_cant_read_at_the_charge_gets_its_own_row(swapped, monkeypat
     assert (p.used(42), p.used(229)) == (962.2, 64.2)
     (row,) = p.rest["spools"]
     assert (row["sid"], row["grams"], row["unread"], "unconfirmed_write" in row) == (42, 30.08, True, False)
-    assert any("FCC couldn't read #42 from Spoolman" in m for m in p.said("wasn't deducted"))
+    (line,) = p.said("wasn't deducted")
+    assert "FCC couldn't read #42 Acme PETG (White) from Spoolman" in _shown(line), line
 
 
 def test_a_raise_mid_charge_is_never_retried(swapped, monkeypatch):

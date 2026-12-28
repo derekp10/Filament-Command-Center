@@ -258,7 +258,7 @@ def test_a_clamp_is_counted_but_its_spool_is_not_named_again(logs):
         body = _confirm({"updates": {"243": 75.32, "231": 21.9}})
     assert body["status"] == "confirmed" and body["shortfall_g"] == pytest.approx(84.68), body
     assert "shortfall_card" not in body
-    assert any("Spool #231 had only 21.5g left" in m for m, _ in logs), logs
+    assert any("#231 Test PLA had only 21.5g left" in m for m, _ in logs), logs
     line = _uncharged(logs)
     assert line == (
         f"{LEAD}84.68g of '{FILE}' wasn't charged to any spool: 84.28 g on T4 · RCOI-5, which had "
@@ -526,7 +526,7 @@ def test_a_clamp_before_a_failed_write_is_still_said_above_at_the_retry(logs):
         p.sm.patch_lost.add(243)
         first = _confirm({"updates": {"243": 75.32, "231": 21.9}})
         assert first["status"] == "confirmed" and first["errors"], first
-        assert any("Spool #231 had only 10.0g left" in m for m, _ in logs), logs
+        assert any("#231 Test PLA had only 10.0g left" in m for m, _ in logs), logs
         p.sm.patch_lost.clear()
         second = _confirm({"updates": {"243": 75.32}})
     assert second["status"] == "confirmed" and second["shortfall_g"] == pytest.approx(96.18), second

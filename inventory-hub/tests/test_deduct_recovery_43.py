@@ -284,8 +284,8 @@ def test_review_confirm_line_names_printer_and_toolhead(logs):
     finally:
         _stop(ctx)
     assert r.get_json()["status"] == "confirmed"
-    line = next(m for m in _msgs(logs) if "Spool #96" in m)
-    assert line.startswith(f"✔️ {INDX} RCOI-2: cancel-deduct 2.50g from Spool #96 (confirmed)"), line
+    line = next(m for m in _msgs(logs) if "#96" in m)
+    assert line.startswith(f"✔️ {INDX} RCOI-2: cancel-deduct 2.50g from #96 Test PLA (confirmed)"), line
 
 
 # --------------------------------------------------------------------------- #

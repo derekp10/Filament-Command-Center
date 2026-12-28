@@ -179,13 +179,14 @@ _SPOOL_NUMBER = re.compile(r'(?<!\w)#(\d+)\b')
 _COLOR_LIST = re.compile(r'#?[0-9A-Fa-f]{3,8}(\s*,\s*#?[0-9A-Fa-f]{3,8})*')
 
 
-def name_spools(text, spools):
-    """An Activity Log line about more than one spool: `text` (plain words, escaped here),
-    each "#42" that `spools` knows ({"42": {"name", "color"}}, spoolman_api.spool_ref's)
-    drawn as the spool's swatch, its number and its name (Derek, 2026-12-27: "we really
-    should include the name and the swatch color as well instead of just only referencing
-    the spool id"). A line about one spool passes its color to add_log_entry instead, which
-    draws the swatch in front. The page's twin is window.fccNameSpools."""
+def name_spools(text, spools, escaped=False):
+    """An Activity Log line about more than one spool: `text` (plain words, escaped here
+    unless `escaped` says they are HTML already), each "#42" that `spools` knows ({"42":
+    {"name", "color"}}, spoolman_api.spool_ref's) drawn as the spool's swatch, its number and
+    its name (Derek, 2026-12-27: "we really should include the name and the swatch color as
+    well instead of just only referencing the spool id"). A line about one spool passes its
+    color to add_log_entry instead, which draws the swatch in front. The page's twin is
+    window.fccNameSpools."""
     def drawn(m):
         spool = (spools or {}).get(m.group(1))
         if not spool:
@@ -197,7 +198,7 @@ def name_spools(text, spools):
                 f'display:inline-block;width:1em;height:1em;border-radius:50%;{_swatch_background(color)}'
                 f'margin-right:4px;border:1px solid #fff;vertical-align:-0.15em;"></span>#{m.group(1)}</span>'
                 f'{" " + name if name else ""}')
-    return _SPOOL_NUMBER.sub(drawn, esc(text))
+    return _SPOOL_NUMBER.sub(drawn, text if escaped else esc(text))
 
 
 def add_log_entry(msg, category="INFO", color_hex=None, meta=None):

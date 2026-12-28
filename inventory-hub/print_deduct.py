@@ -350,6 +350,68 @@ def _spool_read(sid):
     return spool if isinstance(spool, dict) and spool.get('id') is not None else None
 
 
+# Group 72 (Derek, 2026-12-27: "we really should include the name and the swatch color as well
+# instead of just only referencing the spool id"): the charge's log lines and the review card
+# name each spool they speak of.
+_SPOOL_NO = re.compile(r"(?<!\w)#(\d+)\b")
+
+
+def _name_of(spool):
+    """{"42": {name, color, color_direction}} for one spool's record; {} with no name to say."""
+    ref = spoolman_api.spool_ref(spool)
+    return {str(ref["id"]): {k: ref[k] for k in ("name", "color", "color_direction")}} if ref.get("name") else {}
+
+
+def _spool_names(sids):
+    """_name_of for each of `sids` FCC can read; one it can't stays a number. One read of the
+    spool list (a step's own, inside a block that shares it), and one more for a spool that
+    isn't on it, an archived one. Never raises."""
+    out = {}
+    try:
+        wanted = sorted({str(s) for s in sids if str(s).isdigit()})
+        if wanted:
+            with spoolman_api.one_spool_list_read() as read:
+                if read.spools() is not None:
+                    for sid in wanted:
+                        out.update(_name_of(read.record(sid) or _spool_read(sid)))
+    except Exception as e:
+        state.logger.debug(f"the spools' names skipped: {e}")
+    return out
+
+
+def _name_spools_on(record):
+    """Keep on a card the names of the spools its rows, lines, heads and words speak of
+    (`spool_names`, _spool_names'; the page draws them, cancel_review.js's `named`): read as
+    the card is made or changed, never at each read of the list. Returns them."""
+    found, have = set(), dict(record.get("spool_names") or {})
+
+    def look(x, key=None):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                look(v, k)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                look(v, key)
+        elif key in ("sid", "sids", "archived_sids"):
+            found.add(str(x))
+        elif isinstance(x, str) and key != "display":
+            found.update(_SPOOL_NO.findall(x))
+    for part in ("spools", "unresolved_sets", "unresolved_notes", "row_notes", "shortfall_causes",
+                 "heads_at_end", "asks_because"):
+        look(record.get(part))
+    have.update(_spool_names(found - set(have)))
+    if have:
+        record["spool_names"] = have
+    return have
+
+
+def _named(words, names):
+    """An Activity Log line's `words`, their outside text escaped already, each "#42" that
+    `names` knows drawn as the spool's swatch, number and name. A print's file name stays out
+    of `words`: it can hold a "#42" of its own."""
+    return state.name_spools(words, names or {}, escaped=True)
+
+
 # One charge of a spool at a time (hotfix 2026-11-11, review): a deduct reads the
 # spool's used weight and writes used + grams, an absolute value, so two charges of
 # one spool on two threads that both read the same weight lose one of them. Since
@@ -783,7 +845,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                                       scale=scale, grams=applied, **extra)
     if card is not None:
         held_lines = {str(_norm_pos(p)) for p in (held or {})}
-        lines_now = card.get("unresolved_usage") or {}
+        lines_now, names = card.get("unresolved_usage") or {}, card.get("spool_names")
         for pos, info in sorted((held or {}).items(), key=lambda kv: str(kv[0])):
             # Decision 1: each held head says it loudly, with what FCC filled in.
             grams = float(lines_now.get(str(_norm_pos(pos))) or 0)
@@ -803,7 +865,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                 tail = ("FCC charged nothing to it yet: the grams wait on its 🛑 Review card, "
                         "filled in. Check them before you Apply, or this print may be counted twice.")
             state.add_log_entry(
-                f"⚠️ {printer_name}: {words} ('{_esc(filename)}'). {tail}",
+                f"⚠️ {printer_name}: {_named(words, names)} ('{_esc(filename)}'). {tail}",
                 "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer_name,
                       "job_id": card["job_id"]})
@@ -814,7 +876,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
             other_g = round(max(0.0, shortfall - held_g), 2)
             state.add_log_entry(
                 f"⚠️ {printer_name}: {other_g:.2f}g of '{_esc(filename)}' wasn't deducted "
-                f"({_shortfall_reasons(card, skip=held_lines)}) — pick the spool that took it in "
+                f"({_named(_shortfall_reasons(card, skip=held_lines), names)}) — pick the spool that took it in "
                 f"🛑 Review, or Discard.", "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer_name,
                       "job_id": card["job_id"]})
@@ -1127,6 +1189,7 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
         record["seen_by_head"] = seen_by_head     # Group 65 fix review 5 (RZ1)
     if heads_source:
         _say_where_heads_were_read(record, heads_source, heads_read_at)
+    _name_spools_on(record)
     cancel_review_store.add_pending(record)
     return record
 
@@ -1417,6 +1480,7 @@ def _note_mmu_lines(record, mmu, uncharged):
     if not notes:
         return uncharged
     record["unresolved_notes"] = dict(record.get("unresolved_notes") or {}, **notes)
+    _name_spools_on(record)
     return _uncharged_tail(
         record["unresolved_usage"],
         {str(p): f"whose MMU slots {_and_list(s for s, _ss in h)} share one Position"
@@ -2356,8 +2420,9 @@ def _explain_unresolved_lines(unresolved, heads, held, start_spools, unread, wor
     return notes, phrases
 
 
-def _uncharged_tail(unresolved, phrases=None, heads=None):
-    """The review's Activity Log words for its heads with no row ('' when none)."""
+def _uncharged_tail(unresolved, phrases=None, heads=None, names=None):
+    """The review's Activity Log words for its heads with no row ('' when none), each spool
+    `names` knows named (_named)."""
     if not unresolved:
         return ""
     if not phrases:
@@ -2368,7 +2433,7 @@ def _uncharged_tail(unresolved, phrases=None, heads=None):
     parts = [", ".join(f"{float(unresolved[p]):.2f}g on T{p}" for p in plain) + " had no spool loaded"] if plain else []
     for p in unresolved:
         if p in phrases:
-            parts.append(f"{float(unresolved[p]):.2f}g on T{p} {_esc(name.get(p) or '')}, {phrases[p]}")
+            parts.append(f"{float(unresolved[p]):.2f}g on T{p} {_esc(name.get(p) or '')}, {_named(phrases[p], names)}")
     return " — " + "; ".join(parts) + " (pick it in the review)"
 
 
@@ -3291,14 +3356,16 @@ def _say_changed_since_end(printer_name, changes, details, words):
     the print-end read, once the print's grams went to the spool that was on it
     then. Never raises: the spools are already charged."""
     try:
-        for head, now in changes:
-            took = any(str(d.get('sid')) == str(head.get('sid'))
+        took = [(head, now) for head, now in changes
+                if any(str(d.get('sid')) == str(head.get('sid'))
                        and _norm_pos(d.get('position')) == _norm_pos(head.get('position'))
-                       for d in details or [])
-            if took:
-                state.add_log_entry(
-                    f"ℹ️ {_esc(printer_name)}: {_esc(head.get('toolhead'))} now holds #{now}; "
-                    f"FCC charged #{head.get('sid')}, which was on it {words['end']}.", "INFO")
+                       for d in details or [])]
+        names = _spool_names([s for head, now in took for s in (now, head.get('sid'))])
+        for head, now in took:
+            holds, was = (_named(f"#{s}", names) for s in (now, head.get('sid')))
+            state.add_log_entry(
+                f"ℹ️ {_esc(printer_name)}: {_esc(head.get('toolhead'))} now holds {holds}; "
+                f"FCC charged {was}, which was on it {words['end']}.", "INFO")
     except Exception as e:
         try:
             state.logger.debug(f"D1 line skipped for {printer_name}: {e}")
@@ -4626,18 +4693,18 @@ def _carry_uncharged(record, unresolved, printer_name, fb_url, active_locs=None,
             in_sets = {k: v for k, v in (sets or {}).items() if k in unresolved}
             if in_sets:
                 record["unresolved_sets"] = in_sets
-        return _uncharged_tail(unresolved, phrases, heads)
-    if not unresolved:
-        return ""
-    record["unresolved_usage"] = unresolved
-    record["heads_at_end"] = _heads_snapshot(printer_name, fb_url, active_locs=active_locs)
-    return (" — " + ", ".join(f"{g:.2f}g on T{p}" for p, g in unresolved.items())
-            + " had no spool loaded (pick it in the review)")
+        return _uncharged_tail(unresolved, phrases, heads, _name_spools_on(record))
+    if unresolved:
+        record["unresolved_usage"] = unresolved
+        record["heads_at_end"] = _heads_snapshot(printer_name, fb_url, active_locs=active_locs)
+    _name_spools_on(record)
+    return _uncharged_tail(unresolved)
 
 
-def _still_asks(because):
+def _still_asks(because, names=None):
     """The end of a review's line for a print with an answered change (Group 72)."""
-    return f" You answered at the change, but FCC still asks: {_esc(because)}." if because else ""
+    return (f" You answered at a change during this print, but FCC still asks: {_named(_esc(because), names)}."
+            if because else "")
 
 
 def _changed_heads_words(changed_positions, rows, heads=None):
@@ -4962,7 +5029,8 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
     on = _changed_heads_words(changed_positions, rows, record.get('heads_at_end'))
     state.add_log_entry(
         f"🔁 {printer_name}: spool changed mid-print ('{_esc(filename)}'){' on ' + on if on else ''} — {how}; "
-        f"review the split: {total:.2f}g across {len(rows)} spool(s){uncharged}.{_still_asks(asks_because)}",
+        f"review the split: {total:.2f}g across {len(rows)} spool(s){uncharged}."
+        f"{_still_asks(asks_because, record.get('spool_names'))}",
         "WARNING", rows[0]['color'],
         meta={"type": "cancel_deduct_pending",
               "printer_name": printer_name, "job_id": str(job_id)})
@@ -5201,8 +5269,9 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
 
     if no_spool and heads is not None:
         lines = {str(k): round(float(v), 2) for k, v in usage_map.items() if (v or 0) > 0}
+        said = _spool_names(s for words in (phrases or {}).values() for s in _SPOOL_NO.findall(str(words)))
         msg = (f"⚠️ {printer_name}: print used ~{total:.2f}g ('{_esc(filename)}') but no spool "
-               f"was charged{_uncharged_tail(lines, phrases, heads)}.")
+               f"was charged{_uncharged_tail(lines, phrases, heads, said)}.")
     elif no_spool and mmu_shared:
         # Group 64 fix review 2 (CS2 / CX5): a spool is bound; the slots share a Position.
         # Fix review 3 (TS4): each Position's slots on their own ("MMU-1 and MMU-2 share
@@ -5300,7 +5369,7 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
             record["seen_by_head"] = seen_by_head     # Group 65 fix review 5 (RZ1)
     if asks_because:
         record["asks_because"] = asks_because
-        msg += _still_asks(asks_because)
+    msg += _still_asks(asks_because, _name_spools_on(record))
     cancel_review_store.add_pending(record)
     state.add_log_entry(msg, "WARNING", "ffaa00",
                         meta={"type": "cancel_deduct_pending",
@@ -6416,7 +6485,8 @@ def _line_where(rec, line):
 
 
 def _spool_list_words(sids):
-    """#42; #42 and #229; #42, #229 and #300, escaped for an Activity Log line."""
+    """#42; #42 and #229; #42, #229 and #300, escaped for an Activity Log line (_named names
+    them)."""
     return _and_list(f"#{_esc(s)}" for s in sids)
 
 
@@ -6566,7 +6636,8 @@ def _say_uncharged(printer, rec, shortfall, residue_card=None, clamped=0.0):
     who = "the spools" if not named else ("it" if len(named) == 1 and not clauses else "them")
     state.add_log_entry(
         f"⚠️ {_esc(printer)}: {total:.2f}g of '{file}' wasn't charged to any spool: "
-        f"{'; '.join(parts + clauses)} — weigh {who} to true up.", "WARNING", "ffaa00")
+        f"{_named('; '.join(parts + clauses), rec.get('spool_names'))} — weigh {who} to true up.",
+        "WARNING", "ffaa00")
 
 
 def _cents(grams):
@@ -7116,6 +7187,7 @@ def api_cancel_deduct_recompute():
     fresh["progress"] = 1.0 if whole else point
     fresh["basis"] = "whole" if whole else round(percent, 2)
     fresh["rev"] = int(rec.get("rev") or 0) + 1
+    _name_spools_on(fresh)
     if not cancel_review_store.replace_if(printer, job_id, rec, fresh):
         if cancel_review_store.get_pending(printer, job_id) is None:
             return jsonify({"status": "already_handled"})
@@ -7240,7 +7312,7 @@ def api_cancel_deduct_confirm():
                 grams=round(float(rec.get('applied_g') or 0), 2), dismissed=True)
             left = (_weighed_lines_left(rec, rec.get("unresolved_usage") or {})
                     + _weighed_rows_left(rows, {}, {}))
-            _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of'), left)
+            _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of'), left, rec.get('spool_names'))
             return jsonify({"status": "confirmed", "applied": [], "settled_held": True,
                             "shortfall_g": round(float(rec.get('total_grams') or 0), 2),
                             "left_weighed": left,
@@ -7272,7 +7344,8 @@ def api_cancel_deduct_confirm():
             return jsonify({"status": "error", "msg": str(e)}), 500
         if why:
             cancel_review_store.add_pending(rec)   # the pop was the claim: keep the review
-            state.add_log_entry(f"⚠️ {printer}: review Apply refused — {_esc(why)}.", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ {printer}: review Apply refused — "
+                                f"{_named(_esc(why), rec.get('spool_names'))}.", "WARNING", "ffaa00")
             return jsonify({"status": "error", "msg": why})
         try:
             set_refusal = _set_check_refusal(rec, kind, charges, data)
@@ -7412,6 +7485,7 @@ def api_cancel_deduct_confirm():
     attempts = {}
     # Group 64 full review: {sid: its new Decision 1 mark} for a row held at this Apply.
     held_rows = {}
+    names = dict(rec.get("spool_names") or {})      # the card's, and each spool picked by its number
     eps = _WRITE_EPS
     for sid_raw, grams_raw in updates.items():
         sid, grams = _grams_of(sid_raw, grams_raw)
@@ -7442,6 +7516,8 @@ def api_cancel_deduct_confirm():
             th = str(rec_rows[sid].get('toolhead') or '').upper()
             where = f"{printer} {th}" if th else str(printer)
             info = spoolman_api.format_spool_display(spool)
+            who, color = _esc(info.get('text') or f"#{sid}"), info.get('color') or '888888'
+            names.update(_name_of(spool))
             if rec_rows[sid].get('attempt_used_before') is None:
                 # Group 64 full review (RW1 / OR1 / SP3 / PR1, OR2 / SP2): Decision 1
                 # again, under the lock. A spool that changed after its print ended,
@@ -7457,8 +7533,8 @@ def api_cancel_deduct_confirm():
                                                         f"line and Apply again."})
                     failed_sids.add(sid)
                     state.add_log_entry(
-                        f"⚠️ {where}: {words} ('{_esc(rec.get('filename'))}'). Nothing was charged to it: its "
-                        f"card waits with the line marked.", "WARNING", "ffaa00",
+                        f"⚠️ {where}: {_named(words, names)} ('{_esc(rec.get('filename'))}'). Nothing was "
+                        f"charged to it: its card waits with the line marked.", "WARNING", "ffaa00",
                         meta={"type": "cancel_deduct_pending", "printer_name": printer, "job_id": str(job_id)})
                     continue
             # 43.6 — a retry of a write that reported failure: judge it by the attempt
@@ -7475,9 +7551,9 @@ def api_cancel_deduct_confirm():
                     done_g = round(float(after) - float(before), 2)
                     remaining = None if capacity is None else max(0.0, capacity - used)
                     state.add_log_entry(
-                        f"✔️ {where}: cancel-deduct {done_g:.2f}g on Spool #{sid} was already applied "
+                        f"✔️ {where}: cancel-deduct {done_g:.2f}g on {who} was already applied "
                         f"by the earlier attempt (it is at {used:.1f}g used) — not charged again.",
-                        "SUCCESS", info.get('color', '888888'))
+                        "SUCCESS", color)
                     # Group 51 review (engine-4): stock or not BEFORE the attempt. The
                     # landed attempt archived a spool it emptied, so the record read
                     # now says archived, and its filament's "is out" was never said.
@@ -7499,7 +7575,7 @@ def api_cancel_deduct_confirm():
                     errors.append({"sid": sid, "error": msg})
                     failed_sids.add(sid)
                     attempts[sid] = None   # the next Apply is a deliberate, fresh charge
-                    state.add_log_entry(f"⚠️ {where}: {msg}", "WARNING", "ffaa00")
+                    state.add_log_entry(f"⚠️ {where}: {_named(msg, names)}", "WARNING", "ffaa00")
                     continue
                 # Unchanged since the attempt, so it never landed: charge it now.
             if capacity is not None:
@@ -7508,9 +7584,9 @@ def api_cancel_deduct_confirm():
                     # The spool can't absorb it all. Say so here, naming the spool;
                     # the job's shortfall below reports the total.
                     state.add_log_entry(
-                        f"⚠️ {where}: Spool #{sid} had only {avail:.1f}g left, so {grams - avail:.2f}g of "
+                        f"⚠️ {where}: {who} had only {avail:.1f}g left, so {grams - avail:.2f}g of "
                         f"this print weren't charged to it — weigh the spools to true up.",
-                        "WARNING", "ffaa00")
+                        "WARNING", color)
                     clamp_g += grams - avail
                 grams = min(grams, avail)
             if grams <= 0:
@@ -7533,8 +7609,8 @@ def api_cancel_deduct_confirm():
                 if now is not None and abs(now - new_used) <= eps:
                     ok = True
                     state.add_log_entry(
-                        f"⚠️ {where}: Spoolman reported an error for Spool #{sid} ({_esc(err)}), but the "
-                        f"write landed — counted once.", "WARNING", "ffaa00")
+                        f"⚠️ {where}: Spoolman reported an error for {who} ({_esc(err)}), but the "
+                        f"write landed — counted once.", "WARNING", color)
                 else:
                     # Group 64 fix review 4 (UP1): the page shows `words`, never Spoolman's raw
                     # answer (its JSON, or requests' text with Spoolman's address).
@@ -7544,15 +7620,15 @@ def api_cancel_deduct_confirm():
                     # then also catches a weigh-out made before it ("changed" below).
                     attempts[sid] = (used, new_used, bool(spool.get('archived')), sent_at)
                     state.add_log_entry(
-                        f"❌ {where}: cancel-deduct failed for Spool #{sid}: {_esc(err)}", "ERROR", "ff4444")
+                        f"❌ {where}: cancel-deduct failed for {who}: {_esc(err)}", "ERROR", color)
                     continue
             # Group 64 review (S1): noted, so a print ended before it isn't held as weighed.
             weigh_stamps.note_charge(sid, grams, at=sent_at)
             remaining = None if capacity is None else max(0.0, capacity - new_used)
             tail = "[no known capacity]" if remaining is None else f"[➔ {remaining:.1f}g remaining]"
             state.add_log_entry(
-                f"✔️ {where}: cancel-deduct {grams:.2f}g from Spool #{sid} (confirmed) {tail}",
-                "SUCCESS", info.get('color', '888888'))
+                f"✔️ {where}: cancel-deduct {grams:.2f}g from {who} (confirmed) {tail}",
+                "SUCCESS", color)
             applied.append({"sid": sid, "grams": round(grams, 2),
                             "remaining": None if remaining is None else round(remaining, 1),
                             # Group 49.2b: a spool archived by hand (43.2) was no stock
@@ -7561,6 +7637,8 @@ def api_cancel_deduct_confirm():
                             # Group 69.6c: nor was a pick at ❓ Unknown (a charge that
                             # empties it takes it off Unknown, so only this says so).
                             "was_lost": stock_report.lost(spool)})
+    if names:
+        rec["spool_names"] = names
 
     if errors:
         # Re-queue ONLY the spools that DIDN'T apply, so a retry can't double-
@@ -7657,7 +7735,7 @@ def api_cancel_deduct_confirm():
             else:
                 retry_rec.pop("requested_keys", None)
             if left_now:
-                _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, left_now)
+                _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, left_now, names)
                 # What of them the ask counts is carried, for the retry's uncharged line;
                 # they are no row "left off" when it commits.
                 retry_rec["weighed_left_g"] = round(float(rec.get("weighed_left_g") or 0)
@@ -7777,7 +7855,8 @@ def api_cancel_deduct_confirm():
             kept_weighed = _weighed_lines_left(kept, left) + _weighed_rows_left(held_kept, {}, {})
             state.add_log_entry(
                 f"⚠️ {printer}: charged {charged_now:.2f}g of the uncharged grams from "
-                f"'{_esc(rec.get('filename'))}'; {_kept_card_words(kept['total_grams'], kept_weighed)}.",
+                f"'{_esc(rec.get('filename'))}'; "
+                f"{_named(_kept_card_words(kept['total_grams'], kept_weighed), names)}.",
                 "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer, "job_id": str(job_id)})
             _low_stock_after_review(applied, printer, job_id)
@@ -7842,7 +7921,7 @@ def api_cancel_deduct_confirm():
     left_in_shortfall = round(float(rec.get("weighed_left_g") or 0)
                               + _left_in_ask(left_weighed, requested_keys), 2)
     if left_weighed:
-        _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, left_weighed)
+        _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, left_weighed, names)
         resp["left_weighed"] = left_weighed
         resp["settled_unsure"] = any(not l["known_order"] for l in left_weighed)
         if settled:
@@ -7860,7 +7939,8 @@ def api_cancel_deduct_confirm():
             resp["shortfall_card_g"] = residue_card["total_grams"]
             state.add_log_entry(
                 f"⚠️ {printer}: {residue_card['total_grams']:.2f}g of '{_esc(rec.get('filename'))}' couldn't "
-                f"be charged to the spool(s) picked ({_shortfall_reasons(residue_card)}) — pick another "
+                f"be charged to the spool(s) picked "
+                f"({_named(_shortfall_reasons(residue_card), residue_card.get('spool_names'))}) — pick another "
                 f"in 🛑 Review, or Discard.", "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer,
                       "job_id": residue_card["job_id"]})
@@ -8035,7 +8115,7 @@ def _weighed_rows_left(weighed_rows, rec_rows, asked, charged_rows=None):
     return out
 
 
-def _say_left_weighed(printer, filename, job_ref, left):
+def _say_left_weighed(printer, filename, job_ref, left, names=None):
     """Decision 1: one Activity Log line for the weighed spools whose grams an Apply
     left uncharged (Group 64 review, O3 / O4), worded by what FCC knows: weighed on
     FCC after the print ended, or a change FCC couldn't place in time (left as the
@@ -8059,7 +8139,7 @@ def _say_left_weighed(printer, filename, job_ref, left):
             if not group:
                 continue
             grams = round(sum(float(l.get("grams") or 0) for l in group), 2)
-            who = _and_list(f"#{l.get('sid')}" for l in group)
+            who = _named(_and_list(f"#{l.get('sid')}" for l in group), names)
             state.add_log_entry(
                 f"✔️ {printer}: left {grams:.2f}g of '{_esc(filename)}' uncharged on {who} "
                 f"(job {_esc(job_ref)}): {words}.", "INFO")
