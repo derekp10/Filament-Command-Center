@@ -106,7 +106,7 @@ A plain `.gcode` is placed through its own markers too (`bgcode_decode.m73_marke
 - The latch's own keys for it are `_CHANGE_KEYS`; the comment above them says what each holds.
 - None of it writes to Spoolman, and nothing in it fails a move.
 
-**Writing the latch from a request:** `swap_log`, `start_spools` and `pending_changes` are replaced, never changed in place, under `_PRINT_TRACKER_LOCK`; only `_save_latch` writes the file (its copy and its write under one lock, nothing while a restart still reads it back). The park's read stays as it was read: use it through `_park_as_answered`. A read of the heads that began before FCC last touched a head (`head_changed`) says nothing about that head.
+**Writing the latch from a request:** `swap_log`, `start_spools` and `pending_changes` are replaced, never changed in place, under `_PRINT_TRACKER_LOCK`; only `_save_latch` writes the file (its copy and its write under one lock, nothing while a restart still reads it back). The park's read stays as it was read: use it through `_park_as_answered`, which knows the answers since and the spools FCC moved on at that very stop (`stop_moves`: they fed nothing yet). A read of the heads that began before FCC last touched a head (`head_changed`) says nothing about that head.
 
 **Where the old spool came off (`_change_cut`):**
 

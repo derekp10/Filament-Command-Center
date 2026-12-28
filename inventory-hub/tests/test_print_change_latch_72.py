@@ -9,6 +9,7 @@ is kept, what Undo puts back, and the words FCC says.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -685,6 +686,132 @@ def test_a_spool_scanned_before_the_prompts_read_is_found_at_its_resume(printing
     assert printing.latch["swap_log"] == [ev]
 
 
+@pytest.fixture
+def scanned_early(printing):
+    """#42 runs out, and #229 is scanned onto its head before FCC looks: the read FCC makes at the
+    prompt has #229 already. `read(answer)` makes it, after an answer or with none."""
+    printing.state, printing.progress = "ATTENTION", 0.42
+    change = printing.load(0, 229)
+
+    def read(answer=None):
+        if answer:
+            assert printing.answer(change, answer)["ok"]
+        printing.tick("ATTENTION", 0.42)
+        assert printing.latch["park_heads"]["heads"][0]["sid"] == 229
+        return change
+    printing.read = read
+    return printing
+
+
+@pytest.mark.parametrize("how", ["put back", "put back after not sure", "undone", "undone after not sure",
+                                 "undone after came off", "undone after out of date"])
+def test_a_wrong_scan_the_prompts_read_has_is_no_change_once_put_right(scanned_early, monkeypatch, how):
+    """Compared with that read, #42 looked like a spool put on in #229's place: the whole print waited on a
+    card, to split a toolhead whose spool never changed."""
+    rig, answer = scanned_early, how.partition(" after ")[2].replace(" ", "_") or None
+    change = rig.read(answer)
+    if how.startswith("undone"):
+        rig.heads[0] = 42                       # the undo's own write
+        assert _take_back(change)
+    else:
+        assert rig.load(0, 42) is None
+    if how == "put back":                       # ... nor at a cancel there: #42 printed all of it
+        with monkeypatch.context() as m:
+            fired, latch = _edges(m), copy.deepcopy(rig.latch)
+            rig.tick("STOPPED", 0.42)
+            assert (fired["park_heads"]["heads"][0]["sid"], fired.get("swap_log")) == (42, None)
+            print_monitor._PRINT_TRACKER["XL"] = latch
+    rig.log.clear()
+    rig.tick("PRINTING", 0.42)
+    assert (rig.swaps, rig.open, rig.latch["start_spools"]["0"]) == ([], [], 42)
+    assert rig.said("no change was recorded")
+
+
+def test_a_spool_moved_to_another_head_and_back_around_the_prompts_read(printing):
+    printing.state, printing.progress = "ATTENTION", 0.42
+    printing.heads[1] = None
+    printing.load(0, 57)
+    printing.tick("ATTENTION", 0.42)
+    printing.load(1, 57)
+    printing.load(0, 42)
+    printing.tick("PRINTING", 0.42)
+    assert (printing.swaps, printing.open) == ([], [])
+
+
+@pytest.mark.parametrize("ejected", [False, True])
+@pytest.mark.parametrize("answer", ["came_off", "out_of_date"])
+def test_the_right_spool_after_a_wrong_one_the_prompts_read_has(scanned_early, ejected, answer):
+    """The resume recorded #229 → #300, and an answer given after it was refused: #42 to #300 is one change."""
+    scanned_early.read()
+    if ejected:                                 # #42 back, then off again: that head is empty as #300 comes
+        scanned_early.load(0, 42)
+        scanned_early.heads[0] = None
+    change = scanned_early.load(0, 300)
+    assert (change["from_sid"], change["to_sid"]) == (42, 300)
+    scanned_early.tick("PRINTING", 0.42)
+    assert scanned_early.swaps == [(0, 42, 300, 0.42, None)] and scanned_early.open == [(0, 42, 300)]
+    assert scanned_early.answer(change, answer)["ok"]
+    assert scanned_early.swaps == ([(0, 42, 300, 0.42, answer)] if answer == "came_off" else [])
+
+
+def test_a_spool_no_move_of_fccs_put_there_is_taken_from_the_prompts_read(printing):
+    """Changed on Spoolman's page while it printed: only that read knows what fed the print then."""
+    printing.heads[0] = 300
+    printing.tick("ATTENTION", 0.42)
+    printing.heads[0] = 229
+    printing.tick("PRINTING", 0.42)
+    assert printing.swaps == [(0, 300, 229, 0.42, None)]
+
+
+def test_a_spool_scanned_as_it_printed_is_a_change_at_a_later_prompts_resume(printing):
+    """That read has it on, and it had printed by then: FCC's line said no spool changed."""
+    printing.load(0, 229)
+    printing.tick("PRINTING", 0.41)
+    printing.tick("ATTENTION", 0.80)
+    printing.log.clear()
+    printing.tick("PRINTING", 0.80)
+    assert printing.swaps == [(0, 42, 229, 0.40, None)] and printing.open == [(0, 42, 229)]
+    assert printing.said("with a spool changed (T0: #42 → #229). FCC can't tell where in the print it came off, so its "
+                         "review asks when the print ends."), printing.log
+
+
+def test_the_resumes_line_names_the_change_it_found_though_another_head_changed_later(printing):
+    """That one is told already, and comes after it in the print."""
+    printing.load(0, 229)
+    printing.tick("PRINTING", 0.41)
+    printing.tick("ATTENTION", 0.80)
+    printing.answer(printing.load(1, 300), "came_off")
+    printing.log.clear()
+    printing.tick("PRINTING", 0.80)
+    assert printing.swaps == [(0, 42, 229, 0.40, None), (1, 57, 300, 0.80, "came_off")]
+    assert printing.said("with a spool changed (T0: #42 → #229). FCC can't tell"), printing.log
+
+
+def test_an_empty_head_loaded_at_the_prompt_before_its_read_keeps_that_spool(rig, monkeypatch):
+    """FCC has no spool down for it, so it can't say another one fed it."""
+    rig.heads[0] = None
+    rig.tick("PRINTING", 0.40)
+    fired = _edges(monkeypatch)
+    rig.state = "ATTENTION"
+    rig.load(0, 229)
+    rig.tick("ATTENTION", 0.42)
+    rig.tick("STOPPED", 0.42)
+    assert fired["park_heads"]["heads"][0]["sid"] == 229
+
+
+def test_a_head_that_began_empty_is_taken_from_the_prompts_read(rig):
+    """FCC's record of it holds no spool, whatever it put there since."""
+    rig.heads[0] = None
+    rig.tick("PRINTING", 0.10)
+    rig.tick("PAUSED", 0.20)
+    rig.load(0, 229)
+    rig.tick("PRINTING", 0.20)
+    rig.tick("ATTENTION", 0.42)
+    rig.load(0, 300)
+    rig.tick("PRINTING", 0.42)
+    assert rig.swaps == [(0, 229, 300, 0.42, None)]
+
+
 def test_a_change_found_at_a_later_resume_takes_its_own_place_in_the_print(run_out):
     """The resume couldn't read the heads, so the next one found the change, at 61%. It was
     noted at 42%, so it stands there, before the other head's swap, answered or not: the order
@@ -776,6 +903,15 @@ def test_an_answer_after_the_print_ended_records_nothing(run_out, monkeypatch, h
     assert (out["ok"], out["why"]) == (False, "ended")
     assert "Job 1142 ended before your answer reached FCC" in out["msg"] and "XL-1" in out["msg"]
     assert json.dumps(print_monitor._PRINT_TRACKER["XL"], sort_keys=True) == before
+
+
+def test_a_new_job_fcc_first_sees_paused_has_none_of_the_last_ones_moves(run_out, monkeypatch):
+    monkeypatch.setattr(print_monitor, "_dispatch_ambiguous_edge", lambda *a, **k: None)
+    run_out.load(0, 229)
+    assert run_out.latch["stop_moves"] == {"0": ["229"]}
+    run_out.job = 1143
+    run_out.tick("PAUSED", 0.01)
+    assert run_out.latch["job_id"] == 1143 and "stop_moves" not in run_out.latch
 
 
 def test_a_new_job_starts_with_none_of_it(run_out, monkeypatch):
@@ -1122,6 +1258,20 @@ def test_undo_twice_goes_back_one_answer_at_a_time(run_out):
     assert [s[1:3] for s in run_out.swaps] == [(42, 229)]
     assert _take_back(first) == "taken_back"
     assert run_out.swaps == []
+
+
+def test_undo_after_fccs_own_look_at_the_stop(printing):
+    """Both answered before FCC looked: the figure that look puts on their swaps is no change by anybody."""
+    printing.state, printing.progress = "ATTENTION", 0.42
+    first = printing.load(0, 229)
+    printing.answer(first, "came_off")
+    second = printing.load(0, 300)
+    printing.answer(second, "came_off")
+    printing.tick("ATTENTION", 0.42)
+    printing.heads[0] = 229
+    assert _take_back(second) == "taken_back" and printing.swaps == [(0, 42, 229, 0.42, "came_off")]
+    printing.heads[0] = 42
+    assert _take_back(first) == "taken_back" and printing.swaps == []
 
 
 @pytest.mark.parametrize("answer", [None, "not_sure", "came_off", "out_of_date"])

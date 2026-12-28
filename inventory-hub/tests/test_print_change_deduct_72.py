@@ -1649,6 +1649,59 @@ def test_a_change_waiting_since_the_stop_before_is_no_wrong_scan(p, how):
     _asks(_finish(p), "a change on RCOI-5 has no answer")
 
 
+def _scan_before_fcc_looks(p, missed=False):
+    """#42 runs out at 42%, and #229 is scanned onto its toolhead before FCC's next look, ten seconds
+    after the last: the spools FCC reads at the prompt have #229 already."""
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PRINTING", 0.42)
+    p.state = "ATTENTION"
+    change = p.at("13:06:05").load(229)
+    if missed:
+        p.state = None
+        p.at("13:06:10").tick()
+    p.at("13:06:20").tick("ATTENTION")
+    p.at("13:06:30")
+    return change
+
+
+@pytest.mark.parametrize("how", ["put back", "put back, a look missed", "undone"])
+def test_a_wrong_scan_put_right_at_the_prompt_leaves_nothing_to_ask(p, how):
+    """The whole print waited on a card, with nothing filled in for a toolhead that kept its spool."""
+    change = _scan_before_fcc_looks(p, missed="missed" in how)
+    if how.startswith("put back"):
+        assert p.load(42) is None
+    else:
+        p.put(229, "CR-CT-2-R1")
+        p.put(42, "RCOI-5")
+        assert print_monitor.take_back_head_change(INDX, change["job_id"], change["key"]) == "dropped"
+    _finish(p.at("13:07").tick("PRINTING", 0.42))
+    assert p.card is None and p.charged()[0] == f"37.8g from {WHITE} (Complete)"
+
+
+@pytest.mark.parametrize("scanned", ["at the stop", "as it printed on", "while FCC couldn't see the printer",
+                                     "at a stop before, FCC not seeing it go on"])
+def test_a_cancel_at_the_prompt_after_a_spool_scanned_before_fccs_read_there(p, scanned):
+    """Put on where the print stands, #229 printed nothing. Put on before that, it may have: FCC asks."""
+    if scanned == "at the stop":
+        _scan_before_fcc_looks(p)
+    else:
+        p.at("12:59").tick("PRINTING", 0.10)
+        p.at("13:00").tick("PAUSED" if "stop" in scanned else "PRINTING", 0.20)
+        if "see" in scanned:
+            p.state = None
+            for clock in ("13:00:10", "13:00:20", "13:00:30"):
+                p.at(clock).tick()
+            p.load(229)
+        else:
+            p.at("13:00:05").load(229)
+            p.at("13:00:10").tick("PRINTING", 0.21)
+            p.at("13:05:55").tick("PRINTING", 0.42)
+        p.at("13:01" if "stop" in scanned else "13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").tick("STOPPED")
+    rows, asks = [(r["sid"], r["grams"]) for r in p.card["spools"] if r["position"] == 4], p.card.get("unresolved_usage")
+    assert (rows, asks) == (([(42, 84.28)], None) if scanned == "at the stop" else ([], {"4": 84.28}))
+
+
 def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
     """The figure is the stop's own, so #42, zeroed there, had come off before that."""
     ran_out.weigh(42, 0.0)
