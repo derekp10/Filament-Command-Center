@@ -30,6 +30,23 @@
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
+    // Group 72 (Derek, 2026-12-27: "we really should include the name and the swatch color as
+    // well instead of just only referencing the spool id"): each "#42" in a card's words is
+    // drawn as the spool's swatch, number and name. The server keeps the names on the card as
+    // it is made (`spool_names`, print_deduct._name_spools_on); one from before has none and
+    // reads as it did.
+    function named(rec, text) {
+        const names = rec && rec.spool_names;
+        return names && window.fccNameSpools
+            ? window.fccNameSpools(text, names, { edge: 'rgba(255,255,255,0.5)' }) : esc(text);
+    }
+    // The same in plain words, for an option or a screen reader's label: "#42 Acme PETG
+    // (White)". `item`: the row itself, whose own text holds the name on an older card.
+    function spoolText(rec, sid, item) {
+        const known = ((rec && rec.spool_names) || {})[String(sid)]
+            || (window.fccSpoolRef ? window.fccSpoolRef(item) : null);
+        return `#${sid}${known && known.name ? ` ${known.name}` : ''}`;
+    }
     // remaining/large weights — 1 decimal is plenty.
     function fmt(v) {
         const n = Number(v);
@@ -58,9 +75,9 @@
         return t.charAt(0).toUpperCase() + t.slice(1);
     }
     // A note under a line or a row, in a named size: what FCC saw on that head.
-    function noteHtml(cls, color, text, icon) {
+    function noteHtml(rec, cls, color, text, icon) {
         if (!text) return '';
-        return `<div class="${cls}" style="flex-basis:100%;color:${color};font-size:var(--fcc-fs-small);line-height:1.4;">${icon || ''}${esc(text)}</div>`;
+        return `<div class="${cls}" style="flex-basis:100%;color:${color};font-size:var(--fcc-fs-small);line-height:1.4;">${icon || ''}${named(rec, text)}</div>`;
     }
 
     // Group 64, Decision 1 (Derek, 2026-11-20): a spool that changed weight after its
@@ -68,7 +85,7 @@
     // counted the print already), else the print's grams; "both should be heavily
     // noted in the UI so its very clear" that charging may count the print twice.
     // The server writes the words (`words`: which spool, when, on which screen).
-    function weighedHtml(w) {
+    function weighedHtml(rec, w) {
         if (!w || !w.words) return '';
         // Group 64 fix review 2 (CX4): a spool weighed while off its head between two
         // swaps (FX5's mark, `back`) has only its stretch after going back on filled
@@ -93,7 +110,7 @@
         return `<div class="fcc-cr-weighed" role="note"
                      style="flex-basis:100%;margin:4px 0;padding:7px 10px;border:2px solid #ff7a59;border-radius:5px;
                             background:#2a1410;color:#ffd6c9;font-size:var(--fcc-fs-small);line-height:1.45;">
-                    <b style="color:#ffb39e;">${esc(head)}</b><br>${esc(w.words)}. ${esc(tail)}</div>`;
+                    <b style="color:#ffb39e;">${esc(head)}</b><br>${named(rec, w.words)}. ${esc(tail)}</div>`;
     }
 
     // ----- Scope B (hotfix 2026-11-11): a head's spools as a set -------------
@@ -226,19 +243,20 @@
     // (it can still be pointed at another). `lineCls` makes it the card's ordinary
     // uncharged line (fcc-cr-unline, or fcc-cr-pickline on a no_spool card), so
     // Apply charges it by head and spool.
-    function heldSetLineHtml(pos, e, lineCls, atEnd, words) {
+    function heldSetLineHtml(rec, pos, e, lineCls) {
         const line = `set:${pos}:${e.sid}`;
         const swatch = e.color && window.makeSwatchHtml
             ? window.makeSwatchHtml(e.color, 'longitudinal',
                 { size: 16, borderColor: 'rgba(255,255,255,0.5)', marginRight: 0 })
             : '';
+        const words = headsWords(rec);
         const when = words[e.when] || words.end;
         const left = e.remaining == null ? '' : ` · ${fmt(e.remaining)}g left`;
         return `
             <div class="${lineCls} fcc-cr-setline" data-pos="${esc(pos)}" data-line="${esc(line)}" data-sid="${esc(e.sid)}"
                  style="display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;
                         padding:6px 0;border-bottom:1px solid #2b2c30;">
-                <div style="min-width:0;flex:1;">
+                <div style="min-width:0;flex:1 1 14rem;">
                     ${swatch}
                     <span style="color:#eee;">${esc(e.display || '#' + e.sid)}</span>
                     <span style="color:#9aa;font-size:var(--fcc-fs-small);">(${esc(when)}${esc(left)})</span>
@@ -246,25 +264,25 @@
                 <div class="input-group input-group-sm" style="width:132px;flex:none;">
                     <input type="number" class="fcc-cr-pgrams fcc-weight-box form-control bg-dark text-white border-secondary"
                            data-line="${esc(line)}" value="" step="0.01" min="0" autocomplete="off"
-                           aria-label="Grams from spool #${esc(e.sid)}" style="font-size:1.05rem;" />
+                           aria-label="Grams from spool ${esc(spoolText(rec, e.sid, e))}" style="font-size:1.05rem;" />
                     <span class="input-group-text bg-dark text-light border-secondary">g</span>
                 </div>
-                <div style="flex-basis:100%;display:flex;align-items:center;gap:6px;padding-left:24px;
+                <div style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:24px;
                             color:#9aa;font-size:var(--fcc-fs-small);">
-                    charge to: ${pickSelectHtml(line, e.sid, `this spool (#${e.sid})`, atEnd, words)}
+                    charge to: ${pickSelectHtml(rec, line, e.sid, `this spool: ${spoolText(rec, e.sid, e)}`)}
                 </div>
             </div>`;
     }
     // A held head shown as a set (the record's `unresolved_sets`), or '' when the
     // line has none: the card draws its single held line instead.
-    function heldSetHtml(rec, pos, grams, lineCls, atEnd, words, notes) {
+    function heldSetHtml(rec, pos, grams, lineCls, atEnd, notes) {
         const entries = (((rec.unresolved_sets || {})[pos]) || []).filter((e) => e && e.sid != null);
         if (entries.length < 2) return '';
         const head = atEnd.find((h) => String(h.position) === String(pos) && !h.when)
             || atEnd.find((h) => String(h.position) === String(pos));
         const left = `<span class="fcc-cr-set-left" data-total="${esc(fmtG(grams))}"
                             style="font-weight:normal;color:#e6c074;font-size:var(--fcc-fs-small);">${esc(setLeftWords(grams, 0))}</span>`;
-        const lines = entries.map((e) => heldSetLineHtml(pos, e, lineCls, atEnd, words)).join('');
+        const lines = entries.map((e) => heldSetLineHtml(rec, pos, e, lineCls)).join('');
         // The recorded swaps account for every spool only when none was seen
         // just at the end (or anywhere else FCC can't place in the print).
         const accounted = entries.every((e) => e.when === 'start' || e.when === 'during');
@@ -279,7 +297,7 @@
                                    background:#3a1e08;border:1px solid #fd7e14;border-left:4px solid #fd7e14;
                                    color:#ffe0c2;font-weight:bold;font-size:var(--fcc-fs-row);line-height:1.4;"></div>`;
         return setBoxHtml(pos, head && head.toolhead, label, left,
-            lines + noteHtml('fcc-cr-line-note', '#e6c074', notes[pos]) + alert, 'fcc-cr-heldset');
+            lines + noteHtml(rec, 'fcc-cr-line-note', '#e6c074', notes[pos]) + alert, 'fcc-cr-heldset');
     }
 
     // Review fix (hotfix 2026-11-11): what stopped an Apply, said on the card
@@ -729,21 +747,22 @@
         return true;
     }
 
-    // `own` = the line's default spool (a row's sid), or null for a no_spool line.
-    // `atEnd` is the heads the review recorded, and `words` (headsWords) say
-    // when they were read: when the print ended for a card built from the
-    // print-end read, else when FCC logged the print. A spool FCC's own record
+    // `own` = the line's default spool (a row's sid), or null for a no_spool line, and
+    // `ownLabel` its words. The heads the review recorded (`heads_at_end`) are said
+    // with when they were read (headsWords): when the print ended for a card built from
+    // the print-end read, else when FCC logged the print. A spool FCC's own record
     // names on a head during the print (`when`: start, during) has its own group,
     // and a head that held two spools at the end offers both (`sids`). Then the
     // scan buffer's spools (scope D), and any spool by its number or label.
-    function pickSelectHtml(line, own, ownLabel, atEnd, words) {
-        const w = words || headsWords(null);
+    function pickSelectHtml(rec, line, own, ownLabel) {
+        const w = headsWords(rec);
+        const atEnd = rec && Array.isArray(rec.heads_at_end) ? rec.heads_at_end : [];
         const first = own != null
             ? `<option value="${esc(own)}" selected>${esc(ownLabel)}</option>`
             : `<option value="" selected>— pick the spool it used —</option>`;
         const groups = { end: [], start: [], during: [], picked: [] };
         const listed = new Set(own != null ? [String(own)] : []);
-        (atEnd || []).forEach((h) => {
+        atEnd.forEach((h) => {
             const when = ['start', 'during', 'picked'].includes(h.when) ? h.when : 'end';
             const ids = h.sid != null ? [h.sid] : (Array.isArray(h.sids) ? h.sids : []);
             ids.forEach((sid) => {
@@ -759,7 +778,7 @@
                 // offered as such, never as the spool on the head.
                 const where = when === 'picked' ? `picked for ${esc(h.toolhead)} on this card`
                     : `on ${esc(h.toolhead)} ${esc(w[when] || w.end)}`;
-                groups[when].push(`<option value="${esc(sid)}">#${esc(sid)} — ${where}${ranOut ? ' (ran out, archived)' : ''}</option>`);
+                groups[when].push(`<option value="${esc(sid)}">${esc(spoolText(rec, sid))} — ${where}${ranOut ? ' (ran out, archived)' : ''}</option>`);
             });
         });
         const group = (when, cls) => groups[when].length
@@ -771,7 +790,7 @@
         return `
             <select class="fcc-cr-pick form-select form-select-sm bg-dark text-light border-secondary"
                     data-line="${esc(line)}" data-own="${own == null ? '' : esc(own)}"
-                    style="max-width:330px;font-size:0.92rem;">
+                    style="flex:1 1 330px;min-width:0;max-width:26rem;font-size:0.92rem;">
                 ${first}
                 ${group('end', 'fcc-cr-ended')}${group('start', 'fcc-cr-started')}${group('during', 'fcc-cr-during')}${group('picked', 'fcc-cr-picked')}
                 ${bufferGroupHtml(listed)}
@@ -849,6 +868,14 @@
         // 43.1: a spool with no known capacity (neither it nor its filament has a
         // weight) reports remaining as null — say so rather than "0g left".
         const known = s.remaining_before != null;
+        // Group 72: a spool of an answered swap FCC couldn't read when it charged the print:
+        // nothing was written, and FCC knows nothing of its weight.
+        const unread = isUnread(s);
+        const unreadBadge = unread
+            ? `<span class="fcc-cr-unread" title="FCC couldn't read this spool from Spoolman when it charged this print, so none of these grams were written. Apply reads it again first."
+                     style="margin-left:6px;font-size:var(--fcc-fs-label);font-weight:bold;color:#ffae42;
+                            border:1px solid #ffae42;border-radius:4px;padding:0 4px;white-space:nowrap;">⚠️ couldn't be read</span>`
+            : '';
         // 43.2: a write Spoolman reported as failed but may have landed. Apply
         // checks the spool's weight first, so it is never charged twice.
         const unconfirmed = s.unconfirmed_write
@@ -871,13 +898,13 @@
             <div class="fcc-cr-row" data-sid="${s.sid}"${weighed ? ' data-weighed="1"' : ''}
                  style="display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;
                         padding:6px 0;border-bottom:1px solid #2b2c30;${ambBorder}${weighed ? 'border-left:3px solid #ff7a59;padding-left:6px;' : ''}">
-                <div style="min-width:0;flex:1;">
+                <div style="min-width:0;flex:1 1 14rem;">
                     ${swatch}
-                    <span style="color:#eee;">${esc(s.display)}</span>${seg}${ambBadge}${unconfirmed}${isRunout ? `<span title="Ran out mid-print (sensor tripped) — charged its own segment up to the swap, plus the sensor-to-nozzle remnant when a per-printer path value is configured."
+                    <span style="color:#eee;">${esc(s.display)}</span>${seg}${ambBadge}${unreadBadge}${unconfirmed}${isRunout ? `<span title="Ran out mid-print (sensor tripped) — charged its own segment up to the swap, plus the sensor-to-nozzle remnant when a per-printer path value is configured."
                      style="margin-left:6px;font-size:var(--fcc-fs-label);font-weight:bold;color:#ff8a65;
                             border:1px solid #ff8a65;border-radius:4px;padding:0 4px;white-space:nowrap;">ran out</span>` : ''}
                     <span style="color:#9aa;font-size:0.92rem;">
-                        (${esc(s.toolhead)} · ${known ? `${fmt(s.remaining_before)}g left` : 'capacity unknown'})
+                        (${esc(s.toolhead)}${known ? ` · ${fmt(s.remaining_before)}g left` : s.unread ? '' : ' · capacity unknown'})
                     </span>
                 </div>
                 <div class="input-group input-group-sm" style="width:132px;flex:none;">
@@ -892,12 +919,12 @@
                      style="width:104px;flex:none;text-align:right;color:#9fe0b0;font-size:0.95rem;">
                     → ${known ? `${fmt(after)}g` : '?'}
                 </div>
-                <div class="fcc-cr-redirect" style="flex-basis:100%;display:flex;align-items:center;gap:6px;
+                <div class="fcc-cr-redirect" style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;
                             padding-left:24px;color:#9aa;font-size:0.88rem;">
-                    charge to: ${pickSelectHtml(s.sid, s.sid, `this spool (#${s.sid})`, rec && rec.heads_at_end, headsWords(rec))}
+                    charge to: ${pickSelectHtml(rec, s.sid, s.sid, `this spool: ${spoolText(rec, s.sid, s)}`)}
                 </div>
-                ${weighedHtml(weighed)}
-                ${noteHtml('fcc-cr-row-note', '#7ec8ff', ((rec && rec.row_notes) || {})[String(s.sid)], 'ℹ️ ')}
+                ${weighedHtml(rec, weighed)}
+                ${noteHtml(rec, 'fcc-cr-row-note', '#7ec8ff', ((rec && rec.row_notes) || {})[String(s.sid)], 'ℹ️ ')}
             </div>`;
     }
 
@@ -906,11 +933,10 @@
     function noSpoolLinesHtml(rec) {
         const usage = rec.usage_map || {};
         const atEnd = Array.isArray(rec.heads_at_end) ? rec.heads_at_end : [];
-        const words = headsWords(rec);
         const notes = rec.unresolved_notes || {};
         return Object.keys(usage).sort((a, b) => Number(a) - Number(b)).map((pos) => {
             // Scope B: a head whose spool changed during the print is a set.
-            const set = heldSetHtml(rec, pos, usage[pos], 'fcc-cr-pickline', atEnd, words, notes);
+            const set = heldSetHtml(rec, pos, usage[pos], 'fcc-cr-pickline', atEnd, notes);
             if (set) return set;
             const head = atEnd.find((h) => String(h.position) === String(pos));
             // Escaped here. Its line draws it bold, as a set's header draws its
@@ -928,8 +954,8 @@
                         <span class="input-group-text bg-dark text-light border-secondary">g</span>
                     </div>
                     <span style="color:#9aa;">→</span>
-                    ${pickSelectHtml(pos, null, '', atEnd, words)}
-                    ${noteHtml('fcc-cr-line-note', '#e6c074', notes[pos])}
+                    ${pickSelectHtml(rec, pos, null, '')}
+                    ${noteHtml(rec, 'fcc-cr-line-note', '#e6c074', notes[pos])}
                 </div>`;
         }).join('') + CARD_NOTICE;
     }
@@ -964,7 +990,7 @@
                 ${lead}
             </div>` + keys.map((pos) => {
             // Scope B: a head whose spool changed during the print is a set.
-            const set = heldSetHtml(rec, pos, un[pos], 'fcc-cr-unline', atEnd, words, notes);
+            const set = heldSetHtml(rec, pos, un[pos], 'fcc-cr-unline', atEnd, notes);
             if (set) return set;
             const head = atEnd.find((h) => String(h.position) === String(pos));
             const where = head ? `T${esc(pos)} · ${esc(head.toolhead)}` : `T${esc(pos)}`;
@@ -980,8 +1006,8 @@
                         <span class="input-group-text bg-dark text-light border-secondary">g</span>
                     </div>
                     <span style="color:#9aa;">→</span>
-                    ${pickSelectHtml(line, null, '', atEnd, words)}
-                    ${noteHtml('fcc-cr-line-note', '#e6c074', notes[pos])}
+                    ${pickSelectHtml(rec, line, null, '')}
+                    ${noteHtml(rec, 'fcc-cr-line-note', '#e6c074', notes[pos])}
                 </div>`;
         }).join('') + CARD_NOTICE;
     }
@@ -1038,7 +1064,7 @@
             const head = c.toolhead || (atEnd.find((h) => String(h.position) === String(pos)) || {}).toolhead;
             const where = head ? `T${esc(pos)} · ${esc(head)}` : `T${esc(pos)}`;
             const own = (c.sid != null && !c.archived) ? c.sid : null;
-            const ownLabel = own != null ? `#${own} — on ${head || 'T' + pos} ${words.end}` : '';
+            const ownLabel = own != null ? `${spoolText(rec, own)} — on ${head || 'T' + pos} ${words.end}` : '';
             const line = `pos:${pos}`;
             // Decision 1: a spool weighed (or changed) after the print ended: its
             // grams filled in with what the server worked out (0 g, or the print's).
@@ -1047,8 +1073,8 @@
             const boxValue = weighed && fill[pos] != null ? fill[pos] : un[pos];
             const why = weighed
                 // Group 65 fix review 3 (RX2): a weighing while FCC couldn't see the print.
-                ? weighedHtml({ words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen })
-                : `<div class="fcc-cr-why" style="color:#e6c074;font-size:0.9rem;margin-bottom:4px;">${esc(shortfallReason(c, pos))}</div>`;
+                ? weighedHtml(rec, { words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen })
+                : `<div class="fcc-cr-why" style="color:#e6c074;font-size:0.9rem;margin-bottom:4px;">${named(rec, shortfallReason(c, pos))}</div>`;
             return `
                 <div class="fcc-cr-unline fcc-cr-shortline" data-pos="${esc(pos)}" data-line="${esc(line)}"${weighed ? ' data-weighed="1"' : ''}
                      style="padding:6px 0;border-bottom:1px solid #2b2c30;">
@@ -1062,10 +1088,16 @@
                             <span class="input-group-text bg-dark text-light border-secondary">g</span>
                         </div>
                         <span style="color:#9aa;">→</span>
-                        ${pickSelectHtml(line, own, ownLabel, atEnd, words)}
+                        ${pickSelectHtml(rec, line, own, ownLabel)}
                     </div>
                 </div>`;
         }).join('') + CARD_NOTICE;
+    }
+
+    // Group 72: a row for a spool FCC couldn't read when it charged the print (`unread`, from
+    // print_deduct._charge_part); one an Apply held since, or wrote to, is drawn as that.
+    function isUnread(s) {
+        return !!s && !!s.unread && s.attempt_used_before == null && !(s.weighed && s.weighed.words);
     }
 
     // Group 64 full review (WD1): what an uncharged-grams card says at its head. A
@@ -1087,6 +1119,8 @@
         const heldG = lines.reduce((a, p) => a + (Number(un[p]) || 0), 0)
             + rows.reduce((a, s) => a + (Number(s.grams) || 0), 0);
         const retryG = retry.reduce((a, s) => a + (Number(s.grams) || 0), 0);
+        const unread = allRows.filter(isUnread);
+        const unreadG = unread.reduce((a, s) => a + (Number(s.grams) || 0), 0);
         const total = Number(rec.total_grams) || 0;
         // TP3: one spool named once (a held row and a held line of the same spool).
         const once = (xs) => xs.filter((x, i) => xs.findIndex((y) => String(y) === String(x)) === i);
@@ -1099,7 +1133,8 @@
         const kindOf = (w) => (w.unseen ? 'unseen' : (w.seen ? 'seen' : (w.known_order ? 'known' : 'unsure')));
         const kinds = once(lines.map((p) => kindOf(causes[p])).concat(rows.map((s) => kindOf(s.weighed))));
         return {
-            held, heldG, otherG: Math.max(0, total - heldG - retryG), sids, kinds,
+            held, heldG, otherG: Math.max(0, total - heldG - retryG - unreadG), sids, kinds,
+            unread, unreadG, unreadWho: spoolListWords(once(unread.map((s) => s.sid))),
             retry, retryG, retryWho: spoolListWords(once(retry.map((s) => s.sid))),
             retryMany: once(retry.map((s) => s.sid)).length > 1,
             who: spoolListWords(sids), many: sids.length > 1,
@@ -1121,8 +1156,8 @@
     }
     // The banner of a card of held lines only, one of them weighed while FCC couldn't see
     // the print: when each weighing was, and what FCC knows of its order.
-    function unseenBanner(h) {
-        const who = esc(h.who);
+    function unseenBanner(rec, h) {
+        const who = named(rec, h.who);
         const it = h.many ? 'them' : 'it';
         const was = h.many ? 'were' : 'was';
         const k = h.kinds || [];
@@ -1155,31 +1190,33 @@
         if (h.onlyHeld) {
             return `${fmtG(h.heldG)}g held: ${h.who} ${heldDid(h, false)}`;
         }
-        if (!h.held.length && !h.retry.length) return `${total}g went to no spool`;
+        if (!h.held.length && !h.retry.length && !h.unread.length) return `${total}g went to no spool`;
         const parts = [];
         if (h.otherG > 0.05) parts.push(`${fmtG(h.otherG)}g went to no spool`);
         if (h.held.length) parts.push(`${fmtG(h.heldG)}g held`);
+        if (h.unread.length) parts.push(`${fmtG(h.unreadG)}g not charged to ${h.unreadWho} yet`);
         if (h.retry.length) parts.push(`${fmtG(h.retryG)}g to retry on ${h.retryWho}`);
         return parts.join('; ');
     }
     function shortfallBanner(rec, h) {
         const it = h.many ? 'them' : 'it';
-        if (h.onlyHeld && (h.kinds || []).some((k) => k === 'seen' || k === 'unseen')) return unseenBanner(h);
+        if (h.onlyHeld && (h.kinds || []).some((k) => k === 'seen' || k === 'unseen')) return unseenBanner(rec, h);
         if (h.onlyHeld && h.known) {
-            return `FCC held these grams instead of charging them: ${esc(h.who)} ${h.many ? 'were' : 'was'} weighed
+            return `FCC held these grams instead of charging them: ${named(rec, h.who)} ${h.many ? 'were' : 'was'} weighed
                     on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with the
                     0 g filled in to leave ${it} uncharged, or type the grams if that weighing came before the
                     print. Or <b>Discard</b>.`;
         }
         if (h.onlyHeld) {
-            return `FCC held these grams instead of charging them: ${esc(h.who)} changed weight after this
+            return `FCC held these grams instead of charging them: ${named(rec, h.who)} changed weight after this
                     print ended, and FCC can't tell whether the scale counted this print. Check each line, then
                     <b>Apply</b>: the grams filled in if the change came before the print, or 0 g if the scale
                     already counted it. Or <b>Discard</b>.`;
         }
         const parts = [];
-        if (h.otherG > 0.05 || (!h.held.length && !h.retry.length)) {
-            const g = (h.held.length || h.retry.length) ? fmtG(h.otherG) : fmtG(rec.total_grams);
+        const counted = h.held.length || h.retry.length || h.unread.length;
+        if (h.otherG > 0.05 || !counted) {
+            const g = counted ? fmtG(h.otherG) : fmtG(rec.total_grams);
             parts.push(`FCC charged what it could for this print, but <b>${g}g</b> went to no spool. If the
                     printer carried on from another spool (a <b>joined spool</b>), or you know where the
                     filament came from, <b>pick that spool</b> and <b>Apply</b>. A spool whose record is at
@@ -1187,19 +1224,26 @@
                     off (the spool still has filament), weigh that spool. Or <b>Discard</b> if you've already
                     weighed them.`);
         }
+        if (h.unread.length) {
+            // Group 72: never written to, so nothing to check first, only to read again.
+            parts.push(`FCC couldn't read ${named(rec, h.unreadWho)} from Spoolman when it charged this print,
+                    so ${h.unread.length > 1 ? 'their' : 'its'} <b>${fmtG(h.unreadG)}g</b> weren't charged yet:
+                    <b>Apply</b> reads ${h.unread.length > 1 ? 'them' : 'it'} again and charges them. Or
+                    <b>Discard</b> if you've already weighed ${h.unread.length > 1 ? 'them' : 'it'}.`);
+        }
         if (h.retry.length) {
             // TP4: the spool is picked; its write is what failed. Fix review 4 (UP6): a
             // write FCC couldn't confirm (refused, or no answer), worded per count.
             parts.push(h.retryMany
-                ? `The <b>${fmtG(h.retryG)}g</b> picked for ${esc(h.retryWho)} couldn't be confirmed as
+                ? `The <b>${fmtG(h.retryG)}g</b> picked for ${named(rec, h.retryWho)} couldn't be confirmed as
                     written (Spoolman didn't take their writes, or didn't answer): <b>Apply</b> tries again,
                     and FCC first checks whether each landed.`
-                : `The <b>${fmtG(h.retryG)}g</b> picked for ${esc(h.retryWho)} couldn't be confirmed as
+                : `The <b>${fmtG(h.retryG)}g</b> picked for ${named(rec, h.retryWho)} couldn't be confirmed as
                     written (Spoolman didn't take the write, or didn't answer): <b>Apply</b> tries again,
                     and FCC first checks whether it landed.`);
         }
         if (h.held.length) {
-            parts.push(`The <b>${fmtG(h.heldG)}g</b> on ${esc(h.who)} ${h.many ? 'are' : 'is'} held, not charged:
+            parts.push(`The <b>${fmtG(h.heldG)}g</b> on ${named(rec, h.who)} ${h.many ? 'are' : 'is'} held, not charged:
                ${h.many ? 'they' : 'it'} ${heldDid(h, true)}, as ${h.many ? 'their lines say' : 'its line says'}.`);
         }
         return parts.join(' ');
@@ -1225,8 +1269,8 @@
                  data-ask-fixed="${askFixed(rec, 'shortfall') ? '1' : '0'}"
                  data-head-names="${esc(JSON.stringify(cardHeadNames(rec)))}"
                  style="border:1px solid #444;border-radius:6px;padding:10px 12px;margin-bottom:12px;background:#17181b;">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
-                    <div class="fcc-cr-short-title" style="font-weight:bold;color:#ffd27a;">⚖️ ${esc(rec.printer_name)} — ${esc(shortfallTitle(rec, head))}</div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px;">
+                    <div class="fcc-cr-short-title" style="font-weight:bold;color:#ffd27a;">⚖️ ${esc(rec.printer_name)} — ${named(rec, shortfallTitle(rec, head))}</div>
                     <div class="fcc-cr-short-total" style="color:#9aa;font-size:0.92rem;">${esc(shortfallCorner(rec, head))}</div>
                 </div>
                 <div style="color:#9aa;font-size:0.9rem;margin-bottom:8px;word-break:break-all;">${esc(rec.filename)}</div>
@@ -1504,6 +1548,14 @@
         }
     }
 
+    // Group 72: a print whose spool changes were answered as they were made opens a card only
+    // where the answers and what FCC saw don't fit. The card says which first (`asks_because`,
+    // the Activity Log line's words).
+    function stillAsksHtml(rec) {
+        return !rec.asks_because ? '' : `<div class="fcc-cr-still-asks" style="margin-bottom:8px;color:#fff0d0;">
+                        You answered at a change during this print, but FCC still asks: ${named(rec, rec.asks_because)}.</div>`;
+    }
+
     // Unresolved reviews (2026-06-13): usage couldn't be finalized at print-end.
     //   no_spool         — real grams computed, but NO spool was bound to the
     //                      toolhead. Apply RE-RESOLVES to whatever's bound now.
@@ -1577,7 +1629,7 @@
                  data-ask-fixed="${askFixed(rec, kind) ? '1' : '0'}"
                  data-head-names="${esc(JSON.stringify(cardHeadNames(rec)))}"
                  style="border:1px solid #444;border-radius:6px;padding:10px 12px;margin-bottom:12px;background:#17181b;">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px;">
                     <div style="font-weight:bold;color:${isNoSpool ? '#ffd27a' : '#7ec8ff'};">${header}</div>
                     <div style="color:#9aa;font-size:0.92rem;">${isNoSpool ? total + 'g' : 'unmeasured'}</div>
                 </div>
@@ -1585,7 +1637,7 @@
                 ${lostContactHtml(rec, !isNoSpool || !!rec.ambiguous)}
                 <div style="color:#e6c074;font-size:0.95rem;margin-bottom:10px;line-height:1.45;
                             background:#221d12;border:1px solid #3a2f17;border-radius:4px;padding:9px 11px;">
-                    ${banner}
+                    ${stillAsksHtml(rec)}${banner}
                 </div>
                 ${isNoSpool ? basisHtml(rec, !!rec.ambiguous || fromUnmeasured) : basisHtml(rec, true)}
                 ${lines}
@@ -1711,7 +1763,7 @@
                  data-ask-fixed="${askFixed(rec, kind) ? '1' : '0'}"
                  data-head-names="${esc(JSON.stringify(cardHeadNames(rec)))}"
                  style="border:1px solid #444;border-radius:6px;padding:10px 12px;margin-bottom:12px;background:#17181b;">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px;">
                     <div style="font-weight:bold;color:${headerColor};">${header}</div>
                     <div style="color:#9aa;font-size:0.92rem;">${fmtG(total)}g total</div>
                 </div>
@@ -1719,7 +1771,7 @@
                 ${lostContactHtml(rec, ambiguous)}
                 <div style="color:#e6c074;font-size:0.95rem;margin-bottom:10px;line-height:1.45;
                             background:#221d12;border:1px solid #3a2f17;border-radius:4px;padding:9px 11px;">
-                    ${banner}
+                    ${stillAsksHtml(rec)}${banner}
                 </div>
                 ${(ambiguous || rec.lost_contact) ? basisHtml(rec, ambiguous) : ''}
                 ${rows}
