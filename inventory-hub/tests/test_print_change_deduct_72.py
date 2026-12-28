@@ -338,6 +338,22 @@ def test_a_wrong_scan_put_right_changes_nothing(ran_out):
     assert (p.used(42), p.used(229), p.card, p.rest) == (84.28, 10.0, None, None)
 
 
+@pytest.mark.parametrize("second", ["at the stop", "as it prints on"])
+def test_a_scan_that_takes_the_place_of_the_one_before_brings_its_own_weight(ran_out, second):
+    """#229 was scanned by mistake and #300 after it, neither answered: the one swap FCC kept of the two said
+    that #300 had used what #229 had."""
+    p = ran_out
+    p.load(229)
+    if second == "as it prints on":
+        p.at("13:09").tick("PRINTING", 0.42)
+        p.at("13:30").tick("PRINTING", 0.50).at("13:31")
+    p.load(300)
+    p.at("13:32").tick("PRINTING", 0.50)
+    ev, = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
+    assert (ev["from_sid"], ev["to_sid"], ev["to_used"]) == (42, 300, 5.0)
+    assert ev["to_used_at"] == p.at("13:08" if second == "at the stop" else "13:31").now
+
+
 def test_two_heads_changed_and_both_answered(ran_out):
     ran_out.swap(229)
     ran_out.swap(300, pos=6)
