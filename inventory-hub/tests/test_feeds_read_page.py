@@ -760,25 +760,44 @@ def test_a_list_that_starts_at_its_first_slot_shows_it(heads, did):
     assert page.evaluate(LIT) == "1" and page.evaluate(IN_SIGHT)
 
 
+@pytest.mark.parametrize("scrolled", ["fcc-bind-picker-list", "fcc-bind-picker-overlay"], ids=["the list", "all of it, on a low screen"])
 @pytest.mark.parametrize("key, sends", [("Enter", "RCOI-2"), ("Shift+Delete", None)])
-def test_a_key_acts_on_the_lit_slot_only_in_sight(heads, key, sends):
+def test_a_key_acts_on_the_lit_slot_only_in_sight(heads, key, sends, scrolled):
     """The wheel took the list elsewhere: the press linked, or unlinked, a slot nobody saw. It shows it
     now, and a double press's second does no more."""
     page = heads
     _head(page, "RCOI-2", **_listed(*FORTY[20:], *FORTY[:20]))
-    page.add_style_tag(content=SMALL_LIST)
+    page.add_style_tag(content=SMALL_LIST + ("#fcc-bind-picker-overlay { max-height: 90px !important; overflow-y: auto !important; }" if "overlay" in scrolled else ""))
     _picker(page)
     page.wait_for_timeout(750)
-    page.evaluate("() => { document.getElementById('fcc-bind-picker-list').scrollTop = 900; }")
+    in_sight = IN_SIGHT.replace("fcc-bind-picker-list", scrolled)
+    assert page.evaluate(in_sight)
+    page.evaluate("(id) => { const el = document.getElementById(id); el.scrollTop = el.scrollTop ? 0 : 900; }", scrolled)
+    assert not page.evaluate(in_sight)
     page.keyboard.press(key)
     page.wait_for_timeout(150)
     page.keyboard.press(key)
     page.wait_for_timeout(60)
-    assert (page.evaluate("() => window.__sent"), page.evaluate(LIT), page.evaluate(IN_SIGHT)) == ([], "21", True)
+    assert (page.evaluate("() => window.__sent"), page.evaluate(LIT), page.evaluate(in_sight)) == ([], "21", True)
     page.wait_for_timeout(700)
     page.keyboard.press(key)                                 # a press of its own
     page.wait_for_timeout(60)
     assert page.evaluate("() => window.__sent") == [["PUT", "/api/dryer_box/Bin%202/bindings/21", {"target": sends}]]
+
+
+def test_a_list_opened_again_shows_what_fcc_has_now(heads):
+    """Not what this page saved before: the slot was given to another toolhead elsewhere since."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", None), ("2", "XL-1")))
+    _picker(page)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Shift+Delete")
+    page.wait_for_timeout(60)
+    assert "unbound" in page.evaluate(ROWS_SAY)[1]
+    page.keyboard.press("Escape")
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **_listed(("1", None), ("2", "XL-3"))})
+    _picker(page)
+    assert "→ XL-3" in page.evaluate(ROWS_SAY)[1]
 
 
 @pytest.mark.parametrize("next_list", ["up", "on its way"])
