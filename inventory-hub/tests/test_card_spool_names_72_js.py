@@ -137,6 +137,8 @@ def test_a_weighed_rows_note_names_its_spool(ran_out, tmp_path):
     card = draw(tmp_path, p.card)
     note = one(row(card, 42), "fcc-cr-weighed")
     assert f"{WHITE} left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:21" in note.text()
+    # The print went on for another 39 minutes: its heading said "Weighed after this print ended".
+    assert note.text().strip().startswith("⚠️ Weighed after it came off its toolhead: 0 g filled in"), note.text()
     assert spools_in(note) == [WHITE] and not row(card, 229).all("fcc-cr-weighed")
     assert not card.all("fcc-cr-still-asks"), "a cancelled print always gets its card"
 

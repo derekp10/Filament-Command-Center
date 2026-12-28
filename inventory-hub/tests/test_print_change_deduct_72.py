@@ -1190,6 +1190,32 @@ def test_a_cancelled_prints_card_says_a_spool_was_weighed_while_it_printed(swapp
     assert "weighed" not in _row(swapped, 42)
 
 
+@pytest.mark.parametrize("weighed", [[42], [42, 243]])
+def test_an_apply_says_when_the_scale_had_a_spools_grams(ran_out, weighed):
+    """#42 came off at 42% and was weighed while the print went on, and so was #243. The Apply's line
+    said "weighed after the print ended"."""
+    p = ran_out
+    p.swap(229)
+    if 243 in weighed:
+        p.swap(300, pos=6)
+    p.at("13:09").tick("PRINTING", 0.42)
+    for sid in weighed:
+        p.at("13:20").weigh(sid, 840.0)
+    p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:40").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    boxes = {str(r["sid"]): r.get("prefill", r["grams"]) for r in p.card["spools"]}
+    assert [boxes[str(sid)] for sid in weighed] == [0.0] * len(weighed), boxes
+    left = {r["sid"]: r["grams"] for r in p.card["spools"] if r["sid"] in weighed}
+    answer = _confirm(p, **boxes)
+    assert [(x["sid"], x["grams"], x["known_order"], x.get("left")) for x in answer["left_weighed"]] == [
+        (sid, g, True, True) for sid, g in left.items()]
+    (line,) = p.said("uncharged on")
+    who, them = (("#42 Acme PETG (White)", "it had printed when it was") if len(weighed) == 1 else
+                 ("#42 Acme PETG (White) and #243 Acme PETG (Black)", "they had printed when they were"))
+    assert _shown(line) == (f"✔️ {INDX}: left {sum(left.values()):.2f}g of '{FILE}' uncharged on {who} (job {JOB}): "
+                            f"the scale counted what {them} weighed.")
+
+
 def test_a_card_worked_out_again_later_reads_the_spool_as_it_is_then(swapped):
     """Two older prints charge #42, one before the card is made and one after: no change FCC can't
     place, then or now."""
