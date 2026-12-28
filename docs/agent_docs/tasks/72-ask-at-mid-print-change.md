@@ -62,6 +62,22 @@ Read against today's code before building. Nothing is built yet.
 
 **Read first:** [64-print-end-hardening.md](64-print-end-hardening.md) and [65-print-watch-first-steps.md](65-print-watch-first-steps.md) (what 72 needs from each is below), and [62-questions-scans-double-clicks.md](62-questions-scans-double-clicks.md) 62.2–62.4 (a question's scan hold-off, its 700 ms arming and its keys).
 
+## Worked out while building (2026-12-27)
+
+What the build does where it goes past, or changes, the calls below. For Derek to know at the wrap-up: number 1.
+
+1. **Where "here" is, for a spool scanned while the printer prints** (changes Claude's call 4). A spool can't come off a moving toolhead, and at a run-out the print is often resumed first and the spool scanned after. So the latch keeps the pause the print last resumed from (`last_pause`), and a change made while printing is cut there, unless a change of that head was already recorded at it. With no pause seen, it is cut where the print is now, as call 4 says. The question names the point it means.
+2. **One open question a head.** A later move onto that head closes the older question (its answer is then refused, and the review asks). A move over a spool FCC has no answer for asks nothing and says so in one log line.
+3. **An answer is a swap event** (`asked: "came_off"`, its `key`, `from_used` / `from_used_at`, `unplaced`) **or a corrected start.** One the resume capture had recorded already is replaced by the answer's own, with the change's cut. The swap log stays in the print's order, numbered afresh.
+4. **The park read stays as it was read.** `answered_heads` keeps the spools answers put on heads since, and every use of the read applies them (`_park_as_answered`): the resume's comparison, an end from the printer's prompt.
+5. **A heads read races a move.** `head_changed` keeps when FCC last moved a spool onto a head, or took or took back an answer about it; the resume capture skips a head changed since its read began.
+6. **The latch file is saved in order:** `_save_latch` copies and writes under one lock, for the tick and for an answer alike, and waits for a restart's recovery to finish.
+7. **"Not sure" stays an open change** (`said`), so a spool that came off can still be told "isn't charged yet", and Undo can drop it.
+8. **Undo** puts the head's record back only while it still is what the answer left (`print_answers` keeps before and after); otherwise the answered swap loses its mark, so the review asks. An event the monitor recorded itself is never deleted.
+9. **FCC lost sight of the print** (now, or since the last pause it saw): "came off" is recorded with `unplaced`, and a print with such a swap asks for that head as a set, with no split filled in.
+10. **Names:** the change keeps both spools' names and colors, so its words never wait on Spoolman. `state.name_spools` draws them in a log line, `fccNameSpools` on the page.
+11. **"Isn't charged yet"** is asked of the latch by the route (`print_monitor.came_off_running_print`): `print_deduct` never imports `print_monitor`.
+
 ## Items covered (quoted from `Feature-Buglist.md`)
 
 | # | Buglist item | Direction |

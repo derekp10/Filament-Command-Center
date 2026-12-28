@@ -4361,6 +4361,20 @@ def format_spool_display(spool_data):
         state.logger.error(f"Format Error: {e}")
         return {"text": f"#{spool_data.get('id', '?')} Error", "text_short": "Error", "color": "ff0000", "slot": ""}
 
+def spool_ref(spool):
+    """What a question, a toast or a line needs to name a spool (Group 72): {id, name
+    ("Creality PETG (White)"), display (the whole text, its number and old label's too),
+    color, color_direction, grams (left)}. {} when there is no record to name it from."""
+    if not isinstance(spool, dict) or spool.get('id') is None:
+        return {}
+    info = format_spool_display(spool) or {}
+    # `details` comes only with a whole answer: a record with no filament has no name.
+    return {'id': spool['id'], 'name': (info.get('text_short') or '') if info.get('details') else '',
+            'display': info.get('text') or f"#{spool['id']}", 'color': info.get('color') or '',
+            'color_direction': info.get('color_direction') or 'longitudinal',
+            'grams': spool.get('remaining_weight')}
+
+
 def _build_location_match(s, target_loc_upper, check_unassigned=False):
     """Single source of truth for "is spool `s` at (or ghosted to)
     `target_loc_upper`?" plus the display-shaped item dict on a hit.

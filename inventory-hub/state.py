@@ -1,5 +1,6 @@
 import html
 import logging
+import re
 import sys
 import threading
 import time
@@ -139,41 +140,73 @@ def esc(text):
     return html.escape(str(text), quote=False)
 
 
+def _swatch_background(color_hex):
+    """The CSS background of a spool's round swatch: its one color, or a conic gradient of
+    its colors (Spoolman's comma list)."""
+    colors = [c.strip() for c in color_hex.split(',') if c.strip()]
+    if not colors:
+        colors = ["888888"]
+
+    if len(colors) > 1:
+        # Generate a conic-gradient for multi-color
+        slice_size = 100.0 / len(colors)
+        gradient_parts = []
+        for i, c in enumerate(colors):
+            start = i * slice_size
+            end = (i + 1) * slice_size
+            hex_val = c if c.startswith('#') else f'#{c}'
+
+            # Format start to 0% instead of 0.00% to match Pytest asserting "0%"
+            start_str = "0%" if i == 0 else f"{start:.2f}%"
+            end_str = f"{end:.2f}%"
+
+            # Strip trailing .00 for exact Pytest matches if needed (e.g. 50.0% instead of 50.00%)
+            if start_str.endswith(".00%"): start_str = start_str.replace(".00%", ".0%")
+            if end_str.endswith(".00%"): end_str = end_str.replace(".00%", ".0%")
+
+            gradient_parts.append(f"{hex_val} {start_str} {end_str}")
+
+        return f"background: conic-gradient({', '.join(gradient_parts)});"
+    # Single color fallback
+    single_hex = colors[0] if colors[0].startswith('#') else f'#{colors[0]}'
+    return f"background-color:{single_hex};"
+
+
+# A spool named in the middle of a line (name_spools): its number, and the swatch before it,
+# which hub.log's copy of the line leaves out.
+_LOG_SPOOL = re.compile(r'<span class="fcc-log-spool"[^>]*><span class="fcc-log-swatch"[^>]*></span>(#\d+)</span>')
+_SPOOL_NUMBER = re.compile(r'(?<!\w)#(\d+)\b')
+_COLOR_LIST = re.compile(r'#?[0-9A-Fa-f]{3,8}(\s*,\s*#?[0-9A-Fa-f]{3,8})*')
+
+
+def name_spools(text, spools):
+    """An Activity Log line about more than one spool: `text` (plain words, escaped here),
+    each "#42" that `spools` knows ({"42": {"name", "color"}}, spoolman_api.spool_ref's)
+    drawn as the spool's swatch, its number and its name (Derek, 2026-12-27: "we really
+    should include the name and the swatch color as well instead of just only referencing
+    the spool id"). A line about one spool passes its color to add_log_entry instead, which
+    draws the swatch in front. The page's twin is window.fccNameSpools."""
+    def drawn(m):
+        spool = (spools or {}).get(m.group(1))
+        if not spool:
+            return m.group(0)
+        color = str(spool.get('color') or '')
+        color = color if _COLOR_LIST.fullmatch(color) else '888888'
+        name = esc(spool.get('name') or '')
+        return (f'<span class="fcc-log-spool" style="white-space:nowrap"><span class="fcc-log-swatch" style="'
+                f'display:inline-block;width:1em;height:1em;border-radius:50%;{_swatch_background(color)}'
+                f'margin-right:4px;border:1px solid #fff;vertical-align:-0.15em;"></span>#{m.group(1)}</span>'
+                f'{" " + name if name else ""}')
+    return _SPOOL_NUMBER.sub(drawn, esc(text))
+
+
 def add_log_entry(msg, category="INFO", color_hex=None, meta=None):
     """Adds a log entry to the in-memory list and the system log."""
     timestamp = time.strftime("%H:%M:%S")
     
     # Visual Swatch for the UI log
     if color_hex:
-        colors = [c.strip() for c in color_hex.split(',') if c.strip()]
-        if not colors:
-            colors = ["888888"]
-            
-        if len(colors) > 1:
-            # Generate a conic-gradient for multi-color
-            slice_size = 100.0 / len(colors)
-            gradient_parts = []
-            for i, c in enumerate(colors):
-                start = i * slice_size
-                end = (i + 1) * slice_size
-                hex_val = c if c.startswith('#') else f'#{c}'
-                
-                # Format start to 0% instead of 0.00% to match Pytest asserting "0%"
-                start_str = "0%" if i == 0 else f"{start:.2f}%"
-                end_str = f"{end:.2f}%"
-                
-                # Strip trailing .00 for exact Pytest matches if needed (e.g. 50.0% instead of 50.00%)
-                if start_str.endswith(".00%"): start_str = start_str.replace(".00%", ".0%")
-                if end_str.endswith(".00%"): end_str = end_str.replace(".00%", ".0%")
-                
-                gradient_parts.append(f"{hex_val} {start_str} {end_str}")
-            
-            bg_style = f"background: conic-gradient({', '.join(gradient_parts)});"
-        else:
-            # Single color fallback
-            single_hex = colors[0] if colors[0].startswith('#') else f'#{colors[0]}'
-            bg_style = f"background-color:{single_hex};"
-            
+        bg_style = _swatch_background(color_hex)
         swatch = f'<span style="display:inline-block;width:24px;height:24px;border-radius:50%;{bg_style}margin-right:10px;border:2px solid #fff;vertical-align:middle;"></span>'
         ui_msg = swatch + f'<span style="vertical-align:middle;">{msg}</span>'
     else:
@@ -193,6 +226,7 @@ def add_log_entry(msg, category="INFO", color_hex=None, meta=None):
         if len(RECENT_LOGS) > 50: RECENT_LOGS.pop()
     
     # Standard Python Logging
+    msg = _LOG_SPOOL.sub(r'\1', msg) if isinstance(msg, str) else msg
     if category == "ERROR":
         logger.error(msg)
     elif category == "WARNING":
