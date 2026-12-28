@@ -7390,17 +7390,23 @@ def _with_earlier_rest(rec, left, drained, over=None, missing=None):
     return left, drained
 
 
-def _typed_over(over, charges, waiting):
+def _typed_over(over, charges, waiting, untaken=None):
     """{line: grams} of what an Apply typed above its card's figures (`over`, _rows_left_off), for the rows whose
-    spool was charged: not one of `waiting`, whose write failed or that was held."""
-    went, out = {}, {}
+    spool was charged. Those of one in `waiting`, held or with a write that failed, went to nobody yet, but for what
+    a failed write couldn't have taken (`untaken`, {sid: grams}): this Apply's own rest has that again."""
+    went, out, untaken = {}, {}, {str(s): g for s, g in (untaken or {}).items()}
     for c in charges if isinstance(charges, list) else []:
         if isinstance(c, dict) and c.get("row") is not None:
             went.setdefault(str(c["row"]), set()).add(str(c.get("sid")))
     waiting = {str(s) for s in waiting}
     for e in over or []:
-        if not went.get(str(e.get("sid")), {str(e.get("sid"))}) & waiting:
-            out[e.get("line")] = out.get(e.get("line"), 0.0) + float(e.get("grams") or 0)
+        to, g = went.get(str(e.get("sid")), {str(e.get("sid"))}), float(e.get("grams") or 0)
+        if to & waiting:
+            g, more = 0.0, g
+            for s in to & set(untaken):
+                part = min(more, untaken[s])
+                g, more, untaken[s] = g + part, more - part, untaken[s] - part
+        out[e.get("line")] = out.get(e.get("line"), 0.0) + g
     return out
 
 
@@ -8499,10 +8505,12 @@ def api_cancel_deduct_confirm():
                     retry_rec["clamped_g"] = carried
                 left, drained = _with_earlier_rest(
                     rec, *_card_leftover(dict(done, unresolved_usage={}), applied + tried, asked),
-                    over=_typed_over(rows_over, data.get('charges'), failed_sids))
-                if left:
-                    retry_rec["left_by_head"] = {line: {"grams": g, "spools": drained.get(line) or []}
-                                                 for line, g in left.items()}
+                    over=_typed_over(rows_over, data.get('charges'), failed_sids,
+                                     {a["sid"]: asked.get(a["sid"], 0.0) - a["grams"] for a in tried}))
+                retry_rec["left_by_head"] = {line: {"grams": g, "spools": drained.get(line) or []}
+                                             for line, g in left.items()}
+                if not left:
+                    retry_rec.pop("left_by_head")
                 if held_rows:
                     # Group 64 full review (FX7): a hold changed the card (its line now
                     # marked, 0 g filled in), so a view drawn before this Apply is refused

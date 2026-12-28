@@ -59,6 +59,31 @@ def test_what_a_spool_couldnt_take_at_a_write_that_failed_is_asked_about(printin
     assert p.rest["unresolved_usage"] == {"4": 69.28} and _said(p, UNCHARGED) == []       # #42's 25.08 g, and 44.2 g
 
 
+@pytest.mark.parametrize("how", ["discarded", "applied", "typed down beside it"])
+def test_what_a_write_that_fails_twice_leaves_is_carried_once(printing, monkeypatch, how):
+    """#229 has 10 g left and its write fails. Its 54.2 g are typed in full again, and it fails again."""
+    printing.spool(229)["used_weight"] = 990.0
+    p = _waiting(printing, monkeypatch, "a write failed", 229, *([243] if "down" in how else []))
+    _failing(monkeypatch, 229)
+    assert _post(p.at("15:12"), typed={229: 54.2, 243: 65.32})["errors"]
+    _failing(monkeypatch)
+    if how == "discarded":
+        app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={"printer_name": INDX, "job_id": MAIN})
+    else:
+        _post(p.at("15:14"))
+    assert (p.card, p.rest["unresolved_usage"]) == (None, {"4": 69.28})
+    assert _said(p, UNCHARGED) == ([10.0] if "down" in how else [])
+
+
+def test_a_rest_that_is_charged_in_full_is_carried_no_more(printing, monkeypatch):
+    """#42's 25.08 g are typed for #229 and charged; #243 still waits. Discarded, the card asked for them again."""
+    p = _waiting(printing, monkeypatch, "a write failed", 229, 243)
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:12"), typed={229: 79.28})["errors"] and p.used(229) == 89.28
+    app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={"printer_name": INDX, "job_id": MAIN})
+    assert (p.card, p.rest) == (None, None)
+
+
 def _finished_with_no_spool_on(p, *heads):
     """The print ends with these toolheads empty: their grams are on the uncharged-grams card."""
     p.at("14:50")
@@ -134,16 +159,26 @@ def _lines(card):
     return (card.get("usage_map") if card.get("kind") == "no_spool" else card.get("unresolved_usage")) or {}
 
 
-def _to_settle(cards):
-    """(the least, the most) these cards still hold: a row typed higher and then held shows more than its print misses."""
-    least = most = 0.0
+def _carried(card):
+    return sum(w["grams"] for w in (card.get("left_by_head") or {}).values())
+
+
+def _to_settle(cards, least):
+    """(what the prints of these cards still miss, what the cards hold). A row typed higher that waits shows grams
+    that are also still nobody's: it counts at the `least` it showed ({(card, spool): grams}, kept up here)."""
+    missing = held = 0.0
+    seen = dict(least)
+    least.clear()
     for card in cards:
-        shown = (sum(map(_figure, card["spools"])) + sum(_lines(card).values())
-                 + sum(w["grams"] for w in (card.get("left_by_head") or {}).values()))
-        ask = card.get("requested_total")
-        missing = shown if ask is None else ask - (card.get("applied_g") or 0) - (card.get("weighed_left_g") or 0)
-        least, most = least + missing, most + max(missing, shown)
-    return least, most
+        rest, ask = sum(_lines(card).values()) + _carried(card), card.get("requested_total")
+        missing += (rest + sum(map(_figure, card["spools"])) if ask is None else
+                    ask - (card.get("applied_g") or 0) - (card.get("weighed_left_g") or 0))
+        for row in card["spools"]:
+            key = card["job_id"], row["sid"]
+            least[key] = min(_figure(row), seen.get(key, _figure(row)))
+            rest += least[key]
+        held += rest
+    return missing, held
 
 
 def _step(p, r, card, last):
@@ -154,7 +189,8 @@ def _step(p, r, card, last):
     for row in card["spools"]:
         fill = row.get("prefill", row["grams"])
         g = round(r.choice([fill, fill, fill, fill, _figure(row), 0.3 * _figure(row), 0, _figure(row) + 25.08]), 2)
-        rows.append({"row": row["sid"], "sid": r.choice(SPOOLS) if r.random() < 0.1 else row["sid"], "grams": g})
+        to = r.choice(SPOOLS) if r.random() < 0.1 and g <= _figure(row) else row["sid"]
+        rows.append({"row": row["sid"], "sid": to, "grams": g})
         over += max(0.0, g - _figure(row))
         if first and not (row.get("weighed") and not g):
             under += max(0.0, _figure(row) - g)
@@ -193,6 +229,7 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
         p.put(sid, "CR-CT-2-R1")
     _end(p, r.choice(["FINISHED", "STOPPED"]))
     cards = lambda: [c for c in (p.card, p.rest) if c]  # noqa: E731
+    least, spare = {}, 0.0      # `spare`: grams typed above all its card held, more than its print misses
     for n in range(12):
         if not cards():
             break
@@ -206,8 +243,11 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
         before = copy.deepcopy(cards())
         card = r.choice(before)
         charged, over, under = _step(p, r, card, n > 8)
-        least, most = _to_settle(before)
-        now = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED)) + _to_settle(cards())[1]
+        spare += max(0.0, over - _carried(card))
+        was, (missing, held) = _to_settle(before, least)[0], _to_settle(cards(), least)
+        now = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED)) + missing
         # A row weighed after the print, left at 0 g beside its own spool's pick that waits, is said by nothing.
         mute = sum(_figure(x) for x in card["spools"] if (x.get("weighed") or {}).get("known_order"))
-        assert least - under - mute - 0.1 <= now <= most + over + 0.1, (n, card, cards(), [_shown(m) for _c, m, _h in p.log])
+        seen = (n, card, cards(), [_shown(m) for _c, m, _h in p.log])
+        assert was - under - mute - 0.1 <= now <= was + spare + 0.1, seen
+        assert held <= missing + spare + 0.1, seen
