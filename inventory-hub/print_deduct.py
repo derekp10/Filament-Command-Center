@@ -2169,8 +2169,8 @@ def _row_doubt(row, swap_log, end_at):
     """Why the scale may have counted a part of a card row's grams, for a row of a head split at
     its swaps, or of one that never changed: _cant_place's info about the first of its stretches
     it can't place, `counted` the grams of those the scale surely has (it was weighed after they
-    ended), else None. What FCC never saw is no doubt here: only a weighing, or a weight that
-    changed."""
+    ended) and `by` when the last of them did, else None. What FCC never saw is no doubt here:
+    only a weighing, or a weight that changed."""
     sid, stretches = str(row.get('sid')), []
     events = _swaps_by_position(swap_log).get(_norm_pos(row.get('position'))) or []
     for seg in row.get('segments') or []:
@@ -2187,8 +2187,9 @@ def _row_doubt(row, swap_log, end_at):
     for k, s in enumerate(stretches):
         info = _cant_place(row.get('sid'), row.get('toolhead') or "its head", s, used, end_at, stretches[k + 1:])
         if info is not None and not info.get("blind"):
-            return dict(info, counted=round(sum(float(t["grams"] or 0) for t in stretches if t["left_at"] is not None
-                                                and weigh_stamps.weighed_after(sid, t["left_at"])), 2))
+            had = [t for t in stretches if t["left_at"] is not None and weigh_stamps.weighed_after(sid, t["left_at"])]
+            return dict(info, counted=round(sum(float(t["grams"] or 0) for t in had), 2),
+                        by=max((t["left_at"] for t in had), default=None))
     return None
 
 
@@ -2264,7 +2265,8 @@ def _cant_place(sid, toolhead, stretch, used, end_at, later=()):
         at = float(stamp["at"])
         if any(s["on_at"] is not None and at > s["on_at"] and (s["left_at"] is None or at < s["left_at"])
                for s in later):
-            return _left_info(sid, stretch, used, f"{_weighed_on(sid, stamp)}, after it went back on {toolhead}",
+            when = "while it was" if stretch["again"] else "after it went back"
+            return _left_info(sid, stretch, used, f"{_weighed_on(sid, stamp)}, {when} on {toolhead}",
                               stamp_at=stamp["at"])
         return None
     if since is None:       # on it since the print began, as far back as FCC knows
@@ -3462,8 +3464,8 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
         info = _row_doubt(r, swap_log, end_at) if swap_log and not r.get("weighed") else None
         if info:
             rest = round(float(r.get('grams') or 0) - info["counted"], 2)
-            before = (f": the scale counted the {info['counted']:.2f} g from before it came off, and FCC can't tell "
-                      f"how much of the other {rest:.2f} g, which are filled in" if info["counted"] else "")
+            before = (f": the scale counted the {info['counted']:.2f} g it had printed by {_clock(info['by'])}, and FCC "
+                      f"can't tell how much of the other {rest:.2f} g, which are filled in" if info["counted"] else "")
             r["weighed"] = {"words": info["why"] + before, "known_order": False, "during": True,
                             "stamp_at": info.get("stamp_at")}
             r["prefill"] = rest

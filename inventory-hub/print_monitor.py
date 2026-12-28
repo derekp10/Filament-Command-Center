@@ -983,6 +983,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
         went_on_from, hidden = None, False      # Group 72: the stop it prints on from, below
         with _PRINT_TRACKER_LOCK:
             entry = _PRINT_TRACKER.setdefault(printer_name, {})
+            _put_down_weighed(entry)
             prev_state = entry.get('state')  # 22.3(b): pre-overwrite, for resume detection
             entry['state'] = cur
             reached_was = float(entry.get('progress') or 0.0)  # before this look's own sample
@@ -1440,6 +1441,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
     park_change = None
     with _PRINT_TRACKER_LOCK:
         entry = _PRINT_TRACKER.get(printer_name)
+        if entry:
+            _put_down_weighed(entry)
         prev = entry.get('state') if entry else None
         # `prev_active` = the printer was mid-something (a job in flight), NOT
         # already idle/ready and NOT a clean terminal we already handled. This is
@@ -1777,7 +1780,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   print_answers    {key: the head's record before and after its answer}, for Undo;
 #   head_changed     {position: when FCC last moved a spool onto it, or took back an answer
 #                    about it}: a heads read begun before that may hold either spool;
-#   answered_heads   {position: the spool an answer or a kept change put on it, and when}: the
+#   answered_heads   {position: the spool an answer or a kept change put on it, and when (and for
+#                    an "out_of_date" one `if_weighed`, its swap should it be weighed later)}: the
 #                    park's read stays as it was read, and each use of it applies these;
 #   last_pause       the pause the print last resumed from: a spool can't come off a moving
 #                    head, so one scanned after the resume came off there;
@@ -1960,12 +1964,16 @@ def _note_unseen_run(entry, reached=None):
 
 def _while_it_stands(entry, update):
     """Puts `update(change)` in the place of each change noted since the print last stopped,
-    answered or not."""
+    answered or not, and of the swap an answer holds back (`if_weighed`)."""
     def noted(c):
         return c.get('key') and c.get('back_at') is None
     for k in ('swap_log', 'pending_changes'):
         if any(noted(c) for c in entry.get(k) or []):
             entry[k] = [update(c) if noted(c) else c for c in entry[k]]
+    heads = entry.get('answered_heads') or {}
+    if any(noted(h.get('if_weighed') or {}) for h in heads.values()):
+        entry['answered_heads'] = {pos: dict(h, if_weighed=update(h['if_weighed']))
+                                   if noted(h.get('if_weighed') or {}) else h for pos, h in heads.items()}
 
 
 def _note_back_printing(entry, now, stop=None):
@@ -2361,7 +2369,7 @@ def _head_record(entry, pos):
 def _same_record(a, b):
     def bare(rec):
         return str(rec.get('start')), [{k: v for k, v in ev.items() if k not in ('seq', 'back_at')}
-                                       for ev in rec.get('events') or []]
+                                       for ev in rec.get('events') or [] if not ev.get('for_weighing')]
     return bare(a) == bare(b)
 
 
@@ -2373,6 +2381,16 @@ def _answered_swap(entry, change, captured, now):
     return event
 
 
+def _put_down_weighed(entry):
+    """At each look: a spool FCC was told had been on its head all along, weighed since that
+    answer, gets the swap the answer held back for it (_record_answer)."""
+    for pos, had in (entry.get('answered_heads') or {}).items():
+        if had.get('if_weighed') and weigh_stamps.weighed_after(had['sid'], had['at']):
+            _keep_swaps(entry, list(entry.get('swap_log') or []) + [had['if_weighed']])
+            entry['answered_heads'] = dict(entry['answered_heads'], **{
+                pos: {k: v for k, v in had.items() if k != 'if_weighed'}})
+
+
 def _record_answer(entry, change, answer, now):
     """Put a "came_off" or "out_of_date" answer on the print. Returns {before, after (the
     head's record, for Undo), since (the point an "out_of_date" one's new spool counts from,
@@ -2382,7 +2400,7 @@ def _record_answer(entry, change, answer, now):
     captured = _captured_change(entry, change)
     if not _has_old_spool(entry, change):
         return None
-    before, last, weighed = _head_record(entry, pos), None, None
+    before, last, weighed, held = _head_record(entry, pos), None, None, {}
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
     if answer == 'came_off':
         events.append(_answered_swap(entry, change, captured, now))
@@ -2398,15 +2416,18 @@ def _record_answer(entry, change, answer, now):
         last = put[-1] if put else None
         weighed = weigh_stamps.weighed_after(
             to_sid, (last.get('back_at') or last.get('at')) if last else entry.get('start_at'))
+        # The scale counted what it had printed by a weighing, which the charge must find: it is
+        # put down as come off at this stop and gone straight back on, now or once it is weighed.
+        again = _answered_swap(entry, dict(
+            change, from_sid=to_sid, from_used=change.get('to_used'), from_used_at=change['noted_at'],
+            on_used=None, runout=False), None, now)
         if weighed:
-            # The scale counted what it had printed by then, which the charge must find: it is put
-            # down as come off at this stop and gone straight back on.
-            events.append(_answered_swap(entry, dict(
-                change, from_sid=to_sid, from_used=change.get('to_used'), from_used_at=change['noted_at'],
-                on_used=None, runout=False), None, now))
+            events.append(again)
+        else:
+            held = {'if_weighed': dict(again, for_weighing=True)}
     _keep_swaps(entry, events)
     entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
-        str(pos): {'sid': to_sid, 'used': change.get('to_used'), 'at': now}})
+        str(pos): dict(held, sid=to_sid, used=change.get('to_used'), at=now)})
     return {'before': before, 'after': _head_record(entry, pos), 'weighed': weighed,
             'since': print_deduct._swap_point(last) if last else None}
 
