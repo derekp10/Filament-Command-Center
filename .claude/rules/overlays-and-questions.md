@@ -51,7 +51,7 @@ Any window FCC draws over another: how it is mounted, who answers a key, and wha
   A new question's answers do too. Pinned by `tests/test_question_arming_62_3_js.py` and, with a real mouse at five window sizes, `tests/test_double_click_questions_62_3_e2e.py` (each door's button laid where its question's answer opens).
 
 - **A question that comes by itself (Group 72's mid-print one: `confirmActivePrint`'s `safeFirst`)** opens on its no, and for its first 700 ms only a scan answers it, not the no, not Escape; a held Escape (`e.repeat`: `onEscape` is handed the key) never does. It can't be asked again, and a second Enter or a click meant for what lay under it said "Not sure" unread.
-- **A question gives the keyboard back** to what had it when it opened (`confirmActivePrint`, through `window.fccFocusQuietly`): left on the page, a weight typed next went out as a scan.
+- **A question gives the keyboard back** to what had it when it opened (`confirmActivePrint`, through `window.fccFocusQuietly`): left on the page, a weight typed next went out as a scan. A scan that answered it may end with two Enters: the second, in the box the keyboard went back to, is dropped (it saved a weight still being typed). Once a character is typed there, an Enter is the box's, or a label's, again.
 - Toasts lie under a question, so one that opens over the move's own toasts holds them and says them again once it is answered (`_holdToasts`).
 
 ## Escape reaches only the window on top
