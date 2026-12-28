@@ -98,7 +98,7 @@ Pinned by `tests/test_used_filament_compensation.py` (real XL Input Shaper slice
 
 A plain `.gcode` is placed through its own markers too (`bgcode_decode.m73_markers`, in `prusalink_api.fetch_cancel_gcode`): it was cut at progress × its bytes, which charged a cancel too much by up to a third of the print (0.2 g of the repo's 0.6 g plain fixture at 12%; 13% of a real XL 5-tool slice at 64%) and too little early on, and was right only for a position percent (every print Derek's printers ran was a `.bgcode`); one with fewer than two markers keeps that byte fraction (a file with no M73 is reported by its position). A marker is an M73 command, never one in a comment (a plain file's config block keeps the profile's custom G-code as comments). Pinned by `tests/test_cancel_cut_at_first_marker.py`.
 
-## A spool changed during a print: what FCC is told at the change
+## A spool changed during a print
 
 **The change goes on the running print (Group 72; Derek, 2026-12-27).** A move that puts another spool on a toolhead whose printer is mid-print notes it on the latch (`print_monitor.note_head_change`, through `logic._note_print_change`, once the head's write landed) and the page asks (moves.md). The answer (`answer_head_change`, `POST /api/print_change`):
 
