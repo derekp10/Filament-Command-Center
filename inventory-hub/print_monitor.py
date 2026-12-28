@@ -2215,6 +2215,17 @@ def take_back_head_change(printer_name, job_id, key):
         return None
 
 
+def taken_back_words(outcome, toolhead, job_id):
+    """What Undo says about a change it took back (take_back_head_change's outcome), as a
+    list of sentences: none when nobody had answered it, or its print is over."""
+    if outcome == 'taken_back':
+        return [f"FCC forgot what you told it about {toolhead} for job {job_id}."]
+    if outcome == 'review':
+        return [f"{toolhead} changed again during job {job_id}, so FCC can't take back all you told it about it"
+                + (": the print's review asks." if _downloads_on() else ".")]
+    return []
+
+
 def _put_head_record(entry, pos, rec):
     """A head's record as it was (Undo), with what the resume added to its swaps since."""
     back = {ev.get('key'): ev['back_at'] for ev in _head_events(entry.get('swap_log'), pos) if ev.get('back_at')}
