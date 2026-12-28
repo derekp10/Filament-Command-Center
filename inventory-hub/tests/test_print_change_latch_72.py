@@ -1070,7 +1070,9 @@ def test_undo_back_to_the_change_a_second_one_stood_for(run_out, went_on, answer
     assert _take_back(second) == ("taken_back" if answer in ("came_off", "out_of_date") else "dropped")
     recorded = [] if went_on == "no" else [(0, 42, 229, 0.42, None)]
     assert (run_out.open, run_out.swaps) == ([(0, 42, 229)], recorded)
-    assert run_out.latch["start_spools"]["0"] == 42 and "300" not in str(run_out.latch["pending_changes"])
+    (again,) = run_out.latch["pending_changes"]
+    assert run_out.latch["start_spools"]["0"] == 42
+    assert (again["key"], set(again["spools"]), again["to_used"]) == (first["key"], {"42", "229"}, 325.0)
     back = json.loads(json.dumps(run_out.latch, default=str))      # as the latch file holds it
     assert run_out.answer(first, "came_off")["ok"] is True
     assert run_out.swaps == [(0, 42, 229, 0.42, "came_off")]
