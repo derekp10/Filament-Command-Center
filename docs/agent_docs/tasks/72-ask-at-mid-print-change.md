@@ -25,6 +25,8 @@ The pictures are in `review-samples/2026-12-27-mid-print-change/` (git-ignored),
 3. **The old spool weighed or zeroed in FCC after it came off: left alone, no card.** FCC charges only the new spool and says in one Activity Log line that the old one wasn't charged and why. A weight change FCC can't place in time (Spoolman's own page) still opens the card. This goes past Group 64's Decision 1, which opens a card with 0 g filled in, only for a change he answered.
 4. **The look: B, the two spools as color tiles,** side by side under the words, one above the other on a phone.
 
+5. **Every spool is named with its swatch, its number and its name,** never its number alone (his note on all four pictures: "we really should include the name and the swatch color as well instead of just only referencing the spool id, so it's easier for the user to see what is what"). That is: the question's words and its buttons, the move's two toasts ("Loaded …", "… → your buffer"), the answer's toast and log line, the charge's log lines, and the card's "charge to" box and weighed note. Pictures 5 and 6 show it. A swatch never stands on another line than its number. The other ~160 log lines that say only a number are their own buglist item.
+
 Settled with the pictures: the title is "🔁 RCOI-5 changed mid-print" ("mid-print" never breaks across two lines), the old spool's tile says "38g before this print", and the hint reads "Enter or Esc leaves it for the print's review".
 
 ## Re-grounded 2026-12-27 (`dev` @ `5c318d6d`)
