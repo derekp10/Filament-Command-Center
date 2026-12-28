@@ -2160,7 +2160,7 @@ def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
                 return _answer_refused('stale', job_id, toolhead)
             if done.get('answer') != answer:
                 return _answer_refused('answered', job_id, done.get('toolhead') or toolhead)
-            return {'ok': True, 'recorded': answer, 'msg': done['words'], 'short': done['short'],
+            return {'ok': True, 'recorded': answer, 'msg': done['words'], 'short': done.get('short') or done['words'],
                     'spools': done['spools']}
         if answer == 'not_sure':
             short, msg = _answer_words(change, answer)

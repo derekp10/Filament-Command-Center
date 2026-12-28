@@ -1867,6 +1867,14 @@ body {
 .fcc-apc-pair .fcc-apc-btns > .btn {
     max-width: 100%;
 }
+/* A phone too narrow for a name's longest word in three columns (fccFitQuestion): the word
+   breaks, a swatch and its number never. */
+.fcc-apc-pair.fcc-keep-whole-off .fcc-apc-btns > .btn {
+    overflow-wrap: anywhere;
+}
+.fcc-keep-whole-off .fcc-spool-ref .fcc-keep-whole {
+    white-space: nowrap;
+}
 .fcc-apc-section-tiles .fcc-apc-section-head {
     margin-bottom: 4px;
 }

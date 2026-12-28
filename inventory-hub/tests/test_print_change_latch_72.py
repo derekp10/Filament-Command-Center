@@ -639,7 +639,10 @@ def test_a_change_while_fcc_cannot_see_the_printer_has_no_place(run_out):
     _lose(run_out)
     change = run_out.load(0, 229)
     assert change["lost"]["progress"] == 0.42 and change["lost"]["seen_at"]
+    # The page says when FCC last saw it.
+    assert re.fullmatch(r"\d\d:\d\d", change["lost"]["seen"]) and change["lost"]["back"] is None
     out = run_out.answer(change, "came_off")
+    assert out["short"] == "XL-1: #42 came off during job 1142, and #229 is on it now."
     assert run_out.latch["swap_log"][0]["unplaced"] is True
     assert "can't tell where" in out["msg"]
 
@@ -649,6 +652,7 @@ def test_a_change_after_a_stretch_fcc_did_not_see_has_no_place(printing):
     printing.tick("PRINTING", 0.70)
     change = printing.load(0, 229)
     assert change["lost"]["progress"] == 0.40 and change["where"] == "printing"
+    assert all(re.fullmatch(r"\d\d:\d\d", change["lost"][k]) for k in ("seen", "back"))
     printing.answer(change, "came_off")
     assert printing.latch["swap_log"][0]["unplaced"] is True
 
@@ -802,16 +806,21 @@ def test_a_spool_that_never_fed_the_print_is_no_such_spool(run_out):
 
 def test_the_words_after_each_answer(run_out):
     change = run_out.load(0, 229)
-    not_sure = run_out.answer(change, "not_sure")["msg"]
-    assert not_sure == ("XL-1 changed during job 1142 (#42 → #229). Not answered, so its review asks "
-                        "when the print ends, if the print used XL-1.")
+    not_sure = run_out.answer(change, "not_sure")
+    assert not_sure["msg"] == ("XL-1 changed during job 1142 (#42 → #229). Not answered, so its review asks "
+                               "when the print ends, if the print used XL-1.")
     came_off = run_out.answer(change, "came_off")
     assert came_off["msg"] == ("XL-1: #42 came off at ~42% of job 1142, and #229 prints from there. "
                                "FCC splits XL-1's grams there when the print ends.")
     assert set(came_off["spools"]) == {"42", "229"}
-    other = run_out.answer(run_out.load(1, 88), "out_of_date")["msg"]
-    assert other == ("XL-2: #88 was on it all along in job 1142 (FCC had #57). "
-                     "FCC charges #88 for XL-2.")
+    other = run_out.answer(run_out.load(1, 88), "out_of_date")
+    assert other["msg"] == ("XL-2: #88 was on it all along in job 1142 (FCC had #57). "
+                            "FCC charges #88 for XL-2.")
+    # ... and the toast's, which say what was answered and stop there.
+    assert [a["short"] for a in (not_sure, came_off, other)] == [
+        "XL-1: left for the review of job 1142.",
+        "XL-1: #42 came off at ~42% of job 1142, and #229 prints from there.",
+        "XL-2: #88 was on it all along in job 1142 (FCC had #57)."]
 
 
 def test_the_words_for_a_record_wrong_since_the_last_change(run_out):
@@ -878,6 +887,7 @@ def test_the_route_records_each_answer_and_names_both_spools(run_out, post, answ
     out = post(change, answer)
     data = out.get_json()
     assert out.status_code == 200 and data["success"] is True and data["recorded"] == answer
+    assert data["short"].startswith("XL-1: ") and post(change, answer).get_json() == data      # sent again: the same
     assert "#42" in data["msg"] and {s["name"] for s in data["spools"].values()} == {"Acme PETG (White)"}
     assert len(run_out.said("XL-1")) == 1
 
@@ -966,11 +976,15 @@ def test_a_name_from_spoolman_is_escaped_in_the_line(run_out, monkeypatch):
 
 
 def test_with_downloads_off_no_split_or_charge_is_promised(run_out):
+    first = run_out.load(0, 229)
     run_out.downloads = False
-    msg = run_out.answer(run_out.load(0, 229), "came_off")["msg"]
-    assert "splits" not in msg and "#42 came off at ~42% of job 1142" in msg
-    msg = run_out.answer(run_out.load(1, 88), "out_of_date")["msg"]
-    assert "FCC charges" not in msg and "#88 was on it all along" in msg
+    change = run_out.load(1, 88)
+    assert (first["review"], change["review"]) == (True, False)     # no review will ask: the question says so
+    assert run_out.answer(change, "not_sure")["short"] == "XL-2: not answered."
+    msg = run_out.answer(change, "came_off")["msg"]
+    assert "splits" not in msg and "#57 came off at ~42% of job 1142" in msg
+    msg = run_out.answer(first, "out_of_date")["msg"]
+    assert "FCC charges" not in msg and "#229 was on it all along" in msg
 
 
 def test_a_note_never_raises_into_the_move(run_out, monkeypatch):

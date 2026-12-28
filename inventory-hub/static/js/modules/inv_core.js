@@ -612,7 +612,10 @@ const _fitQuestionNow = (panel) => {
     let off = false;
     if (typeof panel.querySelector === 'function' && panel.querySelector('.fcc-keep-whole')) {
         panel.classList.remove('fcc-keep-whole-off');
-        off = panel.getBoundingClientRect().width > vw + 0.5 || panel.scrollWidth > panel.clientWidth + 1;
+        // A pair's buttons hold spools' names, and their row can outgrow its place inside the padding.
+        const names = panel.classList.contains('fcc-apc-pair') ? panel.querySelector('.fcc-apc-btns') : null;
+        off = panel.getBoundingClientRect().width > vw + 0.5 || panel.scrollWidth > panel.clientWidth + 1
+            || !!(names && names.scrollWidth > names.clientWidth + 1);
         if (off) panel.classList.add('fcc-keep-whole-off');
     }
     panel.classList.remove('fcc-question-scroll');
@@ -1267,7 +1270,7 @@ const _sendChangeAnswer = (c, answer) => window.fetchT('/api/print_change', {
     body: JSON.stringify({ printer: c.printer, job_id: c.job_id, key: c.key, toolhead: c.toolhead, answer }),
 }).then((r) => r.json()).then((b) => {
     if (!b || !b.msg) throw new Error('an answer with no words');
-    if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, b.spools || c.spools);
+    if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, { ...c.spools, ...b.spools });
     else showToast(`⚠️ ${b.msg}`, 'warning', 7000, c.spools);
 }).catch((e) => {
     console.error(e);
