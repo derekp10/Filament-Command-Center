@@ -6383,15 +6383,22 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
                     "job_id": job_id}
         return terminal
 
-    mapping = _usable_heads(end_heads)
-    if mapping is None and (start_spools or swap_log):
-        # No usable print-end read (it failed, found no spool on any head, or the
-        # fetch was queued before this release): read the heads now, only to check
-        # them against the start snapshot, so a head that changed is held.
-        late = _capture_print_heads(printer_name, fb_url)
-        if late:
-            mapping = _usable_heads({"heads": late, "source": "late",
-                                     "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    def read_late():
+        late = _capture_print_heads(printer_name, fb_url) if start_spools or swap_log else None
+        return _usable_heads({"heads": late, "source": "late",
+                              "at": time.strftime("%Y-%m-%d %H:%M:%S")}) if late else None
+
+    charged, mmu, rows = set(), {}, None
+    # No usable print-end read (it failed, found no spool on any head, or the
+    # fetch was queued before this release): read the heads now, only to check
+    # them against the start snapshot, so a head that changed is held.
+    mapping = _usable_heads(end_heads) or read_late()
+    if mapping is None:
+        rows = _resolve_usage_to_spools(printer_name, usage_map, fb_url, charged_out=charged, mmu_out=mmu)
+        if rows:
+            # Group 72: Spoolman answers again. These rows know nothing of a change during the
+            # print: one that was answered gave its new spool the whole head's grams.
+            mapping = read_late()
     if mapping is not None:
         return _stash_cancel_review_from_heads(
             printer_name, filename, job_id, reached_fraction, fb_url, ambiguous, usage_map,
@@ -6402,9 +6409,6 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
             # Group 65 fix review 4 (AY2): a job change's review is said as one, whatever its read.
             **_given(replaced=True if replaced else None))
 
-    charged = set()
-    mmu = {}
-    rows = _resolve_usage_to_spools(printer_name, usage_map, fb_url, charged_out=charged, mmu_out=mmu)
     # Group 64 full review (SP4): MMU slots sharing one Position, each holding a spool,
     # gave no row; the line says why, and its picker offers each slot's spool.
     mmu_notes = {str(p): _mmu_shared_note(h) for p, h in mmu.items()}

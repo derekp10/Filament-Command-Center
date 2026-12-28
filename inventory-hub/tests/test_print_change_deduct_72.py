@@ -1736,6 +1736,26 @@ def test_two_changes_with_a_silence_between_say_when_fcc_last_saw_the_printer(p)
         "it saw this print stopped (at 14:30), so FCC can't tell whether the scale counted this print's 27.92 g")
 
 
+@pytest.mark.parametrize("fails", [1, 2])
+@pytest.mark.parametrize("end", ["STOPPED", "IDLE", "FINISHED"])
+def test_a_card_keeps_the_answered_split_when_the_reads_of_the_toolheads_failed(swapped, monkeypatch, fails, end):
+    """The read as the print ended failed, and the one after the file came did too. FCC then read each
+    toolhead by itself, and gave #229 all of RCOI-5's grams, with no word of #42."""
+    p, real, calls = swapped, print_deduct._capture_print_heads, []
+
+    def read(*a, **k):
+        calls.append(1)
+        return None if len(calls) <= fails else real(*a, **k)
+    monkeypatch.setattr(print_deduct, "_capture_print_heads", read)
+    if end != "FINISHED":
+        p.usage = {4: 70.0, 6: 60.0, 7: 18.0}
+    p.at("14:59").tick("PRINTING", 0.85)
+    p.at("15:00").tick(end, 1.0 if end == "FINISHED" else 0.85)
+    rows = {r["sid"]: r["grams"] for r in p.card["spools"]}
+    assert rows == ({42: 30.08, 229: 54.2, 243: 75.32, 231: 21.9} if end == "FINISHED"
+                    else {42: 30.08, 229: 39.92, 243: 60.0, 231: 18.0}), p.card
+
+
 def test_a_figure_that_moves_while_fcc_looks_on_is_one_stop(p):
     """After five minutes at some prompts the printer tells its place in the file instead."""
     p.tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
