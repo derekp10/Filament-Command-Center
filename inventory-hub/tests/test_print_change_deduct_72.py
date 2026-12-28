@@ -1177,7 +1177,8 @@ def _row(p, sid):
 
 def _confirm(p, **updates):
     r = app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
-        "printer_name": INDX, "job_id": str(JOB), "updates": {k.strip("_"): g for k, g in updates.items()}})
+        "printer_name": INDX, "job_id": str(JOB), "updates": {k.strip("_"): g for k, g in updates.items()},
+        **({"rev": p.card["rev"]} if p.card.get("rev") else {})})
     return r.get_json()
 
 
@@ -1913,6 +1914,58 @@ def test_the_new_spool_weighed_after_the_print_ended_holds_only_its_own_share(sw
     assert p.rest["shortfall_prefill"] == {"4": 0.0}
     assert p.ledger["grams"] == 127.3 and p.ledger["shortfall"] == 54.2
     assert len(p.said("was weighed on Quick-Weigh at 15:20")) == 1
+
+
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+@pytest.mark.parametrize("who", ["the new spool", "one on a toolhead that never changed"])
+def test_one_weighed_in_the_print_and_again_after_it_with_the_same_reading(p, who, end):
+    """Its toolhead had printed its last gram when it was weighed, and it is weighed once more
+    before the file comes. Its record didn't change, so FCC took no notice, and charged those
+    grams on top of the scale."""
+    sid, truth, grams = (300, 26.1, "21.10") if who == "the new spool" else (243, 152.7, "52.70")
+    p.spool(42)["used_weight"] = 100.0
+    p.usage = {4: 84.28, 6: 52.7, 7: 21.9} if end == "FINISHED" else {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("13:00").tick("PRINTING", 0.0).tick("PRINTING", 0.10)
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08")
+    p.swap(300, pos=6) if sid == 300 else p.swap(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("14:09").tick("PRINTING", 0.80)
+    p.at("14:10").weigh(sid, 1000.0 - truth)
+    p.no_file = True
+    p.at("14:20").tick("PRINTING", 0.85)
+    p.at("15:00").tick(end, 1.0 if end == "FINISHED" else 0.85)
+    p.at("15:05").weigh(sid, 1000.0 - truth)
+    p.no_file = False
+    p.at("15:30").tick("IDLE", 0.0)
+    print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    words = (f"#{sid} on RCOI-7 was weighed on Quick-Weigh at 15:05, after this print ended (at 15:00), so the "
+             f"scale already counted its {grams} g")
+    if end == "FINISHED":
+        assert (p.used(sid), p.card) == (truth, None)
+        assert p.rest["shortfall_prefill"] == {"6": 0.0} and p.rest["shortfall_causes"]["6"]["words"] == words
+        return
+    row = _row(p, sid)
+    assert (row["prefill"], row["weighed"]["known_order"], row["weighed"]["words"]) == (0.0, True, words), row
+
+
+def test_an_apply_sees_one_weighed_again_meanwhile_with_the_same_reading(swapped):
+    """Weighed while it printed, #243's row fills its grams in and says FCC can't tell what the
+    scale had of them. Weighed again before the Apply it reads the same, so the scale has them all,
+    and the Apply charged them on top."""
+    p = swapped
+    p.usage = {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("14:09").tick("PRINTING", 0.80)
+    p.at("14:10").weigh(243, 847.3)
+    p.at("15:00").tick("PRINTING", 0.85).tick("STOPPED", 0.85)
+    assert (_row(p, 243)["prefill"], _row(p, 243)["weighed"]["known_order"]) == (52.7, False)
+    p.at("15:05").weigh(243, 847.3)
+    boxes = {f"_{r['sid']}": r["grams"] for r in p.card["spools"]}
+    out = _confirm(p, **boxes)
+    assert p.used(243) == 152.7, out
+    row = _row(p, 243)
+    assert (row["prefill"], row["weighed"]["known_order"]) == (0.0, True) and "at 15:05" in row["weighed"]["words"]
+    _confirm(p, _243=12.0)                  # a figure typed over that is the person's own
+    assert p.used(243) == 164.7 and p.card is None
 
 
 def test_two_spools_held_on_one_head_ask_about_the_one_fcc_cant_place(swapped, monkeypatch):

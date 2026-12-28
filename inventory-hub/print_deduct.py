@@ -2994,7 +2994,7 @@ def _held_at_apply(rec, row, sid, used_now, shown=None):
     then = _card_end_used(rec, sid)
     mark = _seen_mark(rec, row) or (shown if isinstance(shown, dict) else None)
     if then is not None and end_at is not None:
-        info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"))
+        info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"), same_too=True)
         if info is None:
             return _held_unseen(rec, row, sid, used_now, mark)
         if mark is not None and mark.get("then") is not None:
@@ -3384,14 +3384,14 @@ def _end_watch(heads, end_heads):
 def _changed_since_check(watch, sid, used):
     """Group 64 review (S4): _weighed_info for spool `sid` as the apply reads it
     under its lock (`used`), against the print-end read (`watch`, _end_watch). None
-    when there is nothing to compare or nothing changed."""
+    when there is nothing to compare, or nothing changed and FCC didn't weigh it since."""
     if not watch:
         return None
     then = (watch.get("used") or {}).get(str(sid))
     if then is None or watch.get("end_at") is None:
         return None
     try:
-        return _weighed_info(sid, float(then), float(used), watch["end_at"], watch.get("source"))
+        return _weighed_info(sid, float(then), float(used), watch["end_at"], watch.get("source"), same_too=True)
     except (TypeError, ValueError):
         return None
 
