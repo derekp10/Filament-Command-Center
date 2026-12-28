@@ -251,11 +251,13 @@ window.openManage = (id) => {
     // CMD:SLOT scan for this one (a failed read draws no grid to replace them).
     state.currentGrid = {};
     state.currentGridClaims = {};
-    // Nor may its feeds be saved here: this place's come once its contents are read.
+    // Nor may its feeds be saved here, or its toolhead's slots be used: this place's come once its
+    // contents are read.
     if (String(shownId) !== String(id)) {
         _feedsClear();
         const feedsSection = document.getElementById('manage-feeds-section');
         if (feedsSection) feedsSection.style.display = 'none';
+        if (window.clearQuickSwapSection) window.clearQuickSwapSection();
     }
 
     const isGrid = _isGridLoc(loc);
