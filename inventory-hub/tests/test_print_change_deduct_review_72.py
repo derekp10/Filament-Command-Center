@@ -226,6 +226,22 @@ def test_the_heads_werent_read_when_the_print_ended(swapped):
     _asks(p, "FCC read no spool on the toolheads when the print ended")
 
 
+def test_its_rows_warn_of_a_weighing_all_the_same(swapped):
+    """#42 was zeroed after it came off, and #243 went on the scale as the print ran on. The card of a
+    failed read filled in both rows whole with no word of it, and a Confirm counted them twice."""
+    p = swapped.at("13:12")
+    p.weigh(42, 0.0)
+    p.at("13:20").tick("PRINTING", 0.50).weigh(243, 847.3)
+    p.at("15:00").tick("PRINTING", 0.99)
+    p.sm.list_reads_fail = True
+    p.during = lambda: setattr(p.sm, "list_reads_fail", False)
+    p.tick("FINISHED", 1.0)
+    rows = {r["sid"]: (r["grams"], r.get("prefill"), (r.get("weighed") or {}).get("known_order"))
+            for r in p.card["spools"]}
+    assert rows == {42: (30.08, 0.0, True), 229: (54.2, None, None), 243: (75.32, 75.32, False),
+                    231: (21.9, None, None)}
+
+
 def test_a_head_changed_on_spoolmans_own_page(swapped):
     """FCC was told of RCOI-5's change, and RCOI-7's only shows in its spool at the end."""
     swapped.put(243, "CR-CT-2-R1")

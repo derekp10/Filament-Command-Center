@@ -5297,21 +5297,21 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                                         **_given(notes={str(p): _mmu_shared_note(h) for p, h in mmu.items()} or None,
                                                  mmu_shared=mmu or None, asks_because=asks_because))
     left_at = _swap_left_at(swap_log)
-    if heads is not None:
-        # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
-        # FCC saw only after lost contact holds a spool it weighed while it couldn't see the
-        # print, what it saw printed before that counted (the download's figures at the
-        # progress it last saw, beside its swaps').
-        seen = _seen_progress(lost_contact)
-        cums = swap_cums or {}
-        _mark_weighed_rows(rows, heads, end_at, left_at, heads_source, _swap_back_spans(swap_log),
-                           unseen=_unseen_stretch(lost_contact),
-                           # Fix review 4 (RY2): the share only for the spool FCC saw on the head.
-                           seen_share=lambda r: _seen_share_on_head(
-                               r, r.get('sid'), 1.0, seen, None, start_spools, swap_log,
-                               walked_at=lambda pos, x: _cum_at(cums.get(_swap_point({"progress": x})), pos)),
-                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
-                           start_spools=start_spools)
+    # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
+    # FCC saw only after lost contact holds a spool it weighed while it couldn't see the
+    # print, what it saw printed before that counted (the download's figures at the
+    # progress it last saw, beside its swaps'). With no print-end read too: what was
+    # weighed during the print shows without one.
+    seen = _seen_progress(lost_contact)
+    cums = swap_cums or {}
+    _mark_weighed_rows(rows, heads, end_at, left_at, heads_source, _swap_back_spans(swap_log),
+                       unseen=_unseen_stretch(lost_contact),
+                       # Fix review 4 (RY2): the share only for the spool FCC saw on the head.
+                       seen_share=lambda r: _seen_share_on_head(
+                           r, r.get('sid'), 1.0, seen, None, start_spools, swap_log,
+                           walked_at=lambda pos, x: _cum_at(cums.get(_swap_point({"progress": x})), pos)),
+                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
+                       start_spools=start_spools)
     total = round(sum(r['grams'] for r in rows) + sum(unresolved.values()), 2)
     # Group 72: not a head whose only swaps are from a spool to itself, and that has it still.
     swaps = _swaps_by_position(swap_log)
