@@ -2355,8 +2355,10 @@ def _say_unanswered(job_id, toolhead, spools, from_sid, to_sid, had, waiting):
 
 def _in_print_order(events):
     """The swap log in the order the print reached its swaps, numbered afresh (`seq`): the
-    order says which spool left its head for good and which came back to one."""
-    order = sorted(events, key=lambda ev: (print_deduct._swap_point(ev) or 0.0, print_deduct._swap_seq(ev)))
+    order says which spool left its head for good and which came back to one. Two stops can share
+    a percent, and what a weighing puts down for the first may come after a swap of the second."""
+    order = sorted(events, key=lambda ev: (print_deduct._swap_point(ev) or 0.0, float(ev.get('at') or 0.0),
+                                           print_deduct._swap_seq(ev)))
     return [dict(ev, seq=k) for k, ev in enumerate(order)]
 
 
