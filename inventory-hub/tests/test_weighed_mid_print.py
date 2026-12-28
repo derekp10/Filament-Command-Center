@@ -251,20 +251,21 @@ def test_its_warning_stays_when_the_percentage_is_put_right(printing):
 
 
 @pytest.mark.parametrize("end", ["finished", "cancelled"])
-@pytest.mark.parametrize("between", [None, 300])
-def test_one_scanned_back_on_a_toolhead_that_began_empty(p, between, end):
-    """FCC had nothing on RCOI-7 as the print began, and #243 was scanned on a minute later. Ejected at a
-    stop, weighed and scanned back, FCC kept only its second scan: the weighing read as one from before it
-    went on, and the whole print was charged on top of the scale."""
+@pytest.mark.parametrize("scanned", ["never yet", "before", "before, and another by mistake"])
+def test_one_weighed_and_scanned_on_a_toolhead_that_began_empty(p, scanned, end):
+    """FCC had nothing on RCOI-7 as the print began: nobody had scanned #243. Taken off at a stop, weighed,
+    and scanned on after that, the weighing read as one from before it went on, and the whole print was
+    charged on top of the scale."""
     p.spool(42)["used_weight"] = 100.0
     p.put(243, "CR-CT-2-R1")
     p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.05)
-    p.at("13:03").load(243, pos=6)
+    if scanned != "never yet":
+        p.at("13:03").load(243, pos=6)
     p.at("13:06").tick("PAUSED", 0.42)
     p.put(243, "CR-CT-2-R1")
-    if between:
-        p.at("13:08").load(between, pos=6)
-        p.put(between, "CR-CT-2-R1")
+    if scanned.endswith("mistake"):
+        p.at("13:08").load(300, pos=6)
+        p.put(300, "CR-CT-2-R1")
     p.at("13:12").weigh(243, 847.3)
     assert p.at("13:13").load(243, pos=6) is None
     p.at("13:14").tick("PRINTING", 0.42)

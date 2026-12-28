@@ -1813,8 +1813,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   weighed_stops    the stops FCC weighed one of the print's spools at ({progress, at, back_at}): the
 #                    scale counted what it had printed by then, which the end puts down (_swaps_at_end);
 #   loaded           {position: {sid: {used, at}}}: each spool FCC put on a head that had none as the
-#                    print began, and what it had used then, so a weighing before that is no doubt. The
-#                    first time stands (`again`: put on once more): off and on, it printed before too.
+#                    print began, and what it had used then, the first time: a weight typed since shows.
 # `start_at`, when the print began as far as FCC can tell (its start snapshot's time, or
 # `start_unseen`, when FCC last saw the printer before a print it first saw some time after it
 # began: its card always asks), stands beside it on every print: a spool weighed after that,
@@ -2234,10 +2233,9 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
             waiting = _open_change(entry, pos)
             had = waiting['to_sid'] if waiting else _fed_by(entry, pos)
             if had is None and (spool or {}).get('used_weight') is not None:
-                on = dict((entry.get('loaded') or {}).get(str(pos)) or {})
-                on[str(to_sid)] = (dict(on[str(to_sid)], again=True) if str(to_sid) in on else
-                                   {'used': float(spool['used_weight']), 'at': moved_at})
-                entry['loaded'] = dict(entry.get('loaded') or {}, **{str(pos): on})
+                first = {str(to_sid): {'used': float(spool['used_weight']), 'at': moved_at}}
+                entry['loaded'] = dict(entry.get('loaded') or {}, **{
+                    str(pos): {**first, **((entry.get('loaded') or {}).get(str(pos)) or {})}})
             # The spool that came off: the one the move took off; on a head emptied first, the one
             # FCC has down, unless the park's read since names another.
             from_sid = _sid(next(iter(off))) if off and str(had) not in off else had

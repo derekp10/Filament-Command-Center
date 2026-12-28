@@ -1824,13 +1824,16 @@ def test_one_loaded_on_an_empty_head_mid_print_isnt_said_to_have_been_on_it(p, a
     p.at("13:08").swap(229, answer=answer)
     p.at("13:09").load(300, pos=6)
     p.at("13:10").tick("PRINTING", 0.42)
-    # Weighed before FCC put it on RCOI-7: the scale counted nothing of this print, and nothing asks.
-    if end == "finished":
-        assert _finish(p).card is None and p.rest is None and p.used(300) == 175.32
+    why = "#300 was weighed on Quick-Weigh at 13:03, during this print"
+    if end == "finished" and answer == "came_off":
+        _asks(_finish(p), why)
+    elif end == "finished":     # no head changed: its grams alone wait
+        _held(_finish(p), 300, 6, 75.32, f"{why}, and FCC can't tell how much of this print's 75.32 g the scale counted")
+        assert (p.used(229), p.used(231)) == (94.28, 121.9)
     else:
         p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
         p.at("13:40").tick("STOPPED", 0.70)
-        assert not _row(p, 300).get("weighed")
+        assert _row(p, 300)["weighed"]["words"] == why
 
 
 @pytest.mark.parametrize("missed", [0, 1])
