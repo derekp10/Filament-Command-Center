@@ -99,7 +99,7 @@ What the build does where it goes past, or changes, the calls below. For Derek t
 20. A card keeps the names of its spools as they were when it was made or changed (`spool_names`). An older card keeps its words, with the row's own name in its "charge to" box. The Apply's lines name their spools too.
 21. On a phone a row's name has a line of its own (the grams box lay over it), and the spool boxes take the width their line has.
 
-**What the second review round changed (2026-12-28, 4 reviewers and one of the first four)**
+**What the second review round changed (2026-12-28, 4 reviewers, and one of the first four again)**
 
 22. **A spool weighed while it was on the head was charged those grams again, with no card.** Four ways to get there: the new spool weighed on its head mid-print; "FCC had it wrong" about a spool weighed at that very stop; a weight typed on Spoolman's page before the new spool was scanned; and one spool's short record adding to the other's held line. The latch now keeps what each spool had used when it went on (`start_used`, `to_used`, `on_used`). A spool weighed at the stop FCC is told about is charged only the rest; anything FCC can't place asks.
 23. **The card's own row says it**, not only the card's first line: it said "Just Confirm" over a row that would count the print twice. A cancelled print's card too, answered or not.
@@ -107,8 +107,10 @@ What the build does where it goes past, or changes, the calls below. For Derek t
 25. **A scanner that ends a scan with two Enters** answered the question by its code, and the second Enter saved the weight still being typed in the box under it. And a label scanned within 0.7 s of an answer was swallowed.
 26. **With "FCC owns completed-print deduct" off** (a new install) the words promise a cancelled print's review only.
 27. **A card kept because a write was refused** no longer says FCC still asks about a change.
+28. **A move on its way while another page answered the question before it** (#300 onto the head whose question about #229 is answered meanwhile) was noted nowhere and never asked about: an answer marked the head as changed (`head_changed`), and it isn't.
+29. **A new line in a note** counted as the end of typing, so the question opened over it and took the rest of the line.
 
-**Considered and left as is:** the few milliseconds between a head's write to Spoolman and its note on the latch; an open change put back within the last 10 s before the monitor sees the print's end; an answer given on another page between Undo's question and its Yes; toasts that flash between two questions; a second slot scan already sent, whose question then stands over this one; an old `last_pause` after a rollback and a new upgrade.
+**Considered and left as is:** the few milliseconds between a head's write to Spoolman and its note on the latch; an open change put back within the last 10 s before the monitor sees the print's end; an answer given on another page between Undo's question and its Yes; toasts that flash between two questions; a second slot scan already sent, whose question then stands over this one; an old `last_pause` after a rollback and a new upgrade; a question on a screen 320 px wide (its codes' row is 15 px wider); a run-out whose resume couldn't read the heads, its mark left for the next stop (older, and that change has no answer, so the review asks).
 
 ## Items covered (quoted from `Feature-Buglist.md`)
 
