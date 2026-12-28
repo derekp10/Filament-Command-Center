@@ -11,10 +11,21 @@ Estimates here have run about 30% low, so plan on the upper half. "Splitting" ne
 - The hooks sit in the move engine's head write (Groups 39–42, 51) and in the print monitor's latch. Each runs only after the write landed, under the latch's lock, and never fails a move.
 **Rules to read first** (`.claude/rules/`): `print-charges.md`, `print-review-card.md`, `moves.md`, `moves-and-undo-writes.md`, `overlays-and-questions.md`, `keys-scanner-and-help.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
-> **Status: TODO, filed 2026-11-16** (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
+> **Status: IN PROGRESS since 2026-12-27** (branch `feature/group-72-ask-at-mid-print-change`; Derek's answers are below). Filed 2026-11-16 (/refresh-groups; Derek approved the grouping the same day: "otherwise this seems fine").
 > **Place in the order:** 11th, after 64 🖨️ and 65 📡, which change the same files (`print_monitor.py`, `print_deduct.py`, `cancel_review.js`), and after 62 ⌨️, whose question rules this question uses. Re-ground against their merges before starting.
 > **Starts with:** a sample of the question (pictures, Group 59's way, below), then Derek's three calls, asked with the pictures, cold and one at a time. Nothing else waits on him.
 > **Grounded** read-only on `dev` @ `95531a6` (2026-11-17). The member is live. One claim in the item is only partly true: FCC's printing question asks only while the printer prints, never at a pause, which is where a run-out swap happens (see the item's row). Grounding also found two small items outside the group (last section). Line numbers drift, so re-grep before editing.
+
+## Derek's answers (2026-12-27, asked one at a time with the pictures)
+
+The pictures are in `review-samples/2026-12-27-mid-print-change/` (git-ignored), drawn from FCC's real page and card code. He took the recommended answer each time.
+
+1. **When FCC asks: right after the move.** The move goes through as today, then the question opens. While the printer prints, the printing question still comes first.
+2. **A finished print whose changes were all answered: charged at once, no card.** The card still opens when something doesn't line up. A cancelled print always gets its card, filled in from the answers.
+3. **The old spool weighed or zeroed in FCC after it came off: left alone, no card.** FCC charges only the new spool and says in one Activity Log line that the old one wasn't charged and why. A weight change FCC can't place in time (Spoolman's own page) still opens the card. This goes past Group 64's Decision 1, which opens a card with 0 g filled in, only for a change he answered.
+4. **The look: B, the two spools as color tiles,** side by side under the words, one above the other on a phone.
+
+Settled with the pictures: the title is "🔁 RCOI-5 changed mid-print" ("mid-print" never breaks across two lines), the old spool's tile says "38g before this print", and the hint reads "Enter or Esc leaves it for the print's review".
 
 ## Re-grounded 2026-12-27 (`dev` @ `5c318d6d`)
 
