@@ -2687,12 +2687,12 @@ def _weighed_info(sid, then, now, end_at, source=None):
 
 def _by_stop(swap_log):
     """The recorded swaps stop by stop ([[event]], in `seq` order): those cut at one point of the
-    print. A spool moved to another head at a stop may have that head's swap before its own
-    old one's, so which spools are on the heads is known once a stop's swaps are all read
-    (Group 72)."""
+    print (one with no progress stands alone). A spool moved to another head at a stop may have
+    that head's swap before its own old one's, so which spools are on the heads is known once a
+    stop's swaps are all read (Group 72)."""
     stops = []
     for ev in sorted((e for e in swap_log or [] if isinstance(e, dict)), key=lambda e: int(e.get('seq') or 0)):
-        if stops and _swap_point(stops[-1][0]) == _swap_point(ev):
+        if stops and ev.get('progress') is not None and _swap_point(stops[-1][0]) == _swap_point(ev):
             stops[-1].append(ev)
         else:
             stops.append([ev])
