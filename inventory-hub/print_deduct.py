@@ -2338,9 +2338,12 @@ def _say_counted(printer_name, part, now, counted):
     card")."""
     last, th = now["counted"][-1], _esc(part["toolhead"])
     who = _esc(part["ref"].get("display") or f"#{part['sid']}")
-    left = (f"It left {th} at a swap (at {_clock(last['left_at'])}) and was weighed on "
-            f"{_esc(last['stamp'].get('how'))} at {_clock(last['stamp'].get('at'))}")
-    if now["charged"]:
+    weighed = f"weighed on {_esc(last['stamp'].get('how'))} at {_clock(last['stamp'].get('at'))}"
+    left = f"It left {th} at a swap (at {_clock(last['left_at'])}) and was {weighed}"
+    if last["again"]:           # FCC had the record wrong: it never left
+        words = (f"{counted:.1f} g of {who} weren't charged. It was {weighed}, during the print, so the scale "
+                 f"already counted them.")
+    elif now["charged"]:
         words = (f"{counted:.1f} g of {who} weren't charged. {left}, before it went back on, so the scale "
                  f"already counted them.")
     else:
@@ -2676,12 +2679,13 @@ def _went_on_at(ev):
 
 
 def _swap_back_spans(swap_log):
-    """Group 64 full review (FX5): {str(sid): [(left_at, back_at, back_cut)]} for each
+    """Group 64 full review (FX5): {str(sid): [(left_at, back_at, back_cut, again)]} for each
     time a spool left its head at a recorded swap and went back on at a later one:
     when the printer stopped for the swap that took it off, when the print resumed
     with it back on (_went_on_at), and where in the print the swap that put it
-    back cuts (_swap_point). A swap with no moment (recorded before swaps had one)
-    gives none."""
+    back cuts (_swap_point). `again`: both are one swap, from the spool to itself
+    (_record_answer), so it never left (Group 72). A swap with no moment (recorded
+    before swaps had one) gives none."""
     out = {}
     try:
         events = sorted((e for e in swap_log or [] if isinstance(e, dict)), key=lambda e: int(e.get('seq') or 0))
@@ -2692,7 +2696,8 @@ def _swap_back_spans(swap_log):
             back = str(ev.get('to_sid'))        # one put straight back on, too (Group 72)
             on_again = _went_on_at(ev)
             if back in off and on_again is not None and _swap_point(ev) is not None:
-                out.setdefault(back, []).append((off.pop(back), on_again, _swap_point(ev)))
+                out.setdefault(back, []).append((off.pop(back), on_again, _swap_point(ev),
+                                                 str(ev.get('from_sid')) == back))
             else:
                 off.pop(back, None)
     except (TypeError, ValueError):
@@ -2702,8 +2707,13 @@ def _swap_back_spans(swap_log):
 
 def _back_weighed_words(info, grams, after):
     """Decision 1's words for a spool weighed on FCC while it was off its head between
-    two swaps of the same print (Group 64 full review, FX5)."""
+    two swaps of the same print (Group 64 full review, FX5), or that never left it
+    (`again`)."""
     stamp = info.get('stamp') or {}
+    if info.get('again'):
+        return (f"#{info.get('sid')} was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, during this print: "
+                f"the scale already counted the {grams - after:.2f} g it had printed by then, so only the "
+                f"{after:.2f} g it printed after that is filled in")
     return (f"#{info.get('sid')} left {info.get('toolhead') or 'its head'} at a swap (at {_clock(info.get('left'))}) "
             f"and was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, before it went back on (at "
             f"{_clock(info.get('back'))}): the scale already counted its {grams - after:.2f} g before that swap, "
@@ -3422,7 +3432,7 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
         segs = r.get('segments') if isinstance(r.get('segments'), list) else []
         if not segs or any(not isinstance(s, dict) or s.get('grams') is None for s in segs):
             continue
-        for left_t, back_t, cut in reversed(spans):
+        for left_t, back_t, cut, again in reversed(spans):
             stamp = weigh_stamps.weighed_after(r.get('sid'), left_t)
             if not stamp:
                 continue
@@ -3435,12 +3445,13 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
                 continue
             grams = round(float(r.get('grams') or 0), 2)
             info = {"sid": r.get('sid'), "toolhead": r.get('toolhead'), "stamp": stamp, "left": left_t,
-                    "ended": left_t, "back": back_t}
+                    "ended": left_t, "back": back_t, "again": again}
             # `back` (Group 64 fix review 2, CX4): the page words this mark as its own
             # kind; what it fills in is the stretch the scale didn't count, never 0 g.
-            r["weighed"] = {"words": _left_weighed_words(info, grams) if late
+            gone = late and not again
+            r["weighed"] = {"words": _left_weighed_words(info, grams) if gone
                             else _back_weighed_words(info, grams, after), "known_order": True, "left": True,
-                            "back": not late, "stamp_at": stamp.get("at")}
+                            "back": not gone, "stamp_at": stamp.get("at"), **({"again": True} if again else {})}
             r["prefill"] = after
             break
     # Group 65 fix review 2 (AV3 / RE3): a row whose spool FCC weighed while it couldn't see

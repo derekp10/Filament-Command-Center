@@ -517,8 +517,8 @@ def test_a_wrong_record_about_a_spool_weighed_at_that_stop_charges_only_the_rest
                       "scale counted what it had printed by then: FCC charges #229 the rest.")
     assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None)
     assert p.said("⚖️") == [
-        f"⚖️ {INDX} RCOI-5: 30.1 g of {SNOW} weren't charged. It left RCOI-5 at a swap (at 13:06) and was weighed "
-        "on Quick-Weigh at 13:07, before it went back on, so the scale already counted them."]
+        f"⚖️ {INDX} RCOI-5: 30.1 g of {SNOW} weren't charged. It was weighed on Quick-Weigh at 13:07, during the "
+        "print, so the scale already counted them."]
     assert len(p.said("with the same spool on every head")) == 1 and not p.said("told about")
 
 
@@ -542,6 +542,9 @@ def test_a_cancelled_print_is_filled_in_with_what_that_weighing_didnt_count(weig
     p.tick("STOPPED", 0.70)
     (row,) = [r for r in p.card["spools"] if r["position"] == 4]
     assert (row["sid"], row["grams"], row["prefill"], row["weighed"]["known_order"]) == (229, 58.0, 27.92, True)
+    assert row["weighed"]["again"] and row["weighed"]["words"] == (
+        "#229 was weighed on Quick-Weigh at 13:07, during this print: the scale already counted the 30.08 g it had "
+        "printed by then, so only the 27.92 g it printed after that is filled in"), "it never left its toolhead"
 
 
 def test_undo_takes_the_weighed_spools_answer_back_too(weighed_first):
@@ -575,8 +578,8 @@ def test_one_weighed_at_that_stop_after_the_answer_is_charged_only_the_rest(told
     _finish(p)
     assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None)
     assert p.said("⚖️") == [
-        f"⚖️ {INDX} RCOI-5: 30.1 g of {SNOW} weren't charged. It left RCOI-5 at a swap (at 13:06) and was weighed "
-        "on Quick-Weigh at 13:08, before it went back on, so the scale already counted them."]
+        f"⚖️ {INDX} RCOI-5: 30.1 g of {SNOW} weren't charged. It was weighed on Quick-Weigh at 13:08, during the "
+        "print, so the scale already counted them."]
 
 
 @pytest.mark.parametrize("printer", ["stands", "prints"])
@@ -594,6 +597,9 @@ def test_a_print_cancelled_at_the_stop_it_was_put_right_and_weighed_at(told_firs
     p = told_first.at("13:20").tick("STOPPED", 0.42)
     row = _row(p, 229)
     assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (30.08, 0.0, True), row
+    assert row["weighed"]["words"] == (
+        "#229 was weighed on Quick-Weigh at 13:08, during this print: the scale already counted the 30.08 g it had "
+        "printed by then, so only the 0.00 g it printed after that is filled in")
 
 
 def test_one_put_right_and_weighed_that_ran_out_later(told_first):

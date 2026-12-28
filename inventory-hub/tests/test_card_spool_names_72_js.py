@@ -135,6 +135,19 @@ def test_a_weighed_rows_note_names_its_spool(ran_out, tmp_path):
     assert not card.all("fcc-cr-still-asks"), "a cancelled print always gets its card"
 
 
+def test_a_weighed_spool_that_never_left_is_not_said_to_have(p, tmp_path):
+    """FCC had it wrong, #229 was on it all along, and it went on the scale at that stop. Its row
+    said "Weighed while off its head ... #229 left RCOI-5 at a swap"."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").swap(229, answer="out_of_date")
+    p.at("13:08").weigh(229, 959.92)
+    p.at("13:09").tick("PRINTING", 0.42).at("14:00").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    note = one(row(draw(tmp_path, p.card), 229), "fcc-cr-weighed").text()
+    assert "Weighed during this print: only what it printed after that is filled in" in note
+    assert f"{SNOW} was weighed on Quick-Weigh at 13:08, during this print" in note
+    assert "left RCOI-5" not in note and "off its head" not in note, note
+
+
 def test_the_uncharged_grams_card_names_the_spool_that_ran_out(p, tmp_path):
     card = draw(tmp_path, _finish(p.tick("PRINTING", 0.10)).rest)
     why = one(card, "fcc-cr-why")

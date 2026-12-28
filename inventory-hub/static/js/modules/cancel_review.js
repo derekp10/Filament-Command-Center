@@ -91,7 +91,8 @@
         // swaps (FX5's mark, `back`) has only its stretch after going back on filled
         // in, the part the scale didn't count: never "0 g", and charging it is right.
         const head = w.back
-            ? '⚠️ Weighed while off its head: only its stretch after going back on is filled in'
+            ? (w.again ? '⚠️ Weighed during this print: only what it printed after that is filled in' // Group 72: it never left
+                : '⚠️ Weighed while off its head: only its stretch after going back on is filled in')
             // Group 72: weighed while it was on the head, or its weight changed some other way.
             : w.during
             ? '⚠️ Its weight changed since this print began: check its grams first'
