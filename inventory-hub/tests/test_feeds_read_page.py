@@ -772,7 +772,7 @@ def test_a_key_acts_on_the_lit_slot_only_in_sight(heads, key, sends, scrolled):
     page.wait_for_timeout(750)
     in_sight = IN_SIGHT.replace("fcc-bind-picker-list", scrolled)
     assert page.evaluate(in_sight)
-    page.evaluate("(id) => { const el = document.getElementById(id); el.scrollTop = el.scrollTop ? 0 : 900; }", scrolled)
+    page.evaluate("(id) => { const el = document.getElementById(id); el.scrollTop = el.scrollTop ? 0 : 60; }", scrolled)      # just above the list, behind its search
     assert not page.evaluate(in_sight)
     page.keyboard.press(key)
     page.wait_for_timeout(150)
