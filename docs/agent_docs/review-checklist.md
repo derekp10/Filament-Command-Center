@@ -15,6 +15,8 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 
 ## 2. A double click, a double tap, a held key
 - **The second press of a double click lands on whatever is now under the pointer** when the first press removed, moved or brought something there: a dialog closing or opening, a panel hiding or showing, a strip appearing. Try every press that changes what is on screen, at several window sizes and list lengths (`tests/test_audit_double_click_58_e2e.py` shows the shape).
+- **A button that closes its own window** is the plainest case, and easy to miss: a question's Yes and Cancel handed it to the page 7 times of 7, and Force Location's "No, go back" moved the spool to the place in the list behind it (2026-12-27). Such a button's click goes through `window.fccClosingClick`.
+- **Its twin on the keyboard:** a double Enter that opens a list whose first row is lit takes that row, and a double or held Shift+Del takes the next row too, once the first has gone ("Bind a Slot", 2026-12-27: a slot linked, and one unlinked, that nobody chose). A list that acts at one press, unasked, needs `window.fccKeyQuietUntil()` as it opens.
 - A held Enter auto-repeats. A repeat must never answer the next dialog.
 - A press made twice inside 700 ms does what it did once.
 - **What moves by itself moves under a finger.** A poll's answer that adds or takes away a line slides every control below it, on a phone the whole window: a press that starts right after it, on a control that wasn't at that spot, isn't a press on it (Group 70d's review, K4: a tap meant for one button printed). What the person's own press moved holds nothing off.
@@ -33,6 +35,8 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 ## 4. Run it for real
 - **Writes:** drive the real write functions over `tests/spoolman_extra_fake.SpoolmanHTTPFake`, never a mocked `update_spool` or `perform_smart_move`. Mocked engines hid a 5-month no-op.
 - **New tests must fail on the old code** (`git archive <old sha>`). A test that passes on both proves nothing.
+- **Then break the new code on purpose, one line at a time, and see a test go red each time.** After green tests and a review by four agents, 17 of 59 small breaks of the Feeds fix went unnoticed: rules no test held, three tests that passed whatever the code did, and a condition that did nothing (2026-12-27).
+- **Then a last look, by someone who hasn't seen the change, at the finished code, and one more at each last look's own fixes, until one finds nothing the fixes made.** After a review, its fixes and those breaks, eight fresh readers found 8 (the first two), then 5, 4, 4, 5, 4 and 1 (2026-12-27). The two serious ones were older than the change; ten of the later 23 were made by the fixes of the look before. Each reader read only the last lines, was told what they are for and what is filed already, and proved each finding by running it. When two rounds in a row patch the same spot, change its rule instead: a list read again after each change got an order for its answers, then a highlight that stays, then one kept in sight, and each patch made the next finding, until the list was read once and only its row changed.
 - **A page over made-up answers checks what its author believed.** Drive the page over the server's real routes too, with a pretend device (`tests/label_board.py`: a label helper that takes, prints and stops jobs): Group 70d's review found 24 oranges and a red there, after 14,832 green tests.
 - **A button that names a number does that many.** Press it, and count what the server did (Print 2 labels now printed 4, Add said 6 and 5 were new: Group 70d's review, P2).
 - **The page:** check it on the real dashboard at several sizes: 1600×1300, 1366×768, a short laptop window and 390 px phone width. Do the same at Text size Large and Extra Large, and with long lists.
@@ -47,6 +51,7 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 
 ## 5. Reads and writes tell the truth
 - A read that fails says "couldn't read". It never says empty, none or 0.
+- **A Save that sends everything on the screen needs everything on the screen read,** and read for this very record. Fail its read, hold it, and open a second record before the first one's answer: a dryer box's Feeds then saved four empty slots, or the last box's feeds, and said "Saved" (2026-12-27). Save stays off until the read is in, and a failed one says why.
 - Read strictly before writing. Take one last look at each record right before its write, and if anything changed, leave the record alone rather than write. A number read earlier can name another record by then: dev's Spoolman gives a deleted highest id to the next record made, so a write or a delete by an id first checks the record is the one meant, by its registered time or its name (Group 68's review, E2 and Y3). A check of what is on a record reads what is on it now, never the list of numbers it deleted: one freed a moment ago may be a new record's (the check of its fixes, L1).
 - `update_spool` timing out is a READ timeout, so the write may have landed. Re-read before calling it failed.
 - **A browser's yes is no proof.** An ad blocker that stops a page's copy answers it as if it had worked (`execCommand('copy')` true, `writeText` resolved): the page said "✓ Copied" of nothing (Group 71, 71.8; Derek runs uBlock Origin). Say what is seen to have happened, the copy's own event, and try the page once with what people really run beside it.
@@ -54,7 +59,7 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - Clear an extra by sending the delete sentinel. The extras merge keeps a key that is left out. Respect `SYSTEM_MANAGED_EXTRAS`.
 
 ## 6. Order and staleness
-- An older answer never paints over a newer one: order answers by request sequence.
+- An older answer never paints over a newer one: order answers by request sequence. An answer that failed isn't a newer one: a heartbeat that couldn't read Spoolman, counted as the newest, dropped the good answer a window was still waiting for (2026-12-27).
 - A window that edits what the server keeps opens on the server's own copy, follows it while it is up, and sends one more or one fewer, never the number it shows (Group 70d's review, P1: a + wrote over another browser's count).
 - What was asked before a window closed is finished all the same, and its end is still said (P8: labels were queued, never printed, and nothing said so).
 - A question names what it is about (a session or record id), and a Yes for something that has ended or changed is refused.
