@@ -151,15 +151,16 @@ const _manageReadNoticeEl = () => {
 };
 // Shows the notice for the OPEN location only (a late answer about the previous
 // one is ignored, like _renderManagePayload). Returns whether it showed.
-const _showManageReadFailure = (id, why) => {
+const _showManageReadFailure = (id, why, fccSilent = false) => {
     const openId = String((document.getElementById('manage-loc-id') || {}).value || '');
     if (!id || String(id).toUpperCase() !== openId.toUpperCase()) return false;
     const el = _manageReadNoticeEl();
     if (!el) return false;
     const kept = _manageShownFor === openId.toUpperCase();
-    el.textContent = `⚠️ Spoolman didn't answer, so FCC couldn't check what's in ${openId} just now.`
+    el.textContent = (fccSilent ? `⚠️ FCC didn't answer, so what's in ${openId} can't be shown just now.`
+        : `⚠️ Spoolman didn't answer, so FCC couldn't check what's in ${openId} just now.`)
         + (kept ? ' These cards are from its last answer.' : '')
-        + ' It tries again every few seconds.';
+        + (fccSilent ? ' This page tries again every few seconds.' : ' It tries again every few seconds.');
     el.title = why ? String(why) : '';
     el.style.display = 'block';
     return true;
@@ -179,12 +180,14 @@ const _showManageView = (isGrid) => {
     document.getElementById('manage-list-view').style.display = isGrid ? 'none' : 'block';
 };
 // A strict contents read: the list, or null when Spoolman didn't answer (the
-// route's 502) or the answer wasn't a list. `why` carries the server's words.
+// route's 502) or the answer wasn't a list. `why` carries the server's words;
+// `fccSilent`: FCC itself didn't answer.
 const _readContentsStrict = (id) => fetch(`/api/get_contents?id=${encodeURIComponent(id)}&strict=1`)
     .then(r => r.json().then(body => ({ ok: r.ok, body }), () => ({ ok: false, body: null })))
     .then(({ ok, body }) => (ok && Array.isArray(body))
         ? { list: body, why: null }
-        : { list: null, why: (body && body.error) || "Spoolman didn't answer" });
+        : { list: null, why: (body && body.error) || "Spoolman didn't answer" },
+    () => ({ list: null, why: "FCC didn't answer", fccSilent: true }));
 
 // --- PRE-FLIGHT PROTOCOL ---
 window.openManage = (id) => {
@@ -265,9 +268,11 @@ window.openManage = (id) => {
     // Group 52.1b: a STRICT read, so a Spoolman blip is "couldn't read" (the
     // route's 502), never [] drawn as an empty box. The modal still opens, with
     // the notice and no cards; the heartbeat's manage section fills them in
-    // once Spoolman answers.
+    // once Spoolman answers. So does one FCC itself didn't answer: a window
+    // already up showed the next place's name over nothing, with the last
+    // one's QR code, and its sections didn't come back.
     _readContentsStrict(id)
-        .then(({ list: d, why }) => {
+        .then(({ list: d, why, fccSilent }) => {
             // Group 38.1 — a NEWER openManage superseded this one; it will do
             // the rendering. Rendering stale content here would clobber it.
             if (seq !== window._fccManageOpenSeq) {
@@ -280,7 +285,7 @@ window.openManage = (id) => {
                 else renderList(d, id);
                 _manageShownFor = String(id).toUpperCase();
             } else {
-                _showManageReadFailure(id, why);
+                _showManageReadFailure(id, why, fccSilent);
                 // The title's count came from the locations table, which reads
                 // zero when Spoolman is down: no "⚠️ EMPTY" beside the notice.
                 window.updateManageTitle({ ...loc, Occupancy: '--' });
