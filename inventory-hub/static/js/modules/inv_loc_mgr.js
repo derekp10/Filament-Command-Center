@@ -1574,10 +1574,10 @@ window.handleSlotInteraction = (slot) => {
     }
     // Group 51 review (browser-5): FCC couldn't read this box's contents just now
     // (Group 52's notice is up and no cards of it are on screen), so it can't
-    // tell what slot N holds.
+    // tell what slot N holds. The notice says whether Spoolman or FCC was silent.
     const notice = document.getElementById('manage-read-notice');
     if (notice && notice.style.display === 'block' && _manageShownFor !== String(locId).trim().toUpperCase()) {
-        const why = `Spoolman didn't answer for ${locId}, so FCC can't tell what's in slot ${slot}: `
+        const why = `FCC couldn't read ${locId} just now, so it can't tell what's in slot ${slot}: `
             + `nothing was moved. Try again in a few seconds`;
         showToast(`⚠️ ${why}`, 'warning', 7000);
         // The review of Group 67 (B3): the place id is outside text in an Activity Log line.
