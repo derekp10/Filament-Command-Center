@@ -1627,10 +1627,11 @@ def api_print_change():
     """Group 72: the answer to the question FCC asks right after a move changed a spool in
     the middle of a print (window.askPrintChange). Body {printer, job_id, key, toolhead,
     answer}: the change as the move's `print_changes` named it, and "came_off",
-    "out_of_date" or "not_sure". Answers {success, recorded, msg, spools}, or 409
-    {success: false, why, msg} when nothing was recorded: the print ended, the change
-    has another answer, or its head changed again. Writes only FCC's own record of the
-    running print (print_monitor.answer_head_change), never Spoolman."""
+    "out_of_date" or "not_sure". Answers {success, recorded, msg, short, spools} (`short`
+    the toast's words, `msg` the Activity Log line's), or 409 {success: false, why, msg}
+    when nothing was recorded: the print ended, the change has another answer, or its head
+    changed again. Writes only FCC's own record of the running print
+    (print_monitor.answer_head_change), never Spoolman."""
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     printer, job_id, key, answer = (data.get(k) for k in ('printer', 'job_id', 'key', 'answer'))
@@ -1641,7 +1642,8 @@ def api_print_change():
     if not out['ok']:
         state.add_log_entry(f"⚠️ {state.esc(out['msg'])}", "WARNING")
         return jsonify({"success": False, "why": out['why'], "msg": out['msg']}), 409
-    return jsonify({"success": True, "recorded": out['recorded'], "msg": out['msg'], "spools": out['spools']})
+    return jsonify({"success": True, "recorded": out['recorded'], "msg": out['msg'], "short": out['short'],
+                    "spools": out['spools']})
 
 
 @app.route('/api/machine/<path:printer_name>/toolhead_slots', methods=['GET'])

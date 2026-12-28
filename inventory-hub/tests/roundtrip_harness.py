@@ -14,6 +14,8 @@ network, no container; everything is written under the test's tmp_path.
 A scenario drives the dialogs (click / key) and can change the world between
 rounds with ctl(): ctl('repoint', {box, slot, to}), ctl('printing', {printers}),
 ctl('move_probe_fail', {printers}), ctl('move', {sid, location, extra}),
+ctl('print', {printer, state, progress, job}) (FCC's monitor looks at a printer in the
+middle of a print), ctl('latch', {printer}) (what FCC keeps of that print),
 ctl('state') (spools, writes, bindings, buffer, logs, requests).
 """
 from __future__ import annotations

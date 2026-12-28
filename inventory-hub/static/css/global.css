@@ -1856,6 +1856,17 @@ body {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
 }
+/* Two lists of one tile each (`pair`, the mid-print change question): side by side, one
+   above the other on a phone, each tile its column's width. */
+.fcc-apc-pair .fcc-apc-sections.fcc-apc-sections-tiles {
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+}
+.fcc-apc-pair .fcc-spool-tiles {
+    grid-template-columns: minmax(0, 1fr);
+}
+.fcc-apc-pair .fcc-apc-btns > .btn {
+    max-width: 100%;
+}
 .fcc-apc-section-tiles .fcc-apc-section-head {
     margin-bottom: 4px;
 }

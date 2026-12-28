@@ -279,6 +279,12 @@ window.unionConfirmFedHeads = unionConfirmFedHeads;
 // its title, words, buttons and QRs stay in view, and only then: a question that fits
 // is no scroller (fccFitQuestion's rule). Scrolling, the lists are a stop in the Tab
 // order that the arrow and page keys scroll, and Enter there does what the hint says.
+// The mid-print change question's own (Group 72, window.askPrintChange; left out, nothing
+// changes): `safeFirst`, it opens on the no, and an Enter on no button takes the no, though
+// it has a store; `icon`, its title's; `storeVerb` and `storeCaption`, as the yes's;
+// `spools`, each "#42" in its words, its yes and its store drawn as that spool's swatch,
+// number and name (fccNameSpools); `pair`, its two lists hold one tile each and stand side
+// by side, one above the other on a phone.
 const _openMoveConfirms = {};
 
 // --- A QUESTION'S ANSWERS WAIT FOR A DOUBLE CLICK TO PASS (Group 62.3) ---
@@ -542,6 +548,34 @@ const fccSpoolTileHtml = (t, tone = '') => {
 };
 window.fccSpoolTileHtml = fccSpoolTileHtml;
 
+// --- A SPOOL NAMED IN A SENTENCE (Group 72; Derek, 2026-12-27) ---
+// "We really should include the name and the swatch color as well instead of just only
+// referencing the spool id." fccNameSpools(text, spools): `text` (plain words, escaped
+// here), each "#42" that `spools` knows ({"42": {name, color, color_direction}}) drawn as
+// its swatch, its number and its name, the swatch never on another line than its number.
+// `wrap` takes the escaped text first (fccKeepWhole). The Activity Log's twin is
+// state.name_spools. fccSpoolRef(item): that entry for a spool as the page holds it (the
+// scan buffer's, an answer's `to_buffer`), its name the display without its number and its
+// old label's.
+const fccNameSpools = (text, spools, { size = 14, edge = '#444', wrap = (s) => s } = {}) => {
+    const html = wrap(escHtml(text));
+    if (!spools) return html;
+    return html.replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => {
+        const s = spools[id];
+        if (!s) return m;
+        const swatch = window.makeSwatchHtml(s.color, s.color_direction || 'longitudinal',
+            { size, borderColor: edge, marginRight: 5 });
+        return `${before}<span class="fcc-spool-ref"><span class="fcc-keep-whole">${swatch}#${id}</span>`
+            + `${s.name ? ` ${escHtml(s.name)}` : ''}</span>`;
+    });
+};
+window.fccNameSpools = fccNameSpools;
+const fccSpoolRef = (item) => (item ? {
+    name: String(item.display_short || item.display || '').replace(/^#\d+\s*/, '').replace(/^\[Legacy: [^\]]*\]\s*/, '').trim(),
+    color: item.color, color_direction: item.color_direction,
+} : null);
+window.fccSpoolRef = fccSpoolRef;
+
 // --- KEEP A BOX ID WHOLE (review, 2026-10-22) ---
 // A button label that wraps on a phone may break a line after any hyphen:
 // "Just store it in LR-MDB-1 slot 1" read "in LR- / MDB-1 slot / 1" at Extra
@@ -635,7 +669,9 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                                printing = null, noLoad = false, hint = '',
                                cancelLabel = '', cancelVerb = '', loadVerb = '',
                                loadCaption = '', cancelCaption = '', sections = null,
-                               armAfterMs = null, keepWhole = false, help = null } = {}) => {
+                               armAfterMs = null, keepWhole = false, help = null,
+                               safeFirst = false, icon = '', storeVerb = '', storeCaption = '',
+                               spools = null, pair = false } = {}) => {
     const esc = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -652,7 +688,8 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         : '';
     // `keepWhole` (Done's question; Derek's look of 2026-11-04): its title and words keep a
     // place id whole ("SHELF-2-R3", "LR-MDB-1"), as the buttons do, wrapping at spaces.
-    const words = (s) => (keepWhole ? fccKeepWhole(esc(s)) : esc(s));
+    const words = (s) => fccNameSpools(s, spools, { size: 15, edge: '#bbb', wrap: keepWhole ? fccKeepWhole : ((x) => x) });
+    const btnWords = (s) => fccNameSpools(s, spools, { size: 15, edge: '#333', wrap: fccKeepWhole });
     const threeWay = !!title;
     const noVerb = (threeWay && cancelVerb) || 'cancels';
     const lists = (threeWay && Array.isArray(sections)) ? sections : [];
@@ -678,7 +715,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // window for more than two of them: three to a row on a laptop.
     const tileCount = tiled ? lists.reduce((n, s) => n + ((s && Array.isArray(s.lines)) ? s.lines.length : 0), 0) : 0;
     const width = lists.length
-        ? `width:min(${(lists.length > 1 || tileCount > 2) ? 50 : 35}rem, calc(100vw - 16px)); box-sizing:border-box;`
+        ? `width:min(${pair ? 44 : ((lists.length > 1 || tileCount > 2) ? 50 : 35)}rem, calc(100vw - 16px)); box-sizing:border-box;`
         : `max-width:${threeWay ? 35 : 30}rem;`;
     const first = activePrint || (Array.isArray(activePrints) && activePrints[0]) || {};
     const isPrinting = printing != null ? !!printing
@@ -690,12 +727,12 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const idAttr = (id) => (id ? `id="${esc(id)}" ` : '');
     const border = (!threeWay || isPrinting) ? '#ff8800' : '#0dcaf0';
     const header = threeWay
-        ? `${isPrinting ? '⚠️' : '🔁'} ${words(title)}`
+        ? `${icon || (isPrinting ? '⚠️' : '🔁')} ${words(title)}`
         : `⚠️ ${esc(first.printer_name || 'A printer')} is ${esc(first.state || 'PRINTING')}`;
     const bodyText = threeWay ? msg : (msg || 'Moving a spool now will disrupt the print. Continue?');
     const buttons = threeWay
-        ? (hasLoad ? `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">${fccKeepWhole(esc(loadLabel || 'Load it instead'))}</button>` : '')
-          + (hasStore ? `<button type="button" ${idAttr(ids.store)}class="btn btn-info btn-sm fcc-apc-store" style="min-width:120px;">${fccKeepWhole(esc(storeLabel || 'Just store it'))}</button>` : '')
+        ? (hasLoad ? `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">${btnWords(loadLabel || 'Load it instead')}</button>` : '')
+          + (hasStore ? `<button type="button" ${idAttr(ids.store)}class="btn btn-info btn-sm fcc-apc-store" style="min-width:120px;">${btnWords(storeLabel || 'Just store it')}</button>` : '')
           + `<button type="button" ${idAttr(ids.no)}class="btn btn-secondary btn-sm fcc-apc-no" style="min-width:100px;">${esc(cancelLabel || 'Cancel')}</button>`
         : `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">Continue Anyway</button>
                 <button type="button" ${idAttr(ids.no)}class="btn btn-secondary btn-sm fcc-apc-no" style="min-width:120px;">Cancel</button>`;
@@ -703,12 +740,16 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // "I don't want an accidental double press to mess things up"), as the
     // three-way opens on its safe answer: Continue Anyway takes a deliberate
     // Tab or click.
-    const extras = `<div class="fcc-apc-hint" style="font-size:var(--fcc-fs-small); color:#ccc; margin-top:8px;">Enter ${hasStore ? 'stores it' : noVerb} · Esc ${noVerb}</div>`;
+    // What Enter does on no button, and on the lists: the store, else the no.
+    const enterStores = hasStore && !safeFirst;
+    const otherVerb = enterStores ? (storeVerb || 'stores it') : noVerb;
+    const hintWords = (does) => ((safeFirst && does === noVerb) ? `Enter or Esc ${noVerb}` : `Enter ${does} · Esc ${noVerb}`);
+    const extras = `<div class="fcc-apc-hint" style="font-size:var(--fcc-fs-small); color:#ccc; margin-top:8px;">${esc(hintWords(otherVerb))}</div>`;
     // Why a scan did nothing, said on the question itself: the toast layer (z 11000)
     // sits under it. Both forms hold scans off (Group 62.2).
     const status = `<div class="fcc-apc-status" role="alert" style="display:none; margin-bottom:10px; padding:6px 10px; border-radius:6px; background:#4a3200; color:#ffd27a; border:1px solid #ffb74d; font-weight:bold; text-align:left;"></div>`;
     const content = `
-        <div class="fcc-apc-panel${tiled ? ' fcc-apc-tiled' : ''}" style="background:#1e1e1e; color:#fff; border:2px solid ${border}; border-radius:8px; padding:20px min(24px, 4vw); ${width} text-align:center;${helpKey ? ' position:relative;' : ''}">${helpBtn}
+        <div class="fcc-apc-panel${tiled ? ' fcc-apc-tiled' : ''}${pair ? ' fcc-apc-pair' : ''}" style="background:#1e1e1e; color:#fff; border:2px solid ${border}; border-radius:8px; padding:20px min(24px, 4vw); ${width} text-align:center;${helpKey ? ' position:relative;' : ''}">${helpBtn}
             <div class="fcc-apc-title" style="font-size:1.2em; font-weight:bold; margin-bottom:8px;${helpKey ? ' padding:0 2.5rem;' : ''}">${header}</div>
             <div class="fcc-apc-msg" style="color:#ffc; margin-bottom:14px;${threeWay ? ' text-align:left;' : ''}">${words(bodyText)}</div>${listsHtml}
             ${status}
@@ -764,7 +805,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         content,
         tier: 'confirm',
         host: host || undefined,
-        initialFocus: hasStore ? '.fcc-apc-store' : '.fcc-apc-no',
+        initialFocus: enterStores ? '.fcc-apc-store' : '.fcc-apc-no',
         onEscape: no,
         // own-tab: onKeys below cycles Tab (and ← / →) in the question's own order: its
         // buttons, and the tiles' lists only while they scroll, never its ? button.
@@ -779,8 +820,6 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const listsEl = tiled ? ov.querySelector('.fcc-apc-sections') : null;
     const listsScroll = () => !!(listsEl && handle && handle.panel && handle.panel.classList
         && handle.panel.classList.contains('fcc-apc-lists-scroll'));
-    // What Enter does on the lists, as anywhere but a button: the hint says so there too.
-    const otherVerb = hasStore ? 'stores it' : noVerb;
     // The yes and the store take no click until a double click on the button that
     // asked has passed (Group 62.3); Cancel takes one at once.
     const armMs = questionArmMs(armAfterMs);
@@ -795,16 +834,16 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // at the document, before it reaches anything inside the overlay.
         ov.addEventListener('focus', (e) => {
             const does = e.target === yesBtn ? (threeWay ? (loadVerb || 'loads it') : 'continues')
-                : (e.target === storeBtn ? 'stores it' : (e.target === noBtn ? noVerb
+                : (e.target === storeBtn ? (storeVerb || 'stores it') : (e.target === noBtn ? noVerb
                     : (listsEl && e.target === listsEl ? otherVerb : '')));
-            if (does) hintEl.textContent = `Enter ${does} · Esc ${noVerb}`;
+            if (does) hintEl.textContent = hintWords(does);
         }, true);
         // The focus leaving the question (a click on its words, or the ⌨️ list opening
         // over it): Enter then does what it does on no button, and the hint says so
         // (Group 62.4: it went on saying "Enter continues").
         ov.addEventListener('focusout', (e) => {
             if (e.relatedTarget && ov.contains(e.relatedTarget)) return;
-            hintEl.textContent = `Enter ${otherVerb} · Esc ${noVerb}`;
+            hintEl.textContent = hintWords(otherVerb);
         });
     }
     // mountOverlay removes the DOM when the host closes; the answer must close
@@ -852,7 +891,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                 if (yesBtn && ae === yesBtn) yes();
                 else if (storeBtn && ae === storeBtn) store();
                 else if (ae === noBtn) no();
-                else if (hasStore) store();
+                else if (enterStores) store();
                 else no();
                 return;
             }
@@ -895,7 +934,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                 confirmTone: 'warning', cancelTone: 'secondary' }
             : hasLoad
                 ? { host: handle.panel, alignTo, onConfirm: yes, onCancel: no, onStore: hasStore ? store : undefined,
-                    confirmLabel: loadCaption || 'Scan to Load', storeLabel: 'Scan to Store',
+                    confirmLabel: loadCaption || 'Scan to Load', storeLabel: storeCaption || 'Scan to Store',
                     cancelLabel: cancelCaption || 'Scan to Cancel', theme,
                     confirmTone: 'warning', storeTone: 'info', cancelTone: 'secondary' }
                 : { host: handle.panel, alignTo, onConfirm: store, onCancel: no,
@@ -1090,7 +1129,8 @@ window.toastIntoBuffer = (items) => {
         if (i && i.off_head) notes.push(`taken off ${i.off_head}`);
         if (i && i.filed_to) notes.push(`filed back in ${i.filed_to}`);
         const tail = notes.length ? ` (${notes.join('; ')})` : '';
-        if (i && typeof showToast === 'function') showToast(`✋ #${i.id} → your buffer${tail}`, 'info', 5000);
+        if (i && typeof showToast === 'function') showToast(`✋ #${i.id} → your buffer${tail}`, 'info', 5000,
+            { [i.id]: fccSpoolRef(i) });
     });
 };
 // --- A SPOOL UN-ARCHIVED TO LOAD IT (Derek, 2026-10-20) ---
@@ -1138,10 +1178,120 @@ window.noteStillArchived = (answer) => {
     });
     return list;
 };
+// --- A SPOOL CHANGED IN THE MIDDLE OF A PRINT (Group 72; Derek, 2026-12-27) ---
+// A move that put a spool on a toolhead while its printer was in the middle of a print
+// names the change in its answer's `print_changes` (logic._note_print_change). Right after
+// the move FCC asks what it means for the print: the old spool came off there, or FCC's
+// record was wrong and the new one was on all along. The answers go on the running print
+// (POST /api/print_change), which then needs no review. The move is made, so the question
+// has no Cancel: Not sure, Enter and Escape leave it for the print's review, as closing the
+// page does.
+// askPrintChange(answer): takeIntoBuffer calls it, so every door that completes a move
+// asks, and the Quick-Swap tap calls it itself. Each change is asked once (its `key`),
+// oldest first, one at a time, and only while no other question is up and no picker loop is
+// placing the next spool. Returns the changes it will ask about.
+const _changesSeen = new Set();
+const _changesToAsk = [];
+let _changeTimer = null;
+const _questionIsUp = () => (window._fccOpenMoveQuestions || []).some((q) => q && !(q.element && q.element.isConnected === false))
+    || !!(window.isSlotPickerOpen && window.isSlotPickerOpen())
+    || !!(window.fccPlacingSpools && window.fccPlacingSpools())
+    || ['confirmModal', 'safetyModal', 'actionModal'].some((id) => {
+        const el = document.getElementById(id);
+        return !!(el && el.classList && el.classList.contains('show'));
+    });
+const _askNextChange = () => {
+    _changeTimer = null;
+    const next = (_changesToAsk.length && !_questionIsUp()) ? _changesToAsk.shift() : null;
+    if (_changesToAsk.length) _changeTimer = setTimeout(_askNextChange, 250);
+    if (next) _askChange(next);
+};
+// What the question says of where the old spool came off: {now, asks, came}, the state of
+// the print, the question about it and the yes. FCC can say where at a pause the printer
+// stands at, or the one the print went on from (a spool can't come off a moving toolhead),
+// else only where the print is now; and nowhere once it lost sight of the printer (`lost`).
+const _changeWords = (c) => {
+    const old = `#${c.from_sid}`;
+    const at = (p) => `~${Math.round((Number(p) || 0) * 100)}%`;
+    if (c.lost) {
+        const seen = `${at(c.lost.progress)}${c.lost.seen ? ` (${c.lost.seen})` : ''}`;
+        return {
+            now: c.lost.back
+                ? `${c.printer} is ${c.printing ? 'printing' : 'paused'} (${at(c.reached)} of job ${c.job_id}), and FCC couldn't see it from ${seen} to ${c.lost.back}.`
+                : `FCC can't see ${c.printer}: it last saw job ${c.job_id} at ${seen}.`,
+            asks: `Did ${old} come off during this print?`, came: `${old} came off during this print`,
+        };
+    }
+    if (c.where === 'last_pause') {
+        return { now: `${c.printer} is printing (${at(c.reached)} of job ${c.job_id}), and was last paused at ${at(c.progress)}.`,
+            asks: `Did ${old} come off at that pause?`, came: `${old} came off at that pause` };
+    }
+    return { now: c.where === 'pause' ? `${c.printer} is paused at ${at(c.progress)} of job ${c.job_id}.`
+        : `${c.printer} is printing (${at(c.progress)} of job ${c.job_id}).`,
+        asks: `Did ${old} come off here?`, came: `${old} came off here` };
+};
+const _askChange = (c) => {
+    const sayAgain = _holdToasts();     // the move's own, which would run out unseen under the question
+    const answered = (answer) => () => { sayAgain(); _sendChangeAnswer(c, answer); };
+    const spools = c.spools || {};
+    const said = _changeWords(c);
+    const tile = (sid, detail) => {
+        const s = spools[sid] || {};
+        const grams = s.grams == null || !Number.isFinite(Number(s.grams)) ? '' : `${Math.round(Number(s.grams))}g`;
+        return [{ text: s.display || `#${sid}`, detail: grams && `${grams}${detail}`, color: s.color, color_direction: s.color_direction }];
+    };
+    window.confirmActivePrint({
+        title: `${c.toolhead} changed mid-print`, icon: '🔁', printing: !!c.printing, keepWhole: true, spools,
+        msg: `${said.now} This print had #${c.from_sid} on ${c.toolhead}, and #${c.to_sid} is on it now. ${said.asks}`,
+        pair: true,
+        sections: [
+            { heading: 'This print had', tiles: true, tone: 'missing',
+                lines: tile(c.from_sid, c.weighed ? ', weighed since it came off' : ' before this print') },
+            { heading: `On ${c.toolhead} now`, tiles: true, tone: 'trail', lines: tile(c.to_sid, '') },
+        ],
+        loadLabel: said.came, loadVerb: 'says it came off', loadCaption: `Scan: ${said.came.replace(/^#\d+ /, 'it ')}`,
+        storeLabel: `FCC had it wrong: #${c.to_sid} was on it all along`, storeVerb: 'says FCC had it wrong',
+        storeCaption: 'Scan: FCC had it wrong',
+        cancelLabel: 'Not sure', cancelVerb: c.review === false ? 'leaves it unanswered' : "leaves it for the print's review",
+        cancelCaption: 'Scan: not sure', safeFirst: true,
+        hint: 'Answer the question on screen first: it came off, FCC had it wrong, or Not sure',
+        ids: { overlay: 'fcc-print-change-question' },
+        onConfirm: answered('came_off'), onStore: answered('out_of_date'), onCancel: answered('not_sure'),
+    });
+};
+// The answer sent, and what FCC made of it: its short words in a toast (the Activity Log
+// has them whole), or why it wasn't recorded. No answer: it may have landed all the same,
+// and a print whose change FCC has no answer for asks at its review.
+const _sendChangeAnswer = (c, answer) => window.fetchT('/api/print_change', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ printer: c.printer, job_id: c.job_id, key: c.key, toolhead: c.toolhead, answer }),
+}).then((r) => r.json()).then((b) => {
+    if (!b || !b.msg) throw new Error('an answer with no words');
+    if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, b.spools || c.spools);
+    else showToast(`⚠️ ${b.msg}`, 'warning', 7000, c.spools);
+}).catch((e) => {
+    console.error(e);
+    const why = `FCC didn't answer, so it can't say whether your answer about ${c.toolhead} was recorded.`
+        + (c.review === false ? '' : " If it wasn't, the print's review asks when the print ends.");
+    showToast(`⚠️ ${why}`, 'error', 7000);
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${escHtml(why)}`, 'WARNING');
+});
+window.askPrintChange = (answer) => {
+    const a = answer || {};
+    const each = (a.location_results && typeof a.location_results === 'object') ? Object.values(a.location_results) : [];
+    const fresh = [a, a.smart_move, a.location_result, ...each]
+        .flatMap((r) => ((r && Array.isArray(r.print_changes)) ? r.print_changes : []))
+        .filter((c) => c && c.key && !_changesSeen.has(c.key));
+    fresh.forEach((c) => { _changesSeen.add(c.key); _changesToAsk.push(c); });
+    // Once the door is done with its answer: its toasts, its buffer, its next picker.
+    if (fresh.length && !_changeTimer) _changeTimer = setTimeout(_askNextChange, 0);
+    return fresh;
+};
 window.takeIntoBuffer = (answer, { render = true, toast = true } = {}) => {
     const a = answer || {};
     window.noteUnarchived(a);
     window.noteStillArchived(a);
+    window.askPrintChange(a);
     const list = Array.isArray(a.to_buffer) ? a.to_buffer
         : ((a.smart_move && Array.isArray(a.smart_move.to_buffer)) ? a.smart_move.to_buffer : []);
     const items = list.filter(i => i && i.id != null);
@@ -2392,6 +2542,13 @@ const _clearToast = (el, ended) => {
         _toastRooms.push(room);
     }, 300);
 };
+// The toasts up now, taken off for a question that opens over them (Group 72); the function it
+// returns says them again, each for its whole time.
+const _holdToasts = () => {
+    const up = _toastsTaking().filter((el) => el.style.opacity !== '0' && el._fccSaid);
+    up.forEach((el) => _clearToast(el, true));
+    return () => up.forEach((el) => showToast(...el._fccSaid));
+};
 // Whether a toast would be on top at a spot: an overlay lies over them, and keeps its presses.
 const _toastsLieOnTopAt = (x, y) => {
     const c = document.getElementById('toast-container');
@@ -2443,14 +2600,18 @@ const _toastAt = (e) => {
 })();
 
 const TOAST_LONG_CHARS = 45;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
-const showToast = (msg, type = 'info', duration) => {
+// `spools` (Group 72): each "#42" it knows is drawn with its swatch and name (fccNameSpools).
+const showToast = (msg, type = 'info', duration, spools = null) => {
     const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
     el.className = 'toast-msg toast-' + type;
-    if (el.dataset && String(msg).length > TOAST_LONG_CHARS) el.dataset.long = '1';     // no dataset: a node test's stand-in
+    el._fccSaid = [msg, type, stays, spools];
     el.innerText = msg;
+    if (spools) el.innerHTML = fccNameSpools(msg, spools, { size: 26, edge: '#fff' });
+    // Its names counted; no dataset, no textContent: a node test's stand-in.
+    if (el.dataset && (el.textContent || String(msg)).length > TOAST_LONG_CHARS) el.dataset.long = '1';
     const borderByType = { error: '#f44', warning: '#fc0', success: '#0f0', info: '#00d4ff' };
     el.style.borderColor = borderByType[type] || borderByType.info;
     el.style.cursor = 'pointer';

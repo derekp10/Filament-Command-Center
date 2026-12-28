@@ -245,6 +245,22 @@
     });
 
     help({
+        key: 'print-change-question',
+        title: 'A spool changed mid-print',
+        match: { overlay: 'fcc-print-change-question' },
+        lines: [
+            'You put a spool on a toolhead while its printer is in the middle of a print, and FCC had another spool down for that print. The move is done: FCC asks what the change means for what the print is charged.',
+            '#42 came off here: #42 printed up to this point (it ran out, or you swapped it), and #57 prints from here on. FCC splits HEAD-1\'s grams between the two there.',
+            'FCC had it wrong: #57 was on HEAD-1 all along, and you only put FCC\'s record right. #57 gets all of HEAD-1\'s grams.',
+            'Not sure: nothing is recorded, and the print\'s review asks when the print ends. Enter, Esc and closing the page do the same.',
+            'A finished print whose every change you answered is charged with no review. A cancelled print always gets its review, filled in from your answers.',
+            'Scan the QR under a button to answer with it. Any other scan is ignored, and the question says so: scan it again once you have answered.',
+            'Undo Last Move puts the spools back, and FCC forgets your answer with it.',
+        ],
+        scopes: ['Mid-Print Change Question'],
+    });
+
+    help({
         key: 'slot-picker',
         title: 'Slot picker',
         match: { overlayHas: '[data-fcc-picker-mode="box"], [data-fcc-picker-mode="return"]' },

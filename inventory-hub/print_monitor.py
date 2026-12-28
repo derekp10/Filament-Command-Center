@@ -1979,9 +1979,12 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
         state.logger.info(f"🔁 {printer_name}: {toolhead} changed during job {run[0]}: #{from_sid} → #{to_sid} "
                           f"(cut at ~{change['progress'] * 100:.1f}%, {change['where']}"
                           f"{', FCC lost sight of the print' if change['lost'] else ''}); FCC asks about it.")
+        lost = change.get('lost')
         return dict({k: change.get(k) for k in ('key', 'job_id', 'toolhead', 'position', 'from_sid', 'to_sid', 'spools',
-                                                'printing', 'where', 'progress', 'reached', 'runout', 'lost')},
-                    printer=printer_name,
+                                                'printing', 'where', 'progress', 'reached', 'runout')},
+                    printer=printer_name, review=_downloads_on(),
+                    lost=lost and dict(lost, **{k: print_deduct._clock(lost[at]) if lost.get(at) is not None else None
+                                                for k, at in (('seen', 'seen_at'), ('back', 'back_at'))}),
                     weighed=bool(change['where'] != 'printing' and weigh_stamps.weighed_after(from_sid, change['at'])))
     except Exception as e:
         try:
@@ -2098,26 +2101,29 @@ def _record_answer(entry, change, answer, now):
 
 
 def _answer_words(change, answer, since=None):
-    """What an answer means for the print, in the words of its toast and its Activity Log
-    line. A split or a charge is promised only while FCC reads print files (Group 68)."""
+    """What an answer means for the print: (its toast's words, its Activity Log line's, which
+    go on to what FCC does with it). A split or a charge is promised only while FCC reads
+    print files (Group 68)."""
     head, job = change['toolhead'], change['job_id']
     old, new = f"#{change['from_sid']}", f"#{change['to_sid']}"
     charges = _downloads_on()
     if answer == 'not_sure':
-        return (f"{head} changed during job {job} ({old} → {new}). Not answered"
+        return (f"{head}: left for the review of job {job}." if charges else f"{head}: not answered.",
+                f"{head} changed during job {job} ({old} → {new}). Not answered"
                 + (f", so its review asks when the print ends, if the print used {head}." if charges else "."))
     if answer == 'out_of_date':
-        return ((f"{head}: {new} was on it all along in job {job} (FCC had {old})." if since is None else
-                 f"{head}: {new} has been on it since ~{since * 100:.0f}% of job {job} (FCC had {old}).")
-                + ("" if not charges else f" FCC charges {new} for {head}." if since is None else
-                   f" FCC charges {new} for that part."))
-    if change.get('lost'):
-        return (f"{head}: {old} came off during job {job}, and {new} is on it now. FCC couldn't see the "
-                f"printer then, so it can't tell where"
+        said = (f"{head}: {new} was on it all along in job {job} (FCC had {old})." if since is None else
+                f"{head}: {new} has been on it since ~{since * 100:.0f}% of job {job} (FCC had {old}).")
+        then = "" if not charges else f" FCC charges {new} for {head if since is None else 'that part'}."
+    elif change.get('lost'):
+        said = f"{head}: {old} came off during job {job}, and {new} is on it now."
+        then = (" FCC couldn't see the printer then, so it can't tell where"
                 + (f": the print's review asks how to split {head}'s grams." if charges else "."))
-    return (f"{head}: {old} came off at ~{change['progress'] * 100:.0f}% of job {job}, and {new} prints from there."
-            + (f" FCC splits {head}'s grams there when the print ends." if charges else
-               " Print-file downloads are off on this FCC, so it charges nothing for this print."))
+    else:
+        said = f"{head}: {old} came off at ~{change['progress'] * 100:.0f}% of job {job}, and {new} prints from there."
+        then = (f" FCC splits {head}'s grams there when the print ends." if charges else
+                " Print-file downloads are off on this FCC, so it charges nothing for this print.")
+    return said, said + then
 
 
 def _answer_refused(why, job_id, toolhead):
@@ -2135,8 +2141,8 @@ def _answer_refused(why, job_id, toolhead):
 
 def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
     """The answer to the question about change `key` of job `job_id`: "came_off", "out_of_date"
-    or "not_sure" (see this section's head). Returns {ok, recorded, msg, spools}, or {ok:
-    False, why, msg}: "ended" (the print is over: nothing is written), "answered" (it had
+    or "not_sure" (see this section's head). Returns {ok, recorded, msg, short, spools}, or
+    {ok: False, why, msg}: "ended" (the print is over: nothing is written), "answered" (it had
     another answer), "stale" (that head changed again, or its move was undone). The same
     answer twice is one answer; "not sure" can still be answered. One Activity Log line."""
     if answer not in _CHANGE_ANSWERS:
@@ -2154,24 +2160,26 @@ def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
                 return _answer_refused('stale', job_id, toolhead)
             if done.get('answer') != answer:
                 return _answer_refused('answered', job_id, done.get('toolhead') or toolhead)
-            return {'ok': True, 'recorded': answer, 'msg': done['words'], 'spools': done['spools']}
+            return {'ok': True, 'recorded': answer, 'msg': done['words'], 'short': done['short'],
+                    'spools': done['spools']}
         if answer == 'not_sure':
-            msg = _answer_words(change, answer)
+            short, msg = _answer_words(change, answer)
             if change.get('said') == answer:
-                return {'ok': True, 'recorded': answer, 'msg': msg, 'spools': change['spools']}
+                return {'ok': True, 'recorded': answer, 'msg': msg, 'short': short, 'spools': change['spools']}
             entry['pending_changes'] = [dict(c, said=answer) if c.get('key') == key else c for c in waiting]
         else:
             done = _record_answer(entry, change, answer, now)
             if done is None:
                 return _answer_refused('stale', job_id, toolhead)
-            msg = _answer_words(change, answer, done['since'])
+            short, msg = _answer_words(change, answer, done['since'])
             entry['pending_changes'] = [c for c in waiting if c.get('key') != key]
             entry['print_answers'] = dict(entry.get('print_answers') or {}, **{key: {
                 'answer': answer, 'position': change['position'], 'toolhead': change['toolhead'],
-                'before': done['before'], 'after': done['after'], 'words': msg, 'spools': change['spools']}})
+                'before': done['before'], 'after': done['after'], 'words': msg, 'short': short,
+                'spools': change['spools']}})
     _save_latch()
     state.add_log_entry("🔁 " + state.name_spools(msg, change['spools']), "INFO")
-    return {'ok': True, 'recorded': answer, 'msg': msg, 'spools': change['spools']}
+    return {'ok': True, 'recorded': answer, 'msg': msg, 'short': short, 'spools': change['spools']}
 
 
 def take_back_head_change(printer_name, job_id, key):

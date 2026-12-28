@@ -3430,6 +3430,8 @@ const _ejectModeLocationScan = (res) => {
 const _slotScanOutcome = (r, { stored = false, head = null, prior = null } = {}) => {
     if (r && (r.action === 'assignment_done' || r.action === 'assignment_partial')) {
         const movedId = r.moved;
+        // Its toasts name it with its swatch and name, as this page's buffer holds it (Group 72).
+        const named = { [movedId]: window.fccSpoolRef(state.heldSpools.find(s => s.id === movedId)) };
         if (movedId != null) {
             state.heldSpools = state.heldSpools.filter(s => s.id !== movedId);
             _markAssignedOut(movedId); // 21.6 — don't let a stale pulse resurrect it
@@ -3443,10 +3445,10 @@ const _slotScanOutcome = (r, { stored = false, head = null, prior = null } = {})
         const msg = stored
             ? `📦 #${movedId} stored in ${r.location} slot ${r.slot}${window.storeToastTail(prior || { expectedFeed: head })}${extraMsg}`
             : `✅ Loaded #${movedId} into ${r.location}:${r.slot}${extraMsg}`;
-        showToast(msg, partial ? 'info' : 'success', partial ? 5000 : 4000);
+        showToast(msg, partial ? 'info' : 'success', partial ? 5000 : 4000, named);
         if (r.not_deployed) {
             // In the box, but the bound toolhead did not get it.
-            showToast(`⚠️ #${movedId} is in ${r.location}:${r.slot} but was NOT deployed to ${r.not_deployed_target || 'its toolhead'}: ${r.not_deployed}`, 'warning', 7000);
+            showToast(`⚠️ #${movedId} is in ${r.location}:${r.slot} but was NOT deployed to ${r.not_deployed_target || 'its toolhead'}: ${r.not_deployed}`, 'warning', 7000, named);
         }
         window.toastIntoBuffer(handedBack);
         return true;
@@ -4956,7 +4958,7 @@ const _placementFor = async (pick, sid, host, loc) => {
 // 'failed' | 'stopped', placement}. Its host closing ends it too (Group 40
 // review, BD-1): a question that stepped back re-opened the picker over a modal
 // that had gone.
-const _placeOne = async ({ loc, sid, host = null, step = '', send }) => {
+const _placeOneNow = async ({ loc, sid, host = null, step = '', send }) => {
     const shown = (el) => !!(el && el.classList && el.classList.contains('show'));
     const hostWasShown = shown(host);
     for (;;) {
@@ -4973,7 +4975,16 @@ const _placeOne = async ({ loc, sid, host = null, step = '', send }) => {
         return Object.assign({ outcome: 'failed' }, out || {}, { placement });
     }
 };
+// While a spool is being placed, window.askPrintChange (inv_core.js) waits: a loop places
+// its next spool in the same breath as this one's answer, so its question about a print
+// opens after the last picker, never between two.
+let _placing = 0;
+const _placeOne = async (args) => {
+    _placing += 1;
+    try { return await _placeOneNow(args); } finally { _placing -= 1; }
+};
 window.placeOneWithPicker = _placeOne;
+window.fccPlacingSpools = () => _placing > 0;
 
 let _pickerLoop = null;
 // `ids` (Group 40.5): the spools to place (the DEPOSIT card's one), else the
