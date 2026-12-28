@@ -313,7 +313,7 @@ def test_a_change_with_no_swap_recorded_is_a_set_with_nothing_pre_filled(logs, e
         "changed: split the 84.28 g between them, or put it all on one.")
     # Each spool of the set as Spoolman has it, for the card.
     first = rec["unresolved_sets"]["4"][0]
-    assert first["display"] == "#s" and first["remaining"] == pytest.approx(300.0)
+    assert first["display"] == "#42 Test PLA" and first["remaining"] == pytest.approx(300.0)
     assert (42, "start") in _offered(rec, 4)
     assert p.sm.patches == []
 

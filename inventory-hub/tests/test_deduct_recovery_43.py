@@ -36,7 +36,7 @@ import print_deduct  # noqa: E402
 import print_deduct_ledger  # noqa: E402
 import spoolman_api  # noqa: E402
 import state  # noqa: E402
-from deduct_wire_harness import WeightWireSpoolman, _start, _stop, _wire_ctx  # noqa: E402
+from deduct_wire_harness import WeightWireSpoolman, _start, _stop, _wire_ctx, named  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +68,7 @@ def _apply(sm, usage_map, toolheads=(("XL-1", 0),), at=None, printer="XL", label
          patch.object(print_deduct, "_resolve_active_locs_for_printer", return_value=active), \
          patch.object(spoolman_api, "get_spools_at_location", side_effect=lambda loc: list(at.get(str(loc).upper(), []))), \
          patch.object(spoolman_api.config_loader, "get_api_urls", return_value=("http://sm", "http://fb")), \
-         patch.object(spoolman_api, "format_spool_display", return_value={"text": "#s", "color": "ff0000"}), \
+         patch.object(spoolman_api, "format_spool_display", side_effect=named), \
          patch.object(spoolman_api.requests, "get", side_effect=sm._get), \
          patch.object(spoolman_api.requests, "patch", side_effect=sm._patch):
         return print_deduct._apply_usage_to_printer(printer, usage_map, "http://fb", strategy_label=label)
@@ -219,8 +219,8 @@ def _msgs(logs):
 def test_per_spool_line_names_printer_and_toolhead(logs):
     sm = WeightWireSpoolman({96: _full_spool()})
     _, details, _ = _apply(sm, {1: 7.4}, toolheads=(("RCOI-2", 1),), at={"RCOI-2": [96]}, printer=INDX)
-    line = next(m for m in _msgs(logs) if "Spool #96" in m)
-    assert line.startswith(f"✔️ {INDX} RCOI-2: auto-deducted 7.4g from Spool #96 (Complete)"), line
+    line = next(m for m in _msgs(logs) if "#96" in m)
+    assert line.startswith(f"✔️ {INDX} RCOI-2: auto-deducted 7.4g from #96 Test PLA (Complete)"), line
     assert details[0]["toolhead"] == "RCOI-2"
 
 
@@ -230,7 +230,7 @@ def test_failed_write_line_names_printer_and_toolhead(logs):
         updated, _, _ = _apply(sm, {1: 7.4}, toolheads=(("RCOI-2", 1),), at={"RCOI-2": [96]}, printer=INDX)
     assert updated == 0
     line = next(m for m in _msgs(logs) if m.startswith("❌"))
-    assert line.startswith(f"❌ {INDX} RCOI-2: failed to auto-deduct from Spool #96"), line
+    assert line.startswith(f"❌ {INDX} RCOI-2: failed to auto-deduct from #96 Test PLA: "), line
 
 
 def _summary_ctx(sm, usage_map, at, toolheads, printer):

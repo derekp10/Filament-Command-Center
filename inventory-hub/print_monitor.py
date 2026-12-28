@@ -1049,6 +1049,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     # replacement job can never inherit the old start spools).
                     entry.pop('start_spools', None)
                     entry.pop('snapshot_job', None)
+                    entry.pop('start_at', None)
                     # 22.3(b): and its mid-print swap history — a replacement job must
                     # never inherit the old job's swap_log (it's keyed to snapshot_job).
                     entry.pop('swap_log', None)
@@ -1177,6 +1178,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 if snap and e is not None and str(e.get('job_id')) == str(snap_jid):
                     e['start_spools'] = {str(k): v for k, v in snap.items()}
                     e['snapshot_job'] = str(snap_jid)
+                    e['start_at'] = time.time()         # Group 72
             if unread_park_job is not None and str(unread_park_job) == str(snap_jid):
                 # Group 65 fix review 4 (WY3): FCC met this print at its park and couldn't
                 # read its heads there, so the start it takes is after the prompt: said once.
@@ -1596,6 +1598,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         if first and any(v is not None for v in first.values()):
                             e['start_spools'] = dict(first)
                             e['snapshot_job'] = str(park_read_job)
+                            e['start_at'] = time.time()         # Group 72
                             if int(e.get('park_reads') or 0) > 0:
                                 # Group 65 fix review 5 (WZ2 / AZ2): a read that landed only on
                                 # a retry may come after a spool was changed at the prompt: the
@@ -1724,6 +1727,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   last_pause       the pause the print last resumed from: a spool can't come off a moving
 #                    head, so one scanned after the resume came off there;
 #   unseen_run       FCC lost sight of the print since that pause: no cut to place.
+# `start_at`, when the start snapshot was taken, stands beside it on every print: a spool
+# weighed after that, while FCC had it on a head, may have been off it by then.
 # Requests write these on threads of their own, so swap_log, start_spools and
 # pending_changes are replaced, never changed in place (a save or an edge may hold the old
 # one), and every change is under _PRINT_TRACKER_LOCK.
@@ -1968,7 +1973,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
             used, used_at = _used_when_off(entry, cut, from_sid, resident, now)
             change = dict(
                 cut, key=uuid.uuid4().hex, job_id=run[0], toolhead=str(toolhead), position=pos,
-                from_sid=from_sid, to_sid=to_sid, spools=spools, noted_at=moved_at,
+                from_sid=from_sid, to_sid=to_sid, spools=spools, print_at=entry.get('start_at'),
                 printing=(state_now or str(entry.get('state') or '').upper()) == 'PRINTING',
                 reached=max(float(entry.get('progress') or 0.0), cut['progress']),
                 from_used=used, from_used_at=used_at, to_used=(spool or {}).get('used_weight'))
@@ -2061,11 +2066,14 @@ def _answered_swap(entry, change, captured, now):
              'asked': 'came_off', 'asked_at': now, 'key': change['key']}
     if back_at is not None:
         event['back_at'] = back_at
-    for k in ('from_used', 'from_used_at', 'unseen_from'):
+    for k in ('from_used', 'from_used_at', 'unseen_from', 'print_at'):
         if change.get(k) is not None:
             event[k] = change[k]
-    if change.get('lost'):
+    lost = change.get('lost')
+    if lost:
         event['unplaced'] = True      # FCC can't say where: the print's card asks how to split
+        if event.get('unseen_from') is None and lost.get('seen_at') is not None:
+            event['unseen_from'] = lost['seen_at']      # it came off some time after that
     return event
 
 

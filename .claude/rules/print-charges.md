@@ -30,7 +30,7 @@ Group 65.2 (b): a scan of every print file FCC reads (`print_deduct._compute_can
 
 ## Writes: the print charge
 
-| `print_deduct.py` | print deduct — `_apply_usage_to_printer` |
+| `print_deduct.py` | print deduct — `_charge_spool`, for `_apply_usage_to_printer`'s heads and each spool of a head split at its answered changes (`_charge_part`) |
 
 **FCC-native print-usage deduct** (replaced the FilaBridge auto-deduct in the 2026-06-13 Phase-2 cutover). Writes `used_weight` via `update_spool` per toolhead; the shared primitive for BOTH the cancelled-print partial deduct (`deduct_cancelled_print` — decode `.bgcode` + per-tool prefix-parse to the cancel/M73 point; nothing calls this one-shot today, kept for a future auto mode: with a usable print-end read it charges those heads, and a head it can't vouch for sends the whole print to the review from the same download, Group 64.3 (8)) AND the FINISHED completion deduct.
 

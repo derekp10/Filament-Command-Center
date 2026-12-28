@@ -489,7 +489,7 @@ WRITE_SITES = {
     ("logic.py", "perform_undo", "logic._undo_filed"): (1, "perform_undo"),
 
     # --- print_deduct.py: print usage and the 🛑 review ---
-    ("print_deduct.py", "_apply_usage_to_printer", "update_spool"): (1, "_apply_usage_to_printer"),
+    ("print_deduct.py", "_charge_spool", "update_spool"): (1, "_charge_spool"),
     ("print_deduct.py", "api_backfill_spool_weights", "update_spool"):
         (1, "/api/backfill_spool_weights"),
     ("print_deduct.py", "api_cancel_deduct_confirm", "update_spool"): (1, "api_cancel_deduct_confirm"),

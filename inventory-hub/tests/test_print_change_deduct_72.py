@@ -1,0 +1,706 @@
+"""Group 72: a finished print whose every spool change was answered at the change is charged
+with no card, each spool its own share (Derek, 2026-12-27: "Charge it at once, no card").
+
+Whole prints on a made-up INDX over Spoolman's HTTP stand-in: the real monitor's ticks, the
+real note and answer of each change, FCC's real weigh stamps and the real charge, card and
+ledger. Only the file's figures are given (one test walks a real made-up file), and the
+clock, so what came first is what each test says it was.
+
+The old spool's own rule is Derek's too (2026-12-27: "Leave #42 alone, no card"): weighed in
+FCC after it came off, the scale counted its share, and one line says so. Whatever doesn't
+line up opens the card, which says why FCC still asks.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from unittest.mock import patch
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import app as app_module  # noqa: E402
+import cancel_fetch_store  # noqa: E402
+import cancel_review_store  # noqa: E402
+import print_deduct  # noqa: E402
+import print_deduct_ledger  # noqa: E402
+import print_monitor  # noqa: E402
+import print_tracker_store  # noqa: E402
+import prusalink_api  # noqa: E402
+import spoolman_api  # noqa: E402
+import state  # noqa: E402
+import weigh_stamps  # noqa: E402
+
+from deduct_wire_harness import _start, _stop  # noqa: E402
+from spoolman_extra_fake import SpoolmanHTTPFake  # noqa: E402
+
+INDX = "🦝 Core One INDX"
+FILE = "/usb/BRACKET.BGC"
+JOB = 1142
+HEADS = [(f"RCOI-{n}", n - 1) for n in range(1, 9)]
+NAMES = {42: "White", 229: "Snow White", 300: "Red", 243: "Black", 231: "Gray"}
+WHITE, SNOW = "#42 Acme PETG (White)", "#229 Acme PETG (Snow White)"
+# The fields of a spool FCC writes when it archives one a charge emptied.
+SPOOL_FIELDS = [{"key": k, "field_type": "text", "name": k} for k in (
+    "container_slot", "physical_source", "physical_source_slot", "fcc_pre_archive_location",
+    "fcc_pre_box_location", "fcc_pre_audit_location")]
+
+# What the file says the print used per tool, and what it had used at each swap.
+USAGE = {4: 84.28, 6: 75.32, 7: 21.9}
+AT = {0.42: {4: 30.08, 6: 31.6, 7: 9.2}, 0.70: {4: 58.0, 6: 52.7, 7: 15.3}}
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(cancel_review_store, "_STORE_PATH", str(tmp_path / "pending.json"))
+    monkeypatch.setattr(cancel_fetch_store, "_STORE_PATH", str(tmp_path / "fetches.json"))
+    monkeypatch.setattr(print_deduct_ledger, "_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    monkeypatch.setattr(print_tracker_store, "_STORE_PATH", str(tmp_path / "latch.json"))
+    monkeypatch.setattr(weigh_stamps, "_STORE_PATH", str(tmp_path / "stamps.json"))
+    monkeypatch.setattr(spoolman_api, "LAST_SPOOLMAN_ERROR", None)
+    monkeypatch.setattr(print_monitor, "_CANCEL_DEDUCT_RUN_ASYNC", False)
+    monkeypatch.setattr(print_monitor, "_FETCH_CLAIMS", set(), raising=False)
+    monkeypatch.setattr(print_monitor, "_fcc_owns_completion_deduct", lambda *a: True)
+    monkeypatch.setattr(prusalink_api, "print_file_downloads_on", lambda: True)
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {})
+    with print_monitor._PRINT_TRACKER_LOCK:
+        print_monitor._PRINT_TRACKER.clear()
+    yield
+    with print_monitor._PRINT_TRACKER_LOCK:
+        print_monitor._PRINT_TRACKER.clear()
+
+
+class Print:
+    """Job 1142 on the INDX: #42 on RCOI-5 (T4, 37.8 g left), #243 on RCOI-7, #231 on RCOI-8;
+    #229 and #300 wait on a cart. `at("13:06")` sets the clock."""
+
+    def __init__(self, monkeypatch):
+        self.sm = SpoolmanHTTPFake(fields={"spool": SPOOL_FIELDS})
+        for sid, loc, used in ((42, "RCOI-5", 962.2), (243, "RCOI-7", 100.0), (231, "RCOI-8", 100.0),
+                               (229, "CR-CT-2-R1", 10.0), (300, "CR-CT-2-R1", 5.0)):
+            self.sm.add("spool", sid, location=loc, used_weight=used, initial_weight=1000.0, archived=False,
+                        filament={"id": 900 + sid, "name": NAMES[sid], "material": "PETG", "weight": 1000.0,
+                                  "color_hex": "ffffff", "vendor": {"id": 1, "name": "Acme"}, "extra": {}})
+        self.state, self.progress, self.job = "PRINTING", 0.10, JOB
+        self.log, self.stock = [], []
+        self.usage, self.figures = dict(USAGE), {p: dict(c) for p, c in AT.items()}
+        self.no_file = False            # the printer keeps its file to itself
+        self.downloads = 0
+        self.during = None              # called once inside the download
+        self.now = time.time()
+        monkeypatch.setattr(time, "time", lambda: self.now)
+        monkeypatch.setattr(state, "add_log_entry",
+                            lambda msg, category="INFO", color_hex=None, meta=None:
+                            self.log.append((category, msg, color_hex)))
+        monkeypatch.setattr(print_deduct.stock_report, "check_after_deduct", self.stock.append)
+        self.at("13:00")
+
+    def at(self, clock):
+        """Set the clock to today's HH:MM[:SS]."""
+        today, hms = time.localtime(self.now), [int(x) for x in clock.split(":")]
+        self.now = time.mktime((today.tm_year, today.tm_mon, today.tm_mday, hms[0], hms[1],
+                                hms[2] if len(hms) > 2 else 0, 0, 0, -1))
+        return self
+
+    def __enter__(self):
+        active = [(loc, {"position": pos, "printer_name": INDX}) for loc, pos in HEADS]
+        self._ctx = [
+            patch.object(print_deduct.locations_db, "get_active_printer_map",
+                         return_value={loc: {"printer_name": INDX, "position": pos} for loc, pos in HEADS}),
+            patch.object(print_deduct, "_resolve_active_locs_for_printer", return_value=active),
+            patch.object(spoolman_api.config_loader, "get_api_urls", return_value=("http://sm", "http://fb")),
+            patch.object(spoolman_api.requests, "get", side_effect=self.sm.get),
+            patch.object(spoolman_api.requests, "patch", side_effect=self.sm.patch),
+            patch.object(prusalink_api, "fetch_printer_credentials",
+                         return_value={"ip_address": "1.2.3.4", "api_key": "k"}),
+            patch.object(prusalink_api, "get_printer_state", side_effect=lambda *a: self._probe()),
+            patch.object(prusalink_api, "get_printer_job", side_effect=lambda *a: {
+                "filename": FILE, "job_id": self.job, "progress": self.progress}),
+            patch.object(print_deduct, "_compute_cancel_usage", side_effect=self._walk),
+        ]
+        _start(self._ctx)
+        return self
+
+    def __exit__(self, *exc):
+        _stop(self._ctx)
+
+    def _probe(self):
+        """What the printer answers; None while FCC can't reach it."""
+        return self.state and {"state": self.state, "is_active": self.state in ("PRINTING", "PAUSING", "RESUMING")}
+
+    def _walk(self, _printer, _file, job_id, _fraction, *a, **k):
+        self.downloads += 1
+        act, self.during = self.during, None
+        if act:
+            act()
+        if self.no_file:
+            return None, {"status": "error", "reason": "download_failed", "job_id": str(job_id)}
+        if k.get("cums_out") is not None:
+            k["cums_out"].update({p: dict(c) for p, c in self.figures.items() if p in (k.get("swap_points") or [])})
+        return dict(self.usage), None
+
+    # -- what happens -------------------------------------------------------
+    def tick(self, printer_state=None, progress=None):
+        self.state = printer_state or self.state
+        self.progress = self.progress if progress is None else progress
+        print_monitor._track_print_edge(INDX, self._probe(), "http://fb")
+        return self
+
+    def spool(self, sid):
+        return self.sm.records["spool"][int(sid)]
+
+    def put(self, sid, loc):
+        self.spool(sid)["location"] = loc
+
+    def load(self, sid, pos=4):
+        """The engine's own order: the head's spool comes off, the write lands, FCC notes it."""
+        head = f"RCOI-{pos + 1}"
+        off = [dict(spoolman_api.get_spool(s)) for s, r in self.sm.records["spool"].items() if r["location"] == head]
+        for r in off:
+            self.put(r["id"], "CR-CT-2-R1")
+        self.put(sid, head)
+        return print_monitor.note_head_change(INDX, head, pos, spoolman_api.get_spool(sid), off)
+
+    def answer(self, change, answer="came_off"):
+        out = print_monitor.answer_head_change(INDX, change["job_id"], change["key"], answer)
+        assert out["ok"], out
+        return out
+
+    def swap(self, sid, pos=4, answer="came_off"):
+        return self.answer(self.load(sid, pos), answer)
+
+    def weigh(self, sid, left, how="Quick-Weigh"):
+        """A weighing saved in FCC now: the scale says `left` grams."""
+        self.spool(sid)["used_weight"] = 1000.0 - left
+        weigh_stamps.note(sid, how, scale=True, left=left)
+
+    def used(self, sid):
+        return round(self.spool(sid)["used_weight"], 2)
+
+    # -- what FCC did -------------------------------------------------------
+    @property
+    def card(self):
+        return cancel_review_store.get_pending(INDX, str(JOB))
+
+    @property
+    def rest(self):
+        """The uncharged-grams card."""
+        return cancel_review_store.get_pending(INDX, f"{JOB}#shortfall")
+
+    @property
+    def ledger(self):
+        return print_deduct_ledger._load().get(print_deduct_ledger._key(INDX, str(JOB)))
+
+    def said(self, words):
+        return [m for _c, m, _hex in self.log if words in m]
+
+    def charged(self):
+        """The charges in the Activity Log, each less its head and what the spool has left."""
+        return [m.split(": auto-deducted ", 1)[1].split(" [")[0] for m in self.said("auto-deducted")]
+
+
+@pytest.fixture
+def p(monkeypatch):
+    with Print(monkeypatch) as rig:
+        yield rig
+
+
+@pytest.fixture
+def ran_out(p):
+    """#42 ran out at 42%, at 13:06; the printer waits at its prompt."""
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08")
+    return p
+
+
+@pytest.fixture
+def swapped(ran_out):
+    """... #229 went on at 13:08, #42 came off there, and the print goes on."""
+    ran_out.swap(229)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    return ran_out
+
+
+def _finish(p, clock="15:00"):
+    p.at(clock).tick("PRINTING", 0.99)
+    p.tick("FINISHED", 1.0)
+    return p
+
+
+# =========================================================================== #
+# The charge with no card                                                     #
+# =========================================================================== #
+
+def test_a_print_with_no_change_is_charged_as_it_was(p):
+    _finish(p.tick("PRINTING", 0.10))
+    assert (p.used(42), p.used(243), p.used(231)) == (1000.0, 175.32, 121.9)
+    assert p.charged() == [f"37.8g from {WHITE} (Complete)", "75.3g from #243 Acme PETG (Black) (Complete)",
+                           "21.9g from #231 Acme PETG (Gray) (Complete)"]
+    # #42's record ran out: what it couldn't take waits on the uncharged-grams card, as before.
+    assert p.card is None and p.rest["unresolved_usage"] == {"4": 46.48}
+
+
+def test_an_answered_run_out_is_charged_to_both_spools_with_no_card(swapped):
+    p = _finish(swapped)
+    assert p.card is None and p.rest is None, (p.card, p.rest)
+    assert (p.used(42), p.used(229), p.used(243), p.used(231)) == (992.28, 64.2, 175.32, 121.9)
+    assert p.said("RCOI-5: auto-deducted") == [
+        f"✔️ {INDX} RCOI-5: auto-deducted 30.1g from {WHITE} (Complete; up to ~42%, where you said it came off) "
+        "[37.8g at start ➔ 7.7g remaining]",
+        f"✔️ {INDX} RCOI-5: auto-deducted 54.2g from {SNOW} (Complete; from ~42% to the end) "
+        "[990.0g at start ➔ 935.8g remaining]"]
+    assert p.said("✅") == [f"✅ Completed-print deduct on {INDX} [RCOI-5, RCOI-7, RCOI-8]: 181.5g across "
+                           f"4 spool(s) ('{FILE}')."]
+    assert p.ledger["grams"] == 181.5 and "shortfall" not in p.ledger and "counted" not in p.ledger
+    assert p.downloads == 1
+    # The low-stock check gets all four spools.
+    assert [d["sid"] for d in p.stock[0]] == [42, 229, 243, 231]
+
+
+def test_the_printers_path_remnant_goes_to_the_spool_that_ran_out(swapped, monkeypatch):
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {"path_filament_g": {INDX: 2.0}})
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (994.28, 64.2)
+    assert p.card is None and p.rest is None and p.ledger["grams"] == 183.5
+
+
+def test_a_spool_taken_off_at_a_plain_pause_leaves_no_remnant(p, monkeypatch):
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {"path_filament_g": {INDX: 2.0}})
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.swap(229)
+    p.at("13:10").tick("PRINTING", 0.42)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None)
+
+
+def test_a_wrong_record_charges_the_whole_head_to_the_spool_that_was_on_it(ran_out):
+    ran_out.swap(229, answer="out_of_date")
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    p = _finish(ran_out)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None)
+    assert p.charged()[0] == f"84.3g from {SNOW} (Complete)"
+
+
+def test_two_heads_changed_and_both_answered(ran_out):
+    ran_out.swap(229)
+    ran_out.swap(300, pos=6)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    p = _finish(ran_out)
+    assert p.card is None and p.rest is None
+    assert (p.used(42), p.used(229), p.used(243), p.used(300)) == (992.28, 64.2, 131.6, 48.72)
+    assert p.ledger["grams"] == 181.5
+
+
+def test_the_figures_come_from_the_prints_own_file(swapped, monkeypatch):
+    """The real download and walk of a made-up file, in place of given figures."""
+    _stop([swapped._ctx.pop()])          # _compute_cancel_usage runs for real
+    turn = "T4\nG1 E1\nT6\nG1 E1\nT7\nG1 E1\n"
+    text = ("M83\n" + turn * 60 + "; filament used [mm] = 0, 0, 0, 0, 60, 0, 60, 60\n"
+            "; filament used [g] = 0, 0, 0, 0, 60.0, 0, 75.32, 21.9\n")
+
+    def _fetch(_ip, _key, _file, fraction, extra_fractions=None):
+        return dict({"gcode": text, "fraction": fraction},
+                    **({"fractions": list(extra_fractions)} if extra_fractions else {}))
+    monkeypatch.setattr(prusalink_api, "fetch_cancel_gcode", _fetch)
+    p = _finish(swapped)
+    first = round(prusalink_api.measure_filament_usage(text, [0.42])["partials"][0][4], 2)
+    assert 20 < first < 30
+    assert p.used(42) == pytest.approx(962.2 + first, abs=0.02)
+    assert p.used(229) == pytest.approx(10.0 + 60.0 - first, abs=0.02)
+    assert p.card is None and p.rest is None and p.ledger["grams"] == pytest.approx(157.22, abs=0.02)
+
+
+def test_the_answer_rides_a_restart_and_the_download_queue(swapped):
+    """FCC restarts after the answer, and the printer's screen then holds the file: the queued
+    charge still knows every answer."""
+    saved = json.loads(json.dumps(print_tracker_store.load()))
+    print_monitor._PRINT_TRACKER.clear()
+    print_monitor._PRINT_TRACKER.update(saved)
+    swapped.no_file = True
+    p = _finish(swapped)
+    assert p.used(42) == 962.2 and p.card is None and p.ledger is None
+    (queued,) = cancel_fetch_store.list_pending()
+    assert [ev["asked"] for ev in queued["swap_log"]] == ["came_off"]
+    p.no_file = False
+    out = print_deduct.deduct_completed_print(
+        INDX, queued["filename"], queued["job_id"], **{k: queued.get(k) for k in ("start_spools", "swap_log",
+                                                                                 "end_heads")})
+    assert out["status"] == "deducted"
+    assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None)
+
+
+def test_a_print_is_charged_once_however_often_its_end_is_seen(swapped):
+    p = _finish(swapped)
+    before = {s: p.used(s) for s in (42, 229, 243, 231)}
+    out = print_deduct.deduct_completed_print(INDX, FILE, JOB, start_spools={"4": 42}, swap_log=[
+        dict(position=4, progress=0.42, from_sid=42, to_sid=229, asked="came_off")])
+    assert out["reason"] == "already deducted"
+    assert before == {s: p.used(s) for s in (42, 229, 243, 231)}
+
+
+# =========================================================================== #
+# The old spool, weighed                                                      #
+# =========================================================================== #
+
+def test_the_old_spool_weighed_after_it_came_off_is_left_alone(swapped):
+    swapped.at("13:21").weigh(42, 6.0)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (994.0, 64.2)
+    assert p.card is None and p.rest is None, (p.card, p.rest)
+    assert [(c, m) for c, m, _h in p.log if "⚖️" in m] == [
+        ("WARNING", f"⚖️ {INDX} RCOI-5: {WHITE} wasn't charged. It left RCOI-5 at a swap (at 13:06) and was weighed "
+                    "on Quick-Weigh at 13:21, after its share of this print ended, so the scale already counted its "
+                    "30.1 g.")]
+    assert p.ledger["grams"] == 151.42 and p.ledger["counted"] == 30.08 and "shortfall" not in p.ledger
+    assert p.said("✅") == [f"✅ Completed-print deduct on {INDX} [RCOI-5, RCOI-7, RCOI-8]: 151.4g across "
+                           f"3 spool(s) ('{FILE}')."]
+
+
+def test_weighed_at_the_pause_before_the_new_one_was_scanned_counts_too(ran_out):
+    """The print stood still from 13:06: a scale reading at 13:07 has the whole share."""
+    ran_out.at("13:07").weigh(42, 6.0)
+    ran_out.at("13:08").swap(229)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    p = _finish(ran_out)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (994.0, 64.2, None, None)
+
+
+def test_only_the_old_spool_to_charge_and_it_was_weighed(swapped):
+    """A one-colour print whose new spool printed nothing worth charging: still settled."""
+    swapped.usage, swapped.figures = {4: 30.08}, {0.42: {4: 30.08}}
+    swapped.at("13:21").weigh(42, 6.0)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (994.0, 10.0, None, None)
+    assert p.ledger["grams"] == 0 and p.ledger["counted"] == 30.08
+    assert not p.said("✅")
+
+
+def test_zeroed_through_the_real_weigh_route(swapped):
+    """What a run-out ends with at Derek's: the old spool saved at 0 g, which archives it."""
+    r = app_module.app.test_client().post("/api/spool/update", json={
+        "id": 42, "updates": {"used_weight": 1000.0}, "source": "Quick-Weigh"})
+    assert r.get_json()["status"] == "success", r.get_json()
+    assert swapped.spool(42)["archived"] is True
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 64.2, None, None)
+    assert len(p.said("wasn't charged. It left RCOI-5")) == 1
+
+
+def test_another_prints_charge_since_is_no_weighing(swapped):
+    """#42 went on to print elsewhere, and FCC charged it: its share here is still owed."""
+    swapped.at("13:30").spool(42)["used_weight"] = 966.2
+    weigh_stamps.note_charge(42, 4.0)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229), p.card) == (996.28, 64.2, None)
+
+
+# =========================================================================== #
+# A spool that came back to its head                                          #
+# =========================================================================== #
+
+@pytest.fixture
+def back_on(p):
+    """#42, a full spool here, came off at 42% for #229; the print stops again at 70%, at
+    13:40, for a test to put it back on at 13:42."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    return p.at("13:42")
+
+
+def test_a_spool_that_came_back_is_charged_both_its_stretches_in_one_line(back_on):
+    back_on.swap(42)
+    back_on.at("13:43").tick("PRINTING", 0.70)
+    p = _finish(back_on)
+    # 30.08 g up to 42%, 26.28 g from 70% on; #229 the 27.92 g between.
+    assert p.card is None and (p.used(229), p.used(42)) == (37.92, 56.36)
+    assert p.charged()[:2] == [f"56.4g from {WHITE} (Complete; up to ~42% and from ~70% to the end)",
+                               f"27.9g from {SNOW} (Complete; ~42% to ~70%, where you said it came off)"]
+
+
+def test_one_weighed_before_it_went_back_on_owes_only_what_it_printed_after(back_on):
+    back_on.at("13:21").weigh(42, 60.0)
+    back_on.at("13:42").swap(42)
+    back_on.at("13:43").tick("PRINTING", 0.70)
+    p = _finish(back_on)
+    assert p.card is None and p.used(42) == round(940.0 + 26.28, 2)
+    assert p.said("⚖️") == [
+        f"⚖️ {INDX} RCOI-5: 30.1 g of {WHITE} weren't charged. It left RCOI-5 at a swap (at 13:06) and was weighed "
+        "on Quick-Weigh at 13:21, before it went back on, so the scale already counted them."]
+    assert p.ledger["counted"] == 30.08
+
+
+# =========================================================================== #
+# What still asks, and why                                                    #
+# =========================================================================== #
+
+def _asks(p, why):
+    """Nothing was charged, and the card and its line say why FCC still asks."""
+    assert p.card is not None and p.card["asks_because"] == why, p.card
+    assert p.ledger is None and not p.said("auto-deducted")
+    (line,) = p.said("still asks")
+    assert line.endswith(f" You answered at the change, but FCC still asks: {why}."), line
+    return p.card
+
+
+def test_a_change_with_no_answer_opens_the_card_as_it_did(ran_out):
+    ran_out.load(229)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    p = _finish(ran_out)
+    assert p.card["kind"] == "spool_changed" and "asks_because" not in p.card
+    assert p.used(42) == 962.2 and not p.said("You answered")
+    assert [(r["sid"], r["grams"]) for r in p.card["spools"] if r["position"] == 4] == [(42, 30.08), (229, 54.2)]
+
+
+def test_one_answered_and_one_not(ran_out):
+    ran_out.swap(229)
+    ran_out.load(300, pos=6)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    card = _asks(_finish(ran_out), "a change on RCOI-7 has no answer")
+    assert [(r["sid"], r["grams"]) for r in card["spools"]] == [
+        (42, 30.08), (229, 54.2), (243, 31.6), (300, 43.72), (231, 21.9)]
+
+
+def test_another_spool_on_the_head_at_the_end(swapped):
+    swapped.put(229, "CR-CT-2-R1")        # moved on Spoolman's own page: FCC wasn't told
+    swapped.put(300, "RCOI-5")
+    _asks(_finish(swapped), "#300 was on RCOI-5 when the print ended, and you had named #229")
+
+
+def test_no_spool_on_the_head_at_the_end(swapped):
+    swapped.put(229, "CR-CT-2-R1")
+    _asks(_finish(swapped), "no spool was on RCOI-5 when the print ended, and you had named #229")
+
+
+def test_a_spool_fcc_cant_read(swapped):
+    del swapped.sm.records["spool"][42]
+    _asks(_finish(swapped), "FCC couldn't read #42 from Spoolman")
+
+
+def test_the_file_gives_no_figure_for_the_swap(swapped):
+    swapped.figures = {}
+    _asks(_finish(swapped), "the print's file gave no figures for where the spools changed")
+
+
+def test_the_old_spool_weighed_on_spoolmans_own_page(swapped):
+    swapped.at("13:21").spool(42)["used_weight"] = 994.0
+    _asks(_finish(swapped), "#42 changed weight after it came off RCOI-5, and FCC can't tell whether that counted "
+                            "this print")
+
+
+def test_weighed_while_fcc_still_had_it_on_an_idle_head(p):
+    """No pause: RCOI-5 stood idle while the INDX printed on, #42 came off it, was weighed at
+    13:10, and #229 was scanned at 13:12. The scale counted its share, so FCC must not."""
+    p.tick("PRINTING", 0.10)
+    p.at("13:10").weigh(42, 6.0)
+    p.at("13:12").tick("PRINTING", 0.42)
+    p.swap(229)
+    _asks(_finish(p), "#42 was weighed on Quick-Weigh at 13:10, while FCC still had it on RCOI-5")
+
+
+def test_weighed_before_the_print_began_is_no_doubt(p):
+    p.at("12:30").weigh(42, 37.8)
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:12").tick("PRINTING", 0.42)
+    p.swap(229)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card) == (992.28, 64.2, None)
+
+
+def test_weighed_after_it_went_back_on(back_on):
+    back_on.swap(42)
+    back_on.at("13:43").tick("PRINTING", 0.70)
+    back_on.at("14:00").weigh(42, 5.0)
+    back_on.at("14:10").tick("PAUSED", 0.80)
+    back_on.figures[0.80] = {4: 70.0, 6: 60.0, 7: 17.0}
+    back_on.swap(300)
+    back_on.at("14:12").tick("PRINTING", 0.80)
+    _asks(_finish(back_on), "#42 was weighed on Quick-Weigh at 14:00, after it went back on RCOI-5")
+
+
+def test_a_spool_that_printed_on_two_heads(ran_out):
+    ran_out.swap(229)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    ran_out.at("13:40").tick("PAUSED", 0.70)
+    ran_out.put(42, "CR-CT-2-R1")
+    ran_out.swap(42, pos=6)              # off RCOI-5 at 42%, onto RCOI-7 at 70%
+    ran_out.at("13:42").tick("PRINTING", 0.70)
+    _asks(_finish(ran_out), "#42 printed on RCOI-5 and RCOI-7")
+
+
+def test_a_change_fcc_couldnt_see(p):
+    p.tick("PRINTING", 0.10)
+    p.at("13:05").tick("PRINTING", 0.30)
+    p.state = None
+    for clock in ("13:06", "13:07", "13:08"):
+        p.at(clock).tick()
+    change = p.load(229)
+    assert change["lost"], change
+    p.answer(change)
+    p.at("13:30").tick("PRINTING", 0.42)
+    card = _asks(_finish(p), "FCC couldn't see the printer when RCOI-5's spool changed")
+    assert card["unresolved_usage"] == {"4": 84.28}
+    assert card["unresolved_notes"]["4"] == (
+        "RCOI-5's spool was swapped during the print (#42 to #229 while FCC couldn't see the printer), so FCC can't "
+        "tell where: split the 84.28 g between them, or put it all on one.")
+
+
+def test_a_cancelled_print_always_gets_its_card_filled_in(swapped):
+    swapped.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p = swapped.at("13:40").tick("PRINTING", 0.70)
+    p.tick("STOPPED", 0.70)
+    assert not p.said("auto-deducted") and p.ledger is None
+    assert [(r["sid"], r["grams"]) for r in p.card["spools"]] == [
+        (42, 30.08), (229, 27.92), (243, 52.7), (231, 15.3)]
+
+
+def test_a_bug_in_the_plan_asks_and_never_charges(swapped, monkeypatch):
+    monkeypatch.setattr(print_deduct, "_answers_dont_fit", lambda *a: 1 / 0)
+    p = _finish(swapped)
+    assert p.card["kind"] == "spool_changed" and p.ledger is None and not p.said("auto-deducted")
+
+
+# =========================================================================== #
+# What isn't charged after all                                                #
+# =========================================================================== #
+
+def test_the_new_spool_weighed_after_the_print_ended_holds_only_its_own_share(swapped):
+    """Decision 1 (Derek, 2026-11-20), as on any head: #229 is weighed while the file
+    downloads, and only its 54.2 g wait, filled in with 0 g."""
+    swapped.during = lambda: swapped.at("15:20").weigh(229, 930.0)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229), p.used(243)) == (992.28, 70.0, 175.32)
+    assert p.card is None and p.rest["unresolved_usage"] == {"4": 54.2}
+    assert p.rest["shortfall_prefill"] == {"4": 0.0}
+    assert p.ledger["grams"] == 127.3 and p.ledger["shortfall"] == 54.2
+    assert len(p.said("was weighed on Quick-Weigh at 15:20")) == 1
+
+
+def test_two_spools_held_on_one_head_ask_about_the_one_fcc_cant_place(swapped, monkeypatch):
+    """#42's weight changes on Spoolman's own page between the plan and its charge, and #229
+    was weighed after the end: the card's line fills in the grams it can't tell about."""
+    swapped.during = lambda: swapped.at("15:20").weigh(229, 930.0)
+    real, seen = print_deduct._spool_read, []
+
+    def _read(sid):
+        seen.append(str(sid))
+        if str(sid) == "42" and seen.count("42") == 2:
+            swapped.spool(42)["used_weight"] = 994.0
+        return real(sid)
+    monkeypatch.setattr(print_deduct, "_spool_read", _read)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (994.0, 70.0)
+    assert p.rest["unresolved_usage"] == {"4": 84.28} and p.rest["shortfall_prefill"] == {"4": 84.28}
+    assert p.rest["shortfall_causes"]["4"]["sid"] == 42
+
+
+def test_a_spool_whose_record_had_less_left_than_it_printed(swapped):
+    swapped.spool(42)["used_weight"] = 980.0
+    with print_monitor._PRINT_TRACKER_LOCK:
+        for ev in print_monitor._PRINT_TRACKER[INDX]["swap_log"]:
+            ev["from_used"] = 980.0
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (1000.0, 64.2)
+    assert p.rest["unresolved_usage"] == {"4": 10.08}
+    assert p.rest["shortfall_causes"]["4"]["why"] == "ran_out" and p.rest["shortfall_causes"]["4"]["sid"] == 42
+
+
+def test_a_write_spoolman_refuses_waits_on_the_card(swapped):
+    swapped.sm.script("PATCH", "/api/v1/spool/42", (500, {"message": "nope"}))
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (962.2, 64.2)
+    (row,) = p.rest["spools"]
+    assert (row["sid"], row["grams"], row["unconfirmed_write"]) == (42, 30.08, True)
+    assert p.rest["unresolved_usage"] == {}
+    assert p.said("❌")[0].startswith(f"❌ {INDX} RCOI-5: failed to auto-deduct from {WHITE}: ")
+
+
+def test_a_spool_fcc_cant_read_at_the_charge_gets_its_own_row(swapped, monkeypatch):
+    """Read for the plan, gone a moment later: never charged to the head's other spool."""
+    real, seen = print_deduct._spool_read, []
+
+    def _read(sid):
+        seen.append(str(sid))
+        return None if str(sid) == "42" and seen.count("42") > 1 else real(sid)
+    monkeypatch.setattr(print_deduct, "_spool_read", _read)
+    p = _finish(swapped)
+    assert (p.used(42), p.used(229)) == (962.2, 64.2)
+    (row,) = p.rest["spools"]
+    assert (row["sid"], row["grams"], row["unread"], "unconfirmed_write" in row) == (42, 30.08, True, False)
+    assert any("FCC couldn't read #42 from Spoolman" in m for m in p.said("wasn't deducted"))
+
+
+def test_a_raise_mid_charge_is_never_retried(swapped, monkeypatch):
+    real = print_deduct._charge_part
+
+    def _boom(printer, part, *a):
+        if part["sid"] == 229:
+            raise RuntimeError("boom (test)")
+        return real(printer, part, *a)
+    monkeypatch.setattr(print_deduct, "_charge_part", _boom)
+    with pytest.raises(print_deduct.CompletionMayHaveCharged):
+        print_deduct.deduct_completed_print(
+            INDX, FILE, JOB, start_spools={"4": 42, "6": 243, "7": 231},
+            swap_log=print_monitor._PRINT_TRACKER[INDX]["swap_log"],
+            end_heads={"heads": print_deduct._capture_print_heads(INDX, "http://fb"), "source": "print_end",
+                       "at_s": swapped.now})
+    assert swapped.used(42) == 992.28 and swapped.used(229) == 10.0
+
+
+# =========================================================================== #
+# Beside the change                                                           #
+# =========================================================================== #
+
+@pytest.fixture
+def unused_head_weighed(p):
+    """#300 sits on RCOI-1, which this print never used, and is weighed during the download."""
+    p.put(300, "RCOI-1")
+    p.usage = {6: 75.32, 7: 21.9}
+    p.during = lambda: p.at("15:20").weigh(300, 900.0)
+    return p
+
+
+def test_an_unused_heads_weighed_spool_is_not_on_the_uncharged_grams_card(unused_head_weighed):
+    """#231's record had 10 g left, so a card opens for its other 11.9 g: a second line held
+    #300 for 0.00 g and warned of counting the print twice."""
+    p = unused_head_weighed
+    p.spool(231)["used_weight"] = 990.0
+    _finish(p.tick("PRINTING", 0.10))
+    assert p.rest["unresolved_usage"] == {"7": 11.9} and not p.said("#300")
+
+
+def test_an_unused_heads_weighed_spool_never_hides_the_no_spool_card(unused_head_weighed):
+    p = unused_head_weighed
+    p.put(243, "CR-CT-2-R1")
+    p.put(231, "CR-CT-2-R1")
+    _finish(p.tick("PRINTING", 0.10))
+    assert p.rest is None and p.ledger is None
+    assert p.card["kind"] == "no_spool" and p.card["usage_map"] == {"6": 75.32, "7": 21.9}
+
+
+def test_the_start_of_the_print_is_kept_for_the_change(p):
+    p.at("13:00").tick("PRINTING", 0.10)
+    began = p.now
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.swap(229)
+    (ev,) = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
+    assert print_monitor._PRINT_TRACKER[INDX]["start_at"] == began == ev["print_at"]
+    p.job = 1143
+    p.at("16:00").tick("PRINTING", 0.01)
+    assert print_monitor._PRINT_TRACKER[INDX]["start_at"] == p.now
+
+
+def test_a_queued_print_says_its_old_spool_isnt_charged_yet(swapped):
+    swapped.no_file = True
+    p = _finish(swapped)
+    assert p.card is None and p.ledger is None
+    owed = print_deduct.uncharged_print_for(42)
+    assert str(owed["job_id"]) == str(JOB), owed
+    assert print_deduct.uncharged_print_for(300) is None

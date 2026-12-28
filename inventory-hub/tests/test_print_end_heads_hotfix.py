@@ -57,7 +57,7 @@ import print_tracker_store  # noqa: E402
 import prusalink_api  # noqa: E402
 import spoolman_api  # noqa: E402
 import state  # noqa: E402
-from deduct_wire_harness import WeightWireSpoolman, _start, _stop  # noqa: E402
+from deduct_wire_harness import WeightWireSpoolman, _start, _stop, named  # noqa: E402
 
 INDX = "🦝 Core One INDX"
 FILE = "/usb/SCP-04~4.BGC"
@@ -143,7 +143,7 @@ class Indx:
             patch.object(spoolman_api, "get_spools_at_location", side_effect=self._at),
             patch.object(spoolman_api, "select_deduct_targets", side_effect=self._targets),
             patch.object(spoolman_api.config_loader, "get_api_urls", return_value=("http://sm", "http://fb")),
-            patch.object(spoolman_api, "format_spool_display", return_value={"text": "#s", "color": "ff0000"}),
+            patch.object(spoolman_api, "format_spool_display", side_effect=named),
             patch.object(spoolman_api.requests, "get", side_effect=self.sm._get),
             patch.object(spoolman_api.requests, "patch", side_effect=self.sm._patch),
             patch.object(print_deduct.prusalink_api, "fetch_printer_credentials", return_value=dict(CREDS)),
@@ -251,7 +251,7 @@ def test_a_completion_charges_the_spool_on_the_head_when_it_finished(logs):
     assert p.sm.used(229) == pytest.approx(10.0)
     assert print_deduct_ledger.was_deducted(INDX, JOB)
     assert _rec() is None
-    assert any("RCOI-5" in m and "Spool #42" in m and "auto-deducted 50.0g" in m for m in logs), logs
+    assert any("RCOI-5" in m and "auto-deducted 50.0g from #42 Test PLA" in m for m in logs), logs
     # D1: said, once, in the words of Derek's rule.
     said = [m for m in logs if "now holds" in m]
     assert said == [f"ℹ️ {INDX}: RCOI-5 now holds #229; FCC charged #42, which was on it when the print ended."], logs
