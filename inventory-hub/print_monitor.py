@@ -682,7 +682,8 @@ def _on_completion_edge(printer_name, filename, job_id, fb_url, start_spools=Non
     deduct's Decision 1), never charged on top of that weighing. It rides the
     print's fetch record, so a retry holds it too.
 
-    `began` (Group 72, _began_with) rides the heads read, which the record keeps."""
+    `began` (Group 72, _began_with) rides the heads read, which the record keeps, and goes on
+    without it when that read failed."""
     proceed, key = _claim_edge(printer_name, job_id)
     if not proceed:
         return
@@ -697,8 +698,8 @@ def _on_completion_edge(printer_name, filename, job_id, fb_url, start_spools=Non
                 end_heads = _capture_end_heads(printer_name, job_id, fb_url, heads_when=heads_when)
             except Exception:
                 end_heads = None
-            if end_heads and began:
-                end_heads = dict(end_heads, began=began)
+            if began:
+                end_heads = dict(end_heads or {}, began=began)
             rec, start_spools, swap_log, end_heads = _hold_end_heads(
                 rec, printer_name, filename, job_id, 1.0, "complete", False,
                 start_spools, swap_log, end_heads)

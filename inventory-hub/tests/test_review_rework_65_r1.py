@@ -225,6 +225,22 @@ def test_a_split_heads_last_stretch_ending_at_the_cards_progress_moves_without_t
     assert ans["status"] == "error" and "spool was changed later in the print" in ans["msg"], ans
 
 
+def test_worked_out_to_before_its_spool_was_weighed_says_weighed_not_changed(logs):
+    """Group 72: FCC had #42 on XL-1, #229 was on it all along, and it was weighed at 19%: one
+    spool, its share cut there."""
+    rec = _split_card()
+    row = dict(rec["spools"][1], grams=38.0, segments=[
+        {"from": None, "to": 0.19, "runout": False, "grams": 16.86}, {"from": 0.19, "to": 0.42, "runout": False, "grams": 21.14}])
+    rec.update(spools=[row], start_spools={"0": 229}, swap_log=[
+        {"seq": 0, "position": 0, "progress": 0.19, "from_sid": 229, "to_sid": 229, "at": 1000.0, "back_at": 1100.0}])
+    cancel_review_store.add_pending(rec)
+    with _spoolman({229: 10.0}):
+        ans = _recompute(rev=0, percent=10)
+    assert ans["status"] == "error", ans
+    assert ans["msg"] == ("T0's spool was weighed later in the print than that, so it got further: type a higher "
+                          "percentage."), ans
+
+
 # --------------------------------------------------------------------------- #
 # CM3 / OR7: words and marks at the new grams                                  #
 # --------------------------------------------------------------------------- #

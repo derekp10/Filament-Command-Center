@@ -862,6 +862,28 @@ def test_a_spool_moved_to_another_head_is_never_said_to_have_left(ran_out, first
             "it had printed by 13:06, and FCC can't tell how much of the other 54.20 g, which are filled in")
 
 
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+def test_one_moved_to_another_head_whose_first_stands_empty_has_left_that_one(swapped, end):
+    """#229 printed on RCOI-5, went to RCOI-7 at the stop at 70% (RCOI-5 stayed empty), and came off
+    there at 85%. Weighed after that, its row had no mark: FCC took it for still on RCOI-5."""
+    p = swapped
+    p.figures[0.85] = {4: 58.0, 6: 64.0, 7: 18.6}
+    p.at("13:40").tick("PAUSED", 0.70).at("13:41").swap(229, pos=6)
+    p.at("13:42").tick("PRINTING", 0.70).at("13:50").tick("PAUSED", 0.85)
+    p.at("13:51").swap(300, pos=6)
+    p.at("13:52").weigh(229, 950.78)
+    p.at("13:53").tick("PRINTING", 0.85)
+    p.usage = {4: 58.0, 6: 75.32, 7: 21.9} if end == "finished" else {4: 58.0, 6: 68.0, 7: 20.0}
+    if end == "finished":
+        _finish(p)
+    else:
+        p.at("13:58").tick("PRINTING", 0.90).tick("STOPPED", 0.90)
+    assert p.card["swap_left_at"].keys() == {"42", "243", "229"}, p.card["swap_left_at"]
+    row = _row(p, 229)
+    assert (row["prefill"], (row.get("weighed") or {}).get("known_order")) == (0.0, True), row
+    assert " at a swap (at 13:50) and was weighed on Quick-Weigh at 13:52, after its share" in row["weighed"]["words"]
+
+
 # =========================================================================== #
 # What still asks, and why                                                    #
 # =========================================================================== #
@@ -1128,6 +1150,118 @@ def test_a_card_worked_out_again_later_reads_the_spool_as_it_is_then(swapped):
     assert len(rows) == 4 and not any(r.get("weighed") for r in rows)
     print_deduct._mark_rows_again(dict(p.card, swap_log=swaps), rows, p.card["heads_at_end"], swaps)
     assert not any(r.get("weighed") for r in rows), rows
+
+
+@pytest.mark.parametrize("cancelled_at", [None, 0.95, 0.85])
+def test_one_weighed_off_its_head_is_known_though_the_head_before_got_its_next_spool_later(p, cancelled_at):
+    """#243 went from RCOI-7, which the file doesn't use, onto RCOI-5 at 42%, came off there at 70%,
+    was weighed, and went back on at 85%. Only then did #300 go on RCOI-7, a change that says #243
+    came off there: a card's row for #243 had no mark, its box filled in with all its grams."""
+    p.usage = {4: 84.28, 7: 21.9}
+    p.figures = {0.42: {4: 30.08, 7: 9.2}, 0.70: {4: 58.0, 7: 15.3}, 0.85: {4: 72.0, 7: 17.0}}
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").swap(243)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").swap(229)
+    p.at("13:42").weigh(243, 800.0)
+    p.at("13:43").tick("PRINTING", 0.70)
+    p.at("14:00").tick("PAUSED", 0.85)
+    p.at("14:01").swap(243)
+    p.at("14:02").swap(300, pos=6)
+    if cancelled_at is None:
+        p.at("14:03").tick("PRINTING", 0.85)
+        _finish(p)
+        assert (p.used(42), p.used(229), p.used(243), p.used(300)) == (992.28, 24.0, 212.28, 5.0)
+        assert p.card is None and p.rest is None
+        return
+    p.usage = {0.95: {4: 80.0, 7: 20.0}, 0.85: {4: 72.0, 7: 17.0}}[cancelled_at]
+    if cancelled_at == 0.95:
+        p.at("14:03").tick("PRINTING", 0.85)
+    p.at("14:20").tick("STOPPED", cancelled_at)
+    row = _row(p, 243)
+    assert row["weighed"]["known_order"] and "during" not in row["weighed"], row
+    assert (row["grams"], row["prefill"]) == {0.95: (35.92, 8.0), 0.85: (27.92, 0.0)}[cancelled_at]
+    assert row["weighed"]["words"] == (
+        "#243 left its head at a swap (at 13:40) and was weighed on Quick-Weigh at 13:42, " + (
+            "before it went back on (at 14:03): the scale already counted its 27.92 g before that swap, so only the "
+            "8.00 g it printed after going back on is filled in" if cancelled_at == 0.95 else
+            "after its share of this print ended, so the scale already counted its 27.92 g"))
+
+
+def test_one_that_had_left_its_first_head_empty_isnt_said_to_have_been_on_it(p):
+    """#243 went from RCOI-7 onto RCOI-5 at 42% and came off at 70%; it was on a cart when it was
+    weighed, and RCOI-7 got #300 only at 85%: "while FCC still had it on its head", said the row."""
+    p.usage = {4: 84.28, 6: 30.0, 7: 21.9}
+    p.figures = {0.42: {4: 30.08, 6: 20.0, 7: 9.2}, 0.70: {4: 58.0, 6: 20.0, 7: 15.3}, 0.85: {4: 72.0, 6: 20.0, 7: 17.0}}
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").swap(243)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").swap(229)
+    p.at("13:42").weigh(243, 800.0)
+    p.at("13:43").tick("PRINTING", 0.70)
+    p.at("14:00").tick("PAUSED", 0.85)
+    p.at("14:01").swap(300, pos=6)
+    p.at("14:03").tick("PRINTING", 0.85)
+    assert _finish(p).card["asks_because"] == "#243 printed on RCOI-5 and RCOI-7"
+    row = _row(p, 243)
+    assert (row["grams"], row["prefill"], row["weighed"]["words"]) == (47.92, 20.0, (
+        "#243 was weighed on Quick-Weigh at 13:42, during this print: the scale counted the 27.92 g it had printed by "
+        "13:40, and FCC can't tell how much of the other 20.00 g, which are filled in"))
+
+
+def test_one_on_another_head_at_the_end_weighed_after_it_is_known(ran_out):
+    """#42 and #243 trade heads at 42%, and the INDX keeps its file till 15:10. #42, weighed at
+    15:05, had a row for its first head, and FCC looked for a weighing only on the head of that name."""
+    p = ran_out
+    p.swap(243)
+    p.at("13:09").swap(42, pos=6)
+    p.at("13:10").tick("PRINTING", 0.42)
+    p.no_file = True
+    _finish(p)
+    p.at("15:05").weigh(42, 900.0)
+    p.no_file = False
+    p.at("15:10").tick("IDLE", 0.0)
+    print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    row = _row(p, 42)
+    assert (row["toolhead"], row["grams"], row["prefill"], row["weighed"]["words"]) == ("RCOI-5", 73.8, 0.0, (
+        "#42 on RCOI-7 was weighed on Quick-Weigh at 15:05, after this print ended (at 15:00), so the scale already "
+        "counted its 73.80 g"))
+
+
+@pytest.mark.parametrize("stops", [1, 2])
+def test_a_weight_typed_for_a_spool_no_look_was_taken_of_as_it_came_off(p, stops):
+    """#42 was taken off RCOI-5 before #229 was scanned, or a second stop at the same percent took
+    #243 off RCOI-5, where it had just gone from RCOI-7: FCC didn't see what it had used then. Its
+    weight, typed on Spoolman's own page, still isn't what it had as the print began."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    sid = 42 if stops == 1 else 243
+    if stops == 1:
+        p.at("13:07").put(42, "CR-CT-2-R1")
+        p.at("13:08").swap(229)
+    else:
+        p.at("13:07").swap(243)
+        p.at("13:08").swap(300, pos=6)
+        p.at("13:09").tick("PRINTING", 0.42)
+        p.at("13:10").tick("PAUSED", 0.42)
+        p.at("13:11").swap(229)
+    p.at("13:12").tick("PRINTING", 0.42)
+    p.at("13:20").spool(sid)["used_weight"] += 30.08
+    _asks(_finish(p), f"#{sid} changed weight since this print began, and FCC can't tell whether that counted this print")
+
+
+def test_a_card_worked_out_again_after_its_spool_was_refilled_says_its_weight_changed(swapped):
+    """0 g used now is what the record says, not no answer: the day the card was made had stood in."""
+    swapped.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p = swapped.at("13:40").tick("PRINTING", 0.70)
+    swaps = [dict(ev) for ev in print_monitor._PRINT_TRACKER[INDX]["swap_log"]]
+    p.tick("STOPPED", 0.70)
+    p.spool(42)["used_weight"] = 0.0
+    rows = [dict(r) for r in p.card["spools"]]
+    print_deduct._mark_rows_again(dict(p.card, swap_log=swaps), rows, p.card["heads_at_end"], swaps)
+    assert [(r["sid"], r["weighed"]["words"]) for r in rows if r.get("weighed")] == [
+        (42, "#42 changed weight after it came off RCOI-5, and FCC can't tell whether that counted this print")]
 
 
 def test_the_persons_figure_for_such_a_spool_stands(swapped):
@@ -1476,6 +1610,86 @@ def test_a_print_whose_record_was_put_right_asks_about_a_spool_weighed_later(tol
     assert _shown(p.said("still asks")[0]).startswith(
         f"⚖️ {INDX}: a spool's weight changed mid-print ('{FILE}'), so nothing is charged yet; review the grams: "
         "181.50g across 3 spool(s). You answered")
+
+
+@pytest.mark.parametrize("weighed", [True, False])
+@pytest.mark.parametrize("how", ["at once", "from the queue"])
+def test_that_holds_when_spoolman_was_down_as_the_print_ended(told_first, monkeypatch, how, weighed):
+    """The heads couldn't be read then, and what FCC had kept of the print's start went with them:
+    #243, weighed on RCOI-7 at 13:41, was charged all its grams on top, with no card."""
+    p = told_first.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    if weighed:
+        p.at("13:41").weigh(243, 847.3)
+    p.at("13:43").tick("PRINTING", 0.70)
+    p.no_file = how == "from the queue"
+    with monkeypatch.context() as down:
+        down.setattr(print_monitor, "_capture_end_heads", lambda *a, **k: None)
+        _finish(p)
+    if p.no_file:
+        assert p.card is None and p.ledger is None
+        p.no_file = False
+        p.at("15:10").tick("IDLE", 0.0)
+        print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    if not weighed:
+        assert (p.used(42), p.used(229), p.used(243), p.card) == (962.2, 94.28, 175.32, None)
+        return
+    assert p.card["asks_because"] == "#243 was weighed on Quick-Weigh at 13:41, while FCC had it on RCOI-7"
+    assert p.ledger is None and not p.said("auto-deducted")
+    assert [(r["sid"], r["grams"]) for r in p.card["spools"]] == [(229, 84.28), (243, 75.32), (231, 21.9)]
+
+
+def test_one_head_whose_file_has_two_tools_says_nothing_of_a_swap_to_the_same_spool(monkeypatch):
+    """Weighed at the stop it was put right at, #229 can't be split there on a printer with one
+    toolhead and a file with several tools: the card said "swapped (#229 to #229 at ~42%) …
+    weigh both", and had no row for it."""
+    monkeypatch.setattr(sys.modules[__name__], "HEADS", [("RCOI-5", 4)])
+    with Print(monkeypatch) as p:
+        p.usage = {4: 84.28, 6: 21.9}
+        p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+        p.at("13:07").swap(229, answer="out_of_date")
+        p.at("13:08").weigh(229, 959.92)
+        p.at("13:09").tick("PRINTING", 0.42)
+        card = _asks(_finish(p), "#229 was weighed on Quick-Weigh at 13:08, while FCC had it on RCOI-5")
+        assert [(r["sid"], r["grams"]) for r in card["spools"]] == [(229, 84.28)]
+        assert "#229 to #229" not in json.dumps(card["unresolved_notes"]) and "4" not in card["unresolved_usage"]
+
+
+def test_a_record_put_right_while_fcc_couldnt_see_the_printer_says_nothing_of_one_either(p):
+    """#229 was weighed at 13:03, on RCOI-5, where FCC had #42; the INDX was out of reach when
+    FCC was told."""
+    p.figures[0.20] = {4: 14.0, 6: 15.0, 7: 4.0}
+    p.tick("PRINTING", 0.10).at("13:03").weigh(229, 980.0)
+    p.at("13:04").tick("PRINTING", 0.20)
+    _blind(p, "13:05", "13:06", "13:07")
+    p.at("13:08").swap(229, answer="out_of_date")
+    p.at("13:09").tick("PRINTING", 0.42)
+    card = _finish(p).card
+    assert card["asks_because"] == "FCC couldn't see the printer when RCOI-5's spool changed"
+    assert [(r["sid"], r["grams"]) for r in card["spools"]] == [(229, 84.28), (243, 75.32), (231, 21.9)]
+    (row,) = [r for r in card["spools"] if r["sid"] == 229]
+    assert row["weighed"]["words"] == "#229 was weighed on Quick-Weigh at 13:03, while FCC had it on RCOI-5"
+    assert not card.get("unresolved_usage") and not card.get("unresolved_notes")
+
+
+@pytest.mark.parametrize("answer,end", [("came_off", "finished"), ("came_off", "cancelled"), ("out_of_date", "finished")])
+def test_one_loaded_on_an_empty_head_mid_print_isnt_said_to_have_been_on_it(p, answer, end):
+    """RCOI-7 was empty as the print began. #300 was weighed on its cart, then loaded there at the
+    run-out: FCC never saw when, and said it was weighed "while FCC had it on RCOI-7"."""
+    p.put(243, "CR-CT-2-R1")
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:03").weigh(300, 900.0)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(229, answer=answer)
+    p.at("13:09").load(300, pos=6)
+    p.at("13:10").tick("PRINTING", 0.42)
+    why = "#300 was weighed on Quick-Weigh at 13:03, during this print"
+    if end == "finished":
+        _asks(_finish(p), why)
+    else:
+        p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+        p.at("13:40").tick("STOPPED", 0.70)
+        assert _row(p, 300)["weighed"]["words"] == why
 
 
 @pytest.mark.parametrize("missed", [0, 1])

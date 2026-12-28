@@ -1797,16 +1797,23 @@ def _same_spool(ev):
     return isinstance(ev, dict) and str(ev.get('from_sid')) == str(ev.get('to_sid'))
 
 
-def _swaps_that_split(swap_log, heads, swap_cums):
-    """`swap_log` less its swaps from a spool to itself on each head FCC can't split at them (the
-    file gave no figures there, or the print-end read refuses the split): they are no change, so
-    such a head is told as it is without them, its weighing by _row_doubt."""
+def _swaps_that_split(printer_name, usage_map, heads, start_spools, swap_log, swap_cums):
+    """`swap_log` less its swaps from a spool to itself on each head FCC can't split at them (no
+    figures there, one with no place in the print, one head's file with several tools, the print-end
+    read says otherwise): they are no change, so such a head is told as it is without them, its
+    weighing by _row_doubt. With no print-end read (`heads` None) that check is left out."""
+    if not any(_same_spool(ev) for ev in swap_log or []):
+        return swap_log
     by_pos, no_split = {_norm_pos(h.get('position')): h for h in heads or []}, set()
+    single, first = _printer_is_single_position(printer_name), _start_map(start_spools)
     for pos, evs in _swaps_by_position(swap_log).items():
-        if any(_same_spool(ev) for ev in evs) and (_split_end_check(by_pos.get(pos), evs) or any(
-                _swap_point(ev) not in (swap_cums or {}) for ev in evs)):
+        if any(_same_spool(ev) for ev in evs) and (
+                heads is not None and _split_end_check(by_pos.get(pos), evs)
+                or _split_start_check(first.get(pos), evs) or _unplaced(evs)
+                or not (_compute_swap_split(usage_map, evs, start_spools, swap_cums, single_position=single)
+                        or {}).get(pos)):
             no_split.add(pos)
-    return [ev for ev in swap_log or [] if not (_same_spool(ev) and _norm_pos(ev.get('position')) in no_split)]
+    return [ev for ev in swap_log if not (_same_spool(ev) and _norm_pos(ev.get('position')) in no_split)]
 
 
 def _unplaced(events):
@@ -2112,7 +2119,8 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
                                 single_position=_printer_is_single_position(printer_name))
     if not split or any(pos not in split for pos in order):
         weighed = all(_same_spool(ev) for pos in order for ev in swaps[pos]) and _changed_midway(
-            _unchanged_heads(usage_map, heads, start_spools), swap_log, began, (watch or {}).get("end_at"))
+            _unchanged_heads(usage_map, heads, start_spools), swap_log, began, (watch or {}).get("end_at"),
+            start_spools)
         return None, weighed or "the print's file gave no figures for where the spools changed"
     plan = {}
     # Every head a spool printed on. The heads that didn't change count too: a spool that fed
@@ -2122,7 +2130,7 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
     unchanged = _unchanged_heads(usage_map, heads, start_spools, order)
     for _pos, th, sid in unchanged:
         printed_on.setdefault(str(sid), []).append(th)
-    why = _changed_midway(unchanged, swap_log, began, (watch or {}).get("end_at"))
+    why = _changed_midway(unchanged, swap_log, began, (watch or {}).get("end_at"), start_spools)
     if why:
         return None, why
     for pos in order:
@@ -2135,7 +2143,7 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
             if seg['runout'] and path_g:
                 ran_out.setdefault(round(float(off['at'])), []).append(th)
             part = parts.setdefault(str(sid), {"sid": sid, "toolhead": th, "position": pos, "stretches": []})
-            part["stretches"].append(_stretch(seg, on, off))
+            part["stretches"].append(_stretch(seg, on, off, _loose(sid, pos, on, off, swap_log, start_spools)))
         for part in parts.values():
             printed_on.setdefault(str(part['sid']), []).append(th)
         plan[pos] = list(parts.values())
@@ -2161,10 +2169,11 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
     return plan, None
 
 
-def _stretch(seg, on, off):
+def _stretch(seg, on, off, loose=False):
     """One of _answered_plan's stretches, from its split segment and the swaps it runs between:
     `on` put its spool on the head (None at the print's start), `off` took it off (None at the
-    print's end). A swap recorded with no moment gives none."""
+    print's end). A swap recorded with no moment gives none. `loose` (_loose): FCC can't say it
+    was on the head all along."""
     left_at = (off or {}).get('at')
     return {**{key: seg.get(key) for key in ('from', 'to', 'runout', 'grams')},
             "on_at": _went_on_at(on), "left_at": None if left_at is None else float(left_at),
@@ -2173,7 +2182,19 @@ def _stretch(seg, on, off):
             **{key: (off or {}).get(was) for key, was in (
                 ("used", 'from_used'), ("used_at", 'from_used_at'), ("print_at", 'print_at'),
                 ("unseen_from", 'unseen_from'))},
-            "again": _same_spool(off)}
+            "again": _same_spool(off), "loose": loose}
+
+
+def _loose(sid, pos, on, off, swap_log, start_spools):
+    """Whether FCC can't say `sid` was on head `pos` from the swap `on` (None: the print's start) to
+    `off` (None: its end): FCC saw no spool there as the print began, so it went on later, or it
+    went on another head meanwhile, this one left empty, whose own swap came only later."""
+    start = _start_map(start_spools)
+    if on is None and start and start.get(pos) is None:
+        return True
+    first, last = -1 if on is None else _swap_seq(on), float("inf") if off is None else _swap_seq(off)
+    return any(first < _swap_seq(ev) < last and str(ev.get('to_sid')) == str(sid) and not _same_spool(ev)
+               for p, evs in _swaps_by_position(swap_log).items() if p != pos for ev in evs)
 
 
 def _unchanged_heads(usage_map, heads, start_spools, changed=()):
@@ -2187,12 +2208,12 @@ def _unchanged_heads(usage_map, heads, start_spools, changed=()):
     return out
 
 
-def _changed_midway(unchanged, swap_log, began, end_at):
+def _changed_midway(unchanged, swap_log, began, end_at, start_spools=None):
     """Why FCC still asks about a print with an answered change, for its heads that never changed
     (_unchanged_heads): a spool weighed, or whose weight changed, while it printed. None when
     none was."""
     for pos, th, sid in unchanged:
-        stretch = _whole_print(swap_log, began, pos, sid)
+        stretch = _whole_print(swap_log, began, pos, sid, start_spools)
         used = (_spool_read(sid) or {}).get('used_weight') if stretch["on_used"] is not None else None
         if used is None:            # nothing to compare: a weighing FCC made itself still says so
             stretch["on_used"] = None
@@ -2202,7 +2223,7 @@ def _changed_midway(unchanged, swap_log, began, end_at):
     return None
 
 
-def _whole_print(swap_log, began=None, pos=None, sid=None):
+def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
     """The stretch (_stretch) of a spool whose head never changed, in a print with an answered
     change: from when the print began, as its changes say (`print_at`), or `began`
     (print_monitor._began_with), which has what the spool had used then too."""
@@ -2210,40 +2231,83 @@ def _whole_print(swap_log, began=None, pos=None, sid=None):
     had = (began.get('used') or {}).get(str(pos)) or {}
     had = had if str(had.get('sid')) == str(sid) else {}
     at = [began.get('at')] + [ev.get('print_at') for ev in swap_log or [] if isinstance(ev, dict)]
-    return dict(_stretch({}, None, None), print_at=min((float(t) for t in at if t is not None), default=None),
+    return dict(_stretch({}, None, None, _loose(sid, pos, None, None, swap_log, start_spools)),
+                print_at=min((float(t) for t in at if t is not None), default=None),
                 on_used=had.get('used'), on_used_at=had.get('at'))
 
 
-def _row_doubt(row, swap_log, end_at, began=None):
-    """Why the scale may have counted a part of a card row's grams, for a row of a head split at
-    its swaps, or of one that never changed: _cant_place's info about the first of its stretches
-    it can't place, `counted` the grams of those the scale surely has (it was weighed after they
-    ended) and `by` when the last of them did, else None. What FCC never saw is no doubt here:
-    only a weighing, or a weight that changed."""
-    sid, stretches = str(row.get('sid')), []
-    # On whichever head: one moved to another at a stop has one row for both.
-    events = sorted((ev for evs in _swaps_by_position(swap_log).values() for ev in evs
-                     if sid in (str(ev.get('from_sid')), str(ev.get('to_sid')))), key=_swap_seq)
+def _row_stretches(row, swap_log, began=None, start_spools=None):
+    """(toolhead, stretches): a card row's, for one of a head split at its swaps, or of one that
+    never changed. Each stretch (_stretch) with its `head`."""
+    sid, stretches, events, runs = str(row.get('sid')), [], [], []
+    # On whichever head: one moved to another at a stop has one row for both. `runs`: from the swap
+    # that put it on a head to that head's next one, as the split's segments run.
+    for pos, evs in _swaps_by_position(swap_log).items():
+        evs = sorted(evs, key=lambda ev: _swap_point(ev) or 0.0)
+        events += [ev for ev in evs if sid in (str(ev.get('from_sid')), str(ev.get('to_sid')))]
+        runs += [(on, off, pos) for on, off in zip([None] + evs, evs + [None])
+                 if (on is None or str(on.get('to_sid')) == sid) and (off is None or str(off.get('from_sid')) == sid)]
     own = all(_norm_pos(ev.get('position')) == _norm_pos(row.get('position')) for ev in events)
     toolhead = own and row.get('toolhead') or "its head"
     for seg in sorted(row.get('segments') or [], key=lambda s: (s.get('from') is not None, s.get('from') or 0.0)):
-        on = next((ev for ev in events if str(ev.get('to_sid')) == sid and _swap_point(ev) == seg.get('from')), None)
-        off = next((ev for ev in events if ev is not on and str(ev.get('from_sid')) == sid
-                    and _swap_point(ev) == seg.get('to') and (on is None or _swap_seq(ev) > _swap_seq(on))), None)
-        stretches.append(_stretch(seg, on, off))
+        # The run it is, else the one still going at its end (the print's, or where it was cancelled).
+        run = next((r for ends in (True, False) for r in runs
+                    if (_swap_point(r[0]) if r[0] else None) == seg.get('from') and bool(r[1]) == ends
+                    and (not ends or _swap_point(r[1]) == seg.get('to'))), (None, None, _norm_pos(row.get('position'))))
+        runs = [r for r in runs if r is not run]
+        stretches.append(dict(_stretch(seg, run[0], run[1], _loose(sid, run[2], *run[:2], swap_log, start_spools)),
+                              head=run[2]))
     if not stretches and all(_same_spool(ev) for ev in events):
-        stretches = [_whole_print(swap_log, began, _norm_pos(row.get('position')), sid)]
-    if not stretches:
-        return None
+        stretches = [_whole_print(swap_log, began, _norm_pos(row.get('position')), sid, start_spools)]
+    return toolhead, stretches
+
+
+def _row_counted(row, stretches):
+    """What the scale surely has of a card row's `stretches`: {counted: their grams, by: when the
+    last of them ended, last: that one}, those its spool was weighed after."""
+    had = [t for t in stretches if t["left_at"] is not None and weigh_stamps.weighed_after(row.get('sid'), t["left_at"])]
+    return {"counted": round(sum(float(t["grams"] or 0) for t in had), 2),
+            "by": max((t["left_at"] for t in had), default=None),
+            "last": max(had, key=lambda t: t["left_at"], default=None)}
+
+
+def _row_doubt(row, swap_log, end_at, began=None, start_spools=None):
+    """Why the scale may have counted a part of a card row's grams (_row_stretches): _cant_place's
+    info about the first of its stretches it can't place, with what the scale surely has
+    (_row_counted), else None. What FCC never saw is no doubt here: only a weighing, or a weight
+    that changed."""
+    toolhead, stretches = _row_stretches(row, swap_log, began, start_spools)
     # As it is now: a card worked out again days later has a row with the weight of its first day.
-    used = float((_spool_read(row.get('sid')) or {}).get('used_weight') or row.get('current_used') or 0)
+    now = (_spool_read(row.get('sid')) or {}).get('used_weight')
+    used = float((row.get('current_used') if now is None else now) or 0)
     for k, s in enumerate(stretches):
         info = _cant_place(row.get('sid'), toolhead, s, used, end_at, stretches[k + 1:])
         if info is not None and not info.get("blind"):
-            had = [t for t in stretches if t["left_at"] is not None and weigh_stamps.weighed_after(sid, t["left_at"])]
-            return dict(info, counted=round(sum(float(t["grams"] or 0) for t in had), 2),
-                        by=max((t["left_at"] for t in had), default=None))
+            return dict(info, **_row_counted(row, stretches))
     return None
+
+
+def _row_mark(row, swap_log, start_spools=None):
+    """(mark, prefill) for a card row with nothing in doubt (_row_doubt) that no other mark found,
+    or None: the scale has the grams of its stretches that ended before its weighing, and only
+    the rest is filled in. The others go by the last swap that took it off, which may be that of
+    a head it had left before, empty since."""
+    toolhead, stretches = _row_stretches(row, swap_log, None, start_spools)
+    had, grams = _row_counted(row, stretches), round(float(row.get('grams') or 0), 2)
+    last, rest = had["last"], round(grams - had["counted"], 2)
+    if had["counted"] <= _WRITE_EPS:
+        return None
+    then = next((t for t in stretches if t["on_at"] is not None and t["on_at"] >= last["left_at"]), {})
+    if rest > _WRITE_EPS and not then:
+        return None
+    stamp = weigh_stamps.weighed_after(row.get('sid'), last["left_at"])
+    how = "again" if last["again"] else "back" if last["head"] == then.get("head") else "moved"
+    info = {"sid": row.get('sid'), "toolhead": toolhead, "stamp": stamp, "left": last["left_at"],
+            "ended": last["left_at"], "back": then.get("on_at"), "how": how}
+    back = rest > _WRITE_EPS or how == "again"
+    return {"words": _back_weighed_words(info, grams, rest) if back else _left_weighed_words(info, grams),
+            "known_order": True, "left": True, "stamp_at": stamp.get("at"),
+            **({"back": True} if back else {}), **({"again": True} if how == "again" else {})}, max(rest, 0.0)
 
 
 def _answers_dont_fit(head, pos, start, events, when):
@@ -2316,8 +2380,8 @@ def _cant_place(sid, toolhead, stretch, used, end_at, later=()):
     stamp = weigh_stamps.weighed_after(sid, stretch["left_at"])
     if stamp:
         at = float(stamp["at"])
-        if any(s["on_at"] is not None and at > s["on_at"] and (s["left_at"] is None or at < s["left_at"])
-               for s in later):
+        if any(s["on_at"] is not None and at > s["on_at"] and (
+                at < s["left_at"] if s["left_at"] is not None else end_at is None or at <= end_at) for s in later):
             when = "while it was" if stretch["again"] else "after it went back"
             return _left_info(sid, stretch, used, f"{_weighed_on(sid, stamp)}, {when} on {toolhead}",
                               stamp_at=stamp["at"])
@@ -2329,25 +2393,26 @@ def _cant_place(sid, toolhead, stretch, used, end_at, later=()):
         # On a scale while FCC had it on a head: off before FCC was told, or weighed and put
         # back. The scale counted what it had printed by then, all of the stretch or a part.
         had = "it was" if stretch["again"] else "FCC still had it" if off else "FCC had it"
-        return _left_info(sid, stretch, used, f"{_weighed_on(sid, during)}, while {had} on {toolhead}",
-                          stamp_at=during["at"])
-    if off and (stretch["used"] is None or stretch["used_at"] is None):
-        return _left_info(sid, stretch, used, f"FCC didn't see what #{sid} had used when it came off {toolhead}",
-                          blind=True)
-    looks = [(stretch["used"], stretch["used_at"], "after it came off")] if off else []
+        when = "during this print" if stretch["loose"] else f"while {had} on {toolhead}"
+        return _left_info(sid, stretch, used, f"{_weighed_on(sid, during)}, {when}", stamp_at=during["at"])
+    blind = off and (stretch["used"] is None or stretch["used_at"] is None)
+    looks = [(stretch["used"], stretch["used_at"], f"after it came off {toolhead}")] if off else []
     then, at, stamp = stretch["on_used"], stretch["on_used_at"], weigh_stamps.weighed_after(sid, stretch["on_used_at"])
     if stamp:
         # Weighed between that look and the print going on again: it starts from the scale's word.
         left = weigh_stamps.left_of(_spool_read(sid)) if stamp.get("left") is not None else None
         then, at = None if left is None else used + left - float(stamp["left"]), stamp["at"]
-    looks.append((then, at, "while it was on"))
+    looks.append((then, at, f"while it was on {toolhead}" if not blind else "since this print began"
+                  if stretch["on_at"] is None else f"since it went on {toolhead}"))
     for then, at, when in looks:
         moved = None if then is None or at is None else _weighed_info(sid, float(then), used, float(at))
         if moved is not None:
             return _left_info(sid, stretch, used,
-                              f"#{sid} changed weight {when} {toolhead}, and FCC can't tell whether that "
-                              f"counted this print",
+                              f"#{sid} changed weight {when}, and FCC can't tell whether that counted this print",
                               **{k: moved[k] for k in ("then", "ours", "charged", "moved")})
+    if blind:
+        return _left_info(sid, stretch, used, f"FCC didn't see what #{sid} had used when it came off {toolhead}",
+                          blind=True)
     return None
 
 
@@ -2713,17 +2778,27 @@ def _left_here(stop):
     return left
 
 
+def _put_on_here(stop):
+    """{str(sid): the swap that put it on} for the spools `stop` (_by_stop) left on a head: the last
+    on each, and a spool on the last it went on. Only this stop's swaps: a head whose spool went to
+    another one has none that says it is empty."""
+    on = {}
+    for ev in stop:
+        pos, sid = _norm_pos(ev.get('position')), str(ev.get('to_sid'))
+        on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != sid}, pos: ev}
+    return {str(ev.get('to_sid')): ev for ev in on.values()}
+
+
 def _swap_left_at(swap_log):
     """Group 64 full review (OR2 / SP2): {str(sid): when its share ended} for each spool
     that left its head at a recorded swap and didn't come back to a head later in the
     print, nor went on another at that stop: the swap's `at` (when the printer stopped for
     it). An event recorded before swaps had a moment gives nothing."""
-    out, on = {}, {}
+    out = {}
     try:
         for stop in _by_stop(swap_log):
             out.update({sid: float(ev['at']) for sid, ev in _left_here(stop).items()})
-            on.update({_norm_pos(ev.get('position')): str(ev.get('to_sid')) for ev in stop})
-            for sid in on.values():
+            for sid in _put_on_here(stop):
                 out.pop(sid, None)      # on a head: its share goes on
     except (TypeError, ValueError):
         return {}
@@ -2738,7 +2813,7 @@ def _swap_left_unseen(swap_log):
     last saw the printer before. A weighing of the spool between the two may be at the
     prompt (the scale counted its share) or before the print (it didn't): FCC can't
     tell."""
-    out, on = {}, {}
+    out = {}
     try:
         for stop in _by_stop(swap_log):
             for sid, ev in _left_here(stop).items():
@@ -2746,8 +2821,7 @@ def _swap_left_unseen(swap_log):
                     out[sid] = (float(ev['unseen_from']), float(ev['at']))
                 else:
                     out.pop(sid, None)
-            on.update({_norm_pos(ev.get('position')): str(ev.get('to_sid')) for ev in stop})
-            for sid in on.values():
+            for sid in _put_on_here(stop):
                 out.pop(sid, None)      # on a head: its share goes on
     except (TypeError, ValueError):
         return {}
@@ -2774,9 +2848,8 @@ def _swap_back_spans(swap_log):
     try:
         for stop in _by_stop(swap_log):
             off.update({sid: (float(ev['at']), _norm_pos(ev.get('position'))) for sid, ev in _left_here(stop).items()})
-            on = {_norm_pos(ev.get('position')): ev for ev in stop}
-            for pos, ev in on.items():      # the spool on each of its heads as the print went on
-                back, on_again = str(ev.get('to_sid')), _went_on_at(ev)
+            for back, ev in _put_on_here(stop).items():
+                pos, on_again = _norm_pos(ev.get('position')), _went_on_at(ev)
                 left_at, left = off.pop(back, (None, None))
                 if left_at is not None and on_again is not None and _swap_point(ev) is not None:
                     how = "again" if str(ev.get('from_sid')) == back else "back" if left == pos else "moved"
@@ -3448,7 +3521,7 @@ def _held_unseen(rec, row, sid, used_now, mark):
 
 
 def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_spans=None, unseen=None,
-                       seen_share=None, left_unseen=None, swap_log=None, began=None):
+                       seen_share=None, left_unseen=None, swap_log=None, began=None, start_spools=None):
     """Decision 1 on a review card (Group 64): each row whose spool changed weight
     since the print-end read (_weighed_since_end) carries `weighed` (the words, and
     whether FCC knows the weighing came after the print) and `prefill`, what its
@@ -3459,11 +3532,14 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
     print (_seen_share_g), for a card seen only after lost contact (`unseen`).
     `swap_log`: the card's, for a split row whose spool changed weight in a way none of
     these can place (Group 72, _row_doubt): its grams stay filled in, with the warning.
-    `began`: what FCC kept of the print's start, for the same on a head that never changed."""
+    `began`: what FCC kept of the print's start, for the same on a head that never changed.
+    `start_spools`: the spools on the heads then, for its words."""
     weighed = _weighed_since_end(heads, end_at, source) if rows else {}
+    # By spool, not by head: a row may name the head its spool was on first (Group 72).
+    weighed = {str(info.get('sid')): info for info in weighed.values()}
     for r in rows or []:
-        info = weighed.get(_norm_pos(r.get('position')))
-        if not info or str(info.get('sid')) != str(r.get('sid')):
+        info = weighed.get(str(r.get('sid')))
+        if not info:
             continue
         grams = round(float(r.get('grams') or 0), 2)
         r["weighed"] = {"words": _weighed_words(info, grams), "known_order": bool(info.get("stamp")),
@@ -3526,7 +3602,7 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
             # print cancelled at that stop; Group 72), else FCC can't tell how much.
             # Its weight changed again since then, in a way FCC can't place: as much (_row_doubt).
             late = float(stamp.get("at") or 0) > back_t
-            if after > _WRITE_EPS and (late or swap_log and _row_doubt(r, swap_log, end_at, began)):
+            if after > _WRITE_EPS and (late or swap_log and _row_doubt(r, swap_log, end_at, began, start_spools)):
                 continue
             grams = round(float(r.get('grams') or 0), 2)
             info = {"sid": r.get('sid'), "toolhead": r.get('toolhead'), "stamp": stamp, "left": left_t,
@@ -3558,8 +3634,13 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
         seen_g = seen_share(r) if callable(seen_share) else None
         r["weighed"], r["prefill"] = _unseen_mark(info, grams, seen_g)
     for r in rows or []:
-        info = _row_doubt(r, swap_log, end_at, began) if (swap_log or began) and not r.get("weighed") else None
-        if info:
+        if r.get("weighed") or not (swap_log or began):
+            continue
+        info = _row_doubt(r, swap_log, end_at, began, start_spools)
+        mark = None if info else _row_mark(r, swap_log, start_spools)
+        if mark:
+            r["weighed"], r["prefill"] = mark
+        elif info:
             rest = round(float(r.get('grams') or 0) - info["counted"], 2)
             before = (f": the scale counted the {info['counted']:.2f} g it had printed by {_clock(info['by'])}, and FCC "
                       f"can't tell how much of the other {rest:.2f} g, which are filled in" if info["counted"] else "")
@@ -4525,12 +4606,14 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
                               + "; ".join(f"T{pos} " + ", ".join(
                                   f"#{part['sid']} {_stretch_grams(part['stretches']):.2f}g" for part in parts)
                                   for pos, parts in plan.items()))
-    elif began and heads is not None:
+    elif began:
         # "FCC had it wrong" leaves no change, but the print would have asked without the answer: a
-        # spool weighed while it printed still asks.
+        # spool weighed while it printed still asks. With no print-end read, the spools on the heads
+        # now, which it would charge.
         try:
-            asks = _changed_midway(_unchanged_heads(usage_map, heads, start_spools), swap_log, began,
-                                   _end_epoch(end_heads))
+            on_now = heads if heads is not None else _capture_print_heads(printer_name, fb_url)
+            asks = _changed_midway(_unchanged_heads(usage_map, on_now, start_spools), swap_log, began,
+                                   _end_epoch(end_heads), start_spools)
         except Exception as e:
             state.logger.warning(f"🔁 {printer_name}: couldn't check job {job_id}'s spools for a weighing "
                                  f"during it ({e}); charged as any print.")
@@ -5029,7 +5112,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
     # them), so the split and the uncharged lines read one key and no gram is on
     # a row and a line at once.
     usage_map, swap_cums, _ = _fold_sole_tool(printer_name, usage_map, swap_cums)
-    splits = swap_log if heads is None else _swaps_that_split(swap_log, heads, swap_cums)
+    splits = _swaps_that_split(printer_name, usage_map, heads, start_spools, swap_log, swap_cums)
     # 22.3(b) AUTO-SPLIT: when the print's download measured its swaps, charge EACH
     # spool that fed the toolhead only its OWN segment's grams (run-out spool
     # 0->swap, replacement swap->end) so both are shown + settled together. Degrades
@@ -5222,7 +5305,8 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                            seen_share=lambda r: _seen_share_on_head(
                                r, r.get('sid'), 1.0, seen, None, start_spools, swap_log,
                                walked_at=lambda pos, x: _cum_at(cums.get(_swap_point({"progress": x})), pos)),
-                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began)
+                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, began=began,
+                           start_spools=start_spools)
     total = round(sum(r['grams'] for r in rows) + sum(unresolved.values()), 2)
     # Group 72: not a head whose only swaps are from a spool to itself, and that has it still.
     swaps = _swaps_by_position(swap_log)
@@ -6267,7 +6351,8 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
     # Group 64.1: as the completion's review (a no-op after _compute_cancel_usage's
     # own fold), so a split head's grams are never also an uncharged line.
     usage_map, swap_cums, _ = _fold_sole_tool(printer_name, usage_map, swap_cums)
-    held = _held_heads(heads, start_spools, _swaps_that_split(swap_log, heads, swap_cums), usage_map)
+    held = _held_heads(heads, start_spools, _swaps_that_split(printer_name, usage_map, heads, start_spools,
+                                                              swap_log, swap_cums), usage_map)
     split = _split_held_swaps(printer_name, usage_map, heads, held, start_spools, swap_cums,
                               reached_fraction)
     rest = {p: g for p, g in usage_map.items() if _norm_pos(p) not in held}
@@ -6308,7 +6393,7 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
                        seen_share=lambda r: _seen_share_on_head(r, r.get('sid'), reached_fraction,
                                                                 _seen_progress(lost_contact), figures,
                                                                 start_spools, swap_log),
-                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log)
+                       left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log, start_spools=start_spools)
     total = round(sum(r['grams'] for r in rows) + sum(unresolved.values()), 2)
     record = {
         "printer_name": printer_name,
@@ -7239,7 +7324,8 @@ def _mark_rows_again(rec, rows, heads, swap_log, point=None):
                            # Group 65 fix review 4 (RY2): the share only for the spool FCC saw on the head.
                            seen_share=lambda r: _seen_share_on_head(r, r.get('sid'), point, seen, figures,
                                                                     rec.get("start_spools"), swap_log),
-                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log)
+                           left_unseen=_swap_left_unseen(swap_log), swap_log=swap_log,
+                           start_spools=rec.get("start_spools"))
 
 
 def _rescale_review(rec, grams_at, to_point=None):
@@ -7300,7 +7386,9 @@ def _rescale_review(rec, grams_at, to_point=None):
                           for _r, s in segs if s is not seg)
             last = round(grams - earlier, 2)
             if last < -0.005:
-                raise _RescaleRefused(f"T{pos}'s spool was changed later in the print than that, so it got "
+                own = _swaps_by_position(swap_log).get(_norm_pos(pos)) or []
+                what = "weighed" if own and all(_same_spool(ev) for ev in own) else "changed"
+                raise _RescaleRefused(f"T{pos}'s spool was {what} later in the print than that, so it got "
                                       f"further: type a higher percentage.")
             seg["grams"] = max(0.0, last)
             seg["to"] = to_point
@@ -7315,7 +7403,7 @@ def _rescale_review(rec, grams_at, to_point=None):
             continue
         head = next((h for h in heads if str(_norm_pos(h.get("position"))) == pos), None)
         sids = _head_sids(head) if head else []
-        judged = _held_heads(heads, start_spools, _swaps_that_split(swap_log, heads, None),
+        judged = _held_heads(heads, start_spools, [ev for ev in swap_log or [] if not _same_spool(ev)],
                              {pos: grams}) if facts else {}
         if facts and not judged and len(sids) == 1 and not no_spool:
             new = _new_row_for(sids[0], pos, head.get("toolhead"), grams)
