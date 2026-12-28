@@ -57,6 +57,15 @@ def test_only_a_spools_number_is_one():
     assert state.name_spools("#421 and PLA#42 stay", SPOOLS) == "#421 and PLA#42 stay"
 
 
+def test_words_escaped_already_are_named_as_they_are():
+    """The charge's lines and the card's, whose outside text is escaped where they are built. An
+    apostrophe escaped as &#39; there would be no spool #39."""
+    spools = dict(SPOOLS, **{"39": {"name": "Acme PLA (Red)", "color": "ff0000"}})
+    line = state.name_spools("<b>Head &amp; 1</b>: #42&#39;s &lt;record&gt;", spools, escaped=True)
+    assert line.startswith("<b>Head &amp; 1</b>: <span") and line.count("fcc-log-swatch") == 1
+    assert _words(line) == "Head &amp; 1: #42 Creality PETG (White)&#39;s &lt;record&gt;"
+
+
 def test_names_and_words_are_escaped_and_a_color_is_only_a_color():
     line = state.name_spools("<i>#42</i>", {"42": {"name": "Silk <b>&</b>", "color": 'red;"><script>'}})
     assert "<i>" not in line and "&lt;i&gt;" in line

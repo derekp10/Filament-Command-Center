@@ -175,7 +175,7 @@ def _swatch_background(color_hex):
 # A spool named in the middle of a line (name_spools): its number, and the swatch before it,
 # which hub.log's copy of the line leaves out.
 _LOG_SPOOL = re.compile(r'<span class="fcc-log-spool"[^>]*><span class="fcc-log-swatch"[^>]*></span>(#\d+)</span>')
-_SPOOL_NUMBER = re.compile(r'(?<!\w)#(\d+)\b')
+_SPOOL_NUMBER = re.compile(r'(?<![&\w])#(\d+)\b')      # &#39; is a character, not a spool
 _COLOR_LIST = re.compile(r'#?[0-9A-Fa-f]{3,8}(\s*,\s*#?[0-9A-Fa-f]{3,8})*')
 
 

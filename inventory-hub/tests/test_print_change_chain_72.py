@@ -1,0 +1,159 @@
+"""Group 72, the whole way: a run-out's slot scan, the answer, the end of the print and its
+charge, through FCC's own routes, move engine, monitor, weigh stamps, charge and undo, over
+Spoolman's HTTP stand-in. The parts have files of their own (test_print_change_engine_72.py,
+_latch_72, _deduct_72); what only the whole way says is that each hands the next what it needs.
+
+Job 1142 on the INDX runs #42 out on RCOI-5 at 42%, fed by LR-MDB-1's slot 1; #229 is in the
+scan buffer.
+"""
+from __future__ import annotations
+
+import copy
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import app as app_module  # noqa: E402
+import locations_db  # noqa: E402
+import print_monitor  # noqa: E402
+import state  # noqa: E402
+
+from move_engine_harness import LocationsStore  # noqa: E402
+from test_print_change_deduct_72 import (  # noqa: E402,F401
+    HEADS, INDX, SNOW, WHITE, _isolated, p)
+
+ROWS = [
+    {"LocationID": "LR", "Type": "Room", "Max Spools": "0"},
+    {"LocationID": "RCOI", "Type": "Printer", "Max Spools": "0", "parent_id": "LR", "printer_name": INDX,
+     "toolheads": [{"location_id": loc, "position": pos} for loc, pos in HEADS]},
+    *[{"LocationID": loc, "Type": "Tool Head", "Max Spools": "1", "parent_id": "RCOI"} for loc, _pos in HEADS],
+    {"LocationID": "LR-MDB-1", "Type": "Dryer Box", "Max Spools": "4", "parent_id": "LR",
+     "extra": {"slot_targets": {"1": "RCOI-5"}}},
+    {"LocationID": "CR-CT-2-R1", "Type": "Cart Row", "Max Spools": "0", "parent_id": "LR"},
+]
+
+
+class Desk:
+    """What a person does at the page, by the routes it calls."""
+
+    def __init__(self, p):
+        self.p, self.web = p, app_module.app.test_client()
+
+    def post(self, path, **body):
+        r = self.web.post(path, json=body)
+        assert r.status_code == 200, (path, r.status_code, r.get_json())
+        return r.get_json()
+
+    def scan(self, sid, **more):
+        """#`sid` in the buffer, and the box's slot 1 label scanned."""
+        state.GLOBAL_BUFFER = [{"id": sid}]
+        return self.post("/api/identify_scan", text="LOC:LR-MDB-1:SLOT:1", source="barcode", **more)
+
+    def answer(self, scanned, answer):
+        (change,) = scanned["smart_move"]["print_changes"]
+        return self.post("/api/print_change", printer=change["printer"], job_id=change["job_id"], key=change["key"],
+                         answer=answer)
+
+    def finish(self, clock="15:00"):
+        self.p.at(clock).tick("PRINTING", 0.99)
+        self.p.tick("FINISHED", 1.0)
+        return self.p
+
+
+@pytest.fixture
+def desk(p, monkeypatch):
+    store = LocationsStore(ROWS)
+    monkeypatch.setattr(locations_db, "load_locations_list", store.load)
+    monkeypatch.setattr(locations_db, "save_locations_list", store.save)
+    monkeypatch.setattr(state, "GLOBAL_BUFFER", [])
+    monkeypatch.setattr(state, "UNDO_STACK", [])
+    p.spool(42)["extra"] = {"physical_source": '"LR-MDB-1"', "physical_source_slot": '"1"'}
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08")
+    return Desk(p)
+
+
+def at(p):
+    """Where the run-out's two spools are."""
+    return p.spool(42)["location"], p.spool(229)["location"]
+
+
+def test_a_run_out_answered_at_the_scan_is_charged_with_no_card(desk):
+    p = desk.p
+    scanned = desk.scan(229)
+    assert scanned["action"] == "assignment_done" and scanned["auto_deployed_to"] == "RCOI-5"
+    assert [i["id"] for i in scanned["to_buffer"]] == [42] and at(p) == ("", "RCOI-5")
+    said = desk.answer(scanned, "came_off")
+    assert said["recorded"] == "came_off" and said["short"].startswith("RCOI-5: #42 came off at ~42% of job 1142")
+    p.at("13:09").tick("PRINTING", 0.42)
+    desk.finish()
+    assert (p.used(42), p.used(229)) == (992.28, 64.2)
+    assert p.card is None and p.rest is None and p.ledger["grams"] == 181.5
+    assert p.charged()[:2] == [f"30.1g from {WHITE} (Complete; up to ~42%, where you said it came off)",
+                               f"54.2g from {SNOW} (Complete; from ~42% to the end)"]
+
+
+def test_the_old_spool_zeroed_at_the_weigh_screen_is_left_alone(desk):
+    """How a run-out ends: scanned, answered, and the empty spool weighed out (which archives it)."""
+    p = desk.p
+    desk.answer(desk.scan(229), "came_off")
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:12")
+    saved = desk.post("/api/spool/update", id=42, updates={"used_weight": 1000.0},
+                      weigh={"source": "quick_weigh", "mode": "net", "reading": 0, "tare": None, "tare_skipped": False})
+    assert saved["status"] == "success" and p.spool(42)["archived"] is True
+    desk.finish()
+    assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 64.2, None, None)
+    (line,) = p.said("wasn't charged. It left RCOI-5")
+    assert "was weighed on the Quick-Weigh at 13:12" in line and "30.1 g" in line
+
+
+def test_a_wrong_record_charges_the_whole_head_to_the_spool_on_it(desk):
+    p = desk.p
+    assert desk.answer(desk.scan(229), "out_of_date")["recorded"] == "out_of_date"
+    p.at("13:09").tick("PRINTING", 0.42)
+    desk.finish()
+    assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None)
+
+
+def test_a_scan_with_no_answer_opens_the_card(desk):
+    p = desk.p
+    desk.scan(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    desk.finish()
+    assert (p.used(42), p.used(229)) == (962.2, 10.0) and p.ledger is None
+    assert [(r["sid"], r["grams"]) for r in p.card["spools"][:2]] == [(42, 30.08), (229, 54.2)]
+    assert p.card["spool_names"]["42"]["name"] == "Acme PETG (White)" and "asks_because" not in p.card
+
+
+def test_an_undone_scan_and_its_answer_leave_the_print_as_it_was(desk):
+    p = desk.p
+    desk.answer(desk.scan(229), "came_off")
+    asked = desk.post("/api/undo")
+    assert asked["requires_confirm"] and "FCC also forgets what you told it about RCOI-5" in asked["msg"], asked
+    done = desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"])
+    assert done["success"], done
+    assert at(p) == ("RCOI-5", "CR-CT-2-R1")
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.figures = {}
+    p.spool(42)["used_weight"] = 900.0            # a full enough spool: what it prints fits
+    desk.finish()
+    assert (p.used(42), p.used(229), p.card, p.rest) == (984.28, 10.0, None, None)
+
+
+def test_fcc_restarted_after_the_answer_still_charges_both(desk):
+    p = desk.p
+    desk.answer(desk.scan(229), "came_off")
+    p.at("13:09").tick("PRINTING", 0.42)
+    print_monitor._save_latch()                     # each look at the printers ends with one
+    with print_monitor._PRINT_TRACKER_LOCK:
+        kept = copy.deepcopy(print_monitor._PRINT_TRACKER[INDX]["swap_log"])
+        print_monitor._PRINT_TRACKER.clear()
+    print_monitor._recover_print_tracker_on_start()
+    assert print_monitor._PRINT_TRACKER[INDX]["swap_log"] == kept and kept[0]["asked"] == "came_off"
+    desk.finish()
+    assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None)
