@@ -382,6 +382,77 @@ def test_a_toolheads_slots_go_as_the_window_turns_to_another_place(heads, answer
     assert _head(page, "RCOI-1", **_holds(57))["says"] == "" and page.evaluate(DRAWN) == ["57"]
 
 
+def test_the_same_toolhead_opened_again_keeps_its_section_while_it_is_read(heads):
+    """A pin: it would go and come back."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    page.evaluate("(a) => { window.__answers = a; window.openManage('RCOI-1'); }", {**GOOD, "/api/get_contents": {"body": [], "held": "it"}})
+    page.wait_for_timeout(60)
+    assert page.locator("#manage-quickswap-section").is_visible() and page.evaluate(DRAWN) == ["57"]
+
+
+SILENT = {"/api/": "no answer"}
+NOTICE = "() => { const n = document.getElementById('manage-read-notice'); return n && n.getClientRects().length ? n.innerText : ''; }"
+BACK = """() => { document.getElementById('manageModal').classList.add('show'); window.refreshManageView(document.getElementById('manage-loc-id').value);
+    document.dispatchEvent(new CustomEvent('inventory:sync-pulse')); }"""
+
+
+@pytest.mark.parametrize("way", ["there and back", "straight there", "opened anew"])
+def test_a_toolheads_window_fcc_didnt_answer_for_fills_in_once_it_does(heads, way):
+    """Its slots, ↩️ Return and 🔗 Link a slot… were gone until it was opened again, and nothing on it said why."""
+    page = heads
+    if way != "opened anew":
+        _head(page, "RCOI-2" if way == "straight there" else "RCOI-1", **_holds(57))
+    page.evaluate("""(a) => { window.__answers = a; window.__shown = 0; window.__qr = {};
+        window.QRCode = function (el, o) { window.__qr[el.id] = o.text; }; window.QRCode.CorrectLevel = {}; }""", SILENT)
+    for place in ([BOX] if way == "there and back" else []) + ["RCOI-1"]:
+        page.evaluate("(p) => window.openManage(p)", place)
+        page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__shown") > 0 and "FCC didn't answer" in page.evaluate(NOTICE) and "RCOI-1" in page.evaluate(NOTICE)
+    seen = page.evaluate(QUICKSWAP)
+    assert "FCC didn't answer" in seen["says"] and not seen["slots"], seen
+    page.wait_for_function("() => window.__qr['manage-loc-qr-mini'] === 'LOC:RCOI-1'", timeout=2000)      # the last place's stayed
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **_holds(57)})
+    page.evaluate(BACK)                                      # the next heartbeat
+    page.wait_for_timeout(150)
+    assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["says"], page.evaluate(NOTICE)) == (["57"], "", "")
+
+
+def test_a_box_fcc_didnt_answer_for_says_so_and_its_feeds_can_be_asked_for_again(feeds):
+    page = feeds
+    _open(page, OTHER)
+    page.evaluate("(a) => { window.__answers = a; }", SILENT)
+    page.evaluate("(b) => window.openManage(b)", BOX)
+    page.wait_for_timeout(60)
+    _show(page)
+    _try_again(page).wait_for(timeout=2000)
+    assert "FCC didn't answer" in page.evaluate(NOTICE) and BOX in page.evaluate(NOTICE) and not page.evaluate(SEEN)["save"]
+    page.evaluate("(a) => { window.__answers = a; }", GOOD)
+    _try_again(page).click()
+    page.wait_for_function("() => document.querySelectorAll('#feeds-rows select.feeds-select').length === 4")
+    assert page.evaluate(SEEN)["slots"] == ["XL-4", "", "PRINTER:XL", ""]
+
+
+def test_spoolmans_silence_is_still_called_spoolmans(feeds):
+    """A pin: the route says so, FCC itself having answered."""
+    page = feeds
+    _open(page, BOX, **{"/api/get_contents": {"status": 502, "body": {"error": "a made-up reason"}}})
+    assert "Spoolman didn't answer" in page.evaluate(NOTICE) and "FCC didn't" not in page.evaluate(NOTICE)
+
+
+def test_the_keys_of_a_boxs_window_are_its_own_after_a_toolheads(heads):
+    """The toolhead's tiles, hidden, still took them: an arrow left the keyboard on the page, and a Q did nothing."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    _open(page, BOX)
+    page.evaluate("""() => { document.getElementById('manageModal').classList.add('show'); window.__q = 0;
+        window.addEventListener('keydown', (e) => { if (e.key === 'q') window.__q += 1; }); document.getElementById('feeds-toggle-btn').focus(); }""")
+    for k in ("ArrowDown", "ArrowRight", "ArrowUp", "q"):
+        page.keyboard.press(k)
+        assert page.evaluate("() => document.activeElement.id") == "feeds-toggle-btn", k
+    assert page.evaluate("() => window.__q") == 1
+
+
 @pytest.mark.parametrize("late", ["the window's own", "a heartbeat's"])
 def test_the_tile_the_keyboard_is_on_keeps_it(heads, late):
     """An answer asked for before the arrows were used drew the grid again under them."""
@@ -659,6 +730,34 @@ def test_the_arrows_keep_the_lit_slot_in_sight(heads):
     assert page.evaluate(LIT) == "40" and page.evaluate(seen), "from the first, up goes to the last"
 
 
+@pytest.mark.parametrize("by", ["Shift+Del", "the mouse"])
+def test_a_slot_unlinked_far_down_the_list_stays_in_sight_by_key_and_the_list_stays_put_by_mouse(heads, by):
+    """It joins the ones that feed nothing, at the top: by key its highlight went with it, out of sight, and
+    an Enter then linked a slot nobody saw."""
+    page = heads
+    free, fed = [(str(n), None) for n in range(1, 21)], [(str(n), "XL-1") for n in range(21, 41)]
+    _head(page, "RCOI-2", **_listed(*free, *fed))
+    page.add_style_tag(content=PICKER_CSS + "#fcc-bind-picker-list { max-height: 200px !important; overflow-y: auto !important; }")
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    for _ in range(34):
+        page.keyboard.press("ArrowDown")
+    assert page.evaluate(LIT) == "35"
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **_listed(*free, ("35", None), *[s for s in fed if s[0] != "35"])})
+    top = "() => document.getElementById('fcc-bind-picker-list').scrollTop"
+    was = page.evaluate(top)
+    if by == "Shift+Del":
+        page.keyboard.press("Shift+Delete")
+    else:
+        page.locator(".fcc-bind-picker-item[data-idx='34'] .fcc-bind-picker-unbind").click()
+    page.wait_for_function("() => window.__sent.length === 1 && document.querySelectorAll('.fcc-bind-picker-unbind').length === 19")
+    page.wait_for_timeout(40)
+    assert page.evaluate(LIT) == "35"
+    in_sight = page.evaluate("""() => { const a = document.querySelector('.fcc-bind-picker-item.kb-active').getBoundingClientRect(),
+        b = document.getElementById('fcc-bind-picker-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }""")
+    assert in_sight if by == "Shift+Del" else page.evaluate(top) == was
+
+
 @pytest.mark.parametrize("next_list", ["up", "on its way"])
 def test_a_link_answered_late_closes_no_other_list(heads, next_list):
     """Its answer closed whatever list was up by then: the next toolhead's, or one the person had just
@@ -675,11 +774,14 @@ def test_a_link_answered_late_closes_no_other_list(heads, next_list):
     _head(page, "RCOI-1", **{"/api/dryer_boxes/slots": {**listed["/api/dryer_boxes/slots"], **held}})
     page.evaluate("() => window.openBindSlotPicker()")
     page.wait_for_timeout(60)
-    page.evaluate("() => { window.__let.put(); }")
+    page.evaluate("(a) => { window.__answers = a; window.__let.put(); }", {**GOOD, **FEEDS_IT, **_listed(("2", None), ("1", "RCOI-2"))})
     page.wait_for_timeout(60)
     page.evaluate("() => { if (window.__let.list) window.__let.list(); }")
     page.locator("#fcc-bind-picker-overlay").wait_for(state="visible", timeout=2000)
     assert page.locator("#fcc-bind-picker-toolhead").inner_text() == "RCOI-1"
+    rows = page.evaluate("() => Array.from(document.querySelectorAll('.fcc-bind-picker-item')).map((r) => r.innerText.replace(/\\s+/g, ' ').trim())")
+    assert len(rows) == 2 and "→ RCOI-2" in rows[1], (rows, "it still said the slot fed nothing, and an Enter took it from there")
+    assert page.evaluate(LIT) == {"up": "1", "on its way": "2"}[next_list], "still on its slot; a list that comes up starts at its first"
     page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **listed})      # its own answer closes it
     page.wait_for_timeout(750)
     page.locator("#fcc-bind-picker-search").focus()

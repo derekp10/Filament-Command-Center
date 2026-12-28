@@ -1700,12 +1700,16 @@
         _pickerState.activeIdx = still >= 0 ? still : _pickerState.filtered.length ? 0 : -1;
         _renderPickerList();
     };
+    // An Enter links the lit slot, so a key never leaves it out of sight.
+    const _pickerShowLit = () => {
+        const lit = document.querySelector('#fcc-bind-picker-list .kb-active');
+        if (lit && lit.scrollIntoView) lit.scrollIntoView({ block: 'nearest' });
+    };
     const _pickerArrow = (by) => {
         const n = _pickerState.filtered.length;
         _pickerState.activeIdx = (_pickerState.activeIdx + by + n) % n;
         _renderPickerList();
-        const lit = document.querySelector('#fcc-bind-picker-list .kb-active');
-        if (lit && lit.scrollIntoView) lit.scrollIntoView({ block: 'nearest' });
+        _pickerShowLit();
     };
 
     // Every box's slots, or why FCC can't list them, in the picker. Read as it opens, and again so an
@@ -1736,7 +1740,7 @@
             showToast(`✓ ${pick.box} slot ${pick.slot} already feeds ${th}`, 'info', 3000);
             return;
         }
-        const asked = _pickerAsked;      // answered late, it closes no list opened since
+        const asked = _pickerAsked;
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1755,7 +1759,9 @@
                     const warnTxt = warn ? ` ⚠️ ${warn} warning(s) — see log` : '';
                     showToast(`🔗 ${pick.box} slot ${pick.slot} → ${th}${overwriteNote}${warnTxt}`,
                         warn ? 'warning' : 'success', warn ? 8000 : 4000);
+                    // Answered late, it closes no list opened since: that one is read again, to show it.
                     if (asked === _pickerAsked) window.closeBindSlotPicker();
+                    else _refreshPickerListing(true).then(_pickerShowLit);
                     if (window.refreshManageView && currentLoc) {
                         window.refreshManageView(currentLoc.LocationID);
                     }
@@ -1778,7 +1784,7 @@
 
     // Clear a single slot's binding without closing the picker — the user
     // often wants to unbind and then pick a different slot in one visit.
-    const _pickerUnbind = () => {
+    const _pickerUnbind = (byKey = false) => {
         const pick = _pickerState.filtered[_pickerState.activeIdx];
         if (!pick || !pick.target) return;
         fetch(
@@ -1795,8 +1801,9 @@
                     showToast(`🔗✖ ${pick.box} slot ${pick.slot} unbound (was → ${pick.target})`,
                         'success', 2500);
                     // Keep the picker open and refresh its listing so the
-                    // now-unbound slot jumps to the top.
-                    _refreshPickerListing(true);
+                    // now-unbound slot jumps to the top. The list stays put
+                    // under a mouse.
+                    _refreshPickerListing(true).then(() => { if (byKey) _pickerShowLit(); });
                     // Also refresh the Quick-Swap grid behind us since that
                     // slot no longer appears there.
                     if (window.renderQuickSwapSection && currentLoc) {
@@ -1888,6 +1895,7 @@
         // Space's type into its search.
         const quiet = window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0;
         const asked = ++_pickerAsked;
+        _pickerState.filtered = [];      // whichever answer fills it, it starts at its first slot
         _refreshPickerListing().then(() => {
             if (asked !== _pickerAsked) return;
             ov.style.display = 'block';
@@ -1928,7 +1936,7 @@
                 e.preventDefault();
                 if (e.repeat || Date.now() - _pickerDeleted < 700) return;
                 _pickerDeleted = Date.now();
-                _pickerUnbind();
+                _pickerUnbind(true);
             }
         };
         close.onclick = (e) => { _pickerShield(e); window.closeBindSlotPicker(); };
@@ -1987,6 +1995,9 @@
     document.addEventListener('keydown', (e) => {
         const grid = document.getElementById('quickswap-grid');
         if (!grid || grid.childElementCount === 0) return;
+        // Its section is hidden, another place's window up: its tiles took that one's arrows, and the
+        // keyboard with them.
+        if (!grid.getClientRects().length) return;
         // An overlay on top (a confirm, the three-way load question, the slot
         // picker) owns the keys: `q` (scanned session ids contain it) or an arrow
         // used to move this grid's focus behind it, and a later Enter then ran
@@ -2052,7 +2063,6 @@
             // for any other button in the window and opened a swap. With the
             // focus on another button or control, that one's Enter is its own;
             // with it on nothing (the window itself), the highlighted tile's.
-            if (!grid.getClientRects().length) return;   // its section is hidden: another view
             const ae = document.activeElement;
             const tile = buttons.includes(ae) ? ae
                 : ((!ae || ae === document.body || ae === modal) && currentIdx >= 0 ? buttons[currentIdx] : null);
