@@ -181,6 +181,15 @@
         el.style.display = 'block';
     };
 
+    // The section goes as its window turns to another place (openManage), and "Bind a Slot" with it:
+    // both are about the toolhead it showed.
+    window.clearQuickSwapSection = () => {
+        currentLoc = null;
+        window.closeBindSlotPicker();
+        const section = document.getElementById('manage-quickswap-section');
+        if (section) section.style.display = 'none';
+    };
+
     const renderQuickSwapSection = (loc, opts = {}) => {
         const silent = !!(opts && opts.silent);
         const section = document.getElementById('manage-quickswap-section');
@@ -188,14 +197,7 @@
 
         const isToolhead = window.isToolheadType(loc.Type);
         const isPrinter = loc.Type === PRINTER_TYPE;
-        // "Bind a Slot" is about the toolhead it was opened for: it goes with that one's window.
-        if (!currentLoc || currentLoc.LocationID !== loc.LocationID) window.closeBindSlotPicker();
-
-        if (!isToolhead && !isPrinter) {
-            section.style.display = 'none';
-            currentLoc = null;
-            return;
-        }
+        if (!isToolhead && !isPrinter) { window.clearQuickSwapSection(); return; }
         currentLoc = loc;
         section.style.display = 'block';
         const grid = document.getElementById('quickswap-grid');
@@ -265,7 +267,6 @@
                         if (silent && grid.innerHTML !== '') { grid.innerHTML = ''; _lastQsHtml = ''; }
                         return;
                     }
-                    empty.style.display = 'none';
 
                     // Fetch live contents for each unique source box so the
                     // button can show WHAT spool is currently sitting in that
@@ -298,8 +299,8 @@
                             const readOk = !!(body && body.read_ok === true
                                 && body.contents && typeof body.contents === 'object');
                             // A heartbeat refresh that couldn't read keeps the
-                            // tiles drawn last instead of flipping them all, or
-                            // waits for the window's own answer.
+                            // tiles or the words drawn last instead of flipping
+                            // them all, or waits for the window's own answer.
                             if (!readOk && silent) return null;
                             if (!readOk) uniqueBoxes.forEach(b => unreadable.add(b));
                             return uniqueBoxes.map(b => [b, readOk ? (body.contents[b] || []) : []]);
@@ -528,6 +529,7 @@
                         }
 
                         _qsDrawn = mine;
+                        empty.style.display = 'none';
                         // Non-silent always commits (preserves the open path).
                         // Silent commits only when the content actually changed,
                         // so an unchanged heartbeat tick is a no-op (no flicker), and
@@ -1681,7 +1683,8 @@
         });
     };
 
-    const _pickerFilter = (q) => {
+    // The highlight starts at the first slot, or stays on `at` wherever the list moved it.
+    const _pickerFilter = (q, at = null) => {
         const needle = (q || '').trim().toLowerCase();
         if (!needle) {
             _pickerState.filtered = _pickerState.slots.slice();
@@ -1693,18 +1696,33 @@
                 || (s.target && s.target.toLowerCase().includes(needle))
             );
         }
-        _pickerState.activeIdx = _pickerState.filtered.length ? 0 : -1;
+        const still = at ? _pickerState.filtered.findIndex(s => s.box === at.box && s.slot === at.slot) : -1;
+        _pickerState.activeIdx = still >= 0 ? still : _pickerState.filtered.length ? 0 : -1;
         _renderPickerList();
     };
+    const _pickerArrow = (by) => {
+        const n = _pickerState.filtered.length;
+        _pickerState.activeIdx = (_pickerState.activeIdx + by + n) % n;
+        _renderPickerList();
+        const lit = document.querySelector('#fcc-bind-picker-list .kb-active');
+        if (lit && lit.scrollIntoView) lit.scrollIntoView({ block: 'nearest' });
+    };
 
-    // Every box's slots, or why FCC can't list them, in the picker. Read as it opens, and again
-    // so a slot linked or unlinked shows at once.
-    const _refreshPickerListing = () => {
+    // Every box's slots, or why FCC can't list them, in the picker. Read as it opens, and again so an
+    // unlinked slot shows at once: that moves the list, and the highlight stays on its slot (`keep`).
+    // An answer older than the slots on screen draws nothing: an Enter linked what it put under the
+    // highlight.
+    let _pickerReads = 0, _pickerDrawn = 0;
+    const _refreshPickerListing = (keep = false) => {
         const search = document.getElementById('fcc-bind-picker-search');
+        const mine = ++_pickerReads;
         return window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
+            if (mine < _pickerDrawn) return;
+            if (!why) _pickerDrawn = mine;
+            const at = keep ? _pickerState.filtered[_pickerState.activeIdx] : null;
             _pickerState.slots = why ? [] : body.slots || [];
             _pickerState.why = why;
-            _pickerFilter(search ? search.value : '');
+            _pickerFilter(search ? search.value : '', at);
         });
     };
 
@@ -1718,6 +1736,7 @@
             showToast(`✓ ${pick.box} slot ${pick.slot} already feeds ${th}`, 'info', 3000);
             return;
         }
+        const asked = _pickerAsked;      // answered late, it closes no list opened since
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1736,7 +1755,7 @@
                     const warnTxt = warn ? ` ⚠️ ${warn} warning(s) — see log` : '';
                     showToast(`🔗 ${pick.box} slot ${pick.slot} → ${th}${overwriteNote}${warnTxt}`,
                         warn ? 'warning' : 'success', warn ? 8000 : 4000);
-                    window.closeBindSlotPicker();
+                    if (asked === _pickerAsked) window.closeBindSlotPicker();
                     if (window.refreshManageView && currentLoc) {
                         window.refreshManageView(currentLoc.LocationID);
                     }
@@ -1777,7 +1796,7 @@
                         'success', 2500);
                     // Keep the picker open and refresh its listing so the
                     // now-unbound slot jumps to the top.
-                    _refreshPickerListing();
+                    _refreshPickerListing(true);
                     // Also refresh the Quick-Swap grid behind us since that
                     // slot no longer appears there.
                     if (window.renderQuickSwapSection && currentLoc) {
@@ -1893,12 +1912,10 @@
             if (!items.length || (quiet && window.fccQuietKey(e, quiet))) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                _pickerState.activeIdx = (_pickerState.activeIdx + 1) % items.length;
-                _renderPickerList();
+                _pickerArrow(1);
             } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                _pickerState.activeIdx = (_pickerState.activeIdx - 1 + items.length) % items.length;
-                _renderPickerList();
+                _pickerArrow(-1);
             } else if (e.key === 'Enter') {
                 e.preventDefault();
                 _pickerCommit();

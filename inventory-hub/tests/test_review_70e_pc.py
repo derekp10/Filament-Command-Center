@@ -334,8 +334,13 @@ def test_a_helper_whose_settings_were_damaged_while_it_ran_is_replaced(pc):  # n
     code, said = pc.set_up(printer)
     assert code == 0 and pc.asked() == [], "its own folder's helper: nothing to ask"
     assert len(pc.running()) == 1 and pc.running().keys() != ran.keys()
-    _until(lambda: _row()["seen_at"])
-    assert not [l for l in pc.log() if "doesn't know this helper" in l]
+
+    def said_since():      # by the helper that runs now: the one before may ask once more, and be refused, as it goes
+        log = pc.log()
+        return log[max(i for i, l in enumerate(log) if l.startswith("Started. ")) + 1:]
+
+    _until(said_since)
+    assert not [l for l in said_since() if "doesn't know this helper" in l]
 
 
 def test_the_helper_that_starts_at_log_in_counts_too(pc):  # noqa: F811

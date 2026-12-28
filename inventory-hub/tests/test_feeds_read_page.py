@@ -353,6 +353,35 @@ def test_a_heartbeat_that_finds_the_same_slots_leaves_their_tiles_be(heads):
     assert page.locator("#quickswap-grid [data-same]").count() == 1
 
 
+@pytest.mark.parametrize("first", [UNREAD, {"body": {"toolheads": {}, "printer_pool": []}}], ids=["why they couldn't be read", "none are bound"])
+def test_a_heartbeat_that_couldnt_read_the_spools_keeps_the_sections_words(heads, first):
+    """It read the slots by then, not what is in them: the words went, and nothing came for as long as
+    Spoolman was down, 🔗 Link a slot… gone with them."""
+    page = heads
+    said = _head(page, "RCOI-1", **{"/api/machine/": first})
+    assert said["says"] and not said["slots"]
+    _draw(page, True, **{"/api/get_contents?ids": {"body": {"read_ok": False, "contents": {}}}})
+    assert page.evaluate(QUICKSWAP) == said
+    _draw(page, True, **_holds(57))
+    assert (page.evaluate(DRAWN), page.evaluate(QUICKSWAP)["says"]) == (["57"], "")
+
+
+@pytest.mark.parametrize("answer", ["held", "no answer"])
+def test_a_toolheads_slots_go_as_the_window_turns_to_another_place(heads, answer):
+    """They stayed under the next one's name while it was read, and for good when FCC didn't answer."""
+    page = heads
+    _head(page, "RCOI-1", **_holds(57))
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, "/api/get_contents": {"body": [], "held": "it"} if answer == "held" else answer})
+    page.evaluate("(b) => window.openManage(b)", BOX)
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => document.getElementById('manage-loc-id').value") == BOX
+    assert not page.locator("#manage-quickswap-section").is_visible()
+    page.evaluate("() => document.dispatchEvent(new CustomEvent('inventory:buffer-updated'))")      # nor drawn again by a scan
+    page.wait_for_timeout(60)
+    assert not page.locator("#manage-quickswap-section").is_visible()
+    assert _head(page, "RCOI-1", **_holds(57))["says"] == "" and page.evaluate(DRAWN) == ["57"]
+
+
 @pytest.mark.parametrize("late", ["the window's own", "a heartbeat's"])
 def test_the_tile_the_keyboard_is_on_keeps_it(heads, late):
     """An answer asked for before the arrows were used drew the grid again under them."""
@@ -509,7 +538,7 @@ def test_a_double_shift_delete_unlinks_one_slot(heads, second):
     assert page.evaluate("() => window.__sent") == [one, ["PUT", "/api/dryer_box/Bin%202/bindings/3", {"target": None}]]
 
 
-@pytest.mark.parametrize("then", ["closed", "another one's window", "a dryer box's window"])
+@pytest.mark.parametrize("then", ["closed", "another one's window", "a dryer box's window", "a dryer box's, not read yet"])
 def test_the_list_of_slots_comes_up_only_in_the_window_it_was_asked_in(heads, then):
     """Answered once that had gone, it stood open in the next one, linking slots to the toolhead before."""
     page = heads
@@ -520,13 +549,21 @@ def test_the_list_of_slots_comes_up_only_in_the_window_it_was_asked_in(heads, th
     if then == "closed":                                     # and the same one opened again
         page.evaluate("() => { modals.manageModal.hide = () => {}; window.closeManage(); window.closeBindSlotPicker(); }")
         _head(page, "RCOI-2")
+    elif then == "a dryer box's, not read yet":
+        page.evaluate("(a) => { window.__answers = a; }", {**GOOD, "/api/get_contents": {"body": [], "held": "it"}})
+        page.evaluate("(b) => { window.openManage(b); window.__let.list(); }", BOX)
+        page.wait_for_timeout(60)
+        assert not page.locator("#fcc-bind-picker-overlay").is_visible()
+        assert page.evaluate("() => document.activeElement.id") != "fcc-bind-picker-search"
+        page.evaluate("() => window.__let.it()")
+        page.wait_for_timeout(60)
     elif then == "a dryer box's window":
         _open(page, BOX)
     else:
         _head(page, "RCOI-1")
     page.evaluate("() => window.__let.list()")
     page.wait_for_timeout(60)
-    if then == "a dryer box's window":
+    if then.startswith("a dryer box's"):
         _head(page, "RCOI-1")
     assert not page.locator("#fcc-bind-picker-overlay").is_visible()
     page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, **listed})
@@ -534,6 +571,120 @@ def test_the_list_of_slots_comes_up_only_in_the_window_it_was_asked_in(heads, th
     _open(page, BOX)                                         # and one that is up goes with its window
     _head(page, "RCOI-1")
     assert not page.locator("#fcc-bind-picker-overlay").is_visible()
+
+
+LIT = "() => { const r = document.querySelector('.fcc-bind-picker-item.kb-active'); return r ? r.innerText.match(/slot (\\w+)/)[1] : null; }"
+
+
+@pytest.mark.parametrize("older", ["held", "never"], ids=["its slots", "that FCC didn't answer"])
+def test_an_older_list_of_slots_is_never_drawn_over_a_newer_one(heads, older):
+    """Asked for twice, the first answered last: the highlight went back to the first slot, which an
+    Enter then linked, or "FCC didn't answer" stood where the slots had been."""
+    page = heads
+    listed = _listed(("1", None), ("2", None), ("3", None))
+    _head(page, "RCOI-2", **listed)
+    late = "never" if older == "never" else {**_listed(("1", None))["/api/dryer_boxes/slots"], "held": "list"}
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": late})
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, **listed})
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.evaluate("() => { if (window.__let.list) window.__let.list(); }")
+    page.wait_for_timeout(200)
+    assert (page.evaluate(LIT), page.locator(".fcc-bind-picker-item").count()) == ("3", 3)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == [["PUT", "/api/dryer_box/Bin%202/bindings/3", {"target": "RCOI-2"}]]
+
+
+def test_an_older_list_of_slots_is_better_than_why_a_newer_one_couldnt_be_read(heads):
+    page = heads
+    listed = _listed(("1", None), ("2", None))
+    _head(page, "RCOI-2", **listed)
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }",
+                  {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": {**listed["/api/dryer_boxes/slots"], "held": "list"}})
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": UNREAD})
+    page.locator("#fcc-bind-picker-list", has_text="⚠️").wait_for()
+    page.evaluate("() => window.__let.list()")
+    page.wait_for_timeout(60)
+    assert page.locator(".fcc-bind-picker-item").count() == 2 and page.evaluate(LIT) == "1"
+
+
+@pytest.mark.parametrize("move, lit", [([], "4"), (["ArrowDown"], "3")], ids=["the one unlinked", "the next one"])
+def test_the_highlight_stays_on_its_slot_when_an_unlinked_one_moves_the_list(heads, move, lit):
+    """It went back to the first slot, under a person's arrows too, and an Enter linked that one."""
+    page = heads
+    others = [{"box": OTHER, "slot": n, "target": None} for n in ("3", "4")]      # listed before it, slots of the same names
+    first = _listed(("1", None), ("2", "XL-1"), ("4", "XL-1"), ("3", "XL-2"))
+    first["/api/dryer_boxes/slots"]["body"]["slots"][:0] = others
+    _head(page, "RCOI-2", **first)
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    for _ in range(4):
+        page.keyboard.press("ArrowDown")
+    assert page.evaluate(LIT) == "4"
+    moved = _listed(("1", None), ("4", None), ("2", "XL-1"), ("3", "XL-2"))
+    moved["/api/dryer_boxes/slots"]["body"]["slots"][:0] = others
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": {**moved["/api/dryer_boxes/slots"], "held": "list"}})
+    page.keyboard.press("Shift+Delete")
+    page.wait_for_function("() => !!window.__let.list")
+    for k in move:
+        page.keyboard.press(k)
+    page.evaluate("() => window.__let.list()")
+    page.wait_for_timeout(60)
+    assert page.evaluate(LIT) == lit
+    assert page.evaluate("() => window.__sent.splice(0)") == [["PUT", "/api/dryer_box/Bin%202/bindings/4", {"target": None}]]
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == [["PUT", f"/api/dryer_box/Bin%202/bindings/{lit}", {"target": "RCOI-2"}]]
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }", {**GOOD, **FEEDS_IT, **moved})
+    page.wait_for_timeout(60)
+    assert page.locator(".fcc-bind-picker-item.kb-active").get_attribute("data-idx") == "0", "opened again, it starts at the first"
+
+
+def test_the_arrows_keep_the_lit_slot_in_sight(heads):
+    """More slots than the list has room for: the highlight went out of sight, and an Enter linked it."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(*[(str(n), None) for n in range(1, 41)]))
+    page.add_style_tag(content=PICKER_CSS + "#fcc-bind-picker-list { max-height: 200px !important; overflow-y: auto !important; }")
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    seen = """() => { const a = document.querySelector('.fcc-bind-picker-item.kb-active').getBoundingClientRect(),
+        b = document.getElementById('fcc-bind-picker-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }"""
+    for _ in range(12):
+        page.keyboard.press("ArrowDown")
+    assert page.evaluate(LIT) == "13" and page.evaluate(seen)
+    for _ in range(13):
+        page.keyboard.press("ArrowUp")
+    assert page.evaluate(LIT) == "40" and page.evaluate(seen), "from the first, up goes to the last"
+
+
+@pytest.mark.parametrize("next_list", ["up", "on its way"])
+def test_a_link_answered_late_closes_no_other_list(heads, next_list):
+    """Its answer closed whatever list was up by then: the next toolhead's, or one the person had just
+    asked for, whose button then seemed to do nothing."""
+    page = heads
+    listed = _listed(("1", None))
+    _head(page, "RCOI-2", **listed)
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.locator(".fcc-bind-picker-item").first.wait_for()
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, "PUT 1": {"body": {"slot_targets": {}, "warnings": []}, "held": "put"}})
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    held = {"held": "list"} if next_list == "on its way" else {}
+    _head(page, "RCOI-1", **{"/api/dryer_boxes/slots": {**listed["/api/dryer_boxes/slots"], **held}})
+    page.evaluate("() => window.openBindSlotPicker()")
+    page.wait_for_timeout(60)
+    page.evaluate("() => { window.__let.put(); }")
+    page.wait_for_timeout(60)
+    page.evaluate("() => { if (window.__let.list) window.__let.list(); }")
+    page.locator("#fcc-bind-picker-overlay").wait_for(state="visible", timeout=2000)
+    assert page.locator("#fcc-bind-picker-toolhead").inner_text() == "RCOI-1"
+    page.evaluate("(a) => { window.__answers = a; }", {**GOOD, **FEEDS_IT, **listed})      # its own answer closes it
+    page.wait_for_timeout(750)
+    page.locator("#fcc-bind-picker-search").focus()
+    page.keyboard.press("Enter")
+    page.locator("#fcc-bind-picker-overlay").wait_for(state="hidden", timeout=2000)
 
 
 @pytest.mark.parametrize("answer, says", [f[1:] for f in FAILURES[:3]], ids=[f[0] for f in FAILURES[:3]])

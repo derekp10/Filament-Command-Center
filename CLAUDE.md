@@ -2,7 +2,7 @@
 
 FCC keeps track of Derek's 3D-printer filament: which spool is where, what each print used, weights, labels, audits. A Flask backend (`inventory-hub/`), pages in plain JavaScript, Spoolman as the database of spools, PrusaLink to read the printers. A hobby project in a public repo.
 
-**This is the short file. The rules of each part of FCC are in `.claude/rules/`, one file a topic. Before you read or change a part's code, read its file, whole.** They hold Derek's decisions and bugs already paid for, and most of it can't be seen in the code. A helper (subagent) needs them too: name the files in its prompt. A new rule goes in its topic's file, in as few words as it takes, and the story behind it in `completed-archive.md`; only what holds everywhere goes here.
+**This is the short file. The rules of each part of FCC are in `.claude/rules/`, one file a topic. Before you read or change a part's code, read its file, whole.** Read each with the Read tool, one at a time: two in one `cat` are more than the Bash tool shows, and only the first 2 KB come back. They hold Derek's decisions and bugs already paid for, and most of it can't be seen in the code. A helper (subagent) needs them too: name the files in its prompt. A new rule goes in its topic's file, in as few words as it takes, and the story behind it in `completed-archive.md`; only what holds everywhere goes here.
 
 ## Working on it? Read this first
 

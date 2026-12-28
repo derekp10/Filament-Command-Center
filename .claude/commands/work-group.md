@@ -16,7 +16,7 @@ description: Start working on a batched task group. Usage: /project:work-group <
 
 **Step 3: Understand Scope**
 * Read the specific group's task file from `docs/agent_docs/tasks/` (e.g., `docs/agent_docs/tasks/01-weight-unification.md`).
-* Read the rules files the task file names (`.claude/rules/`), and those CLAUDE.md's table gives for the code it touches, each whole, before the code.
+* Read the rules files the task file names (`.claude/rules/`), and those CLAUDE.md's table gives for the code it touches, each whole and with the Read tool, before the code.
 * Read any files listed in the "Files to Touch" section to understand current state.
 * Present a brief implementation plan to Zellyn before writing any code.
 * *Pause and wait for approval.*
