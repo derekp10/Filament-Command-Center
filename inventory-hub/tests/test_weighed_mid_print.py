@@ -431,6 +431,32 @@ def test_one_weighed_after_the_print_is_the_older_rules(printing):
     assert p.used(243) == 175.32 and p.rest["shortfall_prefill"] == {"6": 0.0}
 
 
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+def test_one_weighed_again_after_the_print_with_the_same_reading(p, end):
+    """#231 had printed its 9.2 g when it was weighed, and is weighed once more before the file comes.
+    Its record didn't change, so FCC took no notice, and charged them on top of the scale."""
+    p.spool(42)["used_weight"] = 100.0
+    p.usage = {4: 84.28, 6: 75.32, 7: 9.2} if end == "FINISHED" else {4: 58.0, 6: 52.7, 7: 9.2}
+    p.at("13:00").tick("PRINTING", 0.0).at("13:19").tick("PRINTING", 0.42)
+    p.at("13:20").weigh(231, 890.8)
+    p.no_file = True
+    p.at("14:00").tick("PRINTING", 0.70)
+    p.at("15:00").tick(end, 1.0 if end == "FINISHED" else 0.70)
+    p.at("15:05").weigh(231, 890.8)
+    p.no_file = False
+    p.at("15:10").tick("IDLE", 0.0)
+    print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    words = ("#231 on RCOI-8 was weighed on Quick-Weigh at 15:05, after this print ended (at 15:00), so the scale "
+             "already counted its 9.20 g")
+    if end == "FINISHED":
+        assert (p.used(231), p.used(42), p.card) == (109.2, 184.28, None)
+        assert p.rest["shortfall_prefill"] == {"7": 0.0} and p.rest["shortfall_causes"]["7"]["words"] == words
+        return
+    row = _row(p, 231)
+    assert (row["prefill"], row["weighed"]["known_order"], row["weighed"]["words"]) == (0.0, True, words), row
+    assert not [r for r in p.card["spools"] if r["sid"] != 231 and r.get("weighed")]
+
+
 def test_another_prints_charge_meanwhile_is_no_weighing(printing):
     p = printing.at("13:20").tick("PRINTING", 0.42)
     p.spool(243)["used_weight"] += 20.0
