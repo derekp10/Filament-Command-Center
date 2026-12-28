@@ -308,3 +308,24 @@ def test_two_slots_of_one_box_saved_together_are_both_saved(client, locs, log, m
     two.join()
     kept = next(r for r in json.loads(locs.read_text(encoding="utf-8")) if r["LocationID"] == "LR-MDB-1")["extra"]["slot_targets"]
     assert (kept, answers) == ({}, {"1": {"2": "XL-2"}, "2": {}})
+
+
+def test_a_one_slot_save_holds_up_no_other_while_its_request_comes_in(client, locs, log):
+    """One whose phone lost its Wi-Fi half-way would have held every save of a location."""
+    import io
+    import threading
+    free = []
+
+    class Body(io.BytesIO):
+        def readinto(self, b):
+            def other():
+                free.append(locations_db._WRITE_LOCK.acquire(timeout=0.5))
+                if free[-1]:
+                    locations_db._WRITE_LOCK.release()
+            t = threading.Thread(target=other)
+            t.start()
+            t.join()
+            return super().readinto(b)
+    r = client.put("/api/dryer_box/LR-MDB-1/bindings/2", input_stream=Body(b'{"target": "XL-2"}'), content_type="application/json")
+    assert (r.status_code, r.get_json()["slot_targets"]) == (200, {"1": "XL-1", "2": "XL-2"})
+    assert free and all(free)
