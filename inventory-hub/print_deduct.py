@@ -7244,8 +7244,7 @@ def _say_uncharged(printer, rec, shortfall, residue_card=None, clamped=0.0):
         state.logger.debug(f"uncharged heads unnamed for {printer}: {e}")
         parts = []
     if not parts:
-        if residue_card is None:
-            state.add_log_entry(plain, "WARNING", "ffaa00")
+        state.add_log_entry(plain, "WARNING", "ffaa00")
         return
     clauses = []
     if said > 0.05:
@@ -8021,6 +8020,13 @@ def api_cancel_deduct_confirm():
             left = (_weighed_lines_left(rec, rec.get("unresolved_usage") or {})
                     + _weighed_rows_left(rows, {}, {}) + taken_off)
             _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of'), left, rec.get('spool_names'))
+            if requested_total is not None:
+                # What earlier Applies of this card left to no spool, too.
+                gone = {str(l.get("sid")) for l in left}
+                _say_uncharged(printer, dict(rec, unresolved_usage={}, rows_short=[
+                    e for e in rec.get("rows_short") or [] if str(e.get("sid")) not in gone]),
+                    float(requested_total) - float(rec.get("applied_g") or 0) - float(rec.get("weighed_left_g") or 0)
+                    - _left_in_ask(left, requested_keys), clamped=rec.get("clamped_g"))
             return jsonify({"status": "confirmed", "applied": [], "settled_held": True,
                             "shortfall_g": round(float(rec.get('total_grams') or 0), 2),
                             "left_weighed": left,
@@ -8450,6 +8456,7 @@ def api_cancel_deduct_confirm():
                 retry_rec["requested_keys"] = requested_keys
             else:
                 retry_rec.pop("requested_keys", None)
+            _keep_in_ask(retry_rec, rows=leftover.values())
             if left_now:
                 _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, left_now, names)
                 # What of them the ask counts is carried, for the retry's uncharged line;
@@ -8464,13 +8471,17 @@ def api_cancel_deduct_confirm():
             if applied:
                 for key in ("asks_because", "asks_unanswered"):     # Group 72: it was asked, and answered
                     retry_rec.pop(key, None)
-            done = dict(rec, spools=[r for r in rec.get("spools", []) if r["sid"] not in failed_sids])
+            # A write that failed was for what its spool had left: the rest of its row waits with the others' rest.
+            tried = [{"sid": s, "grams": a[1] - a[0]} for s, a in attempts.items() if a is not None]
+            waits_whole = set(failed_sids) - {a["sid"] for a in tried}
+            done = dict(rec, spools=[r for r in rec.get("spools", []) if r["sid"] not in waits_whole])
             if rec.get("kind") == "shortfall":
                 # 43.2 — what the rows that did apply couldn't take stays on the
                 # card as lines, beside the rows still to retry; the card's total
                 # and revision follow (it changed).
-                left, drained = _card_leftover(done, applied, asked)
+                left, drained = _card_leftover(done, applied + tried, asked)
                 retry_rec["unresolved_usage"] = left
+                _keep_in_ask(retry_rec, lines=left)
                 # Fix review 5 (VS2): a weighed line this Apply left unposted (its box at 0)
                 # stays at 0, as a held row does (US6).
                 retry_rec["shortfall_prefill"] = _weighed_lines_at_0(rec, left)
@@ -8487,7 +8498,7 @@ def api_cancel_deduct_confirm():
                 if carried > 0.005:
                     retry_rec["clamped_g"] = carried
                 left, drained = _with_earlier_rest(
-                    rec, *_card_leftover(dict(done, unresolved_usage={}), applied, asked),
+                    rec, *_card_leftover(dict(done, unresolved_usage={}), applied + tried, asked),
                     over=_typed_over(rows_over, data.get('charges'), failed_sids))
                 if left:
                     retry_rec["left_by_head"] = {line: {"grams": g, "spools": drained.get(line) or []}
@@ -8575,6 +8586,7 @@ def api_cancel_deduct_confirm():
                     kept["requested_keys"] = requested_keys
                 else:
                     kept.pop("requested_keys", None)
+            _keep_in_ask(kept, lines=left)
             _note_drained(kept, drained)
             waits = {_row_key(r.get("position"), r.get("sid")) for r in held_kept}
             taken_off = [l for l in taken_off if _row_key(l.get("line"), l.get("sid")) not in waits]
@@ -8835,6 +8847,15 @@ def _weighed_rows_left(weighed_rows, rec_rows, asked, charged_rows=None):
             entry["left"] = True               # Group 72: weighed after it came off, or at a stop
         out.append(entry)
     return out
+
+
+def _keep_in_ask(card, lines=(), rows=()):
+    """What waits on a card is still in its ask (`requested_keys`): a line a spool couldn't take all of, for any
+    spool picked for it now, and a row an Apply sent to another spool. Their grams left on purpose later were
+    said a second time, as charged to no spool."""
+    if card.get("requested_keys") is not None:
+        card["requested_keys"] = sorted({*card["requested_keys"], *(f"{_norm_pos(l)}:*" for l in lines),
+                                         *(f"{_norm_pos(r.get('position'))}:{r.get('sid')}" for r in rows)})
 
 
 def _row_key(line, sid):
