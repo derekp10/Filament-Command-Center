@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-35-config-cluster`
 **Estimated effort:** SMALL–MEDIUM (~5–8 hrs). Renderer refactor ~1–2h · backend map type ~1–2h · per-printer renderer ~2h · Phase-5 co-location ~1–2h · tests ~1h.
 **Risk:** **LOW–MEDIUM.** No prod data migration, no safety-critical matchers. Main hazards: the schema type + renderer must land together (else silent dict-stringify corruption), and the exact-equality config verify needs deterministic coercion. Phase-5 co-location is UI-only.
+**Rules to read first** (`.claude/rules/`): `look-and-text.md`, `print-charges.md`, `modules.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: 📋 TODO — SCOPED + DECISIONS LOCKED 2026-07-07.** Graduated from the epic planning sprint ([planning-sprint-epic-grouping.md](planning-sprint-epic-grouping.md)). Full phased plan + reuse map + risks live in **[config-cluster-plan.md](config-cluster-plan.md)** — this file is the orchestration brief.
 >

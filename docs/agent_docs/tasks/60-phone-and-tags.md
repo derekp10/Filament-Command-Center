@@ -3,6 +3,7 @@
 **Branch name (when started):** one branch per milestone, e.g. `feature/group-60-phone-view-mockup`, `feature/group-60-openprinttag-read`.
 **Estimated effort:** LARGE / multi-session (an epic). The step 3 plan sized its phone milestone at 3–5 sessions after the shared core (another 3–4); tags, the scale and colours add their own. Past estimates ran about 30% low.
 **Risk:** **MEDIUM–HIGH, mostly design risk.** A second view must not drift from Classic's move rules; tags and the scale write weights; the HTTPS setup touches Derek's network (on-network, no open ports).
+**Rules to read first** (`.claude/rules/`): `look-and-text.md`, `keys-scanner-and-help.md`, `moves.md`, `weight-boxes.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **🔄 2026-11-16 (`/refresh-groups`):** seven phone-view notes from other groups added as 60.2 inputs, and the Low stock icons as a 60.1 (themes) input; see the items table.
 >

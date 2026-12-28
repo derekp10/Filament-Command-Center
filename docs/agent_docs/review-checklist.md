@@ -77,7 +77,7 @@ A scan is keys followed by an Enter. Check each of these against every key handl
 - Call collaborators module-qualified. Patch a private helper on its defining module.
 - The container runs Python 3.11: no 3.12+ syntax.
 - New modules stay flat. Update `tests/test_route_table_pin.py` deliberately.
-- The write-surface table in CLAUDE.md lists every write path.
+- `grep -n "^## Writes:" .claude/rules/*.md` lists every write path.
 
 ## 10. A program on a person's PC
 From the review of Group 70e (the label helper and its set-up, 2026-12-25: 32 findings).
