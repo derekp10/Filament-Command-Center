@@ -1881,11 +1881,13 @@ def _start_used(spools, at):
 def _began_with(entry):
     """For the end of a print: when it began, as far as a weighing is concerned (`still_at`), and
     what each head's spool had used then ({at, used: `start_used`, `loaded`}), so a weight that
-    changed on a head since is found. None for one FCC has no start of."""
+    changed on a head since is found; and `over`, now: a weighing from here on came after the
+    print, whether FCC can read its heads or not. None for one FCC has no start of."""
     if entry.get('start_at') is None:
         return None
     at = entry['start_at'] if 'start_unseen' in entry else entry.get('still_at', entry['start_at'])
-    return {'at': at, 'used': dict(entry.get('start_used') or {}), 'loaded': dict(entry.get('loaded') or {})}
+    return {'at': at, 'used': dict(entry.get('start_used') or {}), 'loaded': dict(entry.get('loaded') or {}),
+            'over': time.time()}
 
 
 def _weighed_at(stop, sid):

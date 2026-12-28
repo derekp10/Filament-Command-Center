@@ -559,7 +559,8 @@ def test_another_prints_charge_meanwhile_is_no_weighing(printing):
 
 def _apply(p, grams=None):
     """Apply the card that asks as it stands: its rows as filled in, #243 picked for RCOI-7's line
-    (`grams` typed there, or on #243's own row), and what FCC answered."""
+    (`grams` typed there, or on #243's own row), and what FCC answered. As the page does, a row at 0 g is left
+    out, and a card with nothing else is settled."""
     card = p.card or p.rest
     lines = (card["usage_map"] if card.get("kind") == "no_spool" else card.get("unresolved_usage")) or {}
     typed = lambda sid, g: grams if sid == 243 and grams is not None else g  # noqa: E731
@@ -567,9 +568,11 @@ def _apply(p, grams=None):
                 "grams": typed(r["sid"], r.get("prefill", r["grams"]))} for r in card["spools"]]
     charges += [{"row": None, "sid": sid, "position": int(pos), "grams": typed(sid, lines[pos])}
                 for pos, sid in (("4", 42), ("6", 243), ("7", 231)) if pos in lines]
+    charges = [c for c in charges if c["grams"] > 0]
+    sent = ({"charges": charges, "set_totals": lines} if charges else
+            {"charges": [], "settle_held": True} if card.get("kind") == "shortfall" else {"updates": {}})
     return app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
-        "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "charges": charges,
-        "set_totals": lines}).get_json()
+        "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), **sent}).get_json()
 
 
 def _ask(p, monkeypatch, why, end):
@@ -889,6 +892,44 @@ def test_one_picked_on_a_card_made_while_spoolman_was_silent(printing, monkeypat
                      "of this print's 52.70 g the scale counted")
     out = _apply(p.at("15:12"), 20.0)
     assert p.used(243) == 172.7 and p.card is None, out
+
+
+@pytest.mark.parametrize("weighed", ["after the end", "during the print"])
+@pytest.mark.parametrize("head", ["on it still", "taken off"])
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+def test_one_weighed_after_an_end_whose_toolheads_were_read_late(printing, monkeypatch, end, head, weighed):
+    """FCC saw the print end at 15:00, couldn't read its toolheads, and had its file at 15:30. #243, weighed at
+    15:10, was said to be weighed during the print, and all of its grams were filled in."""
+    p, line = printing.at("14:00"), 75.32 if end == "FINISHED" else 52.7
+    if weighed == "during the print":
+        p.weigh(243, 847.3)
+    if head == "taken off":
+        p.put(243, "CR-CT-2-R1")
+    p.no_file = True
+    if end == "STOPPED":
+        p.usage = {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("14:59").tick("PRINTING", 0.99 if end == "FINISHED" else 0.70)
+    silent = _silent(p, monkeypatch)
+    p.at("15:00").tick(end, 1.0 if end == "FINISHED" else 0.70)
+    silent[0] = False
+    if weighed == "after the end":
+        p.at("15:10").weigh(243, 847.3)
+    p.no_file = False
+    p.at("15:30").tick("IDLE", 0.0)
+    print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    if head == "taken off":
+        assert _apply(p.at("15:40"))["held"] and p.used(243) == 152.7
+    card = p.card or p.rest
+    said = {r["sid"]: (r["prefill"], r["weighed"]["words"]) for r in card["spools"] if r.get("weighed")} or {
+        243: (card["shortfall_prefill"]["6"], card["shortfall_causes"]["6"]["words"])}
+    if weighed == "during the print":
+        assert said[243][0] == line and said[243][1].startswith("#243 was weighed on Quick-Weigh at 14:00, "), said
+        assert "after this print ended" not in str(card)
+        return
+    assert said == {243: (0.0, "#243 on RCOI-7 was weighed on Quick-Weigh at 15:10, after this print ended, so the "
+                               f"scale already counted its {line:.2f} g")}
+    out = _apply(p.at("15:42"), 0.0)
+    assert p.used(243) == 152.7 and p.card is None and p.rest is None and not out.get("held"), out
 
 
 @pytest.mark.parametrize("weighed", ["at a stop", None])

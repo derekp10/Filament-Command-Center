@@ -1404,10 +1404,10 @@ def _on_since(began, swap_log=None, start_spools=None):
     whether one picked by hand was weighed since (_held_midway). {"any": when the print began}, and
     {"<position>:<sid>": when it went on} where FCC knows better: an answered change put it there, and it
     wasn't on that head before (no word on a head the print's start doesn't name). `used` is {sid: [what it
-    had used, when FCC read that]}, FCC's first read of each spool of the print. None when FCC kept nothing
-    of the print's start (`began`, print_monitor._began_with)."""
+    had used, when FCC read that]}, FCC's first read of each spool of the print; `over`, when FCC had seen the
+    print end. None when FCC kept nothing of the print's start (`began`, print_monitor._began_with)."""
     try:
-        out = {"any": float(began["at"])}
+        out = {"any": float(began["at"]), **({"over": float(began["over"])} if began.get("over") is not None else {})}
     except (TypeError, ValueError, KeyError):
         return None
     try:
@@ -1429,7 +1429,7 @@ def _on_since(began, swap_log=None, start_spools=None):
                     out[f"{pos}:{sid}"] = at
                 been.add(sid)
     except (TypeError, ValueError, AttributeError, KeyError):
-        return {"any": out["any"]}          # a swap log FCC can't read says nothing of when
+        return {k: out[k] for k in ("any", "over") if k in out}     # a swap log FCC can't read says nothing of when
     return out
 
 
@@ -2320,9 +2320,14 @@ def _weighed_midway(unchanged, swap_log, began, end_at, start_spools=None):
     """{position: info} for each head that never changed (_unchanged_heads) whose spool FCC weighed,
     or whose weight changed, while it printed: FCC can't tell how much of its grams the scale
     counted. `info` is Decision 1's, marked `midway`. (One weighed at a stop FCC saw is no such
-    head: the print's end put a swap from it to itself there, print_monitor._swaps_at_end.)"""
+    head: the print's end put a swap from it to itself there, print_monitor._swaps_at_end.) With
+    no print-end read, one weighed after the print too, which is no doubt (_weighed_once_over)."""
     out = {}
     for pos, th, sid in unchanged:
+        info = _weighed_once_over(sid, th, (began or {}).get("over")) if end_at is None else None
+        if info is not None:
+            out.setdefault(pos, info)
+            continue
         stretch = _whole_print(swap_log, began, pos, sid, start_spools)
         used = (_spool_read(sid) or {}).get('used_weight') if stretch["on_used"] is not None else None
         if used is None:            # nothing to compare: a weighing FCC made itself still says so
@@ -2331,6 +2336,14 @@ def _weighed_midway(unchanged, swap_log, began, end_at, start_spools=None):
         if info is not None:
             out.setdefault(pos, dict(info, toolhead=th, midway=True))
     return out
+
+
+def _weighed_once_over(sid, toolhead, over, source=None):
+    """Decision 1's info for a spool FCC weighed after it saw its print end (`over`), of a print whose
+    toolheads it couldn't read then: the scale has all of it. Else None."""
+    stamp = weigh_stamps.weighed_after(sid, over) if over is not None else None
+    return {"sid": sid, "toolhead": toolhead, "then": None, "now": None, "ours": 0.0, "stamp": stamp,
+            "ended": None, "source": source} if stamp else None
 
 
 def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
@@ -3145,6 +3158,19 @@ def _held_at_apply(rec, row, sid, used_now, shown=None, picked=()):
     own = _seen_mark(rec, row)
     mark = own or (shown if isinstance(shown, dict) else None)
 
+    def once_over():
+        # No print-end read, and FCC saw the print end all the same (_on_since).
+        if rec.get("end_at_s") is not None:
+            return None
+        info = _weighed_once_over(sid, _hold_head(rec, row, sid), (rec.get("on_since") or {}).get("over"))
+        try:
+            if info is None or mark is not None and mark.get("stamp_at") is not None and (
+                    info["stamp"]["at"] <= float(mark["stamp_at"]) + 0.001):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return dict(info, now=round(used_now, 2))
+
     def midway():
         here = _norm_pos(row.get("position"))
         marked = here if own else _norm_pos((mark or {}).get("position"))
@@ -3159,13 +3185,13 @@ def _held_at_apply(rec, row, sid, used_now, shown=None, picked=()):
     if then is not None and end_at is not None:
         info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"), same_too=True)
         if info is None:
-            return _held_unseen(rec, row, sid, used_now, mark) or midway()
+            return _held_unseen(rec, row, sid, used_now, mark) or once_over() or midway()
         if _shown_change(mark, info):
             return None
         return dict(info, toolhead=_hold_head(rec, row, sid))
     left = (rec.get("swap_left_at") or {}).get(str(sid))
     if left is None:
-        return _held_by_stamp(rec, row, sid, used_now, end_at, mark) or midway()
+        return once_over() or _held_by_stamp(rec, row, sid, used_now, end_at, mark) or midway()
     stamp = weigh_stamps.weighed_after(sid, left)
     if not stamp:
         # Group 65 fix review 5 (RZ3): weighed before FCC saw a park it first met the print at.
@@ -3737,6 +3763,13 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
                         "then": info.get("then"), "now": info.get("now"), "ours": info.get("ours"),
                         "stamp_at": (info.get("stamp") or {}).get("at")}
         r["prefill"] = 0.0 if info.get("stamp") else grams
+    # A card with no print-end read: FCC saw the print end all the same.
+    for r in rows or []:
+        info = _weighed_once_over(r.get('sid'), r.get('toolhead'), (began or {}).get("over")) if end_at is None else None
+        if info is not None:
+            r["weighed"] = {"words": _weighed_words(info, round(float(r.get('grams') or 0), 2)), "known_order": True,
+                            "stamp_at": info["stamp"].get("at")}
+            r["prefill"] = 0.0
     # Group 64 full review (OR2 / SP2): a row whose spool left its head at a swap
     # (`left_at`, _swap_left_at) and was weighed on FCC after that: the scale counted
     # its share. A change with no stamp can't be told (no read of it was kept then).
