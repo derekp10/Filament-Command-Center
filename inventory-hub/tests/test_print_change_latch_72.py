@@ -833,6 +833,99 @@ def test_each_answer_is_one_log_line_with_both_spools_named(run_out):
         "from there. FCC splits XL-1's grams there when the print ends.")
 
 
+def test_weighing_the_spool_that_ran_out_says_its_print_isnt_charged_yet(run_out, monkeypatch, tmp_path):
+    """The usual run-out: #42 goes on the scale while the print it fed still runs, so the
+    weighing is lighter than FCC expected and it isn't drift."""
+    import cancel_fetch_store
+    import cancel_review_store
+    import routes_inventory
+    monkeypatch.setattr(cancel_review_store, "_STORE_PATH", str(tmp_path / "pending.json"))
+    monkeypatch.setattr(cancel_fetch_store, "_STORE_PATH", str(tmp_path / "fetches.json"))
+    monkeypatch.setattr(routes_inventory.stock_report, "check_after_weight_change", lambda *a, **k: None)
+    pre = dict(_record(42, used=962.2, left=37.8), initial_weight=1000)
+    post = dict(_record(42, used=992.3, left=7.7), initial_weight=1000)
+    weigh = {"source": "quick_weigh", "mode": "net", "reading": 7.7, "tare": None, "tare_skipped": False}
+
+    def line():
+        run_out.log.clear()
+        routes_inventory._log_manual_weight_change(42, pre, post, weigh=weigh)
+        return run_out.log[0][1]
+    assert "isn't charged yet" not in line()       # still on XL-1, as before this group
+    run_out.load(0, 229)
+    assert line() == (
+        "⚖️ Weighed — Spool #42: 7.7 g left (empty spool taken off by hand). FCC expected 37.8 g: 30.1 g lighter. "
+        "Job 1142 on XL, which may have used this spool, isn't charged yet. (used 962.2g ➔ 992.3g)")
+
+
+# =========================================================================== #
+# The route the page answers through                                          #
+# =========================================================================== #
+
+@pytest.fixture
+def post(rig):
+    app_module.app.config["TESTING"] = True
+    client = app_module.app.test_client()
+
+    def _post(change, answer, **over):
+        body = {k: change[k] for k in ("printer", "job_id", "key", "toolhead")}
+        return client.post("/api/print_change", json=dict(body, answer=answer, **over))
+    return _post
+
+
+@pytest.mark.parametrize("answer", ["came_off", "out_of_date", "not_sure"])
+def test_the_route_records_each_answer_and_names_both_spools(run_out, post, answer):
+    change = run_out.load(0, 229)
+    out = post(change, answer)
+    data = out.get_json()
+    assert out.status_code == 200 and data["success"] is True and data["recorded"] == answer
+    assert "#42" in data["msg"] and {s["name"] for s in data["spools"].values()} == {"Acme PETG (White)"}
+    assert len(run_out.said("XL-1")) == 1
+
+
+@pytest.mark.parametrize("why,words", [
+    ("ended", "Job 1142 ended before your answer reached FCC, so its review asks about XL-1 if the print used it."),
+    ("answered", "XL-1's change was answered already, on another screen perhaps: that answer stands."),
+    ("stale", "FCC no longer waits for this answer: XL-1 changed again, or its move was undone.")])
+def test_the_route_says_why_an_answer_was_not_recorded(run_out, post, why, words):
+    change = run_out.load(0, 229)
+    if why == "ended":
+        print_monitor._PRINT_TRACKER["XL"] = {"state": "FINISHED"}
+    elif why == "answered":
+        run_out.answer(change, "out_of_date")
+    else:
+        run_out.load(0, 300)
+    run_out.log.clear()
+    out = post(change, "came_off")
+    assert out.status_code == 409
+    assert out.get_json() == {"success": False, "why": why, "msg": words}
+    assert run_out.log == [("WARNING", f"⚠️ {words}")]
+
+
+@pytest.mark.parametrize("over", [{"answer": "maybe"}, {"answer": None}, {"key": ""}, {"job_id": None}, {"printer": ""}])
+def test_the_route_refuses_an_answer_that_names_no_change(run_out, post, over):
+    change = run_out.load(0, 229)
+    before = json.dumps(run_out.latch, default=str)
+    run_out.log.clear()
+    out = post(change, **dict({"answer": "came_off"}, **over))
+    assert out.status_code == 400 and "nothing was recorded" in out.get_json()["msg"]
+    assert json.dumps(run_out.latch, default=str) == before and run_out.log == []
+
+
+@pytest.mark.parametrize("body", ["not json", "[]", "null"])
+def test_the_route_refuses_a_body_it_cant_read(post, body):
+    out = app_module.app.test_client().post("/api/print_change", data=body, content_type="application/json")
+    assert out.status_code == 400
+
+
+def test_a_page_cant_put_markup_in_the_log_through_the_route(run_out, post):
+    change = run_out.load(0, 229)
+    print_monitor._PRINT_TRACKER["XL"] = {"state": "FINISHED"}
+    run_out.log.clear()
+    post(change, "came_off", toolhead="<img src=x>")
+    ((_category, line),) = run_out.log
+    assert "<img" not in line and "&lt;img" in line
+
+
 def _words(line):
     return re.sub(r"<[^>]+>", "", line)
 

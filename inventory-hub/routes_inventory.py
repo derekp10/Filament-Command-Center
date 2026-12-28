@@ -1356,7 +1356,10 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
                 # Imported here: app.py imports print_deduct after this module, and an
                 # import at the top would load it (and register its routes) first.
                 import print_deduct  # type: ignore
-                unpaid = print_deduct.uncharged_print_for(spool_id)
+                import print_monitor  # type: ignore
+                # ... or, since Group 72, a print still running that it came off of.
+                unpaid = (print_deduct.uncharged_print_for(spool_id)
+                          or print_monitor.came_off_running_print(spool_id))
                 job = (f"job {html.escape(str((unpaid or {}).get('job_id')), quote=False)} on "
                        f"{html.escape(str((unpaid or {}).get('printer_name')), quote=False)}")
                 if unpaid and unpaid.get("sure", True):

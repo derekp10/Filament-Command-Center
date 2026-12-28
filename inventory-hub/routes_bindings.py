@@ -32,6 +32,7 @@ import spoolman_api  # type: ignore
 import logic  # type: ignore
 import prusalink_api  # type: ignore
 import placement  # type: ignore
+import print_monitor  # type: ignore  # Group 72: the running print a move's change is about
 
 from app_core import app
 
@@ -1619,6 +1620,28 @@ def api_quickswap():
         "toolhead": toolhead, "box": box, "slot": slot,
         "smart_move": move_result,
     }), 200
+
+
+@app.route('/api/print_change', methods=['POST'])
+def api_print_change():
+    """Group 72: the answer to the question FCC asks right after a move changed a spool in
+    the middle of a print (window.askPrintChange). Body {printer, job_id, key, toolhead,
+    answer}: the change as the move's `print_changes` named it, and "came_off",
+    "out_of_date" or "not_sure". Answers {success, recorded, msg, spools}, or 409
+    {success: false, why, msg} when nothing was recorded: the print ended, the change
+    has another answer, or its head changed again. Writes only FCC's own record of the
+    running print (print_monitor.answer_head_change), never Spoolman."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    printer, job_id, key, answer = (data.get(k) for k in ('printer', 'job_id', 'key', 'answer'))
+    if not printer or job_id in (None, '') or not key or answer not in print_monitor._CHANGE_ANSWERS:
+        return jsonify({"success": False, "why": "bad_request",
+                        "msg": "That answer didn't say which change it is about, so nothing was recorded."}), 400
+    out = print_monitor.answer_head_change(str(printer), job_id, key, answer, toolhead=data.get('toolhead'))
+    if not out['ok']:
+        state.add_log_entry(f"⚠️ {state.esc(out['msg'])}", "WARNING")
+        return jsonify({"success": False, "why": out['why'], "msg": out['msg']}), 409
+    return jsonify({"success": True, "recorded": out['recorded'], "msg": out['msg'], "spools": out['spools']})
 
 
 @app.route('/api/machine/<path:printer_name>/toolhead_slots', methods=['GET'])
