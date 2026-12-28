@@ -1865,7 +1865,8 @@
         search.value = '';
 
         _pickerShield();
-        // Nor does a double Enter's second press link the slot the list comes up with lit.
+        // Nor does a double Enter's second press link the slot the list comes up with lit, or a double
+        // Space's type into its search.
         const quiet = window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0;
         const asked = ++_pickerAsked;
         _refreshPickerListing().then(() => {
@@ -1889,7 +1890,7 @@
                 return;
             }
             const items = _pickerState.filtered;
-            if (!items.length || (e.key === 'Enter' && quiet && window.fccQuietKey(e, quiet))) return;
+            if (!items.length || (quiet && window.fccQuietKey(e, quiet))) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 _pickerState.activeIdx = (_pickerState.activeIdx + 1) % items.length;
