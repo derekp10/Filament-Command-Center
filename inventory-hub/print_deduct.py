@@ -2147,11 +2147,9 @@ def _stretch(seg, on, off):
     """One of _answered_plan's stretches, from its split segment and the swaps it runs between:
     `on` put its spool on the head (None at the print's start), `off` took it off (None at the
     print's end). A swap recorded with no moment gives none."""
-    def when(ev, *keys):
-        return next((float(ev[k]) for k in keys if ev.get(k) is not None), None) if ev else None
+    left_at = (off or {}).get('at')
     return {**{key: seg.get(key) for key in ('from', 'to', 'runout', 'grams')},
-            # A print never seen to go on after its stop: not before the scan, at that stop, that put it on.
-            "on_at": when(on, 'back_at', 'to_used_at', 'at'), "left_at": when(off, 'at'),
+            "on_at": _went_on_at(on), "left_at": None if left_at is None else float(left_at),
             "on_used": off.get('on_used') if off else (on or {}).get('to_used'),
             "on_used_at": off.get('on_used_at') if off else (on or {}).get('to_used_at'),
             **{key: (off or {}).get(was) for key, was in (
@@ -2170,8 +2168,9 @@ def _whole_print(swap_log):
 def _row_doubt(row, swap_log, end_at):
     """Why the scale may have counted a part of a card row's grams, for a row of a head split at
     its swaps, or of one that never changed: _cant_place's info about the first of its stretches
-    it can't place, else None. What FCC never saw is no doubt here: only a weighing, or a weight
-    that changed."""
+    it can't place, `counted` the grams of those the scale surely has (it was weighed after they
+    ended), else None. What FCC never saw is no doubt here: only a weighing, or a weight that
+    changed."""
     sid, stretches = str(row.get('sid')), []
     events = _swaps_by_position(swap_log).get(_norm_pos(row.get('position'))) or []
     for seg in row.get('segments') or []:
@@ -2188,7 +2187,8 @@ def _row_doubt(row, swap_log, end_at):
     for k, s in enumerate(stretches):
         info = _cant_place(row.get('sid'), row.get('toolhead') or "its head", s, used, end_at, stretches[k + 1:])
         if info is not None and not info.get("blind"):
-            return info
+            return dict(info, counted=round(sum(float(t["grams"] or 0) for t in stretches if t["left_at"] is not None
+                                                and weigh_stamps.weighed_after(sid, t["left_at"])), 2))
     return None
 
 
@@ -2665,13 +2665,19 @@ def _swap_left_unseen(swap_log):
     return out
 
 
+def _went_on_at(ev):
+    """When the print went on with the spool the swap `ev` put on (None: the print's start, or a
+    swap recorded with no moment). A print FCC never saw go on from that stop went on after the
+    scan that noted the swap there (Group 72), if at all; an event from before either had a
+    moment gives when the printer stopped (Group 64 fix review 2, CS1)."""
+    return next((float(ev[k]) for k in ('back_at', 'to_used_at', 'at') if ev.get(k) is not None), None) if ev else None
+
+
 def _swap_back_spans(swap_log):
     """Group 64 full review (FX5): {str(sid): [(left_at, back_at, back_cut)]} for each
     time a spool left its head at a recorded swap and went back on at a later one:
     when the printer stopped for the swap that took it off, when the print resumed
-    with it back on (the event's `back_at`, else, for an event recorded before it had
-    one, when the printer stopped for that swap: Group 64 fix review 2, CS1, a weighing
-    at that pause's prompt was missed), and where in the print the swap that put it
+    with it back on (_went_on_at), and where in the print the swap that put it
     back cuts (_swap_point). A swap with no moment (recorded before swaps had one)
     gives none."""
     out = {}
@@ -2682,11 +2688,9 @@ def _swap_back_spans(swap_log):
             if ev.get('at') is not None and ev.get('from_sid') is not None:
                 off[str(ev['from_sid'])] = float(ev['at'])
             back = str(ev.get('to_sid'))        # one put straight back on, too (Group 72)
-            on_again = ev.get('back_at') if ev.get('back_at') is not None else ev.get('at')
-            if ev.get('back_at') is None and ev.get('key'):
-                on_again = math.inf     # noted at a stop the print never went on from (Group 72)
+            on_again = _went_on_at(ev)
             if back in off and on_again is not None and _swap_point(ev) is not None:
-                out.setdefault(back, []).append((off.pop(back), float(on_again), _swap_point(ev)))
+                out.setdefault(back, []).append((off.pop(back), on_again, _swap_point(ev)))
             else:
                 off.pop(back, None)
     except (TypeError, ValueError):
@@ -2698,11 +2702,9 @@ def _back_weighed_words(info, grams, after):
     """Decision 1's words for a spool weighed on FCC while it was off its head between
     two swaps of the same print (Group 64 full review, FX5)."""
     stamp = info.get('stamp') or {}
-    back = (f"before it went back on (at {_clock(info['back'])})" if info.get('back') != math.inf
-            else "before the print could go on")
     return (f"#{info.get('sid')} left {info.get('toolhead') or 'its head'} at a swap (at {_clock(info.get('left'))}) "
-            f"and was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, {back}"
-            f": the scale already counted its {grams - after:.2f} g before that swap, "
+            f"and was weighed on {stamp.get('how')} at {_clock(stamp.get('at'))}, before it went back on (at "
+            f"{_clock(info.get('back'))}): the scale already counted its {grams - after:.2f} g before that swap, "
             f"so only the {after:.2f} g it printed after going back on is filled in")
 
 
@@ -3420,17 +3422,23 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
             continue
         for left_t, back_t, cut in reversed(spans):
             stamp = weigh_stamps.weighed_after(r.get('sid'), left_t)
-            if not stamp or float(stamp.get("at") or 0) > back_t:
+            if not stamp:
                 continue
             after = round(sum(float(s['grams']) for s in segs
                               if s.get('from') is not None and float(s['from']) >= cut - 1e-6), 2)
+            # Weighed after it went back on: the scale has it all if it printed nothing since (a
+            # print cancelled at that stop; Group 72), else FCC can't tell how much.
+            late = float(stamp.get("at") or 0) > back_t
+            if late and after > _WRITE_EPS:
+                continue
             grams = round(float(r.get('grams') or 0), 2)
             info = {"sid": r.get('sid'), "toolhead": r.get('toolhead'), "stamp": stamp, "left": left_t,
-                    "back": back_t}
+                    "ended": left_t, "back": back_t}
             # `back` (Group 64 fix review 2, CX4): the page words this mark as its own
             # kind; what it fills in is the stretch the scale didn't count, never 0 g.
-            r["weighed"] = {"words": _back_weighed_words(info, grams, after), "known_order": True, "left": True,
-                            "back": True, "stamp_at": stamp.get("at")}
+            r["weighed"] = {"words": _left_weighed_words(info, grams) if late
+                            else _back_weighed_words(info, grams, after), "known_order": True, "left": True,
+                            "back": not late, "stamp_at": stamp.get("at")}
             r["prefill"] = after
             break
     # Group 65 fix review 2 (AV3 / RE3): a row whose spool FCC weighed while it couldn't see
@@ -3453,9 +3461,12 @@ def _mark_weighed_rows(rows, heads, end_at, left_at=None, source=None, back_span
     for r in rows or []:
         info = _row_doubt(r, swap_log, end_at) if swap_log and not r.get("weighed") else None
         if info:
-            r["weighed"] = {"words": info["why"], "known_order": False, "during": True,
+            rest = round(float(r.get('grams') or 0) - info["counted"], 2)
+            before = (f": the scale counted the {info['counted']:.2f} g from before it came off, and FCC can't tell "
+                      f"how much of the other {rest:.2f} g, which are filled in" if info["counted"] else "")
+            r["weighed"] = {"words": info["why"] + before, "known_order": False, "during": True,
                             "stamp_at": info.get("stamp_at")}
-            r["prefill"] = round(float(r.get('grams') or 0), 2)
+            r["prefill"] = rest
     return rows
 
 

@@ -629,21 +629,26 @@ def _record_had(p, sid, used):
                 ev["on_used"] = used
 
 
-def _asks(p, why, shown=None):
-    """Nothing was charged, and the card and its line say why FCC still asks."""
+def _asks(p, why, shown=None, counted=0.0):
+    """Nothing was charged, and the card and its line say why FCC still asks. `counted`: the grams
+    of the marked spool the scale surely has, left out of its box."""
     assert p.card is not None and p.card["asks_because"] == why, p.card
     assert p.ledger is None and not p.said("auto-deducted")
     (line,) = p.said("still asks")
     assert _shown(line).endswith(" You answered at a change during this print, but FCC still asks: "
                                  f"{shown or _named(why)}."), line
-    # A spool whose weight is the reason has its row marked too, its grams filled in: the card
-    # said "Just Confirm" over a row that would count them twice.
+    # A spool whose weight is the reason has its row marked too, what the scale may not have filled
+    # in: the card said "Just Confirm" over a row that would count it twice.
     marked = {r["sid"]: r["weighed"] for r in p.card["spools"]
               if (r.get("weighed") or {}).get("during") or (r.get("weighed") or {}).get("unseen")}
     assert set(marked) == ({int(re.match(r"#(\d+)", why)[1])} if "weigh" in why else set()), marked
-    assert all(m["words"] == why for m in marked.values() if m.get("during")), marked
-    assert not any(m["known_order"] for m in marked.values())
-    assert all(r["prefill"] == r["grams"] for r in p.card["spools"] if r["sid"] in marked)
+    for r in (r for r in p.card["spools"] if r["sid"] in marked):
+        rest = round(r["grams"] - counted, 2)
+        assert r["prefill"] == rest and not r["weighed"]["known_order"], r
+        if r["weighed"].get("during"):
+            assert r["weighed"]["words"] == why + (
+                f": the scale counted the {counted:.2f} g from before it came off, and FCC can't tell how much of the "
+                f"other {rest:.2f} g, which are filled in" if counted else ""), r
     return p.card
 
 
@@ -771,7 +776,7 @@ def test_weighed_after_it_went_back_on(back_on):
     back_on.figures[0.80] = {4: 70.0, 6: 60.0, 7: 17.0}
     back_on.swap(300)
     back_on.at("14:12").tick("PRINTING", 0.80)
-    _asks(_finish(back_on), "#42 was weighed on Quick-Weigh at 14:00, after it went back on RCOI-5")
+    _asks(_finish(back_on), "#42 was weighed on Quick-Weigh at 14:00, after it went back on RCOI-5", counted=30.08)
 
 
 def test_a_spool_that_printed_on_two_heads(ran_out):
@@ -891,9 +896,46 @@ def test_a_print_cancelled_at_the_stop_its_spool_went_back_on_at(back_on):
     row = _row(p, 42)
     assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (30.08, 0.0, True), row
     assert row["weighed"]["words"] == (
-        "#42 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:41, before the print could go "
-        "on: the scale already counted its 30.08 g before that swap, so only the 0.00 g it printed after going back "
-        "on is filled in")
+        "#42 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:41, before it went back on (at "
+        "13:42): the scale already counted its 30.08 g before that swap, so only the 0.00 g it printed after going "
+        "back on is filled in")
+
+
+def test_one_weighed_after_it_went_back_on_at_the_stop_the_print_was_cancelled_at(back_on):
+    """It printed nothing since, so the scale has all of it all the same."""
+    back_on.at("13:42").swap(42)
+    back_on.at("13:44").weigh(42, 969.92)
+    back_on.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p = back_on.at("13:50").tick("STOPPED", 0.70)
+    row = _row(p, 42)
+    assert (row["grams"], row["prefill"], row["weighed"]["known_order"], row["weighed"]["back"]) == (30.08, 0.0, True, False)
+    assert row["weighed"]["words"] == (
+        "#42 left RCOI-5 at a swap (at 13:06) and was weighed on Quick-Weigh at 13:44, after its share of this print "
+        "ended, so the scale already counted its 30.08 g")
+
+
+@pytest.mark.parametrize("how", ["lost", "restart"])
+def test_a_print_that_went_on_and_ended_unseen_never_reads_as_one_that_stood(back_on, how):
+    """#42 went back on at the stop at 70%, the print went on and ended out of FCC's sight, and #42
+    was weighed after that: the scale has all of it. The card said it was weighed "before the print
+    could go on", and filled in the 26.28 g again as certain."""
+    p = back_on
+    p.at("13:42").swap(42)
+    if how == "restart":
+        _down(p, "15:40", "FINISHED", 1.0, lambda: p.at("15:20").weigh(42, 943.64))
+    else:
+        _blind(p, *(f"{h}:{m:02}" for h in (14, 15) for m in range(0, 20, 2)))
+        p.at("15:20").weigh(42, 943.64)
+        p.at("15:40").tick("FINISHED", 1.0)
+    row = _row(p, 42)
+    assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (56.36, 26.28, False), row
+    assert row["weighed"]["words"] == (
+        "#42 was weighed on Quick-Weigh at 15:20, after it went back on RCOI-5: the scale counted the 30.08 g from "
+        "before it came off, and FCC can't tell how much of the other 26.28 g, which are filled in"
+        if how == "restart" else
+        "#42 on RCOI-5 was weighed on Quick-Weigh at 15:20, after FCC last saw the print (at 13:40) and before it saw "
+        "the printer again (at 15:40): the scale counted the 30.08 g FCC saw printed by then, and FCC can't tell "
+        "whether it counted the other 26.28 g, which are filled in")
 
 
 def test_a_card_kept_for_a_refused_write_no_longer_says_fcc_still_asks(ran_out):
@@ -1107,6 +1149,31 @@ def test_a_print_fcc_saw_begin_is_no_such_print(p, missed):
     p.at("13:09").tick("PRINTING", 0.42)
     _finish(p)
     assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None)
+
+
+@pytest.mark.parametrize("start", ["off all night, one idle look", "the last print's end still up", "busy for ten minutes",
+                                   "FCC restarted while it was idle"])
+def test_an_ordinary_start_asks_nothing(p, start):
+    p.spool(42)["used_weight"] = 0.0
+    p.job = JOB - 1
+    p.at("08:00").tick("PRINTING", 0.50).tick("FINISHED", 1.0)
+    had = p.used(42)
+    if start == "off all night, one idle look":
+        _blind(p, *(f"{h}:{m:02}" for h in (9, 10, 11) for m in range(0, 60, 10)))
+        p.at("12:59:40").tick("IDLE", 0.0)
+    elif start == "FCC restarted while it was idle":
+        _down(p.at("12:00").tick("IDLE", 0.0), "12:59:40", "IDLE", 0.0)
+    elif start == "busy for ten minutes":
+        for n in range(20):
+            p.at(f"12:{50 + n // 2}:{n % 2 * 30:02}").tick("BUSY", 0.0)
+    else:
+        p.at("12:59:40").tick()
+    p.job = JOB
+    p.at("13:00").tick("PRINTING", 0.0).at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    _finish(p)
+    assert p.card is None and (p.used(42), p.used(229)) == (round(had + 30.08, 2), 64.2)
 
 
 # =========================================================================== #

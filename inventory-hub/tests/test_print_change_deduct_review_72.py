@@ -170,7 +170,7 @@ def test_weighed_while_it_printed_its_last_stretch(back_on):
     back_on.swap(42)
     back_on.at("13:43").tick("PRINTING", 0.70)
     back_on.at("14:00").weigh(42, 5.0)
-    _asks(_finish(back_on), "#42 was weighed on Quick-Weigh at 14:00, after it went back on RCOI-5")
+    _asks(_finish(back_on), "#42 was weighed on Quick-Weigh at 14:00, after it went back on RCOI-5", counted=30.08)
 
 
 def _off_for_good(back_on):
