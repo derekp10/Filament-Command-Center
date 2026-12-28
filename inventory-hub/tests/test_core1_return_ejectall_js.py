@@ -152,6 +152,20 @@ def place_row_js() -> str:
     return found[0]
 
 
+def core_reads_js() -> str:
+    """inv_core.js's own `window.fccRead`, `window.fccPrinterMap` and `window.fccFeedsRefused`
+    statements (a view's read that says why it failed, the printers' toolheads read through it, and
+    a refused save of a box's feeds in words): the prelude runs them, for a scenario that loads
+    Quick-Swap or the Location Manager without inv_core.js."""
+    src = (MODULES / "inv_core.js").read_text(encoding="utf-8")
+    found = (re.findall(r"^window\.fccRead = .*?^\}, .*?;$", src, re.S | re.M)
+             + re.findall(r"^window\.fccPrinterMap = .*?^\};$", src, re.S | re.M)
+             + re.findall(r"^window\.fccFeedsRefused = .*?;$", src, re.S | re.M))
+    if len(found) != 3:
+        raise AssertionError(f"inv_core.js must hold window.fccRead, fccPrinterMap and fccFeedsRefused once each (found {len(found)}).")
+    return "\n".join(found)
+
+
 def toast_times_js() -> str:
     """inv_core.js's own TOAST_MS object, as it is written there: how long a toast whose
     caller names no time stays, by its type (Group 71.6). The drivers' stand-in for
@@ -342,7 +356,7 @@ assert DRIVER_JS.count(_FETCHT_LINE) == 1, "the driver's prelude changed; re-anc
 DRIVER_JS = DRIVER_JS.replace(
     _FETCHT_LINE,
     _FETCHT_LINE + "  globalThis.escHtml = (() => {\n" + esc_html_js() + "\n    return escHtml;\n  })();\n"
-    + place_row_js() + "\n"
+    + place_row_js() + "\n" + core_reads_js() + "\n"
     + "  globalThis.typeBadgeHtml = (type) => `<span class=\"badge\">${globalThis.escHtml(type)}</span>`;\n", 1)
 assert DRIVER_JS.count("__TOAST_MS__") == 1, "the driver's stand-in for showToast changed; re-anchor its times"
 DRIVER_JS = DRIVER_JS.replace("__TOAST_MS__", toast_times_js(), 1)
@@ -397,6 +411,8 @@ const spools = __SPOOLS__;
 const slots = __SLOTS__;
 const unq = (v) => String(v == null ? '' : v).replace(/"/g, '').trim();
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   const gc = url.match(/^\\/api\\/get_contents\\?id=(.+)$/);
   if (gc) {
@@ -506,6 +522,7 @@ def test_return_on_xl_ignores_another_printers_lookalike_head(tmp_path):
 
 BIND_PICKER_SCENARIO = PRINTERS_JS + """
 window.__respond = (url) => {
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   if (url === '/api/dryer_boxes/slots') {
     return { body: { slots: [{ box: 'CR-DB-1', box_name: 'Core box', slot: '1', target: null }] } };

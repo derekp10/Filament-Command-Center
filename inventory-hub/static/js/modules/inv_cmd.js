@@ -4801,7 +4801,8 @@ const _askRecordSource = (pick, sid, host) => {
         // second click of a double click on that recorded a home nobody had read. Cancel
         // takes a click at once; Enter and the QRs answer at once (`acts`, never the click).
         const armMs = window.questionArmMs ? window.questionArmMs() : 700;
-        const armed = (fn) => (window.armedClick ? window.armedClick(fn, armMs) : fn);
+        const closing = window.fccClosingClick || ((fn) => fn);
+        const armed = (fn) => (window.armedClick ? window.armedClick(closing(fn), armMs) : fn);
         const acts = new Map();
         feeds.forEach((f, i) => {
             if (!f.free) return;
@@ -4813,7 +4814,7 @@ const _askRecordSource = (pick, sid, host) => {
         acts.set(noneBtn, () => finish(''));
         acts.set(cancelBtn, () => finish(null));
         noneBtn.onclick = armed(() => finish(''));
-        cancelBtn.onclick = () => finish(null);
+        cancelBtn.onclick = closing(() => finish(null));
         // Heard on the document while it is on top and the ⌨️ list is down (Group 62.4):
         // on its own overlay they went dead after a click on its words, which moves the
         // focus to the page.

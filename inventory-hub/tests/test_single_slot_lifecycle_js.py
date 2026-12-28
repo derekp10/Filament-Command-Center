@@ -250,6 +250,8 @@ window.SpoolCardBuilder.buildCard = (it) => `CARD#${it.id}`;     // its jsArg is
 window.makeSwatchHtml = () => '';
 const pm = __CONTENTS__;
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { body: { toolheads: { 'XL-2': [
       { box: 'PM-DB-2', slot: '1', single_slot: true }, { box: 'LR-MDB-1', slot: '2' } ] }, printer_pool: [] } };
   if (url.startsWith('/api/get_contents?id=PM-DB-2')) return { body: pm };

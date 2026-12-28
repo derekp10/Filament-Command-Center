@@ -375,6 +375,12 @@ window.armedClick = armedClick;
         const now = Date.now();
         if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last);
     };
+    // fn as the click of a button that closes the window it is on (a question's answer): a
+    // key's click (`detail` 0) is no first press of a double click.
+    window.fccClosingClick = (fn) => (e) => {
+        if (e && e.detail) window.fccShieldNextPress();
+        return fn();
+    };
 })();
 
 // --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
@@ -778,9 +784,9 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // The yes and the store take no click until a double click on the button that
     // asked has passed (Group 62.3); Cancel takes one at once.
     const armMs = questionArmMs(armAfterMs);
-    if (yesBtn) yesBtn.onclick = armedClick(yes, armMs);
-    if (storeBtn) storeBtn.onclick = armedClick(store, armMs);
-    if (noBtn) noBtn.onclick = no;
+    if (yesBtn) yesBtn.onclick = armedClick(window.fccClosingClick(yes), armMs);
+    if (storeBtn) storeBtn.onclick = armedClick(window.fccClosingClick(store), armMs);
+    if (noBtn) noBtn.onclick = window.fccClosingClick(no);
     // The hint says what Enter does on the button that has the focus (Group 50
     // review: "Enter cancels" stayed up with the focus on Continue Anyway).
     const hintEl = ov.querySelector('.fcc-apc-hint');
@@ -2757,6 +2763,33 @@ const setProcessing = (s, opts = {}) => {
 // PrusaLink write. Use for any fetch whose handler toggles setProcessing.
 window.fetchT = (url, opts = {}, ms = 15000) =>
     fetch(url, { ...opts, signal: opts.signal || AbortSignal.timeout(ms) });
+
+// A GET's JSON answer, or why there is none, in words a person reads: { body, why }, one of them
+// null. `so`: what the view can't do without it ("Bin 2's feeds can't be shown").
+window.fccRead = (url, so) => window.fetchT(url).then(async (r) => {
+    const body = await r.json().catch(() => null);
+    if (r.ok && body) return { body, why: null };
+    const said = r.ok ? "FCC's answer couldn't be read" : `FCC answered HTTP ${r.status}`;
+    return { body: null, why: (body && body.msg) || `${said}, so ${so}. Try again in a moment.` };
+}, () => ({ body: null, why: `FCC didn't answer, so ${so}. Try again in a moment.` }));
+
+// Every printer's toolheads, { "<printer>": [{ location_id, position }, …] }: { printers, why }, one
+// of them null. Kept in state.printerMap for a view that redraws; a window that opens reads them
+// again (`fresh`: another browser may have added one). A read that failed is never kept, nor taken
+// for "no printers": the page held an empty list until a reload, and every box's feeds drew as
+// "— None".
+window.fccPrinterMap = (fresh = false) => {
+    if (state.printerMap && !fresh) return Promise.resolve({ printers: state.printerMap, why: null });
+    return window.fccRead('/api/printer_map', "the toolheads can't be listed").then(({ body, why }) => {
+        if (why) return { printers: null, why };
+        state.printerMap = body.printers || {};
+        return { printers: state.printerMap, why: null };
+    });
+};
+
+// Why FCC refused to save a box's feeds, in words: its msg, else what is wrong with each slot's.
+window.fccFeedsRefused = (body) => body.msg || (body.errors || [])
+    .map((e) => `${e.slot === '*' ? '' : `Slot ${e.slot} → `}${e.target}: ${e.reason}`).join('; ') || body.error || 'FCC refused it.';
 
 // L286 final: the click-to-toggle indicator is the only pause path. The
 // old onmouseenter/onmouseleave hover-pause was removed in the dashboard

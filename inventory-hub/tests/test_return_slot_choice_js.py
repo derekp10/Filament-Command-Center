@@ -90,6 +90,8 @@ window.__plan = { body: {} };
 window.__writes = [{ body: {} }];
 let __w = 0;
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   const gc = url.match(/^\/api\/get_contents\?id=(.+)$/);
   if (gc) return { body: window.__contents[decodeURIComponent(gc[1])] || [] };

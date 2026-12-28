@@ -185,6 +185,7 @@ def test_two_open_questions_hold_scans_until_both_are_answered(qpage):
     page.click("#fcc-q-b .fcc-apc-no")                     # the newer one answered
     _scan(page, "ID:98")
     assert _server_scans(page) == [] and _held(page) == 1
+    page.wait_for_timeout(750)                             # a press of its own: sooner, at the same spot, it is a double click's second
     page.click("#fcc-q-a .fcc-apc-no")
     _scan(page, "ID:97")
     assert _server_scans(page) == ["ID:97"]

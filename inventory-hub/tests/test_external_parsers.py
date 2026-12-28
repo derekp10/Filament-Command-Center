@@ -86,6 +86,11 @@ def test_router_function():
         with pytest.raises(ValueError):
             search_external("invalid_source", "test")
 
+# The Amazon reader does nothing without a ScraperAPI key, which only this PC's own config.json holds (git-ignored):
+# read from there, these tests failed in every other checkout. No request is sent, so any words will do.
+A_KEY = {"SCRAPER_API_KEY": "test-key"}
+
+
 def test_amazon_parser_matching():
     url = "https://www.amazon.com/dp/B07DN3557G"
     mock_html = """
@@ -98,7 +103,7 @@ def test_amazon_parser_matching():
     </html>
     """
     
-    with patch('requests.get') as mock_get:
+    with patch('config_loader.load_config', return_value=A_KEY), patch('requests.get') as mock_get:
         mock_response = Mock()
         mock_response.ok = True
         mock_response.text = mock_html
@@ -133,7 +138,7 @@ def test_amazon_parser_weight_is_default_when_title_omits_weight():
         </div>
     </body></html>
     """
-    with patch('requests.get') as mock_get:
+    with patch('config_loader.load_config', return_value=A_KEY), patch('requests.get') as mock_get:
         mock_response = Mock()
         mock_response.ok = True
         mock_response.text = mock_html
@@ -151,7 +156,7 @@ AMAZON_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "amazon")
 def _amazon_search(url, html):
     """AmazonParser.search over a page as ScraperAPI would answer it: a key read from no real
     config, and no request sent."""
-    with patch('config_loader.load_config', return_value={"SCRAPER_API_KEY": "test-key"}),          patch('requests.get') as mock_get:
+    with patch('config_loader.load_config', return_value=A_KEY), patch('requests.get') as mock_get:
         mock_get.return_value = Mock(ok=True, text=html)
         return AmazonParser.search(url)
 

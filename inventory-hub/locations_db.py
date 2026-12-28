@@ -2016,6 +2016,10 @@ def is_printer_sentinel(target):
     return target.strip().upper().startswith('PRINTER:')
 
 
+# Said after a slot and what it feeds: a Save FCC refuses, and one that keeps such a feed.
+NO_SUCH_FEED = "not a toolhead FCC knows (pick another, or None)"
+
+
 def validate_slot_targets(slot_targets, loc_list, printer_map):
     """Return a list of (slot, target, reason) tuples for any invalid
     entries. Empty list means the mapping is valid.
@@ -2031,7 +2035,7 @@ def validate_slot_targets(slot_targets, loc_list, printer_map):
     errors = []
     loc_map = {
         str(r.get('LocationID', '')).strip().upper(): r
-        for r in loc_list
+        for r in loc_list if isinstance(r, dict)
     }
     printer_prefixes = _known_printer_prefixes(printer_map)
     for slot, target in slot_targets.items():
@@ -2043,13 +2047,13 @@ def validate_slot_targets(slot_targets, loc_list, printer_map):
             if not suffix:
                 errors.append((str(slot), target, "PRINTER: sentinel missing id"))
             elif suffix not in printer_prefixes:
-                errors.append((str(slot), target, f"unknown printer id '{suffix}'"))
+                errors.append((str(slot), target, NO_SUCH_FEED))
             continue
 
         tgt_norm = str(target).strip().upper()
         row = loc_map.get(tgt_norm)
         if not row:
-            errors.append((str(slot), target, "unknown location"))
+            errors.append((str(slot), target, NO_SUCH_FEED))
             continue
         # Accept toolhead-typed rows AND dual-role Printer rows (Core One). The
         # printer_map membership check below is the real gate: a non-dual-role
@@ -2062,32 +2066,25 @@ def validate_slot_targets(slot_targets, loc_list, printer_map):
             errors.append((str(slot), target, f"type '{row.get('Type')}' is not a toolhead"))
             continue
         if tgt_norm not in {k.upper() for k in printer_map.keys()}:
-            errors.append((str(slot), target, "not registered in printer_map"))
+            errors.append((str(slot), target, NO_SUCH_FEED))
     return errors
 
 
-def get_dryer_box_bindings(loc_id):
-    """Read slot_targets for a dryer box. Returns {} if the box has none
-    or if loc_id isn't a Dryer Box."""
-    loc_list = load_locations_list()
-    _, row = _find_location(loc_list, loc_id)
-    if not row or row.get('Type') != DRYER_BOX_TYPE:
-        return None  # distinct from empty-dict to signal "not found"
-    return bindings_from_row(row)
-
-
-def get_dryer_box_slot_order(loc_id):
-    """Return the render order for a dryer box's slot grid ('ltr' or 'rtl').
-    Defaults to 'ltr' when unset. Returns None if the location is missing or
-    isn't a Dryer Box.
-    """
-    loc_list = load_locations_list()
-    _, row = _find_location(loc_list, loc_id)
+def dryer_box_feeds(rows, loc_id):
+    """The Dryer Box `loc_id` among `rows`: {"slot_targets": what each slot feeds, "slot_order":
+    'ltr' or 'rtl'}. None when it isn't there, or isn't a Dryer Box."""
+    _, row = _find_location(rows, loc_id)
     if not row or row.get('Type') != DRYER_BOX_TYPE:
         return None
-    extra = row.get('extra') or {}
-    order = str(extra.get('slot_order') or '').strip().lower()
-    return order if order in ('ltr', 'rtl') else 'ltr'
+    extra = row.get('extra')
+    order = str(extra.get('slot_order') or '').strip().lower() if isinstance(extra, dict) else ''
+    return {"slot_targets": bindings_from_row(row), "slot_order": order if order in ('ltr', 'rtl') else 'ltr'}
+
+
+def fed_slots(slot_targets):
+    """The slots among `slot_targets` that feed something, as FCC keeps them: {"1": "XL-2"}."""
+    return {str(slot): str(target).strip().upper() for slot, target in slot_targets.items()
+            if target not in (None, '', 'null', 'None')}
 
 
 def set_dryer_box_slot_order(loc_id, order):
@@ -2415,24 +2412,26 @@ def set_dryer_box_bindings(loc_id, slot_targets, printer_map):
 def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
     """Body of `set_dryer_box_bindings`. Caller MUST hold locations_write_lock()."""
     loc_list = load_locations_list()
+    if last_read_failed():
+        return False, [("*", loc_id, "couldn't read the locations file, so nothing was saved: try again in a moment")], []
     idx, row = _find_location(loc_list, loc_id)
     if idx is None:
         return False, [("*", loc_id, "location not found")], []
     if row.get('Type') != DRYER_BOX_TYPE:
         return False, [("*", loc_id, f"type '{row.get('Type')}' is not a Dryer Box")], []
 
-    errors = validate_slot_targets(slot_targets, loc_list, printer_map)
+    # A feed the slot had already stays, whatever became of its toolhead: it is no reason to refuse
+    # the box's other slots.
+    stored = bindings_from_row(row)
+    errors, warnings = [], []
+    for slot, target, reason in validate_slot_targets(slot_targets, loc_list, printer_map):
+        had = slot != '*' and str(target).strip().upper() == str(stored.get(slot) or '').strip().upper()
+        (warnings if had else errors).append((slot, target, reason))
     if errors:
         return False, errors, []
 
     # Build the cleaned map up front so we can analyse it for warnings.
-    clean = {}
-    for slot, target in slot_targets.items():
-        if target in (None, '', 'null', 'None'):
-            continue
-        clean[str(slot)] = str(target).strip().upper()
-
-    warnings = []
+    clean = fed_slots(slot_targets)
 
     # 1) Same toolhead appearing on multiple slots within this box.
     reverse = {}
@@ -2481,7 +2480,7 @@ def _set_dryer_box_bindings_locked(loc_id, slot_targets, printer_map):
     return True, [], warnings
 
 
-def get_bindings_for_machine(printer_name, printer_map):
+def get_bindings_for_machine(printer_name, printer_map, loc_list=None):
     """Aggregate all (box, slot) → toolhead mappings that feed a given
     printer. Returns a dict shaped for /api/machine/<name>/toolhead_slots:
 
@@ -2505,8 +2504,10 @@ def get_bindings_for_machine(printer_name, printer_map):
     LocationID prefix). Pool slots are staging/drying slots — they don't
     feed a specific toolhead, but Quick-Swap surfaces them so users can
     deposit buffered spools without leaving the toolhead view.
+    `loc_list`: the locations, when the caller has read them.
     """
-    loc_list = load_locations_list()
+    if loc_list is None:
+        loc_list = load_locations_list()
     # Collect every toolhead location ID that belongs to this printer.
     machine_toolhead_ids = [
         loc_id.upper() for loc_id, cfg in (printer_map or {}).items()
@@ -2521,7 +2522,7 @@ def get_bindings_for_machine(printer_name, printer_map):
     }
     printer_pool = []
     for row in loc_list:
-        if row.get('Type') != DRYER_BOX_TYPE:
+        if not isinstance(row, dict) or row.get('Type') != DRYER_BOX_TYPE:
             continue
         box_id = str(row.get('LocationID', '')).strip()
         # Group 42.5c: a single-slot box's binding is the 20.2 lifecycle (its

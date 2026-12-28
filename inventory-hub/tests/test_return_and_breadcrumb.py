@@ -417,7 +417,7 @@ def test_edit_full_bindings_auto_expands_feeds_section(page: Page, open_manage_m
     page.locator("#quickswap-edit-bindings-btn").click()
     # Clicking "Edit Full Bindings" chains THREE sequential fetches before the
     # Feeds section renders and auto-expands: openManage's /api/get_contents,
-    # then renderFeedsSection's Promise.all([fetchPrinterMap, dryer_box bindings]).
+    # then renderFeedsSection's Promise.all([fccPrinterMap, dryer_box bindings]).
     # Under saturated full-sweep load that chain outlasts the old fixed 700ms +
     # 5s wait, so poll the full end-state (section visible → body expanded →
     # toggle flipped to Hide) with a load-tolerant timeout rather than sleeping a

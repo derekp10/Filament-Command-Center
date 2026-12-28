@@ -334,24 +334,28 @@ def test_enter_in_a_feeds_box_only_looked_at_keeps_the_toolhead_it_has(window, t
     assert not window.locator("#feeds-rows .feeds-combo-list").first.is_visible()
 
 
-@pytest.mark.parametrize("leave", ["Escape", "a click elsewhere"])
-def test_a_feeds_box_left_half_typed_says_the_toolhead_its_slot_has(window, leave):
-    """RED on 03e6524b: the box went on saying "xl-2" while the slot, and so a Save, kept XL-4."""
+@pytest.mark.parametrize("leave, typed", [("Escape", "xl-2"), ("a click elsewhere", "xl-")])
+def test_a_feeds_box_left_half_typed_says_the_toolhead_its_slot_has(window, leave, typed):
+    """RED on 03e6524b: the box went on saying "xl-2" while the slot, and so a Save, kept XL-4.
+    PIN UPDATED DELIBERATELY (2026-12-27): a click elsewhere, 💾 Save's too, takes what was typed when it
+    names one toolhead alone (test_feeds_read_page.py); it kept XL-4, so "xl-2" then Save saved XL-4."""
     box = _feeds(window, 5, {"1": "XL-4"})
     box.select_text()
-    window.keyboard.type("xl-2")
+    window.keyboard.type(typed)
     window.keyboard.press("Escape") if leave == "Escape" else window.mouse.click(5, 5)
     assert not window.locator("#feeds-rows .feeds-combo-list").first.is_visible()
     assert (window.locator(FEED).first.input_value(), box.input_value()) == ("XL-4", "XL-4 — Toolhead 4 on XL")
 
 
 def test_a_feeds_box_come_back_to_half_typed_goes_on_from_there(window):
-    """Another window came up in the middle of typing. RED on 03e6524b: the whole list was drawn
-    again under "xl-2", and Enter took its first row, "— None"."""
+    """Another program's window came up in the middle of typing: the browser tells the box so, and the
+    box is still where its keyboard is. RED on 03e6524b: the whole list was drawn again under "xl-2",
+    and Enter took its first row, "— None"."""
     box = _feeds(window, 5, {"1": "XL-4"})
     box.select_text()
     window.keyboard.type("xl-2")
-    box.evaluate("(el) => { el.blur(); el.focus(); }")
+    box.evaluate("(el) => ['blur', 'focus'].forEach((t) => el.dispatchEvent(new FocusEvent(t)))")
+    assert box.input_value() == "xl-2"
     assert window.locator("#feeds-rows .feeds-combo-list").first.locator(".feeds-combo-item").all_inner_texts() == ["XL-2 — Toolhead 2 on XL"]
     window.keyboard.press("Enter")
     assert (window.locator(FEED).first.input_value(), box.input_value()) == ("XL-2", "XL-2 — Toolhead 2 on XL")

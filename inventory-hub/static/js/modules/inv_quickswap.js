@@ -65,8 +65,7 @@
                 if (ok) {
                     showToast(`🔗✖ ${box} detached from ${head}`, 'success', 4000);
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${body.msg || errs || body.error || 'Unbind failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
                 // Either way the grid repaints, so it never keeps offering a stale Unbind.
                 if (window.renderQuickSwapSection && currentLoc) window.renderQuickSwapSection(currentLoc);
@@ -168,6 +167,28 @@
     // can skip the DOM swap — and the flicker / focus loss — when nothing
     // actually changed since the previous tick.
     let _lastQsHtml = null;
+    // Each drawing of the section has its number; one asked for before what is drawn draws nothing.
+    let _qsAsked = 0, _qsDrawn = 0;
+    // The line the section says with no slots to show: its own ("No dryer box slots are bound…", with
+    // 🔗 Link a slot…), or `html`. Written only when it changes: a heartbeat leaves the keyboard on
+    // that button.
+    let _emptyOwn = null, _emptySays = null;
+    const _sayEmpty = (html) => {
+        const el = document.getElementById('quickswap-empty');
+        if (_emptyOwn === null) _emptyOwn = _emptySays = el.innerHTML;
+        const says = html || _emptyOwn;
+        if (says !== _emptySays) { el.innerHTML = says; _emptySays = says; }
+        el.style.display = 'block';
+    };
+
+    // The section goes as its window turns to another place (openManage), and "Bind a Slot" with it:
+    // both are about the toolhead it showed.
+    window.clearQuickSwapSection = () => {
+        currentLoc = null;
+        window.closeBindSlotPicker();
+        const section = document.getElementById('manage-quickswap-section');
+        if (section) section.style.display = 'none';
+    };
 
     const renderQuickSwapSection = (loc, opts = {}) => {
         const silent = !!(opts && opts.silent);
@@ -176,35 +197,31 @@
 
         const isToolhead = window.isToolheadType(loc.Type);
         const isPrinter = loc.Type === PRINTER_TYPE;
-
-        if (!isToolhead && !isPrinter) {
-            section.style.display = 'none';
-            currentLoc = null;
-            return;
-        }
+        if (!isToolhead && !isPrinter) { window.clearQuickSwapSection(); return; }
         currentLoc = loc;
         section.style.display = 'block';
+        const grid = document.getElementById('quickswap-grid');
+        const empty = document.getElementById('quickswap-empty');
+        // The last window's slots go at once. Silent (heartbeat) refreshes must NOT blank the grid
+        // up-front — that's the flicker + focus-loss. They commit only the final HTML, and only if
+        // it changed (see the content-hash guard below).
+        const mine = ++_qsAsked;
+        if (!silent) { grid.innerHTML = ''; empty.style.display = 'none'; _lastQsHtml = null; _qsDrawn = mine; }
 
-        // Need the printer_map (cached in state.printerMap by inv_loc_mgr.fetchPrinterMap).
-        const ensurePM = state.printerMap
-            ? Promise.resolve(state.printerMap)
-            : fetch('/api/printer_map').then(r => r.json()).then(d => {
-                state.printerMap = d.printers || {};
-                return state.printerMap;
-            });
+        // The section shows no toolhead now, or something newer: another place's window, a change's
+        // own drawing, a heartbeat that was answered first.
+        const gone = () => !currentLoc || mine < _qsDrawn;
+        // Not "no printer lists this place", nor "no slots are bound": a heartbeat's refresh keeps
+        // what is drawn, and asks again at the next.
+        const unread = (why) => { if (!silent) _sayEmpty(`⚠️ ${_escapeHtml(why)}`); };
 
-        ensurePM.then(printerMap => {
+        window.fccPrinterMap(!silent).then(({ printers: printerMap, why }) => {
+            if (gone()) return;
             const printerName = isPrinter
                 ? resolvePrinterNameForPrinterLoc(loc, printerMap)
                 : resolvePrinterNameForToolhead(loc.LocationID, printerMap);
-            const grid = document.getElementById('quickswap-grid');
-            const empty = document.getElementById('quickswap-empty');
-            // Silent (heartbeat) refreshes must NOT blank the grid up-front —
-            // that's the flicker + focus-loss. They commit only the final HTML,
-            // and only if it changed (see the content-hash guard below).
-            if (!silent) grid.innerHTML = '';
+            if (why) { unread(why); return; }
             if (!printerName) {
-                empty.style.display = 'block';
                 // Group 55: a printer's toolheads are set on its Printer row in the ⚙️
                 // window (config.json's printer_map, which this used to name, only seeds
                 // an install that has no Printer row with toolheads yet). A Printer row
@@ -212,15 +229,16 @@
                 // be added to its printer (Group 55 review, R2-7).
                 const where = '<span class="text-info fw-bold">⚙️</span> window, under ' +
                     '<span class="text-info fw-bold">🖨️ Printers &amp; Toolheads</span>, to use Quick-Swap.';
-                empty.innerHTML = isPrinter
+                _sayEmpty(isPrinter
                     ? '⚠️ This printer has no toolheads yet. Add them in the ' + where
-                    : '⚠️ No printer lists this place as one of its toolheads yet. Add it to its printer in the ' + where;
+                    : '⚠️ No printer lists this place as one of its toolheads yet. Add it to its printer in the ' + where);
                 return;
             }
 
-            fetch(`/api/machine/${encodeURIComponent(printerName)}/toolhead_slots`)
-                .then(r => r.ok ? r.json() : { toolheads: {} })
-                .then(body => {
+            window.fccRead(`/api/machine/${encodeURIComponent(printerName)}/toolhead_slots`, `the slots that feed ${loc.LocationID} can't be shown`)
+                .then(({ body, why: slotsWhy }) => {
+                    if (gone()) return;
+                    if (slotsWhy) { unread(slotsWhy); return; }
                     const toolheadMap = body.toolheads || {};
                     const currentUp = String(loc.LocationID).toUpperCase();
 
@@ -242,13 +260,13 @@
                     const printerPool = body.printer_pool || [];
 
                     if (!entries.length && !printerPool.length) {
-                        empty.style.display = 'block';
+                        _qsDrawn = mine;
+                        _sayEmpty();
                         // Silent path skipped the up-front clear; if the view
                         // just transitioned to empty, clear the stale grid once.
                         if (silent && grid.innerHTML !== '') { grid.innerHTML = ''; _lastQsHtml = ''; }
                         return;
                     }
-                    empty.style.display = 'none';
 
                     // Fetch live contents for each unique source box so the
                     // button can show WHAT spool is currently sitting in that
@@ -281,13 +299,15 @@
                             const readOk = !!(body && body.read_ok === true
                                 && body.contents && typeof body.contents === 'object');
                             // A heartbeat refresh that couldn't read keeps the
-                            // tiles it drew last instead of flipping them all.
-                            if (!readOk && silent && _lastQsHtml) return null;
+                            // tiles drawn last instead of flipping them all, or
+                            // waits for the window's own answer. Words give way:
+                            // the slots themselves were read.
+                            if (!readOk && silent && empty.style.display !== 'block') return null;
                             if (!readOk) uniqueBoxes.forEach(b => unreadable.add(b));
                             return uniqueBoxes.map(b => [b, readOk ? (body.contents[b] || []) : []]);
                         })
                     .then(boxContents => {
-                        if (!boxContents) return;
+                        if (!boxContents || gone()) return;
                         const slotMap = {};
                         // Every item claiming a slot (Group 42 review): two claims
                         // showed the last card while /api/quickswap moved the first.
@@ -509,10 +529,14 @@
                                 });
                         }
 
+                        _qsDrawn = mine;
+                        empty.style.display = 'none';
                         // Non-silent always commits (preserves the open path).
                         // Silent commits only when the content actually changed,
-                        // so an unchanged heartbeat tick is a no-op (no flicker).
-                        if (!silent || html !== _lastQsHtml) grid.innerHTML = html;
+                        // so an unchanged heartbeat tick is a no-op (no flicker), and
+                        // not under a keyboard that came to the grid meanwhile.
+                        if (silent && (html === _lastQsHtml || grid.contains(document.activeElement))) return;
+                        grid.innerHTML = html;
                         _lastQsHtml = html;
                     });
                 });
@@ -783,9 +807,10 @@
         // Yes takes no click until a double click on the tile that asked has passed
         // (Group 62.3): the confirm can open with Yes under the pointer. No, Enter and
         // the QRs never wait.
+        const closing = window.fccClosingClick || ((fn) => fn);
         yes.onclick = window.armedClick
-            ? window.armedClick(doConfirm, window.questionArmMs ? window.questionArmMs() : 700) : doConfirm;
-        no.onclick = close;
+            ? window.armedClick(closing(doConfirm), window.questionArmMs ? window.questionArmMs() : 700) : doConfirm;
+        no.onclick = closing(close);
         document.addEventListener('keydown', keyHandler, true);
         _activeConfirmClose = close;
         // A notice (`opts.notice`: Return's "nothing to return" words) asks nothing, so it
@@ -1577,7 +1602,13 @@
     // writes one binding: slot → currentLoc.LocationID. For virtual printers,
     // the first toolhead of the printer is used as the bind target (user can
     // always refine via the full Feeds editor afterward).
-    const _pickerState = { slots: [], filtered: [], activeIdx: -1, targetToolhead: null };
+    const _pickerState = { slots: [], why: null, filtered: [], activeIdx: -1, targetToolhead: null };
+    // The list comes up, closes, or moves its slots under the pointer: the second press of a double
+    // click linked or unlinked whichever slot had come there, unasked.
+    const _pickerShield = (e) => { if ((!e || e.detail) && window.fccShieldNextPress) window.fccShieldNextPress(); };
+    let _pickerAsked = 0;      // this opening; one closed, or asked for again, before its list came shows none
+    let _pickerDrawn = 0;      // the opening whose list is on screen: an older one's answer draws nothing
+    let _pickerDeleted = 0;      // Shift+Del's last press (Date.now())
 
     const _pickerCloseOnOutside = (e) => {
         const ov = document.getElementById('fcc-bind-picker-overlay');
@@ -1593,7 +1624,8 @@
         const el = document.getElementById('fcc-bind-picker-list');
         if (!el) return;
         if (!_pickerState.filtered.length) {
-            el.innerHTML = '<div class="text-warning py-3 fw-bold" style="font-size:1rem;">No matching slots.</div>';
+            el.innerHTML = `<div class="text-warning py-3 fw-bold" style="font-size:1rem;">${
+                _pickerState.why ? `⚠️ ${_escapeHtml(_pickerState.why)}` : 'No matching slots.'}</div>`;
             return;
         }
         const th = String(_pickerState.targetToolhead || '').toUpperCase();
@@ -1620,7 +1652,7 @@
                 : '';
             return `
                 <div class="fcc-bind-picker-item d-flex align-items-center justify-content-between py-2 px-3 border-bottom border-secondary${active}"
-                     data-idx="${i}" style="cursor:pointer; font-size:1.05rem;">
+                     data-idx="${i}" style="cursor:pointer; font-size:1.05rem; min-height:3rem;">
                     <div>
                         <span class="fw-bold">${_escapeHtml(s.box)}</span>
                         <span class="text-light ms-2" style="opacity:0.8;">slot ${_escapeHtml(s.slot)}</span>
@@ -1637,20 +1669,24 @@
                 // Clicks on the Unbind button handle themselves — don't
                 // also trigger the row's bind action.
                 if (e.target && e.target.closest('.fcc-bind-picker-unbind')) return;
-                _pickerState.activeIdx = parseInt(row.dataset.idx, 10);
+                _pickerShield(e);
+                _pickerLight(parseInt(row.dataset.idx, 10));
                 _pickerCommit();
             });
         });
         Array.from(el.querySelectorAll('.fcc-bind-picker-unbind')).forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const idx = parseInt(btn.dataset.idx, 10);
-                _pickerState.activeIdx = idx;
+                _pickerShield(e);
+                _pickerLight(parseInt(btn.dataset.idx, 10));
                 _pickerUnbind();
             });
         });
     };
 
+    // The slot a key acts on is always the one drawn lit.
+    const _pickerLight = (idx) => { _pickerState.activeIdx = idx; _renderPickerList(); };
+    // The highlight starts at the first slot, in sight.
     const _pickerFilter = (q) => {
         const needle = (q || '').trim().toLowerCase();
         if (!needle) {
@@ -1663,21 +1699,43 @@
                 || (s.target && s.target.toLowerCase().includes(needle))
             );
         }
-        _pickerState.activeIdx = _pickerState.filtered.length ? 0 : -1;
-        _renderPickerList();
+        _pickerLight(_pickerState.filtered.length ? 0 : -1);
+        _pickerShowLit();
+    };
+    const _pickerLit = () => document.querySelector('#fcc-bind-picker-list .kb-active');
+    const _pickerShowLit = () => {
+        const lit = _pickerLit();
+        if (lit && lit.scrollIntoView) lit.scrollIntoView({ block: 'nearest' });
+    };
+    // Enter and Shift+Del act on the lit slot only while it can be seen: once the wheel has taken the
+    // list elsewhere, the press shows it and does no more.
+    const _pickerSeesLit = () => {
+        const lit = _pickerLit().getBoundingClientRect(), middle = (lit.top + lit.bottom) / 2;
+        const seen = ['fcc-bind-picker-list', 'fcc-bind-picker-overlay'].every(id => {
+            const r = document.getElementById(id).getBoundingClientRect();
+            return middle > r.top && middle < r.bottom;
+        });
+        if (!seen) _pickerShowLit();
+        return seen;
+    };
+    const _pickerArrow = (by) => {
+        const n = _pickerState.filtered.length;
+        _pickerLight((_pickerState.activeIdx + by + n) % n);
+        _pickerShowLit();
     };
 
-    const _refreshPickerListing = () => {
-        // Re-fetch the slot list so bound→unbound (or vice versa) changes
-        // land immediately in the open picker.
-        const search = document.getElementById('fcc-bind-picker-search');
-        return fetch('/api/dryer_boxes/slots')
-            .then(r => r.json())
-            .then(body => {
-                _pickerState.slots = body.slots || [];
-                _pickerFilter(search ? search.value : '');
-            })
-            .catch(() => { /* best-effort */ });
+    // The list is read once, as it opens. A link or an unlink that was saved shows on its row where it
+    // stands, so no slot moves under the mouse or the highlight: read again, the list put another there,
+    // which the next click or Enter linked. One answered while the list is on its way goes onto it then.
+    let _pickerSaved = [];
+    const _pickerMark = () => _pickerSaved.forEach(({ box, slot, target }) => {
+        const row = _pickerState.slots.find(s => s.box === box && s.slot === slot);
+        if (row) row.target = target;
+    });
+    const _pickerShowSaved = ({ box, slot }, target) => {
+        _pickerSaved.push({ box, slot, target });
+        _pickerMark();
+        _renderPickerList();
     };
 
     const _pickerCommit = () => {
@@ -1690,6 +1748,7 @@
             showToast(`✓ ${pick.box} slot ${pick.slot} already feeds ${th}`, 'info', 3000);
             return;
         }
+        const asked = _pickerAsked, was = pick.target;
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1702,13 +1761,12 @@
             .then(({ ok, body }) => {
                 if (ok) {
                     const warn = (body.warnings || []).length;
-                    const overwriteNote = pick.target
-                        ? ` (was → ${pick.target})`
-                        : '';
+                    const overwriteNote = was ? ` (was → ${was})` : '';
                     const warnTxt = warn ? ` ⚠️ ${warn} warning(s) — see log` : '';
                     showToast(`🔗 ${pick.box} slot ${pick.slot} → ${th}${overwriteNote}${warnTxt}`,
                         warn ? 'warning' : 'success', warn ? 8000 : 4000);
-                    window.closeBindSlotPicker();
+                    _pickerShowSaved(pick, th);
+                    if (asked === _pickerAsked) window.closeBindSlotPicker();      // answered late, it closes no list opened since
                     if (window.refreshManageView && currentLoc) {
                         window.refreshManageView(currentLoc.LocationID);
                     }
@@ -1716,8 +1774,7 @@
                         window.renderQuickSwapSection(currentLoc);
                     }
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Binding failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
             })
             .catch(e => {
@@ -1735,6 +1792,7 @@
     const _pickerUnbind = () => {
         const pick = _pickerState.filtered[_pickerState.activeIdx];
         if (!pick || !pick.target) return;
+        const was = pick.target;
         fetch(
             `/api/dryer_box/${encodeURIComponent(pick.box)}/bindings/${encodeURIComponent(pick.slot)}`,
             {
@@ -1746,19 +1804,16 @@
             .then(async r => ({ ok: r.ok, body: await r.json() }))
             .then(({ ok, body }) => {
                 if (ok) {
-                    showToast(`🔗✖ ${pick.box} slot ${pick.slot} unbound (was → ${pick.target})`,
+                    showToast(`🔗✖ ${pick.box} slot ${pick.slot} unbound (was → ${was})`,
                         'success', 2500);
-                    // Keep the picker open and refresh its listing so the
-                    // now-unbound slot jumps to the top.
-                    _refreshPickerListing();
+                    _pickerShowSaved(pick, null);
                     // Also refresh the Quick-Swap grid behind us since that
                     // slot no longer appears there.
                     if (window.renderQuickSwapSection && currentLoc) {
                         window.renderQuickSwapSection(currentLoc);
                     }
                 } else {
-                    const errs = (body.errors || []).map(e => `${e.slot}: ${e.reason}`).join('; ');
-                    showToast(`❌ ${errs || body.error || 'Unbind failed'}`, 'error', 7000);
+                    showToast(`❌ ${window.fccFeedsRefused(body)}`, 'error', 7000);
                 }
             })
             .catch(e => {
@@ -1838,23 +1893,27 @@
         _updatePickerToolheadLabel(toolheadOptions[0].value);
         search.value = '';
 
-        fetch('/api/dryer_boxes/slots')
-            .then(r => r.json())
-            .then(body => {
-                _pickerState.slots = body.slots || [];
-                _pickerFilter('');
-                ov.style.display = 'block';
-                search.focus();
-                document.addEventListener('click', _pickerCloseOnOutside, true);
-            })
-            .catch(e => {
-                console.error(e);
-                showToast('Could not load dryer box slots', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Bind picker failed to load dryer box slots: ${_escapeHtml(e && e.message ? e.message : 'fetch failed')}`,
-                    'ERROR'
-                );
-            });
+        _pickerShield();
+        // Nor does a double Enter's second press link the slot the list comes up with lit, or a double
+        // Space's type into its search.
+        const hush = () => (window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0);
+        let quiet = hush();
+        window.closeBindSlotPicker();      // asked for again while it is up: its rows were another toolhead's
+        const asked = ++_pickerAsked;
+        _pickerSaved = [];
+        window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
+            if (asked < _pickerDrawn) return;
+            if (!why) _pickerDrawn = asked;
+            _pickerState.slots = why ? [] : body.slots || [];
+            _pickerState.why = why;
+            _pickerMark();
+            _pickerFilter(search.value);
+            if (asked !== _pickerAsked) return;
+            ov.style.display = 'block';
+            search.focus();
+            _pickerShowLit();      // hidden, it couldn't be scrolled to
+            document.addEventListener('click', _pickerCloseOnOutside, true);
+        });
 
         search.oninput = () => _pickerFilter(search.value);
         search.onkeydown = (e) => {
@@ -1870,31 +1929,34 @@
                 return;
             }
             const items = _pickerState.filtered;
-            if (!items.length) return;
+            if (!items.length || (quiet && window.fccQuietKey(e, quiet))) return;
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                _pickerState.activeIdx = (_pickerState.activeIdx + 1) % items.length;
-                _renderPickerList();
+                _pickerArrow(1);
             } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                _pickerState.activeIdx = (_pickerState.activeIdx - 1 + items.length) % items.length;
-                _renderPickerList();
+                _pickerArrow(-1);
             } else if (e.key === 'Enter') {
                 e.preventDefault();
-                _pickerCommit();
+                if (_pickerSeesLit()) _pickerCommit();
+                else quiet = hush();
             } else if (e.key === 'Delete' && e.shiftKey) {
                 // Unbind by keyboard, a deliberate chord: the row's button left
                 // the Tab order, since search, Tab, Enter (Enter now presses a
                 // focused button) cleared a slot that may feed another head,
-                // under text saying Enter selects (Group 50 review).
+                // under text saying Enter selects (Group 50 review). Held down, or
+                // pressed twice, it is one press.
                 e.preventDefault();
-                _pickerUnbind();
+                if (e.repeat || Date.now() - _pickerDeleted < 700) return;
+                _pickerDeleted = Date.now();
+                if (_pickerSeesLit()) _pickerUnbind();
             }
         };
-        close.onclick = window.closeBindSlotPicker;
+        close.onclick = (e) => { _pickerShield(e); window.closeBindSlotPicker(); };
     };
 
     window.closeBindSlotPicker = () => {
+        _pickerAsked += 1;
         const ov = document.getElementById('fcc-bind-picker-overlay');
         if (ov) ov.style.display = 'none';
         document.removeEventListener('click', _pickerCloseOnOutside, true);
@@ -1946,6 +2008,9 @@
     document.addEventListener('keydown', (e) => {
         const grid = document.getElementById('quickswap-grid');
         if (!grid || grid.childElementCount === 0) return;
+        // Its section is hidden, another place's window up: its tiles took that one's arrows, and the
+        // keyboard with them.
+        if (!grid.getClientRects().length) return;
         // An overlay on top (a confirm, the three-way load question, the slot
         // picker) owns the keys: `q` (scanned session ids contain it) or an arrow
         // used to move this grid's focus behind it, and a later Enter then ran
@@ -2011,7 +2076,6 @@
             // for any other button in the window and opened a swap. With the
             // focus on another button or control, that one's Enter is its own;
             // with it on nothing (the window itself), the highlighted tile's.
-            if (!grid.getClientRects().length) return;   // its section is hidden: another view
             const ae = document.activeElement;
             const tile = buttons.includes(ae) ? ae
                 : ((!ae || ae === document.body || ae === modal) && currentIdx >= 0 ? buttons[currentIdx] : null);
