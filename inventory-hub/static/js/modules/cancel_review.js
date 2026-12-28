@@ -1710,10 +1710,16 @@
                 own: "Each run-out spool's" }
             : { by: 'the swap point', rows: 'the run-out spool up to the swap, the replacement after it',
                 own: "The run-out spool's" };
+        // Group 72: FCC's record was put right during the print and a spool weighed, and none changed.
+        const onlyWeighed = spoolChanged && !(rec.changed_positions || []).length;
         if (spoolChanged) {
             headerColor = '#ffb74d';
-            header = `🔁 ${esc(rec.printer_name)} — spool changed mid-print`;
-            banner = held
+            header = onlyWeighed ? `⚖️ ${esc(rec.printer_name)} — a spool's weight changed mid-print`
+                : `🔁 ${esc(rec.printer_name)} — spool changed mid-print`;
+            banner = onlyWeighed
+                ? `The scale may have counted some of this print's grams already, so nothing is charged yet.
+               ${confirmWords} Or <b>Discard</b>.`
+                : held
                 ? `🔁 A spool feeding this print was <b>changed mid-print</b>${changedOn}, so the
                slicer total was <b>NOT auto-applied</b>. FCC can't tell
                which spool printed there, so it charges ${heldNone} by itself: each such head is listed

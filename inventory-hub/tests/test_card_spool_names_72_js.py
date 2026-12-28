@@ -148,6 +148,31 @@ def test_a_weighed_spool_that_never_left_is_not_said_to_have(p, tmp_path):
     assert "left RCOI-5" not in note and "off its head" not in note, note
 
 
+@pytest.mark.parametrize("what", ["weighed", "typed"])
+def test_a_card_for_a_spool_only_weighed_never_says_one_was_changed(p, tmp_path, what):
+    """The same record put right, and #229's weight changed at a later pause. The card was headed
+    "spool changed mid-print", and told of a run-out and a replacement."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").swap(229, answer="out_of_date")
+    p.at("13:09").tick("PRINTING", 0.42).at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41")
+    if what == "weighed":
+        p.weigh(229, 932.0)
+    else:
+        p.spool(229)["used_weight"] = 68.0
+    p.at("13:42").tick("PRINTING", 0.70)
+    card = draw(tmp_path, _finish(p).card)
+    asks = one(card, "fcc-cr-still-asks")
+    why = (f"{SNOW} was weighed on Quick-Weigh at 13:41, while it was on RCOI-5" if what == "weighed" else
+           f"{SNOW} changed weight while it was on RCOI-5, and FCC can't tell whether that counted this print")
+    assert asks.text() == f"You answered at a change during this print, but FCC still asks: {why}."
+    assert asks.parent.text() == asks.text() + (
+        "The scale may have counted some of this print's grams already, so nothing is charged yet. Check the grams "
+        "marked ⚠️ below, then Confirm. Or Discard.")
+    assert f"⚖️ {INDX} — a spool's weight changed mid-print" in card.text()
+    assert "spool changed" not in card.text() and "run-out" not in card.text(), card.text()
+
+
 def test_the_uncharged_grams_card_names_the_spool_that_ran_out(p, tmp_path):
     card = draw(tmp_path, _finish(p.tick("PRINTING", 0.10)).rest)
     why = one(card, "fcc-cr-why")
