@@ -404,17 +404,32 @@ window.armedClick = armedClick;
 // control it was opened from, as a rule); until fccKeyQuietUntil() a person's Enter or Space
 // presses nothing while the keyboard is still there, on `el` or on what it was drawn again as.
 // The review of Group 70d: the second Enter of a double press on Done, or on a question's
-// Cancel, opened the window, or asked the question, again.
+// Cancel, opened the window, or asked the question, again. Group 72's review: a question
+// answered by its scan code by a scanner that ends a scan with CR LF gives the keyboard back
+// between the two Enters, and the second saved the weight still being typed in its box. A
+// character typed since is no double press: the Enter after it is the box's, or a label's.
 (() => {
     let last = -Infinity;
     let handed = null;          // { el, until }
+    const endsTheScanBefore = (e) => {
+        const st = (typeof state !== 'undefined') ? state : window.state;
+        return e.key === 'Enter' && !!st && !st.scanBuffer && !!st.lastScanEnterAt
+            && Date.now() - st.lastScanEnterAt < 100;
+    };
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (e.key !== 'Enter' && e.key !== ' ') {
+                if (e.key && e.key.length === 1) handed = null;
+                return;
+            }
             if (handed) {
                 const gone = !handed.el.isConnected;
                 if (Date.now() >= handed.until || (!gone && document.activeElement !== handed.el)) handed = null;
-                else if (window.fccQuietKey(e, handed.until)) { e.stopImmediatePropagation(); return; }
+                else if (endsTheScanBefore(e) || window.fccQuietKey(e, handed.until)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    return;
+                }
             }
             last = Date.now();
         }, true);
@@ -770,19 +785,21 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     let statusTimer = null;
     let superseded = null;
     let keysOff = null;
-    let hadKeys = null;
+    const hadKeys = [];
     const armMs = questionArmMs(armAfterMs);
     const answersFrom = safeFirst ? Date.now() + armMs : 0;
     const tooSoon = () => Date.now() < answersFrom;
     const cleanup = () => {
         if (qrSession) { try { qrSession.cleanup(); } catch (_) { /* noop */ } qrSession = null; }
         if (handle) { try { handle.cleanup(); } catch (_) { /* noop */ } handle = null; }
-        // The keyboard goes back to what had it, a box in the window under it as a rule: left on
-        // the page, a weight typed next went out as a scan (Group 72's review).
-        if (hadKeys && hadKeys.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-            window.fccFocusQuietly(hadKeys);
+        // The keyboard goes back to what had it last and is still in sight, a box in the window
+        // under it as a rule: left on the page, a weight typed next went out as a scan (Group 72's
+        // review). Not the ⌨️ list this question's own help opened: it is hidden by now.
+        if (!document.activeElement || document.activeElement === document.body) {
+            const back = hadKeys.reverse().find((el) => el.isConnected && !(el.getClientRects && !el.getClientRects().length));
+            if (back) window.fccFocusQuietly(back);
         }
-        hadKeys = null;
+        hadKeys.length = 0;
         if (hostOff) { try { hostOff(); } catch (_) { /* noop */ } hostOff = null; }
         if (keysOff) { keysOff(); keysOff = null; }
         if (question) {
@@ -816,7 +833,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     };
     const prior = _openMoveConfirms[overlayId];
     if (prior) prior();
-    hadKeys = document.activeElement !== document.body ? document.activeElement : null;
+    if (document.activeElement && document.activeElement !== document.body) hadKeys.push(document.activeElement);
     handle = window.mountOverlay({
         id: overlayId,
         content,
@@ -853,7 +870,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         ov.addEventListener('focus', (e) => {
             // What had it last: a prompt opened in the same breath takes it a tick after this
             // question is put on the page.
-            if (e.relatedTarget && !ov.contains(e.relatedTarget)) hadKeys = e.relatedTarget;
+            if (e.relatedTarget && !ov.contains(e.relatedTarget)) hadKeys.push(e.relatedTarget);
             const does = e.target === yesBtn ? (threeWay ? (loadVerb || 'loads it') : 'continues')
                 : (e.target === storeBtn ? (storeVerb || 'stores it') : (e.target === noBtn ? noVerb
                     : (listsEl && e.target === listsEl ? otherVerb : '')));
@@ -1302,7 +1319,7 @@ const _askChange = (c) => {
         storeLabel: `FCC had it wrong: #${c.to_sid} ${c.since == null ? 'was on it all along' : `has been on it since ~${Math.round(c.since * 100)}%`}`,
         storeVerb: 'says FCC had it wrong',
         storeCaption: 'Scan: FCC had it wrong',
-        cancelLabel: 'Not sure', cancelVerb: c.review === false ? 'leaves it unanswered' : "leaves it for the print's review",
+        cancelLabel: 'Not sure', cancelVerb: c.review ? "leaves it for the print's review" : 'leaves it unanswered',
         cancelCaption: 'Scan: not sure', safeFirst: true,
         hint: 'Answer the question on screen first: it came off, FCC had it wrong, or Not sure',
         ids: { overlay: 'fcc-print-change-question' },
@@ -1326,7 +1343,7 @@ const _sendChangeAnswer = (c, answer) => {
         console.error(e);
         const said = !status ? "FCC didn't answer" : (status < 400 ? "FCC's answer couldn't be read" : `FCC answered with an error (HTTP ${status})`);
         const why = `${said}, so it can't say whether your answer about ${c.toolhead} was recorded.`
-            + (c.review === false ? '' : " If it wasn't, the print's review asks when the print ends.");
+            + (c.review ? ` If it wasn't, the print's review asks ${c.review === 'cancelled' ? 'if it is cancelled' : 'when the print ends'}.` : '');
         showToast(`⚠️ ${why}`, 'error', 7000);
         if (window.logClientEvent) window.logClientEvent(`⚠️ ${escHtml(why)}`, 'WARNING');
     }).finally(() => { _answersOut -= 1; });

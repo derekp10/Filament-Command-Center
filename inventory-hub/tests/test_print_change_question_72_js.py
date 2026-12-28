@@ -437,6 +437,18 @@ return {{ toast: toasts().pop(), log: posts('/api/log_event').map(b => b.msg) }}
     assert any("can&#39;t say whether your answer about HEAD-1 was recorded" in m for m in res["log"]), res["log"]
 
 
+def test_with_finished_prints_left_alone_a_lost_answer_promises_a_cancelled_prints_review_only(tmp_path):
+    res = _ask(tmp_path, f"""
+await ask({{ print_changes: [{json.dumps(_change(review="cancelled"))}] }});
+window.__told = {{ status: 502, body: {{}} }};
+const hint = part(html().pop(), 'fcc-apc-hint');
+await click('.fcc-apc-yes'); await __settle(200);
+return {{ toast: toasts().pop(), hint }};
+""")
+    assert res["hint"] == "Enter or Esc leaves it for the print's review"
+    assert res["toast"]["msg"].endswith("If it wasn't, the print's review asks if it is cancelled."), res
+
+
 def test_a_head_that_changed_again_before_it_was_asked_about_is_asked_once(tmp_path):
     """Two spools picked onto one toolhead in one picker loop, the second to put the first right:
     FCC waits for the second's answer alone, and refused any to a question about the first."""

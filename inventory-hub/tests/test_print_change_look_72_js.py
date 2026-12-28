@@ -197,7 +197,8 @@ TYPED = "() => document.getElementById('under').value"
 FOCUS = "() => document.activeElement.id || document.activeElement.tagName"
 
 
-@pytest.mark.parametrize("by", ["a click", "Enter", "Escape", "its code", "the printing question"])
+@pytest.mark.parametrize("by", ["a click", "Enter", "Escape", "its code", "a click, its help read first",
+                                "the printing question"])
 def test_the_keyboard_goes_back_to_the_box_it_was_in(apage, by):
     """A slot scanned with the cursor in a weight's box, at a run-out: after the answer the page had
     the keyboard, and the weight typed next went out as a scan."""
@@ -209,8 +210,13 @@ def test_the_keyboard_goes_back_to_the_box_it_was_in(apage, by):
         apage.keyboard.press("Escape")
     else:
         _ask(apage)
+        if "help" in by:                     # the list its ? opens hands the keyboard back, and is hidden then
+            apage.locator(Q + " [data-fcc-help]").click()
+            apage.locator("#fcc-help-view").wait_for()
+            apage.keyboard.press("Escape")
+            apage.locator("#fcc-help-view").wait_for(state="hidden")
         _later(apage)
-        if by == "a click":
+        if by.startswith("a click"):
             apage.locator(Q + " .fcc-apc-no").click()
         elif by == "its code":
             apage.evaluate("() => processScan('CMD:CANCEL', 'barcode')")
@@ -220,6 +226,56 @@ def test_the_keyboard_goes_back_to_the_box_it_was_in(apage, by):
     assert apage.evaluate(FOCUS) == "under"
     apage.keyboard.type("812")
     assert apage.evaluate(TYPED) == "812"
+
+
+@pytest.mark.parametrize("question", ["the change's", "the printing one"])
+def test_a_scanners_second_enter_never_saves_what_is_typed_in_the_box(apage, question):
+    """A scanner set to end with CR LF answers the question by its code while a weight is typed
+    and not saved: the answer gives the box the keyboard, and the scan's second Enter saved it."""
+    apage.evaluate(BOX, ["", ""])
+    apage.evaluate("""() => { window.__saved = 0; const box = document.getElementById('under'); box.value = '812';
+        box.addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__saved += 1; }); }""")
+    if question == "the change's":
+        _ask(apage)
+    else:
+        apage.evaluate("""() => window.confirmActivePrint({ activePrint: { printer_name: 'XL', state: 'PRINTING', toolhead: 'XL-1' },
+            onConfirm() {}, onCancel() {} })""")
+        apage.wait_for_selector(".fcc-apc-no")
+    _later(apage)
+    held = apage.evaluate("""async () => { const box = document.getElementById('under'), at = Date.now();
+        const enter = () => { const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+            document.activeElement.dispatchEvent(e); return e.defaultPrevented; };
+        state.scanBuffer = 'CMD:CANCEL';                     // the scan's first Enter, as the page reads it
+        enter();
+        state.lastScanEnterAt = at; state.scanBuffer = '';
+        processScan('CMD:CANCEL', 'barcode');
+        for (let i = 0; i < 400 && document.activeElement !== box; i += 1) await new Promise((r) => setTimeout(r, 5));
+        window.__T -= Date.now() - at - 20;                  // its second Enter, 20 ms after
+        return [document.activeElement.id, enter(), window.__saved]; }""")
+    assert held == ["under", True, 0], held
+    _later(apage, 900)
+    apage.keyboard.press("Enter")           # a person's, afterwards, saves
+    assert apage.evaluate("() => window.__saved") == 1
+
+
+def test_what_is_scanned_or_typed_after_the_answer_keeps_its_own_enter(apage):
+    """A label scanned into the box right after the answer was swallowed: nothing was sent, and
+    nothing said."""
+    apage.evaluate(BOX, ["", ""])
+    apage.evaluate("""() => { window.__enters = 0; document.getElementById('under').addEventListener('keydown',
+        (e) => { if (e.key === 'Enter') window.__enters += 1; }); }""")
+    _ask(apage)
+    _later(apage)
+    freeze = "() => { const at = Date.now(); Date.now = () => at; }"      # all of it in the same 0.7 s
+    apage.evaluate(freeze)
+    apage.keyboard.press("Enter")
+    apage.wait_for_selector(Q, state="detached")
+    assert apage.evaluate(FOCUS) == "under"
+    apage.keyboard.press("Enter")           # the second press of a double Enter: still nothing
+    assert apage.evaluate("() => window.__enters") == 0
+    apage.keyboard.type("ID:301")
+    apage.keyboard.press("Enter")
+    assert (apage.evaluate(TYPED), apage.evaluate("() => window.__enters")) == ("ID:301", 1)
 
 
 def test_the_keyboard_goes_back_to_a_prompt_that_was_still_opening(apage):
