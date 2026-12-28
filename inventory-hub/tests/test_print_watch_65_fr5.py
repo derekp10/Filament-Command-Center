@@ -45,7 +45,7 @@ def _marked_unsure(row, rev):
     assert row is not None, rev
     mark = row.get("weighed") or {}
     assert mark.get("unseen") and mark.get("known_order") is False, row
-    assert "before it first saw this print, at its park" in mark.get("words", ""), mark
+    assert "before it saw this print stopped (at " in mark.get("words", ""), mark
 
 
 def _lose_the_idle_printer():

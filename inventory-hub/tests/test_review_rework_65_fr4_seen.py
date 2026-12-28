@@ -104,7 +104,7 @@ def test_a_swapped_off_spool_weighed_before_fcc_saw_a_late_park_is_marked_unsure
                                     left_unseen=print_deduct._swap_left_unseen(swap))
     mark = rows[0].get("weighed") or {}
     assert mark.get("unseen") and mark.get("known_order") is False and rows[0]["prefill"] == 23.0, rows
-    assert "before it first saw this print, at its park" in mark["words"], mark
+    assert "before it saw this print stopped (at " in mark["words"], mark
 
 
 def test_a_swapped_off_spool_weighed_after_fcc_saw_a_late_park_keeps_its_left_mark():
