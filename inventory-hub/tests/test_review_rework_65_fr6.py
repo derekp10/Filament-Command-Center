@@ -127,6 +127,8 @@ def _tick1(st, job=None):
 
 
 def test_a_split_rows_spool_put_on_at_a_watched_swap_gets_its_own_seen_share(logs):
+    """Its card's row says so at once (Group 72: with no print-end read too), and an Apply on a card stored
+    without that mark, by an FCC from before it."""
     with OneHead() as p, _compute_with_cums({0: 84.28}, {0.3: {0: 25.0}, 0.8: {0: 70.0}}):
         p.sm.spools[229] = _spool(10.0, "SHELF")
         _tick1("PRINTING", _job(0.10))
@@ -145,12 +147,18 @@ def test_a_split_rows_spool_put_on_at_a_watched_swap_gets_its_own_seen_share(log
         _tick1("FINISHED", _job(1.0))
         card = cancel_review_store.get_pending(ONE, str(JOB))
         rows = {r["sid"]: r for r in card.get("spools") or []}
+        shown = dict(rows[229])
+        for r in rows.values():
+            r.pop("weighed", None)
+            r.pop("prefill", None)
+        cancel_review_store.add_pending(card)
+        card = cancel_review_store.get_pending(ONE, str(JOB))
         _confirm(ONE, str(JOB), card.get("rev"), [{"row": s, "sid": s, "grams": r["grams"]} for s, r in rows.items()])
         kept = cancel_review_store.get_pending(ONE, str(JOB)) or {}
-    row = next((r for r in kept.get("spools") or [] if r.get("sid") == 229), {})
-    w = row.get("weighed") or {}
     g229 = rows[229]["grams"]
-    assert not w.get("known_order") and abs(row.get("prefill", -1) - round(g229 - 45.0, 2)) < 0.011, row
+    for row in (shown, next((r for r in kept.get("spools") or [] if r.get("sid") == 229), {})):
+        w = row.get("weighed") or {}
+        assert w.get("known_order") is False and abs(row.get("prefill", -1) - round(g229 - 45.0, 2)) < 0.011, row
 
 
 def test_a_one_head_printers_no_spool_card_keeps_the_seen_share(logs):
