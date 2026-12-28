@@ -97,14 +97,14 @@
             ? '⚠️ Its weight changed since this print began: check its grams first'
             : w.unseen
             // Group 65 fix review 2 (RE1): FCC can't place it against the print.
-            ? '⚠️ Weighed while FCC couldn’t see the print: check before you Apply'
+            ? '⚠️ Weighed while FCC couldn’t see the print: check its grams first'
             // Group 65 fix review 3 (RX4): weighed after FCC last saw the print, every gram
             // on its row printed before that.
             : w.seen
             ? '⚠️ Weighed after FCC last saw this print: 0 g filled in'
             : w.known_order
             ? '⚠️ Weighed after this print ended: 0 g filled in'
-            : '⚠️ Changed weight after this print ended: check before you Apply';
+            : '⚠️ Changed weight after this print ended: check its grams first';
         const tail = w.back
             ? "The grams filled in are the stretch the scale didn't count: type 0 only if it was weighed again after this print."
             : w.known_order

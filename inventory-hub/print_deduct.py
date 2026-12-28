@@ -2136,9 +2136,12 @@ def _row_doubt(row, swap_log, end_at):
         off = next((ev for ev in events if ev is not on and str(ev.get('from_sid')) == sid
                     and _swap_point(ev) == seg.get('to') and (on is None or _swap_seq(ev) > _swap_seq(on))), None)
         stretches.append(_stretch(seg, on, off))
+    if not stretches:
+        return None
+    # As it is now: a card worked out again days later has a row with the weight of its first day.
+    used = float((_spool_read(row.get('sid')) or {}).get('used_weight') or row.get('current_used') or 0)
     for k, s in enumerate(stretches):
-        info = _cant_place(row.get('sid'), row.get('toolhead') or "its head", s,
-                           float(row.get('current_used') or 0), end_at, stretches[k + 1:])
+        info = _cant_place(row.get('sid'), row.get('toolhead') or "its head", s, used, end_at, stretches[k + 1:])
         if info is not None and not info.get("blind"):
             return info
     return None

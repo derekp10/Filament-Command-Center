@@ -604,6 +604,21 @@ def _shown(line):
     return html.unescape(re.sub(r"<[^>]+>", "", line))
 
 
+def _record_had(p, sid, used):
+    """Spool `sid`'s record had `used` grams used at every read of it since the print began."""
+    p.spool(sid)["used_weight"] = used
+    with print_monitor._PRINT_TRACKER_LOCK:
+        entry = print_monitor._PRINT_TRACKER[INDX]
+        for had in entry["start_used"].values():
+            if str(had["sid"]) == str(sid):
+                had["used"] = used
+        for ev in entry["swap_log"]:
+            for side in [s for s in ("from", "to") if str(ev[f"{s}_sid"]) == str(sid)]:
+                ev[f"{side}_used"] = used
+            if str(ev["from_sid"]) == str(sid) and ev.get("on_used") is not None:
+                ev["on_used"] = used
+
+
 def _asks(p, why, shown=None):
     """Nothing was charged, and the card and its line say why FCC still asks."""
     assert p.card is not None and p.card["asks_because"] == why, p.card
@@ -613,9 +628,10 @@ def _asks(p, why, shown=None):
                                  f"{shown or _named(why)}."), line
     # A spool whose weight is the reason has its row marked too, its grams filled in: the card
     # said "Just Confirm" over a row that would count them twice.
-    marked = {r["sid"]: r["weighed"] for r in p.card["spools"] if (r.get("weighed") or {}).get("during")}
-    assert {s: m["words"] for s, m in marked.items()} == (
-        {int(re.match(r"#(\d+)", why)[1]): why} if "weigh" in why else {}), marked
+    marked = {r["sid"]: r["weighed"] for r in p.card["spools"]
+              if (r.get("weighed") or {}).get("during") or (r.get("weighed") or {}).get("unseen")}
+    assert set(marked) == ({int(re.match(r"#(\d+)", why)[1])} if "weigh" in why else set()), marked
+    assert all(m["words"] == why for m in marked.values() if m.get("during")), marked
     assert not any(m["known_order"] for m in marked.values())
     assert all(r["prefill"] == r["grams"] for r in p.card["spools"] if r["sid"] in marked)
     return p.card
@@ -819,6 +835,24 @@ def test_a_cancelled_prints_card_says_a_spool_was_weighed_while_it_printed(swapp
     assert "weighed" not in _row(swapped, 42)
 
 
+def test_a_card_worked_out_again_later_reads_the_spool_as_it_is_then(swapped):
+    """Two older prints charge #42, one before the card is made and one after: no change FCC can't
+    place, then or now."""
+    def charged_by_another_print(clock, grams):
+        swapped.at(clock).spool(42)["used_weight"] += grams
+        weigh_stamps.note_charge(42, grams)
+    charged_by_another_print("13:20", 4.0)
+    swapped.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p = swapped.at("13:40").tick("PRINTING", 0.70)
+    swaps = [dict(ev) for ev in print_monitor._PRINT_TRACKER[INDX]["swap_log"]]
+    p.tick("STOPPED", 0.70)
+    charged_by_another_print("16:00", 5.0)
+    rows = [dict(r) for r in p.card["spools"]]
+    assert len(rows) == 4 and not any(r.get("weighed") for r in rows)
+    print_deduct._mark_rows_again(dict(p.card, swap_log=swaps), rows, p.card["heads_at_end"], swaps)
+    assert not any(r.get("weighed") for r in rows), rows
+
+
 def test_the_persons_figure_for_such_a_spool_stands(swapped):
     p = _cancelled_with_its_spool_weighed(swapped)
     out = _confirm(p, _42=30.08, _229=12.5, _243=52.7, _231=15.3)
@@ -911,10 +945,7 @@ def test_two_spools_held_on_one_head_ask_about_the_one_fcc_cant_place(swapped, m
 @pytest.fixture
 def short(swapped):
     """#42's record had 20 g left, 10.08 g less than it printed."""
-    swapped.spool(42)["used_weight"] = 980.0
-    with print_monitor._PRINT_TRACKER_LOCK:
-        for ev in print_monitor._PRINT_TRACKER[INDX]["swap_log"]:
-            ev["from_used"] = ev["on_used"] = 980.0
+    _record_had(swapped, 42, 980.0)
     return swapped
 
 

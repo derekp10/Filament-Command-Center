@@ -2714,7 +2714,7 @@ def test_the_weighed_spool_note_on_a_review_card_is_readable(page: Page, base_ur
         status=200, content_type="application/json", body="{}"))
     # (the report cuts each element's text, so each note is found by its start)
     _score(held, ["Weighed after this print ended: 0 g filled in",
-                  "Changed weight after this print ended: check before you Apply"])
+                  "Changed weight after this print ended: check its grams first"])
     _score(partial, ["Weighed after this print ended: 0 g filled in"])
 
 

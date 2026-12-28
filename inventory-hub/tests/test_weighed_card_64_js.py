@@ -73,7 +73,7 @@ def test_a_held_line_says_it_loudly_and_holds_what_fcc_filled_in(tmp_path):
     assert k["note"].startswith("⚠️ Weighed after this print ended: 0 g filled in"), k
     assert WORDS_KNOWN in k["note"] and "count the print twice" in k["note"], k
     assert float(k["box"]) == 0.0 and k["pick"] == "200", k
-    assert u["note"].startswith("⚠️ Changed weight after this print ended: check before you Apply"), u
+    assert u["note"].startswith("⚠️ Changed weight after this print ended: check its grams first"), u
     assert WORDS_UNSURE in u["note"] and "may count this print twice" in u["note"], u
     assert float(u["box"]) == 12.4, u
 
