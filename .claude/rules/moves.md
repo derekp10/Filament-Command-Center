@@ -41,6 +41,14 @@ At the doors `stale_fed_refusal` runs BEFORE `stale_confirm_refusal`: a pre-Grou
 
 A slot whose own spool runs on a head OTHER than the one the slot feeds (re-pointed after it was loaded) takes no new spool on any path ("… still holds #60, loaded on XL-3, while the slot feeds XL-1: take #60 off XL-3 first"). A stale trail (its spool is on no head: a wizard / `/api/spool/update` Location edit keeps the trail) never blocks a load, as it never did; a store over one is refused and says what it is ("… is still claimed by #60, whose record says it came from there, though it is on CR-CT-2-R2: scan #60, then CR-CT-2-R2's label, to clear that").
 
+## After the move: a toolhead changed in the middle of a print
+
+**FCC asks right after the move what the change means for the print (Group 72; Derek, 2026-12-27).** The answer of a move that put another spool on a toolhead whose printer is mid-print carries `print_changes`, and `window.askPrintChange(answer)` (inv_core.js) asks: "#42 came off here", "FCC had it wrong: #57 was on it all along", or Not sure (Enter, Escape, closing the page). The answer goes to `POST /api/print_change`, onto the running print; what each does is in print-charges.md. While the printer prints, the printing question still comes first, before the move.
+
+- `takeIntoBuffer` calls it, so every door that ends its move there asks. A door that doesn't calls `askPrintChange` itself (the Quick-Swap tap).
+- The move is made: no Cancel, no replay. A refused or lost answer is said, and the print's review asks.
+- It comes by itself, so it waits its turn: another question, the slot picker, a loop still placing spools (`window.fccPlacingSpools`), an answer on its way, a box being typed in, a weight reading, a scan arriving (`_questionIsUp`, `_beingTyped`). A head that changed again before it was asked about is asked about once. A weigh question waits for it (`window.fccPrintChangeWaits`).
+
 ## The slot picker
 
 **The slot picker writes nothing and tells its caller what to send (Group 40.2).** `window.openSlotPicker` (`slot_picker.js`, model `placement.py`) resolves a box-slot pick with `send` (`{picked_slot}` for a free slot or the spool's own; `{slot}`, the engine's Overwrite, only after the user chose Swap / Overwrite / Swap it out / Put it in slot N in the picker's own panel, with `auto_deploy: false` added where the tile said "stored here, not loaded back", the engine's store_only rule) and `expected_feed` (the tile's feed: a head id or `''`), which a door sends on its FIRST request so a slot re-pointed meanwhile is asked again, plus `swap` / `displaced` (a Swap: the door buffers the old spool once the move lands) and `store_ok` (false over a stale record: the door's question then offers no "Just store it", `askMoveConfirm`'s `ctx.noStore`).

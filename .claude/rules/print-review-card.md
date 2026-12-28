@@ -30,6 +30,16 @@ An uncharged-grams card of held lines heads itself "12.4g held: #200 was weighed
 
 **A spool_changed card names its heads (Group 65's picture walk; Derek, 2026-11-24: the rows said HEAD-1 and the banner "toolhead position(s) 0"):** its banner and its Activity Log line say "on XL-1", each changed head named as the rows name it (`changedHeadsWords`, `_changed_heads_words`), else T<n>, never the 0-based Position.
 
+## A card's spools have names, and it says why FCC still asks
+
+**Names (Group 72):** a card keeps the name and color of every spool its rows, lines and words speak of (`spool_names`, `print_deduct._name_spools_on`), read when the card is made or changed, never at a read of the list. New words that name a spool go through `named(rec, text)`; an option, a tooltip or an aria-label, which can't hold a swatch, through `spoolText(rec, sid, item)`. A card from before has none: it shows the number, or the row's own display.
+
+**Why FCC still asks (72b):** a card of a print with at least one answered change opens its banner with "You answered at a change during this print, but FCC still asks: …" (`asks_because`); a print nobody answered about says nothing of it.
+
+A spool FCC couldn't read when it charged the print has a row marked "couldn't be read" (`unread`); Apply reads it again. Its grams are counted apart from the ones that went to no spool.
+
+The spool boxes take the width their line has, and on a phone a row's name has a line of its own: the grams box lay over it.
+
 ## Writes: a card's Apply
 
 | `print_deduct.py` | cancel/ambiguous-review confirm-apply (`api_cancel_deduct_confirm`) |

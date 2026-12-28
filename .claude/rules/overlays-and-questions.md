@@ -50,6 +50,10 @@ Any window FCC draws over another: how it is mounted, who answers a key, and wha
 
   A new question's answers do too. Pinned by `tests/test_question_arming_62_3_js.py` and, with a real mouse at five window sizes, `tests/test_double_click_questions_62_3_e2e.py` (each door's button laid where its question's answer opens).
 
+- **A question that comes by itself (Group 72's mid-print one: `confirmActivePrint`'s `safeFirst`)** opens on its no, and for its first 700 ms only a scan answers it, not the no, not Escape; a held Escape (`e.repeat`: `onEscape` is handed the key) never does. It can't be asked again, and a second Enter or a click meant for what lay under it said "Not sure" unread.
+- **A question gives the keyboard back** to what had it when it opened (`confirmActivePrint`, through `window.fccFocusQuietly`): left on the page, a weight typed next went out as a scan.
+- Toasts lie under a question, so one that opens over the move's own toasts holds them and says them again once it is answered (`_holdToasts`).
+
 ## Escape reaches only the window on top
 
 - **An Escape reaches only the window on top (Group 62.4).** The location manager's capture-phase Escape handler (inv_loc_mgr.js) answers for the place's window only when it is the top Bootstrap window; another window on top answers its own (with the focus on the page, the Escape is dispatched to it), so a spool window over a place's window no longer closes the place's window. The global search counts as a window (a Bootstrap offcanvas, z 1090; the review of Group 62, older than the group): over a place's window, an Escape with the keyboard on one of its buttons closed the place's window and left the search open. It counts from the first frame of its 0.3 s slide-in (`showing`), where an Escape waits (its `hide()` in the slide leaves it half shown), and stops as its slide-out starts (`show hiding`), where the Escape is the next window's (the second review).

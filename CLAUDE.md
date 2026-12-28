@@ -90,6 +90,7 @@ Most tasks touch two to four of these. `grep -n "^## " .claude/rules/*.md` lists
 - **The keyboard works in everything new:** arrows, Enter, Escape, the first box focused; a new shortcut goes through `window.registerShortcut`.
 - **Text uses the named sizes** (`--fcc-fs-small`, `--fcc-fs-label`, `--fcc-fs-row`), never one typed by hand; a width or height that holds text is in `rem`.
 - **What a user reads has plain words and made-up examples** ("SHELF-1", "#42"), never his own places, printers or spools. US "color".
+- **A spool is named with its color swatch, number and name,** never the number alone, wherever FCC names one (`log-toasts-and-reads.md`).
 - A control is a real button, never an underlined link in a line of text. A "📷 Scan to …" code sits under its button.
 - A question whose yes is hard to undo opens on its safe answer.
 - A window with help gets its words changed with its buttons (`help_texts.js`).

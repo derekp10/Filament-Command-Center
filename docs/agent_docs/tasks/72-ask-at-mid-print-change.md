@@ -62,21 +62,44 @@ Read against today's code before building. Nothing is built yet.
 
 **Read first:** [64-print-end-hardening.md](64-print-end-hardening.md) and [65-print-watch-first-steps.md](65-print-watch-first-steps.md) (what 72 needs from each is below), and [62-questions-scans-double-clicks.md](62-questions-scans-double-clicks.md) 62.2–62.4 (a question's scan hold-off, its 700 ms arming and its keys).
 
-## Worked out while building (2026-12-27)
+## Worked out while building (2026-12-27/28)
 
-What the build does where it goes past, or changes, the calls below. For Derek to know at the wrap-up: number 1.
+What the build does where it goes past, or changes, the calls below. For Derek to know at the wrap-up: 1, 2, 16 and 21.
 
-1. **Where "here" is, for a spool scanned while the printer prints** (changes Claude's call 4). A spool can't come off a moving toolhead, and at a run-out the print is often resumed first and the spool scanned after. So the latch keeps the pause the print last resumed from (`last_pause`), and a change made while printing is cut there, unless a change of that head was already recorded at it. With no pause seen, it is cut where the print is now, as call 4 says. The question names the point it means.
-2. **One open question a head.** A later move onto that head closes the older question (its answer is then refused, and the review asks). A move over a spool FCC has no answer for asks nothing and says so in one log line.
-3. **An answer is a swap event** (`asked: "came_off"`, its `key`, `from_used` / `from_used_at`, `unplaced`) **or a corrected start.** One the resume capture had recorded already is replaced by the answer's own, with the change's cut. The swap log stays in the print's order, numbered afresh.
+**The change on the running print (72a)**
+
+1. **Where "here" is, for a spool scanned while the printer prints** (changes Claude's call 4). A spool can't come off a moving toolhead, and at a run-out the print is often resumed first and the spool scanned after. So the latch keeps the pause the print last resumed from (`last_pause`), and a change made while printing is cut there, unless a change of that head was already recorded at it. With no pause seen, it is cut where the print is now, as call 4 says. The question names the point it means. A scan made before the monitor saw the stop takes the stop's own figure when the print goes on.
+2. **A head that changes again while its last change waits for an answer.** With no stop of the print between them, the spool in between never printed: the new change stands for both (`instead_of`), one question from the print's old spool to the one on now, and the old one back on leaves nothing to ask. So a wrong scan followed by the right one is one question. After a stop, the older change is kept as a swap with no mark (`_keep_unanswered`), and the review asks. Before that rule, #229 scanned after a resume with no answer and #42 back on at a later stop charged #42 the whole head, with no card.
+3. **An answer is a swap event** (`asked: "came_off"`, its `key`, `from_used` / `from_used_at`, `unplaced`) **or a corrected start.** One the resume capture had recorded already is replaced by the answer's own, with the change's cut. The swap log stays in the print's order, numbered afresh. Two pauses at one percent are told apart by when, and a second change at one prompt is no second run-out.
 4. **The park read stays as it was read.** `answered_heads` keeps the spools answers put on heads since, and every use of the read applies them (`_park_as_answered`): the resume's comparison, an end from the printer's prompt.
 5. **A heads read races a move.** `head_changed` keeps when FCC last moved a spool onto a head, or took or took back an answer about it; the resume capture skips a head changed since its read began.
-6. **The latch file is saved in order:** `_save_latch` copies and writes under one lock, for the tick and for an answer alike, and waits for a restart's recovery to finish.
+6. **The latch file is saved in order:** `_save_latch` copies and writes under one lock, for the tick and for an answer alike, and waits for a restart's recovery to finish. Until that is done an answer is refused as "FCC is still starting".
 7. **"Not sure" stays an open change** (`said`), so a spool that came off can still be told "isn't charged yet", and Undo can drop it.
-8. **Undo** puts the head's record back only while it still is what the answer left (`print_answers` keeps before and after); otherwise the answered swap loses its mark, so the review asks. An event the monitor recorded itself is never deleted.
-9. **FCC lost sight of the print** (now, or since the last pause it saw): "came off" is recorded with `unplaced`, and a print with such a swap asks for that head as a set, with no split filled in.
+8. **Undo** puts the head's record back only while it still is what the answer left (`print_answers` keeps before and after); otherwise the answered swap loses its mark, so the review asks, and Undo's question says so. An event the monitor recorded itself is never deleted. Undone after the print went on, the move counts as never made.
+9. **FCC lost sight of the print** (now, or since the last pause it saw): "came off" is recorded with `unplaced: "unseen"`, and a print with such a swap asks for that head as a set, with no split filled in. A change made while the print ran, with no stop near and no answer, is `unplaced: "printing"`.
 10. **Names:** the change keeps both spools' names and colors, so its words never wait on Spoolman. `state.name_spools` draws them in a log line, `fccNameSpools` on the page.
-11. **"Isn't charged yet"** is asked of the latch by the route (`print_monitor.came_off_running_print`): `print_deduct` never imports `print_monitor`.
+11. **"Isn't charged yet"** holds for every spool FCC has down for a print still running, on a head or taken off one (`print_monitor.running_print_for`, asked by the route: `print_deduct` never imports `print_monitor`).
+12. **Asks nothing:** a head that shares its position with another (an MMU's), a re-scan onto the spool's own head or slot, a spool FCC never saw go on (one log line, and the review asks).
+
+**The question on the page**
+
+13. For its first 700 ms only a scan answers it, not Not sure, not Escape; a held Escape never does. (Call 13 let Not sure take a click at once: a second Enter meant for the window under it answered unread.)
+14. It waits its turn: another question, the slot picker, a loop still placing spools, a box somebody types in (2 seconds after the last key), a weight reading (20 at most), a scan on its way, an answer still out. An Enter ends that wait. The move's own toasts are held under it and said again after.
+15. It gives the keyboard back to what had it. Weigh questions wait for it. A refused answer leaves a WARNING line; one that got no answer says FCC can't tell.
+
+**A finished print with no card (72b)**
+
+16. **The card still opens** for a spool that printed on two heads; one weighed while FCC still had it on its head, or after it went back on; a change with no figure in the print's file; one FCC couldn't see. The card's first line says which.
+17. A spool weighed at the pause, before the new one was scanned, counts as weighed after it came off. The spool on the head at the end, weighed after the print ended, holds only its own share, as on any head.
+18. A stretch with only the filament in the printer's path is no print. An unused head's weighed spool is nobody's business. Of two spools held on one head, the one FCC can't place asks.
+19. A spool FCC can't read at its own charge gets a row of its own on the uncharged-grams card (`unread`). A spool whose record had less left than it printed still opens that card, as before.
+
+**The review card and the log**
+
+20. A card keeps the names of its spools as they were when it was made or changed (`spool_names`). An older card keeps its words, with the row's own name in its "charge to" box. The Apply's lines name their spools too.
+21. On a phone a row's name has a line of its own (the grams box lay over it), and the spool boxes take the width their line has.
+
+**Considered and left as is:** the few milliseconds between a head's write to Spoolman and its note on the latch; an open change put back within the last 10 s before the monitor sees the print's end; an answer given on another page between Undo's question and its Yes; toasts that flash between two questions; a second slot scan already sent, whose question then stands over this one; an old `last_pause` after a rollback and a new upgrade.
 
 ## Items covered (quoted from `Feature-Buglist.md`)
 
