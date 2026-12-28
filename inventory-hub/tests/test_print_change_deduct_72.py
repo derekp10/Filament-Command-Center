@@ -90,6 +90,7 @@ class Print:
         self.log, self.stock = [], []
         self.usage, self.figures = dict(USAGE), {p: dict(c) for p, c in AT.items()}
         self.no_file = False            # the printer keeps its file to itself
+        self.job_read = True            # the printer answers a read of its job
         self.downloads = 0
         self.during = None              # called once inside the download
         self.now = time.time()
@@ -120,7 +121,7 @@ class Print:
                          return_value={"ip_address": "1.2.3.4", "api_key": "k"}),
             patch.object(prusalink_api, "get_printer_state", side_effect=lambda *a: self._probe()),
             patch.object(prusalink_api, "get_printer_job", side_effect=lambda *a: {
-                "filename": FILE, "job_id": self.job, "progress": self.progress}),
+                "filename": FILE, "job_id": self.job, "progress": self.progress} if self.job_read else None),
             patch.object(print_deduct, "_compute_cancel_usage", side_effect=self._walk),
         ]
         _start(self._ctx)
@@ -285,6 +286,35 @@ def test_a_wrong_record_charges_the_whole_head_to_the_spool_that_was_on_it(ran_o
     p = _finish(ran_out)
     assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None)
     assert p.charged()[0] == f"84.3g from {SNOW} (Complete)"
+
+
+def test_a_run_out_whose_resume_look_got_no_job_is_split_where_it_ran_out(p):
+    """A pause at 42% with nothing changed, then a run-out at 70%; as the print goes on, the
+    printer's job read fails once. #229 is scanned after that, and #42 is charged up to 70%."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.at("13:07").tick("PRINTING", 0.42)
+    p.at("13:40").tick("ATTENTION", 0.70)
+    p.job_read = False
+    p.at("13:45").tick("PRINTING")
+    p.job_read = True
+    p.at("13:46").tick("PRINTING", 0.71)
+    p.swap(229)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (58.0, 36.28, None, None)
+
+
+def test_a_wrong_scan_put_right_changes_nothing(ran_out):
+    """#229 was scanned onto RCOI-5 by mistake while the print ran on, nobody answered, and #42
+    was scanned back: the print never stopped in between, so #42 is charged all of it."""
+    ran_out.spool(42)["used_weight"] = 0.0
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    ran_out.at("13:20").load(229)
+    ran_out.at("13:21").tick("PRINTING", 0.50)
+    ran_out.load(42)
+    p = _finish(ran_out)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (84.28, 10.0, None, None)
 
 
 def test_two_heads_changed_and_both_answered(ran_out):
@@ -469,6 +499,57 @@ def test_a_change_with_no_answer_opens_the_card_as_it_did(ran_out):
     assert p.card["kind"] == "spool_changed" and "asks_because" not in p.card
     assert p.used(42) == 962.2 and not p.said("You answered")
     assert [(r["sid"], r["grams"]) for r in p.card["spools"] if r["position"] == 4] == [(42, 30.08), (229, 54.2)]
+
+
+def test_a_change_with_no_answer_is_never_forgotten_by_the_next(ran_out):
+    """#229, scanned after the resume with no answer, ran out at 70% and was zeroed, which took it
+    off RCOI-5; #300 went on. FCC asks about #229 and is told it came off there. The first
+    change still has no answer: the card opens with all three, and nothing is charged."""
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    ran_out.answer(ran_out.load(229), "not_sure")
+    ran_out.at("13:40").tick("ATTENTION", 0.70)
+    ran_out.at("13:42").weigh(229, 0.0)
+    ran_out.put(229, "")
+    change = ran_out.at("13:44").load(300)
+    assert (change["from_sid"], change["to_sid"]) == (229, 300)
+    ran_out.answer(change)
+    ran_out.at("13:45").tick("PRINTING", 0.70)
+    card = _asks(_finish(ran_out), "a change on RCOI-5 has no answer")
+    assert [r["sid"] for r in card["spools"] if r["position"] == 4] == [42, 229, 300]
+
+
+@pytest.mark.parametrize("answer", ["not_sure", None])
+def test_the_first_spool_back_on_never_hides_the_one_between(ran_out, answer):
+    """#229 went on after the resume and nobody said what that meant; the print stopped again at
+    70% and #42 is back. By the head's end spool nothing changed, and #42 was charged #229's
+    part with no card."""
+    change = ran_out.at("13:09").tick("PRINTING", 0.42).load(229)
+    if answer:
+        ran_out.answer(change, answer)
+    ran_out.at("13:40").tick("PAUSED", 0.70)
+    ran_out.at("13:42").load(42)
+    ran_out.at("13:43").tick("PRINTING", 0.70)
+    p = _finish(ran_out)
+    assert p.card is not None and p.card["kind"] == "spool_changed"
+    assert p.ledger is None and not p.said("auto-deducted")
+    assert {42, 229} <= {r["sid"] for r in p.card["spools"] if r["position"] == 4} | {
+        s["sid"] for s in p.card.get("held_sets", {}).get("4", [])}
+
+
+def test_a_change_while_it_printed_with_no_answer_is_split_by_hand(p):
+    """No stop was near, so #42 can't have come off there: FCC's record was wrong, or it missed
+    a stop. The card names both, says when, and fills nothing in."""
+    p.tick("PRINTING", 0.10)
+    p.at("13:12").tick("PRINTING", 0.42)
+    p.load(229)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").tick("PRINTING", 0.70)
+    _finish(p)
+    assert p.card["unresolved_usage"] == {"4": 84.28} and p.ledger is None
+    assert not [r for r in p.card["spools"] if r["position"] == 4]
+    assert p.card["unresolved_notes"]["4"] == (
+        "RCOI-5's spool was swapped during the print (#42 to #229 while it printed), so FCC can't tell where: "
+        "split the 84.28 g between them, or put it all on one.")
 
 
 def test_one_answered_and_one_not(ran_out):

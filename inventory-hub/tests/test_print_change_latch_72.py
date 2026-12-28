@@ -227,6 +227,101 @@ def test_a_pause_that_already_has_its_change_is_not_cut_at_again(run_out):
     assert run_out.load(1, 88)["progress"] == 0.42
 
 
+def test_a_pause_whose_resume_look_had_no_job_is_still_the_last_one(printing):
+    """A pause from the menu at 41% with nothing changed, a run-out at 80%, and the job read
+    fails once as the print goes on. #42 came off at 80%, never at 41%."""
+    printing.tick("PAUSED", 0.41)
+    printing.tick("PRINTING", 0.41)
+    printing.tick("PRINTING", 0.79)
+    printing.tick("ATTENTION", 0.80)
+    job, printing.job = printing.job, None
+    printing.tick("PRINTING")
+    printing.job = job
+    printing.tick("PRINTING", 0.81)
+    change = printing.load(0, 229)
+    assert (change["where"], change["progress"], change["runout"]) == ("last_pause", 0.80, True)
+
+
+@pytest.mark.parametrize("seen", ["printing again", "not looked at since"])
+def test_a_stop_fcc_saw_only_as_busy_is_the_last_one(printing, seen):
+    """The prompt came and went between two looks, and FCC saw the printer BUSY with the new
+    filament: a stop all the same, and later than the pause before it."""
+    printing.tick("PAUSED", 0.41)
+    printing.tick("PRINTING", 0.41)
+    printing.tick("PRINTING", 0.79)
+    printing.tick("BUSY")
+    printing.state = "PRINTING"
+    if seen == "printing again":
+        printing.tick("PRINTING", 0.80)
+    change = printing.load(0, 229)
+    assert (change["progress"], change["runout"]) == (0.79, False)
+    assert change["where"] == ("last_pause" if seen == "printing again" else "pause")
+
+
+def test_an_older_run_outs_marks_never_make_a_pause_a_run_out(run_out):
+    """The heads read failed as the print went on from the run-out, so its marks stayed on the
+    latch: a pause from the menu later was a run-out too, and its spool was charged the path."""
+    run_out.blip = True
+    run_out.tick("PRINTING", 0.43)
+    run_out.blip = False
+    run_out.tick("PAUSED", 0.60)
+    change = run_out.load(1, 88)
+    assert (change["progress"], change["runout"]) == (0.60, False)
+    run_out.tick("PRINTING", 0.60)
+    run_out.log.clear()
+    run_out.tick("ATTENTION", 0.80)
+    assert run_out.said("parked at ATTENTION during job 1142 at ~80.0%")
+
+
+def test_a_second_change_at_a_run_out_is_no_second_run_out(run_out):
+    """#229 went on and off again at the prompt: the filament in the path was #42's alone."""
+    run_out.answer(run_out.load(0, 229), "came_off")
+    run_out.answer(run_out.load(0, 300), "came_off")
+    assert [(e["from_sid"], e["runout"]) for e in run_out.latch["swap_log"]] == [(42, True), (229, False)]
+
+
+def test_a_change_the_resume_records_as_it_is_noted_keeps_its_pause(run_out, monkeypatch):
+    """The resume's look lands while FCC asks the printer about this very move, and records the
+    swap itself: the change is still cut at that pause, run-out and all."""
+    real, asked = prusalink_api.get_printer_state, []
+
+    def probe(fb, name):
+        if not asked:
+            asked.append(name)
+            run_out.tick("PRINTING", 0.47)
+        return real(fb, name)
+    monkeypatch.setattr(prusalink_api, "get_printer_state", probe)
+    change = run_out.load(0, 229)
+    assert (change["where"], change["progress"], change["runout"]) == ("last_pause", 0.42, True)
+
+
+def test_two_pauses_at_one_percent_are_two_pauses(run_out):
+    """The printer's percent can stand still between them: which stop a swap was made at is a
+    matter of when, never of where."""
+    run_out.answer(run_out.load(0, 229), "came_off")
+    run_out.tick("PRINTING", 0.42)
+    run_out.tick("PAUSED", 0.42)
+    run_out.tick("PRINTING", 0.42)
+    run_out.tick("PRINTING", 0.60)
+    change = run_out.load(0, 300)
+    assert (change["from_sid"], change["where"], change["progress"]) == (229, "last_pause", 0.42)
+
+
+def test_a_change_scanned_before_the_monitor_looked_is_cut_where_the_print_stood(printing):
+    """FCC's last look said 40%; the printer stopped at 42%, which FCC reads moments later."""
+    printing.state = "ATTENTION"
+    one, other = printing.load(0, 229), printing.load(1, 88)
+    printing.answer(one, "came_off")
+    assert printing.swaps == [(0, 42, 229, 0.40, "came_off")]
+    printing.tick("ATTENTION", 0.42)
+    printing.tick("PRINTING", 0.43)
+    assert (0, 42, 229, 0.42, "came_off") in printing.swaps
+    printing.answer(other, "came_off")
+    assert (1, 57, 88, 0.42, "came_off") in printing.swaps
+    (line,) = printing.said("resumed job 1142")
+    assert "no change was recorded" not in line
+
+
 def test_a_move_seconds_after_the_printer_stopped_is_at_a_pause(printing):
     """The monitor hasn't looked since: the move's own probe says the printer waits."""
     printing.state = "ATTENTION"
@@ -294,14 +389,23 @@ def test_a_printer_fcc_does_not_watch_notes_nothing(rig):
     assert "XL" not in print_monitor._PRINT_TRACKER
 
 
-def test_a_change_over_a_spool_with_no_answer_is_left_to_the_review(run_out):
-    """#229 went on and nobody answered; then #300 over it. FCC can't say which spool this
-    print had before #300, so it asks nothing more, and says so once."""
+def test_a_change_over_a_spool_with_no_answer_asks_about_that_spool(run_out):
+    """#229 went on and nobody answered; then #300 over it. FCC asks about #229, which is what
+    came off now, keeps the first change with no answer, and says so once."""
     run_out.load(0, 229)
     run_out.log.clear()
-    assert run_out.load(0, 300) is None
-    assert run_out.open == []           # and the older question no longer fits the head
-    assert len(run_out.said("XL-1 changed again during job 1142")) == 1
+    change = run_out.load(0, 300)
+    assert (change["from_sid"], change["to_sid"]) == (229, 300)
+    assert run_out.open == [(0, 229, 300)] and run_out.swaps == [(0, 42, 229, 0.42, None)]
+    white = "Acme PETG (White)"
+    assert [_words(m) for _c, m in run_out.log] == [
+        f"🔁 XL-1 changed again during job 1142 (#229 {white} → #300 {white}), and its earlier change "
+        f"(#42 {white} → #229 {white}) has no answer, so its review asks when the print ends."]
+    out = run_out.answer(change, "came_off")
+    assert run_out.swaps == [(0, 42, 229, 0.42, None), (0, 229, 300, 0.42, "came_off")]
+    # ... and no split is promised for a head whose review asks.
+    assert out["msg"] == ("XL-1: #229 came off at ~42% of job 1142, and #300 prints from there. An earlier "
+                          "change on XL-1 has no answer, so the print's review asks how to split its grams.")
 
 
 def test_a_later_change_closes_the_older_question_of_that_head_only(run_out):
@@ -319,6 +423,92 @@ def test_a_spool_put_back_closes_the_question(run_out):
     change = run_out.load(0, 229)
     assert run_out.load(0, 42) is None
     assert run_out.open == [] and run_out.answer(change, "came_off")["why"] == "stale"
+    assert run_out.swaps == []
+
+
+@pytest.mark.parametrize("scanned", ["at the prompt", "after the resume"])
+def test_a_wrong_scan_put_right_while_it_prints_leaves_nothing(run_out, scanned):
+    """A spool can't change on a moving head: with no stop since the wrong scan, #42 never
+    came off, whatever the resume made of the record in between."""
+    if scanned == "at the prompt":
+        run_out.answer(run_out.load(0, 229), "not_sure")
+        run_out.tick("PRINTING", 0.43)
+        assert run_out.swaps == [(0, 42, 229, 0.42, None)]
+    else:
+        run_out.tick("PRINTING", 0.43)
+        run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.60)
+    run_out.log.clear()
+    assert run_out.load(0, 42) is None
+    assert run_out.open == [] and run_out.swaps == [] and run_out.log == []
+    run_out.tick("PAUSED", 0.70)
+    run_out.tick("PRINTING", 0.70)
+    assert run_out.swaps == [] and run_out.latch["start_spools"]["0"] == 42
+
+
+@pytest.mark.parametrize("since", ["a stop", "one the monitor hasn't seen", "a stretch out of sight"])
+def test_a_spool_put_back_after_another_stop_is_a_change_of_its_own(run_out, since):
+    """#229 went on at 42% and nobody answered; the print stopped again and #42 is back. #229
+    may have printed in between: the review was promised, and FCC asks about #229 now."""
+    run_out.answer(run_out.load(0, 229), "not_sure")
+    run_out.tick("PRINTING", 0.43)
+    if since == "a stop":
+        run_out.tick("ATTENTION", 0.80)
+    elif since == "one the monitor hasn't seen":
+        run_out.tick("PRINTING", 0.80)
+        run_out.state = "PAUSED"
+    else:
+        state = _lose(run_out)
+        run_out.tick(state, 0.80)
+    change = run_out.load(0, 42)
+    assert (change["from_sid"], change["to_sid"]) == (229, 42)
+    assert run_out.swaps == [(0, 42, 229, 0.42, None)]
+
+
+def test_an_unanswered_change_never_leaves_an_old_name_behind(run_out):
+    """#229, scanned after the resume with no answer, ran out at 80% and was zeroed, so FCC took
+    it off its head; then #300 goes on. The head is empty, and FCC asks about #229, never
+    about #42, which came off at 42%."""
+    run_out.tick("PRINTING", 0.43)
+    run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.60)
+    run_out.tick("ATTENTION", 0.80)
+    run_out.heads[0] = None
+    change = run_out.load(0, 300)
+    assert (change["from_sid"], change["to_sid"], change["progress"]) == (229, 300, 0.80)
+    run_out.answer(change, "came_off")
+    run_out.tick("PRINTING", 0.80)
+    assert run_out.swaps == [(0, 42, 229, 0.42, None), (0, 229, 300, 0.80, "came_off")]
+
+
+@pytest.mark.parametrize("head", ["still holds it", "emptied at the prompt"])
+def test_a_spool_fcc_never_saw_go_on_is_left_to_the_review(printing, head):
+    """#300 went on in Spoolman's own page while the print ran. FCC had #42 down, so it can't
+    ask about #300: the change is kept with no answer, and one line says why."""
+    printing.heads[0] = 300
+    printing.tick("ATTENTION", 0.42)
+    if head != "still holds it":
+        printing.heads[0] = None
+    printing.log.clear()
+    assert printing.load(0, 229) is None and printing.open == []
+    assert printing.swaps == [(0, 300, 229, 0.42, None)]
+    white = "Acme PETG (White)"
+    assert [_words(m) for _c, m in printing.log] == [
+        f"🔁 XL-1 changed during job 1142 (#300 {white} → #229 {white}). FCC had #42 {white} down for it and "
+        f"didn't see #300 {white} go on, so its review asks when the print ends."]
+    # The next change is asked about as any other, and the resume finds nothing to add.
+    change = printing.load(0, 88)
+    assert (change["from_sid"], change["to_sid"]) == (229, 88)
+    printing.answer(change, "came_off")
+    printing.tick("PRINTING", 0.43)
+    assert printing.swaps == [(0, 300, 229, 0.42, None), (0, 229, 88, 0.42, "came_off")]
+
+
+def test_the_prints_own_spool_on_a_head_with_two_is_asked_about(run_out):
+    """XL-1 held #42 and #57 by FCC's record, and #229 took both off: #42 is the one FCC has
+    down for the print, so there is something to ask."""
+    change = print_monitor.note_head_change("XL", "XL-1", 0, _record(229), [_record(57), _record(42)])
+    assert (change["from_sid"], change["to_sid"]) == (42, 229) and run_out.log[1:] == []
 
 
 # =========================================================================== #
@@ -345,10 +535,10 @@ def test_came_off_at_the_pause_is_one_swap_and_the_resume_adds_none(run_out):
 def test_came_off_after_the_resume_is_the_swap_the_resume_recorded(run_out):
     change = run_out.load(0, 229)
     run_out.tick("PRINTING", 0.47)
-    assert run_out.swaps == [(0, 42, 229, 0.47, None)]
+    # Cut where the printer stopped, as the move noted it (the resume's own sample had moved on).
+    assert run_out.swaps == [(0, 42, 229, 0.42, None)]
     back_at = run_out.latch["swap_log"][0]["back_at"]
     run_out.answer(change, "came_off")
-    # One swap, cut where the printer stopped (the resume's own sample had moved on).
     assert run_out.swaps == [(0, 42, 229, 0.42, "came_off")]
     assert run_out.latch["swap_log"][0]["back_at"] == back_at
 
@@ -401,10 +591,10 @@ def test_two_heads_changed_at_one_pause_are_two_swaps_in_order(run_out):
     assert [e["seq"] for e in run_out.latch["swap_log"]] == [0, 1]
 
 
-def test_an_answer_about_an_earlier_point_takes_its_place_in_the_print(run_out):
-    """The resume couldn't read the heads, so the next one recorded the change, at 61%. The
-    answer puts it back at 42%, before the other head's swap: the order says which spool
-    left, and which came back on."""
+def test_a_change_found_at_a_later_resume_takes_its_own_place_in_the_print(run_out):
+    """The resume couldn't read the heads, so the next one found the change, at 61%. It was
+    noted at 42%, so it stands there, before the other head's swap, answered or not: the order
+    says which spool left, and which came back on."""
     change = run_out.load(0, 229)
     run_out.blip = True
     run_out.tick("PRINTING", 0.43)
@@ -412,7 +602,7 @@ def test_an_answer_about_an_earlier_point_takes_its_place_in_the_print(run_out):
     run_out.tick("PAUSED", 0.60)
     run_out.heads[1] = 88
     run_out.tick("PRINTING", 0.61)
-    assert run_out.swaps == [(0, 42, 229, 0.61, None), (1, 57, 88, 0.61, None)]
+    assert run_out.swaps == [(0, 42, 229, 0.42, None), (1, 57, 88, 0.61, None)]
     run_out.answer(change, "came_off")
     assert run_out.swaps == [(0, 42, 229, 0.42, "came_off"), (1, 57, 88, 0.61, None)]
     assert [e["seq"] for e in run_out.latch["swap_log"]] == [0, 1]
@@ -437,6 +627,36 @@ def test_a_second_different_answer_is_refused(run_out):
     assert (out["ok"], out["why"]) == (False, "answered")
     assert run_out.latch["start_spools"]["0"] == 42
     assert run_out.swaps == [(0, 42, 229, 0.42, "came_off")]
+
+
+@pytest.mark.parametrize("later", ["PAUSED", "ATTENTION"])
+def test_a_spool_scanned_after_one_pause_is_never_cut_at_the_next(run_out, later):
+    """Resumed first, scanned after, not answered; the print stops again with nothing changed.
+    That resume finds #229, and the card splits the head where the change was noted."""
+    run_out.tick("PRINTING", 0.45)
+    run_out.answer(run_out.load(0, 229), "not_sure")
+    run_out.tick("PRINTING", 0.60)
+    run_out.tick(later, 0.80)
+    run_out.log.clear()
+    run_out.tick("PRINTING", 0.81)
+    assert run_out.swaps in ([(0, 42, 229, 0.42, None)], [])
+    if later == "PAUSED":
+        assert run_out.swaps and run_out.latch["swap_log"][0]["runout"] is True
+        assert "a spool changed (T0: #42 → #229)" in run_out.said("resumed job 1142")[0]
+
+
+def test_a_change_while_it_printed_that_nobody_explains_has_no_place(printing):
+    """No stop was near, so either FCC's record was wrong or a stop was missed: a later resume
+    finds the change, and only an answer could say where to split."""
+    printing.tick("PRINTING", 0.55)
+    change = printing.load(0, 229)
+    printing.tick("PAUSED", 0.70)
+    printing.tick("PRINTING", 0.70)
+    assert printing.swaps == [(0, 42, 229, 0.55, None)]
+    assert printing.latch["swap_log"][0]["unplaced"] == "printing"
+    printing.answer(change, "came_off")
+    assert printing.swaps == [(0, 42, 229, 0.55, "came_off")]
+    assert "unplaced" not in printing.latch["swap_log"][0]
 
 
 def test_not_sure_can_still_be_answered(run_out):
@@ -496,6 +716,17 @@ def test_a_finish_carries_the_answered_swap(run_out, monkeypatch):
     assert [(e["from_sid"], e["to_sid"], e["asked"]) for e in fired["swap_log"]] == [(42, 229, "came_off")]
 
 
+def test_a_cancel_at_the_prompt_after_two_changes_names_what_fcc_kept(run_out, monkeypatch):
+    """#229 with no answer, then #300, then a cancel at the same prompt: the record goes on to
+    #229, and the read made as the printer stopped is taken with it."""
+    fired = _edges(monkeypatch)
+    run_out.load(0, 229)
+    run_out.load(0, 300)
+    run_out.tick("STOPPED")
+    assert [(e["from_sid"], e["to_sid"], e.get("asked")) for e in fired["swap_log"]] == [(42, 229, None)]
+    assert next(h for h in fired["park_heads"]["heads"] if h["position"] == 0)["sid"] == 229
+
+
 @pytest.mark.parametrize("answer,on_the_head", [("came_off", 229), ("out_of_date", 229), ("not_sure", 42)])
 def test_a_cancel_at_the_prompt_names_the_spool_the_answer_named(run_out, monkeypatch, answer, on_the_head):
     """No printing since the park: the end takes the read made there, with what FCC was
@@ -534,11 +765,13 @@ def test_a_move_answered_while_the_resume_reads_the_heads(run_out):
 
 
 def test_a_move_noted_while_the_resume_reads_the_heads_waits_for_its_answer(run_out):
+    """The read shows the very spool the question is about: that is its swap, at this pause (left
+    out, the next pause's resume recorded it there), and it still waits for its answer."""
     changes = []
     run_out.read_first = False              # the read sees the new spool
     run_out.during_read = lambda: changes.append(run_out.load(0, 229))
     run_out.tick("PRINTING", 0.43)
-    assert run_out.swaps == [] and run_out.open == [(0, 42, 229)]
+    assert run_out.swaps == [(0, 42, 229, 0.42, None)] and run_out.open == [(0, 42, 229)]
     run_out.answer(changes[0], "came_off")
     assert run_out.swaps == [(0, 42, 229, 0.42, "came_off")]
 
@@ -643,7 +876,7 @@ def test_a_change_while_fcc_cannot_see_the_printer_has_no_place(run_out):
     assert re.fullmatch(r"\d\d:\d\d", change["lost"]["seen"]) and change["lost"]["back"] is None
     out = run_out.answer(change, "came_off")
     assert out["short"] == "XL-1: #42 came off during job 1142, and #229 is on it now."
-    assert run_out.latch["swap_log"][0]["unplaced"] is True
+    assert run_out.latch["swap_log"][0]["unplaced"] == "unseen"
     assert "can't tell where" in out["msg"]
 
 
@@ -654,7 +887,7 @@ def test_a_change_after_a_stretch_fcc_did_not_see_has_no_place(printing):
     assert change["lost"]["progress"] == 0.40 and change["where"] == "printing"
     assert all(re.fullmatch(r"\d\d:\d\d", change["lost"][k]) for k in ("seen", "back"))
     printing.answer(change, "came_off")
-    assert printing.latch["swap_log"][0]["unplaced"] is True
+    assert printing.latch["swap_log"][0]["unplaced"] == "unseen"
 
 
 def test_a_pause_fcc_saw_after_that_stretch_is_a_place_again(printing):
@@ -671,6 +904,42 @@ def test_one_missed_look_is_no_lost_contact(run_out):
     _lose(run_out, looks=2)
     change = run_out.load(0, 229)
     assert not change["lost"] and (change["progress"], change["where"]) == (0.42, "pause")
+
+
+@pytest.mark.parametrize("now_at,where,lost", [(0.43, "last_pause", False), (0.80, "printing", True)])
+def test_a_restart_over_a_stop_places_only_a_print_that_just_went_on(run_out, now_at, where, lost):
+    """FCC was down for ten minutes while the print waited at 42%. Printing on from there, it
+    went on from that stop; at 80% it may have stopped again since, and FCC never saw it."""
+    saved = json.loads(json.dumps(print_monitor._PRINT_TRACKER["XL"]))
+    saved["seen_at"] -= 600
+    saved["paused_at"] -= 600
+    print_monitor._PRINT_TRACKER.clear()
+    run_out.state, run_out.progress = "PRINTING", now_at
+    print_monitor._recover_one_print_latch("XL", saved, FB)
+    run_out.tick("PRINTING", now_at)
+    change = run_out.load(0, 229)
+    assert (change["where"], bool(change["lost"])) == (where, lost)
+    if not lost:
+        assert change["progress"] == 0.42
+
+
+def test_a_print_begun_out_of_sight_is_not_the_one_fcc_lost(printing, monkeypatch):
+    """FCC lost sight of job 1142 and saw 1143 next: what it missed was the last print's."""
+    monkeypatch.setattr(print_monitor, "_dispatch_ambiguous_edge", lambda *a, **k: None)
+    _lose(printing)
+    printing.job = 1143
+    printing.tick("PRINTING", 0.01)
+    printing.tick("PRINTING", 0.10)
+    change = printing.load(0, 229)
+    assert (change["job_id"], change["progress"], change["lost"]) == (1143, 0.10, None)
+
+
+def test_a_printer_that_answers_the_move_again_is_back_in_sight(printing):
+    """The monitor's looks failed, and the move's own probe got through: FCC can see it now."""
+    state = _lose(printing)
+    printing.state = state
+    lost = printing.load(0, 229)["lost"]
+    assert re.fullmatch(r"\d\d:\d\d", lost["back"]) and lost["progress"] == 0.40
 
 
 @pytest.mark.parametrize("down_for,where,lost", [(30, "last_pause", False), (600, "printing", True)])
@@ -721,7 +990,7 @@ def test_undo_never_deletes_a_swap_the_resume_recorded(run_out, answer):
     run_out.heads[0] = 42
     assert _take_back(change) == "taken_back"
     assert run_out.latch["start_spools"]["0"] == 42
-    assert run_out.swaps == [(0, 42, 229, 0.47, None)]      # and the review asks, as before
+    assert run_out.swaps == [(0, 42, 229, 0.42, None)]      # and the review asks, as before
 
 
 def test_undo_twice_goes_back_one_answer_at_a_time(run_out):
@@ -734,6 +1003,25 @@ def test_undo_twice_goes_back_one_answer_at_a_time(run_out):
     assert [s[1:3] for s in run_out.swaps] == [(42, 229)]
     assert _take_back(first) == "taken_back"
     assert run_out.swaps == []
+
+
+@pytest.mark.parametrize("went_on", [False, True])
+def test_undo_back_to_a_change_a_later_one_closed(run_out, went_on):
+    """#229 with no answer, then #300; both moves are undone at the same prompt, and nothing of
+    either is left. Once the print has gone on, the first stays, and the review asks."""
+    first, second = run_out.load(0, 229), run_out.load(0, 300)
+    if went_on:
+        run_out.tick("PRINTING", 0.43)
+    run_out.heads[0] = 229
+    assert _take_back(second) == "dropped"
+    run_out.heads[0] = 42
+    assert _take_back(first) == "dropped"
+    if not went_on:
+        assert run_out.swaps == [] and run_out.open == []
+        run_out.tick("PRINTING", 0.43)
+        assert run_out.swaps == []
+    else:
+        assert (0, 42, 229, 0.42, None) in run_out.swaps
 
 
 def test_undo_of_an_answer_the_print_has_gone_past_asks_at_the_review(run_out):

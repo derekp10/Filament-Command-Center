@@ -1749,9 +1749,10 @@ def _used_positions(usage_map):
 
 
 def _unplaced(events):
-    """Whether one of a head's recorded swaps has no place in the print (Group 72): the change
-    was answered while FCC couldn't see the printer, so its `progress` is only where FCC last
-    saw the print, and the head's grams can't be split there."""
+    """Whether one of a head's recorded swaps has no place in the print (Group 72), so the
+    head's grams can't be split at it: "unseen", FCC couldn't see the printer, and its
+    `progress` is only where FCC last saw the print; "printing", the record changed while the
+    print ran, and nobody said whether a spool came off then."""
     return any(ev.get('unplaced') for ev in events or [])
 
 
@@ -2352,7 +2353,8 @@ def _explain_unresolved_lines(unresolved, heads, held, start_spools, unread, wor
         if why == "swapped":
             steps = ", then ".join(
                 f"#{ev.get('from_sid')} to #{ev.get('to_sid')} "
-                + ("while FCC couldn't see the printer" if ev.get('unplaced') else f"at ~{_pct(ev.get('progress'))}%")
+                + {"unseen": "while FCC couldn't see the printer", "printing": "while it printed"}.get(
+                    ev.get('unplaced'), f"at ~{_pct(ev.get('progress'))}%")
                 for ev in info['events'])
             phrases[line] = f"whose spool was swapped during the print ({steps})"
             split = info.get('split')
