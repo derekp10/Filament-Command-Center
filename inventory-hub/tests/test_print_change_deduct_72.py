@@ -1644,6 +1644,98 @@ def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
     assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 64.2, None, None)
 
 
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+@pytest.mark.parametrize("weighed", ["at that stop", "at one FCC never saw", "before it lost sight"])
+def test_weighed_before_fcc_saw_the_print_go_on(p, weighed, end):
+    """#229 went on at 42%, and the INDX didn't answer from 13:09 to 14:30. The look that found it printing
+    again was taken as when it went on, so a weighing in between had none of #229's 54.2 g, and all of them
+    were charged on top of the scale, with no card."""
+    clock, left = {"before it lost sight": ("13:08:30", 990.0), "at that stop": ("13:12:30", 990.0),
+                   "at one FCC never saw": ("14:05", 990.0 - 27.92)}[weighed]
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    if weighed == "before it lost sight":
+        p.at(clock).weigh(229, left)
+        p.at("13:08:40").tick()
+    _blind(p, "13:09", "13:10", "13:11", "13:12")
+    if weighed != "before it lost sight":
+        p.at(clock).weigh(229, left)
+    _blind(p, "14:10")
+    used = p.used(229)
+    p.at("14:30").tick("PRINTING", 0.80)
+    if end == "finished":
+        _finish(p)
+        if weighed == "before it lost sight":       # FCC saw it stand after that: the scale has none of it
+            assert (p.card, p.used(42), p.used(229)) == (None, 992.28, 64.2)
+            return
+        _asks(p, f"#229 was weighed on Quick-Weigh at {clock[:5]}, while FCC had it on RCOI-5")
+        assert p.used(229) == used
+    else:
+        p.usage = {4: 70.0, 6: 60.0, 7: 18.0}
+        p.at("14:40").tick("STOPPED", 0.80)
+        row = _row(p, 229)
+        if weighed == "before it lost sight":
+            assert not row.get("weighed"), row
+            return
+        assert (row["weighed"]["known_order"], row["weighed"]["during"]) == (False, True), row
+
+
+@pytest.mark.parametrize("weighed,back,at", [
+    (None, "14:30", 0.80), ("13:09:15", "13:09:50", 0.80), ("13:20", "13:40", 0.42), ("13:20", "13:40", None)])
+def test_a_silence_as_the_print_went_on_asks_nothing_by_itself(p, weighed, back, at):
+    """The change was answered and its place in the print is known: no card, nor for a weighing in a gap of a
+    few looks, too short for #229 to have printed, come off and been weighed, nor while the print still says
+    what it did at the stop. (No figure read: FCC can't tell, and asks.)"""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    p.tick()
+    _blind(p, "13:09", "13:09:10", "13:09:12")
+    if weighed:
+        p.at(weighed).weigh(229, 990.0)
+    _blind(p, "13:09:20" if back == "13:09:50" else "13:30")
+    p.job_read = at is not None
+    p.at(back).tick("PRINTING", at)
+    p.job_read = True
+    _finish(p)
+    if at is None:
+        _asks(p, f"#229 was weighed on Quick-Weigh at {weighed}, while FCC had it on RCOI-5")
+        return
+    assert (p.card, p.used(42), p.used(229)) == (None, 992.28, 64.2), p.card
+
+
+def test_undo_keeps_when_fcc_last_saw_the_print_stand(p):
+    """#229 went on at 42%, then #300 over it, and the print went on in a silence #229 was weighed in. #300's
+    change is taken back after that: #229's stands as the resume left it, with when FCC last saw it stand."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    change = p.at("13:08:20").load(300)
+    p.answer(change)
+    p.at("13:08:30").tick()
+    _blind(p, "13:09", "13:10", "13:11", "13:12")
+    p.at("13:30").weigh(229, 962.08)
+    p.at("14:30").tick("PRINTING", 0.80)
+    assert print_monitor.take_back_head_change(INDX, JOB, change["key"]) == "taken_back"
+    p.put(300, "CR-CT-2-R1")
+    p.put(229, "RCOI-5")
+    _asks(_finish(p), "#229 was weighed on Quick-Weigh at 13:30, while FCC had it on RCOI-5")
+
+
+def test_two_changes_with_a_silence_between_say_when_fcc_last_saw_the_printer(p):
+    """It said FCC first saw the print at 14:30, at its second stop. It had seen it from the start."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").swap(229)
+    p.tick()
+    _blind(p, "13:09", "13:10", "13:11", "13:12")
+    p.at("13:30").weigh(229, 980.0)
+    p.at("14:30").tick("PAUSED", 0.70)
+    p.at("14:31").swap(300)
+    p.at("14:32").tick("PRINTING", 0.70)
+    _asks(_finish(p), "#229 was weighed on Quick-Weigh at 13:30, while FCC still had it on RCOI-5")
+    assert _row(p, 229)["weighed"]["words"] == (
+        "#229 on RCOI-5 was weighed on Quick-Weigh at 13:30, after FCC last saw the printer (at 13:08) and before "
+        "it saw this print stopped (at 14:30), so FCC can't tell whether the scale counted this print's 27.92 g")
+
+
 def test_a_figure_that_moves_while_fcc_looks_on_is_one_stop(p):
     """After five minutes at some prompts the printer tells its place in the file instead."""
     p.tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)

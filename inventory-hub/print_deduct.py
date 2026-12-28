@@ -2904,11 +2904,14 @@ def _swap_left_unseen(swap_log):
 
 
 def _went_on_at(ev):
-    """When the print went on with the spool the swap `ev` put on (None: the print's start, or a
-    swap recorded with no moment). A print FCC never saw go on from that stop went on after the
-    scan that noted the swap there (Group 72), if at all; an event from before either had a
-    moment gives when the printer stopped (Group 64 fix review 2, CS1)."""
-    return next((float(ev[k]) for k in ('back_at', 'to_used_at', 'at') if ev.get(k) is not None), None) if ev else None
+    """When the print went on, at the earliest, with the spool the swap `ev` put on (None: the
+    print's start, or a swap recorded with no moment). One FCC found printing again after a while
+    without a look at it may have gone on since the last that saw it stand (`stood_at`), and one it
+    never saw go on from that stop did after the scan that noted the swap there (Group 72), if at
+    all; an event from before any had a moment gives when the printer stopped (Group 64 fix
+    review 2, CS1)."""
+    return next((float(ev[k]) for k in ('stood_at', 'back_at', 'to_used_at', 'at')
+                 if ev.get(k) is not None), None) if ev else None
 
 
 def _swap_back_spans(swap_log):
@@ -3246,11 +3249,11 @@ def _unsure_weighed_words(info, grams, seen_g=None):
     of the print, which the scale counted: only the rest is FCC's to wonder about."""
     stamp = info.get('stamp') or {}
     if info.get('first_seen'):
-        # Group 65 fix review 4 (WY6): a print FCC first saw at its park: it never saw this
-        # print before then, only the printer.
+        # Group 65 fix review 4 (WY6): a print FCC first saw at its park, or (Group 72) one that
+        # went on and stopped again unseen: it saw only the printer before, or an older stop.
         lead = (f"#{info.get('sid')} on {info.get('toolhead') or 'its head'} was weighed on {stamp.get('how')} at "
                 f"{_clock(stamp.get('at'))}, after FCC last saw the printer (at {_clock(info.get('ended'))}) and "
-                f"before it first saw this print, at its park (at {_clock(info.get('back'))})")
+                f"before it saw this print stopped (at {_clock(info.get('back'))})")
         return f"{lead}, so FCC can't tell whether the scale counted this print's {grams:.2f} g"
     lead = (f"#{info.get('sid')} on {info.get('toolhead') or 'its head'} was weighed on {stamp.get('how')} at "
             f"{_clock(stamp.get('at'))}, after FCC last saw the print (at {_clock(info.get('ended'))}) and before "

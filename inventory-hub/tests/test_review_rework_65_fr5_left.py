@@ -60,7 +60,7 @@ def test_a_sets_spool_weighed_before_fcc_saw_the_park_is_held_at_the_apply(logs,
         ans = _apply(rec)
     held = {h.get("sid"): h for h in ans.get("held") or []}
     assert 100 in held and held[100].get("known_order") is False, ans
-    assert "before it first saw this print, at its park" in held[100].get("words", ""), held[100]
+    assert "before it saw this print stopped (at " in held[100].get("words", ""), held[100]
 
 
 def test_group_64s_left_kind_is_still_held_at_the_apply(logs):

@@ -1025,7 +1025,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         entry.pop('unseen_run', None)
                         if int(entry.get('misses') or 0) < _LOST_AFTER_MISSES:
                             _keep_weighed_stop(entry, went_on_from)
-                _note_back_printing(entry, looked_at, went_on_from)
+                _note_back_printing(entry, looked_at, went_on_from, _last_stood(entry, job, looked_at))
             unseen_start = _began_unseen(entry, looked_at)      # Group 72, for a print found now
             if job:
                 # Reject blank/zero ids (None/''/'0'/0) — same "blank job" set
@@ -2006,6 +2006,19 @@ def _park_as_answered(entry, park):
     return dict(park, heads=heads)
 
 
+def _last_stood(entry, job, now):
+    """When FCC last saw the print that it finds printing on now (`job`, this look's read), if the
+    printer hasn't answered since for more than a few looks, else None. It may have gone on any time
+    since then, and stopped again, so a spool weighed in between may have printed before that. Not
+    when it still says what it did at the stop: it has only just gone on."""
+    seen = entry.get('seen_at')
+    if not entry.get('misses') or seen is None or now - float(seen) <= _UNSEEN_GAP_S:
+        return None
+    stop = max(float(entry.get('progress') or 0.0), float(entry.get('pause_progress') or 0.0))
+    reached = job.get('progress') if _confirms_latch(entry, job) else None
+    return None if reached is not None and float(reached) <= stop + _RESUME_SLACK else float(seen)
+
+
 def _pause_resumed_from(progress, at, back_at, runout, park, unseen_from):
     """`last_pause`: where and when the print stopped, when it went on, whether it ran out,
     and what the spools read at that park had used."""
@@ -2088,14 +2101,16 @@ def _while_it_stands(entry, update):
                                    if noted(h.get('if_weighed') or {}) else h for pos, h in heads.items()}
 
 
-def _note_back_printing(entry, now, stop=None):
+def _note_back_printing(entry, now, stop=None, stood=None):
     """The print goes on (from `stop`, a _pause_resumed_from, when FCC saw one): the changes
-    noted while it stood get the moment it did, answered or not. One noted before the monitor
-    had looked at that stop was cut at its last look, and takes the stop's own figure."""
+    noted while it stood get the moment it did, answered or not, and `stood_at`, when FCC last saw
+    it stand, if it can't tell when it did (`stood`, _last_stood). One noted before the monitor had
+    looked at that stop was cut at its last look, and takes the stop's own figure."""
     def went_on(change):
         early = stop is not None and float(change['at']) < float(stop['at'])
         return dict(change, back_at=now, **({'progress': max(float(change['progress']), stop['progress'])}
-                                            if early else {}))
+                                            if early else {}),
+                    **({} if stood is None else {'stood_at': max(stood, float(change['at']))}))
     _while_it_stands(entry, went_on)
 
 
@@ -2352,9 +2367,9 @@ def _noted_swap(entry, change, captured=None):
              'runout': bool(change.get('runout')) and not any(
                  ev.get('runout') and print_deduct._swap_point(ev) == point for ev in others),
              'at': change['at'], 'key': change['key'], **_to_used(change)}
-    back_at = change.get('back_at') or (captured or {}).get('back_at')
-    if back_at is not None:
-        event['back_at'] = back_at          # else the print still stands: its resume adds it
+    went_on = change if change.get('back_at') is not None else captured or {}
+    # None: the print still stands, and its resume adds them.
+    event.update({k: went_on[k] for k in ('back_at', 'stood_at') if went_on.get(k) is not None})
     for k in ('on_used', 'on_used_at', 'from_used', 'from_used_at', 'unseen_from', 'print_at', 'print_unseen'):
         if change.get(k) is not None:
             event[k] = change[k]
@@ -2486,7 +2501,7 @@ def _head_record(entry, pos):
 
 def _same_record(a, b):
     def bare(rec):
-        return str(rec.get('start')), [{k: v for k, v in ev.items() if k not in ('seq', 'back_at')}
+        return str(rec.get('start')), [{k: v for k, v in ev.items() if k not in ('seq', 'back_at', 'stood_at')}
                                        for ev in rec.get('events') or [] if not ev.get('for_weighing')]
     return bare(a) == bare(b)
 
@@ -2533,7 +2548,7 @@ def _record_answer(entry, change, answer, now):
                 {pos: (to_sid, change.get('to_used'))}, change['noted_at']))
         last = put[-1] if put else None
         weighed = weigh_stamps.weighed_after(
-            to_sid, (last.get('back_at') or last.get('at')) if last else entry.get('start_at'))
+            to_sid, (last.get('stood_at') or last.get('back_at') or last.get('at')) if last else entry.get('start_at'))
         # The scale counted what it had printed by a weighing, which the charge must find: it is
         # put down as come off at this stop and gone straight back on, now or once it is weighed.
         again = _answered_swap(entry, dict(
@@ -2723,10 +2738,10 @@ def taken_back_words(outcome, toolhead, job_id):
 
 def _put_head_record(entry, pos, rec):
     """A head's record as it was (Undo), with what the resume added to its swaps since."""
-    back = {ev.get('key'): ev['back_at'] for ev in _head_events(entry.get('swap_log'), pos) if ev.get('back_at')}
+    back = {ev.get('key'): {k: ev[k] for k in ('back_at', 'stood_at') if ev.get(k) is not None}
+            for ev in _head_events(entry.get('swap_log'), pos) if ev.get('back_at')}
     others = [ev for ev in entry.get('swap_log') or [] if print_deduct._norm_pos(ev.get('position')) != pos]
-    mine = [dict(ev, back_at=back[ev['key']]) if not ev.get('back_at') and back.get(ev.get('key')) else dict(ev)
-            for ev in rec.get('events') or []]
+    mine = [dict(ev, **({} if ev.get('back_at') else back.get(ev.get('key')) or {})) for ev in rec.get('events') or []]
     _keep_swaps(entry, others + mine)
     _set_start(entry, pos, rec.get('start'))
     for key, was in (('answered_heads', rec.get('answered')), ('start_used', rec.get('start_used'))):
