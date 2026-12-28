@@ -444,7 +444,8 @@ def test_spoolman_is_silent_as_the_print_ends(printing, monkeypatch, when, chang
         assert (p.used(42), p.used(231)) == (184.28, 121.9)
     else:
         assert p.card["asks_because"] == "FCC read no spool on the toolheads when the print ended", p.card
-        assert (_row(p, 243)["grams"], _row(p, 243)["weighed"]["known_order"]) == (75.32, False)
+        assert (_row(p, 243)["grams"], _row(p, 243)["prefill"], _row(p, 243)["weighed"]["known_order"]) == (
+            (75.32, 43.72, True) if when == "at the stop" else (75.32, 75.32, False))
 
 
 @pytest.mark.parametrize("end", ["FINISHED", "STOPPED", "IDLE"])
@@ -833,23 +834,28 @@ def _silent(p, monkeypatch):
     return silent
 
 
-def test_one_picked_beside_an_answered_change_while_spoolman_was_silent(printing, monkeypatch):
-    """That card knows the changed toolhead's spools, from the answer, and none of the others'."""
+@pytest.mark.parametrize("silent_for", ["the end's read", "every read"])
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_card_with_a_change_made_while_spoolman_was_silent(printing, monkeypatch, answered, silent_for):
+    """It goes by a late read or the print's own record, and knows what the scale had of #243 all the same."""
     p = printing.at("13:06").tick("PAUSED", 0.42)
     p.at("13:12").weigh(243, 847.3)
-    p.swap(229)
+    change = p.load(229)
+    if answered:
+        p.answer(change)
     p.at("13:14").tick("PRINTING", 0.42)
     silent = _silent(p, monkeypatch)
+    if silent_for == "the end's read":
+        def spoken():
+            silent[0] = False
+        p.during = spoken           # it answers again by the time the print's file has come
     _finish(p)
-    assert ([r["sid"] for r in p.card["spools"]], p.card["unresolved_usage"]) == ([42, 229], {"6": 75.32, "7": 21.9})
     silent[0] = False
+    rows = {r["sid"]: (r["grams"], r.get("prefill")) for r in p.card["spools"]}
+    assert rows == {42: (30.08, None), 229: (54.2, None), 243: (75.32, 43.72), 231: (21.9, None)}, p.card
     out = _apply(p.at("15:10"))
-    assert (p.used(42), p.used(229), p.used(243), p.used(231)) == (130.08, 64.2, 152.7, 121.9), out
-    assert [h["words"] for h in out["held"]] == [
-        "#243 was weighed on Quick-Weigh at 13:12, since this print began, and FCC can't tell how much of this "
-        "print's 75.32 g the scale counted"]
-    out = _apply(p.at("15:12"), 43.72)
-    assert p.used(243) == 196.42 and p.card is None, out
+    assert (p.used(42), p.used(229), p.used(243), p.used(231)) == (130.08, 64.2, 196.42, 121.9), out
+    assert p.card is None and p.rest is None and not out.get("held")
 
 
 @pytest.mark.parametrize("end", ["STOPPED", "IDLE"])

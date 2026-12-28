@@ -40,6 +40,8 @@ def reset(tmp_path, monkeypatch):
     monkeypatch.setattr(cancel_fetch_store, "_STORE_PATH", str(tmp_path / "fetch.json"))
     monkeypatch.setattr(print_tracker_store, "_STORE_PATH", str(tmp_path / "latch.json"))
     monkeypatch.setattr(print_deduct, "_capture_print_heads", lambda *a, **k: None)
+    # Nor the print's own record in their place (Group 72): its spools are read one by one.
+    monkeypatch.setattr(print_deduct, "_heads_on_record", lambda *a, **k: None)
     monkeypatch.setattr(print_monitor, "_CANCEL_DEDUCT_RUN_ASYNC", False)
     with app_module._PRINT_TRACKER_LOCK:
         app_module._PRINT_TRACKER.clear()

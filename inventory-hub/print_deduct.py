@@ -1760,6 +1760,34 @@ def _positive(value):
         return False
 
 
+def _late_heads(printer_name, fb_url, start_spools, swap_log):
+    """(heads, "late", when) read now, for the review of a print with no usable print-end read: only to check
+    them against its start snapshot and swaps, so that a head that changed is held and never filled in whole
+    for the spool on it now. None with neither to check against, or when Spoolman doesn't answer."""
+    late = _capture_print_heads(printer_name, fb_url) if start_spools or swap_log else None
+    return _usable_heads({"heads": late, "source": "late",
+                          "at": time.strftime("%Y-%m-%d %H:%M:%S")}) if late else None
+
+
+def _heads_on_record(printer_name, fb_url, start_spools, swap_log):
+    """(heads, "during", None) by the print's own record (the start's spools, then each swap's), for the review
+    of a print whose spools changed when Spoolman answered no read of the heads at all: its card said nothing
+    of the change, and took one spool for all of that head's grams (Group 72). None with no swap recorded:
+    such a card finds the heads' spools at its Apply."""
+    if not _swaps_by_position(swap_log):
+        return None
+    try:
+        on, heads = _start_mapping(start_spools, swap_log), {}
+        active = _resolve_active_locs_for_printer(locations_db.get_active_printer_map(), printer_name, fb_url)
+        for loc_id, info in active:
+            pos = _norm_pos(info.get('position', 0))
+            heads.setdefault(pos, {"toolhead": str(loc_id).upper(), "position": pos, "sid": on.get(pos)})
+        return _usable_heads({"heads": list(heads.values()), "source": "during"})
+    except Exception as e:
+        state.logger.warning(f"🔎 {printer_name}: couldn't list its heads for the review ({e}).")
+        return None
+
+
 def _heads_as_locs(heads):
     """A print-end read as active_locs [(toolhead, {position})], for the code that
     names a row's head from them."""
@@ -4718,7 +4746,7 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         # once (22.4(5) pattern).
         printer_map = locations_db.get_active_printer_map()
         active_locs = _resolve_active_locs_for_printer(printer_map, printer_name, fb_url)
-    swap_log = _noticed_on_it_still(swap_log, heads)
+    all_swaps, swap_log = swap_log, _noticed_on_it_still(swap_log, heads)
     # 22.3: mid-print spool-swap guard. If a USED toolhead's mapped spool changed
     # during the print, the full footer would mis-attribute the whole tool's usage to
     # the replacement — route to a manual-split review instead of auto-applying. Two
@@ -4788,6 +4816,12 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
             state.logger.warning(f"🔁 {printer_name}: couldn't check job {job_id}'s spools for a weighing "
                                  f"during it ({e}); charged as any print.")
     if plan is None and changed:
+        if heads is None:
+            # As a cancelled print's review (_create_pending_cancel_review).
+            heads, source, read_at = (_late_heads(printer_name, fb_url, start_spools, swap_log)
+                                      or _heads_on_record(printer_name, fb_url, start_spools, swap_log)
+                                      or (None, None, None))
+            swap_log = _noticed_on_it_still(all_swaps, heads)
         # Outside the best-effort try (Group 56 review, round 4): a review that
         # can't be written raised into it and fell through to the full-footer
         # auto-apply, the very mis-attribution 22.3 routes away from. Now it
@@ -4797,7 +4831,7 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
             active_locs=active_locs, swap_log=swap_log, start_spools=start_spools,
             **_given(heads=heads, heads_source=source, heads_read_at=read_at,
                      swap_cums=swap_cums or None,
-                     end_at=_end_epoch(end_heads) if heads is not None else None,
+                     end_at=_end_epoch(end_heads) if mapping is not None else None,
                      lost_contact=lost_contact, seen_by_head=seen_by_head or None,
                      asks_because=asks, began=began))
 
@@ -6383,28 +6417,23 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
                     "job_id": job_id}
         return terminal
 
-    def read_late():
-        late = _capture_print_heads(printer_name, fb_url) if start_spools or swap_log else None
-        return _usable_heads({"heads": late, "source": "late",
-                              "at": time.strftime("%Y-%m-%d %H:%M:%S")}) if late else None
-
     charged, mmu, rows = set(), {}, None
     # No usable print-end read (it failed, found no spool on any head, or the
     # fetch was queued before this release): read the heads now, only to check
     # them against the start snapshot, so a head that changed is held.
-    mapping = _usable_heads(end_heads) or read_late()
+    mapping = _usable_heads(end_heads) or _late_heads(printer_name, fb_url, start_spools, swap_log)
     if mapping is None:
         rows = _resolve_usage_to_spools(printer_name, usage_map, fb_url, charged_out=charged, mmu_out=mmu)
-        if rows:
-            # Group 72: Spoolman answers again. These rows know nothing of a change during the
-            # print: one that was answered gave its new spool the whole head's grams.
-            mapping = read_late()
+        # Group 72: these rows know nothing of a change during the print: one that was answered
+        # gave its new spool the whole head's grams.
+        mapping = ((_late_heads(printer_name, fb_url, start_spools, swap_log) if rows else None)
+                   or _heads_on_record(printer_name, fb_url, start_spools, swap_log))
     if mapping is not None:
         return _stash_cancel_review_from_heads(
             printer_name, filename, job_id, reached_fraction, fb_url, ambiguous, usage_map,
             mapping, start_spools, swap_log, swap_cums=swap_cums,
             # Decision 1: only a print-end read says how much each spool had used then.
-            end_at=_end_epoch(end_heads) if mapping[1] != "late" else None, **kept,
+            end_at=_end_epoch(end_heads) if mapping[1] not in ("late", "during") else None, **kept,
             **_given(began=end_heads.get("began") if isinstance(end_heads, dict) else None),
             # Group 65 fix review 4 (AY2): a job change's review is said as one, whatever its read.
             **_given(replaced=True if replaced else None))
@@ -6627,8 +6656,9 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
     if began:
         record["began"] = began
         record.update(_given(on_since=_on_since(began, swap_log, start_spools)))
-    if source != "late":
-        # D1: the late read IS a read now; any other is checked once more here.
+    if source not in ("late", "during"):
+        # D1: the late read IS a read now (and no read worked for the print's own record);
+        # any other is checked once more here.
         row_notes = _row_notes_after_end(printer_name, fb_url, heads, rows, words)
         if row_notes:
             record["row_notes"] = row_notes

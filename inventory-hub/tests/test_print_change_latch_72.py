@@ -660,6 +660,31 @@ def test_two_heads_changed_at_one_pause_are_two_swaps_in_order(run_out):
     assert [e["seq"] for e in run_out.latch["swap_log"]] == [0, 1]
 
 
+@pytest.mark.parametrize("scanned, cut", [("at a pause that turns into a prompt", 0.42),
+                                          ("before FCC looked at the prompt", 0.42),
+                                          ("after an earlier pause, as it printed on", 0.41)])
+def test_a_spool_scanned_before_the_prompts_read_is_found_at_its_resume(printing, scanned, cut):
+    """The read at the prompt has the new spool already, and compared with that the resume saw no change:
+    the review asked how to split what FCC could split itself."""
+    if scanned == "before FCC looked at the prompt":
+        printing.state, printing.progress = "ATTENTION", 0.42
+    else:
+        printing.tick("PAUSED", cut)
+        if cut == 0.41:
+            printing.tick("PRINTING", 0.41)
+    printing.log.clear()
+    printing.load(0, 229)
+    printing.tick("ATTENTION", 0.42)
+    printing.tick("PRINTING", 0.42)
+    (ev,) = printing.latch["swap_log"]
+    assert (ev["from_sid"], ev["to_sid"], ev["progress"]) == (42, 229, cut) and "unplaced" not in ev
+    assert not printing.said("no change was recorded")
+    for _ in range(2):          # a control: recorded once, whatever the prompts after it read
+        printing.tick("ATTENTION", 0.70)
+        printing.tick("PRINTING", 0.70)
+    assert printing.latch["swap_log"] == [ev]
+
+
 def test_a_change_found_at_a_later_resume_takes_its_own_place_in_the_print(run_out):
     """The resume couldn't read the heads, so the next one found the change, at 61%. It was
     noted at 42%, so it stands there, before the other head's swap, answered or not: the order

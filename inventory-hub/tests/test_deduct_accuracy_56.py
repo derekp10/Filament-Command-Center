@@ -1168,6 +1168,8 @@ def test_a_swap_review_that_cant_be_written_charges_nothing_and_waits(logs, no_a
          patch.object(print_deduct, "_resolve_usage_to_spools", side_effect=_rows), \
          patch.object(print_deduct, "_snapshot_active_spools", return_value={0: 5}), \
          patch.object(print_deduct, "_heads_snapshot", return_value=[]), \
+         patch.object(print_deduct, "_late_heads", return_value=None), \
+         patch.object(print_deduct, "_heads_on_record", return_value=None), \
          patch.object(cancel_review_store, "_save", side_effect=_busy_once):
         _ticks(1)
         assert run.charges == [] and cancel_fetch_store.has_pending("XL", "S-1")

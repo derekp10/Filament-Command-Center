@@ -1262,7 +1262,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
         # was read as a swap back) unless the read shows the spool that question is about;
         # a change it finds that still waits for its answer keeps the cut it was noted with;
         # and the park's read is taken with what FCC was told since (an answered change was
-        # recorded a second time against it).
+        # recorded a second time against it), but not for a spool scanned on before that read
+        # with no answer yet: compared with that, this found no change.
         if need_swap_snapshot:
             read_began = time.time()
             with spoolman_api.one_spool_list_read() as spool_list:    # its records name the spools below
@@ -1281,6 +1282,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                      and str(_park.get('job_id')) == str(swap_jid) else None)
                         _read = {str(print_deduct._norm_pos(_p)): str(_s) for _p, _s in snap.items()}
                         _open = {str(c.get('position')): str(c.get('to_sid')) for c in e.get('pending_changes') or []}
+                        _park_map = {_p: _s for _p, _s in (_park_map or {}).items() if _open.get(_p) != str(_s)}
                         _moved = {_p for _p in _changed_since(e, read_began) if _open.get(_p, '') != _read.get(_p)}
                         _added = print_deduct._record_swap_events(
                             e, {_p: _s for _p, _s in snap.items()
@@ -2405,13 +2407,18 @@ def _to_used(change):
     return {} if change.get('to_used') is None else {'to_used': change['to_used'], 'to_used_at': change['noted_at']}
 
 
+def _put_on_by(ev, change):
+    """The swap `ev` as the one that put `change`'s new spool on, with what that one had used."""
+    return dict({k: v for k, v in ev.items() if k not in ('to_used', 'to_used_at')},
+                to_sid=change['to_sid'], **_to_used(change))
+
+
 def _put_right(here, change):
     """A head's swaps once FCC learns that its spool of now, the change's new one, was on it
     since the last of them: that swap put it on, or never happened."""
     if not here or str(here[-1].get('from_sid')) == str(change['to_sid']):
         return here[:-1]
-    last = {k: v for k, v in here[-1].items() if k not in ('to_used', 'to_used_at')}
-    return here[:-1] + [dict(last, to_sid=change['to_sid'], **_to_used(change))]
+    return here[:-1] + [_put_on_by(here[-1], change)]
 
 
 def _wrong_since(entry, change):
@@ -2429,7 +2436,7 @@ def _stand_for(entry, old, new):
     captured = _captured_change(entry, old)
     if captured is not None:
         _keep_swaps(entry, [ev for ev in entry['swap_log'] if ev is not captured]
-                    + ([dict(captured, to_sid=new['to_sid'])] if new else []))
+                    + ([_put_on_by(captured, new)] if new else []))
     entry['pending_changes'] = [c for c in entry.get('pending_changes') or [] if c.get('key') != old['key']] + (
         [new] if new else [])
 
