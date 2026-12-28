@@ -2731,7 +2731,7 @@ def _clock(t):
     return time.strftime("%H:%M" if same_day else "%b %d %H:%M", at)
 
 
-def _weighed_info(sid, then, now, end_at, source=None):
+def _weighed_info(sid, then, now, end_at, source=None, same_too=False):
     """Decision 1's verdict on one head spool: None when its used weight `now` is
     the print-end read's `then` plus FCC's own charges since (Group 64 review, S1:
     another print's charge, landed after this print's end read, is no weighing;
@@ -2740,16 +2740,15 @@ def _weighed_info(sid, then, now, end_at, source=None):
     included: a Prusament total corrected keeping the grams left, Group 66.10), `charged`
     and `moved` the two apart for the words (Group 66.10 review, A6), and `source` where
     the heads were read (print_end, park, restart, …), which the words name (Group 64
-    full review, WD2)."""
-    if abs(now - then) <= _WRITE_EPS:
-        return None
-    ours = weigh_stamps.charged_after(sid, end_at)
-    if abs(now - then - ours) <= _WRITE_EPS:
+    full review, WD2). `same_too`: one FCC weighed since then counts though its weight is
+    the same: its record had the print already (weighed after its last gram, and again later)."""
+    ours, stamp = weigh_stamps.charged_after(sid, end_at), weigh_stamps.weighed_after(sid, end_at)
+    if not (same_too and stamp) and (abs(now - then) <= _WRITE_EPS or abs(now - then - ours) <= _WRITE_EPS):
         return None
     charged, moved = weigh_stamps.split_after(sid, end_at)
     return {"sid": sid, "then": round(then, 2), "now": round(now, 2), "ours": round(ours, 2),
             "charged": round(charged, 2), "moved": round(moved, 2),
-            "stamp": weigh_stamps.weighed_after(sid, end_at), "ended": end_at, "source": source}
+            "stamp": stamp, "ended": end_at, "source": source}
 
 
 def _by_stop(swap_log):
@@ -2967,7 +2966,7 @@ def _held_at_apply(rec, row, sid, used_now, shown=None):
     then = _card_end_used(rec, sid)
     mark = _seen_mark(rec, row) or (shown if isinstance(shown, dict) else None)
     if then is not None and end_at is not None:
-        info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"))
+        info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"), same_too=True)
         if info is None:
             return _held_unseen(rec, row, sid, used_now, mark)
         if mark is not None and mark.get("then") is not None:
@@ -3357,14 +3356,14 @@ def _end_watch(heads, end_heads):
 def _changed_since_check(watch, sid, used):
     """Group 64 review (S4): _weighed_info for spool `sid` as the apply reads it
     under its lock (`used`), against the print-end read (`watch`, _end_watch). None
-    when there is nothing to compare or nothing changed."""
+    when there is nothing to compare, or nothing changed and FCC didn't weigh it since."""
     if not watch:
         return None
     then = (watch.get("used") or {}).get(str(sid))
     if then is None or watch.get("end_at") is None:
         return None
     try:
-        return _weighed_info(sid, float(then), float(used), watch["end_at"], watch.get("source"))
+        return _weighed_info(sid, float(then), float(used), watch["end_at"], watch.get("source"), same_too=True)
     except (TypeError, ValueError):
         return None
 
@@ -3379,7 +3378,7 @@ def _weighed_since_end(heads, end_at, source=None):
     {sid, toolhead, then, now, ours, stamp, ended}:
     `stamp` is FCC's own weighing of the spool after the print ended
     (weigh_stamps.weighed_after: then its grams default to 0, the scale having
-    counted them), or None when FCC can't tell the change's order (a weight typed
+    counted them, its weight changed or not), or None when FCC can't tell the change's order (a weight typed
     in Spoolman's own page, an edit FCC didn't stamp: the grams default to the
     print's). One read of the spool list, a spool archived since read on its own;
     a head whose end read kept no used weight, or a list FCC can't read, is not
@@ -3408,7 +3407,7 @@ def _weighed_since_end(heads, end_at, source=None):
                     now = float(rec['used_weight'])
                 except (TypeError, ValueError):
                     continue
-                info = _weighed_info(sid, then, now, end_at, source)
+                info = _weighed_info(sid, then, now, end_at, source, same_too=True)
                 if info is not None:
                     out[_norm_pos(h.get('position'))] = dict(info, toolhead=h.get('toolhead'))
     except Exception as e:
