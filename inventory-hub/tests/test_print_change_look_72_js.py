@@ -252,7 +252,8 @@ def test_the_key_that_answered_it_presses_nothing_under_it(apage):
     assert apage.evaluate("() => window.__pressed") == 1
 
 
-def test_it_never_opens_into_what_is_being_typed(apage):
+@pytest.mark.parametrize("ends", ["its Enter", "left there"])
+def test_it_never_opens_into_what_is_being_typed(apage, ends):
     """A number typed by hand into the Location Manager's box, or a slow scanner's label: the
     question cut it in two, one half in the box and the other refused as a scan."""
     apage.evaluate(BOX, ["", ""])
@@ -261,9 +262,14 @@ def test_it_never_opens_into_what_is_being_typed(apage):
     for part in "1 of LR":
         apage.wait_for_timeout(350)
         apage.keyboard.type(part)
+    _later(apage, 1500)                      # a moment's thought
+    apage.wait_for_timeout(300)
     assert apage.locator(Q).count() == 0 and apage.evaluate(TYPED) == "301 of LR"
-    _later(apage, 1200)
-    apage.wait_for_selector(Q)
+    if ends == "its Enter":
+        apage.keyboard.press("Enter")
+    else:
+        _later(apage, 2000)
+    apage.wait_for_selector(Q, timeout=1500)
     assert apage.evaluate(TYPED) == "301 of LR"
 
 
@@ -280,11 +286,10 @@ def test_it_waits_for_a_reading_typed_into_a_weight_box(apage, how):
     apage.keyboard.type("2")
     assert apage.evaluate(TYPED) == "812"
     if how == "saved":
-        apage.evaluate("() => { document.getElementById('under').value = ''; }")
-        _later(apage, 1200)
+        apage.keyboard.press("Enter")
     else:
         _later(apage, 20000)
-    apage.wait_for_selector(Q)
+    apage.wait_for_selector(Q, timeout=1500)
 
 
 def test_what_fcc_says_of_an_answer_is_read_before_the_next_question(apage):

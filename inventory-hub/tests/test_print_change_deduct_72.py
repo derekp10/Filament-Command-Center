@@ -629,7 +629,8 @@ def test_a_spool_that_printed_on_two_heads(ran_out):
     _asks(_finish(ran_out), "#42 printed on RCOI-5 and RCOI-7")
 
 
-def test_a_change_fcc_couldnt_see(p):
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+def test_a_change_fcc_couldnt_see(p, end):
     p.tick("PRINTING", 0.10)
     p.at("13:05").tick("PRINTING", 0.30)
     p.state = None
@@ -639,7 +640,13 @@ def test_a_change_fcc_couldnt_see(p):
     assert change["lost"], change
     p.answer(change)
     p.at("13:30").tick("PRINTING", 0.42)
-    card = _asks(_finish(p), "FCC couldn't see the printer when RCOI-5's spool changed")
+    if end == "finished":
+        card = _asks(_finish(p), "FCC couldn't see the printer when RCOI-5's spool changed")
+    else:
+        p.at("14:00").tick("PRINTING", 0.70)
+        p.tick("STOPPED", 0.70)
+        card = p.card
+        assert not p.said("auto-deducted") and [r["sid"] for r in card["spools"]] == [243, 231]
     assert card["unresolved_usage"] == {"4": 84.28}
     assert card["unresolved_notes"]["4"] == (
         "RCOI-5's spool was swapped during the print (#42 to #229 while FCC couldn't see the printer), so FCC can't "

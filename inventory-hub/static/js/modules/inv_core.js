@@ -1225,19 +1225,21 @@ const _questionIsUp = () => _answersOut > 0 || (window._fccOpenMoveQuestions || 
     });
 // Nor while somebody types, or a scan is on its way: the rest of it went to the question, and
 // a box in the window under it kept half a label, or 81 of a reading of 812 (Group 72's review).
-// Typed by hand is a second or so between two keys; a reading in a weight box waits for its
-// Enter too, twenty seconds at most.
-let _charAt = -Infinity;
+// Typed by hand is a second or two between two keys; a reading in a weight box waits for its
+// Enter, twenty seconds at most. An Enter ends what was typed, a scan's too.
+let _charAt = -Infinity;        // the last character since an Enter
 const _beingTyped = () => {
     if (scanIsArriving()) return true;
     const box = document.activeElement;
     const inBox = !!(box && (box.isContentEditable || /^(INPUT|TEXTAREA)$/.test(box.tagName || '')));
     const reading = inBox && !!(box.classList && box.classList.contains('fcc-weight-box')) && String(box.value || '').trim() !== '';
-    return Date.now() - _charAt < (reading ? 20000 : inBox ? 1200 : 300);
+    return Date.now() - _charAt < (reading ? 20000 : inBox ? 2000 : 300);
 };
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
-        if (e && e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) _charAt = Date.now();
+        if (!e || !e.key || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key === 'Enter') _charAt = -Infinity;
+        else if (e.key.length === 1) _charAt = Date.now();
     }, true);
 }
 const _askNextChange = () => {
