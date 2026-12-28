@@ -474,6 +474,15 @@ def _downloads_on():
         return True
 
 
+def _asks_about():
+    """The prints FCC charges, or asks about in 🛑 Review: "all", "cancelled" (a finished one is
+    left alone: "FCC owns completed-print deduct" is off, as on a new install), or None while it
+    reads no print file. A mid-print change's words promise no more (Group 72)."""
+    if not _downloads_on():
+        return None
+    return "all" if _fcc_owns_completion_deduct() else "cancelled"
+
+
 def _downloads_off(printer_name, job_id, filename, ended, unsure=False, heads_when=None,
                    lost_contact=None):
     """Group 68.6: True when this FCC downloads no print file (dev's
@@ -1066,6 +1075,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     entry.pop('start_spools', None)
                     entry.pop('snapshot_job', None)
                     entry.pop('start_at', None)
+                    entry.pop('start_used', None)
                     # 22.3(b): and its mid-print swap history — a replacement job must
                     # never inherit the old job's swap_log (it's keyed to snapshot_job).
                     entry.pop('swap_log', None)
@@ -1182,7 +1192,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
         # _snapshot_active_spools is best-effort ({} on failure), so a blip leaves
         # start_spools unset and the completion degrades to today's auto-apply.
         if need_snapshot:
-            snap = print_deduct._snapshot_active_spools(printer_name, fb_url)
+            read_began = time.time()
+            with spoolman_api.one_spool_list_read() as spool_list:
+                snap = print_deduct._snapshot_active_spools(printer_name, fb_url)
             with _PRINT_TRACKER_LOCK:
                 e = _PRINT_TRACKER.get(printer_name)
                 # Store only if (a) the read returned something — an empty {} means a
@@ -1195,6 +1207,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                     e['start_spools'] = {str(k): v for k, v in snap.items()}
                     e['snapshot_job'] = str(snap_jid)
                     e['start_at'] = time.time()         # Group 72
+                    e['start_used'] = _start_used(
+                        {p: (s, (spool_list.record(s) or {}).get('used_weight')) for p, s in snap.items()
+                         if s is not None}, read_began)
             if unread_park_job is not None and str(unread_park_job) == str(snap_jid):
                 # Group 65 fix review 4 (WY3): FCC met this print at its park and couldn't
                 # read its heads there, so the start it takes is after the prompt: said once.
@@ -1269,7 +1284,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         _noted = [ev for ev in (e.get('swap_log') or [])
                                   if ev.get('key') and float(ev.get('back_at') or 0) >= looked_at]
                         _new = [ev for ev in _noted if not ev.get('asked')] + _new
-                        _told = [ev for ev in _noted if ev.get('asked')]
+                        # One that went straight back on is no change (_record_answer).
+                        _told = [ev for ev in _noted if ev.get('asked')
+                                 and str(ev.get('from_sid')) != str(ev.get('to_sid'))]
                         _cut_as_noted(e, _added)
                         if _new or _told:
                             _evs = _new or _told
@@ -1626,6 +1643,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             e['start_spools'] = dict(first)
                             e['snapshot_job'] = str(park_read_job)
                             e['start_at'] = time.time()         # Group 72
+                            e['start_used'] = _start_used(
+                                {h.get('position'): (h.get('sid'), (h.get('used') or {}).get(str(h.get('sid'))))
+                                 for h in park['heads'] if h.get('sid') is not None}, park.get('at_s'))
                             if int(e.get('park_reads') or 0) > 0:
                                 # Group 65 fix review 5 (WZ2 / AZ2): a read that landed only on
                                 # a retry may come after a spool was changed at the prompt: the
@@ -1763,7 +1783,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #                    head, so one scanned after the resume came off there;
 #   unseen_run       FCC lost sight of the print since that pause: no cut to place.
 # `start_at`, when the start snapshot was taken, stands beside it on every print: a spool
-# weighed after that, while FCC had it on a head, may have been off it by then.
+# weighed after that, while FCC had it on a head, may have been off it by then. And
+# `start_used`, {position: {sid, used, at}}: what each head's spool had used then, so a weight
+# changed while it was on the head shows (a change's own `to_used` says it for the new one).
 # Requests write these on threads of their own, so swap_log, start_spools and
 # pending_changes are replaced, never changed in place (a save or an edge may hold the old
 # one), and every change is under _PRINT_TRACKER_LOCK.
@@ -1807,6 +1829,25 @@ def _running_print(entry, job_id=None):
 
 def _head_events(events, pos):
     return print_deduct._swaps_by_position(events).get(pos) or []
+
+
+def _start_used(spools, at):
+    """`start_used` from {position: (its spool, what it had used)}, read at `at`."""
+    return {str(print_deduct._norm_pos(p)): {'sid': sid, 'used': float(used), 'at': at}
+            for p, (sid, used) in spools.items() if used is not None and at is not None}
+
+
+def _used_when_on(entry, change):
+    """What the spool a change took off had used when it went on that head, and when FCC read
+    it: at the change before it there, else at the print's start; {} when FCC has neither."""
+    captured = _captured_change(entry, change)
+    before = [ev for ev in _head_events(entry.get('swap_log'), change['position']) if ev is not captured]
+    if before:
+        sid, used, at = (before[-1].get(k) for k in ('to_sid', 'to_used', 'to_used_at'))
+    else:
+        first = (entry.get('start_used') or {}).get(str(change['position'])) or {}
+        sid, used, at = (first.get(k) for k in ('sid', 'used', 'at'))
+    return {'on_used': used, 'on_used_at': at} if str(sid) == str(change['from_sid']) and used is not None else {}
 
 
 def _fed_by(entry, pos):
@@ -2076,9 +2117,9 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
                 if asked or not told:
                     cut = _change_cut(entry, pos, state_now, now, change)
                     used, used_at = _used_when_off(entry, cut, from_sid, resident, now)
-                    change = dict(cut, **change, **here, job_id=run[0], toolhead=str(toolhead), spools=spools,
-                                  print_at=entry.get('start_at'), reached=max(reached, cut['progress']),
-                                  from_used=used, from_used_at=used_at)
+                    change = dict(cut, **change, **here, **_used_when_on(entry, change), job_id=run[0],
+                                  toolhead=str(toolhead), spools=spools, print_at=entry.get('start_at'),
+                                  reached=max(reached, cut['progress']), from_used=used, from_used_at=used_at)
                 if asked:
                     entry['pending_changes'] = list(entry.get('pending_changes') or []) + [change]
                 elif not told:
@@ -2095,7 +2136,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
         lost = change.get('lost')
         return dict({k: change.get(k) for k in ('key', 'job_id', 'toolhead', 'position', 'from_sid', 'to_sid', 'spools',
                                                 'printing', 'where', 'progress', 'reached', 'runout')},
-                    printer=printer_name, review=_downloads_on(), since=since,
+                    printer=printer_name, review=_asks_about(), since=since,
                     lost=lost and dict(lost, **{k: print_deduct._clock(lost[at]) if lost.get(at) is not None else None
                                                 for k, at in (('seen', 'seen_at'), ('back', 'back_at'))}),
                     weighed=bool(change['where'] != 'printing' and weigh_stamps.weighed_after(from_sid, change['at'])))
@@ -2141,11 +2182,11 @@ def _noted_swap(entry, change, captured=None):
              # change at that prompt is no run-out.
              'runout': bool(change.get('runout')) and not any(
                  ev.get('runout') and print_deduct._swap_point(ev) == point for ev in others),
-             'at': change['at'], 'key': change['key']}
+             'at': change['at'], 'key': change['key'], **_to_used(change)}
     back_at = change.get('back_at') or (captured or {}).get('back_at')
     if back_at is not None:
         event['back_at'] = back_at          # else the print still stands: its resume adds it
-    for k in ('from_used', 'from_used_at', 'unseen_from', 'print_at'):
+    for k in ('on_used', 'on_used_at', 'from_used', 'from_used_at', 'unseen_from', 'print_at'):
         if change.get(k) is not None:
             event[k] = change[k]
     lost = change.get('lost')
@@ -2175,11 +2216,18 @@ def _has_old_spool(entry, change):
             or str(_fed_by(entry, change['position'])) == str(change['from_sid']))
 
 
-def _put_right(here, to_sid):
-    """A head's swaps once FCC learns that its spool of now was on it since the last of them:
-    that swap put `to_sid` on, or never happened."""
-    last = here[-1] if here else None
-    return here[:-1] + ([dict(last, to_sid=to_sid)] if last and str(last.get('from_sid')) != str(to_sid) else [])
+def _to_used(change):
+    """What a change's new spool had used when it was scanned, as a swap event keeps it."""
+    return {} if change.get('to_used') is None else {'to_used': change['to_used'], 'to_used_at': change['noted_at']}
+
+
+def _put_right(here, change):
+    """A head's swaps once FCC learns that its spool of now, the change's new one, was on it
+    since the last of them: that swap put it on, or never happened."""
+    if not here or str(here[-1].get('from_sid')) == str(change['to_sid']):
+        return here[:-1]
+    last = {k: v for k, v in here[-1].items() if k not in ('to_used', 'to_used_at')}
+    return here[:-1] + [dict(last, to_sid=change['to_sid'], **_to_used(change))]
 
 
 def _wrong_since(entry, change):
@@ -2187,7 +2235,7 @@ def _wrong_since(entry, change):
     point of the last swap that stays, None for the start of the print."""
     captured = _captured_change(entry, change)
     here = _put_right([ev for ev in _head_events(entry.get('swap_log'), change['position']) if ev is not captured],
-                      change['to_sid'])
+                      change)
     return print_deduct._swap_point(here[-1]) if here else None
 
 
@@ -2222,7 +2270,8 @@ def _say_unanswered(job_id, toolhead, spools, from_sid, to_sid, had, waiting):
     """The Activity Log line when a head changes again and FCC's record of the print has a hole
     there: `waiting`, the head's earlier change, got no answer; or FCC had `had` down for it
     and never saw the spool that came off go on."""
-    asks = ", so its review asks when the print ends" if _downloads_on() else ""
+    asks = {"all": ", so its review asks when the print ends",
+            "cancelled": ", so its review asks if the print is cancelled"}.get(_asks_about(), "")
     words = f"(#{from_sid} → #{to_sid})"
     if had is not None:
         state.add_log_entry("🔁 " + state.name_spools(
@@ -2256,9 +2305,10 @@ def _set_start(entry, pos, sid):
 
 
 def _head_record(entry, pos):
-    """What the latch has down for one head: its start spool, its swaps, and the spool an
-    answer put on it since the park's read."""
+    """What the latch has down for one head: its start spool and what that had used, its
+    swaps, and the spool an answer put on it since the park's read."""
     return {'start': print_deduct._start_map(entry.get('start_spools')).get(pos),
+            'start_used': (entry.get('start_used') or {}).get(str(pos)),
             'events': [dict(ev) for ev in _head_events(entry.get('swap_log'), pos)],
             'answered': (entry.get('answered_heads') or {}).get(str(pos))}
 
@@ -2280,65 +2330,88 @@ def _answered_swap(entry, change, captured, now):
 
 def _record_answer(entry, change, answer, now):
     """Put a "came_off" or "out_of_date" answer on the print. Returns {before, after (the
-    head's record, for Undo), since (the point its new spool counts from, None for the
-    start)}, or None when the record no longer names the spool the question was about."""
+    head's record, for Undo), since (the point an "out_of_date" one's new spool counts from,
+    None for the start), weighed (FCC's weighing of that spool since then)}, or None when the
+    record no longer names the spool the question was about."""
     pos, to_sid = change['position'], change['to_sid']
     captured = _captured_change(entry, change)
     if not _has_old_spool(entry, change):
         return None
-    before = _head_record(entry, pos)
+    before, last, weighed = _head_record(entry, pos), None, None
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
     if answer == 'came_off':
         events.append(_answered_swap(entry, change, captured, now))
     else:
         here = _head_events(events, pos)
+        put = _put_right(here, change)
         if here:
-            events = [ev for ev in events if not any(ev is h for h in here)] + _put_right(here, to_sid)
+            events = [ev for ev in events if not any(ev is h for h in here)] + put
         else:
             _set_start(entry, pos, to_sid)
+            entry['start_used'] = dict(entry.get('start_used') or {}, **_start_used(
+                {pos: (to_sid, change.get('to_used'))}, change['noted_at']))
+        last = put[-1] if put else None
+        weighed = weigh_stamps.weighed_after(
+            to_sid, (last.get('back_at') or last.get('at')) if last else entry.get('start_at'))
+        if weighed:
+            # The scale counted what it had printed by then, which the charge must find: it is put
+            # down as come off at this stop and gone straight back on.
+            events.append(_answered_swap(entry, dict(
+                change, from_sid=to_sid, from_used=change.get('to_used'), from_used_at=change['noted_at'],
+                on_used=None, runout=False), None, now))
     _keep_swaps(entry, events)
     entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
         str(pos): {'sid': to_sid, 'used': change.get('to_used'), 'at': now}})
     _touch_head(entry, pos, now)
-    here = _head_events(entry.get('swap_log'), pos)
-    return {'before': before, 'after': _head_record(entry, pos),
-            'since': print_deduct._swap_point(here[-1]) if here else None}
+    return {'before': before, 'after': _head_record(entry, pos), 'weighed': weighed,
+            'since': print_deduct._swap_point(last) if last else None}
 
 
-def _answer_words(change, answer, since=None, open_before=False):
+def _answer_words(change, answer, since=None, open_before=False, weighed=None):
     """What an answer means for the print: (its toast's words, its Activity Log line's, which
     go on to what FCC does with it). A split or a charge is promised only while FCC reads
     print files (Group 68), and none when an earlier change of that head went unanswered
-    (`open_before`): the print's review asks then."""
+    (`open_before`): the print's review asks then. `weighed`: _record_answer's."""
     head, job = change['toolhead'], change['job_id']
     old, new = f"#{change['from_sid']}", f"#{change['to_sid']}"
-    charges = _downloads_on()
+    charges = _asks_about()
+    only = " if the print is cancelled" if charges == "cancelled" else ""
+    asks = "the print's review, if it is cancelled, asks" if only else "the print's review asks"
     if answer == 'not_sure':
-        return (f"{head}: left for the review of job {job}." if charges else f"{head}: not answered.",
-                f"{head} changed during job {job} ({old} → {new}). Not answered"
-                + (f", so its review asks when the print ends, if the print used {head}." if charges else "."))
+        then = {"all": f", so its review asks when the print ends, if the print used {head}.",
+                "cancelled": f", so its review asks if the print is cancelled and used {head}."}.get(charges, ".")
+        return ((f"{head}: left for the review of job {job}{', if it is cancelled' if only else ''}." if charges
+                 else f"{head}: not answered."),
+                f"{head} changed during job {job} ({old} → {new}). Not answered{then}")
     if answer == 'out_of_date':
         said = (f"{head}: {new} was on it all along in job {job} (FCC had {old})." if since is None else
                 f"{head}: {new} has been on it since ~{since * 100:.0f}% of job {job} (FCC had {old}).")
-        then = "" if not charges else f" FCC charges {new} for {head if since is None else 'that part'}."
+        then = "" if not charges else f" FCC charges {new} for {head if since is None else 'that part'}{only}."
         if charges and open_before:
-            then = f" An earlier change on {head} has no answer, so the print's review asks how to split its grams."
+            then = f" An earlier change on {head} has no answer, so {asks} how to split its grams."
+        elif charges and weighed:
+            at = f" It was weighed at {print_deduct._clock(weighed['at'])}"
+            then = (f"{at}, and the scale counted what it had printed by then: FCC charges {new} the rest{only}."
+                    if float(weighed['at']) > float(change['at']) and not change.get('lost') else
+                    f"{at}, while it was on {head}, so {asks} how much of this print that counted.")
     elif change.get('lost'):
         said = f"{head}: {old} came off during job {job}, and {new} is on it now."
         then = (" FCC couldn't see the printer then, so it can't tell where"
-                + (f": the print's review asks how to split {head}'s grams." if charges else "."))
+                + (f": {asks} how to split {head}'s grams." if charges else "."))
     else:
         said = f"{head}: {old} came off at ~{change['progress'] * 100:.0f}% of job {job}, and {new} prints from there."
         then = (" Print-file downloads are off on this FCC, so it charges nothing for this print." if not charges
-                else f" An earlier change on {head} has no answer, so the print's review asks how to split its grams."
-                if open_before else f" FCC splits {head}'s grams there when the print ends.")
+                else f" An earlier change on {head} has no answer, so {asks} how to split its grams."
+                if open_before else f" FCC splits {head}'s grams there{only or ' when the print ends'}.")
     return said, said + then
 
 
 def _answer_refused(why, job_id, toolhead):
     """An answer FCC didn't record, and what happens instead."""
     head = toolhead or "that toolhead"
-    then = f", so its review asks about {head} if the print used it." if _downloads_on() else "."
+    then = {"all": f", so its review asks about {head} if the print used it.",
+            "cancelled": f", so its review asks about {head} if the print {'was' if why == 'ended' else 'is'} "
+                         f"cancelled and used it."}.get(_asks_about(), ".")
     if why == 'ended':
         msg = f"Job {job_id} ended before your answer reached FCC{then}"
     elif why == 'starting':
@@ -2383,7 +2456,7 @@ def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
             done = _record_answer(entry, change, answer, now)
             if done is None:
                 return _answer_refused('stale', job_id, toolhead)
-            short, msg = _answer_words(change, answer, done['since'], open_before=any(
+            short, msg = _answer_words(change, answer, done['since'], weighed=done['weighed'], open_before=any(
                 not ev.get('asked') for ev in _head_events(entry.get('swap_log'), change['position'])))
             entry['pending_changes'] = [c for c in waiting if c.get('key') != key]
             entry['print_answers'] = dict(entry.get('print_answers') or {}, **{key: {
@@ -2460,7 +2533,8 @@ def taken_back_words(outcome, toolhead, job_id):
         return [f"FCC forgot what you told it about {toolhead} for job {job_id}."]
     if outcome == 'review':
         return [f"{toolhead} changed again during job {job_id}, so FCC can't take back all you told it about it"
-                + (": the print's review asks." if _downloads_on() else ".")]
+                + {"all": ": the print's review asks.",
+                   "cancelled": ": the print's review asks, if it is cancelled."}.get(_asks_about(), ".")]
     return []
 
 
@@ -2472,10 +2546,9 @@ def _put_head_record(entry, pos, rec):
             for ev in rec.get('events') or []]
     _keep_swaps(entry, others + mine)
     _set_start(entry, pos, rec.get('start'))
-    answered = {k: v for k, v in (entry.get('answered_heads') or {}).items() if k != str(pos)}
-    if rec.get('answered'):
-        answered[str(pos)] = rec['answered']
-    entry['answered_heads'] = answered
+    for key, was in (('answered_heads', rec.get('answered')), ('start_used', rec.get('start_used'))):
+        rest = {k: v for k, v in (entry.get(key) or {}).items() if k != str(pos)}
+        entry[key] = dict(rest, **{str(pos): was}) if was else rest
 
 
 def head_change_answer(printer_name, job_id, key):

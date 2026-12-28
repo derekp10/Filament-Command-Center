@@ -32,6 +32,7 @@ and C), every test here fails; the failure lines are in each test's comment.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from unittest.mock import patch
 
@@ -564,7 +565,8 @@ def test_a_spool_weighed_outside_its_time_off_the_head_is_no_weighing_while_off(
     """FX5's other side (passes on c1ee3e0 by design): a weighing before the swap that
     took #42 off is no reading of what it printed before that swap, and one after it
     went back on (its used weight unchanged at the print's end) isn't one made while
-    it was off: the row is filled in whole, as a spool weighed at no such moment is."""
+    it was off: the row is filled in whole, as a spool weighed at no such moment is.
+    Since Group 72 the second says so: the scale counted a part of the row's grams."""
     import time as _t
     import weigh_stamps
     with Indx() as p, _measured(USAGE, {0.5: {4: 40.0, 6: 30.0, 7: 9.0}, 0.7: {4: 60.0, 6: 45.0, 7: 13.0}}):
@@ -585,7 +587,14 @@ def test_a_spool_weighed_outside_its_time_off_the_head_is_no_weighing_while_off(
         _tick("PRINTING", _job(0.90))
         _tick("STOPPED")
     row = next(r for r in _rec()["spools"] if r["sid"] == 42)
-    assert "weighed" not in row and row["grams"] == pytest.approx(64.28), row
+    assert row["grams"] == pytest.approx(64.28) and row.get("prefill", row["grams"]) == row["grams"], row
+    mark = row.get("weighed")
+    if weighed_at == -250:
+        assert mark is None, row
+    else:
+        assert mark["during"] and not mark["known_order"], row
+        assert re.fullmatch(r"#42 was weighed on the Quick-Weigh at \d\d:\d\d, after it went back on RCOI-5",
+                            mark["words"]), row
 
 
 def _moved_off_and_back(p, weigh_when):

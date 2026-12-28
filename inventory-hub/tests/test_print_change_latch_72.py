@@ -1397,12 +1397,41 @@ def test_with_downloads_off_no_split_or_charge_is_promised(run_out):
     first = run_out.load(0, 229)
     run_out.downloads = False
     change = run_out.load(1, 88)
-    assert (first["review"], change["review"]) == (True, False)     # no review will ask: the question says so
+    assert (first["review"], change["review"]) == ("all", None)     # no review will ask: the question says so
     assert run_out.answer(change, "not_sure")["short"] == "XL-2: not answered."
     msg = run_out.answer(change, "came_off")["msg"]
     assert "splits" not in msg and "#57 came off at ~42% of job 1142" in msg
     msg = run_out.answer(first, "out_of_date")["msg"]
     assert "FCC charges" not in msg and "#229 was on it all along" in msg
+
+
+def test_with_finished_prints_left_alone_only_a_cancelled_one_is_promised(run_out, monkeypatch):
+    """A new install starts with "FCC owns completed-print deduct" off: FCC charges no finished
+    print and opens no review for one, and every answer promised both."""
+    monkeypatch.setattr(print_monitor, "_fcc_owns_completion_deduct", lambda: False)
+    change = run_out.load(0, 229)
+    assert change["review"] == "cancelled"
+    not_sure = run_out.answer(change, "not_sure")
+    assert not_sure["short"] == "XL-1: left for the review of job 1142, if it is cancelled."
+    assert not_sure["msg"] == ("XL-1 changed during job 1142 (#42 → #229). Not answered, so its review asks if the "
+                               "print is cancelled and used XL-1.")
+    assert run_out.answer(change, "came_off")["msg"] == (
+        "XL-1: #42 came off at ~42% of job 1142, and #229 prints from there. "
+        "FCC splits XL-1's grams there if the print is cancelled.")
+    assert run_out.answer(run_out.load(1, 88), "out_of_date")["msg"] == (
+        "XL-2: #88 was on it all along in job 1142 (FCC had #57). FCC charges #88 for XL-2 if the print is cancelled.")
+    run_out.load(0, 300)                                    # nobody answers this one, and the print goes on
+    run_out.tick("PRINTING", 0.42)
+    run_out.tick("PAUSED", 0.60)
+    run_out.log.clear()
+    again = run_out.answer(run_out.load(0, 42), "came_off")
+    (line,) = run_out.said("has no answer, so its review")
+    assert _words(line).endswith("has no answer, so its review asks if the print is cancelled.")
+    assert again["msg"].endswith(" An earlier change on XL-1 has no answer, so the print's review, if it is cancelled, "
+                                 "asks how to split its grams.")
+    assert print_monitor._answer_refused("ended", 1142, "XL-1")["msg"] == (
+        "Job 1142 ended before your answer reached FCC, so its review asks about XL-1 if the print was cancelled and "
+        "used it.")
 
 
 def test_a_note_never_raises_into_the_move(run_out, monkeypatch):

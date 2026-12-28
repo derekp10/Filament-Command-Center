@@ -92,6 +92,9 @@
         // in, the part the scale didn't count: never "0 g", and charging it is right.
         const head = w.back
             ? '⚠️ Weighed while off its head: only its stretch after going back on is filled in'
+            // Group 72: weighed while it was on the head, or its weight changed some other way.
+            : w.during
+            ? '⚠️ Its weight changed since this print began: check its grams first'
             : w.unseen
             // Group 65 fix review 2 (RE1): FCC can't place it against the print.
             ? '⚠️ Weighed while FCC couldn’t see the print: check before you Apply'
@@ -106,6 +109,8 @@
             ? "The grams filled in are the stretch the scale didn't count: type 0 only if it was weighed again after this print."
             : w.known_order
             ? 'Charging these grams would count the print twice: type them only if that weighing came before the print.'
+            : w.during
+            ? 'The scale may have counted some of these grams already: charge only what it printed after that.'
             : 'Charging the grams filled in may count this print twice.';
         return `<div class="fcc-cr-weighed" role="note"
                      style="flex-basis:100%;margin:4px 0;padding:7px 10px;border:2px solid #ff7a59;border-radius:5px;
@@ -1672,6 +1677,9 @@
             ? `One head listed below still needs your grams: fill it in, then <b>Confirm</b>.`
             : heldKeys.length > 1
             ? `The ${heldKeys.length} heads listed below still need your grams: fill them in, then <b>Confirm</b>.`
+            // Group 72: a row whose grams the scale may have counted is no "Just Confirm".
+            : (rec.spools || []).some((s) => s && s.weighed && s.weighed.words && !s.weighed.known_order)
+            ? `Check the grams marked ⚠️ below, then <b>Confirm</b>.`
             : `Just <b>Confirm</b>, or nudge if you weighed it.`;
         // spool_changed (22.3): a COMPLETED print whose toolhead spool changed
         // mid-print (run-out / M600 replace). The full footer was NOT auto-applied
@@ -2926,7 +2934,7 @@
                     // place): weighed after the print, a change FCC can't place, or weighed while FCC
                     // couldn't see the print (RE1). An entry from an older FCC, with no
                     // `known_order`, reads by the answer's `settled_unsure` as before.
-                    const kindOf = (l) => (l.unseen ? 'unseen' : (l.seen ? 'seen'
+                    const kindOf = (l) => (l.during ? 'during' : l.unseen ? 'unseen' : (l.seen ? 'seen'
                         : ((l.known_order === false || (l.known_order == null && d.settled_unsure)) ? 'unsure' : 'known')));
                     const leftGroup = (kind) => {
                         const g = left.filter((l) => kindOf(l) === kind);
@@ -2944,9 +2952,9 @@
                                 + `${many ? 'they were' : 'it was'} weighed while FCC couldn’t see the print`;
                         }
                         return `left ${grams}g uncharged on ${who} as set: `
-                            + `${many ? 'their weights' : 'its weight'} changed after the print`;
+                            + `${many ? 'their weights' : 'its weight'} changed ${kind === 'during' ? 'during' : 'after'} the print`;
                     };
-                    const leftParts = ['known', 'seen', 'unsure', 'unseen'].map(leftGroup).filter(Boolean);
+                    const leftParts = ['known', 'seen', 'unsure', 'during', 'unseen'].map(leftGroup).filter(Boolean);
                     const leftWords = leftParts.join('; ');
                     const leftTail = leftParts.map((w) => ` ${w.charAt(0).toUpperCase()}${w.slice(1)}.`).join('');
                     // Fix review 4 (UP1): a refused write in words (spoolman_api.refusal_words),
