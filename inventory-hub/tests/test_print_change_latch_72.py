@@ -49,7 +49,7 @@ class Rig:
         self.progress = 0.40
         self.job = 1142
         self.log = []
-        self.broke = []             # what FCC's own catch-alls caught, in hub.log
+        self.broke = []             # a note that broke, which FCC only says in hub.log
         self.during_read = None     # called once inside the monitor's next heads read
         self.read_first = True      # ... after the read took the heads (False: before)
         self.reads = 0
@@ -62,7 +62,8 @@ class Rig:
         monkeypatch.setattr(prusalink_api, "get_printer_job", lambda fb, name: self._job())
         monkeypatch.setattr(prusalink_api, "print_file_downloads_on", lambda: self.downloads)
         monkeypatch.setattr(spoolman_api, "get_spool", self._get_spool)
-        monkeypatch.setattr(app_module.state.logger, "warning", lambda m, *a: self.broke.append(m))
+        monkeypatch.setattr(app_module.state.logger, "warning",
+                            lambda m, *a: self.broke.append(m) if "couldn't note" in m else None)
         monkeypatch.setattr(print_monitor, "_fcc_owns_completion_deduct", lambda: True)
         monkeypatch.setattr(app_module.state, "add_log_entry",
                             lambda msg, category="INFO", color_hex=None, meta=None:
