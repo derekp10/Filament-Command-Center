@@ -889,6 +889,120 @@ def test_one_whose_weight_was_typed_on_spoolmans_page_is_held_once_too(printing,
     assert p.used(243) == 175.32 and not out.get("held") and not (p.card or p.rest), out
 
 
+DOUBT = ("its weight changed during the print, and FCC couldn't tell how much of it the scale counted: left as set on "
+         "the card.")
+
+
+def _typed_down(p, end, then, monkeypatch):
+    """#243, weighed during the print, is picked for a toolhead that was empty at the end, and waits. The person
+    types the 43.72 g it printed since: it waits again, weighed once more or with a write that failed."""
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.at("13:12").weigh(243, 868.4)
+    p.at("13:14").tick("PRINTING", 0.42).at("14:50").put(243, "CR-CT-2-R1")
+    assert _post(_end(p, end).at("15:10"), {"6": {243: 75.32}})["held"]
+    real = print_deduct.spoolman_api.update_spool
+    if then == "weighed again":
+        p.at("15:11").weigh(243, 824.68)
+    else:
+        monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", lambda *a, **k: False)
+    out = _post(p.at("15:12"), typed={243: 43.72})
+    monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", real)
+    assert [r["grams"] for r in (p.card or p.rest)["spools"]] == [43.72] and not out["applied"], out
+    p.log.clear()
+    return p
+
+
+def _left(p):
+    """What the Activity Log says was left uncharged, and that nothing "wasn't charged to any spool"."""
+    lines = [_shown(m) for _c, m, _h in p.log]
+    assert not [m for m in lines if "wasn't charged" in m or "couldn't be charged" in m], lines
+    return [m.split("left ")[1].split(" of ")[0] + ": " + m.split(f"(job {JOB}): ")[1] for m in lines if ": left " in m]
+
+
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+@pytest.mark.parametrize("then", ["weighed again", "a write failed"])
+def test_grams_taken_off_a_row_that_waits_again_were_left_on_purpose(printing, monkeypatch, then, end):
+    """The log ended with "31.60g wasn't charged to any spool, weigh the spools to true up"."""
+    p = _typed_down(printing, end, then, monkeypatch)
+    out = _apply(p.at("15:14"))
+    assert (p.used(243), p.card, p.rest) == (175.32, None, None), out
+    assert _left(p) == ([] if then == "a write failed" else
+                        ["43.72g: weighed after the print ended, the scale counted it."]) + ["31.60g: " + DOUBT]
+    assert sum(l["grams"] for l in out["left_weighed"]) == (31.6 if then == "a write failed" else 75.32), out
+
+
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+@pytest.mark.parametrize("typed, left", [(75.32, []), (60.0, ["15.32g"]), (20.0, ["55.32g"]), (80.0, [])])
+def test_and_typed_otherwise_after_that(printing, monkeypatch, typed, left, end):
+    p = _typed_down(printing, end, "weighed again", monkeypatch)
+    out = _post(p.at("15:14"), typed={243: typed})
+    assert (p.used(243), p.card, p.rest) == (round(175.32 + typed, 2), None, None), out
+    assert [m.split(":")[0] for m in _left(p)] == left
+
+
+@pytest.mark.parametrize("typed, rest", [(75.32, {"4": 25.08}), (100.4, None), (90.0, {"4": 10.4})])
+def test_grams_typed_back_are_no_grams_of_another_spool(printing, monkeypatch, typed, rest):
+    """The card also holds 25.08 g of #42's share, which grams typed above a row's own figure are taken for."""
+    p = printing
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.spool(42)["used_weight"] = 995.0
+    p.at("13:08").swap(229)
+    p.at("13:12").weigh(243, 868.4)
+    p.at("13:14").tick("PRINTING", 0.42).at("14:50").put(243, "CR-CT-2-R1")
+    assert _post(_end(p, "STOPPED").at("15:10"), {"6": {243: 75.32}})["held"]
+    p.at("15:11").weigh(243, 824.68)
+    assert _post(p.at("15:12"), typed={243: 43.72})["held"]
+    out = _post(p.at("15:14"), typed={243: typed})
+    assert (p.used(243), p.card) == (round(175.32 + typed, 2), None), out
+    assert (p.rest or {}).get("unresolved_usage") == rest, out
+
+
+@pytest.mark.parametrize("beside", ["a spool with too little left", "a write that failed"])
+def test_a_held_row_that_stays_on_its_card_was_left_off_nothing(p, monkeypatch, beside):
+    """#243 was weighed after the print, so its row waits at 0 g while other spools are picked for RCOI-5's line;
+    then its grams are charged after all. The line about the last 0.5 g had them as left off its row."""
+    p.spool(42)["used_weight"] = 995.0
+    p.spool(229)["used_weight"] = 980.0 if "too little" in beside else 10.0
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("14:50")
+    p.put(243, "CR-CT-2-R1")
+    p.put(42, "CR-CT-2-R1")
+    _end(p, "FINISHED").at("15:05").weigh(243, 900.0)
+    assert _post(p.at("15:10"), {"4": {42: 84.28}, "6": {243: 75.32}})["held"]
+    if beside == "a write that failed":
+        real = print_deduct.spoolman_api.update_spool
+        monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", lambda *a, **k: False)
+        assert _post(p.at("15:12"), {"4": {229: 78.78}})["errors"]
+        monkeypatch.setattr(print_deduct.spoolman_api, "update_spool", real)
+        lines = {}
+    else:
+        assert _post(p.at("15:12"), {"4": {229: 79.28}})["kept"]
+        lines = {"4": {300: 58.78}}
+    p.log.clear()
+    out = _post(p.at("15:14"), lines, typed={243: 75.32})
+    assert (p.used(243), p.card, p.rest) == (175.32, None, None), out
+    (line,) = [_shown(m) for _c, m, _h in p.log if "wasn't charged" in m]
+    assert "left off" not in line and line.startswith(f"⚠️ {INDX}: 0.50g of '{FILE}' wasn't charged"), line
+
+
+@pytest.mark.parametrize("weighed", [True, False])
+def test_a_card_that_waited_for_weeks(p, weighed):
+    """What another print charged #243 in the meantime is no weighing, and FCC keeps such a charge as long as it has a
+    weighing of the spool, else 14 days: after that it can't tell, and asks."""
+    p.spool(42)["used_weight"] = 100.0
+    if weighed:
+        p.at("12:50").weigh(243, 900.0)
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("14:50").put(243, "CR-CT-2-R1")
+    _end(p, "FINISHED")
+    for sid, days in ((243, 1), (231, 15)):         # each write drops the charges that are too old
+        p.now += days * 86400
+        p.spool(sid)["used_weight"] += 7.0
+        print_deduct.weigh_stamps.note_charge(sid, 7.0)
+    out = _post(p, {"6": {243: 75.32}})
+    assert (p.used(243), bool(out.get("held"))) == ((182.32, False) if weighed else (107.0, True)), out
+    if not weighed:
+        assert not _post(p).get("held") and p.used(243) == 182.32
+
+
 def test_a_pick_fcc_cant_read_keeps_the_card(printing, monkeypatch):
     p = printing
     _ask(p, monkeypatch, "taken off, the print going on", "FINISHED")

@@ -6972,8 +6972,10 @@ def _rows_left_off(rec, charges, updates):
     showed for it, as the ledger's shortfall counts it: ([{sid, line, toolhead,
     grams}] short, [same] over). A row's grams come from its pick (`charges`' `row`,
     kept or moved to another spool) or, from an older page, its `updates` entry;
-    a row the Apply leaves out is short all of its grams. On any other Apply the ask
-    is what was typed, so nothing is returned."""
+    a row the Apply leaves out is short all of its grams. A row that waits with
+    grams an earlier Apply took off (`taken_off`, _taken_off_doubts) is judged by its
+    figure before that. On any other Apply the ask is what was typed, so nothing is
+    returned."""
     if rec.get("requested_total") is None:
         return [], []
     typed = {}
@@ -6995,7 +6997,7 @@ def _rows_left_off(rec, charges, updates):
         if not isinstance(r, dict) or r.get("sid") is None:
             continue
         try:
-            d = round(float(r.get("grams") or 0) - typed.get(str(r.get("sid")), 0.0), 2)
+            d = round(_row_figure(r) - typed.get(str(r.get("sid")), 0.0), 2)
         except (TypeError, ValueError):
             continue
         entry = {"sid": r.get("sid"), "toolhead": r.get("toolhead"),
@@ -8017,7 +8019,7 @@ def api_cancel_deduct_confirm():
                 printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
                 grams=round(float(rec.get('applied_g') or 0), 2), dismissed=True)
             left = (_weighed_lines_left(rec, rec.get("unresolved_usage") or {})
-                    + _weighed_rows_left(rows, {}, {}))
+                    + _weighed_rows_left(rows, {}, {}) + taken_off)
             _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of'), left, rec.get('spool_names'))
             return jsonify({"status": "confirmed", "applied": [], "settled_held": True,
                             "shortfall_g": round(float(rec.get('total_grams') or 0), 2),
@@ -8399,6 +8401,10 @@ def api_cancel_deduct_confirm():
                     # later, the card's figure came off the shortfall and hid other grams.
                     if sid_ in asked:
                         row['grams'] = round(asked[sid_], 2)
+                row.pop("taken_off", None)
+                for l in taken_off:
+                    if _row_key(l.get("line"), l.get("sid")) == _row_key(row.get("position"), sid_):
+                        row["taken_off"] = {k: v for k, v in l.items() if k not in ("line", "sid")}
                 retry_rows.append(row)
             # Group 64 fix review 3 (TS3 / TS5) and 4 (US1 / US3 / US6): a weighed row this
             # Apply left at its 0 g was dropped with the retry card and never named. On a
@@ -8409,12 +8415,14 @@ def api_cancel_deduct_confirm():
             # uncharged-grams card's held pick stays a row of the retry card, at the 0 g the
             # person left it at (its line's grams are in the ask; the card's revision moves).
             on_card = {str(r.get("sid")) for r in retry_rows}
+            waits = {_row_key(r.get("position"), r.get("sid")) for r in retry_rows if r.get("taken_off")}
             left_now = []
             if rec.get("kind") == "shortfall":
                 for r in held_beside:
                     if str(r.get("sid")) not in on_card and r.get("sid") not in failed_sids:
                         retry_rows.append(dict(r, prefill=0.0))
                         on_card.add(str(r.get("sid")))
+                        waits.add(_row_key(r.get("position"), r.get("sid")))     # its grams are on it still
             else:
                 # (A cancel's marked row redirected to another spool was charged: its pick
                 # names its row. Group 65 fix review 3, RX6: judged by the row itself, as the
@@ -8426,7 +8434,7 @@ def api_cancel_deduct_confirm():
                 left_now = [l for l in _weighed_rows_left(weighed_rows, rec_rows, asked,
                                                           _charged_row_sids(charges, asked))
                             if (str(l.get("line")), str(l.get("sid"))) not in on_retry]
-            left_now += [l for l in taken_off if str(l.get("sid")) not in on_card]
+            left_now += [l for l in taken_off if _row_key(l.get("line"), l.get("sid")) not in waits]
             retry_rec = dict(rec)
             retry_rec["spools"] = retry_rows
             # Group 65 fix review 3 (RX3): what this Apply did that kept the card, for the
@@ -8448,9 +8456,10 @@ def api_cancel_deduct_confirm():
                 # they are no row "left off" when it commits.
                 retry_rec["weighed_left_g"] = round(float(rec.get("weighed_left_g") or 0)
                                                     + _left_in_ask(left_now, requested_keys), 2)
-                gone = {str(l.get("sid")) for l in left_now}
-                retry_rec["rows_short"] = [e for e in (rec.get("rows_short") or [])
-                                           if str(e.get("sid")) not in gone]
+            gone = {str(l.get("sid")) for l in left_now}
+            if gone or waits:
+                retry_rec["rows_short"] = [e for e in (rec.get("rows_short") or []) if str(e.get("sid")) not in gone
+                                           and _row_key(e.get("line"), e.get("sid")) not in waits]
             retry_rec["applied_g"] = round(prior_g + sum(a['grams'] for a in applied), 2)
             if applied:
                 for key in ("asks_because", "asks_unanswered"):     # Group 72: it was asked, and answered
@@ -8567,12 +8576,15 @@ def api_cancel_deduct_confirm():
                 else:
                     kept.pop("requested_keys", None)
             _note_drained(kept, drained)
+            waits = {_row_key(r.get("position"), r.get("sid")) for r in held_kept}
+            taken_off = [l for l in taken_off if _row_key(l.get("line"), l.get("sid")) not in waits]
             if taken_off:
                 _say_left_weighed(printer, rec.get('filename'), rec.get('shortfall_of') or job_id, taken_off, names)
                 kept["weighed_left_g"] = round(float(rec.get("weighed_left_g") or 0)
                                                + _left_in_ask(taken_off, requested_keys), 2)
-                off = {str(l.get("sid")) for l in taken_off}
-                kept["rows_short"] = [e for e in (rec.get("rows_short") or []) if str(e.get("sid")) not in off]
+            off = {str(l.get("sid")) for l in taken_off}
+            kept["rows_short"] = [e for e in (rec.get("rows_short") or []) if str(e.get("sid")) not in off
+                                  and _row_key(e.get("line"), e.get("sid")) not in waits]
             cancel_review_store.add_pending(kept)
             # Group 64 fix review (FS2): the card's weighed lines are no grams with no
             # spool: they wait at what the card filled in, and saying "pick another"
@@ -8825,18 +8837,32 @@ def _weighed_rows_left(weighed_rows, rec_rows, asked, charged_rows=None):
     return out
 
 
+def _row_key(line, sid):
+    return str(_norm_pos(line)), str(sid)
+
+
+def _row_figure(row):
+    """The grams of a card's row, with what an earlier Apply took off it while its spool waited."""
+    return float(row.get("grams") or 0) + float((row.get("taken_off") or {}).get("grams") or 0)
+
+
 def _taken_off_doubts(rec, short):
     """What an Apply whose ask was fixed before (`short`, _rows_left_off) takes off the rows of a spool FCC
     couldn't tell how much of it the scale counted: grams the scale has, as the person judged, and none that
     "wasn't charged to any spool", as the uncharged line had it. As _weighed_rows_left's; a row left at 0 g
-    whole is named by that."""
-    rows = {(str(_norm_pos(r.get("position"))), str(r.get("sid"))): r for r in rec.get("spools") or []
-            if isinstance(r, dict) and isinstance(r.get("weighed"), dict) and not r["weighed"].get("known_order")}
+    whole is named by that, but for what an earlier Apply took off it: a row that waits again (weighed once
+    more, or its write failed) keeps that as `taken_off`, less what is typed back."""
+    short = {_row_key(e.get("line"), e.get("sid")): float(e.get("grams") or 0) for e in short or []}
     out = []
-    for e in short or []:
-        row = rows.get((str(e.get("line")), str(e.get("sid"))))
-        if row is not None and float(e.get("grams") or 0) < float(row.get("grams") or 0) - 0.005:
-            out.extend(_weighed_rows_left([dict(row, grams=e["grams"])], {}, {}))
+    for r in rec.get("spools") or []:
+        if not isinstance(r, dict):
+            continue
+        before, mark = r.get("taken_off") or {}, r.get("weighed") or {}
+        off = short.get(_row_key(r.get("position"), r.get("sid")), 0.0)
+        if off > _row_figure(r) - 0.005:
+            off = float(before.get("grams") or 0)
+        if off > 0.005 and (before or mark and not mark.get("known_order")):
+            out.extend(_weighed_rows_left([dict(r, grams=off, weighed=before or mark)], {}, {}))
     return out
 
 
@@ -8870,7 +8896,7 @@ def _say_left_weighed(printer, filename, job_ref, left, names=None):
             if not group:
                 continue
             grams = round(sum(float(l.get("grams") or 0) for l in group), 2)
-            who = _named(_and_list(f"#{l.get('sid')}" for l in group), names)
+            who = _named(_and_list(dict.fromkeys(f"#{l.get('sid')}" for l in group)), names)
             state.add_log_entry(
                 f"✔️ {printer}: left {grams:.2f}g of '{_esc(filename)}' uncharged on {who} "
                 f"(job {_esc(job_ref)}): {words}.", "INFO")

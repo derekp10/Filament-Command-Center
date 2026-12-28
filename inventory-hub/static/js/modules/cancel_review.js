@@ -2963,8 +2963,9 @@
                         const g = left.filter((l) => kindOf(l) === kind);
                         if (!g.length) return '';
                         const grams = fmtG(g.reduce((a, l) => a + (Number(l.grams) || 0), 0));
-                        const who = spoolListWords(g.map((l) => l.sid));
-                        const many = g.length > 1;
+                        const sids = [...new Set(g.map((l) => String(l.sid)))];
+                        const who = spoolListWords(sids);
+                        const many = sids.length > 1;
                         if (kind === 'known') return `left ${grams}g uncharged on ${who}: ${many ? 'they were' : 'it was'} weighed after the print`;
                         if (kind === 'left') {      // Group 72: weighed after it came off, or at a stop
                             return `left ${grams}g uncharged on ${who}: the scale counted what `
