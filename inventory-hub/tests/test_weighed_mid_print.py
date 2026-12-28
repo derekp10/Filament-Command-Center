@@ -162,6 +162,24 @@ def test_the_next_print_began_from_that_stop(printing):
     assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (31.6, 0.0, True), row
 
 
+def test_one_ejected_since_leaves_an_empty_toolhead(weighed):
+    """Only RCOI-7's grams wait, with no word that somebody named #243."""
+    weighed.at("14:50").put(243, "CR-CT-2-R1")
+    p = _finish(weighed)
+    assert (p.used(42), p.used(231), p.used(243), p.card) == (184.28, 121.9, 152.7, None)
+    assert p.rest["unresolved_usage"] == {"6": 75.32} and p.rest["shortfall_causes"]["6"]["why"] == "no_spool"
+    assert not p.said("named")
+
+
+def test_one_ejected_before_a_cancel(weighed):
+    weighed.at("13:39").put(243, "CR-CT-2-R1")
+    weighed.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p = weighed.at("13:40").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    assert [r["sid"] for r in p.card["spools"]] == [42, 231] and p.card["unresolved_usage"] == {"6": 52.7}
+    assert p.card["unresolved_notes"] == {
+        "6": "No spool was loaded on RCOI-7 when the print ended; #243 was on it when the print started."}
+
+
 def test_a_change_asked_about_later_stands_beside_it(weighed):
     """#243 ran out at 70%: the scale had its first 31.6 g, and it owes the 21.1 g after them."""
     p = weighed.at("13:40").tick("ATTENTION", 0.70)

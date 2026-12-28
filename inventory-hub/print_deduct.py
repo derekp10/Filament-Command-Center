@@ -2217,6 +2217,19 @@ def _changed_midway(unchanged, swap_log, began, end_at, start_spools=None):
                 None)
 
 
+def _noticed_on_it_still(swap_log, heads):
+    """The swaps, less the ones FCC put down itself for a weighing (print_monitor._swaps_at_end)
+    whose spool isn't on that head at the end: ejected since, its grams are the empty head's, as
+    in any print."""
+    on, gone = {_norm_pos(h.get('position')): {str(s) for s in _head_sids(h)} for h in heads or []}, set()
+    for pos, events in _swaps_by_position(swap_log).items():
+        for ev in reversed(events):
+            if not ev.get('noticed') or str(ev.get('to_sid')) in on.get(pos, ()):
+                break
+            gone.add(_swap_seq(ev))
+    return [ev for ev in swap_log if _swap_seq(ev) not in gone] if gone else swap_log
+
+
 def _weighed_midway(unchanged, swap_log, began, end_at, start_spools=None):
     """{position: info} for each head that never changed (_unchanged_heads) whose spool FCC weighed,
     or whose weight changed, while it printed: FCC can't tell how much of its grams the scale
@@ -4573,6 +4586,7 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         heads, source, read_at = mapping
         active_locs = _heads_as_locs(heads)
         watch = _end_watch(heads, end_heads)
+        swap_log = _noticed_on_it_still(swap_log, heads)
     else:
         # Resolve the printer's active toolheads ONCE and share it with both the swap
         # detection read and the apply, so an MMU printer's info.mmu ordering probe runs
