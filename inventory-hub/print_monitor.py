@@ -1744,10 +1744,13 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #                snapshot, or in the head's last swap;
 #   not_sure     nothing: the print's review asks, as it did before.
 # So an answer rides everywhere swap_log and start_spools go: the end edge, the fetch queue,
-# a restart, a card. A change still waiting when its head changes again is a swap event too,
-# with no mark (_keep_unanswered), so the review asks and FCC's record of the head goes on:
-# without it the next question named a spool that had come off long before, and a head that
-# got its first spool back was charged to it whole. Unless the move only put the record right.
+# a restart, a card. A head may change again while its last change still waits for an answer:
+#   - with no stop since, the spool in between never printed. The new change stands for both
+#     (`instead_of`): one question, from the spool the print had to the one on the head now;
+#   - after a stop, the older one is a swap event too, with no mark (_keep_unanswered), so the
+#     review asks and FCC's record of the head goes on. Without it the next question named a
+#     spool that had come off long before, and a head that got its first spool back was
+#     charged to it whole.
 # The latch's own keys for it (_CHANGE_KEYS) go with the print:
 #   pending_changes  the changes with no answer yet (`said` once somebody said not sure),
 #                    at most one a head;
@@ -1768,6 +1771,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 _ENDED_STATES = _CANCEL_TERMINAL_STATES | _COMPLETE_TERMINAL_STATES | _IDLE_READY_STATES
 _CHANGE_KEYS = ('pending_changes', 'print_answers', 'head_changed', 'answered_heads', 'last_pause', 'unseen_run')
 _CHANGE_ANSWERS = ('came_off', 'out_of_date', 'not_sure')
+# What of a change is its scan's own: the rest is the stop it was made at.
+_SCAN_KEYS = ('key', 'to_sid', 'spools', 'to_used', 'noted_at', 'said', 'instead_of')
 # A restart that kept FCC from looking for longer than this hid what the print did meanwhile.
 _UNSEEN_GAP_S = 120
 _LATCH_SAVE_LOCK = threading.Lock()
@@ -2001,12 +2006,13 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
       - the head held no spool when the print started (its grams go to the spool on it at
         the end, as they always did), or FCC has this very spool down for it;
       - the move puts back the spool a change still waiting for its answer took off, and the
-        print hasn't stopped since: a wrong scan put right, and that change is forgotten;
+        print hasn't stopped since: a wrong scan put right, and that change is forgotten (any
+        other spool over it is asked about as one change, from the spool the print had);
       - the spool taken off isn't the one FCC has down: something FCC wasn't told of put it
         there, so FCC can't name what to ask about. One Activity Log line says the review asks.
-    A change still waiting when its head changes again is kept with no answer, so the review
-    asks (_keep_unanswered). Every head counts, used by the print or not: FCC can't tell before
-    the download. The move is already made: this never raises into it, and writes nothing to
+    After a stop, a change still waiting is kept with no answer, so the review asks
+    (_keep_unanswered). Every head counts, used by the print or not: FCC can't tell before the
+    download. The move is already made: this never raises into it, and writes nothing to
     Spoolman."""
     try:
         pos = print_deduct._norm_pos(position)
@@ -2046,28 +2052,37 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
             if (_running_print(entry, run[0]) is None
                     or (entry.get('head_changed') or {}).get(str(pos)) != moved_at):
                 return None     # the print ended, or that head changed again, meanwhile
-            now = time.time()
+            now, reached = time.time(), float(entry.get('progress') or 0.0)
+            here = {'key': uuid.uuid4().hex, 'noted_at': now, 'to_used': (spool or {}).get('used_weight'),
+                    'printing': (state_now or str(entry.get('state') or '').upper()) == 'PRINTING'}
             waiting = _open_change(entry, pos)      # an answer meanwhile closed it
-            put_right = bool(waiting) and str(waiting['from_sid']) == str(to_sid) and not _stopped_since(
-                entry, waiting, state_now)
-            if waiting:
-                _close_change(entry, waiting, keep=not put_right)
+            put_right = (waiting is not None and told and _has_old_spool(entry, waiting)
+                         and not _stopped_since(entry, waiting, state_now))
             change = {'position': pos, 'from_sid': from_sid, 'to_sid': to_sid}
-            asked = told and not put_right and (_captured_change(entry, change) is not None
-                                                or str(_fed_by(entry, pos)) == str(from_sid))
-            if asked or not told:
-                cut = _change_cut(entry, pos, state_now, now, change)
-                used, used_at = _used_when_off(entry, cut, from_sid, resident, now)
-                change = dict(
-                    cut, **change, key=uuid.uuid4().hex, job_id=run[0], toolhead=str(toolhead), noted_at=now,
-                    spools=spools, print_at=entry.get('start_at'),
-                    printing=(state_now or str(entry.get('state') or '').upper()) == 'PRINTING',
-                    reached=max(float(entry.get('progress') or 0.0), cut['progress']),
-                    from_used=used, from_used_at=used_at, to_used=(spool or {}).get('used_weight'))
-            if asked:
-                entry['pending_changes'] = list(entry.get('pending_changes') or []) + [change]
-            elif not told:
-                _keep_unanswered(entry, change)
+            if put_right:
+                from_sid = waiting['from_sid']
+                asked = str(from_sid) != str(to_sid)
+                spools = {str(from_sid): waiting['spools'].get(str(from_sid)) or {}, str(to_sid): spools[str(to_sid)]}
+                cut = _change_cut(entry, pos, state_now, now, waiting) if waiting['where'] == 'printing' else {}
+                change = dict(waiting, **dict(cut, **here), to_sid=to_sid, spools=spools, said=None,
+                              instead_of={k: waiting.get(k) for k in _SCAN_KEYS})
+                change['reached'] = max(reached, change['progress'])
+                _stand_for(entry, waiting, change if asked else None)
+            else:
+                if waiting is not None:
+                    entry['pending_changes'] = [c for c in entry['pending_changes'] if c['key'] != waiting['key']]
+                    _keep_unanswered(entry, waiting)
+                asked = told and _has_old_spool(entry, change)
+                if asked or not told:
+                    cut = _change_cut(entry, pos, state_now, now, change)
+                    used, used_at = _used_when_off(entry, cut, from_sid, resident, now)
+                    change = dict(cut, **change, **here, job_id=run[0], toolhead=str(toolhead), spools=spools,
+                                  print_at=entry.get('start_at'), reached=max(reached, cut['progress']),
+                                  from_used=used, from_used_at=used_at)
+                if asked:
+                    entry['pending_changes'] = list(entry.get('pending_changes') or []) + [change]
+                elif not told:
+                    _keep_unanswered(entry, change)
         _save_latch()
         _say_unanswered(run[0], toolhead, spools, from_sid, to_sid, had if not told else None,
                         waiting if waiting and not put_right else None)
@@ -2152,16 +2167,22 @@ def _keep_unanswered(entry, change):
         'sid': change['to_sid'], 'used': change.get('to_used'), 'at': change['noted_at']}})
 
 
-def _close_change(entry, change, keep):
-    """Its head changed again: a change's question no longer fits it. `keep` it with no answer,
-    or forget it, with what a resume recorded of it."""
-    entry['pending_changes'] = [c for c in entry.get('pending_changes') or [] if c.get('key') != change['key']]
-    if keep:
-        _keep_unanswered(entry, change)
-    else:
-        captured = _captured_change(entry, change)
-        if captured is not None:
-            _keep_swaps(entry, [ev for ev in entry['swap_log'] if ev is not captured])
+def _has_old_spool(entry, change):
+    """Whether FCC still has the change's old spool down for that head, or holds the swap itself,
+    as a resume recorded it: what an answer about it can be put on."""
+    return (_captured_change(entry, change) is not None
+            or str(_fed_by(entry, change['position'])) == str(change['from_sid']))
+
+
+def _stand_for(entry, old, new):
+    """`new`, from the same spool to another, takes the place of the open change `old`, in the swap
+    a resume recorded of it too. None: that head's spool never changed, and nothing is left."""
+    captured = _captured_change(entry, old)
+    if captured is not None:
+        _keep_swaps(entry, [ev for ev in entry['swap_log'] if ev is not captured]
+                    + ([dict(captured, to_sid=new['to_sid'])] if new else []))
+    entry['pending_changes'] = [c for c in entry.get('pending_changes') or [] if c.get('key') != old['key']] + (
+        [new] if new else [])
 
 
 def _cut_as_noted(entry, added):
@@ -2246,7 +2267,7 @@ def _record_answer(entry, change, answer, now):
     start)}, or None when the record no longer names the spool the question was about."""
     pos, to_sid = change['position'], change['to_sid']
     captured = _captured_change(entry, change)
-    if captured is None and str(_fed_by(entry, pos)) != str(change['from_sid']):
+    if not _has_old_spool(entry, change):
         return None
     before = _head_record(entry, pos)
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
@@ -2307,6 +2328,8 @@ def _answer_refused(why, job_id, toolhead):
     then = f", so its review asks about {head} if the print used it." if _downloads_on() else "."
     if why == 'ended':
         msg = f"Job {job_id} ended before your answer reached FCC{then}"
+    elif why == 'starting':
+        msg = f"FCC is still starting and hasn't read job {job_id} back yet{then}"
     elif why == 'answered':
         msg = f"{head}'s change was answered already, on another screen perhaps: that answer stands."
     else:
@@ -2317,16 +2340,17 @@ def _answer_refused(why, job_id, toolhead):
 def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
     """The answer to the question about change `key` of job `job_id`: "came_off", "out_of_date"
     or "not_sure" (see this section's head). Returns {ok, recorded, msg, short, spools}, or
-    {ok: False, why, msg}: "ended" (the print is over: nothing is written), "answered" (it had
-    another answer), "stale" (that head changed again, or its move was undone). The same
-    answer twice is one answer; "not sure" can still be answered. One Activity Log line."""
+    {ok: False, why, msg}: "ended" (the print is over: nothing is written), "starting" (a
+    restart hasn't brought that printer's print back yet), "answered" (it had another answer),
+    "stale" (that head changed again, or its move was undone). The same answer twice is one
+    answer; "not sure" can still be answered. One Activity Log line."""
     if answer not in _CHANGE_ANSWERS:
         raise ValueError(f"no such answer: {answer!r}")
     key, now = str(key), time.time()
     with _PRINT_TRACKER_LOCK:
         entry = _PRINT_TRACKER.get(printer_name)
         if _running_print(entry, job_id) is None:
-            return _answer_refused('ended', job_id, toolhead)
+            return _answer_refused('starting' if entry is None and _LATCH_RECOVERING else 'ended', job_id, toolhead)
         waiting = entry.get('pending_changes') or []
         change = next((dict(c) for c in waiting if c.get('key') == key), None)
         if change is None:
@@ -2352,7 +2376,7 @@ def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
             entry['print_answers'] = dict(entry.get('print_answers') or {}, **{key: {
                 'answer': answer, 'position': change['position'], 'toolhead': change['toolhead'],
                 'before': done['before'], 'after': done['after'], 'words': msg, 'short': short,
-                'spools': change['spools']}})
+                'spools': change['spools'], 'change': change if change.get('instead_of') else None}})
     _save_latch()
     state.add_log_entry("🔁 " + state.name_spools(msg, change['spools']), "INFO")
     return {'ok': True, 'recorded': answer, 'msg': msg, 'short': short, 'spools': change['spools']}
@@ -2362,8 +2386,9 @@ def take_back_head_change(printer_name, job_id, key):
     """Undo Last Move took back the move that made change `key`: "dropped" (it had no
     answer), "taken_back" (the head's record is what it was before the answer; a swap the
     resume had recorded stays, with no answer), or "review" (the record has moved on since,
-    so the answered swap loses its mark and the print's review asks). None when that print is
-    over, or FCC knows no such change. Never raises: the spools are already put back."""
+    so the answered swap loses its mark and the print's review asks). A change that stood for
+    an earlier one (`instead_of`) leaves that one waiting again. None when that print is over,
+    or FCC knows no such change. Never raises: the spools are already put back."""
     try:
         key, now = str(key), time.time()
         with _PRINT_TRACKER_LOCK:
@@ -2377,7 +2402,10 @@ def take_back_head_change(printer_name, job_id, key):
                          if ev.get('key') == key and not ev.get('asked')), None)
             if change is not None:
                 pos, out = change['position'], 'dropped'
-                entry['pending_changes'] = [c for c in waiting if c is not change]
+                if change.get('instead_of'):
+                    _stand_for(entry, change, dict(change, **change['instead_of']))
+                else:
+                    entry['pending_changes'] = [c for c in waiting if c is not change]
             elif done is None and kept is not None:
                 # Closed with no answer by a later move, taken back by now. Once the print has
                 # gone on, it stays for the review, as a swap the resume recorded does.
@@ -2391,6 +2419,9 @@ def take_back_head_change(printer_name, job_id, key):
                 if _same_record(_head_record(entry, pos), done['after']):
                     out = 'taken_back'
                     _put_head_record(entry, pos, done['before'])
+                    stood = done.get('change')
+                    if stood and _open_change(entry, pos) is None:
+                        _stand_for(entry, stood, dict(stood, **stood['instead_of']))
                 else:
                     out = 'review'
                     _keep_swaps(entry, [{k: v for k, v in ev.items() if k not in ('asked', 'asked_at')}
@@ -2435,23 +2466,26 @@ def _put_head_record(entry, pos, rec):
 
 
 def head_change_answer(printer_name, job_id, key):
-    """What Undo's question says it forgets: {answer, toolhead, job_id} of an answered change
-    of a print still running, else None ("not sure" told FCC nothing)."""
+    """What Undo's question says it forgets: {answer, toolhead, job_id, whole} of an answered
+    change of a print still running, else None ("not sure" told FCC nothing). `whole` False:
+    the head's record has moved on since, so FCC can't take all of it back."""
     try:
         with _PRINT_TRACKER_LOCK:
             entry = _PRINT_TRACKER.get(printer_name)
             run = _running_print(entry, job_id)
             done = (entry.get('print_answers') or {}).get(str(key)) if run else None
-        return {'answer': done['answer'], 'toolhead': done['toolhead'], 'job_id': run[0]} if done else None
+            return {'answer': done['answer'], 'toolhead': done['toolhead'], 'job_id': run[0],
+                    'whole': _same_record(_head_record(entry, done['position']), done['after'])} if done else None
     except Exception:
         return None
 
 
-def came_off_running_print(spool_id):
-    """A print still running that this spool fed (or may have) before it came off its head,
+def running_print_for(spool_id):
+    """A print still running that FCC has this spool down for, on a head or taken off it since,
     as print_deduct.uncharged_print_for says it: {job_id, printer_name, sure: False}, else
     None. FCC charges it when the print ends, so a weighing now isn't drift (Group 65.3's
-    call 12: the queue and the reviews hold only prints that ended). Best-effort."""
+    call 12: the queue and the reviews hold only prints that ended). At a run-out the empty
+    spool is often weighed first and the next one loaded after. Best-effort."""
     try:
         want = str(spool_id)
         with _PRINT_TRACKER_LOCK:
@@ -2460,12 +2494,10 @@ def came_off_running_print(spool_id):
             run = _running_print(entry)
             if run is None:
                 continue
-            feeding = print_deduct._start_mapping(run[1], entry.get('swap_log'))
-            off = {str(ev.get('from_sid')) for ev in entry.get('swap_log') or []}
-            for change in entry.get('pending_changes') or []:
-                off.add(str(change.get('from_sid')))
-                feeding[change.get('position')] = change.get('to_sid')
-            if want in off and want not in {str(s) for s in feeding.values()}:
+            down = {str(sid) for sid in run[1].values()}
+            for ev in (entry.get('swap_log') or []) + (entry.get('pending_changes') or []):
+                down |= {str(ev.get('from_sid')), str(ev.get('to_sid'))}
+            if want in down:
                 return {'job_id': str(run[0]), 'printer_name': name, 'sure': False}
     except Exception:
         pass

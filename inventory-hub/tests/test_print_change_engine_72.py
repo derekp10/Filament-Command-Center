@@ -8,6 +8,7 @@ own move ([[mocked engine hides chain bugs]]).
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -197,6 +198,63 @@ def test_a_spool_scanned_again_onto_its_own_head_asks_nothing(run_out):
     assert run_out.answer(first, "came_off")["ok"] is True
 
 
+@pytest.mark.parametrize("answer", [None, "came_off", "out_of_date"])
+def test_a_slot_scanned_again_for_the_spool_on_its_head_asks_nothing(run_out, answer):
+    """The slot's own label read twice: the chain takes #229 to the box and back onto XL-1. It never
+    changed for the print, and Undo of that scan forgets nothing."""
+    first = run_out.move("LR-MDB-1", 229, slot="1")["print_changes"][0]
+    if answer:
+        run_out.answer(first, answer)
+    before = json.dumps(run_out.latch, default=str)
+    again = run_out.move("LR-MDB-1", 229, slot="1")
+    assert again["auto_deployed_to"] == "XL-1" and "print_changes" not in again
+    assert "forgets" not in run_out.ask_undo()["msg"] and "forgot" not in run_out.undo()["msg"]
+    kept = json.loads(json.dumps(run_out.latch, default=str))
+    assert {k: v for k, v in kept.items() if k != "head_changed"} == {
+        k: v for k, v in json.loads(before).items() if k != "head_changed"}
+    assert run_out.answer(first, answer or "came_off")["ok"] is True
+
+
+def test_the_right_spool_scanned_over_a_wrong_one_and_undone(run_out):
+    """#229 is the wrong spool, #300 the right one, both scanned into the slot: one question, from
+    #42 to #300. Undo takes #300 off, and the first change waits for its answer as it did."""
+    first = run_out.move("LR-MDB-1", 229, slot="1")["print_changes"][0]
+    second = run_out.move("LR-MDB-1", 300, slot="1")["print_changes"][0]
+    assert (second["from_sid"], second["to_sid"]) == (42, 300)
+    assert run_out.answer(first, "came_off")["why"] == "stale"
+    run_out.answer(second, "came_off")
+    assert run_out.swaps == [(42, 300, 0.42, "came_off")]
+    assert run_out.ask_undo()["msg"] == (
+        "Undo: put #300 back in CR-CT-2-R1 and #229 back on XL-1? FCC also forgets what you told it about XL-1 "
+        "for job 1142.")
+    # #300 can't go back yet, and #229 waits behind it: so does what FCC was told.
+    run_out.sm.reject_ids = {300}
+    assert "forgot" not in run_out.undo()["msg"] and run_out.swaps == [(42, 300, 0.42, "came_off")]
+    run_out.sm.reject_ids = set()
+    assert run_out.undo()["msg"].endswith("FCC forgot what you told it about XL-1 for job 1142.")
+    assert run_out.sm.direct_at("XL-1") == [229] and run_out.swaps == []
+    assert run_out.answer(first, "came_off")["ok"] is True
+    assert run_out.swaps == [(42, 229, 0.42, "came_off")]
+
+
+def test_the_old_spool_back_on_is_enough_to_undo_a_second_scan(run_out):
+    """#300's own way back is refused for good, #229 is on XL-1 again: the answer about #300 goes."""
+    run_out.move("LR-MDB-1", 229, slot="1")
+    second = run_out.move("LR-MDB-1", 300, slot="1")["print_changes"][0]
+    run_out.answer(second, "came_off")
+    words, waits = run_out.run(lambda: logic._undo_take_back_changes(state.UNDO_STACK[-1], [229], []))
+    assert words == ["FCC forgot what you told it about XL-1 for job 1142."] and waits == []
+
+
+def test_a_head_that_held_two_is_a_change_though_its_spool_was_there(run_out):
+    """#229 was put on XL-1 beside #42 on Spoolman's own page. Scanned there again, it takes #42 off:
+    a change, though #229 itself went nowhere."""
+    run_out.sm.spools[229]["location"] = "XL-1"
+    out = run_out.move("XL-1", 229)
+    (change,) = out["print_changes"]
+    assert (change["from_sid"], change["to_sid"]) == (42, 229)
+
+
 def test_a_head_that_shares_its_position_asks_nothing(monkeypatch):
     """An MMU's aliases: FCC keeps one spool a position, so it can't name the one replaced."""
     shop = Shop(monkeypatch, printer_map=dict(PRINTER_MAP, **{"XL-3": {"printer_name": "XL", "position": 0}}))
@@ -249,6 +307,34 @@ def test_undo_takes_back_the_answer_and_says_so_first(run_out, answer):
     # ... and the print goes on with the spool it had: the resume finds nothing changed.
     run_out.tick("PRINTING", 0.43)
     assert run_out.swaps == []
+
+
+def test_undo_says_first_when_it_cant_take_all_of_it_back(run_out):
+    """The answered change is no longer the head's last: the print went on with the next one, which
+    has no answer. Undo of that one says nothing, and the first's own Undo doesn't promise what
+    FCC can't do."""
+    first = run_out.move("XL-1", 300)["print_changes"][0]
+    run_out.answer(first, "came_off")
+    run_out.move("XL-1", 229)
+    run_out.tick("PRINTING", 0.47)          # the resume records #300 -> #229 itself
+    run_out.tick("PAUSED", 0.60)
+    assert "forgets" not in run_out.ask_undo()["msg"]
+    run_out.undo()
+    cant = ("XL-1 changed again during job 1142, so FCC can't take back all you told it about it: the print's "
+            "review asks.")
+    assert run_out.ask_undo()["msg"] == f"Undo: put #300 back in CR-CT-2-R1 and #42 back on XL-1? {cant}"
+    assert run_out.undo()["msg"].endswith(f"#42 is back on XL-1. {cant}")
+    assert [s[3] for s in run_out.swaps] == [None, None]
+
+
+def test_undo_names_only_the_answers_about_spools_that_go_back(run_out):
+    """A spool archived since stays where it is, and so does what FCC was told about it."""
+    change = run_out.move("LR-MDB-1", 229, slot="1")["print_changes"][0]
+    run_out.answer(change, "came_off")
+    record = state.UNDO_STACK[-1]
+    says = lambda going: run_out.run(lambda: logic._undo_forgets_words(record, going))     # noqa: E731
+    assert says([57]) == [] and says([42]) == says(["229"]) == [
+        "FCC also forgets what you told it about XL-1 for job 1142."]
 
 
 def test_undo_after_the_print_ended_says_nothing_about_it(run_out):

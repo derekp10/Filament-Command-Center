@@ -389,23 +389,49 @@ def test_a_printer_fcc_does_not_watch_notes_nothing(rig):
     assert "XL" not in print_monitor._PRINT_TRACKER
 
 
-def test_a_change_over_a_spool_with_no_answer_asks_about_that_spool(run_out):
-    """#229 went on and nobody answered; then #300 over it. FCC asks about #229, which is what
-    came off now, keeps the first change with no answer, and says so once."""
-    run_out.load(0, 229)
+@pytest.mark.parametrize("said", [None, "not_sure"])
+@pytest.mark.parametrize("went_on", [False, True])
+def test_the_right_spool_scanned_over_a_wrong_one_is_one_change(run_out, went_on, said):
+    """#229 was the wrong spool; #300 is scanned over it, at the prompt or once the print has gone
+    on. Nothing was printed with #229, so FCC asks once more, about #42 and #300 at that stop, and
+    its record holds nothing of #229."""
+    first = run_out.load(0, 229)
+    if said:
+        run_out.answer(first, said)
+    if went_on:
+        run_out.tick("PRINTING", 0.47)
+        assert run_out.swaps == [(0, 42, 229, 0.42, None)]      # the resume recorded it itself
     run_out.log.clear()
     change = run_out.load(0, 300)
-    assert (change["from_sid"], change["to_sid"]) == (229, 300)
-    assert run_out.open == [(0, 229, 300)] and run_out.swaps == [(0, 42, 229, 0.42, None)]
-    white = "Acme PETG (White)"
-    assert [_words(m) for _c, m in run_out.log] == [
-        f"🔁 XL-1 changed again during job 1142 (#229 {white} → #300 {white}), and its earlier change "
-        f"(#42 {white} → #229 {white}) has no answer, so its review asks when the print ends."]
+    assert (change["from_sid"], change["to_sid"], change["progress"], change["runout"]) == (42, 300, 0.42, True)
+    assert change["printing"] is went_on and set(change["spools"]) == {"42", "300"} and run_out.log == []
+    assert run_out.open == [(0, 42, 300)]
+    assert run_out.swaps == ([(0, 42, 300, 0.42, None)] if went_on else [])
+    assert run_out.answer(first, "came_off")["why"] == "stale"
     out = run_out.answer(change, "came_off")
-    assert run_out.swaps == [(0, 42, 229, 0.42, None), (0, 229, 300, 0.42, "came_off")]
-    # ... and no split is promised for a head whose review asks.
-    assert out["msg"] == ("XL-1: #229 came off at ~42% of job 1142, and #300 prints from there. An earlier "
-                          "change on XL-1 has no answer, so the print's review asks how to split its grams.")
+    assert out["msg"] == ("XL-1: #42 came off at ~42% of job 1142, and #300 prints from there. "
+                          "FCC splits XL-1's grams there when the print ends.")
+    (event,) = run_out.latch["swap_log"]
+    assert run_out.swaps == [(0, 42, 300, 0.42, "came_off")]
+    assert (event["runout"], event["from_used"]) == (True, 962.0)
+
+
+@pytest.mark.parametrize("went_on", [False, True])
+def test_fcc_had_it_wrong_after_a_wrong_scan_starts_with_the_right_spool(run_out, went_on):
+    run_out.load(0, 229)
+    if went_on:
+        run_out.tick("PRINTING", 0.47)
+    run_out.answer(run_out.load(0, 300), "out_of_date")
+    assert run_out.swaps == [] and run_out.latch["start_spools"]["0"] == 300
+
+
+def test_a_wrong_scan_put_right_while_it_prints_is_cut_where_the_print_is_now(printing):
+    """No stop was near either scan, so "here" is where the question is asked."""
+    printing.tick("PRINTING", 0.47)
+    printing.load(0, 229)
+    printing.tick("PRINTING", 0.55)
+    change = printing.load(0, 300)
+    assert (change["from_sid"], change["where"], change["progress"], change["reached"]) == (42, "printing", 0.55, 0.55)
 
 
 def test_a_later_change_closes_the_older_question_of_that_head_only(run_out):
@@ -413,10 +439,11 @@ def test_a_later_change_closes_the_older_question_of_that_head_only(run_out):
     other = run_out.load(1, 88)
     run_out.tick("PRINTING", 0.47)      # the resume records both changes itself
     second = run_out.load(0, 300)
-    assert (second["from_sid"], second["to_sid"]) == (229, 300)
+    assert (second["from_sid"], second["to_sid"]) == (42, 300)
     late = run_out.answer(first, "came_off")
     assert (late["ok"], late["why"]) == (False, "stale")
     assert run_out.answer(other, "came_off")["ok"] is True
+    assert (1, 57, 88, 0.42, "came_off") in run_out.swaps
 
 
 def test_a_spool_put_back_closes_the_question(run_out):
@@ -474,9 +501,17 @@ def test_an_unanswered_change_never_leaves_an_old_name_behind(run_out):
     run_out.tick("PRINTING", 0.60)
     run_out.tick("ATTENTION", 0.80)
     run_out.heads[0] = None
+    run_out.log.clear()
     change = run_out.load(0, 300)
     assert (change["from_sid"], change["to_sid"], change["progress"]) == (229, 300, 0.80)
-    run_out.answer(change, "came_off")
+    white = "Acme PETG (White)"
+    assert [_words(m) for _c, m in run_out.log] == [
+        f"🔁 XL-1 changed again during job 1142 (#229 {white} → #300 {white}), and its earlier change "
+        f"(#42 {white} → #229 {white}) has no answer, so its review asks when the print ends."]
+    # ... and no split is promised for a head whose review asks.
+    assert run_out.answer(change, "came_off")["msg"] == (
+        "XL-1: #229 came off at ~80% of job 1142, and #300 prints from there. An earlier "
+        "change on XL-1 has no answer, so the print's review asks how to split its grams.")
     run_out.tick("PRINTING", 0.80)
     assert run_out.swaps == [(0, 42, 229, 0.42, None), (0, 229, 300, 0.80, "came_off")]
 
@@ -716,11 +751,24 @@ def test_a_finish_carries_the_answered_swap(run_out, monkeypatch):
     assert [(e["from_sid"], e["to_sid"], e["asked"]) for e in fired["swap_log"]] == [(42, 229, "came_off")]
 
 
-def test_a_cancel_at_the_prompt_after_two_changes_names_what_fcc_kept(run_out, monkeypatch):
-    """#229 with no answer, then #300, then a cancel at the same prompt: the record goes on to
-    #229, and the read made as the printer stopped is taken with it."""
+def test_a_cancel_at_the_prompt_after_two_changes_is_the_first_spools(run_out, monkeypatch):
+    """#229 with no answer, then #300, then a cancel at the same prompt: the print ran on #42
+    alone, as the read made when the printer stopped says."""
     fired = _edges(monkeypatch)
     run_out.load(0, 229)
+    run_out.load(0, 300)
+    run_out.tick("STOPPED")
+    assert not fired.get("swap_log")
+    assert next(h for h in fired["park_heads"]["heads"] if h["position"] == 0)["sid"] == 42
+
+
+def test_a_cancel_at_a_later_prompt_names_what_fcc_kept(run_out, monkeypatch):
+    """#229 went on at 42% with no answer and printed to 80%; #300 went on there, and the print is
+    cancelled at that prompt: the record goes on to #229, which the read made there names too."""
+    fired = _edges(monkeypatch)
+    run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.60)
+    run_out.tick("ATTENTION", 0.80)
     run_out.load(0, 300)
     run_out.tick("STOPPED")
     assert [(e["from_sid"], e["to_sid"], e.get("asked")) for e in fired["swap_log"]] == [(42, 229, None)]
@@ -1005,23 +1053,57 @@ def test_undo_twice_goes_back_one_answer_at_a_time(run_out):
     assert run_out.swaps == []
 
 
-@pytest.mark.parametrize("went_on", [False, True])
-def test_undo_back_to_a_change_a_later_one_closed(run_out, went_on):
-    """#229 with no answer, then #300; both moves are undone at the same prompt, and nothing of
-    either is left. Once the print has gone on, the first stays, and the review asks."""
-    first, second = run_out.load(0, 229), run_out.load(0, 300)
-    if went_on:
+@pytest.mark.parametrize("answer", [None, "not_sure", "came_off", "out_of_date"])
+@pytest.mark.parametrize("went_on", ["no", "before the second", "after it"])
+def test_undo_back_to_the_change_a_second_one_stood_for(run_out, went_on, answer):
+    """#229, then #300 over it, one change. Undo takes #300 off again: the first change waits as it
+    did, its question can be answered, and the second Undo leaves nothing at the prompt."""
+    first = run_out.load(0, 229)
+    if went_on == "before the second":
         run_out.tick("PRINTING", 0.43)
+    second = run_out.load(0, 300)
+    if went_on == "after it":
+        run_out.tick("PRINTING", 0.43)
+    if answer:
+        assert run_out.answer(second, answer)["ok"] is True
+    run_out.heads[0] = 229
+    assert _take_back(second) == ("taken_back" if answer in ("came_off", "out_of_date") else "dropped")
+    recorded = [] if went_on == "no" else [(0, 42, 229, 0.42, None)]
+    assert (run_out.open, run_out.swaps) == ([(0, 42, 229)], recorded)
+    assert run_out.latch["start_spools"]["0"] == 42 and "300" not in str(run_out.latch["pending_changes"])
+    back = json.loads(json.dumps(run_out.latch, default=str))      # as the latch file holds it
+    assert run_out.answer(first, "came_off")["ok"] is True
+    assert run_out.swaps == [(0, 42, 229, 0.42, "came_off")]
+    print_monitor._PRINT_TRACKER["XL"] = back
+    run_out.heads[0] = 42
+    assert _take_back(first) == "dropped" and run_out.open == [] and run_out.swaps == recorded
+
+
+def test_undo_of_a_change_a_later_stop_kept_leaves_it_to_the_review(run_out):
+    """The print went on with #229 after a change nobody answered, and #300 went on at the next
+    stop. Undoing both puts #42 back, and what #229 printed still has no answer."""
+    first = run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.60)
+    run_out.tick("PAUSED", 0.80)
+    second = run_out.load(0, 300)
     run_out.heads[0] = 229
     assert _take_back(second) == "dropped"
     run_out.heads[0] = 42
     assert _take_back(first) == "dropped"
-    if not went_on:
-        assert run_out.swaps == [] and run_out.open == []
-        run_out.tick("PRINTING", 0.43)
-        assert run_out.swaps == []
-    else:
-        assert (0, 42, 229, 0.42, None) in run_out.swaps
+    assert run_out.open == [] and run_out.swaps == [(0, 42, 229, 0.42, None)]
+
+
+def test_undo_of_two_changes_made_while_fcc_cannot_see_the_printer(run_out):
+    """FCC can't tell whether the print stood still between the two scans, so it keeps the first
+    with no answer. Both moves undone, #42 never came off and nothing of either is left."""
+    _lose(run_out)
+    first, second = run_out.load(0, 229), run_out.load(0, 300)
+    assert (second["from_sid"], run_out.swaps) == (229, [(0, 42, 229, 0.42, None)])
+    run_out.heads[0] = 229
+    assert _take_back(second) == "dropped"
+    run_out.heads[0] = 42
+    assert _take_back(first) == "dropped"
+    assert run_out.swaps == [] and run_out.open == []
 
 
 def test_undo_of_an_answer_the_print_has_gone_past_asks_at_the_review(run_out):
@@ -1063,29 +1145,37 @@ def test_what_undo_would_forget(run_out):
     run_out.answer(change, "not_sure")
     assert told() is None
     run_out.answer(change, "came_off")
-    assert told() == {"answer": "came_off", "toolhead": "XL-1", "job_id": 1142}
+    assert told() == {"answer": "came_off", "toolhead": "XL-1", "job_id": 1142, "whole": True}
     assert print_monitor.head_change_answer("XL", 1143, change["key"]) is None
+    run_out.answer(run_out.load(0, 300), "came_off")
+    assert told()["whole"] is False         # the head's record has moved on: not all of it goes back
 
 
 # =========================================================================== #
-# A spool that came off a print still running isn't charged yet               #
+# A spool of a print still running isn't charged yet                          #
 # =========================================================================== #
 
-def test_a_spool_off_a_running_print_is_not_charged_yet(run_out):
-    asked = print_monitor.came_off_running_print
-    assert asked(42) is None                # still on its head
-    change = run_out.load(0, 229)
+def test_a_spool_of_a_running_print_is_not_charged_yet(run_out, monkeypatch):
+    asked = print_monitor.running_print_for
     want = {"job_id": "1142", "printer_name": "XL", "sure": False}
-    assert asked(42) == want and asked("42") == want and asked(229) is None
+    assert asked(42) == want and asked("42") == want and asked(229) is None     # the empty one is often weighed first
+    run_out.heads[0] = None                 # ... which takes it off its head
+    assert asked(42) == want
+    change = run_out.load(0, 229)
+    assert asked(42) == want and asked(229) == want
     run_out.answer(change, "not_sure")
     assert asked(42) == want
     run_out.answer(change, "came_off")
-    assert asked(42) == want and asked(57) is None
+    assert asked(42) == want and asked(300) is None
+    _edges(monkeypatch)
+    run_out.tick("PRINTING", 0.9)
+    run_out.tick("FINISHED", 1.0)
+    assert asked(42) is None                # the queue's to say now
 
 
 def test_a_spool_that_never_fed_the_print_is_no_such_spool(run_out):
     run_out.answer(run_out.load(0, 229), "out_of_date")
-    assert print_monitor.came_off_running_print(42) is None
+    assert print_monitor.running_print_for(42) is None
 
 
 # =========================================================================== #
@@ -1130,7 +1220,8 @@ def test_each_answer_is_one_log_line_with_both_spools_named(run_out):
         "from there. FCC splits XL-1's grams there when the print ends.")
 
 
-def test_weighing_the_spool_that_ran_out_says_its_print_isnt_charged_yet(run_out, monkeypatch, tmp_path):
+@pytest.mark.parametrize("when", ["before the next one is loaded", "after"])
+def test_weighing_the_spool_that_ran_out_says_its_print_isnt_charged_yet(run_out, monkeypatch, tmp_path, when):
     """The usual run-out: #42 goes on the scale while the print it fed still runs, so the
     weighing is lighter than FCC expected and it isn't drift."""
     import cancel_fetch_store
@@ -1143,13 +1234,11 @@ def test_weighing_the_spool_that_ran_out_says_its_print_isnt_charged_yet(run_out
     post = dict(_record(42, used=992.3, left=7.7), initial_weight=1000)
     weigh = {"source": "quick_weigh", "mode": "net", "reading": 7.7, "tare": None, "tare_skipped": False}
 
-    def line():
-        run_out.log.clear()
-        routes_inventory._log_manual_weight_change(42, pre, post, weigh=weigh)
-        return run_out.log[0][1]
-    assert "isn't charged yet" not in line()       # still on XL-1, as before this group
-    run_out.load(0, 229)
-    assert line() == (
+    if when == "after":
+        run_out.load(0, 229)
+    run_out.log.clear()
+    routes_inventory._log_manual_weight_change(42, pre, post, weigh=weigh)
+    assert run_out.log[0][1] == (
         "⚖️ Weighed — Spool #42: 7.7 g left (empty spool taken off by hand). FCC expected 37.8 g: 30.1 g lighter. "
         "Job 1142 on XL, which may have used this spool, isn't charged yet. (used 962.2g ➔ 992.3g)")
 
@@ -1182,12 +1271,17 @@ def test_the_route_records_each_answer_and_names_both_spools(run_out, post, answ
 
 @pytest.mark.parametrize("why,words", [
     ("ended", "Job 1142 ended before your answer reached FCC, so its review asks about XL-1 if the print used it."),
+    ("starting", "FCC is still starting and hasn't read job 1142 back yet, so its review asks about XL-1 if the "
+                 "print used it."),
     ("answered", "XL-1's change was answered already, on another screen perhaps: that answer stands."),
     ("stale", "FCC no longer waits for this answer: XL-1 changed again, or its move was undone.")])
-def test_the_route_says_why_an_answer_was_not_recorded(run_out, post, why, words):
+def test_the_route_says_why_an_answer_was_not_recorded(run_out, post, monkeypatch, why, words):
     change = run_out.load(0, 229)
     if why == "ended":
         print_monitor._PRINT_TRACKER["XL"] = {"state": "FINISHED"}
+    elif why == "starting":
+        monkeypatch.setattr(print_monitor, "_LATCH_RECOVERING", True)
+        print_monitor._PRINT_TRACKER.pop("XL")
     elif why == "answered":
         run_out.answer(change, "out_of_date")
     else:

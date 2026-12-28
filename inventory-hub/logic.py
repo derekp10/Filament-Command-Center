@@ -2793,8 +2793,9 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     # spool of every group, from the read the move already made, so Undo can tell the
     # spool it moved from a newer one on its number, and one archived since.
     # `print_changes` (Group 72, only when there are any): [{printer, job_id, key,
-    # toolhead, from_sid, to_sid}], the running prints this move changed a spool of, so
-    # Undo takes back what they noted and what a person answered.
+    # toolhead, spools (the ones the move put on that head and took off it)}], the running
+    # prints this move changed a spool of, so Undo takes back what they noted and what a
+    # person answered.
     undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "idents": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
 
     # Step 6 opens with a fresh strict list of the head (review engine-2): the
@@ -3336,8 +3337,9 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     _change = _note_print_change(target, spool_data, taken_off, printer_map)
                     if _change:
                         print_changes.append(_change)
-                        undo_record.setdefault('print_changes', []).append(
-                            {k: _change.get(k) for k in ('printer', 'job_id', 'key', 'toolhead', 'from_sid', 'to_sid')})
+                        undo_record.setdefault('print_changes', []).append(dict(
+                            {k: _change.get(k) for k in ('printer', 'job_id', 'key', 'toolhead')},
+                            spools=[sid] + [r.get('id') for r in taken_off]))
                 # Group 20.2: a spool deployed FROM a single-slot dryer box
                 # attaches that box to this toolhead so the box follows its
                 # spool (Core One "missing box" aid). current_loc is where the
@@ -5469,15 +5471,17 @@ def _undo_forgets_words(record, going_back):
     ids = {str(sid) for sid in going_back}
     words = []
     for change in record.get('print_changes') or []:
-        if not {str(change.get('from_sid')), str(change.get('to_sid'))} & ids:
+        if not {str(sid) for sid in change.get('spools') or []} & ids:
             continue
         try:
             import print_monitor
             told = print_monitor.head_change_answer(change.get('printer'), change.get('job_id'), change.get('key'))
-        except Exception:
-            told = None
-        if told:
-            words.append(f"FCC also forgets what you told it about {told['toolhead']} for job {told['job_id']}.")
+            if told and not told['whole']:
+                words += print_monitor.taken_back_words('review', told['toolhead'], told['job_id'])
+            elif told:
+                words.append(f"FCC also forgets what you told it about {told['toolhead']} for job {told['job_id']}.")
+        except Exception as e:
+            state.logger.warning(f"🔁 {change.get('toolhead')}: couldn't read what its print was told: {e}")
     return words
 
 
@@ -5490,7 +5494,7 @@ def _undo_take_back_changes(record, restored, waiting):
     back, later = {str(s) for s in restored}, {str(s) for s in waiting}
     words, wait = [], []
     for change in record.get('print_changes') or []:
-        pair = {str(change.get('from_sid')), str(change.get('to_sid'))}
+        pair = {str(sid) for sid in change.get('spools') or []}
         if not pair & back:
             if pair & later:
                 wait.append(change)

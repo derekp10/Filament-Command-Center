@@ -1357,9 +1357,8 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
                 # import at the top would load it (and register its routes) first.
                 import print_deduct  # type: ignore
                 import print_monitor  # type: ignore
-                # ... or, since Group 72, a print still running that it came off of.
-                unpaid = (print_deduct.uncharged_print_for(spool_id)
-                          or print_monitor.came_off_running_print(spool_id))
+                # ... or, since Group 72, a print still running that FCC has it down for.
+                unpaid = print_deduct.uncharged_print_for(spool_id) or print_monitor.running_print_for(spool_id)
                 job = (f"job {html.escape(str((unpaid or {}).get('job_id')), quote=False)} on "
                        f"{html.escape(str((unpaid or {}).get('printer_name')), quote=False)}")
                 if unpaid and unpaid.get("sure", True):
