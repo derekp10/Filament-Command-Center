@@ -623,20 +623,61 @@ def test_one_picked_by_hand_that_wasnt_weighed_meanwhile_is_charged(p, monkeypat
     assert p.used(243) == 175.32 and not out.get("held"), out
 
 
+def _rest_of_a_run_out(p, answer="came_off"):
+    """#42's record had 5 g and it printed 30.08, so 25.08 g went to no spool. #229 went on at that stop, weighed
+    on its way there. Then the card that asks for those grams."""
+    p.spool(42)["used_weight"] = 995.0
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:10").weigh(229, 990.0)
+    p.answer(p.at("13:12").load(229), answer)
+    p.during = lambda: p.at("15:01")            # the download takes its time, so the charge comes after the end's read
+    _finish(p.at("13:14").tick("PRINTING", 0.42))
+    if p.card:
+        _apply(p.at("15:05"))
+    assert (p.used(229), p.rest["unresolved_usage"]) == (64.2, {"4": 25.08})
+    return p.at("15:10")
+
+
+def _pick(p, sid, *lines):
+    """Pick `sid` for these lines of the uncharged-grams card, as they are."""
+    left = p.rest["unresolved_usage"]
+    return app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+        "printer_name": INDX, "job_id": p.rest["job_id"], "rev": p.rest["rev"], "set_totals": left,
+        "charges": [{"row": None, "sid": sid, "position": int(pos), "grams": left[pos]} for pos in lines]}).get_json()
+
+
 def test_one_weighed_just_before_it_was_put_on_is_picked_with_no_question(p):
-    """#42's record had 5 g and it printed 30.08, so 25.08 g went to no spool, and the person picks #229 for
-    them, the spool put on at that stop. Weighed before that, the scale has none of this print, and FCC knows."""
+    """The scale has none of this print, and FCC knows: it was told that #42 came off there."""
+    out = _pick(_rest_of_a_run_out(p), 229, "4")
+    assert (p.used(229), p.rest, out.get("held")) == (89.28, None, None), out
+
+
+def test_but_it_is_asked_about_when_nobody_was_sure(p):
+    """It may have been on there all along, and the scale has what it printed by then."""
+    p = _rest_of_a_run_out(p, "not_sure")
+    out = _pick(p, 229, "4")
+    assert p.used(229) == 64.2, out
+    assert [h["words"] for h in out["held"]] == [
+        "#229 was weighed on Quick-Weigh at 13:10, during this print, and FCC can't tell how much of this print's "
+        "25.08 g the scale counted"]
+    out = _apply(p.at("15:12"))
+    assert (p.used(229), p.rest) == (89.28, None), out
+
+
+def test_and_where_it_is_picked_for_another_toolhead_too(p):
+    """RCOI-7 is empty at the end, and the person says #229 printed there as well: when, FCC doesn't know."""
     p.spool(42)["used_weight"] = 995.0
     p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
     p.at("13:10").weigh(229, 990.0)
     p.at("13:12").swap(229)
-    p.during = lambda: p.at("15:01")        # the download takes its time, so the charge comes after the end's read
-    _finish(p.at("13:14").tick("PRINTING", 0.42))
-    assert (p.used(229), p.rest["unresolved_usage"]) == (64.2, {"4": 25.08})
-    out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
-        "printer_name": INDX, "job_id": p.rest["job_id"], "rev": 0, "set_totals": {"4": 25.08},
-        "charges": [{"row": None, "sid": 229, "position": 4, "grams": 25.08}]}).get_json()
-    assert (p.used(229), p.rest, out.get("held")) == (89.28, None, None), out
+    p.at("13:14").tick("PRINTING", 0.42)
+    p.put(243, "CR-CT-2-R1")
+    p.during = lambda: p.at("15:01")
+    _finish(p)
+    assert (p.used(229), p.rest["unresolved_usage"]) == (64.2, {"4": 25.08, "6": 75.32})
+    out = _pick(p.at("15:10"), 229, "4", "6")
+    assert p.used(229) == 64.2, out
+    assert ["this print's 100.40 g" in h["words"] for h in out["held"]] == [True], out
 
 
 def _silent(p, monkeypatch):
