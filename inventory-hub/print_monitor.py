@@ -1812,8 +1812,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   unseen_run       FCC lost sight of the print since that pause: no cut to place.
 #   weighed_stops    the stops FCC weighed one of the print's spools at ({progress, at, back_at}): the
 #                    scale counted what it had printed by then, which the end puts down (_swaps_at_end);
-#   loaded           {position: {sid, used, at}}: the spool FCC put on a head that had none as the print
-#                    began, and what it had used then, so a weighing before that is no doubt.
+#   loaded           {position: {sid: {used, at}}}: each spool FCC put on a head that had none as the
+#                    print began, and what it had used then, so a weighing before that is no doubt. The
+#                    first time stands (`again`: put on once more): off and on, it printed before too.
 # `start_at`, when the print began as far as FCC can tell (its start snapshot's time, or
 # `start_unseen`, when FCC last saw the printer before a print it first saw some time after it
 # began: its card always asks), stands beside it on every print: a spool weighed after that,
@@ -1878,12 +1879,12 @@ def _start_used(spools, at):
 
 def _began_with(entry):
     """For the end of a print: when it began, as far as a weighing is concerned (`moving_at`), and
-    what each head's spool had used then ({at, used: `start_used`}), so a weight that changed on a
-    head since is found. None for one FCC has no start of."""
+    what each head's spool had used then ({at, used: `start_used`, `loaded`}), so a weight that
+    changed on a head since is found. None for one FCC has no start of."""
     if entry.get('start_at') is None:
         return None
     at = entry['start_at'] if 'start_unseen' in entry else entry.get('moving_at', entry['start_at'])
-    return {'at': at, 'used': dict(entry.get('loaded') or {}, **(entry.get('start_used') or {}))}
+    return {'at': at, 'used': dict(entry.get('start_used') or {}), 'loaded': dict(entry.get('loaded') or {})}
 
 
 def _weighed_at(stop, sid):
@@ -2233,8 +2234,10 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
             waiting = _open_change(entry, pos)
             had = waiting['to_sid'] if waiting else _fed_by(entry, pos)
             if had is None and (spool or {}).get('used_weight') is not None:
-                entry['loaded'] = dict(entry.get('loaded') or {}, **_start_used(
-                    {pos: (to_sid, spool['used_weight'])}, moved_at))
+                on = dict((entry.get('loaded') or {}).get(str(pos)) or {})
+                on[str(to_sid)] = (dict(on[str(to_sid)], again=True) if str(to_sid) in on else
+                                   {'used': float(spool['used_weight']), 'at': moved_at})
+                entry['loaded'] = dict(entry.get('loaded') or {}, **{str(pos): on})
             # The spool that came off: the one the move took off; on a head emptied first, the one
             # FCC has down, unless the park's read since names another.
             from_sid = _sid(next(iter(off))) if off and str(had) not in off else had

@@ -250,6 +250,36 @@ def test_its_warning_stays_when_the_percentage_is_put_right(printing):
     assert [r["weighed"] for r in rec["spools"] if r["sid"] == 243] == [before]
 
 
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+@pytest.mark.parametrize("between", [None, 300])
+def test_one_scanned_back_on_a_toolhead_that_began_empty(p, between, end):
+    """FCC had nothing on RCOI-7 as the print began, and #243 was scanned on a minute later. Ejected at a
+    stop, weighed and scanned back, FCC kept only its second scan: the weighing read as one from before it
+    went on, and the whole print was charged on top of the scale."""
+    p.spool(42)["used_weight"] = 100.0
+    p.put(243, "CR-CT-2-R1")
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.05)
+    p.at("13:03").load(243, pos=6)
+    p.at("13:06").tick("PAUSED", 0.42)
+    p.put(243, "CR-CT-2-R1")
+    if between:
+        p.at("13:08").load(between, pos=6)
+        p.put(between, "CR-CT-2-R1")
+    p.at("13:12").weigh(243, 847.3)
+    assert p.at("13:13").load(243, pos=6) is None
+    p.at("13:14").tick("PRINTING", 0.42)
+    if end == "finished":
+        _finish(p)
+        _held(p, 243, 6, 75.32, "#243 was weighed on Quick-Weigh at 13:12, during this print, and FCC can't tell how "
+              "much of this print's 75.32 g the scale counted")
+        assert (p.used(42), p.used(231), p.used(243)) == (184.28, 121.9, 152.7)
+        return
+    p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:40").tick("PRINTING", 0.70).tick("STOPPED", 0.70)
+    row = _row(p, 243)
+    assert (row["prefill"], row["weighed"]["known_order"]) == (52.7, False), row
+
+
 def _asked(p, why):
     """The whole print waits on its card, and nothing says that somebody answered a question."""
     assert (p.card["kind"], p.card["asks_because"], p.card["asks_unanswered"]) == ("spool_changed", why, True), p.card
@@ -258,6 +288,17 @@ def _asked(p, why):
     assert _shown(said) == (
         f"⚖️ {INDX}: a spool's weight changed mid-print ('{FILE}'), so nothing is charged yet; review the grams: "
         f"181.50g across 3 spool(s). FCC asks because {_named(why)}.")
+
+
+def test_a_change_fcc_has_no_swap_for_gives_no_reason(printing):
+    """#300 went on as it printed, and nobody answered: that is all the reason its card needs. "FCC asks
+    because a change on RCOI-7 has no answer" said it a second time."""
+    p = printing.at("13:20").tick("PRINTING", 0.42)
+    p.load(300, pos=6)
+    _finish(p.at("13:40").tick("PRINTING", 0.70))
+    assert not print_monitor.print_deduct._swaps_by_position(p.card.get("swap_log"))
+    assert (p.card["kind"], p.card.get("asks_because"), p.card.get("asks_unanswered")) == ("spool_changed", None, None)
+    assert not p.said("FCC asks because") and not p.said("still asks")
 
 
 def test_a_file_with_no_figures(weighed):

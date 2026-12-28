@@ -2254,14 +2254,15 @@ def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
     began = began if isinstance(began, dict) else {}
     had = (began.get('used') or {}).get(str(pos)) or {}
     had = had if str(had.get('sid')) == str(sid) else {}
+    # The head was empty as the print began, and FCC put it there then (print_monitor's `loaded`).
+    loaded = ((began.get('loaded') or {}).get(str(pos)) or {}).get(str(sid)) or {}
     at = [began.get('at')] + [ev.get('print_at') for ev in swap_log or [] if isinstance(ev, dict)]
     whole = dict(_stretch({}, None, None, _loose(sid, pos, None, None, swap_log, start_spools)),
                  print_at=min((float(t) for t in at if t is not None), default=None),
-                 on_used=had.get('used'), on_used_at=had.get('at'))
-    start = _start_map(start_spools)
-    if had.get('at') is not None and start and start.get(pos) is None:
-        # The head was empty as the print began, and FCC put it there then.
-        whole.update(on_at=float(had['at']), loose=_loose(sid, pos, None, None, swap_log, None))
+                 on_used=(loaded or had).get('used'), on_used_at=(loaded or had).get('at'))
+    if loaded:
+        whole.update(on_at=float(loaded['at']),
+                     loose=bool(loaded.get('again')) or _loose(sid, pos, None, None, swap_log, None))
     return whole
 
 
@@ -4640,8 +4641,8 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
             state.logger.warning(f"🔁 {printer_name}: couldn't work out job {job_id}'s answered split ({e}); "
                                  f"its review asks.")
         if plan is None:
-            # A change nobody answered is all the reason its card needs.
-            asks = asks if _answered(swap_log) or all(_same_spool(ev) for ev in swap_log or []) else None
+            # A change nobody answered is all the reason its card needs, one with no swap down too.
+            asks = asks if _answered(swap_log) or swap_log and all(_same_spool(ev) for ev in swap_log) else None
         else:
             state.logger.info(f"✂️ {printer_name}: job {job_id} is split where its spools changed, with no review: "
                               + "; ".join(f"T{pos} " + ", ".join(
