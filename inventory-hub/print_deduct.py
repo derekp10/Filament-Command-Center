@@ -789,7 +789,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                            usage_map, known_positions=None, confirmed=False,
                            fb_url=None, active_locs=None, failed=None, read_heads=False,
                            heads=None, heads_source=None, heads_read_at=None, held=None,
-                           lost_contact=None, seen_by_head=None, counted=None):
+                           lost_contact=None, seen_by_head=None, counted=None, on_since=None):
     """Single source of truth for the tail of an auto-applied deduct: record the
     ACTUALLY-applied grams in the exactly-once ledger, then surface any shortfall
     (requested-but-not-applied grams) as a 2dp WARNING so it's never silently lost.
@@ -859,7 +859,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                     read_heads=read_heads,
                     **_given(heads=heads, heads_source=heads_source, heads_read_at=heads_read_at,
                              held=held or None, lost_contact=lost_contact or None,
-                             seen_by_head=seen_by_head or None))
+                             seen_by_head=seen_by_head or None, on_since=on_since))
             except Exception as e:
                 # The spools are already charged: the ledger write below must still
                 # happen, or the job is deducted again on the next retry.
@@ -999,7 +999,7 @@ def _uncharged_by_position(usage_map, details, known_positions=None):
 def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged, details=(),
                             failed=(), fb_url=None, active_locs=None, heads=None,
                             read_heads=False, heads_source=None, heads_read_at=None, held=None,
-                            picked=False, lost_contact=None, seen_by_head=None):
+                            picked=False, lost_contact=None, seen_by_head=None, on_since=None):
     """Group 43.2 — stash a review card for grams a deduct couldn't charge (a
     spool's record ran out, a head had no spool or two, a write failed), so they
     can still be placed: job 1104's 27.12 g went to no spool after #99's record
@@ -1028,6 +1028,7 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
     `lost_contact` (Group 65 fix review 4, RY1): kept on the card when the print's end
     was seen only after FCC lost sight of it, so its Apply holds a pick of a spool FCC
     weighed meanwhile (_held_unseen).
+    `on_since` (_on_since): kept for its Apply, as every card with a line to pick on keeps it.
     Returns the record, or None when the card exists, was settled, or would be
     empty."""
     key = _shortfall_key(job_id)
@@ -1127,7 +1128,7 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
             causes[line] = {"why": "weighed", "sid": info.get("sid"), "toolhead": info.get("toolhead"),
                             "archived": False, "then": info.get("then"), "now": info.get("now"),
                             "ours": info.get("ours"),
-                            "ended": info.get("ended"), "weighed_at": stamp.get("at"),
+                            "ended": info.get("ended"), "weighed_at": stamp.get("at") or info.get("stamp_at"),
                             "weighed_on": stamp.get("how"), "known_order": bool(stamp),
                             "words": _weighed_words(info, own_g) + more_words}
             if info.get("midway"):
@@ -1232,6 +1233,8 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
         record["lost_contact"] = lost_contact     # Group 65 fix review 4 (RY1)
     if seen_by_head:
         record["seen_by_head"] = seen_by_head     # Group 65 fix review 5 (RZ1)
+    if on_since:
+        record["on_since"] = on_since
     if heads_source:
         _say_where_heads_were_read(record, heads_source, heads_read_at)
     _name_spools_on(record)
@@ -1394,6 +1397,27 @@ def _given(**kwargs):
     """The keyword arguments that carry something. A new one is passed only then,
     so a caller (or a test's strict stand-in) that predates it sees no change."""
     return {k: v for k, v in kwargs.items() if v is not None}
+
+
+def _on_since(began, swap_log=None, start_spools=None):
+    """From when on a spool may have printed in a print, for its card to keep: its Apply asks whether one
+    picked by hand was weighed since (_held_midway). {str(sid): when it went on} for one a swap FCC recorded
+    first put on, and {"any": when the print began} for every other. None when FCC kept nothing of the
+    print's start (`began`, print_monitor._began_with)."""
+    try:
+        out = {"any": float(began["at"])}
+    except (TypeError, ValueError, KeyError):
+        return None
+    try:
+        known = {str(sid) for sid in _start_map(start_spools).values()}
+        for off, on in _off_and_on(swap_log):
+            known.update(off)
+            out.update({sid: _went_on_at(ev) for sid, ev in on.items()
+                        if sid not in known and not ev.get("unplaced") and _went_on_at(ev) is not None})
+            known.update(on)
+    except (TypeError, ValueError):
+        pass
+    return out
 
 
 def _how_long(seconds):
@@ -2979,7 +3003,32 @@ def _hold_head(rec, row, sid):
     return own
 
 
-def _held_at_apply(rec, row, sid, used_now, shown=None):
+def _held_midway(rec, row, sid, used_now, mark, end_at):
+    """Decision 1 at the Apply for a spool the person picked on a line that named none (its head empty at
+    the end, with two spools on it, or changed with nobody asked; Spoolman silent as the print ended), when
+    FCC weighed it after that print began: the scale has a part of that line, and it was charged on top with
+    no word. Held unsure, the line's grams filled in, unless the card showed that weighing; at 0 g when it
+    came after a card with no end of its own to go by was made. One weighed before it went on the printer
+    (_on_since) has none of the print in it, and is charged."""
+    on = rec.get("on_since") if isinstance(rec.get("on_since"), dict) else {}
+    since = on.get(str(sid), on.get("any"))
+    stamp = weigh_stamps.weighed_after(sid, since) if since is not None else None
+    try:
+        if not stamp or end_at is not None and float(stamp["at"]) > end_at or (
+                mark is not None and mark.get("stamp_at") is not None
+                and float(stamp["at"]) <= float(mark["stamp_at"]) + 0.001):
+            return None
+    except (TypeError, ValueError):
+        pass
+    info = {"sid": sid, "toolhead": _hold_head(rec, row, sid), "then": None, "now": round(used_now, 2), "ours": 0.0}
+    made = _end_epoch({"at": rec.get("created")}) if end_at is None else None
+    if made is not None and float(stamp["at"]) > made:
+        return dict(info, stamp=stamp, ended=None, source=rec.get("heads_source"))
+    when = "during this print" if end_at is not None else "since this print began"
+    return dict(info, midway=True, why=f"{_weighed_on(sid, stamp)}, {when}", stamp_at=stamp["at"])
+
+
+def _held_at_apply(rec, row, sid, used_now, shown=None, picked=False):
     """Decision 1 at a card's Apply, under the spool's lock (Group 64 full review: RW1 /
     OR1 / SP3 / PR1, and OR2 / SP2 for a spool that left its head at a swap): the info
     to hold row `row` with when spool `sid` changed after its print ended (or, having
@@ -2989,14 +3038,19 @@ def _held_at_apply(rec, row, sid, used_now, shown=None):
     and a spool weighed meanwhile was charged the card's grams on top of the scale.
     `shown`: the spool's mark on the card's rows as they were before the picks rebuilt
     them (Group 64 full review, FX1: a redirect, or any pick, sends the rows as picks,
-    which carry no mark, and a change the card showed was held again)."""
+    which carry no mark, and a change the card showed was held again). `picked`: no row of
+    the card named this spool, so nothing on it says it was weighed while the print ran
+    (_held_midway)."""
     end_at = _card_end_at(rec)
     then = _card_end_used(rec, sid)
     mark = _seen_mark(rec, row) or (shown if isinstance(shown, dict) else None)
+
+    def midway():
+        return _held_midway(rec, row, sid, used_now, mark, end_at) if picked else None
     if then is not None and end_at is not None:
         info = _weighed_info(sid, then, used_now, end_at, rec.get("heads_source"), same_too=True)
         if info is None:
-            return _held_unseen(rec, row, sid, used_now, mark)
+            return _held_unseen(rec, row, sid, used_now, mark) or midway()
         if mark is not None and mark.get("then") is not None:
             try:
                 if "ours" in mark:
@@ -3014,11 +3068,11 @@ def _held_at_apply(rec, row, sid, used_now, shown=None):
         return dict(info, toolhead=_hold_head(rec, row, sid))
     left = (rec.get("swap_left_at") or {}).get(str(sid))
     if left is None:
-        return _held_by_stamp(rec, row, sid, used_now, end_at, mark)
+        return _held_by_stamp(rec, row, sid, used_now, end_at, mark) or midway()
     stamp = weigh_stamps.weighed_after(sid, left)
     if not stamp:
         # Group 65 fix review 5 (RZ3): weighed before FCC saw a park it first met the print at.
-        return _held_left_unseen(rec, row, sid, used_now, mark)
+        return _held_left_unseen(rec, row, sid, used_now, mark) or midway()
     try:
         if mark is not None and mark.get("stamp_at") is not None and stamp["at"] <= float(mark["stamp_at"]) + 0.001:
             return None
@@ -3357,6 +3411,9 @@ def _held_mark(late, grams):
         mark, fill = _unseen_mark(late, round(float(grams or 0), 2), seen_g)
         mark.update({"then": late.get("then"), "now": late.get("now"), "ours": late.get("ours"), "left": False})
         return {"weighed": mark, "prefill": fill}
+    if late.get("midway"):
+        return {"weighed": {"words": _weighed_words(late, grams), "known_order": False, "during": True,
+                            "stamp_at": late.get("stamp_at")}, "prefill": round(float(grams or 0), 2)}
     words = (_unsure_weighed_words(late, grams) if unsure
              else _left_weighed_words(late, grams) if late.get("left") else _weighed_words(late, grams))
     known = bool(stamp) and not unsure
@@ -4648,12 +4705,14 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
     elif began:
         # No head changed: a spool weighed while it printed is held below, as one weighed since the
         # end is, and the others are charged. With no print-end read, the spools on the heads now,
-        # which it would charge. (An empty head's grams, or two spools', go on the card anyway.)
+        # which it would charge; those the print began with when this read fails too. (An empty
+        # head's grams, or two spools', go on the card anyway.)
         try:
             on_now = heads if heads is not None else _capture_print_heads(printer_name, fb_url)
             alone = {_norm_pos(h.get('position')) for h in on_now or [] if len(_head_sids(h)) == 1}
             midway = _weighed_midway([on for on in _unchanged_heads(usage_map, on_now, start_spools)
-                                      if on[0] in alone], swap_log, began, _end_epoch(end_heads), start_spools)
+                                      if on_now is None or on[0] in alone],
+                                     swap_log, began, _end_epoch(end_heads), start_spools)
         except Exception as e:
             state.logger.warning(f"🔁 {printer_name}: couldn't check job {job_id}'s spools for a weighing "
                                  f"during it ({e}); charged as any print.")
@@ -4715,11 +4774,12 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
     if late:
         # Group 64 review (S4): a head the apply's own check held, as the one above.
         weighed = {**weighed, **late}
-    card = {}
+    began = end_heads.get("began") if isinstance(end_heads, dict) else None
+    card = _given(on_since=_on_since(began, swap_log, start_spools))
     if heads is not None:
         _say_changed_since_end(printer_name, changes, details, _heads_words(source))
-        card = _given(heads=_card_heads(heads, start_spools, swap_log, usage_map),
-                      heads_source=source, heads_read_at=read_at)
+        card.update(_given(heads=_card_heads(heads, start_spools, swap_log, usage_map),
+                           heads_source=source, heads_read_at=read_at))
     if spools_updated == 0 and not failed and heads is not None and not weighed and not counted:
         # Nothing charged from the print-end read: every used head was empty, held
         # two spools, or names a spool FCC can't read now. The card says which.
@@ -4751,7 +4811,7 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         return _stash_unresolved_review(printer_name, filename, job_id, 1.0,
                                         usage_map=usage_map, no_spool=True, **lost_kw,
                                         # Group 65 fix review 6 (RU2): what FCC saw each head print.
-                                        **_given(seen_by_head=seen_by_head or None))
+                                        **_given(seen_by_head=seen_by_head or None), **card)
     # Record what was ACTUALLY deducted, not the full footer estimate: on a
     # multi-tool print where one toolhead has a spool and another doesn't,
     # _apply_usage_to_printer deducts only the bound one(s), so sum(usage_map) would
@@ -4983,13 +5043,16 @@ def _split_to_review_rows(split, active_locs=None):
 
     Each row carries its `segments` (hotfix 2026-11-11, scope B): [{from, to,
     runout, grams}] for each stretch of the print its spool fed, which the card shows
-    beside it ("start → 19%, ran out"). Spools are read through _spool_read, so
+    beside it ("start → 19%, ran out"), and `n`, its number, where two of a head's start
+    at one cut (two stops at the same percentage), for _final_stretch to tell them apart.
+    Spools are read through _spool_read, so
     one Spoolman no longer has (its 404 body) is no row: the split is refused."""
     head_of = {}
     for loc_id, p_info in (active_locs or []):
         head_of.setdefault(_norm_pos(p_info.get('position', 0)), str(loc_id).upper())
     by_sid = {}
     for pos, seg_rows in split.items():
+        starts = [r.get('from') for r in seg_rows]
         for r in seg_rows:
             sid = r['sid']
             agg = by_sid.setdefault(sid, {'grams': 0.0, 'position': pos, 'runout': False, 'segments': []})
@@ -5000,7 +5063,8 @@ def _split_to_review_rows(split, active_locs=None):
                 # weighed while it was off its head is filled in only after it came back.
                 agg['segments'].append({'from': r.get('from'), 'to': r.get('to'),
                                         'runout': bool(r.get('runout')),
-                                        'grams': round(float(r.get('grams', 0) or 0), 2)})
+                                        'grams': round(float(r.get('grams', 0) or 0), 2),
+                                        **({'n': r.get('segment')} if starts.count(r.get('from')) > 1 else {})})
     rows = []
     for sid, agg in by_sid.items():
         spool = _spool_read(sid)
@@ -5338,12 +5402,14 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                          # and (fix review 5, RZ1 / RZ3) what its Apply holds by.
                          lost_contact=lost_contact, seen_by_head=seen_by_head or None,
                          swap_left_unseen=_swap_left_unseen(swap_log) or None,
-                         asks_because=asks_because, asks_unanswered=unanswered))
+                         asks_because=asks_because, asks_unanswered=unanswered,
+                         on_since=_on_since(began, swap_log, start_spools)))
         return _stash_unresolved_review(printer_name, filename, job_id, 1.0,
                                         usage_map=usage_map, no_spool=True,
                                         **_given(notes={str(p): _mmu_shared_note(h) for p, h in mmu.items()} or None,
                                                  mmu_shared=mmu or None, asks_because=asks_because,
-                                                 asks_unanswered=unanswered))
+                                                 asks_unanswered=unanswered,
+                                                 on_since=_on_since(began, swap_log, start_spools)))
     left_at = _swap_left_at(swap_log)
     # Decision 1 (Group 64): as a cancel's card. Group 65 fix review 3 (RX2): a finish
     # FCC saw only after lost contact holds a spool it weighed while it couldn't see the
@@ -5396,6 +5462,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
         record["lost_contact"] = lost_contact      # Group 65 fix review 3 (RX2)
         if seen_by_head:
             record["seen_by_head"] = seen_by_head  # Group 65 fix review 5 (RZ1)
+    record.update(_given(on_since=_on_since(began, swap_log, start_spools)))
     if asks_because:
         record.update(_given(asks_because=asks_because, asks_unanswered=unanswered))
     if heads is not None:
@@ -5607,7 +5674,7 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
                              mmu_shared=None, lost_contact=None, figures=None,
                              start_spools=None, swap_log=None, end_at_source=None, end_back_at_s=None,
                              path_g=None, seen_by_head=None, swap_left_unseen=None, asks_because=None,
-                             asks_unanswered=None):
+                             asks_unanswered=None, on_since=None):
     """Stash a persistent, RECOVERABLE review for a print whose usage couldn't be
     finalized — INSTEAD of writing a destructive terminal grams=0 ledger entry that
     would permanently block recovery (the 2026-06-13 silent-loss bug). Two kinds:
@@ -5766,6 +5833,7 @@ def _stash_unresolved_review(printer_name, filename, job_id, reached_fraction,
         msg = f"{msg} {_lost_contact_sentence(lost_contact)}".rstrip()
         if seen_by_head:
             record["seen_by_head"] = seen_by_head     # Group 65 fix review 5 (RZ1)
+    record.update(_given(on_since=on_since))
     if asks_because:
         record.update(_given(asks_because=asks_because, asks_unanswered=asks_unanswered))
     msg += _still_asks(asks_because, _name_spools_on(record), asks_unanswered)
@@ -6145,6 +6213,8 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
         _, fb_url = config_loader.get_api_urls()
     fetch_kw = _given(end_heads=end_heads, start_spools=start_spools, swap_log=swap_log,
                       lost_contact=lost_contact)
+    began = end_heads.get("began") if isinstance(end_heads, dict) else None
+    on_since = _given(on_since=_on_since(began, swap_log, start_spools))
     # Group 65.1 (1): an end FCC saw only after it lost sight of the print; every
     # review this opens keeps it, and its card and log line say so.
     seen = _given(lost_contact=lost_contact or None)
@@ -6168,7 +6238,8 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
         out = _stash_unresolved_review(printer_name, filename, job_id,
                                        reached_fraction, usage_map=None,
                                        progress_unknown=True, ambiguous=ambiguous,
-                                       reason=unmeasured_reason, **seen, **unmeasured_end)
+                                       reason=unmeasured_reason, **seen, **unmeasured_end,
+                                       **on_since)
         if unmeasured_reason == "unsampled" and ambiguous:
             # Group 65.1 (1c): the print ended (or FCC restarted) before FCC read its
             # progress, and the printer is idle: its file is read once for the card's
@@ -6221,7 +6292,8 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
                     return terminal
                 return _stash_unresolved_review(
                     printer_name, filename, job_id, reached_fraction, usage_map=None,
-                    progress_unknown=True, ambiguous=True, reason=reason, **kept, **unmeasured_end)
+                    progress_unknown=True, ambiguous=True, reason=reason, **kept, **unmeasured_end,
+                    **on_since)
             print_deduct_ledger.record_deduct(printer_name, job_id, filename=filename,
                                               scale=reached_fraction, grams=0)
         elif terminal["status"] == "error":
@@ -6280,7 +6352,10 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
                                         reached_fraction, usage_map=usage_map,
                                         no_spool=True, ambiguous=ambiguous,
                                         **_given(notes=mmu_notes or None, mmu_shared=mmu or None),
-                                        **kept)
+                                        **on_since, **kept)
+    # No read of the heads at its end: what was weighed while it printed shows without one, as on a
+    # finished print's card.
+    _mark_weighed_rows(rows, None, None, swap_log=swap_log, began=began, start_spools=start_spools)
 
     # Re-check after the (slow) gcode download+parse — if the job was processed
     # in the meantime, don't stash a stale pending.
@@ -6311,6 +6386,7 @@ def _create_pending_cancel_review(printer_name, filename, job_id, reached_fracti
         lead += _lost_contact_words(lost_contact)
     if figs:
         record["figures"] = figs                  # Group 65.1 (1b)
+    record.update(on_since)
     cancel_review_store.add_pending(record)
     state.add_log_entry(
         f"{lead} — review {'computed' if ambiguous else 'partial'} "
@@ -6437,7 +6513,8 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
                                                                   end_at_s=end_at, lost_contact=lost_contact,
                                                                   figures=figures,
                                                                   # Group 65 fix review 5 (RZ3).
-                                                                  swap_left_unseen=_swap_left_unseen(swap_log) or None),
+                                                                  swap_left_unseen=_swap_left_unseen(swap_log) or None,
+                                                                  on_since=_on_since(began, swap_log, start_spools)),
                                         **_rework_facts(figures, start_spools, swap_log, printer_name))
     # Re-check after the (slow) gcode download+parse — if the job was processed
     # in the meantime, don't stash a stale pending.
@@ -6474,6 +6551,7 @@ def _stash_cancel_review_from_heads(printer_name, filename, job_id, reached_frac
         record["end_at_s"] = end_at
     if began:
         record["began"] = began
+        record.update(_given(on_since=_on_since(began, swap_log, start_spools)))
     if source != "late":
         # D1: the late read IS a read now; any other is checked once more here.
         row_notes = _row_notes_after_end(printer_name, fb_url, heads, rows, words)
@@ -7237,7 +7315,8 @@ def _final_stretch(segs, end_point):
     """A split head's last stretch, (row, segment), or None when its shares don't name
     one (Group 65 review, CM1): the stretch ending at the card's own end (`to` None for
     a completion's split, else the cut at the card's progress, the `end` the builder's
-    _split_held_swaps gave a cancel's or an ambiguous end's split) that starts last."""
+    _split_held_swaps gave a cancel's or an ambiguous end's split) that starts last; of
+    two that start at one cut, the later in the split's own count (`n`)."""
     def _ends_here(seg):
         to = seg.get("to")
         if to is None:
@@ -7248,11 +7327,11 @@ def _final_stretch(segs, end_point):
             return False
 
     def _start(item):
-        start = item[1].get("from")
+        start, n = item[1].get("from"), item[1].get("n")
         try:
-            return -1.0 if start is None else float(start)
+            return -1.0 if start is None else float(start), n if isinstance(n, int) else -1
         except (TypeError, ValueError):
-            return -2.0
+            return -2.0, -1
     ends = sorted((item for item in segs if _ends_here(item[1])), key=_start)
     if not ends or (len(ends) > 1 and _start(ends[-1]) == _start(ends[-2])):
         return None
@@ -7643,6 +7722,7 @@ def api_cancel_deduct_confirm():
     # picks rebuild the rows without their marks, for the Apply's Decision 1 check.
     shown_marks = {str(r.get("sid")): r["weighed"] for r in rec.get("spools") or []
                    if isinstance(r, dict) and isinstance(r.get("weighed"), dict)}
+    own_sids = {str(r.get("sid")) for r in rec.get("spools") or [] if isinstance(r, dict)}
 
     kind = rec.get("kind", "partial")
     if kind == "shortfall" and str(data.get("rev")) != str(rec.get("rev", 0)):
@@ -7936,7 +8016,8 @@ def api_cancel_deduct_confirm():
                 # in a way the card didn't show, is charged nothing: the card waits,
                 # its line marked, for the person to look again (a 43.6 retry row is
                 # judged by its attempt, below).
-                late = _held_at_apply(rec, rec_rows[sid], sid, used, shown=shown_marks.get(str(sid)))
+                late = _held_at_apply(rec, rec_rows[sid], sid, used, shown=shown_marks.get(str(sid)),
+                                      picked=str(sid) not in own_sids)
                 if late is not None:
                     mark = _held_mark(late, grams)
                     held_rows[sid] = mark
@@ -8298,7 +8379,8 @@ def api_cancel_deduct_confirm():
                              # Group 65 fix review 4 (RY1): the card's lost contact, kept,
                              # and (fix review 5, RZ1) what FCC saw each head print by then.
                              lost_contact=rec.get("lost_contact") or None,
-                             seen_by_head=rec.get("seen_by_head") or None))
+                             seen_by_head=rec.get("seen_by_head") or None,
+                             on_since=rec.get("on_since") or None))
             except Exception as e:
                 state.add_log_entry(
                     f"❌ {printer}: couldn't open a review card for the grams the picked spools "

@@ -372,6 +372,46 @@ def test_weighed_while_fcc_couldnt_reach_the_printer_from_the_start(p, seen_agai
     _held(p, 243, 6, 75.32, _why("weighed"))
 
 
+def _worked_out_at(p, typed):
+    """The card worked out again at a typed percentage, or "whole": what FCC answered."""
+    out = app_module.app.test_client().post("/api/cancel_deduct/recompute", json={
+        "printer_name": INDX, "job_id": str(JOB), "rev": p.card.get("rev", 0),
+        **({"whole": True} if typed == "whole" else {"percent": typed})}).get_json()
+    return out["status"], out.get("msg")
+
+
+@pytest.mark.parametrize("stops", ["changed, then weighed", "weighed at both", "weighed, then changed"])
+def test_two_stops_at_one_percentage_leave_a_card_that_can_be_worked_out_again(printing, stops):
+    """The print went to idle at the second of them: "FCC can't work out T6 again: its spools' shares don't
+    say which one was printing at the end", whatever was typed."""
+    p, total = printing, {4: 84.0, 6: 75.0, 7: 22.0}
+
+    def walk(_printer, _file, _job, fraction, *a, **k):
+        k["cums_out"].update({x: {t: round(g * x, 4) for t, g in total.items()} for x in k["swap_points"]})
+        k["figures_out"].update(footer={str(t): g for t, g in total.items()}, by_pct={
+            str(t): [round(g * x / 100.0, 4) for x in range(101)] for t, g in total.items()})
+        return {t: round(g * fraction, 4) for t, g in total.items()}, None
+
+    print_deduct._compute_cancel_usage.side_effect = walk
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08")
+    if stops.startswith("changed"):
+        p.swap(300, pos=6)
+    else:
+        p.weigh(243, 868.5)
+    p.at("13:09").tick("PRINTING", 0.42).at("13:10").tick("PAUSED", 0.42).at("13:12")
+    if stops.endswith("changed"):
+        p.swap(300, pos=6)
+    else:
+        p.weigh(300 if stops.startswith("changed") else 243, 868.4)
+    p.at("13:20").tick("IDLE", 0.0)
+    for typed, whole in ((60, 45.0), (80, 60.0), (43, 32.25), ("whole", 75.0)):
+        assert _worked_out_at(p, typed) == ("recomputed", None)
+        rows = {r["sid"]: (r["grams"], r.get("prefill", r["grams"])) for r in p.card["spools"] if r["position"] == 6}
+        since = round(whole - 31.5, 2)              # what T6 printed after both stops
+        assert rows == ({243: (whole, since)} if stops == "weighed at both" else
+                        {243: (31.5, 0.0 if stops.startswith("weighed") else 31.5), 300: (since, since)}), typed
+
+
 # --------------------------------------------------------------------------- #
 # Nothing to ask                                                              #
 # --------------------------------------------------------------------------- #
@@ -405,6 +445,45 @@ def test_spoolman_is_silent_as_the_print_ends(printing, monkeypatch, when, chang
     else:
         assert p.card["asks_because"] == "FCC read no spool on the toolheads when the print ended", p.card
         assert (_row(p, 243)["grams"], _row(p, 243)["weighed"]["known_order"]) == (75.32, False)
+
+
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED", "IDLE"])
+@pytest.mark.parametrize("when", ["at the stop", "while it printed"])
+@pytest.mark.parametrize("fails", range(1, 8))
+def test_spoolmans_list_cant_be_read_for_a_moment_as_the_print_ends(printing, monkeypatch, fails, when, end):
+    """However many of the end's reads of the list fail before one lands, #243 is charged what it printed
+    since that stop, or asked about: never the whole print on top of the scale, nor filled in with no word.
+    (With three it was, on a finished print; with two, on the card of one gone to idle.)"""
+    p = printing.at("13:06").tick("PAUSED", 0.42)
+    if when == "at the stop":
+        p.at("13:12").weigh(243, 847.3)
+    p.at("13:14").tick("PRINTING", 0.42)
+    if when == "while it printed":
+        p.at("13:20").weigh(243, 847.3)
+    if end != "FINISHED":
+        p.usage = {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("14:59").tick("PRINTING", 0.99 if end == "FINISHED" else 0.70)
+    real, reads = p.sm.get, []
+
+    def get(url, *a, **k):
+        if str(url).rstrip("/").endswith("/spool"):
+            reads.append(url)
+            if len(reads) <= fails:
+                raise print_deduct.requests.exceptions.ConnectionError("no answer")
+        return real(url, *a, **k)
+
+    monkeypatch.setattr(print_deduct.spoolman_api.requests, "get", get)
+    p.at("15:00").tick(end, {"FINISHED": 1.0, "STOPPED": 0.70, "IDLE": 0.0}[end])
+    card = p.card or p.rest or {}
+    rows = [r for r in card.get("spools") or [] if r["sid"] == 243]
+    line = (card["usage_map"] if card.get("kind") == "no_spool" else card.get("unresolved_usage") or {}).get("6")
+    if not rows and line is None:
+        assert (when, end, p.used(243)) == ("at the stop", "FINISHED", 196.42), p.log
+        return
+    assert p.used(243) == 152.7, p.log
+    for r in rows:
+        since = {"FINISHED": 43.72, "STOPPED": 21.1, "IDLE": 21.1}[end]
+        assert r["weighed"]["known_order"] is False or r["prefill"] == since, r
 
 
 def test_one_weighed_before_it_printed_beside_an_answered_change(p):
@@ -475,6 +554,129 @@ def test_another_prints_charge_meanwhile_is_no_weighing(printing):
     print_monitor.weigh_stamps.note_charge(243, 20.0)
     _finish(p)
     assert (p.used(243), p.card, p.rest) == (195.32, None, None)
+
+
+def _apply(p, grams=None):
+    """Apply the card that asks as it stands: its rows as filled in, #243 picked for RCOI-7's line
+    (`grams` typed there, or on #243's own row), and what FCC answered."""
+    card = p.card or p.rest
+    lines = (card["usage_map"] if card.get("kind") == "no_spool" else card.get("unresolved_usage")) or {}
+    typed = lambda sid, g: grams if sid == 243 and grams is not None else g  # noqa: E731
+    charges = [{"row": r["sid"], "sid": r["sid"], "position": r["position"],
+                "grams": typed(r["sid"], r.get("prefill", r["grams"]))} for r in card["spools"]]
+    charges += [{"row": None, "sid": sid, "position": int(pos), "grams": typed(sid, lines[pos])}
+                for pos, sid in (("4", 42), ("6", 243), ("7", 231)) if pos in lines]
+    return app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+        "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "charges": charges,
+        "set_totals": lines}).get_json()
+
+
+def _ask(p, monkeypatch, why, end):
+    """The print goes on to its end, and the card asks which spool RCOI-7 used."""
+    if why == "Spoolman was silent":
+        monkeypatch.setattr(print_deduct.spoolman_api, "get_all_spools_strict", lambda *a, **k: None, raising=False)
+    if why == "taken off, the print going on":
+        p.at("14:20").put(243, "CR-CT-2-R1")
+    elif why == "two spools on it":
+        p.put(300, "RCOI-7")
+    elif why == "changed, with nobody asked":
+        p.put(243, "CR-CT-2-R1")
+        p.put(300, "RCOI-7")
+    if end == "STOPPED":
+        p.usage = {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("14:59").tick("PRINTING", 0.99 if end == "FINISHED" else 0.85)
+    p.at("15:00").tick(end, 1.0 if end == "FINISHED" else 0.85)
+
+
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+@pytest.mark.parametrize("why", ["taken off, the print going on", "two spools on it", "changed, with nobody asked"])
+def test_one_picked_by_hand_is_held_once(printing, monkeypatch, why, end):
+    """The card names no spool for RCOI-7, and the person picks #243, which FCC weighed while the
+    print went on: it was charged the whole line on top of the scale, with no word."""
+    p = printing.at("13:20").tick("PRINTING", 0.42)
+    p.weigh(243, 847.3)
+    _ask(p, monkeypatch, why, end)
+    line = 75.32 if end == "FINISHED" else 52.7
+    p.at("15:10")
+    out = _apply(p)
+    assert p.used(243) == 152.7, out
+    words = (f"#243 was weighed on Quick-Weigh at 13:20, during this print, and FCC can't tell how much of this "
+             f"print's {line:.2f} g the scale counted")
+    assert [h["words"] for h in out["held"]] == [words]
+    (row,) = [r for r in (p.card or p.rest)["spools"] if r["sid"] == 243]
+    assert (row["prefill"], row["weighed"]["words"], row["weighed"]["known_order"]) == (line, words, False)
+    assert row["weighed"]["during"] is True
+    p.at("15:12")
+    out = _apply(p, 20.0)                   # said once: the figure typed after that is the person's
+    assert p.used(243) == 172.7 and not out.get("held"), out
+
+
+@pytest.mark.parametrize("why", ["taken off, the print going on", "two spools on it", "changed, with nobody asked"])
+@pytest.mark.parametrize("weighed", ["never", "before the print began"])
+def test_one_picked_by_hand_that_wasnt_weighed_meanwhile_is_charged(p, monkeypatch, why, weighed):
+    p.spool(42)["used_weight"] = 100.0
+    if weighed != "never":
+        p.at("12:50").weigh(243, 900.0)
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10)
+    _ask(p, monkeypatch, why, "FINISHED")
+    out = _apply(p.at("15:10"))
+    assert p.used(243) == 175.32 and not out.get("held"), out
+
+
+def test_one_weighed_just_before_it_was_put_on_is_picked_with_no_question(p):
+    """#42's record had 5 g and it printed 30.08, so 25.08 g went to no spool, and the person picks #229 for
+    them, the spool put on at that stop. Weighed before that, the scale has none of this print, and FCC knows."""
+    p.spool(42)["used_weight"] = 995.0
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:10").weigh(229, 990.0)
+    p.at("13:12").swap(229)
+    p.during = lambda: p.at("15:01")        # the download takes its time, so the charge comes after the end's read
+    _finish(p.at("13:14").tick("PRINTING", 0.42))
+    assert (p.used(229), p.rest["unresolved_usage"]) == (64.2, {"4": 25.08})
+    out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+        "printer_name": INDX, "job_id": p.rest["job_id"], "rev": 0, "set_totals": {"4": 25.08},
+        "charges": [{"row": None, "sid": 229, "position": 4, "grams": 25.08}]}).get_json()
+    assert (p.used(229), p.rest, out.get("held")) == (89.28, None, None), out
+
+
+@pytest.mark.parametrize("end", ["STOPPED", "IDLE"])
+@pytest.mark.parametrize("weighed", ["13:20", "15:05"])
+def test_one_picked_on_a_card_made_while_spoolman_was_silent(printing, monkeypatch, weighed, end):
+    """FCC read no toolhead at the print's end, so the card knows none of its spools: #243, weighed since the
+    print began, or since the card was made, is held once all the same."""
+    p, silent = printing, [True]
+    if weighed == "13:20":
+        p.at("13:20").weigh(243, 847.3)
+    p.usage = {4: 70.0, 6: 52.7, 7: 18.0}
+    p.at("14:59").tick("PRINTING", 0.70)
+    real = p.sm.get
+
+    def get(url, *a, **k):
+        if silent[0] and str(url).rstrip("/").endswith("/spool"):
+            raise print_deduct.requests.exceptions.ConnectionError("no answer")
+        return real(url, *a, **k)
+
+    monkeypatch.setattr(print_deduct.spoolman_api.requests, "get", get)
+    p.at("15:00").tick(end, 0.70 if end == "STOPPED" else 0.0)
+    assert p.card["kind"] == "no_spool" and not p.card["spools"], p.card
+    silent[0] = False
+    if weighed == "15:05":
+        p.at("15:05").weigh(243, 847.3)
+    out = _apply(p.at("15:10"))
+    assert (p.used(42), p.used(243), p.used(231)) == (170.0, 152.7, 118.0), out
+    (words,) = [h["words"] for h in out["held"]]
+    (row,) = p.card["spools"]
+    assert (row["sid"], row["grams"], row["weighed"]["words"]) == (243, 52.7, words)
+    if weighed == "15:05":                  # the card was there already, so the print was over
+        assert (row["prefill"], row["weighed"]["known_order"]) == (0.0, True)
+        assert words == ("#243 on RCOI-7 was weighed on Quick-Weigh at 15:05, after this print ended, so the scale "
+                         "already counted its 52.70 g")
+        return
+    assert (row["prefill"], row["weighed"]["known_order"]) == (52.7, False)
+    assert words == ("#243 was weighed on Quick-Weigh at 13:20, since this print began, and FCC can't tell how much "
+                     "of this print's 52.70 g the scale counted")
+    out = _apply(p.at("15:12"), 20.0)
+    assert p.used(243) == 172.7 and p.card is None, out
 
 
 def test_the_held_grams_are_charged_once_from_their_card(printing):
