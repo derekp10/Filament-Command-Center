@@ -68,8 +68,8 @@ import print_deduct  # type: ignore
 
 # {printer_name: {"state": str, "job_id", "filename", "progress", "start_spools",
 #                  "snapshot_job", "swap_log", "pause_progress", "saw_attention",
-#                  "park_heads", "park_read", "paused_at"}}: the latch (each key is described where
-# it is set). Group 64.3 (4) dropped "file_meta", which nothing read. A spool changed during
+#                  "park_heads", "park_read", "paused_at", "stop_progress"}}: the latch (each key is
+# described where it is set). Group 64.3 (4) dropped "file_meta", which nothing read. A spool changed during
 # the print keeps its question and its answer there too (Group 72, _CHANGE_KEYS below).
 _PRINT_TRACKER = {}
 _PRINT_TRACKER_LOCK = threading.Lock()
@@ -712,12 +712,14 @@ def _on_completion_edge(printer_name, filename, job_id, fb_url, start_spools=Non
         except print_deduct.CompletionMayHaveCharged as e:
             # The spools may already be charged: the job is given up, as the queue
             # gives one up (never charged again), and this line says why.
+            so_far = ""
             if rec is not None:
-                _abandon_completion(printer_name, job_id, filename, str(e), say=False)
+                so_far = _abandon_completion(printer_name, job_id, filename, str(e), say=False)
             try:
                 state.add_log_entry(
                     f"❌ Completed-print deduct failed for {printer_name} "
-                    f"('{print_deduct._esc(filename)}'): {print_deduct._esc(e)}", "ERROR", "ff4444")
+                    f"('{print_deduct._esc(filename)}'): {print_deduct._esc(e)}{so_far and '.'}{so_far}",
+                    "ERROR", "ff4444")
             except Exception:
                 pass
         except Exception as e:
@@ -984,14 +986,6 @@ def _track_print_edge(printer_name, state_info, fb_url):
             prev_state = entry.get('state')  # 22.3(b): pre-overwrite, for resume detection
             entry['state'] = cur
             reached_was = float(entry.get('progress') or 0.0)  # before this look's own sample
-            if cur in _PAUSED_CONDITION_STATES and entry.get('filename') and 'paused_at' not in entry:
-                # Group 64 full review (OR2 / SP2): when the print stopped (its first
-                # paused tick; a PRINTING tick spends it). A swap at this pause ends the
-                # share of the spool it takes off, and a spool weighed at the printer's
-                # prompt was weighed after its share ended. An ATTENTION park is noted
-                # below, in the branch that handles it.
-                entry['paused_at'] = time.time()
-                _forget_older_stop(entry)               # Group 72
             if cur == 'PRINTING':
                 # Group 64.3 (4): printing again, the park's read is spent: a resume
                 # checks for a swap against it (below), and the next park reads afresh.
@@ -1018,6 +1012,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         entry['last_pause'] = went_on_from
                         entry.pop('unseen_run', None)
                 _note_back_printing(entry, looked_at, went_on_from)
+            unseen_start = _began_unseen(entry, looked_at)      # Group 72, for a print found now
             if job:
                 # Reject blank/zero ids (None/''/'0'/0) — same "blank job" set
                 # print_deduct_ledger keys on, so the tracker and the ledger
@@ -1095,6 +1090,11 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         entry.pop(_k, None)
                     unseen_was = met_was = late_was = None
                 if job.get('filename'):
+                    if not entry.get('filename'):
+                        entry.pop('unseen_since', None)
+                        entry.pop('start_unseen', None)
+                        if unseen_start is not None:
+                            entry['start_unseen'] = unseen_start
                     entry['filename'] = job['filename']
                 if new_jid is not None:
                     entry['job_id'] = new_jid
@@ -1175,6 +1175,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         resumed = True
                         entry['last_pause'] = went_on_from
                         entry.pop('unseen_run', None)
+            if cur in _PAUSED_CONDITION_STATES and entry.get('filename'):
+                # An ATTENTION park is noted below, in the branch that handles it.
+                _note_stop(entry, (job or {}).get('progress'), looked_at)
             # Group 65.1 (1): FCC sees the print: any lost contact is over (a job change
             # took the outgoing job's facts above, before they went), once a job read
             # names the latched print (Group 65 review, OR6: a tick whose job read failed
@@ -1206,7 +1209,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 if snap and e is not None and str(e.get('job_id')) == str(snap_jid):
                     e['start_spools'] = {str(k): v for k, v in snap.items()}
                     e['snapshot_job'] = str(snap_jid)
-                    e['start_at'] = time.time()         # Group 72
+                    e['start_at'] = e.get('start_unseen') or time.time()         # Group 72
                     e['start_used'] = _start_used(
                         {p: (s, (spool_list.record(s) or {}).get('used_weight')) for p, s in snap.items()
                          if s is not None}, read_began)
@@ -1576,6 +1579,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         # sample of the new print, so an end from this prompt is measured there.
                         entry['progress'] = float(pause_progress)
                     park_ok = True
+                parked = cur == 'ATTENTION' and bool(entry.get('filename')) and park_ok
+                if parked:
+                    _note_stop(entry, pause_progress, time.time())
                 if not entry.get('filename') or ours:
                     # Group 65 fix review 5 (WZ1 / AZ1): a park tick whose job read named no print
                     # (it failed) can't say which print the printer is at: its bound stays.
@@ -1584,9 +1590,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                 # 22.3(b): during an ATTENTION runout park of a latched job, record the
                 # frozen pause progress + that an ATTENTION was seen (so a swap on the
                 # resume is treated as a RUNOUT). Keep the MAX across re-polls.
-                if cur == 'ATTENTION' and entry.get('filename') and park_ok:
-                    if 'paused_at' not in entry:
-                        _forget_older_stop(entry)       # Group 72
+                if parked:
                     # Log the FIRST park only — this re-polls every 10s. Without
                     # this line, "the printer parked and we looked" and "the
                     # printer never left PRINTING" are indistinguishable after
@@ -1601,10 +1605,6 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             f"— will check for a spool swap on resume.",
                             "INFO", "6cb2eb")
                     entry['saw_attention'] = True
-                    if 'paused_at' not in entry:
-                        # Group 64 full review (OR2 / SP2): when the print stopped for this
-                        # park, as the PAUSED states note it above.
-                        entry['paused_at'] = time.time()
                     if not entry.get('park_read'):
                         # Group 64.3 (4): one read of the heads per park (off the lock, below).
                         entry['park_read'] = True
@@ -1642,7 +1642,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                         if first and any(v is not None for v in first.values()):
                             e['start_spools'] = dict(first)
                             e['snapshot_job'] = str(park_read_job)
-                            e['start_at'] = time.time()         # Group 72
+                            e['start_at'] = e.get('start_unseen') or time.time()         # Group 72
                             e['start_used'] = _start_used(
                                 {h.get('position'): (h.get('sid'), (h.get('used') or {}).get(str(h.get('sid'))))
                                  for h in park['heads'] if h.get('sid') is not None}, park.get('at_s'))
@@ -1782,8 +1782,10 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   last_pause       the pause the print last resumed from: a spool can't come off a moving
 #                    head, so one scanned after the resume came off there;
 #   unseen_run       FCC lost sight of the print since that pause: no cut to place.
-# `start_at`, when the start snapshot was taken, stands beside it on every print: a spool
-# weighed after that, while FCC had it on a head, may have been off it by then. And
+# `start_at`, when the print began as far as FCC can tell (its start snapshot's time, or
+# `start_unseen`, when FCC last saw the printer before a print it first saw some time after it
+# began: its card always asks), stands beside it on every print: a spool weighed after that,
+# while FCC had it on a head, may have been off it by then. And
 # `start_used`, {position: {sid, used, at}}: what each head's spool had used then, so a weight
 # changed while it was on the head shows (a change's own `to_used` says it for the new one).
 # Requests write these on threads of their own, so swap_log, start_spools and
@@ -1903,11 +1905,42 @@ def _pause_resumed_from(progress, at, back_at, runout, park, unseen_from):
     return pause
 
 
-def _forget_older_stop(entry):
-    """The print just stopped: a run-out's marks a resume couldn't take off (its job or heads
-    read failed) are an older stop's, and made this one a run-out too."""
-    entry.pop('saw_attention', None)
-    entry.pop('pause_progress', None)
+def _note_stop(entry, progress, now):
+    """FCC sees the print stand, the printer saying `progress` (None: it didn't). `paused_at` is
+    when it stopped, its first such look (Group 64 full review, OR2 / SP2): a swap at this pause
+    ends the share of the spool it takes off, and a spool weighed at the printer's prompt was
+    weighed after its share ended. A PRINTING look spends it.
+    A stop's figure never moves (`stop_progress`), so a higher one after looks the printer didn't
+    answer, or with FCC down, is another stop: the print went on and stopped again unseen, some
+    time since FCC last looked (`unseen_from`). FCC took the two for one, and a spool weighed at
+    the first and put back read as weighed after it came off at the second."""
+    stood, seen = entry.get('stop_progress'), entry.get('seen_at')
+    if (stood is not None and progress is not None and float(progress) > float(stood) + 1e-6
+            and (entry.get('misses') or (seen is not None and now - float(seen) > _UNSEEN_GAP_S))
+            and entry.pop('paused_at', None) is not None):
+        _note_back_printing(entry, seen if seen is not None else now)
+        for k in ('park_heads', 'park_read', 'park_reads'):
+            entry.pop(k, None)              # the first stop's: the heads are read afresh
+        if seen is not None:
+            entry['unseen_from'] = float(seen)
+    if 'paused_at' not in entry:
+        # What a resume left is an older stop's: its figure, till a look reads this one's, and a
+        # run-out's marks (its job or heads read failed), which made this one a run-out too.
+        for k in ('stop_progress', 'saw_attention', 'pause_progress'):
+            entry.pop(k, None)
+        entry['paused_at'] = now
+    if progress is not None:
+        if 'stop_progress' not in entry and not entry.get('misses') and not _down_at_this_stop(entry):
+            # The first look to read this stop's figure: what was noted at it before took an older one.
+            _while_it_stands(entry, lambda c: dict(c, progress=max(float(c['progress']), float(progress))))
+        entry['stop_progress'] = float(progress)
+
+
+def _began_unseen(entry, now):
+    """When FCC last saw the printer, if that was more than a few looks ago, else None: a print
+    it finds there now may have begun, and stopped, any time since (`start_unseen`)."""
+    since = next((entry[k] for k in ('seen_at', 'lost_at', 'unseen_since') if entry.get(k) is not None), None)
+    return float(since) if since is not None and now - float(since) > _UNSEEN_GAP_S else None
 
 
 def _down_at_this_stop(entry):
@@ -1925,19 +1958,25 @@ def _note_unseen_run(entry, reached=None):
     entry.pop('last_pause', None)
 
 
+def _while_it_stands(entry, update):
+    """Puts `update(change)` in the place of each change noted since the print last stopped,
+    answered or not."""
+    def noted(c):
+        return c.get('key') and c.get('back_at') is None
+    for k in ('swap_log', 'pending_changes'):
+        if any(noted(c) for c in entry.get(k) or []):
+            entry[k] = [update(c) if noted(c) else c for c in entry[k]]
+
+
 def _note_back_printing(entry, now, stop=None):
     """The print goes on (from `stop`, a _pause_resumed_from, when FCC saw one): the changes
     noted while it stood get the moment it did, answered or not. One noted before the monitor
     had looked at that stop was cut at its last look, and takes the stop's own figure."""
     def went_on(change):
-        if not change.get('key') or change.get('back_at') is not None:
-            return change
         early = stop is not None and float(change['at']) < float(stop['at'])
         return dict(change, back_at=now, **({'progress': max(float(change['progress']), stop['progress'])}
                                             if early else {}))
-    for k in ('swap_log', 'pending_changes'):
-        if any(c.get('key') and c.get('back_at') is None for c in entry.get(k) or []):
-            entry[k] = [went_on(c) for c in entry[k]]
+    _while_it_stands(entry, went_on)
 
 
 def _stopped_since(entry, change, state_now):
@@ -1982,16 +2021,17 @@ def _change_cut(entry, pos, state_now, now, change=None):
                   spool can't come off a moving head, so it came off then (the print is
                   often resumed first and the spool scanned after);
       printing    it prints, and FCC saw no such pause: where the print is now.
-    `lost`: FCC can't see the printer, or lost sight of it since the last pause it saw, so
-    the figure is only where it last saw the print ({progress, seen_at, back_at}).
+    `lost`: FCC can't see the printer, or lost sight of it since the last look or pause it can
+    place it by, so the figure is only where it last saw the print ({progress, seen_at, back_at}).
     `change` ({position, from_sid, to_sid}) is the one being cut: a resume may just have
     recorded it, and that is no other change at that pause."""
     latched = str(entry.get('state') or '').upper()
     reached = float(entry.get('progress') or 0.0)
     parked = max(reached, float(entry.get('pause_progress') or 0.0))
+    out_of_sight = {'progress': parked, 'seen_at': entry.get('seen_at'), 'back_at': now if state_now else None}
     lost = None
-    if int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES:
-        lost = {'progress': parked, 'seen_at': entry.get('seen_at'), 'back_at': now if state_now else None}
+    if int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES or _down_at_this_stop(entry):
+        lost = out_of_sight
     cut = {'where': 'printing', 'progress': reached, 'at': now, 'back_at': now, 'runout': False}
     if latched in _PARK_STATES:
         # At the latch's own pause; a printer that went on since this last look, too.
@@ -2009,7 +2049,10 @@ def _change_cut(entry, pos, state_now, now, change=None):
             mine = _captured_change(entry, change) if change else None
             there = [ev for ev in _head_events(entry.get('swap_log'), pos)
                      if ev is not mine and _at_that_stop(ev, pause)]
-            if not there:
+            if not there and not state_now:
+                # It doesn't answer: it prints on from that pause, or stands at one FCC hasn't seen.
+                lost = out_of_sight
+            elif not there:
                 cut.update({k: pause.get(k) for k in ('progress', 'at', 'back_at', 'runout', 'unseen_from')},
                            where='last_pause')
         elif entry.get('unseen_run'):
@@ -2120,6 +2163,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
                     used, used_at = _used_when_off(entry, cut, from_sid, resident, now)
                     change = dict(cut, **change, **here, **_used_when_on(entry, change), job_id=run[0],
                                   toolhead=str(toolhead), spools=spools, print_at=entry.get('start_at'),
+                                  print_unseen='start_unseen' in entry or None,
                                   reached=max(reached, cut['progress']), from_used=used, from_used_at=used_at)
                 if asked:
                     entry['pending_changes'] = list(entry.get('pending_changes') or []) + [change]
@@ -2187,7 +2231,7 @@ def _noted_swap(entry, change, captured=None):
     back_at = change.get('back_at') or (captured or {}).get('back_at')
     if back_at is not None:
         event['back_at'] = back_at          # else the print still stands: its resume adds it
-    for k in ('on_used', 'on_used_at', 'from_used', 'from_used_at', 'unseen_from', 'print_at'):
+    for k in ('on_used', 'on_used_at', 'from_used', 'from_used_at', 'unseen_from', 'print_at', 'print_unseen'):
         if change.get(k) is not None:
             event[k] = change[k]
     lost = change.get('lost')
@@ -2921,6 +2965,8 @@ def _met_at_park(entry, job, progress):
     try:
         if since is not None:
             new['unseen_from'] = float(since)
+            if new['seen_at'] - float(since) > _UNSEEN_GAP_S:
+                new['start_unseen'] = float(since)      # Group 72 (_began_unseen)
     except (TypeError, ValueError):
         pass
     return new
@@ -3147,23 +3193,28 @@ def _abandon_completion(printer, job_id, filename, why, say=True):
     guard set, added FIRST: the drop is a write too and may fail on the same
     disk) nor a later one (the entry's `charging_since` stamp); the ERROR line is
     logged once per process. `say=False`: the caller logs a line of its own (the
-    live completion edge's "deduct failed" line)."""
+    live completion edge's "deduct failed" line). Returns what it had charged, in words for
+    that line (print_deduct.charged_midway; Group 72: a print whose changes were answered opens
+    no card, so nothing else named its spools)."""
     key = (str(printer), str(job_id))
     with _ABANDON_LOCK:
         first = key not in _ABANDONED_COMPLETIONS
         _ABANDONED_COMPLETIONS.add(key)
     try:
+        so_far = print_deduct.charged_midway(cancel_fetch_store.get_pending(printer, job_id) or {}) if first else ""
         cancel_fetch_store.pop_pending(printer, job_id)
     except Exception:
-        pass
+        so_far = ""
     if first and say:
         try:
             state.add_log_entry(
                 f"❌ Completed-print deduct for {printer} ('{print_deduct._esc(filename)}') "
-                f"not retried: {print_deduct._esc(why)}. It may have charged the spools "
-                f"already; weigh the spool to true it up.", "ERROR", "ff4444")
+                f"not retried: {print_deduct._esc(why)}."
+                f"{so_far or ' It may have charged the spools already; weigh the spool to true it up.'}",
+                "ERROR", "ff4444")
         except Exception:
             pass
+    return so_far
 
 
 def _process_pending_cancel_fetches(states, fb_url):
@@ -3697,10 +3748,13 @@ def _recover_one_print_latch(name, entry, fb_url):
                                                     print_deduct._validated_swap_log(entry, job_id),
                                                     "restart",
                                                     lost_contact=_restart_contact(entry, progress, cur)))
+        new = {'state': cur, 'job_id': cur_jid, 'filename': job.get('filename'),
+               'progress': float(job.get('progress') or 0.0)}
+        unseen = _began_unseen(entry, time.time())      # Group 72
+        if unseen is not None:
+            new['start_unseen'] = unseen
         with _PRINT_TRACKER_LOCK:
-            _PRINT_TRACKER[name] = {
-                'state': cur, 'job_id': cur_jid, 'filename': job.get('filename'),
-                'progress': float(job.get('progress') or 0.0)}
+            _PRINT_TRACKER[name] = new
         return True
 
     if cur in _CANCEL_TERMINAL_STATES:

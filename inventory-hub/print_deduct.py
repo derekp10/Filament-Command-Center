@@ -379,6 +379,31 @@ def _spool_names(sids):
     return out
 
 
+def charged_midway(rec):
+    """What a completion given up in the middle of its charge had charged, for its line (Group 72):
+    " #42 … was charged 30.1g; #229 … and #243 … weren't charged: weigh the ones this print used.",
+    each spool's grams since `rec` (its queue record) read it at the print's end, or as it came
+    off. '' when FCC can't tell. Never raises."""
+    try:
+        was = {str(ev['from_sid']): ev.get('from_used') for ev in rec.get('swap_log') or []}
+        for head in (rec.get('end_heads') or {}).get('heads') or []:
+            was.update({str(sid): used for sid, used in (head.get('used') or {}).items()})
+        took, left, names = [], [], {}
+        for sid in sorted((s for s, used in was.items() if used is not None), key=int):
+            spool = _spool_read(sid)
+            if spool:
+                names.update(_name_of(spool))
+                grams = float(spool.get('used_weight') or 0) - float(was[sid])
+                took.append(f"#{sid} was charged {grams:.1f}g") if grams > 0.05 else left.append(f"#{sid}")
+        if not took and not left:
+            return ""
+        verb = "wasn't" if len(left) == 1 else "weren't"
+        rest = f"{_and_list(left)} {verb} charged: weigh the ones this print used" if left else "weigh them to be sure"
+        return " " + _named("; ".join(took + [rest]), names) + "."
+    except Exception:
+        return ""
+
+
 def _name_spools_on(record):
     """Keep on a card the names of the spools its rows, lines, heads and words speak of
     (`spool_names`, _spool_names'; the page draws them, cancel_review.js's `named`): read as
@@ -869,16 +894,19 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                 "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer_name,
                       "job_id": card["job_id"]})
-        if any(line not in held_lines for line in lines_now) or card.get("spools"):
+        open_line, rows = any(line not in held_lines for line in lines_now), card.get("spools") or []
+        if open_line or rows:
             # Group 64 full review (WD5): the grams of the lines this line names; a held
             # head's grams are said by its own line above, which says not to charge them.
             held_g = sum(float(lines_now.get(line) or 0) + float(c.get("to_none_g") or 0) for line, c in
                          ((line, (card.get("shortfall_causes") or {}).get(line) or {}) for line in held_lines))
             other_g = round(max(0.0, shortfall - held_g), 2)
+            # Rows alone name their own spools: nothing to pick, only to try again.
+            do = "pick the spool that took it" if open_line else f"Apply {'it' if len(rows) == 1 else 'them'} again"
             state.add_log_entry(
                 f"⚠️ {printer_name}: {other_g:.2f}g of '{_esc(filename)}' wasn't deducted "
-                f"({_named(_shortfall_reasons(card, skip=held_lines), names)}) — pick the spool that took it in "
-                f"🛑 Review, or Discard.", "WARNING", "ffaa00",
+                f"({_named(_shortfall_reasons(card, skip=held_lines), names)}) — {do} in 🛑 Review, or Discard.",
+                "WARNING", "ffaa00",
                 meta={"type": "cancel_deduct_pending", "printer_name": printer_name,
                       "job_id": card["job_id"]})
     elif shortfall > 0.05:
@@ -2051,7 +2079,7 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
     `unseen` a stretch FCC couldn't see the print in (_unseen_stretch)."""
     by_pos = {_norm_pos(h.get('position')): h for h in heads or []}
     if not by_pos:
-        return None, "FCC couldn't read which spools were on the heads when the print ended"
+        return None, "FCC read no spool on the toolheads when the print ended"
     swaps, start = _swaps_by_position(swap_log), _start_map(start_spools)
     order = sorted({_norm_pos(p) for p in changed}, key=_pos_order)
     for pos in order:
@@ -2070,9 +2098,15 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
     # two heads is the card's, as it was (_splits_sharing_a_row).
     printed_on = {}
     ran_out = {}        # when the printer stopped -> the heads whose spool ran out then, as recorded
-    for pos in _used_positions(usage_map) - set(order):
-        for sid in _head_sids(by_pos.get(pos)):
-            printed_on.setdefault(str(sid), []).append(by_pos[pos].get('toolhead'))
+    end_at = (watch or {}).get("end_at")
+    for pos in sorted(_used_positions(usage_map) - set(order), key=_pos_order):
+        th = (by_pos.get(pos) or {}).get('toolhead') or f"T{pos}"
+        # One that is empty at the end printed from the spool it began with.
+        for sid in _head_sids(by_pos.get(pos)) or [s for s in [start.get(pos)] if s is not None]:
+            printed_on.setdefault(str(sid), []).append(th)
+            info = _cant_place(sid, th, _whole_print(swap_log), 0.0, end_at)       # its `why` alone counts
+            if info is not None:
+                return None, info["why"]
     for pos in order:
         th, evs, parts = by_pos[pos]['toolhead'], swaps[pos], {}
         for k, seg in enumerate(split[pos]):
@@ -2116,7 +2150,8 @@ def _stretch(seg, on, off):
     def when(ev, *keys):
         return next((float(ev[k]) for k in keys if ev.get(k) is not None), None) if ev else None
     return {**{key: seg.get(key) for key in ('from', 'to', 'runout', 'grams')},
-            "on_at": when(on, 'back_at', 'at'), "left_at": when(off, 'at'),
+            # A print never seen to go on after its stop: not before the scan, at that stop, that put it on.
+            "on_at": when(on, 'back_at', 'to_used_at', 'at'), "left_at": when(off, 'at'),
             "on_used": off.get('on_used') if off else (on or {}).get('to_used'),
             "on_used_at": off.get('on_used_at') if off else (on or {}).get('to_used_at'),
             **{key: (off or {}).get(was) for key, was in (
@@ -2125,10 +2160,18 @@ def _stretch(seg, on, off):
             "again": bool(off) and str(off.get('from_sid')) == str(off.get('to_sid'))}
 
 
+def _whole_print(swap_log):
+    """The stretch (_stretch) of a spool whose head never changed, in a print with a change on
+    another: from when the print began, which only its changes say (`print_at`)."""
+    began = [float(ev['print_at']) for ev in swap_log or [] if isinstance(ev, dict) and ev.get('print_at') is not None]
+    return dict(_stretch({}, None, None), print_at=min(began, default=None))
+
+
 def _row_doubt(row, swap_log, end_at):
     """Why the scale may have counted a part of a card row's grams, for a row of a head split at
-    its swaps: _cant_place's info about the first of its stretches it can't place, else None.
-    What FCC never saw is no doubt here: only a weighing, or a weight that changed."""
+    its swaps, or of one that never changed: _cant_place's info about the first of its stretches
+    it can't place, else None. What FCC never saw is no doubt here: only a weighing, or a weight
+    that changed."""
     sid, stretches = str(row.get('sid')), []
     events = _swaps_by_position(swap_log).get(_norm_pos(row.get('position'))) or []
     for seg in row.get('segments') or []:
@@ -2136,6 +2179,8 @@ def _row_doubt(row, swap_log, end_at):
         off = next((ev for ev in events if ev is not on and str(ev.get('from_sid')) == sid
                     and _swap_point(ev) == seg.get('to') and (on is None or _swap_seq(ev) > _swap_seq(on))), None)
         stretches.append(_stretch(seg, on, off))
+    if not stretches and not events:
+        stretches = [_whole_print(swap_log)]
     if not stretches:
         return None
     # As it is now: a card worked out again days later has a row with the weight of its first day.
@@ -2154,6 +2199,8 @@ def _answers_dont_fit(head, pos, start, events, when):
         return f"a change on {th} has no answer"
     if any(ev.get('unplaced') for ev in events):
         return f"FCC couldn't see the printer when {th}'s spool changed"
+    if any(ev.get('print_unseen') for ev in events):
+        return "FCC couldn't see the printer when this print started"
     points = [_swap_point(ev) for ev in events]
     if None in points or points != sorted(points) or any(ev.get('at') is None for ev in events):
         return f"FCC can't tell where the spool came off {th}"

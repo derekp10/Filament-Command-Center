@@ -36,6 +36,15 @@ def _colors(p):
         p.spool(sid)["filament"]["color_hex"] = HEX[who]
 
 
+def empty_heads(p):
+    """The card of a cancelled print whose heads held no spool."""
+    p.tick("PRINTING", 0.10)
+    for sid in (42, 243, 231):
+        p.put(sid, "")
+    p.tick("STOPPED", 0.42)
+    return p.card
+
+
 def draw(tmp_path, card):
     res = run_js(tmp_path, ["inv_core.js", "cancel_review.js"],
                  SCENARIO.replace("__PENDING__", json.dumps([card])))
@@ -175,10 +184,8 @@ FORMS = """*{box-sizing:border-box} body{line-height:1.5}
 .input-group-text{display:flex;align-items:center;padding:.25rem .5rem;border:1px solid #888}"""
 
 
-@pytest.mark.parametrize("w,text", [(1600, 1), (1600, 1.35), (390, 1), (390, 1.35)])
-def test_no_box_covers_a_name_or_cuts_it(isolated_page, another_at_the_end, w, text):
-    """A phone's grams box lay over the spool's name, and "charge to" had no room for one."""
-    page = isolated_page
+def show(page, card, w, text):
+    """`card` in the real page's window, `w` wide, at `text` times the usual text size."""
     page.set_viewport_size({"width": w, "height": 1300})
     page.set_content(f"<!doctype html><html style='font-size:{16 * text}px'><head><meta charset='utf-8'><style>"
                      f"{BOOTSTRAP_STAND_IN}{FORMS}</style></head><body><div id='toast-container'></div></body></html>")
@@ -187,9 +194,15 @@ def test_no_box_covers_a_name_or_cuts_it(isolated_page, another_at_the_end, w, t
     for name in ("overlay_mount.js", "inv_core.js", "cancel_review.js"):
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     page.evaluate("(card) => { window.__answers['/api/cancel_deduct/pending'] = { pending: [card] };"
-                  " window.openCancelReview(); }", another_at_the_end)
+                  " window.openCancelReview(); }", card)
     page.wait_for_selector(".fcc-cr-card")
-    seen = page.evaluate("""() => {
+
+
+@pytest.mark.parametrize("w,text", [(1600, 1), (1600, 1.35), (390, 1), (390, 1.35)])
+def test_no_box_covers_a_name_or_cuts_it(isolated_page, another_at_the_end, w, text):
+    """A phone's grams box lay over the spool's name, and "charge to" had no room for one."""
+    show(isolated_page, another_at_the_end, w, text)
+    seen = isolated_page.evaluate("""() => {
         const card = document.querySelector('.fcc-cr-card').getBoundingClientRect(), out = { over: [], past: [], cut: [], rows: 0 };
         document.querySelectorAll('.fcc-cr-row, .fcc-cr-setline').forEach((row) => {
             out.rows += 1;
@@ -209,6 +222,17 @@ def test_no_box_covers_a_name_or_cuts_it(isolated_page, another_at_the_end, w, t
         return out; }""")
     assert (seen["rows"], seen["over"], seen["past"]) == (5, [], []), seen
     assert w == 390 or seen["cut"] == [], seen["cut"]
+
+
+@pytest.mark.parametrize("text", [1, 1.35])
+@pytest.mark.parametrize("kind", ["uncharged", "no spool"])
+def test_a_grams_box_shows_its_whole_figure(isolated_page, p, kind, text):
+    """One was as wide in every text size, and the largest cut its last digit."""
+    show(isolated_page, _finish(p.tick("PRINTING", 0.10)).rest if kind == "uncharged" else empty_heads(p), 1600, text)
+    boxes = isolated_page.evaluate("""() => [...document.querySelectorAll('.fcc-cr-pgrams')]
+        .map((e) => [e.value, e.scrollWidth - e.clientWidth])""")
+    assert [value for value, _over in boxes] == (["46.48"] if kind == "uncharged" else ["84.28", "75.32", "21.9"])
+    assert max(over for _value, over in boxes) <= 0, boxes
 
 
 # --------------------------------------------------------------------------- #

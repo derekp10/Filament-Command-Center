@@ -952,7 +952,7 @@
                 <div class="fcc-cr-pickline" data-line="${esc(pos)}" data-where="${where}"
                      style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #2b2c30;">
                     <span style="color:#eee;min-width:120px;"><b class="fcc-cr-line-head">${where}</b> used</span>
-                    <div class="input-group input-group-sm" style="width:120px;flex:none;">
+                    <div class="input-group input-group-sm" style="width:7.5rem;flex:none;">
                         <input type="number" class="fcc-cr-pgrams fcc-weight-box form-control bg-dark text-white border-secondary"
                                data-line="${esc(pos)}" value="${fmtG(usage[pos])}" step="0.01" min="0"
                                autocomplete="off" style="font-size:1.05rem;" />
@@ -1004,7 +1004,7 @@
                 <div class="fcc-cr-unline" data-pos="${esc(pos)}" data-line="${esc(line)}" data-where="${where}"
                      style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #2b2c30;">
                     <span style="color:#eee;min-width:120px;"><b class="fcc-cr-line-head">${where}</b> used</span>
-                    <div class="input-group input-group-sm" style="width:120px;flex:none;">
+                    <div class="input-group input-group-sm" style="width:7.5rem;flex:none;">
                         <input type="number" class="fcc-cr-pgrams fcc-weight-box form-control bg-dark text-white border-secondary"
                                data-line="${esc(line)}" value="${fmtG(un[pos])}" step="0.01" min="0"
                                autocomplete="off" style="font-size:1.05rem;" />
@@ -1086,7 +1086,7 @@
                     ${why}
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <span style="color:#eee;min-width:120px;"><b class="fcc-cr-line-head">${where}</b> uncharged</span>
-                        <div class="input-group input-group-sm" style="width:120px;flex:none;">
+                        <div class="input-group input-group-sm" style="width:7.5rem;flex:none;">
                             <input type="number" class="fcc-cr-pgrams fcc-weight-box form-control bg-dark text-white border-secondary"
                                    data-line="${esc(line)}" value="${fmtG(boxValue)}" step="0.01" min="0"
                                    autocomplete="off" style="font-size:1.05rem;" />

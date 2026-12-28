@@ -222,7 +222,7 @@ def test_the_heads_werent_read_when_the_print_ended(swapped):
     p.sm.list_reads_fail = True
     p.during = lambda: setattr(p.sm, "list_reads_fail", False)
     p.tick("FINISHED", 1.0)
-    _asks(p, "FCC couldn't read which spools were on the heads when the print ended")
+    _asks(p, "FCC read no spool on the toolheads when the print ended")
 
 
 def test_a_head_changed_on_spoolmans_own_page(swapped):

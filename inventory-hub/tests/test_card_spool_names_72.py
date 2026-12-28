@@ -62,7 +62,6 @@ def test_an_archived_spool_is_named_too(swapped):
     p = swapped
     p.spool(42)["archived"] = True        # emptied and archived by hand since; not on the list
     p.spool(42)["used_weight"] = 1000.0
-    p.sm.gets.clear()
     _finish(p)
     assert p.card["spool_names"]["42"] == name("White")
 

@@ -6,13 +6,10 @@ from __future__ import annotations
 
 import pytest
 
-from print_queue_page_harness import BOOTSTRAP_STAND_IN, GLOBAL_CSS
 from test_card_spool_names_72 import unread  # noqa: F401
 from test_card_spool_names_72_js import (  # noqa: F401
-    FORMS, HEX, RED, SNOW, WHITE, _colors, another_at_the_end, draw, one, options, pytestmark, row, spools_in)
+    HEX, RED, SNOW, WHITE, _colors, another_at_the_end, draw, one, options, pytestmark, row, show, spools_in)
 from test_print_change_deduct_72 import INDX, _finish, _isolated, p, ran_out, swapped  # noqa: F401
-from test_print_change_look_72_js import STUBS
-from test_slow_scan_confirms_js import MODULES
 
 BLACK = "#243 Acme PETG (Black)"
 
@@ -152,16 +149,7 @@ def test_a_card_from_before_keeps_its_own_names_and_no_markup(another_at_the_end
 def test_the_box_for_another_spool_stays_on_a_phones_card(isolated_page, another_at_the_end, text):
     """"Another spool by #ID…" opens a box beside its list."""
     page = isolated_page
-    page.set_viewport_size({"width": 390, "height": 1300})
-    page.set_content(f"<!doctype html><html style='font-size:{16 * text}px'><head><meta charset='utf-8'><style>"
-                     f"{BOOTSTRAP_STAND_IN}{FORMS}</style></head><body><div id='toast-container'></div></body></html>")
-    page.add_style_tag(content=GLOBAL_CSS.read_text(encoding="utf-8"))
-    page.add_script_tag(content=STUBS)
-    for name in ("overlay_mount.js", "inv_core.js", "cancel_review.js"):
-        page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
-    page.evaluate("(card) => { window.__answers['/api/cancel_deduct/pending'] = { pending: [card] };"
-                  " window.openCancelReview(); }", another_at_the_end)
-    page.wait_for_selector(".fcc-cr-card")
+    show(page, another_at_the_end, 390, text)
     page.evaluate("document.querySelectorAll('.fcc-cr-pick').forEach((s) => {"
                   " s.value = 'other'; s.dispatchEvent(new Event('change', { bubbles: true })); })")
     boxes = page.evaluate("""() => {

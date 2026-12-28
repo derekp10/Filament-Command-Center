@@ -982,6 +982,18 @@ def test_a_pause_fcc_saw_after_that_stretch_is_a_place_again(printing):
     assert not printing.load(1, 88)["lost"]
 
 
+def test_a_printer_that_doesnt_answer_the_scan_may_have_stopped_since(run_out):
+    """It printed on from 42%, and stopped again a moment before the scan: its looks and the
+    move's own probe get no answer. The spool was cut at the pause it had left long ago."""
+    run_out.tick("PRINTING", 0.43)
+    run_out.tick("PRINTING", 0.87)
+    run_out.state = None
+    change = run_out.load(0, 229)
+    assert change["lost"]["progress"] == 0.87 and change["where"] == "printing"
+    run_out.answer(change, "came_off")
+    assert run_out.latch["swap_log"][0]["unplaced"] == "unseen"
+
+
 def test_one_missed_look_is_no_lost_contact(run_out):
     _lose(run_out, looks=2)
     change = run_out.load(0, 229)

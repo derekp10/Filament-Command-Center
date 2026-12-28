@@ -591,6 +591,16 @@ def test_one_weighed_before_it_went_back_on_owes_only_what_it_printed_after(back
     assert p.ledger["counted"] == 30.08
 
 
+def test_a_print_fcc_never_saw_go_on_went_on_after_the_scan_at_its_stop(back_on):
+    """Weighed at the stop and scanned back there; the print ends before FCC looks again. A card
+    opened for a weighing "after it went back on", which it wasn't."""
+    back_on.weigh(42, 60.0)
+    back_on.at("13:45").swap(42)
+    p = back_on.at("13:46").tick("FINISHED", 1.0)
+    assert p.card is None and (p.used(42), p.used(229)) == (round(940.0 + 26.28, 2), 37.92)
+    assert p.ledger["counted"] == 30.08
+
+
 # =========================================================================== #
 # What still asks, and why                                                    #
 # =========================================================================== #
@@ -907,6 +917,199 @@ def test_a_bug_in_the_plan_asks_and_never_charges(swapped, monkeypatch):
 
 
 # =========================================================================== #
+# What FCC couldn't see                                                       #
+# =========================================================================== #
+
+def _blind(p, *clocks):
+    """The INDX doesn't answer FCC's looks at these times."""
+    p.state = None
+    for clock in clocks:
+        p.at(clock).tick()
+
+
+def _down(p, back, printer_state, progress, meanwhile=None):
+    """FCC is down till `back`, and finds the INDX in that state."""
+    saved, at = json.loads(json.dumps(print_monitor._PRINT_TRACKER[INDX])), p.now
+    print_monitor._PRINT_TRACKER.clear()
+    if meanwhile:
+        meanwhile()
+    p.at(back)
+    p.state, p.progress = printer_state, progress
+    with patch.object(print_monitor, "_LATCH_SAVED_AT", at):
+        print_monitor._recover_one_print_latch(INDX, saved, "http://fb")
+    return p.tick()
+
+
+def _stops_again_unseen(p, how, stop="PAUSED"):
+    """The print goes on from 42% and stops again at 70%, at 13:40, and FCC sees neither."""
+    if how == "restart":
+        return _down(p, "13:40", stop, 0.70)
+    _blind(p, *(f"13:{n}" for n in range(10, 10 + how)))
+    return p.at("13:40").tick(stop, 0.70)
+
+
+@pytest.mark.parametrize("stop", ["PAUSED", "ATTENTION"])
+def test_a_stop_whose_first_look_read_no_job_is_one_stop(p, stop):
+    """The percent of the stop before stood for this one's until a look read the job, so one the
+    INDX didn't answer in between made two of it, and a wrong scan put right a change of its own."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:39:50").tick("PRINTING", 0.70)
+    p.job_read = False
+    p.at("13:40").tick(stop, 0.70)
+    p.at("13:41").load(300)
+    p.job_read = True
+    _blind(p, "13:41:10")
+    p.at("13:41:20").tick(stop, 0.70)
+    p.at("13:41:30").swap(229)
+    p.at("13:43").tick("PRINTING", 0.70)
+    _finish(p)
+    assert p.card is None and (p.used(42), p.used(300), p.used(229)) == (1000.0, 5.0, 36.28), p.card
+
+
+@pytest.mark.parametrize("stop", ["PAUSED", "ATTENTION"])
+def test_a_change_noted_before_fcc_could_read_the_job_takes_the_stops_own_percent(p, stop):
+    """The last figure FCC had was from 42%, and #42 came off at 70%."""
+    p.tick("PRINTING", 0.42)
+    p.job_read = False
+    p.at("13:39:50").tick("PRINTING", 0.70).at("13:40").tick(stop, 0.70)
+    p.at("13:41").swap(229)
+    p.job_read = True
+    p.at("13:41:20").tick(stop, 0.70)
+    p.at("13:43").tick("PRINTING", 0.70)
+    _finish(p)
+    assert p.card is None and (p.used(42), p.used(229)) == (1000.0, 36.28), (p.card, p.used(42), p.used(229))
+
+
+@pytest.mark.parametrize("how", [1, 4, "restart"])
+@pytest.mark.parametrize("first,second", [("PAUSED", "PAUSED"), ("PAUSED", "ATTENTION"), ("ATTENTION", "ATTENTION")])
+def test_two_stops_fcc_didnt_see_the_print_between_are_two(p, how, first, second):
+    """#42 was weighed at the stop at 42% and put back, and it came off at the one at 70%. FCC took
+    the two for one, so the scale had counted all of it, and 27.92 g went to no spool."""
+    p.spool(42)["used_weight"] = 0.0
+    p.tick("PRINTING", 0.10).at("13:06").tick(first, 0.42)
+    p.at("13:08").weigh(42, 930.0)
+    _stops_again_unseen(p.at("13:09").tick(), how, second)
+    p.at("13:42").swap(229)
+    p.at("13:43").tick("PRINTING", 0.70)
+    _asks(_finish(p), "#42 was weighed on Quick-Weigh at 13:08, while FCC still had it on RCOI-5")
+
+
+@pytest.mark.parametrize("how", [1, 4, "restart"])
+def test_changes_at_two_such_stops_are_each_cut_at_their_own(p, how):
+    p.spool(42)["used_weight"] = 0.0
+    p.tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:07").weigh(229, 990.0)
+    p.at("13:08").swap(229)
+    _stops_again_unseen(p.at("13:09").tick(), how)
+    p.at("13:42").swap(300)
+    p.at("13:43").tick("PRINTING", 0.70)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.used(300), p.card, p.rest) == (30.08, 37.92, 31.28, None, None)
+
+
+@pytest.mark.parametrize("how", [1, 4, "restart"])
+def test_a_change_waiting_since_the_stop_before_is_no_wrong_scan(p, how):
+    """Nobody answered for #229 at 42%; at 70% #300 went on over it. One question stood for both,
+    and #300 was charged what #229 had printed."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:08").load(229)
+    _stops_again_unseen(p.at("13:09").tick(), how)
+    p.at("13:42").swap(300)
+    p.at("13:43").tick("PRINTING", 0.70)
+    _asks(_finish(p), "a change on RCOI-5 has no answer")
+
+
+def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
+    """The figure is the stop's own, so #42, zeroed there, had come off before that."""
+    ran_out.weigh(42, 0.0)
+    _blind(ran_out, "13:09", "13:10", "13:11", "13:12")
+    ran_out.at("13:13").tick("ATTENTION")
+    ran_out.swap(229)
+    ran_out.at("13:14").tick("PRINTING", 0.42)
+    p = _finish(ran_out)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 64.2, None, None)
+
+
+def test_a_figure_that_moves_while_fcc_looks_on_is_one_stop(p):
+    """After five minutes at some prompts the printer tells its place in the file instead."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").weigh(42, 0.0)
+    p.tick().at("13:10").tick().at("13:12").tick("ATTENTION", 0.45)
+    p.swap(229)
+    p.at("13:14").tick("PRINTING", 0.45)
+    p.figures[0.45] = {4: 32.0, 6: 33.0, 7: 9.9}
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 62.28, None, None)
+
+
+@pytest.mark.parametrize("before", ["idle", "another print"])
+@pytest.mark.parametrize("how", ["lost", "restart"])
+@pytest.mark.parametrize("sight,at", [("PRINTING", 0.30), ("ATTENTION", 0.42)])
+def test_a_print_fcc_first_saw_after_it_began_asks(p, monkeypatch, before, how, sight, at):
+    """It began at 13:05, and #42 was weighed at a stop at 20%; FCC first sees it at 13:30. #42 was
+    charged all of it up to 42%, on top. (One changed before that look was charged nothing.)"""
+    monkeypatch.setattr(print_monitor, "_dispatch_ambiguous_edge", lambda *a, **k: None)
+    p.spool(42)["used_weight"] = 0.0
+    p.job = JOB - 1
+    p.tick(*(("IDLE", 0.0) if before == "idle" else ("PRINTING", 0.50)))
+
+    def meanwhile():
+        p.job = JOB
+        p.at("13:20").weigh(42, 990.0)
+    if how == "restart":
+        _down(p, "13:30", sight, at, meanwhile)
+    else:
+        _blind(p, "13:02", "13:03", "13:04", "13:05")
+        meanwhile()
+        p.at("13:30").tick(sight, at)
+    p.at("13:36").tick("ATTENTION", 0.42)
+    p.at("13:38").swap(229)
+    p.at("13:39").tick("PRINTING", 0.42)
+    p = _finish(p)
+    assert p.card["asks_because"] == "FCC couldn't see the printer when this print started"
+    assert p.used(42) == 10.0 and p.used(229) == 10.0
+
+
+def test_a_spool_that_printed_on_a_head_thats_empty_at_the_end_too(ran_out):
+    """RCOI-7 was done, so its #243 went onto RCOI-5 where #42 ran out."""
+    ran_out.spool(243)["used_weight"] = 0.0
+    ran_out.swap(243)
+    ran_out.at("13:09").tick("PRINTING", 0.42)
+    _asks(_finish(ran_out), "#243 printed on RCOI-7 and RCOI-5")
+
+
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+def test_a_spool_weighed_on_a_head_that_never_changed_asks_too(swapped, end):
+    """#243 was weighed at a pause and put back on RCOI-7. RCOI-5's change was answered, so no card
+    opened, and it was charged all its grams on top. (A print with no change at all still does
+    that: Feature-Buglist.md.)"""
+    p = swapped.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").weigh(243, 850.0)
+    p.at("13:43").tick("PRINTING", 0.70)
+    why = "#243 was weighed on Quick-Weigh at 13:41, while FCC had it on RCOI-7"
+    if end == "finished":
+        _asks(_finish(p), why)
+    else:
+        p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+        p.at("14:00").tick("STOPPED", 0.70)
+        (row,) = [r for r in p.card["spools"] if r["sid"] == 243]
+        assert row["weighed"]["during"] and row["weighed"]["words"] == why and row["prefill"] == row["grams"]
+
+
+@pytest.mark.parametrize("missed", [0, 1])
+def test_a_print_fcc_saw_begin_is_no_such_print(p, missed):
+    p.at("12:59").tick("IDLE", 0.0)
+    _blind(p, *["12:59:10"] * missed)
+    p.at("12:59:20").tick("PRINTING", 0.0)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None)
+
+
+# =========================================================================== #
 # What isn't charged after all                                                #
 # =========================================================================== #
 
@@ -981,6 +1184,25 @@ def test_a_write_spoolman_refuses_waits_on_the_card(swapped):
     assert (row["sid"], row["grams"], row["unconfirmed_write"]) == (42, 30.08, True)
     assert p.rest["unresolved_usage"] == {}
     assert p.said("❌")[0].startswith(f"❌ {INDX} RCOI-5: failed to auto-deduct from {WHITE}: ")
+    (line,) = p.said("wasn't deducted")       # its row names its spool: nothing to pick
+    assert _shown(line).endswith(f"Spoolman didn't confirm {WHITE}'s write on RCOI-5) — Apply it again in "
+                                 "🛑 Review, or Discard."), line
+
+
+def test_two_writes_refused_beside_a_line_with_no_spool_say_what_to_do(swapped):
+    p = swapped
+    p.sm.script("PATCH", "/api/v1/spool/42", (500, {"message": "nope"}))
+    p.sm.script("PATCH", "/api/v1/spool/231", (500, {"message": "nope"}))
+    _finish(p)
+    assert len(p.rest["spools"]) == 2
+    assert _shown(p.said("wasn't deducted")[0]).endswith(" — Apply them again in 🛑 Review, or Discard.")
+
+
+def test_a_line_with_no_spool_is_still_a_pick(short):
+    short.sm.script("PATCH", "/api/v1/spool/231", (500, {"message": "nope"}))
+    p = _finish(short)
+    assert len(p.rest["spools"]) == 1 and p.rest["unresolved_usage"]
+    assert p.said("wasn't deducted")[0].endswith(" — pick the spool that took it in 🛑 Review, or Discard.")
 
 
 def test_a_spool_fcc_cant_read_at_the_charge_gets_its_own_row(swapped, monkeypatch):
@@ -999,21 +1221,36 @@ def test_a_spool_fcc_cant_read_at_the_charge_gets_its_own_row(swapped, monkeypat
     assert "FCC couldn't read #42 Acme PETG (White) from Spoolman" in _shown(line), line
 
 
-def test_a_raise_mid_charge_is_never_retried(swapped, monkeypatch):
-    real = print_deduct._charge_part
+class _Killed(BaseException):
+    """FCC's process, stopped."""
 
-    def _boom(printer, part, *a):
+
+@pytest.mark.parametrize("how", ["a bug", "FCC stopped"])
+def test_a_charge_cut_off_midway_is_never_retried_and_says_what_it_charged(swapped, monkeypatch, how):
+    """#42 had its share when the charge broke off. The line named no spool, so a person couldn't
+    tell which to weigh, and no card had opened."""
+    monkeypatch.setattr(print_monitor, "_ABANDONED_COMPLETIONS", set())
+    p, real = swapped, print_deduct._charge_part
+
+    def _breaks(printer, part, *a):
         if part["sid"] == 229:
-            raise RuntimeError("boom (test)")
+            raise RuntimeError("boom (test)") if how == "a bug" else _Killed()
         return real(printer, part, *a)
-    monkeypatch.setattr(print_deduct, "_charge_part", _boom)
-    with pytest.raises(print_deduct.CompletionMayHaveCharged):
-        print_deduct.deduct_completed_print(
-            INDX, FILE, JOB, start_spools={"4": 42, "6": 243, "7": 231},
-            swap_log=print_monitor._PRINT_TRACKER[INDX]["swap_log"],
-            end_heads={"heads": print_deduct._capture_print_heads(INDX, "http://fb"), "source": "print_end",
-                       "at_s": swapped.now})
-    assert swapped.used(42) == 992.28 and swapped.used(229) == 10.0
+    monkeypatch.setattr(print_deduct, "_charge_part", _breaks)
+    p.at("15:00").tick("PRINTING", 0.99)
+    if how == "a bug":
+        p.tick("FINISHED", 1.0)
+    else:
+        with pytest.raises(_Killed):
+            p.tick("FINISHED", 1.0)
+        monkeypatch.setattr(print_deduct, "_charge_part", real)
+        print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    assert (p.used(42), p.used(229), p.used(243), p.used(231)) == (992.28, 10.0, 100.0, 100.0)
+    (line,) = [m for c, m, _hex in p.log if c == "ERROR"]
+    assert _shown(line).endswith(
+        f"charg{'ed' if how == 'a bug' else 'ing the spools (FCC restarted, or a write failed'}). {WHITE} was "
+        f"charged 30.1g; {SNOW}, #231 Acme PETG (Gray) and #243 Acme PETG (Black) weren't charged: weigh the "
+        "ones this print used."), line
 
 
 # =========================================================================== #
@@ -1054,6 +1291,7 @@ def test_the_start_of_the_print_is_kept_for_the_change(p):
     p.swap(229)
     (ev,) = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
     assert print_monitor._PRINT_TRACKER[INDX]["start_at"] == began == ev["print_at"]
+    p.at("15:59").tick("PRINTING", 0.99)
     p.job = 1143
     p.at("16:00").tick("PRINTING", 0.01)
     assert print_monitor._PRINT_TRACKER[INDX]["start_at"] == p.now
