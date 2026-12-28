@@ -94,7 +94,12 @@ class Print:
         self.downloads = 0
         self.during = None              # called once inside the download
         self.now = time.time()
+        # Every way FCC asks for the time: a card's "read at" words came from the PC's own clock,
+        # and a test's outcome hung on the time of day it ran at.
+        localtime, strftime = time.localtime, time.strftime
         monkeypatch.setattr(time, "time", lambda: self.now)
+        monkeypatch.setattr(time, "localtime", lambda t=None: localtime(self.now if t is None else t))
+        monkeypatch.setattr(time, "strftime", lambda how, t=None: strftime(how, localtime(self.now) if t is None else t))
         monkeypatch.setattr(state, "add_log_entry",
                             lambda msg, category="INFO", color_hex=None, meta=None:
                             self.log.append((category, msg, color_hex)))
