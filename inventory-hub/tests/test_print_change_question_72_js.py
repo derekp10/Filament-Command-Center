@@ -54,6 +54,12 @@ const question = () => (window._fccOpenMoveQuestions || []).some(q => q.element 
 const scan = async (sid) => { state.heldSpools = [{ id: sid, display: `#${sid} Acme PETG (White)`, color: 'ffffff' }];
   window.processScan('LOC:LR-MDB-1:SLOT:1', 'barcode'); await __settle(1200); };
 const answers = () => posts('/api/print_change').map(b => b.answer);
+// A wait lasts until every request sent has its answer, and a moment more: on a busy PC the
+// question was looked for before the scan's answer was in.
+let out = 0; const fetch0 = window.fetch, settle0 = globalThis.__settle;
+window.fetch = (u, o) => { out += 1; return fetch0(u, o).finally(() => { out -= 1; }); };
+globalThis.__settle = async (ms) => { await settle0(ms);
+  for (let i = 0; out && i < 600; i++) { await settle0(50); if (!out) await settle0(300); } };
 await look('PRINTING', 0.40);
 await look('ATTENTION', 0.42);
 """
@@ -238,7 +244,7 @@ def _change(key="k1", **over):
     """A change as print_monitor hands it to the page."""
     c = {"key": key, "printer": "XL", "job_id": 1142, "position": 0, "toolhead": "HEAD-1", "from_sid": 42,
          "to_sid": 229, "progress": 0.42, "reached": 0.42, "printing": False, "where": "pause", "runout": True,
-         "lost": None, "weighed": False, "review": True,
+         "lost": None, "weighed": False, "review": True, "since": None,
          "spools": {"42": {"id": 42, "name": "Acme PETG (White)", "display": "#42 [Legacy: 7] Acme PETG (White)",
                            "color": "ffffff", "color_direction": "longitudinal", "grams": 38.0},
                     "229": {"id": 229, "name": "Acme PETG (Black)", "display": "#229 Acme PETG (Black)",
@@ -271,6 +277,10 @@ def _ask(tmp_path, body, modules=None):
      "XL is printing (~47% of job 1142), and was last paused at ~42%.",
      "Did #42 Acme PETG (White) come off at that pause?", "#42 Acme PETG (White) came off at that pause",
      "Scan: it came off at that pause", "#ff8800"),
+    ({"printing": True, "where": "pause", "reached": 0.43},
+     "XL is printing (~43% of job 1142), and was last paused at ~42%.",
+     "Did #42 Acme PETG (White) come off at that pause?", "#42 Acme PETG (White) came off at that pause",
+     "Scan: it came off at that pause", "#ff8800"),
     ({"where": "pause", "lost": {"progress": 0.30, "seen": "14:02", "back": None}},
      "FCC can't see XL: it last saw job 1142 at ~30% (14:02).",
      "Did #42 Acme PETG (White) come off during this print?", "#42 Acme PETG (White) came off during this print",
@@ -279,7 +289,7 @@ def _ask(tmp_path, body, modules=None):
      "XL is printing (~55% of job 1142), and FCC couldn't see it from ~30% (14:02) to 14:20.",
      "Did #42 Acme PETG (White) come off during this print?", "#42 Acme PETG (White) came off during this print",
      "Scan: it came off during this print", "#ff8800"),
-], ids=["at a pause", "while it prints", "printing again", "out of sight", "seen again"])
+], ids=["at a pause", "while it prints", "printing again", "it went on as it was asked", "out of sight", "seen again"])
 def test_the_words_name_the_point_fcc_means(tmp_path, over, now, asks, yes, caption, border):
     res = _ask(tmp_path, f"""
 await ask({{ print_changes: [{json.dumps(_change(**over))}] }});
@@ -359,6 +369,41 @@ return {{ held, after: asked() }};
     assert res["held"] == 0 and res["after"] == 1, res
 
 
+def test_a_heads_second_change_says_from_where_fcc_had_it_wrong(tmp_path):
+    """#42 → #229 at 30% was answered, so "all along" would promise #300 what #42 printed."""
+    res = _ask(tmp_path, f"""
+await ask({{ print_changes: [{json.dumps(_change(from_sid=229, to_sid=300, since=0.304, spools={"229": _change()["spools"]["229"], "300": dict(_change()["spools"]["42"], id=300)}))}] }});
+return {{ store: part(html().pop(), 'fcc-apc-store') }};
+""")
+    assert res["store"] == "FCC had it wrong: #300 Acme PETG (White) has been on it since ~30%"
+
+
+@pytest.mark.parametrize("weigh,overlay,no", [
+    ("window.askRefillPlace(57, { place: 'HEAD-1', room: '', held_by: [] })", "fcc-refill-place", "#fcc-refill-leave"),
+    ("window.showArchiveEmptyWeightPrompt(57, 7)", "fcc-archive-empty-overlay", "#fcc-archive-later")],
+    ids=["where a refilled spool goes", "the empty spool's weight"])
+def test_a_weigh_question_waits_for_its_answer(tmp_path, weigh, overlay, no):
+    """It opened behind this one, unseen, and took the next scan: a place's label moved the spool
+    there. The second press of a double Enter on this one's answer isn't the next one's either."""
+    res = _ask(tmp_path, f"""
+const extra = window.__extra;
+window.__extra = (url) => (/filament_details/.test(url) ? {{ body: {{ id: 7, name: 'Blue', material: 'PLA', spool_weight: null, vendor: {{ id: 3, name: 'Acme' }} }} }} : extra(url));
+const up = () => __rec.overlays.filter((o) => o.id === '{overlay}' && !o.closed).length;
+await ask({{ print_changes: [{json.dumps(_change())}] }});
+{weigh}; await __settle(700);
+const behind = up();
+delete window.fccQuestionArmMs;
+await click('.fcc-apc-no'); await __settle(450);
+const opened = up();
+const leave = () => {{ const b = lastMount().el.querySelector('{no}'); b.onclick({{ type: 'click', detail: 0, preventDefault() {{}}, stopPropagation() {{}} }}); }};
+leave(); await __settle(60);
+const second = up();
+await __settle(700); leave(); await __settle(60);
+return {{ behind, opened, second, later: up() }};
+""", ["inv_core.js", "ui_builder.js", "inv_details.js"])
+    assert res == {"behind": 0, "opened": 1, "second": 1, "later": 0, "unhandled": []}, res
+
+
 def test_with_no_review_to_come_none_is_promised(tmp_path):
     """Print files aren't downloaded there (dev): no review will ask."""
     res = _ask(tmp_path, f"""
@@ -368,21 +413,63 @@ window.__told = {{ status: 502, body: {{}} }};
 await click('.fcc-apc-yes'); await __settle(200);
 return {{ hint, toast: toasts().pop() }};
 """)
-    assert res["hint"] == "Enter or Esc leaves it unanswered"
+    assert res["hint"] == "Enter or Esc leaves it unanswered" and "HTTP 502" in res["toast"]["msg"], res
     assert "review" not in res["toast"]["msg"], res["toast"]
 
 
-def test_an_answer_fcc_never_answered_is_not_called_lost(tmp_path):
+@pytest.mark.parametrize("answer,said", [
+    ("no answer", "FCC didn't answer"),
+    ({"status": 502, "body": {}}, "FCC answered with an error (HTTP 502)"),
+    ({"status": 200, "body": {}}, "FCC's answer couldn't be read"),
+], ids=["none", "an error", "no words in it"])
+def test_an_answer_that_says_nothing_is_not_called_lost(tmp_path, answer, said):
+    """It may have landed all the same, so FCC says it can't tell, and what it was answered."""
     res = _ask(tmp_path, f"""
 await ask({{ print_changes: [{json.dumps(_change())}] }});
-window.__told = {{ status: 502, body: {{}} }};
+const answer = {json.dumps(answer)}, fetch0 = window.fetch;
+if (answer === 'no answer') window.fetch = (u, o) => (u === '/api/print_change' ? Promise.reject(new Error('timed out')) : fetch0(u, o));
+else window.__told = answer;
 await click('.fcc-apc-yes'); await __settle(200);
 return {{ toast: toasts().pop(), log: posts('/api/log_event').map(b => b.msg) }};
 """)
-    said = ("⚠️ FCC didn't answer, so it can't say whether your answer about HEAD-1 was recorded. If it wasn't, the "
-            "print's review asks when the print ends.")
-    assert res["toast"] == {"msg": said, "type": "error"}
+    assert res["toast"] == {"msg": f"⚠️ {said}, so it can't say whether your answer about HEAD-1 was recorded. If it "
+                                   "wasn't, the print's review asks when the print ends.", "type": "error"}
     assert any("can&#39;t say whether your answer about HEAD-1 was recorded" in m for m in res["log"]), res["log"]
+
+
+def test_a_head_that_changed_again_before_it_was_asked_about_is_asked_once(tmp_path):
+    """Two spools picked onto one toolhead in one picker loop, the second to put the first right:
+    FCC waits for the second's answer alone, and refused any to a question about the first."""
+    other = _change("c", toolhead="HEAD-2")
+    res = _ask(tmp_path, f"""
+let on = true; window.fccPlacingSpools = () => on;
+await ask({{ print_changes: [{json.dumps(_change("a"))}] }});
+await ask({{ print_changes: [{json.dumps(other)}] }});
+await ask({{ print_changes: [{json.dumps(_change("b", to_sid=300, spools={"42": _change()["spools"]["42"], "300": dict(_change()["spools"]["229"], id=300)}))}] }});
+on = false; await __settle(500);
+const first = part(html().pop(), 'fcc-apc-title'); await click('.fcc-apc-no'); await __settle(500);
+const second = part(html().pop(), 'fcc-apc-msg'); await click('.fcc-apc-no'); await __settle(500);
+return {{ first, second, keys: posts('/api/print_change').map(b => b.key), left: upNow() }};
+""")
+    assert res["keys"] == ["c", "b"] and res["left"] == 0, res
+    assert res["first"] == "🔁 HEAD-2 changed mid-print" and "and #300 Acme PETG (Black) is on it now" in res["second"], res
+
+
+def test_the_page_says_while_that_question_waits_or_is_up(tmp_path):
+    """window.fccPrintChangeWaits: a weigh question (inv_details.js) stays behind it, and behind
+    its answer, whose words come first."""
+    res = _ask(tmp_path, f"""
+const seen = [window.fccPrintChangeWaits()];
+let on = true; window.fccPlacingSpools = () => on;
+await ask({{ print_changes: [{json.dumps(_change())}] }}); seen.push(window.fccPrintChangeWaits());
+on = false; await __settle(500); seen.push(window.fccPrintChangeWaits());
+let answer; const fetch0 = window.fetch;
+window.fetch = (u, o) => (u === '/api/print_change' ? new Promise((r) => {{ answer = () => r(fetch0(u, o)); }}) : fetch0(u, o));
+await click('.fcc-apc-no'); seen.push(window.fccPrintChangeWaits());
+answer(); await __settle(100); seen.push(window.fccPrintChangeWaits());
+return {{ seen }};
+""")
+    assert res["seen"] == [False, True, True, True, False], res
 
 
 def test_a_name_from_spoolman_is_only_text(tmp_path):

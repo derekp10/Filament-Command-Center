@@ -26,9 +26,11 @@ window.fetch = (url, opts) => {
     const key = Object.keys(window.__answers).find((k) => u.startsWith(k));
     let a = key ? window.__answers[key] : {};
     if (typeof a === 'function') a = a(body);
-    const text = JSON.stringify(a);
-    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(text)), text: () => Promise.resolve(text) });
+    return Promise.resolve(a).then((said) => { const text = JSON.stringify(said);
+        return { ok: true, status: 200, json: () => Promise.resolve(JSON.parse(text)), text: () => Promise.resolve(text) }; });
 };
+// The page's clock, which a test can move on: __T milliseconds ahead of the real one.
+(() => { const now = Date.now.bind(Date); window.__T = 0; Date.now = () => now() + window.__T; })();
 window.__si = window.setInterval; window.setInterval = () => 0;
 """
 Q = "#fcc-print-change-question"
@@ -66,6 +68,11 @@ def apage(isolated_page):
 def _ask(page, *changes):
     page.evaluate("(cs) => { window.askPrintChange({ print_changes: cs }); }", list(changes) or [_change()])
     page.wait_for_selector(Q)
+
+
+def _later(page, ms=750):
+    """The page's clock moved on: past a double click's time, for which only a scan answers it."""
+    page.evaluate("(ms) => { window.__T += ms; }", ms)
 
 
 def _answers(page):
@@ -130,24 +137,176 @@ def test_the_keyboard_opens_on_not_sure_and_walks_the_three_answers(apage):
                     ("fcc-apc-store", "Enter says FCC had it wrong · Esc leaves it for the print's review"),
                     ("fcc-apc-no", "Enter or Esc leaves it for the print's review")], seen
     apage.keyboard.press("ArrowRight")
+    _later(apage)
     apage.keyboard.press("Enter")
     apage.wait_for_selector(Q, state="detached")
     assert _answers(apage) == ["came_off"]
 
 
-@pytest.mark.parametrize("sel,at_once", [(".fcc-apc-yes", False), (".fcc-apc-store", False), (".fcc-apc-no", True)])
-def test_the_second_click_of_the_move_answers_nothing(apage, sel, at_once):
-    """The button that made the move can lie under the question's own: its second click, inside
-    700 ms, records nothing. Not sure, which records nothing, takes it."""
-    apage.evaluate("() => { const base = Date.now(); window.__T = 0; Date.now = () => base + window.__T; }")
+@pytest.mark.parametrize("sel,says", [(".fcc-apc-yes", "came_off"), (".fcc-apc-store", "out_of_date"), (".fcc-apc-no", "not_sure")])
+def test_the_second_click_of_the_move_answers_nothing(apage, sel, says):
+    """The tile that made the move can lie under one of the question's buttons: its second click,
+    inside 700 ms, answers nothing, Not sure included (the question can't be asked again)."""
+    apage.evaluate("() => { const at = Date.now(); window.__T = 0; Date.now = () => at + window.__T; }")
     _ask(apage)
-    apage.locator(f"{Q} {sel}").click()
-    assert (_answers(apage) == ["not_sure"]) if at_once else (_answers(apage) == [] and apage.locator(Q).count() == 1)
-    if not at_once:
-        apage.evaluate("() => { window.__T = 750; }")
+    for _ in range(2):
         apage.locator(f"{Q} {sel}").click()
-        apage.wait_for_selector(Q, state="detached")
-        assert _answers(apage) == [{".fcc-apc-yes": "came_off", ".fcc-apc-store": "out_of_date"}[sel]]
+    assert _answers(apage) == [] and apage.locator(Q).count() == 1
+    _later(apage)
+    apage.locator(f"{Q} {sel}").click()
+    apage.wait_for_selector(Q, state="detached")
+    assert _answers(apage) == [says]
+
+
+@pytest.mark.parametrize("key,sel", [("Enter", ".fcc-apc-no"), ("Enter", ".fcc-apc-yes"), ("Escape", ".fcc-apc-no"),
+                                     (" ", ".fcc-apc-no")])
+def test_a_key_meant_for_what_it_opened_over_answers_nothing(apage, key, sel):
+    """The Enter that ends a number typed as it opened, the second of a double Enter on the move's
+    own confirm, or a double Escape: "Not sure" was said unread. A scan, which nobody presses
+    twice by accident, still answers it at once."""
+    apage.evaluate("() => { const at = Date.now(); window.__T = 0; Date.now = () => at + window.__T; }")
+    _ask(apage)
+    apage.locator(f"{Q} {sel}").focus()
+    apage.keyboard.press(key)
+    assert _answers(apage) == [] and apage.locator(Q).count() == 1
+    apage.evaluate("() => processScan('CMD:CANCEL', 'barcode')")
+    apage.wait_for_selector(Q, state="detached")
+    assert _answers(apage) == ["not_sure"]
+
+
+def test_an_escape_held_down_answers_nothing(apage):
+    """It closed the window the question opened over: its repeats never answer it."""
+    _ask(apage)
+    apage.keyboard.down("Escape")
+    _later(apage)
+    apage.keyboard.down("Escape")
+    apage.keyboard.down("Escape")
+    assert _answers(apage) == [] and apage.locator(Q).count() == 1
+    apage.keyboard.up("Escape")
+    apage.keyboard.press("Escape")
+    apage.wait_for_selector(Q, state="detached")
+    assert _answers(apage) == ["not_sure"]
+
+
+BOX = """([cls, was]) => { const d = document.createElement('div');
+    d.innerHTML = '<input id="under" type="text"><button type="button" id="under-btn">Go</button>';
+    document.body.appendChild(d);
+    window.__pressed = 0; document.getElementById('under-btn').onclick = () => { window.__pressed += 1; };
+    const el = document.getElementById(was || 'under'); if (cls) el.className = cls; el.focus(); }"""
+TYPED = "() => document.getElementById('under').value"
+FOCUS = "() => document.activeElement.id || document.activeElement.tagName"
+
+
+@pytest.mark.parametrize("by", ["a click", "Enter", "Escape", "its code", "the printing question"])
+def test_the_keyboard_goes_back_to_the_box_it_was_in(apage, by):
+    """A slot scanned with the cursor in a weight's box, at a run-out: after the answer the page had
+    the keyboard, and the weight typed next went out as a scan."""
+    apage.evaluate(BOX, ["", ""])
+    if by == "the printing question":        # the older yes / no: the same way, since it is the same window
+        apage.evaluate("""() => window.confirmActivePrint({ activePrint: { printer_name: 'XL', state: 'PRINTING', toolhead: 'XL-1' },
+            onConfirm() {}, onCancel() {} })""")
+        apage.wait_for_selector(".fcc-apc-no")
+        apage.keyboard.press("Escape")
+    else:
+        _ask(apage)
+        _later(apage)
+        if by == "a click":
+            apage.locator(Q + " .fcc-apc-no").click()
+        elif by == "its code":
+            apage.evaluate("() => processScan('CMD:CANCEL', 'barcode')")
+        else:
+            apage.keyboard.press(by)
+    apage.wait_for_function("() => !document.querySelector('.fcc-apc-panel')")
+    assert apage.evaluate(FOCUS) == "under"
+    apage.keyboard.type("812")
+    assert apage.evaluate(TYPED) == "812"
+
+
+def test_the_keyboard_goes_back_to_a_prompt_that_was_still_opening(apage):
+    """The same save's own prompt (its label is out of date), opened as the question is queued: its
+    button gets the keyboard a tick after the question is on the page."""
+    apage.evaluate("""(c) => { window.askPrintChange({ print_changes: [c] });
+        window.mountOverlay({ id: 'label-prompt', content: '<button type="button" id="queue">Queue it</button>',
+            initialFocus: '#queue' }); }""", _change())
+    apage.wait_for_selector(Q)
+    apage.wait_for_timeout(100)
+    top = apage.evaluate("() => window.isTopOverlay(document.querySelector('#fcc-print-change-question'))")
+    assert top and "fcc-apc-no" in apage.evaluate("() => document.activeElement.className")
+    _later(apage)
+    apage.keyboard.press("Escape")
+    apage.wait_for_selector(Q, state="detached")
+    assert apage.evaluate(FOCUS) == "queue"
+
+
+def test_the_key_that_answered_it_presses_nothing_under_it(apage):
+    """The button that made the move has the keyboard again: a double Enter's second press isn't its."""
+    apage.evaluate(BOX, ["", "under-btn"])
+    _ask(apage)
+    _later(apage)
+    apage.keyboard.press("Enter")
+    apage.wait_for_selector(Q, state="detached")
+    apage.keyboard.press("Enter")
+    assert (apage.evaluate(FOCUS), apage.evaluate("() => window.__pressed"), _answers(apage)) == ("under-btn", 0, ["not_sure"])
+    _later(apage)
+    apage.keyboard.press("Enter")
+    assert apage.evaluate("() => window.__pressed") == 1
+
+
+def test_it_never_opens_into_what_is_being_typed(apage):
+    """A number typed by hand into the Location Manager's box, or a slow scanner's label: the
+    question cut it in two, one half in the box and the other refused as a scan."""
+    apage.evaluate(BOX, ["", ""])
+    apage.keyboard.type("30")
+    apage.evaluate("(c) => { window.askPrintChange({ print_changes: [c] }); }", _change())
+    for part in "1 of LR":
+        apage.wait_for_timeout(350)
+        apage.keyboard.type(part)
+    assert apage.locator(Q).count() == 0 and apage.evaluate(TYPED) == "301 of LR"
+    _later(apage, 1200)
+    apage.wait_for_selector(Q)
+    assert apage.evaluate(TYPED) == "301 of LR"
+
+
+@pytest.mark.parametrize("how", ["saved", "left there"])
+def test_it_waits_for_a_reading_typed_into_a_weight_box(apage, how):
+    """81 stayed in the box of 812, and the next Enter saved it. A number left standing in a box
+    holds the question up twenty seconds, not for good."""
+    apage.evaluate(BOX, ["fcc-weight-box", ""])
+    apage.keyboard.type("81")
+    apage.evaluate("(c) => { window.askPrintChange({ print_changes: [c] }); }", _change())
+    _later(apage, 6000)                      # looking at the scale
+    apage.wait_for_timeout(600)
+    assert apage.locator(Q).count() == 0
+    apage.keyboard.type("2")
+    assert apage.evaluate(TYPED) == "812"
+    if how == "saved":
+        apage.evaluate("() => { document.getElementById('under').value = ''; }")
+        _later(apage, 1200)
+    else:
+        _later(apage, 20000)
+    apage.wait_for_selector(Q)
+
+
+def test_what_fcc_says_of_an_answer_is_read_before_the_next_question(apage):
+    """Two spools onto two toolheads: the first answer's refusal ran out its seven seconds behind
+    the second question, unread."""
+    apage.evaluate("""() => { window.__answers['/api/print_change'] = (b) => (b.key !== 'a' ? { success: true, msg: 'x', short: 'HEAD-2: noted.' }
+        : new Promise((r) => { window.__refuse = () => r({ success: false, why: 'ended', msg: 'Job 1142 ended before your answer.' }); })); }""")
+    _ask(apage, _change("a"), _change("b", toolhead="HEAD-2"))
+    _later(apage)
+    apage.keyboard.press("ArrowRight")
+    apage.keyboard.press("Enter")
+    apage.wait_for_selector(Q, state="detached")
+    apage.wait_for_timeout(700)
+    assert apage.locator(Q).count() == 0, "the next question opened before FCC answered the first"
+    apage.evaluate("() => window.__refuse()")
+    apage.wait_for_selector(Q)
+    assert apage.evaluate(TOASTS) == []      # it waits with the rest
+    _later(apage)
+    apage.keyboard.press("Escape")
+    apage.wait_for_function("() => document.querySelectorAll('#toast-container .toast-msg').length === 2")
+    assert apage.evaluate(TOASTS) == ["⚠️ Job 1142 ended before your answer.", "🔁 HEAD-2: noted."]
+    assert apage.evaluate("() => Array.from(document.querySelectorAll('#toast-container .toast-msg')).map((t) => t._fccSaid[2])") == [7000, 4000]
 
 
 TOASTS = """() => Array.from(document.querySelectorAll('#toast-container .toast-msg'))
@@ -161,7 +320,7 @@ def test_the_moves_toasts_wait_for_the_answer(apage):
         showToast('⚠️ #42 is still in DRYBOX-1', 'warning', 7000); }""")
     _ask(apage)
     assert apage.evaluate(TOASTS) == []
-    apage.wait_for_timeout(600)
+    _later(apage)
     apage.keyboard.press("Enter")
     apage.wait_for_function("() => document.querySelectorAll('#toast-container .toast-msg').length === 3")
     assert apage.evaluate(TOASTS) == ["✅ Loaded #229 Acme PETG (White) into DRYBOX-1:1", "⚠️ #42 is still in DRYBOX-1",
@@ -174,9 +333,11 @@ def test_the_moves_toasts_wait_for_the_answer(apage):
 def test_two_changes_say_the_toasts_once(apage):
     apage.evaluate("() => showToast('✅ Loaded #229 into DRYBOX-1:1', 'success', 4000)")
     _ask(apage, _change("a"), _change("b", toolhead="HEAD-2"))
+    _later(apage)
     apage.keyboard.press("Escape")
     apage.wait_for_function("(q) => (document.querySelector(q + ' .fcc-apc-title') || {}).textContent === '🔁 HEAD-2 changed mid-print'", arg=Q)
     assert apage.evaluate(TOASTS) == []
+    _later(apage)
     apage.keyboard.press("Escape")
     apage.wait_for_function("() => document.querySelectorAll('#toast-container .toast-msg').length === 3")
     said = apage.evaluate(TOASTS)
@@ -202,6 +363,7 @@ def test_its_help_opens_and_answers_nothing(apage):
     assert "HEAD-1's grams between the two there" in help_view.inner_text()
     apage.keyboard.press("Escape")
     help_view.wait_for(state="hidden")
+    _later(apage)
     assert apage.locator(Q).count() == 1 and _answers(apage) == []
     apage.keyboard.press("Escape")
     apage.wait_for_selector(Q, state="detached")

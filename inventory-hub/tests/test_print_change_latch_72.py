@@ -273,6 +273,37 @@ def test_an_older_run_outs_marks_never_make_a_pause_a_run_out(run_out):
     assert run_out.said("parked at ATTENTION during job 1142 at ~80.0%")
 
 
+def test_the_page_hears_from_where_fcc_would_have_it_wrong(run_out):
+    """None: since the start. After an answered swap, since that; and a spool that was on before
+    it was on all along, since the swap never happened."""
+    first = run_out.load(0, 229)
+    assert first["since"] is None
+    run_out.answer(first, "came_off")
+    run_out.tick("PRINTING", 0.50)
+    run_out.tick("PAUSED", 0.70)
+    second = run_out.load(0, 300)
+    assert second["since"] == 0.42
+    # What the question said is what the answer records.
+    short = run_out.answer(second, "out_of_date")["short"]
+    assert short == "XL-1: #300 has been on it since ~42% of job 1142 (FCC had #229)."
+    run_out.tick("PRINTING", 0.70)
+    run_out.tick("PAUSED", 0.90)
+    back = run_out.load(0, 42)
+    assert back["since"] is None
+    assert run_out.answer(back, "out_of_date")["short"] == "XL-1: #42 was on it all along in job 1142 (FCC had #300)."
+    assert run_out.swaps == [] and run_out.latch["start_spools"] == {"0": 42, "1": 57}
+
+
+def test_a_swap_the_resume_recorded_of_a_change_is_no_change_before_it(run_out):
+    """Scanned at the pause, and answered after the print went on."""
+    run_out.during_read = None
+    change = run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.47)
+    assert len(run_out.swaps) == 1 and change["since"] is None
+    late = run_out.load(0, 300)
+    assert late["since"] is None and late["from_sid"] == 42
+
+
 def test_a_second_change_at_a_run_out_is_no_second_run_out(run_out):
     """#229 went on and off again at the prompt: the filament in the path was #42's alone."""
     run_out.answer(run_out.load(0, 229), "came_off")

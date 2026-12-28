@@ -251,7 +251,7 @@
         lines: [
             'You put a spool on a toolhead while its printer is in the middle of a print, and FCC had another spool down for that print. The move is done: FCC asks what the change means for what the print is charged.',
             '#42 came off here: #42 printed up to this point (it ran out, or you swapped it), and #57 prints from here on. FCC splits HEAD-1\'s grams between the two there.',
-            'FCC had it wrong: #57 was on HEAD-1 all along, and you only put FCC\'s record right. #57 gets all of HEAD-1\'s grams.',
+            'FCC had it wrong: #57 was on HEAD-1 all along, and you only put FCC\'s record right. #57 gets all of HEAD-1\'s grams (from the last change on, if HEAD-1 had changed before).',
             'Not sure: nothing is recorded, and the print\'s review asks when the print ends. Enter, Esc and closing the page do the same.',
             'A finished print whose every change you answered is charged with no review. A cancelled print always gets its review, filled in from your answers.',
             'Scan the QR under a button to answer with it. Any other scan is ignored, and the question says so: scan it again once you have answered.',

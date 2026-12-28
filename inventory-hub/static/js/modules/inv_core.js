@@ -281,7 +281,10 @@ window.unionConfirmFedHeads = unionConfirmFedHeads;
 // order that the arrow and page keys scroll, and Enter there does what the hint says.
 // The mid-print change question's own (Group 72, window.askPrintChange; left out, nothing
 // changes): `safeFirst`, it opens on the no, and an Enter on no button takes the no, though
-// it has a store; `icon`, its title's; `storeVerb` and `storeCaption`, as the yes's;
+// it has a store. It comes by itself, after a move, and can't be asked again, so for a double
+// click's time nothing but a scan answers it, its no included: a double click on what the no
+// opened over, or a second Enter or Escape, said "Not sure" unread. `icon`, its title's;
+// `storeVerb` and `storeCaption`, as the yes's;
 // `spools`, each "#42" in its words, its yes and its store drawn as that spool's swatch,
 // number and name (fccNameSpools); `pair`, its two lists hold one tile each and stand side
 // by side, one above the other on a phone.
@@ -767,9 +770,19 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     let statusTimer = null;
     let superseded = null;
     let keysOff = null;
+    let hadKeys = null;
+    const armMs = questionArmMs(armAfterMs);
+    const answersFrom = safeFirst ? Date.now() + armMs : 0;
+    const tooSoon = () => Date.now() < answersFrom;
     const cleanup = () => {
         if (qrSession) { try { qrSession.cleanup(); } catch (_) { /* noop */ } qrSession = null; }
         if (handle) { try { handle.cleanup(); } catch (_) { /* noop */ } handle = null; }
+        // The keyboard goes back to what had it, a box in the window under it as a rule: left on
+        // the page, a weight typed next went out as a scan (Group 72's review).
+        if (hadKeys && hadKeys.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+            window.fccFocusQuietly(hadKeys);
+        }
+        hadKeys = null;
         if (hostOff) { try { hostOff(); } catch (_) { /* noop */ } hostOff = null; }
         if (keysOff) { keysOff(); keysOff = null; }
         if (question) {
@@ -803,13 +816,15 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     };
     const prior = _openMoveConfirms[overlayId];
     if (prior) prior();
+    hadKeys = document.activeElement !== document.body ? document.activeElement : null;
     handle = window.mountOverlay({
         id: overlayId,
         content,
         tier: 'confirm',
         host: host || undefined,
         initialFocus: enterStores ? '.fcc-apc-store' : '.fcc-apc-no',
-        onEscape: no,
+        // A held Escape that closed what was over it never answers one that came by itself.
+        onEscape: (e) => { if (!tooSoon() && !(safeFirst && e && e.repeat)) no(); },
         // own-tab: onKeys below cycles Tab (and ← / →) in the question's own order: its
         // buttons, and the tiles' lists only while they scroll, never its ? button.
         trapTab: false,
@@ -824,11 +839,11 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const listsScroll = () => !!(listsEl && handle && handle.panel && handle.panel.classList
         && handle.panel.classList.contains('fcc-apc-lists-scroll'));
     // The yes and the store take no click until a double click on the button that
-    // asked has passed (Group 62.3); Cancel takes one at once.
-    const armMs = questionArmMs(armAfterMs);
-    if (yesBtn) yesBtn.onclick = armedClick(window.fccClosingClick(yes), armMs);
-    if (storeBtn) storeBtn.onclick = armedClick(window.fccClosingClick(store), armMs);
-    if (noBtn) noBtn.onclick = window.fccClosingClick(no);
+    // asked has passed (Group 62.3); Cancel takes one at once, but for `safeFirst`.
+    const taken = (fn, ms) => { const take = armedClick(window.fccClosingClick(fn), ms); return (e) => { if (!tooSoon()) take(e); }; };
+    if (yesBtn) yesBtn.onclick = taken(yes, armMs);
+    if (storeBtn) storeBtn.onclick = taken(store, armMs);
+    if (noBtn) noBtn.onclick = taken(no, 0);
     // The hint says what Enter does on the button that has the focus (Group 50
     // review: "Enter cancels" stayed up with the focus on Continue Anyway).
     const hintEl = ov.querySelector('.fcc-apc-hint');
@@ -836,6 +851,9 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // `focus` in the capture phase: mountOverlay's focus guard stops focusin
         // at the document, before it reaches anything inside the overlay.
         ov.addEventListener('focus', (e) => {
+            // What had it last: a prompt opened in the same breath takes it a tick after this
+            // question is put on the page.
+            if (e.relatedTarget && !ov.contains(e.relatedTarget)) hadKeys = e.relatedTarget;
             const does = e.target === yesBtn ? (threeWay ? (loadVerb || 'loads it') : 'continues')
                 : (e.target === storeBtn ? (storeVerb || 'stores it') : (e.target === noBtn ? noVerb
                     : (listsEl && e.target === listsEl ? otherVerb : '')));
@@ -878,6 +896,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
             // asked) let a slower scanner's bare-number label ("57") through
             // (Group 57 review, round 4).
             if (enterIsAScan()) return;
+            if (tooSoon()) { e.preventDefault(); e.stopPropagation(); clearScanBuffer(); return; }
             const ae = document.activeElement;
             // On the ? button, Enter opens the help: it never stores or cancels.
             if (helpEl && ae === helpEl) {
@@ -1196,19 +1215,43 @@ window.noteStillArchived = (answer) => {
 const _changesSeen = new Set();
 const _changesToAsk = [];
 let _changeTimer = null;
-const _questionIsUp = () => (window._fccOpenMoveQuestions || []).some((q) => q && !(q.element && q.element.isConnected === false))
+let _answersOut = 0;        // answers on their way: what FCC says of one ran out unseen under the next question
+const _questionIsUp = () => _answersOut > 0 || (window._fccOpenMoveQuestions || []).some((q) => q && !(q.element && q.element.isConnected === false))
     || !!(window.isSlotPickerOpen && window.isSlotPickerOpen())
     || !!(window.fccPlacingSpools && window.fccPlacingSpools())
     || ['confirmModal', 'safetyModal', 'actionModal'].some((id) => {
         const el = document.getElementById(id);
         return !!(el && el.classList && el.classList.contains('show'));
     });
+// Nor while somebody types, or a scan is on its way: the rest of it went to the question, and
+// a box in the window under it kept half a label, or 81 of a reading of 812 (Group 72's review).
+// Typed by hand is a second or so between two keys; a reading in a weight box waits for its
+// Enter too, twenty seconds at most.
+let _charAt = -Infinity;
+const _beingTyped = () => {
+    if (scanIsArriving()) return true;
+    const box = document.activeElement;
+    const inBox = !!(box && (box.isContentEditable || /^(INPUT|TEXTAREA)$/.test(box.tagName || '')));
+    const reading = inBox && !!(box.classList && box.classList.contains('fcc-weight-box')) && String(box.value || '').trim() !== '';
+    return Date.now() - _charAt < (reading ? 20000 : inBox ? 1200 : 300);
+};
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', (e) => {
+        if (e && e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) _charAt = Date.now();
+    }, true);
+}
 const _askNextChange = () => {
     _changeTimer = null;
-    const next = (_changesToAsk.length && !_questionIsUp()) ? _changesToAsk.shift() : null;
+    const free = !_questionIsUp() && !_beingTyped();
+    const next = (_changesToAsk.length && free) ? _changesToAsk.shift() : null;
     if (_changesToAsk.length) _changeTimer = setTimeout(_askNextChange, 250);
     if (next) _askChange(next);
 };
+// Whether that question is up, waits its turn, or its answer is on its way (a weigh question,
+// inv_details.js, opened behind it and took the next scan unseen).
+window.fccPrintChangeWaits = () => !!(_changesToAsk.length || _answersOut
+    || (window._fccOpenMoveQuestions || []).some((q) => q && q.element && q.element.isConnected !== false
+        && q.element.id === 'fcc-print-change-question'));
 // What the question says of where the old spool came off: {now, asks, came}, the state of
 // the print, the question about it and the yes. FCC can say where at a pause the printer
 // stands at, or the one the print went on from (a spool can't come off a moving toolhead),
@@ -1225,7 +1268,7 @@ const _changeWords = (c) => {
             asks: `Did ${old} come off during this print?`, came: `${old} came off during this print`,
         };
     }
-    if (c.where === 'last_pause') {
+    if (c.where === 'last_pause' || (c.where === 'pause' && c.printing)) {      // it went on since
         return { now: `${c.printer} is printing (${at(c.reached)} of job ${c.job_id}), and was last paused at ${at(c.progress)}.`,
             asks: `Did ${old} come off at that pause?`, came: `${old} came off at that pause` };
     }
@@ -1253,7 +1296,9 @@ const _askChange = (c) => {
             { heading: `On ${c.toolhead} now`, tiles: true, tone: 'trail', lines: tile(c.to_sid, '') },
         ],
         loadLabel: said.came, loadVerb: 'says it came off', loadCaption: `Scan: ${said.came.replace(/^#\d+ /, 'it ')}`,
-        storeLabel: `FCC had it wrong: #${c.to_sid} was on it all along`, storeVerb: 'says FCC had it wrong',
+        // From the head's last change FCC knows of, when there was one.
+        storeLabel: `FCC had it wrong: #${c.to_sid} ${c.since == null ? 'was on it all along' : `has been on it since ~${Math.round(c.since * 100)}%`}`,
+        storeVerb: 'says FCC had it wrong',
         storeCaption: 'Scan: FCC had it wrong',
         cancelLabel: 'Not sure', cancelVerb: c.review === false ? 'leaves it unanswered' : "leaves it for the print's review",
         cancelCaption: 'Scan: not sure', safeFirst: true,
@@ -1265,27 +1310,38 @@ const _askChange = (c) => {
 // The answer sent, and what FCC made of it: its short words in a toast (the Activity Log
 // has them whole), or why it wasn't recorded. No answer: it may have landed all the same,
 // and a print whose change FCC has no answer for asks at its review.
-const _sendChangeAnswer = (c, answer) => window.fetchT('/api/print_change', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ printer: c.printer, job_id: c.job_id, key: c.key, toolhead: c.toolhead, answer }),
-}).then((r) => r.json()).then((b) => {
-    if (!b || !b.msg) throw new Error('an answer with no words');
-    if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, { ...c.spools, ...b.spools });
-    else showToast(`⚠️ ${b.msg}`, 'warning', 7000, c.spools);
-}).catch((e) => {
-    console.error(e);
-    const why = `FCC didn't answer, so it can't say whether your answer about ${c.toolhead} was recorded.`
-        + (c.review === false ? '' : " If it wasn't, the print's review asks when the print ends.");
-    showToast(`⚠️ ${why}`, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${escHtml(why)}`, 'WARNING');
-});
+const _sendChangeAnswer = (c, answer) => {
+    _answersOut += 1;
+    let status = 0;
+    return window.fetchT('/api/print_change', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printer: c.printer, job_id: c.job_id, key: c.key, toolhead: c.toolhead, answer }),
+    }).then((r) => { status = r.status; return r.json(); }).then((b) => {
+        if (!b || !b.msg) throw new Error('an answer with no words');
+        if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, { ...c.spools, ...b.spools });
+        else showToast(`⚠️ ${b.msg}`, 'warning', 7000, c.spools);
+    }).catch((e) => {
+        console.error(e);
+        const said = !status ? "FCC didn't answer" : (status < 400 ? "FCC's answer couldn't be read" : `FCC answered with an error (HTTP ${status})`);
+        const why = `${said}, so it can't say whether your answer about ${c.toolhead} was recorded.`
+            + (c.review === false ? '' : " If it wasn't, the print's review asks when the print ends.");
+        showToast(`⚠️ ${why}`, 'error', 7000);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${escHtml(why)}`, 'WARNING');
+    }).finally(() => { _answersOut -= 1; });
+};
 window.askPrintChange = (answer) => {
     const a = answer || {};
     const each = (a.location_results && typeof a.location_results === 'object') ? Object.values(a.location_results) : [];
     const fresh = [a, a.smart_move, a.location_result, ...each]
         .flatMap((r) => ((r && Array.isArray(r.print_changes)) ? r.print_changes : []))
         .filter((c) => c && c.key && !_changesSeen.has(c.key));
-    fresh.forEach((c) => { _changesSeen.add(c.key); _changesToAsk.push(c); });
+    fresh.forEach((c) => {
+        _changesSeen.add(c.key);
+        // Its head changed again before it was asked about: FCC waits for the newer one's answer alone.
+        const older = _changesToAsk.findIndex((o) => o.printer === c.printer && o.toolhead === c.toolhead);
+        if (older >= 0) _changesToAsk.splice(older, 1);
+        _changesToAsk.push(c);
+    });
     // Once the door is done with its answer: its toasts, its buffer, its next picker.
     if (fresh.length && !_changeTimer) _changeTimer = setTimeout(_askNextChange, 0);
     return fresh;

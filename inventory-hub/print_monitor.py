@@ -2083,6 +2083,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
                     entry['pending_changes'] = list(entry.get('pending_changes') or []) + [change]
                 elif not told:
                     _keep_unanswered(entry, change)
+            since = _wrong_since(entry, change)
         _save_latch()
         _say_unanswered(run[0], toolhead, spools, from_sid, to_sid, had if not told else None,
                         waiting if waiting and not put_right else None)
@@ -2094,7 +2095,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
         lost = change.get('lost')
         return dict({k: change.get(k) for k in ('key', 'job_id', 'toolhead', 'position', 'from_sid', 'to_sid', 'spools',
                                                 'printing', 'where', 'progress', 'reached', 'runout')},
-                    printer=printer_name, review=_downloads_on(),
+                    printer=printer_name, review=_downloads_on(), since=since,
                     lost=lost and dict(lost, **{k: print_deduct._clock(lost[at]) if lost.get(at) is not None else None
                                                 for k, at in (('seen', 'seen_at'), ('back', 'back_at'))}),
                     weighed=bool(change['where'] != 'printing' and weigh_stamps.weighed_after(from_sid, change['at'])))
@@ -2172,6 +2173,22 @@ def _has_old_spool(entry, change):
     as a resume recorded it: what an answer about it can be put on."""
     return (_captured_change(entry, change) is not None
             or str(_fed_by(entry, change['position'])) == str(change['from_sid']))
+
+
+def _put_right(here, to_sid):
+    """A head's swaps once FCC learns that its spool of now was on it since the last of them:
+    that swap put `to_sid` on, or never happened."""
+    last = here[-1] if here else None
+    return here[:-1] + ([dict(last, to_sid=to_sid)] if last and str(last.get('from_sid')) != str(to_sid) else [])
+
+
+def _wrong_since(entry, change):
+    """From where "FCC had it wrong" would have the change's new spool down for its head: the
+    point of the last swap that stays, None for the start of the print."""
+    captured = _captured_change(entry, change)
+    here = _put_right([ev for ev in _head_events(entry.get('swap_log'), change['position']) if ev is not captured],
+                      change['to_sid'])
+    return print_deduct._swap_point(here[-1]) if here else None
 
 
 def _stand_for(entry, old, new):
@@ -2276,11 +2293,7 @@ def _record_answer(entry, change, answer, now):
     else:
         here = _head_events(events, pos)
         if here:
-            # Wrong since the head's last change: that swap put this spool on.
-            last = here[-1]
-            events = [ev for ev in events if ev is not last]
-            if str(last.get('from_sid')) != str(to_sid):
-                events.append(dict(last, to_sid=to_sid))
+            events = [ev for ev in events if not any(ev is h for h in here)] + _put_right(here, to_sid)
         else:
             _set_start(entry, pos, to_sid)
     _keep_swaps(entry, events)

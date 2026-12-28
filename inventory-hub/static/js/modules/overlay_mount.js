@@ -217,7 +217,7 @@
             // fully consumed.
             e.stopImmediatePropagation();
             if (typeof o.onEscape === 'function') {
-                try { o.onEscape(); } catch (_) { cleanup(); }
+                try { o.onEscape(e); } catch (_) { cleanup(); }
             } else {
                 cleanup();
             }
