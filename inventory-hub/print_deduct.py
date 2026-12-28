@@ -2238,8 +2238,10 @@ def _whole_print(swap_log, began=None, pos=None, sid=None, start_spools=None):
 
 def _row_stretches(row, swap_log, began=None, start_spools=None):
     """(toolhead, stretches): a card row's, for one of a head split at its swaps, or of one that
-    never changed. Each stretch (_stretch) with its `head`."""
+    never changed: the spool on it at the end, on another one meanwhile or not. Each stretch
+    (_stretch) with its `head`."""
     sid, stretches, events, runs = str(row.get('sid')), [], [], []
+    here = _norm_pos(row.get('position'))
     # On whichever head: one moved to another at a stop has one row for both. `runs`: from the swap
     # that put it on a head to that head's next one, as the split's segments run.
     for pos, evs in _swaps_by_position(swap_log).items():
@@ -2247,18 +2249,18 @@ def _row_stretches(row, swap_log, began=None, start_spools=None):
         events += [ev for ev in evs if sid in (str(ev.get('from_sid')), str(ev.get('to_sid')))]
         runs += [(on, off, pos) for on, off in zip([None] + evs, evs + [None])
                  if (on is None or str(on.get('to_sid')) == sid) and (off is None or str(off.get('from_sid')) == sid)]
-    own = all(_norm_pos(ev.get('position')) == _norm_pos(row.get('position')) for ev in events)
-    toolhead = own and row.get('toolhead') or "its head"
+    on_this = [ev for ev in events if _norm_pos(ev.get('position')) == here]
+    toolhead = len(on_this) == len(events) and row.get('toolhead') or "its head"
     for seg in sorted(row.get('segments') or [], key=lambda s: (s.get('from') is not None, s.get('from') or 0.0)):
         # The run it is, else the one still going at its end (the print's, or where it was cancelled).
         run = next((r for ends in (True, False) for r in runs
                     if (_swap_point(r[0]) if r[0] else None) == seg.get('from') and bool(r[1]) == ends
-                    and (not ends or _swap_point(r[1]) == seg.get('to'))), (None, None, _norm_pos(row.get('position'))))
+                    and (not ends or _swap_point(r[1]) == seg.get('to'))), (None, None, here))
         runs = [r for r in runs if r is not run]
         stretches.append(dict(_stretch(seg, run[0], run[1], _loose(sid, run[2], *run[:2], swap_log, start_spools)),
                               head=run[2]))
-    if not stretches and all(_same_spool(ev) for ev in events):
-        stretches = [_whole_print(swap_log, began, _norm_pos(row.get('position')), sid, start_spools)]
+    if not stretches and all(_same_spool(ev) for ev in on_this):
+        stretches = [_whole_print(swap_log, began, here, sid, start_spools)]
     return toolhead, stretches
 
 

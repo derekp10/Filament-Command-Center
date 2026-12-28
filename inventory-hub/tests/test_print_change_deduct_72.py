@@ -862,6 +862,32 @@ def test_a_spool_moved_to_another_head_is_never_said_to_have_left(ran_out, first
             "it had printed by 13:06, and FCC can't tell how much of the other 54.20 g, which are filled in")
 
 
+@pytest.mark.parametrize("weighed", ["before it went there", "back on its own"])
+@pytest.mark.parametrize("end", ["finished", "cancelled"])
+def test_one_lent_to_another_head_warns_on_its_own_heads_row(swapped, end, weighed):
+    """#243 went from RCOI-7 to RCOI-5 at 70% and back at 85%. A spool on two heads isn't split, so
+    RCOI-7's row has all its grams, which it filled in with no word of a weighing before that
+    (random prints), and with 0 g, "after its share of this print ended", for one after it."""
+    p = swapped
+    p.figures[0.85] = {4: 70.0, 6: 64.0, 7: 18.6}
+    if weighed == "before it went there":
+        p.at("13:20").weigh(243, 850.0)
+    p.at("13:40").tick("PAUSED", 0.70).at("13:41").swap(243)
+    p.at("13:42").tick("PRINTING", 0.70).at("13:50").tick("PAUSED", 0.85).at("13:51").swap(300)
+    p.load(243, 6)          # FCC has it down there all along, so nothing is asked
+    p.at("13:52").tick("PRINTING", 0.85)
+    if weighed == "back on its own":
+        p.at("13:55").weigh(243, 850.0)
+    if end == "finished":
+        _finish(p)
+    else:
+        p.usage = {4: 72.0, 6: 66.0, 7: 19.0}
+        p.at("14:00").tick("PRINTING", 0.88).tick("STOPPED", 0.88)
+    row, at = _row(p, 243), "13:20" if weighed == "before it went there" else "13:55"
+    assert row["weighed"]["words"] == f"#243 was weighed on Quick-Weigh at {at}, during this print", row
+    assert not row["weighed"]["known_order"] and row["prefill"] == row["grams"] == p.usage[6], row
+
+
 @pytest.mark.parametrize("end", ["finished", "cancelled"])
 def test_one_moved_to_another_head_whose_first_stands_empty_has_left_that_one(swapped, end):
     """#229 printed on RCOI-5, went to RCOI-7 at the stop at 70% (RCOI-5 stayed empty), and came off
