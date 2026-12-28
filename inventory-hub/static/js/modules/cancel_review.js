@@ -103,6 +103,8 @@
             // on its row printed before that.
             : w.seen
             ? '⚠️ Weighed after FCC last saw this print: 0 g filled in'
+            : w.left                    // Group 72: the print went on without it
+            ? '⚠️ Weighed after it came off its toolhead: 0 g filled in'
             : w.known_order
             ? '⚠️ Weighed after this print ended: 0 g filled in'
             : '⚠️ Changed weight after this print ended: check its grams first';
@@ -2942,7 +2944,8 @@
                     // couldn't see the print (RE1). An entry from an older FCC, with no
                     // `known_order`, reads by the answer's `settled_unsure` as before.
                     const kindOf = (l) => (l.during ? 'during' : l.unseen ? 'unseen' : (l.seen ? 'seen'
-                        : ((l.known_order === false || (l.known_order == null && d.settled_unsure)) ? 'unsure' : 'known')));
+                        : ((l.known_order === false || (l.known_order == null && d.settled_unsure)) ? 'unsure'
+                            : l.left ? 'left' : 'known')));
                     const leftGroup = (kind) => {
                         const g = left.filter((l) => kindOf(l) === kind);
                         if (!g.length) return '';
@@ -2950,6 +2953,10 @@
                         const who = spoolListWords(g.map((l) => l.sid));
                         const many = g.length > 1;
                         if (kind === 'known') return `left ${grams}g uncharged on ${who}: ${many ? 'they were' : 'it was'} weighed after the print`;
+                        if (kind === 'left') {      // Group 72: weighed after it came off, or at a stop
+                            return `left ${grams}g uncharged on ${who}: the scale counted what `
+                                + `${many ? 'they had printed when they were' : 'it had printed when it was'} weighed`;
+                        }
                         if (kind === 'seen') {
                             return `left ${grams}g uncharged on ${who}: ${many ? 'they were' : 'it was'} weighed `
                                 + 'after FCC last saw the print';
@@ -2961,7 +2968,7 @@
                         return `left ${grams}g uncharged on ${who} as set: `
                             + `${many ? 'their weights' : 'its weight'} changed ${kind === 'during' ? 'during' : 'after'} the print`;
                     };
-                    const leftParts = ['known', 'seen', 'unsure', 'during', 'unseen'].map(leftGroup).filter(Boolean);
+                    const leftParts = ['known', 'left', 'seen', 'unsure', 'during', 'unseen'].map(leftGroup).filter(Boolean);
                     const leftWords = leftParts.join('; ');
                     const leftTail = leftParts.map((w) => ` ${w.charAt(0).toUpperCase()}${w.slice(1)}.`).join('');
                     // Fix review 4 (UP1): a refused write in words (spoolman_api.refusal_words),

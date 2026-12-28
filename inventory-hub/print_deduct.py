@@ -8470,6 +8470,8 @@ def _weighed_rows_left(weighed_rows, rec_rows, asked, charged_rows=None):
             entry["seen"] = True               # Group 65 fix review 3 (RX4)
         if w.get("during"):
             entry["during"] = True             # Group 72
+        if w.get("left"):
+            entry["left"] = True               # Group 72: weighed after it came off, or at a stop
         out.append(entry)
     return out
 
@@ -8480,7 +8482,8 @@ def _say_left_weighed(printer, filename, job_ref, left, names=None):
     FCC after the print ended, or a change FCC couldn't place in time (left as the
     person set it). Never raises."""
     try:
-        known = [l for l in left or [] if l.get("known_order") and not l.get("seen")]
+        known = [l for l in left or [] if l.get("known_order") and not (l.get("seen") or l.get("left"))]
+        off = [l for l in left or [] if l.get("left")]
         seen = [l for l in left or [] if l.get("known_order") and l.get("seen")]
         unseen = [l for l in left or [] if not l.get("known_order") and l.get("unseen")]
         during = [l for l in left or [] if l.get("during")]
@@ -8491,6 +8494,8 @@ def _say_left_weighed(printer, filename, job_ref, left, names=None):
         # weighed after FCC last saw the print, every gram left printed before that.
         for group, words in (
                 (known, "weighed after the print ended, the scale counted it"),
+                (off, "the scale counted what " + ("they had printed when they were weighed" if len(off) > 1
+                                                   else "it had printed when it was weighed")),
                 (seen, "weighed after FCC last saw the print, the scale counted what it printed by then"),
                 (unseen, "weighed while FCC couldn't see the print, so FCC couldn't tell whether the "
                          "scale counted it: left as set on the card"),
