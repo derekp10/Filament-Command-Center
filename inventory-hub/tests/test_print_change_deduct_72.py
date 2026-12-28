@@ -1285,6 +1285,39 @@ def test_one_weighed_on_its_head_as_the_head_before_gets_its_next_spool_hasnt_le
         "13:40, and FCC can't tell how much of the other 54.20 g, which are filled in")
 
 
+@pytest.mark.parametrize("asks", [False, True])
+def test_two_stops_at_one_percent_keep_their_order(p, asks):
+    """FCC had the labels of RCOI-5 and RCOI-7 mixed up, put right at a stop at 42%. The print stopped
+    again before the next percent, and #42 went from RCOI-7 onto RCOI-5, over the scale. What that
+    weighing puts down for the first stop landed after the second one's changes: with a card open for
+    #231, "#42 left RCOI-5 at a swap (at 13:06) ... so the scale already counted its 54.20 g", 0 g
+    filled in for all it printed after."""
+    p.figures = {0.42: {4: 30.08, 6: 0.0, 7: 9.2}}
+    p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:06:20").swap(243, answer="out_of_date")
+    p.at("13:06:30").swap(42, pos=6, answer="out_of_date")
+    p.at("13:07").tick("PRINTING", 0.42).at("13:08").tick("PAUSED", 0.42)
+    p.at("13:09").swap(42)
+    p.at("13:10").weigh(42, 90.0)
+    p.tick("PAUSED", 0.42)
+    p.at("13:11").swap(300, pos=6)
+    p.at("13:12").tick("PRINTING", 0.42)
+    log = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
+    assert [(ev["seq"], ev["from_sid"], ev["to_sid"]) for ev in log] == [(0, 42, 42), (1, 243, 42), (2, 42, 300)], log
+    if not asks:
+        assert (_finish(p).card, p.used(243), p.used(42), p.used(300)) == (None, 130.08, 964.2, 80.32)
+        return
+    p.at("13:20").tick("PRINTING", 0.50).weigh(231, 800.0)
+    p = _finish(p)
+    assert p.card["asks_because"] == "#231 was weighed on Quick-Weigh at 13:20, while FCC had it on RCOI-8", p.card
+    row = _row(p, 42)
+    assert (row["grams"], row["prefill"], row["weighed"]["known_order"]) == (54.2, 54.2, True), row
+    assert row["weighed"]["words"] == (
+        "#42 left its head at a swap (at 13:06) and was weighed on Quick-Weigh at 13:10, before it went on another "
+        "(at 13:12): the scale already counted its 0.00 g before that swap, so only the 54.20 g it printed after "
+        "that is filled in")
+
+
 def test_no_mark_claims_to_know_against_the_rows_own_stretches(back_on):
     """Handed a time #42 left for good though it went back on: weighed after both, its row says
     FCC can't tell, never "after its share of this print ended" with 0 g filled in."""
