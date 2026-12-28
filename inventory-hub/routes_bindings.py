@@ -638,6 +638,14 @@ def api_single_slot_binding_put(loc_id, slot):
     """Patch a single slot's binding without needing to send the whole
     slot_targets map. Used by the quick-bind picker on the toolhead view.
     """
+    # The box's whole map is read, changed and written back, so nothing may be saved in between:
+    # of two slots linked or unlinked together, the second put the first one's feed back.
+    with locations_db.locations_write_lock():
+        return _put_single_slot_binding(loc_id, slot)
+
+
+def _put_single_slot_binding(loc_id, slot):
+    """Body of `api_single_slot_binding_put`. Caller MUST hold locations_write_lock()."""
     data = request.get_json(silent=True) or {}
     target = data.get('target')
 

@@ -696,6 +696,63 @@ def test_an_older_list_of_slots_is_better_than_why_a_newer_one_couldnt_be_read(h
     assert page.locator(".fcc-bind-picker-item").count() == 2 and page.evaluate(LIT) == "1"
 
 
+@pytest.mark.parametrize("key, sends", [("Enter", "RCOI-2"), ("Shift+Delete", None)])
+@pytest.mark.parametrize("how", ["feeds it already", "its link refused", "its unlink refused"])
+def test_the_lit_slot_is_the_one_clicked(heads, how, key, sends):
+    """A click that changed nothing left the first slot lit, and the next key acted on the one clicked."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", "XL-1"), ("2", None), ("3", "RCOI-2" if how == "feeds it already" else "XL-3")))
+    page.add_style_tag(content=PICKER_CSS)
+    _picker(page)
+    page.wait_for_timeout(750)
+    page.evaluate("() => { window.__answers['PUT 3'] = { status: 502, body: { msg: 'made up' } }; }")
+    page.locator(".fcc-bind-picker-item[data-idx='2'] " + (".fcc-bind-picker-unbind" if "unlink" in how else "> div:first-child")).click()
+    page.wait_for_timeout(750)
+    assert page.evaluate(LIT) == "3" and page.evaluate("() => window.__sent.splice(0).length") == (0 if how == "feeds it already" else 1)
+    page.locator("#fcc-bind-picker-search").focus()
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press(key)
+    page.wait_for_timeout(60)
+    assert page.evaluate("() => window.__sent") == ([["PUT", "/api/dryer_box/Bin%202/bindings/2", {"target": sends}]] if sends else []), "from there, the arrows go on"
+
+
+def test_the_list_asked_for_again_while_it_is_up_goes_until_it_is_read(heads):
+    """A printer's list, a toolhead picked in it: its title went back to the first toolhead over the rows of
+    the one picked, and a click took a slot from that one."""
+    page = heads
+    listed = _listed(("1", None), ("2", "RCOI-2"))
+    _head(page, "RCOI", **listed)
+    page.add_style_tag(content=PICKER_CSS)
+    _picker(page)
+    page.locator("#fcc-bind-picker-toolhead-select").select_option("RCOI-2")
+    assert "already feeds" in page.evaluate(ROWS_SAY)[1]
+    page.evaluate("(a) => { window.__answers = a; window.openBindSlotPicker(); }",
+                  {**GOOD, **FEEDS_IT, "/api/dryer_boxes/slots": {**listed["/api/dryer_boxes/slots"], "held": "list"}})
+    assert not page.locator("#fcc-bind-picker-overlay").is_visible()
+    page.evaluate("() => window.__let.list()")
+    page.locator("#fcc-bind-picker-overlay").wait_for(state="visible")
+    assert (page.evaluate(ROWS_SAY)[1], page.evaluate("() => document.activeElement.id")) == ("Bin 2 slot 2 → RCOI-2 🔗✖ Unbind", "fcc-bind-picker-search")
+
+
+@pytest.mark.parametrize("root", [16, 20], ids=["Standard", "Extra Large"])
+def test_a_row_keeps_its_height_once_its_unbind_button_goes(heads, root):
+    """The rows below it moved up under the pointer, by the 6 px the button is taller than the words.
+    Bootstrap's sizes are written in here."""
+    page = heads
+    _head(page, "RCOI-2", **_listed(("1", "XL-1"), ("2", "XL-2")))
+    page.add_style_tag(content=PICKER_CSS + f"""* {{ box-sizing: border-box }} html {{ font-size: {root}px }} body {{ line-height: 1.5 }}
+        .btn-sm {{ display: inline-block; border: 1px solid; padding: .25rem .5rem; font-size: .875rem; line-height: 1.5 }} .small {{ font-size: .875em }}
+        .py-2 {{ padding-top: .5rem; padding-bottom: .5rem }} .border-bottom {{ border-bottom: 1px solid }} #fcc-bind-picker-overlay {{ width: 700px }}""")
+    _picker(page)
+    heights = "() => Array.from(document.querySelectorAll('.fcc-bind-picker-item')).map((r) => r.getBoundingClientRect().height)"
+    was = page.evaluate(heights)
+    button = page.locator(".fcc-bind-picker-unbind").first.bounding_box()["height"]
+    assert was[0] >= button + root + 1, "it holds its button"
+    page.keyboard.press("Shift+Delete")
+    page.wait_for_timeout(60)
+    assert "unbound" in page.evaluate(ROWS_SAY)[0] and page.evaluate(heights) == was
+
+
 @pytest.mark.parametrize("by", ["Shift+Del", "the mouse"])
 def test_a_slot_unlinked_stays_where_it_is(heads, by):
     """FCC lists the slots that feed nothing first, and the list was read again: it moved under the pointer
@@ -772,7 +829,7 @@ def test_a_key_acts_on_the_lit_slot_only_in_sight(heads, key, sends, scrolled):
     page.wait_for_timeout(750)
     in_sight = IN_SIGHT.replace("fcc-bind-picker-list", scrolled)
     assert page.evaluate(in_sight)
-    page.evaluate("(id) => { const el = document.getElementById(id); el.scrollTop = el.scrollTop ? 0 : 900; }", scrolled)
+    page.evaluate("(id) => { const el = document.getElementById(id); el.scrollTop = el.scrollTop ? 0 : 60; }", scrolled)      # just above the list, behind its search
     assert not page.evaluate(in_sight)
     page.keyboard.press(key)
     page.wait_for_timeout(150)

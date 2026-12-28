@@ -11,6 +11,7 @@ A Save that landed is answered from what it saved: read again, a file a backup h
 for a box just turned, and no feeds for one just given some.
 A feed to a toolhead that is gone (its row deleted, or no printer lists it) stays as it is, with a
 warning, whatever else of the box is saved: linking another slot of its box was refused for it.
+Two slots of one box linked or unlinked together are both saved: the second put the first one's feed back.
 
 The page's half is tests/test_feeds_read_page.py. RED on 1cddaa0d, but for the cases named as pins.
 """
@@ -280,3 +281,30 @@ def test_a_save_still_saves(client, locs, log):
     r = client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-2", "2": None}})
     assert (r.status_code, r.get_json()["slot_targets"]) == (200, {"1": "XL-2"})
     assert _extra(locs) == {"slot_targets": {"1": "XL-2"}, "slot_order": "RTL"}
+
+
+def test_two_slots_of_one_box_saved_together_are_both_saved(client, locs, log, monkeypatch):
+    """The second was read before the first was in the file (a slow disk), and wrote the box as it was."""
+    import threading
+    import time
+    client.put("/api/dryer_box/LR-MDB-1/bindings", json={"slot_targets": {"1": "XL-1", "2": "XL-2"}})
+    saving, real, answers = threading.Event(), locations_db.save_locations_list, {}
+
+    def slow(rows):
+        first = not saving.is_set()
+        saving.set()
+        if first:
+            time.sleep(0.4)
+        return real(rows)
+    monkeypatch.setattr(locations_db, "save_locations_list", slow)
+
+    def unlink(slot):
+        answers[slot] = app_module.app.test_client().put(f"/api/dryer_box/LR-MDB-1/bindings/{slot}", json={"target": None}).get_json()["slot_targets"]
+    one, two = (threading.Thread(target=unlink, args=(s,)) for s in ("1", "2"))
+    one.start()
+    assert saving.wait(5)
+    two.start()
+    one.join()
+    two.join()
+    kept = next(r for r in json.loads(locs.read_text(encoding="utf-8")) if r["LocationID"] == "LR-MDB-1")["extra"]["slot_targets"]
+    assert (kept, answers) == ({}, {"1": {"2": "XL-2"}, "2": {}})

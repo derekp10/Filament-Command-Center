@@ -1652,7 +1652,7 @@
                 : '';
             return `
                 <div class="fcc-bind-picker-item d-flex align-items-center justify-content-between py-2 px-3 border-bottom border-secondary${active}"
-                     data-idx="${i}" style="cursor:pointer; font-size:1.05rem;">
+                     data-idx="${i}" style="cursor:pointer; font-size:1.05rem; min-height:3rem;">
                     <div>
                         <span class="fw-bold">${_escapeHtml(s.box)}</span>
                         <span class="text-light ms-2" style="opacity:0.8;">slot ${_escapeHtml(s.slot)}</span>
@@ -1670,7 +1670,7 @@
                 // also trigger the row's bind action.
                 if (e.target && e.target.closest('.fcc-bind-picker-unbind')) return;
                 _pickerShield(e);
-                _pickerState.activeIdx = parseInt(row.dataset.idx, 10);
+                _pickerLight(parseInt(row.dataset.idx, 10));
                 _pickerCommit();
             });
         });
@@ -1678,13 +1678,14 @@
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 _pickerShield(e);
-                const idx = parseInt(btn.dataset.idx, 10);
-                _pickerState.activeIdx = idx;
+                _pickerLight(parseInt(btn.dataset.idx, 10));
                 _pickerUnbind();
             });
         });
     };
 
+    // The slot a key acts on is always the one drawn lit.
+    const _pickerLight = (idx) => { _pickerState.activeIdx = idx; _renderPickerList(); };
     // The highlight starts at the first slot, in sight.
     const _pickerFilter = (q) => {
         const needle = (q || '').trim().toLowerCase();
@@ -1698,8 +1699,7 @@
                 || (s.target && s.target.toLowerCase().includes(needle))
             );
         }
-        _pickerState.activeIdx = _pickerState.filtered.length ? 0 : -1;
-        _renderPickerList();
+        _pickerLight(_pickerState.filtered.length ? 0 : -1);
         _pickerShowLit();
     };
     const _pickerLit = () => document.querySelector('#fcc-bind-picker-list .kb-active');
@@ -1720,8 +1720,7 @@
     };
     const _pickerArrow = (by) => {
         const n = _pickerState.filtered.length;
-        _pickerState.activeIdx = (_pickerState.activeIdx + by + n) % n;
-        _renderPickerList();
+        _pickerLight((_pickerState.activeIdx + by + n) % n);
         _pickerShowLit();
     };
 
@@ -1899,6 +1898,7 @@
         // Space's type into its search.
         const hush = () => (window.fccKeyQuietUntil ? window.fccKeyQuietUntil() : 0);
         let quiet = hush();
+        window.closeBindSlotPicker();      // asked for again while it is up: its rows were another toolhead's
         const asked = ++_pickerAsked;
         _pickerSaved = [];
         window.fccRead('/api/dryer_boxes/slots', "the dryer boxes' slots can't be listed").then(({ body, why }) => {
