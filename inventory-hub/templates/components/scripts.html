@@ -95,7 +95,7 @@
      fccPrinterMap) when it draws its grid, never while it loads, so the order
      is no load-time need (tests/test_load_order_canary_js.py checks those); kept
      after inv_loc_mgr.js all the same. The shortcuts registry is its own tag below. -->
-<script src="{{ url_for('static', filename='js/modules/inv_quickswap.js') }}?v=1.9"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_quickswap.js') }}?v=1.10"></script>
 <!-- Group 40.1: the shared slot picker (box / printer / return). After inv_cmd.js
      (processScan calls window.routePickerScan at scan time) and before
      shortcuts_registry.js (it registers its keys after DOMContentLoaded). -->
