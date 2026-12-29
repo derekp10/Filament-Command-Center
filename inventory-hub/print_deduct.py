@@ -600,7 +600,7 @@ def _charge_spool(printer_name, toolhead, position, sid, share, failed_out=None)
 @_sharing_one_list_read
 def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
                             active_locs=None, failed_out=None, heads=None, watch=None,
-                            held_out=None, splits=None, counted_out=None):
+                            held_out=None, splits=None, counted_out=None, short_out=None):
     """Deduct per-toolhead grams from the spools currently mapped to
     `printer_name`'s toolheads. `usage_map` is {toolhead_position: grams}.
 
@@ -656,7 +656,8 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
     changed and whose every change was answered at the change (_answered_plan): each of the
     head's spools is charged its own share (_charge_part) in place of the head's whole
     grams to one spool. `counted_out` (a dict) receives {position: grams} a weighing made
-    after a spool came off had already counted, charged to nothing and asked of nobody.
+    after a spool came off had already counted, charged to nothing and asked of nobody, and
+    `short_out` those such a spool used beyond what its record had left (_short_of).
     """
     captured = None
     mmu_shared_at = {}
@@ -687,11 +688,12 @@ def _apply_usage_to_printer(printer_name, usage_map, fb_url, strategy_label="",
             processed_positions.add(toolhead_idx)
             waits = []
             for part in splits[toolhead_idx]:
-                detail, late, counted = _charge_part(printer_name, part, strategy_label, watch, failed_out)
+                detail, late, counted, short = _charge_part(printer_name, part, strategy_label, watch, failed_out)
                 if late is not None:
                     waits.append(late)
-                if counted > 0 and counted_out is not None:
-                    counted_out[toolhead_idx] = round(counted_out.get(toolhead_idx, 0.0) + counted, 2)
+                for grams, out in ((counted, counted_out), (short, short_out)):
+                    if grams > 0 and out is not None:
+                        out[toolhead_idx] = round(out.get(toolhead_idx, 0.0) + grams, 2)
                 if detail is not None:
                     spools_updated += 1
                     details.append(detail)
@@ -800,7 +802,7 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
                            usage_map, known_positions=None, confirmed=False,
                            fb_url=None, active_locs=None, failed=None, read_heads=False,
                            heads=None, heads_source=None, heads_read_at=None, held=None,
-                           lost_contact=None, seen_by_head=None, counted=None, on_since=None):
+                           lost_contact=None, seen_by_head=None, counted=None, short=None, on_since=None):
     """Single source of truth for the tail of an auto-applied deduct: record the
     ACTUALLY-applied grams in the exactly-once ledger, then surface any shortfall
     (requested-but-not-applied grams) as a 2dp WARNING so it's never silently lost.
@@ -847,7 +849,8 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
     it couldn't see the print is held at its Apply, as a cancel's card holds one.
 
     `counted` (Group 72): grams no spool was charged because the scale had counted them
-    already (a spool weighed after it came off its head), kept on the ledger entry.
+    already (a spool weighed after it came off its head), kept on the ledger entry. `short`:
+    those a spool that came off used beyond its record, said and kept there too (_short_of).
 
     NOT for the api_cancel_deduct_confirm per-sid loop — that deducts user-chosen
     grams (no requested/usage_map concept), so a shortfall is meaningless there."""
@@ -883,6 +886,8 @@ def _record_applied_deduct(printer_name, job_id, *, filename, scale, details,
         extra["shortfall"] = shortfall
     if counted:
         extra["counted"] = counted
+    if short:
+        extra["short"] = short
     print_deduct_ledger.record_deduct(printer_name, job_id, filename=filename,
                                       scale=scale, grams=applied, **extra)
     if card is not None:
@@ -2314,7 +2319,7 @@ def _stretch(seg, on, off, loose=False):
             "on_used_at": off.get('on_used_at') if off else (on or {}).get('to_used_at'),
             **{key: (off or {}).get(was) for key, was in (
                 ("used", 'from_used'), ("used_at", 'from_used_at'), ("print_at", 'print_at'),
-                ("unseen_from", 'unseen_from'))},
+                ("unseen_from", 'unseen_from'), ("as_it_printed", 'as_it_printed'))},
             "again": _same_spool(off), "loose": loose}
 
 
@@ -2594,10 +2599,11 @@ def _cant_place(sid, toolhead, stretch, used, end_at, later=()):
 
 def _charge_part(printer_name, part, label, watch=None, failed_out=None):
     """Charge one spool its share of a head split at its answered swaps. Returns (detail,
-    held, counted): _charge_spool's two, and the grams the scale had counted already, charged
-    to nothing (one line says so). A spool FCC can't read any more gets a row of its own on
-    the uncharged-grams card (`failed_out`), as its head's line would name another."""
-    now, detail, held = part["now"], None, None
+    held, counted, short): _charge_spool's two, the grams the scale had counted already and
+    those its record had too little for (_short_of), both charged to nothing (one line each says
+    so). A spool FCC can't read any more gets a row of its own on the uncharged-grams card
+    (`failed_out`), as its head's line would name another."""
+    now, detail, held, tried = part["now"], None, None, []
     if now["charged"] or now["held"] is not None:
         seen = {}
 
@@ -2606,8 +2612,9 @@ def _charge_part(printer_name, part, label, watch=None, failed_out=None):
             stretches = part["stretches"] if seen["held"] is not None else seen["charged"]
             return (_stretch_grams(stretches), f"{label or 'Auto-deduct'}; {_stretch_words(stretches)}",
                     seen["held"])
-        detail, held = _charge_spool(printer_name, part["toolhead"], part["position"], part["sid"], share,
-                                     failed_out)
+        detail, held = _charge_spool(printer_name, part["toolhead"], part["position"], part["sid"], share, tried)
+        if failed_out is not None:
+            failed_out.extend(tried)
         if seen:
             now = seen
         elif now["held"] is not None:
@@ -2622,7 +2629,24 @@ def _charge_part(printer_name, part, label, watch=None, failed_out=None):
     counted = _stretch_grams(now["counted"])
     if counted > 0:
         _say_counted(printer_name, part, now, counted)
-    return detail, held, counted
+    took = detail or next(iter(tried), None)
+    return detail, held, counted, _short_of(printer_name, part, now["charged"], took["grams"]) if took else 0.0
+
+
+def _short_of(printer_name, part, stretches, took):
+    """The grams of a spool's share its record had too little left for, said in one line, where
+    no other spool can owe them (Derek, 2026-12-29: no card for those): it came off at a stop of
+    the print each time, so it had fed its head till then. Else 0, and the card asks: once it was
+    empty, the printer may have gone on from a spool joined to it, with no stop."""
+    short = round(_stretch_grams(stretches) - took, 2)
+    if short <= 0.05 or any(s["left_at"] is None or s["as_it_printed"] for s in stretches):
+        return 0.0
+    who = _esc(part["ref"].get("display") or f"#{part['sid']}")
+    state.add_log_entry(
+        f"⚠️ {_esc(printer_name)} {_esc(part['toolhead'])}: {who} had only {took:.1f}g left, so {short:.2f}g of this "
+        f"print weren't charged to any spool. If there is filament left on it, weigh it.",
+        "WARNING", part["ref"].get("color") or "888888")
+    return short
 
 
 def _stretch_grams(stretches):
@@ -4950,13 +4974,14 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
         before_charge()
     failed = []
     late = {}
-    counted = {}
+    counted, short = {}, {}
     try:
         spools_updated, details, known = _apply_usage_to_printer(
             printer_name, charge_now, fb_url, strategy_label="Complete", active_locs=active_locs,
             failed_out=failed, **_given(heads=heads, watch=watch,
                                         held_out=late if watch is not None or plan else None,
-                                        splits=plan, counted_out=counted if plan else None))
+                                        splits=plan, counted_out=counted if plan else None,
+                                        short_out=short if plan else None))
     except Exception as e:
         raise CompletionMayHaveCharged(
             f"{e} (raised while charging the spools: some may already be charged)") from e
@@ -5012,10 +5037,10 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
     asked_g = usage_map
     if plan:
         # A split head asks its spools for their shares (a run-out's path remnant is in one,
-        # never in the footer), less what the scale had counted.
+        # never in the footer), less what the scale had counted and what was said of a short record.
         asked_g = {p: g for p, g in usage_map.items() if _norm_pos(p) not in plan}
         asked_g.update({pos: round(sum(_stretch_grams(part["stretches"]) for part in parts)
-                                   - counted.get(pos, 0.0), 2) for pos, parts in plan.items()})
+                                   - counted.get(pos, 0.0) - short.get(pos, 0.0), 2) for pos, parts in plan.items()})
     try:
         applied = round(sum(d["grams"] for d in details), 2)
         if spools_updated or not (weighed or counted):
@@ -5031,7 +5056,8 @@ def deduct_completed_print(printer_name, filename, job_id, fb_url=None,
             fb_url=fb_url, active_locs=active_locs,
             failed=failed, read_heads=True, **dict(card, **_given(held=weighed or None, lost_contact=lost_contact,
                                                                   seen_by_head=seen_by_head or None,
-                                                                  counted=round(sum(counted.values()), 2) or None)))
+                                                                  counted=round(sum(counted.values()), 2) or None,
+                                                                  short=round(sum(short.values()), 2) or None)))
     except Exception as e:
         raise CompletionMayHaveCharged(
             f"{e} (raised after the spools were charged, before the job was recorded)") from e

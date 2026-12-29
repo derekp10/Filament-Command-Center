@@ -632,10 +632,11 @@ def test_one_picked_by_hand_that_wasnt_weighed_meanwhile_is_charged(p, monkeypat
 
 
 def _rest_of_a_run_out(p, answer="came_off"):
-    """#42's record had 5 g and it printed 30.08, so 25.08 g went to no spool. #229 went on at that stop, weighed
-    on its way there. Then the card that asks for those grams."""
+    """#42's record had 5 g and it printed 30.08, so 25.08 g went to no spool. #229 went on there, weighed on its
+    way. Then the card that asks for those grams: after a change made as it printed, or at a stop, with no answer."""
     p.spool(42)["used_weight"] = 995.0
-    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PRINTING" if answer == "came_off" else "PAUSED", 0.42)
     p.at("13:10").weigh(229, 990.0)
     p.answer(p.at("13:12").load(229), answer)
     p.during = lambda: p.at("15:01")            # the download takes its time, so the charge comes after the end's read
@@ -724,7 +725,7 @@ def test_the_rest_of_a_run_out_asks_about_one_weighed_on_its_way(p, answer):
 def test_and_where_it_is_picked_for_another_toolhead_too(p):
     """RCOI-7 is empty at the end, and the person says #229 printed there as well: when, FCC doesn't know."""
     p.spool(42)["used_weight"] = 995.0
-    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PRINTING", 0.42)
     p.at("13:10").weigh(229, 990.0)
     p.at("13:12").swap(229)
     p.at("13:14").tick("PRINTING", 0.42)

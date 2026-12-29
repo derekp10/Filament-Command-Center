@@ -101,10 +101,22 @@ def test_a_run_outs_remnant_is_a_part_of_what_its_head_asks_for(swapped, monkeyp
 
 
 def test_what_a_refused_write_couldnt_have_covered_is_its_own_spools(swapped):
-    """#42's record had 20 g for its 30.08, and Spoolman refused them. #229 took its share."""
+    """#42's record had 20 g for its 30.08, and Spoolman refused them. #229 took its share. The card tries
+    those again, and a line says the rest: no other spool owes it."""
     _record_had(swapped, 42, 980.0)
     swapped.sm.script("PATCH", "/api/v1/spool/42", (500, {"message": "nope"}))
     p = _finish(swapped)
+    assert [(r["sid"], r["grams"]) for r in p.rest["spools"]] == [(42, 20.0)]
+    assert p.rest["unresolved_usage"] == {} and len(p.said("so 10.08g of this print weren't charged")) == 1
+    assert (p.ledger["shortfall"], p.ledger["short"]) == (20.0, 10.08)
+
+
+def test_what_it_couldnt_have_covered_waits_with_it_when_it_came_off_as_it_printed(p):
+    p.tick("PRINTING", 0.10).at("13:06").tick("PRINTING", 0.42)
+    p.swap(229)
+    _record_had(p, 42, 980.0)
+    p.sm.script("PATCH", "/api/v1/spool/42", (500, {"message": "nope"}))
+    _finish(p)
     assert [(r["sid"], r["grams"]) for r in p.rest["spools"]] == [(42, 20.0)]
     assert p.rest["unresolved_usage"] == {"4": 10.08} and p.rest["shortfall_causes"]["4"]["sid"] == 42
 
