@@ -8097,7 +8097,8 @@ def api_cancel_deduct_confirm():
     # it, with the grams that Apply already charged; otherwise this Apply sets it.
     requested_total = rec.get("requested_total")
     # Group 64 fix review 3 (TS1 / TP1) and 4 (US2 / US5): what that ask counts, as
-    # "<line>:<spool>" for each row the Apply that set it posted and "<line>:*" for each
+    # "<line>:<spool>" for each row the Apply that set it posted (the row's own spool, whichever
+    # it was sent to: a weighed row of that spool left at 0 g is another) and "<line>:*" for each
     # line it held (any spool picked for that line later is in it). A weighed row left at
     # its 0 g (never posted) is not in it, so its grams are never taken off the shortfall
     # the uncharged line says: they hid an unpicked head's grams, said nowhere. Keyed by
@@ -8298,8 +8299,7 @@ def api_cancel_deduct_confirm():
             except (TypeError, ValueError):
                 continue
         requested_total = round(sum(s["own"] for s in sources) + uncharged + set_left, 2)
-        requested_keys = sorted({f"{_norm_pos(rec_rows[s].get('position'))}:{s}" for s in asked if s in rec_rows}
-                                | {f"{s['line']}:{s['row']['sid']}" for s in sources if s["own"] > s["typed"]}
+        requested_keys = sorted({f"{s['line']}:{(s['row'] or s)['sid']}" for s in sources if s["own"] > 0}
                                 | {f"{_norm_pos(l)}:*" for l in (rec.get("unresolved_usage") or {})})
     prior_g = float(rec.get("applied_g") or 0)
 
@@ -8407,6 +8407,11 @@ def api_cancel_deduct_confirm():
                     errors.append({"sid": sid, "error": msg})
                     failed_sids.add(sid)
                     attempts[sid] = None   # the next Apply is a deliberate, fresh charge
+                    # ... so its row shows the change now, as a hold's does: that Apply asked about it once more.
+                    late = _held_at_apply(rec, dict(rec_rows[sid], attempt_used_before=None), sid, used,
+                                          shown=shown_marks.get(str(sid)), picked=by_hand.get(str(sid)))
+                    if late is not None:
+                        held_rows[sid] = _held_mark(late, grams)
                     state.add_log_entry(f"⚠️ {where}: {_named(msg, names)}", "WARNING", "ffaa00")
                     continue
                 # Unchanged since the attempt, so it never landed: charge it now.
@@ -8542,11 +8547,16 @@ def api_cancel_deduct_confirm():
                     # later, the card's figure came off the shortfall and hid other grams.
                     if sid_ in asked:
                         row['grams'] = round(asked[sid_], 2)
+                elif sid_ in asked and attempts.get(sid_) is None:
+                    # Nothing was sent (FCC couldn't read it, or its weight changed since the last try):
+                    # its box keeps what was typed. At the card's figure, the next Apply charged that.
+                    row.update({k: round(asked[sid_], 2) for k in ("grams", "prefill") if row.get(k) is not None})
                 row.pop("taken_off", None)
                 row.update(counted["waits"].get(sid_) or {})
                 if sid_ in has_left:
-                    row.update(remaining_before=has_left[sid_],
-                               remaining_after=round(max(0.0, has_left[sid_] - float(row.get("grams") or 0)), 1))
+                    row["remaining_before"] = has_left[sid_]
+                if row.get("remaining_before") is not None:
+                    row["remaining_after"] = round(max(0.0, row["remaining_before"] - float(row.get("grams") or 0)), 1)
                 retry_rows.append(row)
             # Group 64 fix review 3 (TS3 / TS5) and 4 (US1 / US3 / US6): a weighed row this
             # Apply left at its 0 g was dropped with the retry card and never named. On a
@@ -9013,8 +9023,9 @@ def api_cancel_deduct_dismiss():
     if rec.get("kind") != "shortfall" and not print_deduct_ledger._is_blank_job(job_id):
         card = _open_rest_card(printer, job_id, rec, *_carried_rest(rec))
     # All that was asked for and charged to nobody, but for the new card's grams and those left on purpose: an earlier Apply
-    # may have left some that are on no line of the card any more.
-    stays = round(float(rec.get("requested_total") or 0) - before - float(rec.get("weighed_left_g") or 0)
+    # may have left some that are on no line of the card any more. What was typed above the card's figures makes up for none.
+    over = sum(e["grams"] for e in _join_row_grams(rec.get("rows_over"))) + sum(_add_grams(rec.get("overplaced")).values())
+    stays = round(float(rec.get("requested_total") or 0) - (before - over) - float(rec.get("weighed_left_g") or 0)
                   - (card["total_grams"] if card else 0.0), 2)
     print_deduct_ledger.record_deduct(
         printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
