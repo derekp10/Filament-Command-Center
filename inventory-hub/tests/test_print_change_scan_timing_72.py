@@ -345,6 +345,7 @@ def test_told_after_another_stop_fcc_asks_at_which_one(two_pauses, scanned, told
     p.go(at_42=lambda: p.swap(229), **{"after_42" if scanned == "13:30" else "before_70": scan, told: tell})
     assert (asked[0]["where"], asked[0]["progress"]) == ("last_pause", 0.42)
     assert p.card["asks_because"] == "FCC can't tell at which stop RCOI-7's spool changed"
+    assert "(#243 to #300 at one of its stops), so FCC can't tell where: split" in p.card["unresolved_notes"]["6"]
     assert p.card["unresolved_usage"] == {"6": 75.32} and (p.used(243), p.used(300)) == (100.0, 5.0)
 
 
@@ -401,6 +402,33 @@ def _begun_out_of_sight(p):
     _blind(p, "13:01", "13:02", "13:03")
     p.job = JOB
     return p.at("13:05").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42).at("13:07")
+
+
+def test_fcc_had_it_wrong_leaves_it_open_at_which_stop(p):
+    """#300 took #42's place, not #229, at 42% or at 60%: FCC said that the review asks, and then split the toolhead at 42%."""
+    p.spool(42)["used_weight"] = 0.0
+    p.figures[0.60] = {4: 48.0, 6: 43.0, 7: 13.0}
+    first = _at_an_unsure_stop(p).load(229)
+    p.answer(first and p.at("13:30").tick("PAUSED", 0.60).at("13:31") and first)
+    p.at("13:35").tick("PRINTING", 0.60).at("13:40").tick("PAUSED", 0.70).at("13:41")
+    msg = p.answer(p.load(300), "out_of_date")["msg"]
+    p.at("13:45").tick("PRINTING", 0.70)
+    assert _finish(p).card["asks_because"] == "FCC can't tell at which stop RCOI-5's spool changed"
+    assert msg.endswith(" FCC can't tell where an earlier change on RCOI-5 was, so the print's review asks how to split its grams.")
+
+
+def test_a_second_label_undone_leaves_the_first_ones_place(p):
+    """#229's label is read at 50% and #300's at 53%. Undone, the open change was said to be at 53%."""
+    p.figures.update({0.50: {4: 40.0, 6: 36.0, 7: 11.0}, 0.53: {4: 42.4, 6: 38.0, 7: 11.6}})
+    p.at("13:00").tick("PRINTING", 0.10).at("13:20").tick("PRINTING", 0.50)
+    first = p.load(229)
+    p.at("13:23").tick("PRINTING", 0.53)
+    second = p.load(300)
+    assert (first["progress"], second["progress"], second["from_sid"]) == (0.50, 0.53, 42)
+    p.put(229, "RCOI-5")
+    assert print_monitor.take_back_head_change(INDX, JOB, second["key"]) == "dropped"
+    (open_,) = print_monitor._PRINT_TRACKER[INDX]["pending_changes"]
+    assert (open_["to_sid"], open_["progress"], open_["at"]) == (229, 0.50, open_["noted_at"])
 
 
 @pytest.mark.parametrize("answer", ["came_off", "out_of_date"])

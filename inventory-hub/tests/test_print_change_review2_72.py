@@ -236,7 +236,7 @@ def test_a_spool_fcc_never_saw_go_on_over_an_open_change_leaves_both_to_the_revi
     assert run_out.load(0, 88) is None and run_out.open == []
     assert run_out.swaps == [(0, 42, 229, 0.42, None), (0, 300, 88, 0.42, None)]
     ((_category, line),) = run_out.log
-    assert "didn't see" in line and "go on, so its review asks when the print ends." in line
+    assert "didn't see" in line and "go on, so its review asks when the print ends, if the print used it." in line
 
 
 def test_no_question_is_asked_whose_answer_fcc_would_refuse(run_out):
