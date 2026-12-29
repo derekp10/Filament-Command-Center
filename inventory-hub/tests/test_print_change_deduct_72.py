@@ -1727,6 +1727,23 @@ def test_a_spool_taken_off_before_fccs_read_there_fed_the_print_all_the_same(p, 
     assert (p.card.get("unresolved_usage"), [r for r in rows if r[1]]) == (None, want), p.card
 
 
+@pytest.mark.parametrize("beside", [False, True], ids=["nothing else", "another toolhead changed there"])
+def test_a_toolhead_emptied_before_the_read_with_nothing_put_on_since_is_asked_about(p, beside):
+    """FCC keeps no word of a spool that only comes off, and it may have done so on Spoolman's own page, long
+    before the stop: who printed those grams stays a question."""
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PRINTING", 0.42)
+    p.state = "ATTENTION"
+    p.at("13:06:05").put(42, "CR-CT-2-R1")
+    p.at("13:06:10").tick("ATTENTION")
+    if beside:
+        p.swap(229, 6)
+    p.usage = AT[0.42]
+    p.at("13:08").tick("STOPPED")
+    assert p.card["unresolved_usage"] == {"4": 30.08}
+    assert [r["grams"] for r in p.card["spools"] if r["position"] == 4] == [], p.card
+
+
 def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
     """The figure is the stop's own, so #42, zeroed there, had come off before that."""
     ran_out.weigh(42, 0.0)
@@ -2421,6 +2438,17 @@ def test_a_cut_off_charges_line_tells_a_charge_from_anything_else(swapped, monke
         print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
     (line,) = [m for c, m, _hex in p.log if c == "ERROR"]
     assert _shown(line).endswith(f"(FCC restarted, or a write failed).{words}"), _shown(line)
+
+
+def test_a_spool_whose_figure_fcc_never_read_is_judged_by_its_own_record(p):
+    """FCC couldn't read #42 as it came off a toolhead this print never used, so only its record of its own
+    charges says whether that charge had got to it."""
+    rec = {"charging_since": p.now, "swap_log": [{"from_sid": 42, "at": p.now - 60}]}
+    assert _shown(print_deduct.charged_midway(rec)) == (
+        f" {WHITE} wasn't charged, as far as FCC can tell: weigh the ones this print used.")
+    p.at("13:01")
+    weigh_stamps.note_charge(42, 30.08)
+    assert _shown(print_deduct.charged_midway(rec)) == f" {WHITE} was charged 30.1g; weigh them to be sure."
 
 
 # =========================================================================== #
