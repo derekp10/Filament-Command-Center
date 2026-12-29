@@ -2056,6 +2056,7 @@ def _accept_splits(printer_name, job_id, split, rows, held, heads):
     ("unmeasured")."""
     if not split:
         return []
+    split = _where_they_printed(split, rows)
     seen = {}
     for r in rows or []:
         seen[str(r.get('sid'))] = seen.get(str(r.get('sid')), 0) + 1
@@ -2086,23 +2087,54 @@ def _accept_splits(printer_name, job_id, split, rows, held, heads):
     return out
 
 
+def _idle_on(segs, sid):
+    """Whether `sid` printed nothing in a head's split: a label read onto the wrong head, answered
+    and put right at that stop."""
+    return sum(float(s.get('grams') or 0) for s in segs or [] if str(s.get('sid')) == str(sid)) <= _WRITE_EPS
+
+
+def _where_they_printed(split, rows=()):
+    """`split` with each spool on the heads it printed on. Two heads seemed to share a spool that
+    was on one of them for 0 g, or its row named that one. A spool that printed nowhere stays on
+    one head, the one it was left on; one with a row in `rows` needs no other."""
+    plain, on = {str(r.get('sid')) for r in rows or []}, {}
+    for pos in sorted(split, key=_pos_order):
+        for sid in dict.fromkeys(str(s.get('sid')) for s in split[pos]):
+            on.setdefault(sid, []).append(pos)
+    off = set()
+    for sid, heads in on.items():
+        idle = [pos for pos in heads if _idle_on(split[pos], sid)]
+        if idle == heads and sid not in plain:
+            idle.remove(next((pos for pos in heads if str(split[pos][-1].get('sid')) == sid), heads[0]))
+        off.update((pos, sid) for pos in idle)
+    return {pos: [s for s in segs if (pos, str(s.get('sid'))) not in off] for pos, segs in split.items()}
+
+
 def _splits_sharing_a_row(split, rows):
     """{position: [spools]} for each head of `split` (_compute_swap_split's) one of
     whose spools also has a row in `rows`: one spool feeding two heads, the second
     head's grams a plain row. The confirm charges a spool through its one row (the
     page sends {spool: grams}), so the card can't carry both (_accept_splits' rule,
-    for a completion's split; review fix, hotfix 2026-11-11)."""
+    for a completion's split; review fix, hotfix 2026-11-11). One that printed nothing
+    on the split head shares nothing (_one_row_each)."""
     plain = {str(r.get('sid')) for r in rows or []}
     out = {}
     for pos, segs in (split or {}).items():
         shared = []
         for s in segs or []:
             sid = s.get('sid')
-            if str(sid) in plain and sid not in shared:
+            if str(sid) in plain and sid not in shared and not _idle_on(segs, sid):
                 shared.append(sid)
         if shared:
             out[pos] = shared
     return out
+
+
+def _one_row_each(split_rows, rows):
+    """A completion's split rows and plain ones: a spool with a plain row printed nothing on the
+    split head (_splits_sharing_a_row), so that row is its only one."""
+    plain = {str(r.get('sid')) for r in rows or []}
+    return [r for r in split_rows or [] if str(r.get('sid')) not in plain] + list(rows or [])
 
 
 # ---------------------------------------------------------------------------
@@ -4861,7 +4893,8 @@ def _compute_swap_split(usage_map, swap_log, start_spools, swap_cums, path_filam
     cancel (`end`, its progress; None for a completion, whose print ran to the end).
     On a segment whose ending swap is a RUNOUT (``ev['runout']``), ``path_filament_g``
     (the sensor→nozzle remnant that leaves the spool but never deposits — pulled at
-    the swap) is added to that run-out spool.
+    the swap) is added to that run-out spool, unless it is back on the head by the time
+    the print goes on from that stop.
 
     `swap_cums` ({swap point: {tool: grams}}, _swap_point's keys) are the
     cumulative grams at each swap, measured in the same download and walk as the
@@ -4932,9 +4965,11 @@ def _compute_swap_split(usage_map, swap_log, start_spools, swap_cums, path_filam
         if any(sid is None for sid in seg_spools):
             return None  # a segment FCC can't name a spool for: never drop its grams
         cuts = [None] + points + [None if end is None else _swap_point({'progress': end})]
+        # A spool that goes on from the stop it came off at (a wrong scan, put right) didn't run out there.
+        goes_on = dict(zip(points, seg_spools[1:]))
         rows = []
         for k, (sid, grams) in enumerate(zip(seg_spools, seg_grams)):
-            is_runout = bool(k < len(evs) and evs[k].get('runout'))
+            is_runout = bool(k < len(evs) and evs[k].get('runout') and str(goes_on[points[k]]) != str(sid))
             extra = path_filament_g if (is_runout and path_filament_g) else 0.0
             rows.append({'sid': sid, 'grams': round(grams + extra, 2), 'segment': k,
                          'runout': is_runout, 'from': cuts[k], 'to': cuts[k + 1]})
@@ -5193,6 +5228,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                          if not _split_start_check(first.get(_norm_pos(p)), chain.get(_norm_pos(p)) or [])
                          and not _unplaced(chain.get(_norm_pos(p)))} or None
             if split:
+                split = _where_they_printed(split)
                 split_rows = _split_to_review_rows(split, active_locs)
     # Every position a row charges (the split's own, and whatever the resolver
     # finds), so a used head with no spool rides along as unresolved (43.4).
@@ -5263,7 +5299,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                     held[p] = dict(all_held.get(p) or {}, split="unmeasured")
                 covered, split = set(), None
         charged.update(covered)
-        rows = list(split_rows or []) + list(rest_rows or [])
+        rows = _one_row_each(split_rows, rest_rows)
     elif split_rows:
         # The split only covers the positions that were SWAPPED. Every other
         # position still printed and still has to be charged — short-circuiting
@@ -5295,7 +5331,7 @@ def _route_completion_to_review(printer_name, filename, job_id, usage_map, fb_ur
                     printer_name, usage_map, fb_url, active_locs=active_locs, charged_out=charged,
                     mmu_out=mmu)
         charged.update(covered)
-        rows = list(split_rows or []) + list(rest_rows or [])
+        rows = _one_row_each(split_rows, rest_rows)
     else:
         rows = _resolve_usage_to_spools(
             printer_name, usage_map, fb_url, active_locs=active_locs, charged_out=charged, mmu_out=mmu)

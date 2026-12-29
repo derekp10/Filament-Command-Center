@@ -2106,8 +2106,9 @@ def _change_cut(entry, pos, state_now, now, change=None):
         pause = entry.get('last_pause')
         if pause:
             mine = _captured_change(entry, change) if change else None
+            # A weighing's own mark (a spool to itself) took nothing off the head.
             there = [ev for ev in _head_events(entry.get('swap_log'), pos)
-                     if ev is not mine and _at_that_stop(ev, pause)]
+                     if ev is not mine and not print_deduct._same_spool(ev) and _at_that_stop(ev, pause)]
             if not there and not state_now:
                 # It doesn't answer: it prints on from that pause, or stands at one FCC hasn't seen.
                 lost = out_of_sight
