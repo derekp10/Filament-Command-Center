@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 import app as app_module  # noqa: E402
 import print_deduct  # noqa: E402
+import weigh_stamps  # noqa: E402
 
 from test_print_change_deduct_72 import INDX, JOB, _isolated, p  # noqa: E402,F401
 from test_weighed_mid_print import _apply, _end, _post, _shown, _waiting, printing  # noqa: E402,F401
@@ -431,6 +432,20 @@ def test_a_row_that_waits_shows_what_its_spool_has_now(printing, monkeypatch, wh
     assert [(r["remaining_before"], r["remaining_after"]) for r in p.card["spools"]] == [(has, has - 20.0)]
 
 
+@WAITS
+def test_a_row_that_waits_for_a_spool_of_unknown_size(printing, monkeypatch, why):
+    p = printing
+    p.spool(243).update(initial_weight=None, filament=dict(p.spool(243)["filament"], weight=None))
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    if why == "held":
+        p.at("15:05").spool(243)["used_weight"] = 130.0
+        weigh_stamps.note(243, "Quick-Weigh", scale=True, left=None)
+    else:
+        _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"), typed={243: 20.0})["errors"]
+    assert [(r["remaining_before"], r["remaining_after"], r["grams"]) for r in p.card["spools"]] == [(None, None, 20.0)]
+
+
 # -- what a Discard leaves ---------------------------------------------------
 def _discard(p, job=MAIN):
     return app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={
@@ -634,7 +649,9 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             _discard(p, card["job_id"])
             # One that nothing was charged from is dropped as it stands: "no weight deducted".
             fresh = card["job_id"] == MAIN and not card.get("applied_g")
-            charged, least, most, over = _missing(card) if fresh else sum(_said(p, STAYS)), 0.0, 0.0, 0.0
+            stays = _said(p, STAYS)
+            assert 0.0 not in stays, p.log[-3:]
+            charged, least, most, over = _missing(card) if fresh else sum(stays), 0.0, 0.0, 0.0
         else:
             charged, least, most, over = _step(p, r, card, n > 8, how)
         done = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED))

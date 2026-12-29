@@ -7385,8 +7385,8 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
     short, off = _join_row_grams(rec.get("rows_short")), dict(off)
     left, over, waits, doubts, above, lacks, by_spool = [], [], {}, {}, [], {}, {}
 
-    def _take(grams, line, froms):
-        """Takes `grams` typed on this line from `froms` [({line: grams}, line)], as far as they go: what is left."""
+    def _take(grams, froms):
+        """Takes `grams` from `froms` [({line: grams}, line)], as far as they go: what is left."""
         nonlocal ask
         for f, of in froms:
             g = min(grams, f.get(of, 0.0))
@@ -7427,7 +7427,7 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
         sid, line, row, more = s["sid"], s["line"], s["row"] or {}, s["typed"] - s["own"]
         mark, s["up"] = row.get("taken_off") or row.get("weighed"), 0.0
         if more > 0:
-            s["up"] = _take(more, line, _left_off(line))
+            s["up"] = _take(more, _left_off(line))
             s["own"] = s["typed"] - s["up"]
             continue
         back = min(-more, max(0.0, -off.get(line, 0.0)))
@@ -7457,11 +7457,11 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
         for s in mine if sid in took else ():
             g = min(s["up"], taken)
             taken, has, high = taken - g, has - g, high - g
-            g = _take(g, s["line"], _not_taken(s["line"]))
+            g = _take(g, _not_taken(s["line"]))
             if g > 0.005:
                 over.append(dict(s, grams=round(g, 2)))
         ask += _lack(mine, high - taken - max(0.0, has - taken), lambda s: s["up"])
-    left = _left_rows(leave, lambda g, line: _take(g, line, _left_off(line) + _not_taken(line))) + left
+    left = _left_rows(leave, lambda g, line: _take(g, _left_off(line) + _not_taken(line))) + left
     rest = {line: g for line, g in _add_grams(rest, lacks).items() if g > 0.05}
     return {"ask": round(ask, 2), "rest": rest, "spools": {line: spools.get(line) or [] for line in rest},
             "lines": {line: round(g, 2) for line, g in lines.items() if g > 0.05},
