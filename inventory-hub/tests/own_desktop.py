@@ -20,6 +20,7 @@ THERE = "FCC_ON_OWN_DESKTOP"        # set for what runs there: conftest.py then 
 # The test files that start the real helper, or its set-up.
 NEEDED_BY = ("test_label_helper_70b.py", "test_label_printers_settings_70e.py", "test_label_tray_70e.py",
              "test_review_70e_pc.py")
+APPS = r"Software\FCC label helper tests"       # where the set-up, under a test, files its entry in Windows' list of apps
 
 
 def _ok(got):
@@ -51,6 +52,23 @@ def end_with_this():
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.GetCurrentProcess.restype = ctypes.c_void_p
         _ok(kernel.AssignProcessToJobObject(_job(kernel), ctypes.c_void_p(kernel.GetCurrentProcess())))
+
+
+def forget_cut_off_runs():
+    """Takes away the entries of runs cut off in the middle, their helper's folder gone since. (The set-up files one once its
+    folder is there, and takes it away before the folder goes: one of a test that runs right now has its folder.)"""
+    if sys.platform != "win32":
+        return
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPS, 0, winreg.KEY_ALL_ACCESS) as entries:
+            for name in [winreg.EnumKey(entries, i) for i in range(winreg.QueryInfoKey(entries)[0])]:
+                with winreg.OpenKey(entries, name) as one:
+                    folder = winreg.QueryValueEx(one, "InstallLocation")[0]
+                if not os.path.isdir(folder):
+                    winreg.DeleteKey(entries, name)
+    except OSError:
+        pass            # there are none, or another run changes them right now
 
 
 def run(args):

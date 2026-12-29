@@ -34,10 +34,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import app as app_module  # noqa: E402
 import label_helper_files  # noqa: E402
 import label_jobs  # noqa: E402
+from own_desktop import APPS  # noqa: E402
 
 SOURCE = label_helper_files.FOLDER
 POWERSHELL = shutil.which("powershell") or shutil.which("powershell.exe")
-APPS = r"Software\FCC label helper tests"
 PC = os.environ.get("COMPUTERNAME", "")
 
 

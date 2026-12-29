@@ -124,6 +124,15 @@ def test_what_a_process_starts_ends_with_it_however_it_ends(end, code):
     assert _gone(first) and _gone(second), "a program it started, or one of that one's, outlived it"
 
 
+def _listed(name):
+    import winreg
+    try:
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{own_desktop.APPS}\{name}").Close()
+        return True
+    except OSError:
+        return False
+
+
 CUT_OFF = '''
 import os, subprocess, sys, time
 base, ask = sys.argv[1:]
@@ -154,3 +163,13 @@ def test_a_run_cut_off_in_the_middle_leaves_no_helper_open(tmp_path):
     r = subprocess.run([sys.executable, LAUNCHER, "-c", CUT_OFF, str(tmp_path / "cut off"), ask], cwd=TESTS.parent, capture_output=True,
                        text=True, timeout=240)
     assert r.stdout.strip() == "opened True gone True", r.stdout + r.stderr
+    # What it filed in Windows' list of apps goes as well, at the start of a later run: once its folder is gone, never one
+    # whose folder is there, which could be a run's that goes on right now.
+    place, = (tmp_path / "cut off").glob("*/J*")
+    own_desktop.forget_cut_off_runs()
+    assert _listed(place.name)
+    end = time.monotonic() + 10
+    while (tmp_path / "cut off").exists() and time.monotonic() < end:
+        shutil.rmtree(tmp_path / "cut off", ignore_errors=True)
+    own_desktop.forget_cut_off_runs()
+    assert not _listed(place.name)
