@@ -1707,15 +1707,17 @@ def test_a_toolhead_emptied_before_the_read_with_nothing_put_on_since_is_asked_a
     assert [r["grams"] for r in p.card["spools"] if r["position"] == 4] == [], p.card
 
 
-def test_a_spool_weighed_on_its_way_to_another_toolhead_is_filled_in_for_what_it_printed_there(p):
+@pytest.mark.parametrize("again", ["out_of_date", "came_off"])
+def test_a_spool_weighed_on_its_way_to_another_toolhead_is_filled_in_for_what_it_printed_there(p, again):
     """#42 and #243 change places at one stop. A wrong label read on RCOI-5 is put right after RCOI-7's change
-    ("#42 was on it all along"), and #42 is weighed: the card had it gone from both, and filled in 0 g."""
+    ("#42 was on it all along", or "#229 came off here"), and #42 is weighed: the card had it gone from both, and
+    filled in 0 g."""
     p.spool(42)["used_weight"] = 100.0
     p.at("13:00").tick("PRINTING", 0.10)
     p.at("13:06").tick("ATTENTION", 0.42)
     p.at("13:08").swap(229, 4)
     p.swap(42, 6)
-    p.swap(42, 4, "out_of_date")
+    p.swap(42, 4, again)
     change = p.load(243, 4)
     p.at("13:08:30").weigh(42, 900.0 - 30.08)
     p.at("13:09").tick()
