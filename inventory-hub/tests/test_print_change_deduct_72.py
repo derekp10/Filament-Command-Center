@@ -2482,6 +2482,18 @@ def test_one_that_came_off_as_it_printed_once_still_asks(p):
     assert p.rest["unresolved_usage"] == {"4": 22.08} and p.said("weren't charged") == []
 
 
+def test_one_put_on_as_it_printed_still_asks(short_as_it_printed):
+    """#229 went on as the print went on, where nothing says #42 (or a spool joined to it) had stopped, and ran out
+    at a stop at 70%: #42 may owe what its record was short of."""
+    p = short_as_it_printed
+    _record_had(p, 229, 988.0)
+    p.at("13:07").tick("PRINTING", 0.43).at("13:40").tick("ATTENTION", 0.70).at("13:42").swap(300)
+    _finish(p.at("13:43").tick("PRINTING", 0.70))
+    assert (p.used(42), p.used(229), p.used(300), p.card) == (1000.0, 1000.0, 31.28, None)
+    assert p.rest["unresolved_usage"] == {"4": 26.0} and p.said("weren't charged") == []
+    assert p.rest["shortfall_causes"]["4"]["sids"] == [42, 229]
+
+
 def test_what_the_scale_had_of_it_is_no_part_of_what_its_record_was_short_of(swapped):
     """Weighed while it was off, 5 g left: its 30.08 g till then are the scale's, and it had 5 g for the 12 after."""
     swapped.at("13:20").weigh(42, 5.0)
@@ -2500,7 +2512,7 @@ def test_every_gram_of_an_answered_print_is_charged_said_or_asked_about_once(p, 
     for sid, had in left.items():
         p.spool(sid)["used_weight"] = 1000.0 - had
     p.at("13:00").tick("PRINTING", 0.0).at("13:01").tick("PRINTING", 0.10)
-    on, runs, weighed = 42, [[42, None, None]], set()         # [spool, from, how it came off]
+    on, runs, weighed = 42, [[42, None, None]], {}            # [spool, from, how it came off]; what the scale had: runs before
     for n, at in enumerate(sorted(rng.sample([0.25, 0.50, 0.75], rng.randint(1, 3)))):
         how = rng.choice(["ATTENTION", "PAUSED", "PRINTING"])
         p.at(f"13:{10 + 12 * n:02d}").tick(how, at)
@@ -2511,7 +2523,7 @@ def test_every_gram_of_an_answered_print_is_charged_said_or_asked_about_once(p, 
         runs.append([new, at, None])
         if rng.random() < 0.3 and on not in weighed:
             p.at(f"13:{14 + 12 * n:02d}").weigh(on, left[on] if left[on] > 9 else 9.0)
-            weighed.add(on)
+            weighed[on] = len(runs)
         on = new
     _finish(p)
     led, card = p.ledger, p.rest
@@ -2519,10 +2531,14 @@ def test_every_gram_of_an_answered_print_is_charged_said_or_asked_about_once(p, 
     asked = sum(sum(card["unresolved_usage"].values()) for card in [card] if card)
     parts = [led["grams"], led.get("counted", 0), led.get("short", 0), led.get("shortfall", 0)]
     assert round(sum(parts), 2) == 181.5 and (asked == led.get("shortfall") if card else led.get("shortfall", 0) < 1.0), (runs, led)
-    said = sum(float(m.split("so ")[1].split("g of this")[0]) for m in p.said("weren't charged to any spool"))
-    assert round(said, 2) == led.get("short", 0), (runs, p.said("weren't charged"))
-    # A card only where a spool that ran short fed RCOI-5 to the end, or came off as the print went on.
-    in_doubt = {sid for sid, _from, off in runs if off is None or off[1] == "PRINTING"}
+    lines = [_shown(m) for m in p.said("weren't charged to any spool")]
+    said = sum(float(m.split("so ")[1].split("g of this")[0]) for m in lines)
+    assert round(said, 2) == led.get("short", 0), (runs, lines)
+    # A card only where a spool that ran short fed RCOI-5 to the end, or went on or came off as the print went on,
+    # and no line about one of those. What the scale counted of it is no doubt.
+    in_doubt = {run[0] for n, run in enumerate(runs) if n >= weighed.get(run[0], 0) and (
+        run[2] is None or "PRINTING" in (run[2][1], runs[n - 1][2][1] if n else ""))}
+    assert not {int(re.search(r"RCOI-5: #(\d+)", m)[1]) for m in lines} & in_doubt, (runs, lines)
     if card:
         cause = card["shortfall_causes"]["4"]
         assert {str(s) for s in cause.get("sids") or [cause["sid"]]} <= {str(s) for s in in_doubt}, (runs, cause)

@@ -1101,7 +1101,7 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
         # Group 72: a split head's spool FCC couldn't read was never written to.
         row["unread" if f.get("unread") else "unconfirmed_write"] = True
         rows.append(row)
-        if not f.get("unread"):
+        if not f.get("unread") and not f.get("short"):      # `short`: said already, as below
             unconfirmed[line] = f
         if line in lines:
             left = round(lines[line] - float(f.get('grams') or 0), 2)
@@ -2241,7 +2241,8 @@ def _answered_plan(printer_name, usage_map, swap_cums, heads, start_spools, swap
     (its cuts, None for the print's start and end), runout, grams, on_at (when the spool went
     on, None for the start), on_used, on_used_at (what it had used then, as FCC first read it),
     left_at (when it came off, None for the one on the head at the end), used, used_at (what
-    it had used by then), again (it went straight back on), print_at, unseen_from}. `source` is where
+    it had used by then), again (it went straight back on), as_it_printed (it went on or came
+    off with no stop: only the person says where), print_at, unseen_from}. `source` is where
     the heads were read (_heads_words), `watch` that read's used weights (_end_watch),
     `unseen` a stretch FCC couldn't see the print in (_unseen_stretch), `began` what FCC kept
     of the print's start (_whole_print)."""
@@ -2323,7 +2324,8 @@ def _stretch(seg, on, off, loose=False):
             "on_used_at": off.get('on_used_at') if off else (on or {}).get('to_used_at'),
             **{key: (off or {}).get(was) for key, was in (
                 ("used", 'from_used'), ("used_at", 'from_used_at'), ("print_at", 'print_at'),
-                ("unseen_from", 'unseen_from'), ("as_it_printed", 'as_it_printed'))},
+                ("unseen_from", 'unseen_from'))},
+            "as_it_printed": any((ev or {}).get('as_it_printed') for ev in (on, off)),
             "again": _same_spool(off), "loose": loose}
 
 
@@ -2635,16 +2637,16 @@ def _charge_part(printer_name, part, label, watch=None, failed_out=None):
         _say_counted(printer_name, part, now, counted)
     took = detail or next(iter(tried), None)
     short = _short_of(printer_name, part, now["charged"], took["grams"]) if took else 0.0
-    if short and detail:
-        detail["short"] = short
+    if short:
+        took["short"] = short
     return detail, held, counted, short
 
 
 def _short_of(printer_name, part, stretches, took):
     """The grams of a spool's share its record had too little left for, said in one line, where
-    no other spool can owe them (Derek, 2026-12-29: no card for those): it came off at a stop of
-    the print each time, so it had fed its head till then. Else 0, and the card asks: once it was
-    empty, the printer may have gone on from a spool joined to it, with no stop."""
+    no other spool can owe them (Derek, 2026-12-29: no card for those): it went on and came off at
+    stops of the print each time, so it fed its head between them. Else 0, and the card asks: once
+    a spool is empty, the printer may go on from one joined to it, with no stop."""
     short = round(_stretch_grams(stretches) - took, 2)
     if short <= 0.05 or any(s["left_at"] is None or s["as_it_printed"] for s in stretches):
         return 0.0
