@@ -1334,7 +1334,9 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // confirmShowing — read from the handle's existence.
                     const confirmShowing = () => confirmHandle !== null;
 
+                    let pickedSinceTyping = false;
                     searchInput.addEventListener('input', (e) => {
+                        pickedSinceTyping = false;
                         const term = e.target.value.toLowerCase();
                         items.forEach(item => {
                             if (item.innerText.toLowerCase().includes(term)) item.style.display = 'block';
@@ -1347,9 +1349,14 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // user re-focuses the search input (e.g. after typing,
                     // clicking an item, then coming back to pick a different
                     // one), reveal the full list again — don't keep the prior
-                    // filter applied to a no-longer-relevant query.
+                    // filter applied to a no-longer-relevant query. Only after a
+                    // pick (Group 73): a window that closes over this one (its
+                    // help) hands the keyboard back here, and so does the browser
+                    // itself when the person comes back to it, and each emptied
+                    // the filter they were typing.
                     searchInput.addEventListener('focus', () => {
-                        if (searchInput.value === '') return; // nothing to clear
+                        if (!pickedSinceTyping || searchInput.value === '') return;
+                        pickedSinceTyping = false;
                         searchInput.value = '';
                         items.forEach(item => { item.style.display = 'block'; });
                         clearKbHighlight();
@@ -1359,6 +1366,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         item.addEventListener('click', () => {
                             clearKbHighlight();
                             pick(item);
+                            pickedSinceTyping = true;
                         });
                         // 21.5 — double-click commits the override in one gesture
                         // (mouse equivalent of arrow+Enter): select this entry,
@@ -4083,6 +4091,25 @@ window.openEditFilamentForm = (fil) => {
 window.openAddFilamentForm = () => {
     _editfilOpenModal(null);
 };
+
+// A label scanned with the keyboard in one of Edit Filament's or Edit Manufacturer's boxes
+// goes on as a scan and the box keeps its text (Group 73's review: it was typed in, and
+// Save sent "AcmeID:57", or 20057 g for an empty spool of 200). A box that takes a web
+// address keeps one; the three weights are weight boxes (fcc-weight-box), which have the
+// capture of their own. Installed once at load (inv_core.js is loaded before this file).
+(function () {
+    if (typeof window.installFieldScanCapture !== 'function') return;
+    const takesLinks = (el) => el.type === 'url' || el.id === 'editfil-external-query';
+    window.installFieldScanCapture({
+        labels: true,
+        match: (el) => !!el && (el.tagName === 'TEXTAREA'
+                || (el.tagName === 'INPUT' && ['text', 'number', 'url'].includes(el.type)))
+            && !!el.closest && !!el.closest('#editFilamentModal, #vendorEditModal')
+            && !el.classList.contains('fcc-weight-box'),
+        keep: (text, el) => takesLinks(el)
+            && !(window.fccIsLabel && window.fccIsLabel(text) && !/^https?:/i.test(text)),
+    });
+})();
 
 
 // ----------------------------------------------------------------------

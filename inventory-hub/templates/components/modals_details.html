@@ -510,7 +510,7 @@
                                         title="The manufacturer's empty weight: this filament has none of its own, and saving keeps it that way. Type a weight to give the filament its own.">↩ from <span id="editfil-spool-weight-inherited-source">vendor</span></span>
                                 </label>
                                 <div class="input-group">
-                                    <input type="number" step="0.1" id="editfil-spool-weight" class="form-control bg-black text-white border-secondary" autocomplete="off">
+                                    <input type="number" step="0.1" id="editfil-spool-weight" class="form-control bg-black text-white border-secondary fcc-weight-box" autocomplete="off">
                                     <!-- Button is hidden unless the filament's vendor has a
                                          default empty_spool_weight. Uses visible text so
                                          there's no chance of the icon failing to render
@@ -532,7 +532,7 @@
                             </div>
                             <div class="col-4">
                                 <label class="form-label text-light small mb-1">Net Weight (g)</label>
-                                <input type="number" step="1" id="editfil-weight" class="form-control bg-black text-white border-secondary" placeholder="1000" autocomplete="off">
+                                <input type="number" step="1" id="editfil-weight" class="form-control bg-black text-white border-secondary fcc-weight-box" placeholder="1000" autocomplete="off">
                             </div>
                             <div class="col-4">
                                 <label class="form-label text-light small mb-1">Price ($)</label>
@@ -705,7 +705,7 @@
                         <span class="text-muted small">— for its filaments and spools that have none of their own</span>
                     </label>
                     <input type="number" step="0.1" min="0" id="vendoredit-empty-weight"
-                        class="form-control bg-black text-white border-secondary"
+                        class="form-control bg-black text-white border-secondary fcc-weight-box"
                         placeholder="(optional)" autocomplete="off">
                 </div>
                 <div class="mb-3">

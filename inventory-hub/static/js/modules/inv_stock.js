@@ -1088,18 +1088,19 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         if (_scanCaptureOn || typeof window.installFieldScanCapture !== 'function') return;
         _scanCaptureOn = true;
         window.installFieldScanCapture({
+            // A slower scanner's label too (Group 73: over 150 ms in all, it stayed in the box,
+            // and in the note it was saved with it).
+            labels: true,
             // The filter and the note. A reason radio has its own guard (below):
             // it takes every scan typed onto a radio, Enter included, and this
             // capture's one buffer must not hold a radio's keys after it.
             match: (el) => !!(el && el.matches && el.matches('[data-stock-filter], [data-stock-note-input]')),
-            isScanPayload: (txt) => (typeof window.looksLikeScanPayload === 'function'
-                ? window.looksLikeScanPayload(txt) : /[:/]/.test(txt)),
-            onScan: (txt, el) => {
+            onScan: (txt, el, info) => {
                 if (el && el.matches && el.matches('[data-stock-filter]') && _current) {
                     _current._filter = el.value || '';
                     _paint(_current, { index: 0 }, false);
                 }
-                if (typeof window.processScan === 'function') window.processScan(txt, 'barcode');
+                if (typeof window.processScan === 'function') window.processScan(txt, (info && info.source) || 'barcode');
             },
         });
     }

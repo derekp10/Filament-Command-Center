@@ -15,6 +15,16 @@ console.log("🚀 Loaded Module: CONFIG");
     const _n = (n, what) => `${n} ${what}${Number(n) === 1 ? '' : 's'}`;
     // A change whose answer never came may have landed: the page says it can't tell (Group 73).
     const _noAnswer = "FCC didn't answer, so the page can't tell whether that was done. Press Load report again to see what it has.";
+    // A question's own line for a scan it refused: the toast lies under the question.
+    const _flashHtml = '<div data-q-flash role="alert" hidden class="px-3 pb-2" style="color:#ffc107;"></div>';
+    const _flashOn = (root) => (msg) => {
+        const line = root.querySelector('[data-q-flash]');
+        if (line) { line.textContent = msg; line.hidden = !msg; }
+    };
+    // A press that closes its question keeps its double click's second one from what lay under it.
+    const _closes = (fn) => (typeof window.fccClosingClick === 'function' ? window.fccClosingClick(fn) : fn);
+    const _shield = () => { if (typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
+    window.fccQuestionFlash = { html: _flashHtml, on: _flashOn };      // Settings' import asks with it too
 
     // Group 50.6: a yes that changes many filaments asks here, opening on
     // Cancel (Derek, 2026-10-29: "more resistance on really important
@@ -39,6 +49,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 <div class="px-3 py-2" style="color:rgba(255,255,255,0.85); line-height:1.45;">
                     ${lines.map((l) => `<p class="mb-2">${_esc(l)}</p>`).join('')}
                 </div>
+                ${_flashHtml}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2" style="border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" data-dc="no">Cancel</button>
                     <button type="button" class="btn btn-sm btn-danger fw-bold" data-dc="yes">${_esc(yesLabel)}</button>
@@ -70,6 +81,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 title, element: handle.element,
                 hint: `Answer the question on screen first: ${yesLabel}, or Cancel`,
                 cancel: () => answer(false),
+                flash: _flashOn(handle.element),
             });
         }
         handle.panel.querySelector('[data-dc="no"]').addEventListener('click', (e) => {
@@ -164,6 +176,42 @@ console.log("🚀 Loaded Module: CONFIG");
         return hay.includes(needle);
     };
 
+    // What the filter lets through.
+    const _attrsShown = () => {
+        const needle = (_attrs.filter || '').toLowerCase();
+        return needle ? _attrs.report.filaments.filter(f => _attrsMatchesFilter(f, needle)) : _attrs.report.filaments;
+    };
+    // The filter's part of the table: its rows, how many, and the box that ticks them all. Never
+    // the filter's own box: drawn again at each key, it kept a slower scan as its text, and a fast
+    // one left the list filtered by a box that read empty (Group 73).
+    const _attrsRenderRows = () => {
+        const body = document.getElementById('config-attrs-rows');
+        if (!body || !_attrs.report) return;
+        const shown = _attrsShown();
+        body.innerHTML = shown.map(f => {
+            const checked = _attrs.selected.has(f.id) ? 'checked' : '';
+            // Don't use Bootstrap's text-muted (#6c757d) — sits at ~1.4:1
+            // against our dark backgrounds. Same WCAG-AA-bound contrast pitfall
+            // pinned in inv_printer_status.js / test_contrast_guard.
+            const archived = f.archived ? '<span class="badge bg-dark ms-1" style="color:rgba(255,255,255,0.65);">archived</span>' : '';
+            const attrs = (f.attributes || []).map(a => `<span class="badge bg-info text-dark me-1">${_esc(a)}</span>`).join('') || '<span class="small" style="color:rgba(255,255,255,0.55);">—</span>';
+            return `
+                <tr data-fid="${f.id}">
+                    <td><input type="checkbox" class="config-attrs-row-cb" data-fid="${f.id}" ${checked}></td>
+                    <td><b>#${f.id}</b> ${archived}</td>
+                    <td>${_esc(f.vendor)}</td>
+                    <td>${_esc(f.material)}</td>
+                    <td>${_esc(f.name)}</td>
+                    <td>${attrs}</td>
+                </tr>`;
+        }).join('') || '<tr><td colspan="6" class="text-center small" style="color:rgba(255,255,255,0.6);">no matches</td></tr>';
+        document.getElementById('config-attrs-visible').textContent =
+            `${shown.length}/${_attrs.report.filaments.length} visible${_attrs.filter ? ` for "${_attrs.filter}"` : ''}`;
+        document.getElementById('config-attrs-filter-clear').classList.toggle('d-none', !_attrs.filter);
+        document.getElementById('config-attrs-select-all').checked = shown.length > 0
+            && shown.every(f => _attrs.selected.has(f.id));
+    };
+
     const _attrsRenderTable = () => {
         const host = document.getElementById('config-attrs-results');
         if (!host || !_attrs.report) return;
@@ -171,11 +219,6 @@ console.log("🚀 Loaded Module: CONFIG");
         const hiddenChoices = _attrs.report.hidden_choices || [];
         const affectedRecords = _attrs.report.affected_records || 0;
         const total = filaments.length;
-        const needle = (_attrs.filter || '').toLowerCase();
-        const filteredFilaments = needle
-            ? filaments.filter(f => _attrsMatchesFilter(f, needle))
-            : filaments;
-        const visibleCount = filteredFilaments.length;
         // Choices manager — schema-level. Each chip carries a visible
         // red ✕ button so the "click to remove this tag" affordance is
         // obvious. Background tone of the chip itself scales with usage so
@@ -225,25 +268,6 @@ console.log("🚀 Loaded Module: CONFIG");
                         style="font-size:var(--fcc-fs-label); line-height:1.4; background:#6c757d; color:#fff; border:none; border-radius:3px;">🗑 purge</button>
             </span>`).join('');
         const choiceOpts = choices.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('');
-        const selVisible = filteredFilaments.filter(f => _attrs.selected.has(f.id)).length;
-        const allVisibleSelectedCls = selVisible === visibleCount && visibleCount > 0 ? 'checked' : '';
-        const rows = filteredFilaments.map(f => {
-            const checked = _attrs.selected.has(f.id) ? 'checked' : '';
-            // Don't use Bootstrap's text-muted (#6c757d) — sits at ~1.4:1
-            // against our dark backgrounds. Same WCAG-AA-bound contrast pitfall
-            // pinned in inv_printer_status.js / test_contrast_guard.
-            const archived = f.archived ? '<span class="badge bg-dark ms-1" style="color:rgba(255,255,255,0.65);">archived</span>' : '';
-            const attrs = (f.attributes || []).map(a => `<span class="badge bg-info text-dark me-1">${_esc(a)}</span>`).join('') || '<span class="small" style="color:rgba(255,255,255,0.55);">—</span>';
-            return `
-                <tr data-fid="${f.id}">
-                    <td><input type="checkbox" class="config-attrs-row-cb" data-fid="${f.id}" ${checked}></td>
-                    <td><b>#${f.id}</b> ${archived}</td>
-                    <td>${_esc(f.vendor)}</td>
-                    <td>${_esc(f.material)}</td>
-                    <td>${_esc(f.name)}</td>
-                    <td>${attrs}</td>
-                </tr>`;
-        }).join('');
         const selCount = _attrs.selected.size;
         host.innerHTML = `
             <!-- SECTION 1: Choices manager (schema-level add/remove). -->
@@ -280,8 +304,8 @@ console.log("🚀 Loaded Module: CONFIG");
                     <input type="text" id="config-attrs-filter" class="form-control form-control-sm bg-dark text-white border-secondary"
                            placeholder="🔎 Filter by id / vendor / material / name / attribute…"
                            value="${_esc(_attrs.filter)}" autocomplete="off" style="max-width: 380px;">
-                    <span class="small" style="color:rgba(255,255,255,0.7);">${visibleCount}/${total} visible${needle ? ` for "${_esc(_attrs.filter)}"` : ''}</span>
-                    ${_attrs.filter ? '<button class="btn btn-sm btn-outline-secondary" id="config-attrs-filter-clear">clear</button>' : ''}
+                    <span class="small" id="config-attrs-visible" style="color:rgba(255,255,255,0.7);"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="config-attrs-filter-clear">clear</button>
                 </div>
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 p-2 rounded" style="background:rgba(0,0,0,0.35);">
                     <span class="small text-warning fw-bold">Apply to <span id="config-attrs-sel-count">${selCount}</span> selected:</span>
@@ -295,7 +319,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     <table class="table table-sm table-dark table-hover align-middle mb-0">
                         <thead>
                             <tr>
-                                <th style="width:32px;"><input type="checkbox" id="config-attrs-select-all" ${allVisibleSelectedCls}></th>
+                                <th style="width:32px;"><input type="checkbox" id="config-attrs-select-all"></th>
                                 <th>ID</th>
                                 <th>Vendor</th>
                                 <th>Material</th>
@@ -303,49 +327,36 @@ console.log("🚀 Loaded Module: CONFIG");
                                 <th>Attributes</th>
                             </tr>
                         </thead>
-                        <tbody>${rows || '<tr><td colspan="6" class="text-center small" style="color:rgba(255,255,255,0.6);">no matches</td></tr>'}</tbody>
+                        <tbody id="config-attrs-rows"></tbody>
                     </table>
                 </div>
             </div>
         `;
 
-        host.querySelectorAll('.config-attrs-row-cb').forEach(cb => {
-            cb.addEventListener('change', (e) => {
-                const fid = parseInt(e.target.dataset.fid, 10);
-                if (e.target.checked) _attrs.selected.add(fid);
-                else _attrs.selected.delete(fid);
-                _attrsUpdateSelCount();
-            });
+        _attrsRenderRows();
+        document.getElementById('config-attrs-rows').addEventListener('change', (e) => {
+            const fid = parseInt(e.target.dataset.fid, 10);
+            if (e.target.checked) _attrs.selected.add(fid);
+            else _attrs.selected.delete(fid);
+            _attrsUpdateSelCount();
         });
-        const selAll = document.getElementById('config-attrs-select-all');
         // Select-all operates on the currently-visible (filtered) rows so
         // the user can narrow with the search box then check-all without
         // accidentally pulling in records they can't see.
-        if (selAll) selAll.addEventListener('change', (e) => {
-            if (e.target.checked) filteredFilaments.forEach(f => _attrs.selected.add(f.id));
-            else filteredFilaments.forEach(f => _attrs.selected.delete(f.id));
-            _attrsRenderTable();
+        document.getElementById('config-attrs-select-all').addEventListener('change', (e) => {
+            _attrsShown().forEach(f => (e.target.checked ? _attrs.selected.add(f.id) : _attrs.selected.delete(f.id)));
+            _attrsRenderRows();
+            _attrsUpdateSelCount();
         });
 
         // Search filter — re-renders on every keystroke. With ~200 rows
         // it's snappy enough not to need a debounce.
         const filterEl = document.getElementById('config-attrs-filter');
-        if (filterEl) {
-            filterEl.addEventListener('input', (e) => {
-                _attrs.filter = e.target.value;
-                _attrsRenderTable();
-                // Restore focus + caret position after the re-render.
-                const after = document.getElementById('config-attrs-filter');
-                if (after) {
-                    after.focus();
-                    after.setSelectionRange(after.value.length, after.value.length);
-                }
-            });
-        }
-        const filterClear = document.getElementById('config-attrs-filter-clear');
-        if (filterClear) filterClear.addEventListener('click', () => {
-            _attrs.filter = '';
-            _attrsRenderTable();
+        filterEl.addEventListener('input', () => { _attrs.filter = filterEl.value; _attrsRenderRows(); });
+        document.getElementById('config-attrs-filter-clear').addEventListener('click', () => {
+            filterEl.value = _attrs.filter = '';
+            _attrsRenderRows();
+            filterEl.focus();
         });
 
         // Bulk add/remove on selected rows.
@@ -514,7 +525,8 @@ console.log("🚀 Loaded Module: CONFIG");
             : 'alert-danger';
         let headline;
         if (!d.success) {
-            headline = '⚠️ Some fields could not be moved: see below';
+            headline = mode === 'apply' ? '⚠️ Some fields could not be moved: see below'
+                : "⚠️ FCC couldn't read every field: see below. Nothing is moved yet.";
         } else if (movedTotal === 0) {
             headline = "ℹ️ Already in FCC's order: nothing to move";
         } else if (mode === 'apply') {
@@ -750,6 +762,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 <div id="sweep-overlay-rows" style="flex:1 1 auto; overflow-y:auto; background:#141414;">
                     ${rows}
                 </div>
+                ${_flashHtml.replace('pb-2', 'py-2')}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2"
                      style="background:#1a1a1a; border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" id="sweep-overlay-cancel">Cancel</button>
@@ -782,6 +795,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     handle.cleanup();
                     return true;
                 },
+                flash: _flashOn(root),
             });
         }
 
@@ -804,8 +818,8 @@ console.log("🚀 Loaded Module: CONFIG");
             root.querySelectorAll('.sweep-overlay-cb').forEach(cb => { cb.checked = false; });
             updateCount();
         });
-        root.querySelector('#sweep-overlay-cancel').addEventListener('click', () => handle.cleanup());
-        root.querySelector('#sweep-overlay-cancel-x').addEventListener('click', () => handle.cleanup());
+        root.querySelector('#sweep-overlay-cancel').addEventListener('click', _closes(() => handle.cleanup()));
+        root.querySelector('#sweep-overlay-cancel-x').addEventListener('click', _closes(() => handle.cleanup()));
         root.querySelector('#sweep-overlay-commit').addEventListener('click', async () => {
             const chosen = Array.from(root.querySelectorAll('.sweep-overlay-cb:checked'))
                 .map(cb => cb.dataset.choice);
@@ -826,6 +840,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 // tell WHICH filaments to go and check.
                 const lost = d2.lost_ids || [];
                 if (lost.length) {
+                    _shield();
                     handle.cleanup();
                     window.showToast && window.showToast(
                         `⚠️ The tags are swept, but FCC couldn't write the tags of ${_n(lost.length, 'filament')} back: ` +
@@ -843,6 +858,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     return;
                 }
                 const removed = d2.removed || [];
+                _shield();
                 handle.cleanup();
                 window.showToast && window.showToast(
                     `Swept ${_n(removed.length, 'tag')}: ${removed.join(', ')}`,

@@ -459,13 +459,15 @@ SKEW = r"""() => {
 
 # Every primary press as the page handled it, one record each, by the page's clock
 # (performance.now()), on the window in the capture phase, ahead of the page's own listeners
-# and out of their reach (Chromium fires a pointerdown on a disabled button too): `down`, when
-# the page handled its pointerdown, and `made`, when the browser made it (its timeStamp); `up`,
-# when the page handled its pointerup; `downDone` and `upDone`, when a task queued at each
-# one's dispatch ran, once the page was done with it (the click comes with the pointerup).
+# and out of their reach (Chromium fires a pointerdown on a disabled button too). FCC's shield
+# listens there too (window.fccHearFirst), so `board` puts these on before the page's own code
+# runs. `down`, when the page handled its pointerdown, and `made`, when the browser made it (its
+# timeStamp); `up`, when the page handled its pointerup; `downDone` and `upDone`, when a task
+# queued at each one's dispatch ran, once the page was done with it (the click comes with the
+# pointerup).
 # Each time is kept as it was taken, never added up: Chromium runs input ahead of other tasks,
 # so the pointerdown's task can run after the pointerup and its click, and a sum counted the
-# click's handling twice (the end check of Group 68, C5). Run before each double click, so
+# click's handling twice (the end check of Group 68, C5). Run again before each double click, so
 # the list holds that double click's presses; the listeners go on once per document.
 PRESSES = r"""() => {
     if (!window.__fccPresses) {
@@ -711,6 +713,7 @@ def board(request, browser, base_url, require_server):
     width, height = request.param
     context = browser.new_context(viewport={"width": width, "height": height})
     page = context.new_page()
+    page.add_init_script(f"({PRESSES})()")
     page.set_default_timeout(15_000)
     server = Sweep(page)
     conftest.own_the_buffer(page, [])

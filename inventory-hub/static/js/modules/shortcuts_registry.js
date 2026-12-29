@@ -463,8 +463,10 @@
     // _close) reaches nothing: its pointerdown, mousedown, pointerup, mouseup, click and
     // dblclick, the events Group 58's _shieldPage stops for the audit (the floating pills
     // act on pointerup). A primary press only; a click from the keyboard (detail 0) is no
-    // press. Any press ends the shield: this one, or one somewhere else.
-    document.addEventListener('pointerdown', (e) => {
+    // press. Any press ends the shield: this one, or one somewhere else. Bootstrap must not
+    // hear it first either (window.fccHearFirst).
+    const hearFirst = window.fccHearFirst || ((type, fn) => document.addEventListener(type, fn, true));
+    hearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const first = _closedBy;
         _closedBy = null;
@@ -473,9 +475,9 @@
             _eating = performance.now();
             e.stopImmediatePropagation();
         }
-    }, true);
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        hearFirst(type, (e) => {
             if (!_eating || performance.now() - _eating > 2000) return;
             if (type === 'click' && !e.detail) return;
             if (e.button > 0) return;
@@ -485,7 +487,7 @@
                 const was = _eating;
                 setTimeout(() => { if (_eating === was) _eating = 0; }, 0);   // and its dblclick
             }
-        }, true);
+        });
     });
     document.addEventListener('pointercancel', () => { _eating = 0; }, true);
 

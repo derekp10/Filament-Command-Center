@@ -60,11 +60,12 @@ BOOTSTRAP_JS = r"""
     };
     window.bootstrap = { Modal: make('modal'), Offcanvas: make('offcanvas'), Tooltip: make('tooltip'), Popover: make('popover'),
         Toast: make('toast'), Collapse: make('collapse'), Dropdown: make('dropdown'), Tab: make('tab') };
+    // In the capture phase, and before any of FCC's own, as Bootstrap's are.
     document.addEventListener('click', (e) => {
         const b = e.target && e.target.closest ? e.target.closest('[data-bs-dismiss]') : null;
         const el = b && b.closest('.' + b.dataset.bsDismiss);
         if (el) kinds[b.dataset.bsDismiss].getOrCreateInstance(el).hide();
-    });
+    }, true);
 })();
 """
 

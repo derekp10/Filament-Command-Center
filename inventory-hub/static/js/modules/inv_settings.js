@@ -672,6 +672,7 @@
                 ${typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-config-import-overlay', 'question') : ''}
                 <div class="px-3 py-2 fw-bold text-info" style="background:#1f1f1f; padding-right:2.5rem !important;">⬆ Import settings: what would change</div>
                 <div class="px-3 py-2" style="flex:1 1 auto; overflow-y:auto;">${rows}${ignoredHtml}</div>
+                ${window.fccQuestionFlash ? window.fccQuestionFlash.html : ''}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2" style="background:#1a1a1a; border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" id="cfgio-cancel">Cancel</button>
                     <button type="button" class="btn btn-sm btn-info fw-bold" id="cfgio-apply" ${diff.length ? '' : 'disabled'}>Apply ${diff.length} change(s)</button>
@@ -709,10 +710,13 @@
                 title: 'Import settings', element: handle.element,
                 hint: 'Answer the question on screen first: Apply, or Cancel',
                 cancel: () => { if (answered) return false; cancel(); return true; },
+                flash: window.fccQuestionFlash ? window.fccQuestionFlash.on(handle.element) : undefined,
             });
         }
         const root = handle.panel;
-        root.querySelector('#cfgio-cancel').addEventListener('click', cancel);
+        const shield = () => { if (typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
+        root.querySelector('#cfgio-cancel').addEventListener('click',
+            typeof window.fccClosingClick === 'function' ? window.fccClosingClick(cancel) : cancel);
         const applyBtn = root.querySelector('#cfgio-apply');
         if (applyBtn) applyBtn.addEventListener('click', async () => {
             if (answered) return;
@@ -726,6 +730,7 @@
                     body: JSON.stringify({ config: parsed }),
                 });
                 const res = await r.json();
+                shield();
                 handle.cleanup();
                 if (r.ok && res.ok) {
                     if (window.showToast) window.showToast(`Imported ${(res.saved || []).length} setting(s)`, 'success', 4000);
@@ -734,6 +739,7 @@
                     window.showToast(res.error || 'Import failed', 'error', 8000);
                 }
             } catch (e) {
+                shield();
                 handle.cleanup();
                 if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
             }

@@ -1790,8 +1790,9 @@ window.commitBulkMove = () => {
         if (_press && now - _press.at < DOUBLE_PRESS_MS) _pageShield = Object.assign({}, _press, { at: now });
     };
 
-    // Registered once. A primary press only: mouse, touch, pen.
-    document.addEventListener('pointerdown', (e) => {
+    // Registered once. A primary press only: mouse, touch, pen. Ahead of Bootstrap's own (window.fccHearFirst).
+    const hearFirst = window.fccHearFirst || ((type, fn) => document.addEventListener(type, fn, true));
+    hearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
         const shield = _pageShield;
@@ -1825,9 +1826,9 @@ window.commitBulkMove = () => {
             stripWas: _stripSpool,
             tile: tileEl ? Number(tileEl.dataset.auditTile) : null,
         });
-    }, true);
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        hearFirst(type, (e) => {
             if (!_pageEating || Date.now() - _pageEating > 2000) return;
             if (type === 'click' && !e.detail) return;      // a key's click: not this press
             if (e.button > 0) return;
@@ -1837,7 +1838,7 @@ window.commitBulkMove = () => {
                 const was = _pageEating;
                 setTimeout(() => { if (_pageEating === was) _pageEating = 0; }, 0);   // and its dblclick
             }
-        }, true);
+        });
     });
     document.addEventListener('pointercancel', () => { _pageEating = 0; }, true);
 

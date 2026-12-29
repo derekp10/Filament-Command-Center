@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 import config_schema
-from help_windows_73 import ANSWERS, CANDIDATES, POSTED, ROWS, SEARCH_ROWS
+from help_windows_73 import ANSWERS, CANDIDATES, POSTED, ROWS, SEARCH_ROWS, WINDOWS, open_window
 from whole_page_harness import whole_page
 
 ARM_MS = 700      # QUESTION_ARM_MS, inv_core.js
@@ -43,6 +43,75 @@ def scan(page, text, delay=8):
     page.keyboard.press("Enter")
 
 
+def window(page, name):
+    return open_window(page, next(w for w in WINDOWS if w[0] == name))
+
+
+def help_up(page):
+    return page.evaluate("() => document.getElementById('fcc-shortcuts-overlay').style.display === 'block'")
+
+
+# --- The help over a window ----------------------------------------------------------------------
+
+def _over(page, sel, spot):
+    """Puts the window's own ✕ where `spot` is, as a small screen does."""
+    page.evaluate("""([sel, x, y]) => { const b = document.querySelector(sel);
+        b.style.cssText = `position:fixed;left:${x - 12}px;top:${y - 12}px;width:24px;height:24px;z-index:1`; }""", [sel, *spot])
+    under = page.evaluate("([x, y]) => document.elementsFromPoint(x, y).map((n) => n.className)", list(spot))
+    assert sum("btn-close" in str(c) for c in under), under
+
+
+def _middle(page, sel):
+    b = page.locator(sel).bounding_box()
+    return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+
+
+def test_a_double_click_on_the_helps_x_leaves_the_window_under_it_open(pg):
+    """Edit Filament's own ✕ lies under the help's on a laptop. Bootstrap hears a press on one
+    before anything of FCC's on the page does, so the shield came too late: what was typed was
+    gone with the window."""
+    window(pg, "Edit Filament")
+    pg.locator("#editFilamentModal [data-fcc-help]").click()
+    assert help_up(pg)
+    spot = _middle(pg, "#fcc-shortcuts-overlay .btn-close")
+    _over(pg, "#editFilamentModal .modal-header .btn-close", spot)
+    pg.mouse.dblclick(*spot, delay=30)
+    assert not help_up(pg) and _shown(pg, "editFilamentModal")
+    pg.wait_for_timeout(ARM_MS)
+    pg.mouse.click(*spot)
+    assert not _shown(pg, "editFilamentModal"), "a later press is its own"
+
+
+@pytest.mark.parametrize("over", ["a toast", "a question's own button"])
+def test_no_double_click_closes_the_window_under_it(pg, over):
+    """The page's other shields came too late the same way."""
+    window(pg, "Edit Filament")
+    if over == "a toast":
+        pg.evaluate("() => showToast('Saved', 'success', 60000)")
+        pg.wait_for_timeout(600)            # a toast that has just come up lets the first presses through
+        spot = _middle(pg, "#toast-container .toast-msg")
+    else:
+        pg.evaluate("() => { window.settingsDangerConfirm({ id: 'fcc-t-danger', title: 'Remove it?', lines: ['Gone.'], yesLabel: 'Remove' }); }")
+        spot = _middle(pg, '#fcc-t-danger [data-dc="no"]')
+    _over(pg, "#editFilamentModal .modal-header .btn-close", spot)
+    pg.mouse.dblclick(*spot, delay=30)
+    pg.wait_for_timeout(100)
+    assert pg.locator("#fcc-t-danger").count() == 0 and _shown(pg, "editFilamentModal")
+
+
+def test_a_held_escape_closes_one_window(pg):
+    """It closed the help, then the window under it, then the list under that."""
+    window(pg, "the parent picker")
+    pg.locator("#fcc-parent-tree-picker [data-fcc-help]").click()
+    for _ in range(6):
+        pg.keyboard.down("Escape")          # a key held down: the first, then its repeats
+        pg.wait_for_timeout(30)
+    pg.keyboard.up("Escape")
+    assert not help_up(pg) and pg.locator("#fcc-parent-tree-picker").is_visible()
+    pg.keyboard.press("Escape")
+    assert pg.locator("#fcc-parent-tree-picker").count() == 0
+
+
 # --- Force Location ------------------------------------------------------------------------------
 
 def _force(page):
@@ -70,6 +139,23 @@ def test_force_location_says_where_the_spool_goes(pg):
     assert line.inner_text().startswith("Force Move puts it in ") and "Room one" in line.inner_text()
     pg.locator('.swal-loc-item[data-id=""]').click()
     assert "Unassigned" in line.inner_text()
+
+
+def test_the_help_leaves_force_locations_filter_as_it_was(pg):
+    """Closing it hands the keyboard back to the box, which emptied itself whenever it got it."""
+    _force(pg)
+    box = pg.locator("#swal-override-search")
+    left = "() => Array.from(document.querySelectorAll('.swal-loc-item')).filter((n) => n.style.display !== 'none').length"
+    box.fill("room")
+    few = pg.evaluate(left)
+    pg.locator(".fcc-force-location [data-fcc-help]").click()
+    pg.keyboard.press("Escape")
+    assert not help_up(pg)
+    assert box.input_value() == "room" and pg.evaluate(left) == few
+    # Going back to it after a pick still brings the whole list back.
+    pg.locator('.swal-loc-item[data-id="ROOM-1"]').click()
+    box.click()
+    assert box.input_value() == "" and pg.evaluate(left) > few
 
 
 # --- The location editor -------------------------------------------------------------------------
@@ -179,6 +265,71 @@ def test_a_label_scanned_in_the_new_tag_box_adds_no_tag(pg):
     assert [p.get("choice") for p in posts(pg, "/api/filament_attributes/add_choice")] == ["Silk"], "a person's Enter adds it"
 
 
+@pytest.mark.parametrize("delay", [8, 40], ids=["a fast scanner", "a slow one"])
+def test_a_label_scanned_in_the_tag_lists_filter_leaves_it_alone(pg, delay):
+    """The box was drawn again at each key: a slower scan stayed in it, unsaid, and a fast one
+    went on but left the list filtered by a box that read empty."""
+    pg.evaluate("async () => { window.openConfigModal(); await window.configAttrsScan(); }")
+    rows = "() => document.querySelectorAll('#config-attrs-results tbody .config-attrs-row-cb').length"
+    box = pg.locator("#config-attrs-filter")
+    box.focus()
+    scan(pg, "ID:57", delay)
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:57"] and box.input_value() == ""
+    assert pg.evaluate(rows) == 1 and "1/1" in pg.locator("#config-attrs-results").inner_text()
+    pg.keyboard.type("zz", delay=130)
+    text = " ".join(pg.locator("#config-attrs-results").inner_text().split())
+    assert pg.evaluate(rows) == 0 and '0/1 visible for "zz"' in text and "no matches" in text
+    assert pg.evaluate("() => document.activeElement.id") == "config-attrs-filter"
+    pg.locator("#config-attrs-filter-clear").click()
+    assert pg.evaluate(rows) == 1 and box.input_value() == "" and not pg.locator("#config-attrs-filter-clear").is_visible()
+
+
+def test_the_tag_lists_ticks_go_by_what_it_shows(pg):
+    """Everything on it ticks the ones it shows, and a tick outlives the filter."""
+    fils = [{"id": i, "vendor": "Acme", "material": "PLA", "name": n, "attributes": [], "archived": False}
+            for i, n in ((12, "Galaxy Black"), (42, "Jet Black"), (57, "Signal Red"))]
+    pg.fcc_answers["/api/filament_attributes/report"] = {**ANSWERS["/api/filament_attributes/report"], "filaments": fils}
+    pg.evaluate("async () => { window.openConfigModal(); await window.configAttrsScan(); }")
+    said = lambda: (pg.locator("#config-attrs-sel-count").inner_text(), pg.locator("#config-attrs-bulk-add").is_enabled(),  # noqa: E731
+                    pg.locator("#config-attrs-select-all").is_checked())
+    assert said() == ("0", False, False)
+    pg.locator("#config-attrs-filter").fill("black")
+    pg.locator("#config-attrs-select-all").check()
+    assert said() == ("2", True, True)
+    pg.locator("#config-attrs-filter").fill("")
+    assert said() == ("2", True, False)
+    pg.locator('.config-attrs-row-cb[data-fid="57"]').check()
+    assert said()[0] == "3"
+    pg.locator("#config-attrs-bulk-add").click()
+    pg.wait_for_timeout(200)
+    assert [sorted(p["filament_ids"]) for p in posts(pg, "/api/filament_attributes/bulk_set")] == [[12, 42, 57]]
+
+
+def test_a_field_order_preview_that_failed_says_what_it_couldnt_read(pg):
+    """Nothing had been tried, and it said some fields could not be moved."""
+    none = {"updated": 0, "would_update": 0, "skipped": 0, "changes": [], "errors": []}
+    pg.fcc_answers["/api/spoolman/restore_field_order"] = {
+        "success": False, "summary": {"filament": {**none, "errors": ["GET failed: 500"]}, "spool": none}}
+    pg.evaluate("async () => { window.openConfigModal(); await window.configRestoreFieldOrder(); }")
+    text = pg.locator("#config-restore-field-order-results").inner_text()
+    assert "FCC couldn't read every field" in text and "could not be moved" not in text
+
+
+def test_a_double_click_that_closes_the_sweep_presses_nothing_under_it(pg):
+    pg.evaluate("() => { window.__clicks = 0; document.addEventListener('click', () => { window.__clicks += 1; }); }")
+    for sel in ("#sweep-overlay-cancel", "#sweep-overlay-cancel-x"):
+        window(pg, "Sweep Unused Tags")
+        spot = _middle(pg, sel)
+        pg.mouse.click(*spot)
+        before = pg.evaluate("() => window.__clicks")
+        pg.wait_for_timeout(100)
+        pg.mouse.click(*spot, click_count=2)
+        assert pg.locator("#fcc-sweep-unused-overlay").count() == 0
+        assert pg.evaluate("() => window.__clicks") == before, sel
+        pg.wait_for_timeout(ARM_MS)
+
+
 def test_a_setting_shows_a_choices_words_and_sends_its_value(pg):
     _settings(pg)
     said = pg.evaluate("() => Array.from(document.querySelectorAll('#configModal select.cfgset-input option'))"
@@ -189,16 +340,17 @@ def test_a_setting_shows_a_choices_words_and_sends_its_value(pg):
 @pytest.mark.parametrize("opener, sel", [
     ("window.settingsDangerConfirm({ id: 'fcc-t-danger', title: 'Remove it?', lines: ['Gone.'], yesLabel: 'Remove' })", "#fcc-t-danger"),
     ("window.openConfigModal(); window.configAttrsScan().then(() => document.getElementById('config-attrs-sweep-btn').click())",
-     "#fcc-sweep-unused-overlay")], ids=["a yes or no", "the sweep"])
+     "#fcc-sweep-unused-overlay"),
+    (next(w[2] for w in WINDOWS if w[0] == "Import settings"), "#fcc-config-import-overlay")], ids=["a yes or no", "the sweep", "the import"])
 def test_a_scan_does_nothing_behind_a_settings_question(pg, opener, sel):
     """It went on behind the question: the scanned spool was in the buffer, or on a toolhead."""
-    pg.evaluate(f"() => {{ {opener}; }}")
+    pg.evaluate(opener if "=>" in opener.split("{")[0] else f"() => {{ {opener}; }}")
     pg.wait_for_selector(sel)
     pg.evaluate("() => window.processScan('ID:57', 'barcode')")
     pg.wait_for_timeout(200)
     assert scanned(pg) == []
     assert "Answer the question on screen first" in toasts(pg)
-    assert pg.locator(sel).is_visible()
+    assert "Answer the question on screen first" in pg.locator(sel).inner_text(), "the toast lies under it"
 
 
 @pytest.mark.parametrize("button, sel, path", [
@@ -296,6 +448,98 @@ def test_a_label_scanned_on_spools_or_filaments_is_a_scan(pg):
     pg.wait_for_timeout(300)
     assert scanned(pg) == ["ID:57"]
     assert pg.evaluate("() => document.getElementById('searchTypeSpools').checked")
+
+
+# --- Low stock -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("delay", [8, 40], ids=["a fast scanner", "a slow one"])
+@pytest.mark.parametrize("name, box", [("Low stock", "[data-stock-filter]"),
+                                       ("Exclude from Low and Out", "[data-stock-note-input]")])
+def test_a_label_scanned_in_low_stocks_boxes_goes_on_as_a_scan(pg, name, box, delay):
+    """A scanner slower than 30 ms a key left it in the box, unsaid: in the note it was saved with it."""
+    window(pg, name)
+    field = pg.locator(box)
+    field.fill("matte")
+    field.press("End")
+    scan(pg, "ID:57", delay)
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:57"] and field.input_value() == "matte"
+
+
+# --- Edit Filament and Edit Manufacturer ----------------------------------------------------------
+
+@pytest.mark.parametrize("delay", [8, 40], ids=["a fast scanner", "a slow one"])
+@pytest.mark.parametrize("name, box, was", [
+    ("Edit Filament", "#editfil-name", "Galaxy Black"), ("Edit Filament", "#editfil-spool-weight", "210"),
+    ("Edit Filament", "#editfil-weight", "1000"), ("Edit Filament", "#editfil-bed", "60"),
+    ("Edit Filament", "#editfil-comment", "Dry it first."), ("Edit Filament", "#editfil-product-url", "https://example.com/a"),
+    ("Edit Manufacturer", "#vendoredit-name", "Acme"), ("Edit Manufacturer", "#vendoredit-empty-weight", "200"),
+    ("Edit Manufacturer", "#vendoredit-comment", "Old stock.")])
+def test_a_label_scanned_in_an_editors_box_goes_on_as_a_scan(pg, name, box, was, delay):
+    """It was typed in, and Save sent it: "AcmeID:57" for the name, 20057 g for an empty spool of 200."""
+    window(pg, name)
+    pg.wait_for_timeout(200)
+    field = pg.locator(box)
+    field.fill(was)
+    field.press("End")
+    scan(pg, "ID:57", delay)
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:57"] and field.input_value() == was
+
+
+def test_a_note_typed_by_hand_keeps_a_line_that_reads_like_a_label(pg):
+    """In a box of several lines Enter ends a line: only a scanner's pace makes one a scan."""
+    window(pg, "Edit Filament")
+    note = pg.locator("#editfil-comment")
+    note.fill("")
+    note.focus()
+    scan(pg, "https://example.com/pla", 110)
+    scan(pg, "ID:5 is bent", 110)
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == [] and note.input_value() == "https://example.com/pla\nID:5 is bent\n"
+
+
+def test_a_scan_makes_no_weight_the_filaments_own(pg):
+    """The manufacturer's weight, shown with ↩, stays the manufacturer's."""
+    window(pg, "Edit Filament")
+    badge, box = pg.locator("#editfil-spool-weight-inherited-badge"), pg.locator("#editfil-spool-weight")
+    pg.wait_for_function("() => document.getElementById('editfil-spool-weight').value === '200'")
+    assert badge.is_visible()
+    box.focus()
+    for text in ("ID:57", "LEG:135"):
+        scan(pg, text)
+        pg.wait_for_timeout(200)
+    assert scanned(pg) == ["ID:57", "LEG:135"]
+    assert box.input_value() == "200" and badge.is_visible()
+
+
+@pytest.mark.parametrize("made_theirs", ["Use Vendor", "typed"])
+def test_a_scan_leaves_a_weight_the_person_made_the_filaments_own(pg, made_theirs):
+    """The same figure as the manufacturer's, but chosen: Save sends it, a scan or not."""
+    window(pg, "Edit Filament")
+    badge, box = pg.locator("#editfil-spool-weight-inherited-badge"), pg.locator("#editfil-spool-weight")
+    pg.wait_for_function("() => document.getElementById('editfil-spool-weight').value === '200'")
+    if made_theirs == "Use Vendor":
+        pg.evaluate("() => { document.getElementById('editfil-copy-vendor-wt').click(); }")
+    else:
+        box.press("ControlOrMeta+a")
+        pg.keyboard.type("200", delay=60)
+    assert not badge.is_visible()
+    box.focus()
+    scan(pg, "LEG:135")
+    pg.wait_for_timeout(200)
+    assert scanned(pg) == ["LEG:135"] and box.input_value() == "200" and not badge.is_visible()
+
+
+@pytest.mark.parametrize("box", ["#editfil-product-url", "#editfil-external-query"])
+def test_a_web_address_scanned_into_a_box_that_takes_one_stays_there(pg, box):
+    """Import from External says to scan a Prusament spool's QR into its box."""
+    window(pg, "Edit Filament")
+    qr = "https://prusament.com/spool/17705/5b1a183b26/"
+    pg.locator(box).focus()
+    scan(pg, qr)
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == [] and pg.locator(box).input_value() == qr
 
 
 # --- Multi-Spool Search --------------------------------------------------------------------------

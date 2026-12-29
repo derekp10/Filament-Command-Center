@@ -54,24 +54,32 @@ let state = {
     pendingSafety: null
 };
 
-// --- A HELD ENTER PRESSES ONCE (Group 50.6) ---
+// --- A HELD ENTER, OR A HELD ESCAPE, PRESSES ONCE (Group 50.6, 73) ---
 // Chrome clicks a focused button again on every auto-repeat of a held Enter,
 // and a dialog's own Enter handler answers each repeat too, so a key held a
 // moment too long answered the NEXT dialog under it: "Continue Anyway" on a
 // printing head, a Quick-Swap, the slot picker's ⭐, a slot bound from the
 // bind picker's first row. A scanner never auto-repeats, so a repeated Enter
 // is always a person's held key, and outside a text area (where it types new
-// lines) it does nothing at all. On window in the capture phase, registered
-// before any other key listener, so no handler on the page sees it. (A page
-// with no window events, such as the tests' node harness, has nothing to guard.)
+// lines) it does nothing at all. An Escape's repeats closed the window under the
+// one it had closed, and the one under that, with what was typed there. On window
+// in the capture phase, registered before any other key listener, so no handler on
+// the page sees it. (A page with no window events, such as the tests' node harness,
+// has nothing to guard.)
 if (typeof window.addEventListener === 'function') {
     window.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' || !e.repeat) return;
-        if (e.target && e.target.tagName === 'TEXTAREA') return;
+        if (!e.repeat || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'TEXTAREA') return;
         e.preventDefault();
         e.stopImmediatePropagation();
     }, true);
 }
+// Where FCC hears a press before Bootstrap does (Group 73): Bootstrap's own listeners (a ✕'s
+// data-bs-dismiss) sit on document in the capture phase too, and were there first. A shield
+// beside them came too late: the second press of a double click on the help's ✕ closed the
+// window whose own ✕ lay under it. What keeps a press from the page listens on window.
+window.fccHearFirst = (type, fn) => (typeof window.addEventListener === 'function' ? window : document)
+    .addEventListener(type, fn, true);
 
 // --- SCAN-IN-FLIGHT (the one canonical definition) ---
 // "Is a barcode scanner mid-payload right now?" A scanner types its payload as
@@ -349,7 +357,7 @@ window.armedClick = armedClick;
         && now - first.at < QUESTION_ARM_MS
         && Math.abs(e.clientX - first.x) <= first.slop && Math.abs(e.clientY - first.y) <= first.slop;
     window.fccLastPress = () => last;      // a toast asks, and marks its own (Group 71.6b)
-    document.addEventListener('pointerdown', (e) => {
+    window.fccHearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
         const s = shield;
@@ -364,16 +372,16 @@ window.armedClick = armedClick;
         }
         const first = isSecond(last, e, now) ? last : null;
         last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40, first };
-    }, true);
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        window.fccHearFirst(type, (e) => {
             if (!eating || Date.now() - eating > 2000) return;
             if (type === 'click' && !e.detail) return;      // a key's click: not this press
             if (e.button > 0) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             if (type === 'dblclick') eating = 0;
-        }, true);
+        });
     });
     // Group 66.10, the check of the review's fixes ([10]): the shield ends QUESTION_ARM_MS
     // after the press, however late the call comes. It restarted the time at the call, so
@@ -1575,9 +1583,10 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
     // Where a label starts among the keys: the first key from which they read
     // as one, when it is the run's first or comes after a pause (longer than
     // the label's own keys, twice over, and than a burst's 150 ms). Right
-    // after a letter (the key before it, or the box's text before the run),
-    // only when its keys came at scanner pace.
-    const labelFrom = (keys) => {
+    // after a letter (the key before it, or the box's text before the run), and
+    // in a box of several lines, only when its keys came at scanner pace: there a
+    // person's Enter ends a line of a note ("https://example.com/pla", "ID:5 is bent").
+    const labelFrom = (keys, el) => {
         const text = keys.map((x) => x.k).join('');
         for (let k = 0; k < keys.length; k++) {
             if (!window.fccIsLabel || !window.fccIsLabel(text.slice(k))) continue;
@@ -1586,7 +1595,7 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
             if (k > 0 && keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
             const prev = k > 0 ? keys[k - 1].k
                 : (keys[0].s0 > 0 ? keys[0].before.charAt(keys[0].s0 - 1) : '');
-            if (LETTER.test(prev) && pace > SCANNER_PACE_MS) continue;
+            if ((LETTER.test(prev) || el.tagName === 'TEXTAREA') && pace > SCANNER_PACE_MS) continue;
             return k;
         }
         return -1;
@@ -1656,7 +1665,7 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
             if (labels) {
                 const keys = inStep(el, now) ? run.keys : null;
                 run = null;
-                let k = keys ? labelFrom(keys) : -1;
+                let k = keys ? labelFrom(keys, el) : -1;
                 // A burst: the run's last keys (its caret is put back too).
                 if (k < 0 && keys && looksScanned && keys.length >= payload.length
                     && keys.slice(keys.length - payload.length).map((x) => x.k).join('') === payload) {
@@ -1845,7 +1854,10 @@ const installWeightScanCapture = ({ match, onScan }) => {
         // bare label's dashes), so that is set back too (round 7).
         if (el.value === value && !(el.validity && el.validity.badInput)) return;
         el.value = value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
+        // fccPutBack: a scan's keys taken back, no person's input (empty_weight_field.js).
+        const said = new Event('input', { bubbles: true });
+        said.fccPutBack = true;
+        el.dispatchEvent(said);
     };
     // Where a label starts among the letters before its ':' (or '/'): at the
     // longest prefix the scan path reads that they end with, else at the first
@@ -2571,7 +2583,7 @@ const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
 // toast: on a red one over a box's slots it put a spool in one, and the toast stayed. A toast
 // takes the pointer now (global.css; the space between two lets a click through), and nobody
 // hears a press on one but the page's capture-phase listeners of its pointerdown
-// (fccShieldNextPress's recorder among them). Its mousedown does nothing, so the keyboard stays
+// (fccShieldNextPress's recorder, on window as these are). Its mousedown does nothing, so the keyboard stays
 // in the box it was in. The second press of its double click is shielded, or it would land on
 // what lay under the toast; a quick run of presses that began on something else (a double click
 // that raised the toast, or closed what lay over it) clears nothing. A press that began on the
@@ -2665,7 +2677,7 @@ const _toastAt = (e) => {
 };
 (() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-    const hear = (type, fn) => document.addEventListener(type, fn, true);
+    const hear = window.fccHearFirst;
     hear('pointerdown', (e) => {
         const el = _toastAt(e);
         const press = e.button > 0 ? {} : window.fccLastPress();       // the recorder hears no right or middle press
