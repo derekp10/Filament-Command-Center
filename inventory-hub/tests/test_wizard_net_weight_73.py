@@ -610,3 +610,243 @@ def test_a_total_its_qr_brings_keeps_what_was_given(pg, box, text, used):
         pg.wait_for_timeout(50)
     spool = {**sent[0]["spool_data"], **sent[0]["spool_overrides"][0]}
     assert (spool["initial_weight"], spool["used_weight"]) == (1012, used)
+
+
+# --- What a fresh reader found: a QR's own weights, what a Save settles, and weights Save can't use ----
+
+QR = "https://prusament.com/spool/17705/5b1a183b26/"
+NOTHING = [{"id": 80, "name": "Nothing known", "material": "PLA", "vendor": BARE, "color_hex": "eeeeee", "weight": None, "extra": {}},
+           {"id": 81, "name": "No net weight", "material": "PLA", "vendor": BARE, "color_hex": "eeeeee", "weight": None,
+            "spool_weight": 200, "extra": {}}]
+
+
+def rows(page, *own):
+    """The new spools' QR rows, each checked, with the weights its page gave (none: a row left blank)."""
+    page.evaluate("""([url, own]) => { wizardState.spoolRows = own.map((o) => (o ? { url, status: 'ok', override: { ...o, extra: {} } }
+        : { url: '', status: 'idle', override: null })); }""", [QR, list(own)])
+
+
+def create(page):
+    """Create: each new spool's weights as they went out, or None when nothing did."""
+    n = len(page.fcc_posts)
+    page.locator("#btn-wiz-submit").click()
+    for _ in range(20):
+        sent = [json.loads(b) for _m, p, b in page.fcc_posts[n:] if p.startswith("/api/create_inventory_wizard")]
+        if sent:
+            shared = sent[0]["spool_data"]
+            return [{k: v for k, v in {**shared, **o}.items() if k in ("used_weight", "initial_weight", "spool_weight")}
+                    for o in sent[0].get("spool_overrides") or [{}]]
+        page.wait_for_timeout(50)
+    return None
+
+
+def said(page):
+    return page.locator("#wiz-status-msg").inner_text()
+
+
+def empty(page, box):
+    page.locator(box).press("Control+a")
+    page.locator(box).press("Delete")
+
+
+@pytest.mark.parametrize("how", ["Weigh from scale", "Scale Gross"])
+@pytest.mark.parametrize("reading,used", [("1205", 0), ("593", 612)], ids=["full", "part used"])
+def test_a_spool_weighed_counts_from_its_qrs_own_weights(pg, how, reading, used):
+    """1012 g on a 193 g spool, by its QR; the filament says 1000 g on 200. The full one, 1205 g on the
+    scale, was saved with 12 g used, and the part-used one counted the filament's empty weight."""
+    pick(pg, 12)
+    rows(pg, {"initial_weight": 1012, "spool_weight": 193})
+    if how == "Scale Gross":
+        typed(pg, "#wiz-spool-scale", reading)
+    else:
+        weigh(pg, reading)
+    assert create(pg) == [{"used_weight": used, "initial_weight": 1012, "spool_weight": 193}]
+
+
+def test_a_qr_with_no_total_still_gives_its_empty_weight(pg):
+    """Its page left the net weight out: the filament's 1000 g counts, on the spool's own 193."""
+    pick(pg, 12)
+    rows(pg, {"spool_weight": 193}, None)
+    typed(pg, "#wiz-spool-scale", "593")
+    assert create(pg) == [{"used_weight": 600, "spool_weight": 193}, {"used_weight": 607}]     # the other row has no QR
+
+
+def test_a_save_that_left_total_used_out_keeps_the_records_figure(pg):
+    """100.37 g used, which the box shows as 100.4. A comment saved, then 50 g printed: added to
+    100.4 it was refused, the record saying otherwise."""
+    pg.fcc_answers["/api/spool_details"] = {**SPOOL, "initial_weight": 1000, "used_weight": 100.37,
+                                            "remaining_weight": 899.63, "spool_weight": 200}
+    pg.evaluate("() => { window.openEditWizard(57); }")
+    pg.wait_for_function("() => wizardState.mode === 'edit_spool' && document.getElementById('wiz-spool-used').value === '100.4'")
+    weights(pg)
+    pg.evaluate("() => { const c = document.getElementById('wiz-spool-comment'); c.value = 'checked'; c.dispatchEvent(new Event('input', { bubbles: true })); }")
+    assert save_edit(pg) == {}
+    typed(pg, "#wiz-spool-recent-usage", "50")
+    n = len(pg.fcc_posts)
+    save_edit(pg)
+    sent = [json.loads(b) for _m, p, b in pg.fcc_posts[n:] if p.startswith("/api/edit_spool_wizard")][0]
+    assert sent["used_based_on"] == {"mode": "additive", "used": 100.37}
+
+
+def test_a_total_used_saved_empty_is_none_used(pg):
+    """Save sends an emptied Total Used as 0: + Add Printed Wt adds to that, not to the 100 before."""
+    edit_spool(pg)
+    empty(pg, "#wiz-spool-used")
+    assert save_edit(pg) == {"used_weight": 0}
+    typed(pg, "#wiz-spool-recent-usage", "50")
+    assert figures(pg)[0] == "50"
+
+
+def test_grams_added_once_are_spent_though_the_filament_was_refused(pg):
+    """The spool's part landed: its + Add Printed Wt goes with it. It stayed, and put right to 60
+    it was added again, to the 150 just saved."""
+    edit_spool(pg)
+    typed(pg, "#wiz-spool-recent-usage", "50")
+    assert figures(pg)[0] == "150"
+    pg.fcc_answers["/api/edit_spool_wizard"] = {"success": False, "spool_saved": True, "msg": "The filament was refused."}
+    pg.locator("#btn-wiz-submit").click()
+    pg.wait_for_function("() => document.getElementById('wiz-status-msg').innerText.includes('refused')")
+    assert (val(pg, "#wiz-spool-recent-usage"), figures(pg)[0]) == ("", "150")
+
+
+def test_an_emptied_total_stays_the_spools_own_after_a_save(pg):
+    """Save left it out, so the spool still holds 750 g when full; the next reading counted from its
+    filament's 1000: 800 g used of 750."""
+    pg.fcc_answers["/api/spool_details"] = {**SPOOL, "initial_weight": 750, "used_weight": 100, "remaining_weight": 650, "spool_weight": 200}
+    pg.evaluate("() => { window.openEditWizard(57); }")
+    pg.wait_for_function("() => wizardState.mode === 'edit_spool' && document.getElementById('wiz-spool-remaining').value === '650'")
+    weights(pg)
+    empty(pg, "#wiz-spool-initial_weight")
+    pg.evaluate("() => { const c = document.getElementById('wiz-spool-comment'); c.value = 'checked'; c.dispatchEvent(new Event('input', { bubbles: true })); }")
+    assert save_edit(pg) == {}
+    typed(pg, "#wiz-spool-scale", "400")
+    assert figures(pg) == ("550", "200", "")
+
+
+@pytest.fixture
+def nothing(pg):
+    pg.fcc_answers["/api/filaments"] = {"success": True, "filaments": FILS + MORE + NOTHING}
+    return pg
+
+
+def weigh_with_empty(page, reading, tare):
+    """Weigh from scale with no empty weight known: it asks for it."""
+    page.evaluate("() => { window.wizardOpenWeightEntry(); }")
+    page.locator("#fcc-weight-entry-overlay input.fcc-weight-box").first.click()
+    page.keyboard.type(reading, delay=120)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(250)
+    page.keyboard.type(tare, delay=120)
+    page.wait_for_timeout(800)                  # its Save waits out a double click
+    page.keyboard.press("Enter")
+    page.locator("#fcc-weight-entry-overlay").wait_for(state="detached")
+
+
+@pytest.mark.parametrize("how", ["put right", "another filament's"])
+def test_a_total_the_scale_gave_follows_the_empty_weight(nothing, how):
+    """No net weight is known, so what the scale read is the spool's total: 645 g on a spool said to be
+    245. The empty spool is 200: the total stayed at 400 g, for 445."""
+    pick(nothing, 80)
+    weigh_with_empty(nothing, "645", "245")
+    assert figures(nothing) == ("0", "400", "400")
+    if how == "put right":
+        typed(nothing, "#wiz-spool-empty_weight", "200")
+    else:
+        empty(nothing, "#wiz-spool-empty_weight")
+        repick(nothing, 81)
+    assert figures(nothing) == ("0", "445", "445")
+    # Typed by the person, it is theirs: the reading counts against it.
+    typed(nothing, "#wiz-spool-initial_weight", "500")
+    typed(nothing, "#wiz-spool-empty_weight", "245")
+    assert figures(nothing) == ("100", "400", "500")
+
+
+def test_a_reading_follows_the_filaments_empty_weight_too(more):
+    """Edit Spool, the spool's own Spool Weight emptied: the reading counts from the filament's box."""
+    more.fcc_answers["/api/spool_details"] = {**SPOOL, "initial_weight": 1000, "used_weight": 0, "remaining_weight": 1000, "filament": MORE[2]}
+    more.evaluate("() => { window.openEditWizard(57); }")
+    more.wait_for_function("() => wizardState.mode === 'edit_spool' && document.getElementById('wiz-spool-empty_weight').value === '245'")
+    weights(more)
+    empty(more, "#wiz-spool-empty_weight")
+    typed(more, "#wiz-spool-scale", "1100")
+    assert figures(more) == ("145", "855", "1000")
+    more.evaluate("() => { document.querySelectorAll('#step-2-filament .collapse').forEach((n) => n.classList.add('show')); }")
+    typed(more, "#wiz-fil-empty_weight", "200")
+    assert figures(more) == ("100", "900", "1000")
+
+
+@pytest.mark.parametrize("was,after", [({"weight": None}, ("600", "400", "")), ({"weight": 750}, ("600", "400", ""))],
+                         ids=["it had none", "another"])
+def test_a_net_weight_a_scan_gave_the_picked_filament_counts(pg, was, after):
+    """What a Prusament QR writes on the filament (what it lacked, or a value pressed Use Scanned): the
+    spool's weights went on counting from the old one, or from none: a full spool, of 400 g left."""
+    fil = {**FILS[0], **was}
+    pg.fcc_answers["/api/filaments"] = {"success": True, "filaments": [fil]}
+    pg.fcc_answers["/api/update_filament"] = {"success": True, "filament": FILS[0]}
+    pick(pg, 12)
+    typed(pg, "#wiz-spool-remaining", "400")
+    pg.evaluate("() => { window.applyFilamentBackfillSilent(12, { weight: 1000 }); }")
+    pg.wait_for_function("() => document.getElementById('wiz-spool-used').value === '600'", timeout=3_000)
+    assert figures(pg) == after
+    assert create(pg) == [{"used_weight": 600}]
+
+
+def test_what_is_left_isnt_saved_with_no_net_weight(pg):
+    """Nothing says what a full one holds: Create made a full spool, unsaid. It says what it needs, its
+    box has the keyboard, and the words go once it is filled."""
+    pick(pg, 43)
+    typed(pg, "#wiz-spool-remaining", "400")
+    assert create(pg) is None
+    assert "what this spool held when full" in said(pg) and "Spool Net Wt" in said(pg)
+    assert pg.evaluate("() => document.activeElement.id") == "wiz-spool-initial_weight"
+    pg.keyboard.type("1000", delay=120)
+    pg.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === ''")
+    assert create(pg) == [{"used_weight": 600, "initial_weight": 1000}]
+
+
+def test_nor_with_a_filament_fcc_couldnt_read(pg):
+    """🔍 Advanced Search's pick, its details unread: Total Used was still the filament's before it."""
+    pick(pg, 12)
+    typed(pg, "#wiz-spool-remaining", "400")
+    pg.fcc_answers["/api/filaments/"] = {"success": False}
+    pg.evaluate("""() => { const real = window.SearchEngine.open; window.SearchEngine.open = (p) => { window.__pick = p.callback; };
+        window.wizardOpenGlobalSearch(); window.SearchEngine.open = real; window.__pick(99, 'filament'); }""")
+    pg.wait_for_function("() => document.getElementById('wiz-status-msg').innerText.includes('Picked filament #99')")
+    assert create(pg) is None and "what this spool held when full" in said(pg)
+
+
+def test_nor_a_reading_with_no_empty_weight(more):
+    """The box says it waits for one; Create made a full spool all the same."""
+    pick(more, 51)
+    typed(more, "#wiz-spool-scale", "645")
+    assert create(more) is None
+    assert "empty spool's weight" in said(more) and "Spool Weight" in said(more)
+    assert more.evaluate("() => document.activeElement.id") == "wiz-spool-empty_weight"
+    more.keyboard.type("245", delay=120)
+    more.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === ''")
+    assert create(more) == [{"used_weight": 600, "spool_weight": 245}]
+
+
+def test_edit_spool_saves_no_weight_it_cant_work_out(more):
+    """The same in Edit Spool: "Success!", and the reading was in no record."""
+    more.fcc_answers["/api/spool_details"] = {**SPOOL, "initial_weight": 1000, "used_weight": 100, "remaining_weight": 900,
+                                              "filament": MORE[1]}
+    more.evaluate("() => { window.openEditWizard(57); }")
+    more.wait_for_function("() => wizardState.mode === 'edit_spool' && document.getElementById('wiz-spool-remaining').value === '900'")
+    weights(more)
+    typed(more, "#wiz-spool-scale", "645")
+    n = len(more.fcc_posts)
+    more.locator("#btn-wiz-submit").click()
+    more.wait_for_function("() => document.getElementById('wiz-status-msg').innerText.includes('empty spool')")
+    assert not [p for _m, p, _b in more.fcc_posts[n:] if p.startswith("/api/edit_spool_wizard")]
+    empty(more, "#wiz-spool-scale")                                      # taken back: there is nothing to wait for
+    more.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === ''")
+
+
+def test_a_spool_whose_qr_brings_what_is_missing_is_saved(more):
+    """Neither the filament nor its brand says how much it holds or what an empty spool weighs."""
+    more.fcc_answers["/api/filaments"] = {"success": True, "filaments": FILS + MORE + NOTHING}
+    pick(more, 80)
+    rows(more, {"initial_weight": 1012, "spool_weight": 193})
+    typed(more, "#wiz-spool-scale", "593")
+    assert create(more) == [{"used_weight": 612, "initial_weight": 1012, "spool_weight": 193}]

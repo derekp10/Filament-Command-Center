@@ -569,8 +569,13 @@ def test_a_tag_change_with_no_answer_says_the_page_cant_tell(pg, do, path):
 def test_a_part_of_settings_that_couldnt_be_read_says_so_in_plain_words(pg, path, host, do, what):
     """It said "Failed to load settings: Failed to fetch", "Load error: Failed to fetch"."""
     pg.evaluate("() => { window.openConfigModal(); }")
-    for fail, said in ((lambda r: r.abort(), "FCC didn't answer"),
-                       (lambda r: r.fulfill(status=500, content_type="text/html", body="<h1>no</h1>"), "FCC answered HTTP 500")):
+    def fail(route):
+        if said == "FCC didn't answer":
+            route.abort()
+        else:
+            route.fulfill(status=500, content_type="text/html", body="<h1>no</h1>")
+
+    for said in ("FCC didn't answer", "FCC answered HTTP 500"):
         pg.route(f"**{path}", fail)
         pg.evaluate(f"async () => {{ await window.{do}; }}")
         words = pg.locator(host).inner_text().strip()
