@@ -155,7 +155,7 @@ def test_a_questions_own_words_come_first(pg):
         return pg.evaluate("() => Array.from(document.querySelectorAll('#fcc-help-view > *'))"
                            ".map((e) => e.className === 'fcc-help-sub' ? '# ' + e.innerText : e.innerText.trim().split('\\n')[0])")
 
-    pg.evaluate("() => { window.__o = window.mountOverlay({ id: 'fcc-t-window', content: '<button>x</button><i data-t-part>p</i>' }); }")
+    pg.evaluate("() => { window.__o = window.mountOverlay({ id: 'fcc-t-window', content: '<div><button>x</button><i data-t-part>p</i></div>' }); }")
     pg.evaluate("() => window.openHelp('t-window')")
     assert _title(pg) == "❓ The window"
     assert said()[:3] == ["The window, one.", "# Its part", "The part, one."]
