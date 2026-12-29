@@ -7123,13 +7123,18 @@ def _line_spool_ids(rec, line):
     return out
 
 
-def _line_where(rec, line):
-    """A review line's head as the card names it: "T4 · RCOI-5", or "T4"."""
+def _line_toolhead(rec, line):
+    """A review line's toolhead, "RCOI-5", or None where the card has no name for it."""
     pos = _norm_pos(line)
     heads = [h for h in rec.get("heads_at_end") or []
              if isinstance(h, dict) and _norm_pos(h.get("position")) == pos and h.get("toolhead")]
     head = next((h for h in heads if not h.get("when")), None) or (heads[0] if heads else None)
-    th = (head or {}).get("toolhead") or ((rec.get("shortfall_causes") or {}).get(str(line)) or {}).get("toolhead")
+    return (head or {}).get("toolhead") or ((rec.get("shortfall_causes") or {}).get(str(line)) or {}).get("toolhead")
+
+
+def _line_where(rec, line):
+    """A review line's head as the card names it: "T4 · RCOI-5", or "T4"."""
+    th = _line_toolhead(rec, line)
     return f"T{line} · {th}" if th else f"T{line}"
 
 
@@ -7371,13 +7376,12 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
     couldn't take (`rest`, by toolhead, with its `spools`); left off a line (`unplaced`); or left off its row, on purpose
     (`left`: the scale has it) or not (`short`). A spool is charged a row's own grams first. Those typed above them are
     what was left off this toolhead's rows and lines before, then what its spools couldn't take or nobody picked, then
-    (off the uncharged-grams card, whose lines the person sees) what another toolhead's spools couldn't, as far as each
+    what another toolhead's spools couldn't (an uncharged-grams card has that on its lines, not in `rest`), as far as each
     goes; what the card had none of is `over`, or asked about too where the spool couldn't take it, as on a first Apply.
     The last three count once a spool is charged: typed for one that waits, they went to nobody."""
     rest, spools = _carried_rest(rec)
     lines, unplaced = _add_grams(rec.get("unresolved_usage")), _add_grams(rec.get("unplaced"))
     rows = {r.get("sid"): r for r in rec.get("spools") or [] if isinstance(r, dict)}
-    causes, visible = rec.get("shortfall_causes") or {}, rec.get("kind") == "shortfall"
     short, off = _join_row_grams(rec.get("rows_short")), dict(off)
     left, over, waits, doubts, above, lacks, by_spool = [], [], {}, {}, [], {}, {}
 
@@ -7395,20 +7399,23 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
         return [(unplaced, line), *((e, "grams") for e in short if e.get("line") == line), (off, line)]
 
     def _not_taken(line):
-        weighed = (causes.get(line) or {}).get("why") == "weighed"
-        return ([(rest, line)] + ([] if weighed else [(lines, line)])
-                + ([] if visible else [(rest, other) for other in rest if other != line]))
+        return [(rest, line), (lines, line), *((rest, other) for other in rest if other != line)]
 
-    def _lack(sid, grams):
-        """`grams` that this spool couldn't take now, on its toolhead's line."""
-        line = (rows.get(sid) or {}).get("position")
-        if grams <= 0.05 or line is None:
-            return 0.0
-        line = str(_norm_pos(line))
-        lacks[line] = lacks.get(line, 0.0) + grams
-        if all(s != sid for s, _ in spools.setdefault(line, [])):
-            spools[line].append((sid, rows[sid].get("toolhead")))
-        return grams
+    def _lack(mine, grams, part):
+        """`grams` that a spool couldn't take now, on the toolheads they were typed for (`part`: a source's share of
+        them): it took the first one's first."""
+        lacking = 0.0
+        for s in reversed(mine):
+            g = grams - lacking if s is mine[0] else min(grams - lacking, part(s))
+            line, row = s["line"], rows.get(s["sid"]) or {}
+            if g <= 0.05 or line == "None":
+                continue
+            lacking += g
+            lacks[line] = lacks.get(line, 0.0) + g
+            if all(sid != s["sid"] for sid, _ in spools.setdefault(line, [])):
+                spools[line].append((s["sid"], row.get("toolhead") if str(_norm_pos(row.get("position"))) == line
+                                     else _line_toolhead(rec, line) or f"T{line}"))
+        return lacking
 
     for s in sources:
         by_spool.setdefault(s["sid"], []).append(s)
@@ -7439,7 +7446,7 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
         own, high, done, lack = sum(s["own"] for s in mine), sum(s["up"] for s in mine), took.get(sid, tried.get(sid)), 0.0
         if done is not None:
             within = sum(s["typed"] for s in mine) - high
-            lack = _lack(sid, within - done)
+            lack = _lack(mine, within - done, lambda s: s["typed"] - s["up"])
             above.append((sid, mine, high, min(high, max(0.0, done - within))))
         if sid is not None and sid not in took:
             doubt = doubts.get(sid)
@@ -7453,7 +7460,7 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
             g = _take(g, s["line"], _not_taken(s["line"]))
             if g > 0.005:
                 over.append(dict(s, grams=round(g, 2)))
-        ask += _lack(sid, high - taken - max(0.0, has - taken))
+        ask += _lack(mine, high - taken - max(0.0, has - taken), lambda s: s["up"])
     left = _left_rows(leave, lambda g, line: _take(g, line, _left_off(line) + _not_taken(line))) + left
     rest = {line: g for line, g in _add_grams(rest, lacks).items() if g > 0.05}
     return {"ask": round(ask, 2), "rest": rest, "spools": {line: spools.get(line) or [] for line in rest},
