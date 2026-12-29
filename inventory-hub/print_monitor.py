@@ -2125,7 +2125,7 @@ def _note_unseen_run(entry, reached=None):
 
 def _while_it_stands(entry, update):
     """Puts `update(change)` in the place of each change noted since the print last stopped,
-    answered or not, and of the swap an answer holds back (`if_weighed`)."""
+    answered or not, of the swap an answer holds back (`if_weighed`), and of the one an Undo opens again."""
     def noted(c):
         return c.get('key') and c.get('back_at') is None
     for k in ('swap_log', 'pending_changes'):
@@ -2135,6 +2135,10 @@ def _while_it_stands(entry, update):
     if any(noted(h.get('if_weighed') or {}) for h in heads.values()):
         entry['answered_heads'] = {pos: dict(h, if_weighed=update(h['if_weighed']))
                                    if noted(h.get('if_weighed') or {}) else h for pos, h in heads.items()}
+    answers = entry.get('print_answers') or {}
+    if any(noted(a.get('change') or {}) for a in answers.values()):
+        entry['print_answers'] = {key: dict(a, change=update(a['change']))
+                                  if noted(a.get('change') or {}) else a for key, a in answers.items()}
 
 
 def _note_back_printing(entry, now, stop=None, stood=None):
