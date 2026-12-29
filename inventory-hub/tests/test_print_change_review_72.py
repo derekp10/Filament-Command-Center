@@ -160,6 +160,15 @@ def test_the_tile_says_when_the_old_spool_was_weighed_since_it_came_off(run_out,
     assert run_out.load(0, 229)["weighed"] is weighed
 
 
+@pytest.mark.parametrize("before, weighed", [(60, False), (-60, True)])
+def test_the_tile_says_when_the_old_spool_was_weighed_during_the_print(run_out, before, weighed):
+    """At an earlier stop, say: its grams aren't what it had before this print either."""
+    weigh_stamps.note(42, "Weigh", at=run_out.latch["start_at"] - before)
+    run_out.latch["paused_at"] += 3600
+    change = run_out.load(0, 229)
+    assert (change["weighed"], change["weighed_in_print"]) == (False, weighed)
+
+
 # =========================================================================== #
 # What the resume finds and says                                              #
 # =========================================================================== #

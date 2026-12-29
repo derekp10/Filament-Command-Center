@@ -6,7 +6,7 @@ paths:
 ---
 # The print review card
 
-What a card shows and holds, its Apply, sets of spools, a card worked out again. What a print is charged, and a printer FCC lost sight of, are in print-charges.md.
+What a card shows and holds, its Apply, sets of spools, a card worked out again. What a print is charged, and a printer FCC lost sight of, are in print-charges.md, a spool changed or weighed during it in mid-print-changes.md.
 
 ## Held rows, a card's revision, what a card says
 

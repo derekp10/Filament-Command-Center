@@ -1313,7 +1313,8 @@ const _askChange = (c) => {
         pair: true,
         sections: [
             { heading: 'This print had', tiles: true, tone: 'missing',
-                lines: tile(c.from_sid, c.weighed ? ', weighed since it came off' : ' before this print') },
+                lines: tile(c.from_sid, c.weighed ? ', weighed since it came off'
+                    : c.weighed_in_print ? ', weighed during this print' : ' before this print') },
             { heading: `On ${c.toolhead} now`, tiles: true, tone: 'trail', lines: tile(c.to_sid, '') },
         ],
         loadLabel: said.came, loadVerb: 'says it came off', loadCaption: `Scan: ${said.came.replace(/^#\d+ /, 'it ')}`,

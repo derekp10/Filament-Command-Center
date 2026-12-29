@@ -1,0 +1,319 @@
+"""Group 72: when a label scanned as the print runs was meant for.
+
+It may come late, for the stop the print went on from; early, for the one it comes to; or be a slip,
+put right at once. FCC took a label read a minute before the second color change for a slip put
+right: the spool in between was charged nothing and the other one all of it, with no card. A label
+read early for another toolhead split that one at the stop before.
+
+Found by the last outside look at Group 72 (2026-12-28).
+"""
+from __future__ import annotations
+
+import pytest
+
+import print_deduct
+import print_monitor
+from test_print_change_deduct_72 import (  # noqa: F401  (the fixtures)
+    INDX, SNOW, WHITE, _finish, _isolated, _shown, p)
+
+# What RCOI-5's file figures give each spool of two stops, at 42% and at 70%.
+UP_TO_42, FROM_42_TO_70, FROM_70 = 30.08, 27.92, 26.28
+
+
+@pytest.fixture
+def two_pauses(p):
+    """The print stops at 42% (13:06 to 13:09) and at 70% (13:40 to 13:45)."""
+    def go(at_42=None, after_42=None, before_70=None, at_70=None, after_70=None):
+        p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+        for clock, act, then in (("13:07", at_42, ("13:09", "PRINTING", 0.42)), ("13:10", after_42, None),
+                                 ("13:39", before_70, ("13:40", "PAUSED", 0.70)), ("13:42", at_70, ("13:45", "PRINTING", 0.70)),
+                                 ("13:46", after_70, None)):
+            p.at(clock)
+            if clock == "13:39":
+                p.tick("PRINTING", 0.69)
+            if act:
+                act()
+            if then:
+                p.at(then[0]).tick(*then[1:])
+        return _finish(p)
+    p.spool(42)["used_weight"] = 0.0
+    p.figures[0.69] = {4: 57.0, 6: 52.0, 7: 15.0}
+    p.go = go
+    return p
+
+
+def _left_open(p, sid, told, pos=4):
+    """`sid`'s label is scanned, and the question closed, or answered "Not sure"."""
+    def act():
+        change = p.load(sid, pos)
+        if told:
+            p.answer(change, told)
+    return act
+
+
+def _rows(p):
+    rows = p.card["spools"]
+    assert len({r["sid"] for r in rows}) == len(rows), rows
+    return {r["sid"]: r["grams"] for r in rows}
+
+
+TOLD = pytest.mark.parametrize("told", [None, "not_sure"], ids=["closed", "not sure"])
+
+
+# =========================================================================== #
+# The same toolhead: there and back, and a third spool                         #
+# =========================================================================== #
+
+@TOLD
+@pytest.mark.parametrize("first", ["at_42", "after_42"])
+@pytest.mark.parametrize("second", ["before_70", "at_70"])
+def test_the_first_spool_read_again_for_the_next_change_leaves_the_one_between_its_grams(two_pauses, first, second, told):
+    """#42, #229 from 42% on, #42 again from 70% on: #42's label is read a minute before that stop, or at it."""
+    p = two_pauses
+    p.go(**{first: _left_open(p, 229, told), second: _left_open(p, 42, told)})
+    assert (p.used(42), p.used(229)) == (0.0, 10.0)             # nothing before a person says so
+    assert _rows(p) == {42: round(UP_TO_42 + FROM_70, 2), 229: FROM_42_TO_70, 243: 75.32, 231: 21.9}
+
+
+@TOLD
+def test_a_third_spool_read_early_is_asked_about_from_the_one_it_follows(two_pauses, told):
+    """The question named #42, which had come off long before, and never #229."""
+    p, asked = two_pauses, []
+
+    def third():
+        asked.append(p.load(300))
+        p.answer(asked[0])
+    p.go(at_42=_left_open(p, 229, told), before_70=third)
+    assert [(c["from_sid"], c["to_sid"], c["where"], c["since"]) for c in asked] == [(229, 300, "printing", 0.42)]
+    assert p.card["asks_because"] == "a change on RCOI-5 has no answer"
+    assert _rows(p) == {42: UP_TO_42, 229: 26.92, 300: 27.28, 243: 75.32, 231: 21.9}        # at 69%, as answered
+
+
+@pytest.mark.parametrize("sid, used", [(42, {42: 84.28, 229: 10.0}), (300, {42: 30.08, 229: 10.0, 300: 59.2})])
+def test_told_that_the_one_between_was_never_on_it_there_is_no_card(two_pauses, sid, used):
+    """"FCC had it wrong": on it all along, or since the stop #229 was scanned at. That answers for #229's scan too."""
+    p = two_pauses
+    p.go(at_42=_left_open(p, 229, None), before_70=lambda: p.answer(p.load(sid), "out_of_date"))
+    assert p.card is None and p.rest is None, p.card
+    assert {s: p.used(s) for s in used} == used
+
+
+def test_told_that_the_spool_has_been_on_it_since_an_earlier_stop_answers_for_that_stop(two_pauses):
+    """#229 went on at 42%, unanswered, and #300's label was read there by mistake at 70%, unanswered too."""
+    p = two_pauses
+    p.go(at_42=lambda: p.load(229), at_70=lambda: p.load(300),
+         after_70=lambda: p.at("13:59").answer(p.load(229), "out_of_date"))
+    assert p.card is None and p.rest is None, p.card
+    assert (p.used(42), p.used(229), p.used(300)) == (30.08, 64.2, 5.0)
+
+
+def test_since_a_scan_with_no_stop_near_it_is_a_place_too(p):
+    """#229's label was read at 42% as it printed: only an answer could say what that meant."""
+    p.at("13:00").tick("PRINTING", 0.10).at("13:20").tick("PRINTING", 0.42).load(229)
+    p.at("13:40").tick("PAUSED", 0.70).at("13:41")
+    assert "#300 has been on it since ~42% of job 1142" in p.answer(p.load(300), "out_of_date")["msg"]
+    p.at("13:45").tick("PRINTING", 0.70)
+    _finish(p)
+    assert p.card is None and p.rest is None, p.card
+    assert (p.used(42), p.used(229), p.used(300)) == (992.28, 10.0, 59.2)
+
+
+# =========================================================================== #
+# A slip                                                                       #
+# =========================================================================== #
+
+@pytest.mark.parametrize("scanned, on, back, slip", [
+    ("13:08", "13:09", "13:13", True), ("13:08", "13:09", "13:15", False),      # at the prompt, and the print goes on
+    ("13:08", "13:25", "13:29", True), ("13:08", "13:25", "13:31", False),      # ... a while later
+    ("13:30", "13:09", "13:34", True), ("13:30", "13:09", "13:36", False),      # as it prints on
+])
+def test_a_scan_put_right_within_five_minutes_is_a_slip(p, scanned, on, back, slip):
+    """Of the scan, or of the print going on with that spool."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
+    for clock, sid in ((scanned, 229), (back, 42)):
+        if clock > on and p.state != "PRINTING":
+            p.at(on).tick("PRINTING", 0.42)
+        change = p.at(clock).load(sid)
+    line = f"RCOI-5: {WHITE} is back on it during job 1142, so FCC takes the scan of {SNOW} as a slip and asks nothing about it."
+    assert (change is None, any(line in _shown(m) for _c, m, _hex in p.log)) == (slip, slip), p.log
+    assert bool(p.said("its earlier change")) is not slip
+    _finish(p)
+    assert (p.card is None, p.used(42)) == (slip, 84.28 if slip else 0.0)
+
+
+def test_a_scan_with_no_stop_it_could_have_gone_on_at_is_a_slip_however_late(p):
+    """No stop since the print began: #229 can't have gone on a moving head."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10).at("13:05").load(229)
+    p.at("14:30").tick("PRINTING", 0.80)
+    assert p.load(42) is None
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (84.28, 10.0, None, None)
+
+
+@pytest.mark.parametrize("back, slip", [("13:33", True), ("14:20", False)])
+def test_a_scan_after_a_stretch_fcc_missed_may_have_been_its_stops(p, back, slip):
+    """FCC couldn't see the printer from 13:01 to 13:29, and #229 may have gone on at a stop then."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10)
+    for clock in ("13:01", "13:02", "13:28"):
+        p.at(clock).tick(None)
+        p.state = None
+        print_monitor._track_print_edge(INDX, None, "http://fb")
+    p.at("13:29").tick("PRINTING", 0.40).at("13:30").load(229)
+    change = p.at(back).load(42)
+    assert (change is None) is slip
+    _finish(p)
+    assert (p.card is None) is slip
+
+
+# =========================================================================== #
+# Another toolhead's stop: which one a label is for                            #
+# =========================================================================== #
+
+@TOLD
+@pytest.mark.parametrize("scanned, cut", [("13:10", 0.42), ("13:30", 0.42), ("13:39", 0.70)],
+                         ids=["just after the stop at 42%", "long after it", "just before the one at 70%"])
+def test_a_label_nobody_answered_for_is_its_nearest_stops(two_pauses, scanned, cut, told):
+    """#229 went on RCOI-5 at 42%, answered. #300's label is read for RCOI-7 as the print runs, and the
+    print stops once more, at 70%: the card fills in RCOI-7 split where the label was for."""
+    p = two_pauses
+    act = _left_open(p, 300, told, 6)
+    p.go(at_42=lambda: p.swap(229), **{
+        "13:10": {"after_42": act}, "13:39": {"before_70": act},
+        "13:30": {"after_42": lambda: (p.at("13:30").tick("PRINTING", 0.60), act())}}[scanned])
+    at_cut = {0.42: 31.6, 0.70: 52.7}[cut]
+    assert _rows(p) == {42: UP_TO_42, 229: 54.2, 243: at_cut, 300: round(75.32 - at_cut, 2), 231: 21.9}
+
+
+@pytest.mark.parametrize("sid", [42, 243])
+def test_the_spool_that_left_at_the_later_stop_was_on_its_head_till_then(two_pauses, sid):
+    """Weighed at 13:20: on RCOI-5 #42 had come off at 42%, and the scale counted what it printed. #243 was
+    still on RCOI-7, whose label was read just before the stop at 70%."""
+    p = two_pauses
+    p.go(at_42=lambda: p.swap(229), after_42=lambda: p.at("13:20").weigh(sid, 860.0), before_70=lambda: p.load(300, 6))
+    row = next(r for r in p.card["spools"] if r["sid"] == sid)
+    assert (row["grams"], row["prefill"]) == {42: (30.08, 0.0), 243: (52.7, 52.7)}[sid]
+    assert ("while FCC still had it on RCOI-7" in row["weighed"]["words"]) == (sid == 243), row
+
+
+def test_a_label_read_early_stays_that_stops_when_its_head_changes_again(two_pauses):
+    """#300 for RCOI-7, read just before the stop at 70%, and #229 over it at one at 80%, neither answered."""
+    p = two_pauses
+    p.figures[0.80] = {4: 67.0, 6: 60.0, 7: 17.0}
+
+    def at_80():
+        p.at("13:55").tick("PAUSED", 0.80).at("13:56").load(229, 6)
+        p.at("13:58").tick("PRINTING", 0.80)
+    p.go(at_42=lambda: None, before_70=lambda: p.load(300, 6), after_70=at_80)
+    assert _rows(p) == {42: 84.28, 243: 52.7, 300: 7.3, 229: 15.32, 231: 21.9}
+
+
+@TOLD
+@pytest.mark.parametrize("path_g", [0, 2.0])
+def test_a_label_read_early_for_the_first_stop_is_that_stops(p, told, path_g, monkeypatch):
+    """With no stop before it: the card asked with empty boxes, as for a record put right. It ran out there,
+    so what was left in the printer's path is #42's."""
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {"path_filament_g": {INDX: path_g}})
+    p.at("13:00").tick("PRINTING", 0.10).at("13:04")
+    _left_open(p, 229, told)()
+    p.at("13:06").tick("ATTENTION", 0.42).at("13:09").tick("PRINTING", 0.42)
+    _finish(p)
+    assert _rows(p) == {42: UP_TO_42 + path_g, 229: 54.2, 243: 75.32, 231: 21.9}
+
+
+def test_a_label_read_long_before_the_first_stop_has_no_place(p):
+    p.at("13:00").tick("PRINTING", 0.10).at("13:01").load(229)
+    p.at("13:20").tick("ATTENTION", 0.42).at("13:25").tick("PRINTING", 0.42)
+    _finish(p)
+    assert p.card["unresolved_usage"] == {"4": 84.28}
+
+
+# =========================================================================== #
+# A spool with an open question, at a later prompt                              #
+# =========================================================================== #
+
+@TOLD
+@pytest.mark.parametrize("meanwhile", [(), (300,), (229, 300)], ids=["left alone", "off and on", "another label by mistake"])
+@pytest.mark.parametrize("scanned", ["13:07", "13:10"], ids=["at the pause", "after it"])
+def test_cancelled_at_a_later_prompt_the_card_asks_about_both_spools(p, scanned, meanwhile, told):
+    """#300 went on RCOI-5 at 42% and its question is open. RCOI-7 runs out at 70%, and #300 is moved off
+    RCOI-5 and back there before FCC reads the heads: the card gave #42 the whole 58 g, with not a word of #300."""
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
+    for clock in ("13:07", "13:09", "13:10"):
+        p.at(clock)
+        if clock == "13:09":
+            p.tick("PRINTING", 0.42)
+        elif clock == scanned:
+            _left_open(p, 300, told)()
+    p.at("13:40:50").tick("PRINTING", 0.70)
+    p.at("13:41").state = "ATTENTION"
+    if meanwhile:
+        p.put(300, "CR-CT-2-R1")
+    for sid in meanwhile:
+        p.load(sid)
+    p.tick("ATTENTION", 0.70)
+    p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:50").tick("STOPPED", 0.70)
+    if scanned == "13:07" or len(meanwhile) == 2:       # recorded by the resume, or by the next scan: its split is filled in
+        assert _rows(p) == {42: UP_TO_42, 300: FROM_42_TO_70, 243: 52.7, 231: 15.3}
+    else:
+        assert p.card["unresolved_usage"] == {"4": 58.0}, p.card["spools"]
+        assert {s["sid"] for s in p.card["unresolved_sets"]["4"]} == {42, 300}
+
+
+# =========================================================================== #
+# "It came off at that pause", told once the print has stopped again            #
+# =========================================================================== #
+
+UNSURE = ("The print has stopped again since FCC asked, so it can't tell at which stop: the print's review asks how to split "
+          "RCOI-7's grams.")
+
+
+@pytest.mark.parametrize("told", ["at_70", "after_70"])
+@pytest.mark.parametrize("scanned", ["13:30", "13:39"])
+def test_told_after_another_stop_fcc_asks_at_which_one(two_pauses, scanned, told):
+    """The label was read for the stop at 70%, and the question, about the one at 42%, was still on the
+    screen when the spool was changed there: a yes said 42%, and #243 was charged 21 g too little."""
+    p, asked = two_pauses, []
+
+    def scan():
+        p.at(scanned)
+        asked.append(p.load(300, 6))
+
+    def tell():
+        assert UNSURE in p.answer(asked[0])["msg"]
+    p.go(at_42=lambda: p.swap(229), **{"after_42" if scanned == "13:30" else "before_70": scan, told: tell})
+    assert (asked[0]["where"], asked[0]["progress"]) == ("last_pause", 0.42)
+    assert p.card["asks_because"] == "FCC can't tell at which stop RCOI-7's spool changed"
+    assert p.card["unresolved_usage"] == {"6": 75.32} and (p.used(243), p.used(300)) == (100.0, 5.0)
+
+
+@pytest.mark.parametrize("scanned, told", [("after_42", "after_70"), ("after_42", "at_70"), ("before_70", None)])
+def test_told_in_time_or_of_a_scan_just_after_the_stop_it_is_that_one(two_pauses, scanned, told):
+    p, asked = two_pauses, []
+
+    def scan():
+        asked.append(p.load(300, 6))
+        if not told:
+            p.answer(asked[0])
+    p.go(at_42=lambda: p.swap(229), **{scanned: scan, **({told: lambda: p.answer(asked[0])} if told else {})})
+    assert p.card is None and p.rest is None, p.card
+    assert (p.used(243), p.used(300)) == (131.6, 48.72)
+
+
+@pytest.mark.parametrize("told", ["before_70", "at_70", "after_70"])
+def test_it_came_off_here_is_taken_at_its_word_whenever_it_is_told(two_pauses, told):
+    """Nothing was recorded that it could be mixed up with: RCOI-5's change at 42% is another one."""
+    p, asked = two_pauses, []
+
+    def scan():
+        asked.append(p.load(300))
+        if told == "before_70":
+            p.answer(asked[0])
+    p.go(at_42=lambda: p.swap(229), before_70=scan,
+         **({told: lambda: p.answer(asked[0])} if told != "before_70" else {}))
+    assert asked[0]["where"] == "printing" and p.card is None and p.rest is None, p.card
+    at = 58.0 if told == "after_70" else 57.0           # as the stop's own look has it, once it has gone on
+    assert (p.used(42), p.used(229), p.used(300)) == (30.08, round(10 + at - 30.08, 2), round(5 + 84.28 - at, 2))

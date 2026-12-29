@@ -21,6 +21,7 @@ import time
 from unittest.mock import patch
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -358,12 +359,12 @@ def test_a_scan_that_takes_the_place_of_the_one_before_brings_its_own_weight(ran
     p.load(229)
     if second == "as it prints on":
         p.at("13:09").tick("PRINTING", 0.42)
-        p.at("13:30").tick("PRINTING", 0.50).at("13:31")
+        p.at("13:12").tick("PRINTING", 0.50).at("13:13")
     p.load(300)
     p.at("13:32").tick("PRINTING", 0.50)
     ev, = print_monitor._PRINT_TRACKER[INDX]["swap_log"]
     assert (ev["from_sid"], ev["to_sid"], ev["to_used"]) == (42, 300, 5.0)
-    assert ev["to_used_at"] == p.at("13:08" if second == "at the stop" else "13:31").now
+    assert ev["to_used_at"] == p.at("13:08" if second == "at the stop" else "13:13").now
 
 
 def test_two_heads_changed_and_both_answered(ran_out):
@@ -2352,6 +2353,50 @@ def test_a_charge_cut_off_midway_is_never_retried_and_says_what_it_charged(swapp
         f"charg{'ed' if how == 'a bug' else 'ing the spools (FCC restarted, or a write failed'}). {WHITE} was "
         f"charged 30.1g; {SNOW}, #231 Acme PETG (Gray) and #243 Acme PETG (Black) weren't charged: weigh the "
         "ones this print used."), line
+
+
+OTHERS = f"{SNOW}, #231 Acme PETG (Gray) and #243 Acme PETG (Black) weren't charged"
+
+
+@pytest.mark.parametrize("what, words", [
+    ("weighed since it came off", f" {OTHERS}: weigh the ones this print used."),
+    ("weighed since the print ended", f" {WHITE} was charged 30.1g; #231 Acme PETG (Gray) and #243 Acme PETG (Black) "
+                                      "weren't charged: weigh the ones this print used."),
+    ("another print's charge", f" {WHITE}, {OTHERS}: weigh the ones this print used."),
+    ("a write nobody noted", f" {WHITE} was charged 30.1g; {OTHERS}: weigh the ones this print used."),
+    ("Spoolman still starting", " #42 was charged 30.1g; #229, #231 and #243 weren't charged, as far as FCC can tell: "
+                                "weigh the ones this print used."),
+])
+def test_a_cut_off_charges_line_tells_a_charge_from_anything_else(swapped, monkeypatch, what, words):
+    """A weighing read as a charge of its grams, another print's 10 g kept #42 off the list to weigh, and
+    with Spoolman still starting after a power cut the line named no spool at all."""
+    monkeypatch.setattr(print_monitor, "_ABANDONED_COMPLETIONS", set())
+    p, real, note = swapped, print_deduct._charge_part, weigh_stamps.note_charge
+    p.at("13:30")
+    if what == "weighed since it came off":
+        p.weigh(42, 7.7)
+    elif what == "another print's charge":
+        p.spool(42)["used_weight"] += 10
+        weigh_stamps.note_charge(42, 10)
+
+    def _breaks(printer, part, *a):
+        if part["sid"] == (42 if what == "another print's charge" else 229):
+            raise _Killed()
+        return real(printer, part, *a)
+    monkeypatch.setattr(print_deduct, "_charge_part", _breaks)
+    if what == "a write nobody noted":
+        monkeypatch.setattr(weigh_stamps, "note_charge", lambda *a, **k: None)
+    p.at("15:00").tick("PRINTING", 0.99)
+    with pytest.raises(_Killed):
+        p.tick("FINISHED", 1.0)
+    monkeypatch.setattr(weigh_stamps, "note_charge", note)
+    if what == "weighed since the print ended":
+        p.at("15:10").weigh(229, 900.0)
+    down = requests.exceptions.ConnectionError("refused")
+    with patch.object(spoolman_api.requests, "get", side_effect=down if what == "Spoolman still starting" else p.sm.get):
+        print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")
+    (line,) = [m for c, m, _hex in p.log if c == "ERROR"]
+    assert _shown(line).endswith(f"(FCC restarted, or a write failed).{words}"), _shown(line)
 
 
 # =========================================================================== #
