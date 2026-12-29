@@ -281,6 +281,35 @@ def test_a_label_read_early_for_the_first_stop_is_that_stops(p, told, path_g, mo
     assert _rows(p) == {42: UP_TO_42 + path_g, 229: 54.2, 243: 75.32, 231: 21.9}
 
 
+@pytest.mark.parametrize("stop, left", [("ATTENTION", 2.0), ("PAUSED", 0.0)])
+def test_answered_at_the_stop_a_label_was_read_early_for(p, stop, left, monkeypatch):
+    """#229's label is read a minute before #42 runs out, and the question answered at the prompt: #42 is charged up to
+    the stop, with what was left in the printer's path. A plain pause leaves nothing there."""
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {"path_filament_g": {INDX: 2.0}})
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10).at("13:05")
+    change = p.load(229)
+    p.at("13:06").tick(stop, 0.42).at("13:07").answer(change)
+    p.at("13:09").tick("PRINTING", 0.42)
+    _finish(p)
+    assert p.card is None and (p.used(42), p.used(229)) == (UP_TO_42 + left, 64.2), p.card
+
+
+def test_two_run_outs_within_a_percent_each_leave_the_printers_path_to_their_spool(p, monkeypatch):
+    """#42 runs out at 42%. Half an hour later that slow print is still at 42% as #300's label is read, and
+    #229 runs out a minute after that, at 43%."""
+    monkeypatch.setattr(print_deduct.config_loader, "load_config", lambda: {"path_filament_g": {INDX: 2.0}})
+    p.spool(42)["used_weight"] = 0.0
+    p.figures[0.43] = {4: 31.08, 6: 32.6, 7: 9.5}
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42).at("13:07").swap(229)
+    p.at("13:09").tick("PRINTING", 0.42).at("13:39")
+    change = p.load(300)
+    p.at("13:40").tick("ATTENTION", 0.43).at("13:41").answer(change)
+    p.at("13:43").tick("PRINTING", 0.43)
+    _finish(p)
+    assert p.card is None and (p.used(42), p.used(229), p.used(300)) == (32.08, 13.0, 58.2), p.card
+
+
 def test_a_label_read_long_before_the_first_stop_has_no_place(p):
     p.at("13:00").tick("PRINTING", 0.10).at("13:01").load(229)
     p.at("13:20").tick("ATTENTION", 0.42).at("13:25").tick("PRINTING", 0.42)
@@ -429,6 +458,53 @@ def test_a_second_label_undone_leaves_the_first_ones_place(p):
     assert print_monitor.take_back_head_change(INDX, JOB, second["key"]) == "dropped"
     (open_,) = print_monitor._PRINT_TRACKER[INDX]["pending_changes"]
     assert (open_["to_sid"], open_["progress"], open_["at"]) == (229, 0.50, open_["noted_at"])
+
+
+def test_weighed_after_a_change_fcc_didnt_see_the_answer_says_what_the_review_asks(p):
+    """The change it answers for is no "earlier" one."""
+    change = _out_of_sight(p).load(229)
+    p.at("13:31").weigh(229, 900.0)
+    assert p.at("13:32").answer(change, "out_of_date")["msg"].endswith(
+        " It was weighed at 13:31, while it was on RCOI-5, so the print's review asks how much of this print that counted.")
+
+
+def _while_out_of_sight(p):
+    """The printer doesn't answer from 13:01 to 13:03, and #229's label is read at 13:04."""
+    _blind(p, "13:01", "13:02", "13:03")
+    p.at("13:04").load(229)
+    p.at("13:06").tick("PAUSED", 0.42)
+
+
+def _left_for_the_review(p):
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08")
+    p.answer(p.load(229), "not_sure")
+
+
+def _two_labels(p):
+    """#229's label is read a minute early, and #300's at the stop: only that question is still open."""
+    p.at("13:05").load(229)
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").load(300)
+
+
+def _at_the_stop_before(p):
+    """#229's label is read long after the stop at 42%, and the print stops at 60% with its question open."""
+    p.at("13:06").tick("PAUSED", 0.42).at("13:09").tick("PRINTING", 0.42)
+    p.at("13:20").load(229)
+    p.at("13:30").tick("PAUSED", 0.60)
+
+
+@pytest.mark.parametrize("before, can", [(_while_out_of_sight, False), (_left_for_the_review, False), (_two_labels, False),
+                                         (_at_the_stop_before, False), (lambda p: (p.at("13:06").tick("PAUSED", 0.42), p.load(229)), True)],
+                         ids=["not seen", "Not sure", "an earlier change has no answer", "at which stop", "still open"])
+def test_the_resume_says_so_only_where_an_answer_can_still_settle_it(p, before, can):
+    """It said that the review asks "if nobody answers first" where the question was gone, or the review asks anyway."""
+    p.at("13:00").tick("PRINTING", 0.10)
+    before(p)
+    p.log.clear()
+    p.at("13:35").tick("PRINTING", 0.60)
+    (line,) = p.said("resumed job")
+    assert line.endswith(" its review asks when the print ends, if the print used it"
+                         + (" and nobody answers first." if can else ".")), line
 
 
 @pytest.mark.parametrize("answer", ["came_off", "out_of_date"])

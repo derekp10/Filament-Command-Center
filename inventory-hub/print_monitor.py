@@ -1301,9 +1301,7 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                  and str(ev.get('from_sid')) != str(ev.get('to_sid'))]
                         if _new or _told:
                             _evs = _new or _told
-                            _asked = {c.get('position') for c in e.get('pending_changes') or []}
-                            _open = all(ev.get('unplaced') != 'unseen' and
-                                        print_deduct._norm_pos(ev.get('position')) in _asked for ev in _new)
+                            _open = all(_can_still_settle(e, ev) for ev in _new)
                             _d = ", ".join(
                                 f"T{ev.get('position')}: #{ev.get('from_sid')} → #{ev.get('to_sid')}"
                                 for ev in _evs)
@@ -2027,21 +2025,18 @@ def _note_unseen_run(entry, reached=None):
 
 
 def _while_it_stands(entry, update):
-    """Puts `update(change)` in the place of each change noted since the print last stopped,
-    answered or not, of the swap an answer holds back (`if_weighed`), and of the one an Undo opens again."""
-    def noted(c):
-        return c.get('key') and c.get('back_at') is None
-    for k in ('swap_log', 'pending_changes'):
-        if any(noted(c) for c in entry.get(k) or []):
-            entry[k] = [update(c) if noted(c) else c for c in entry[k]]
-    heads = entry.get('answered_heads') or {}
-    if any(noted(h.get('if_weighed') or {}) for h in heads.values()):
-        entry['answered_heads'] = {pos: dict(h, if_weighed=update(h['if_weighed']))
-                                   if noted(h.get('if_weighed') or {}) else h for pos, h in heads.items()}
-    answers = entry.get('print_answers') or {}
-    if any(noted(a.get('change') or {}) for a in answers.values()):
-        entry['print_answers'] = {key: dict(a, change=update(a['change']))
-                                  if noted(a.get('change') or {}) else a for key, a in answers.items()}
+    """Puts `update(change)` in the place of each change noted since the print last stopped, wherever
+    the latch has one: answered or not, held back by an answer (`if_weighed`), or kept for an Undo."""
+    def told(x):
+        if isinstance(x, list):
+            return [told(v) for v in x]
+        if not isinstance(x, dict):
+            return x
+        x = {k: told(v) for k, v in x.items()}
+        return update(x) if x.get('key') and 'progress' in x and x.get('back_at') is None else x
+    for k in ('swap_log', 'pending_changes', 'answered_heads', 'print_answers'):
+        if entry.get(k):
+            entry[k] = told(entry[k])
 
 
 def _note_back_printing(entry, now, stop=None, stood=None):
@@ -2528,7 +2523,7 @@ def _put_down_weighed(entry):
     """At each look: a spool FCC was told had been on its head all along, weighed since that
     answer, gets the swap the answer held back for it (_record_answer)."""
     for pos, had in (entry.get('answered_heads') or {}).items():
-        if had.get('if_weighed') and weigh_stamps.weighed_after(had['sid'], had['at']):
+        if had.get('if_weighed') and weigh_stamps.weighed_after(had['sid'], had['if_weighed']['asked_at']):
             _keep_swaps(entry, list(entry.get('swap_log') or []) + [had['if_weighed']])
             entry['answered_heads'] = dict(entry['answered_heads'], **{
                 pos: {k: v for k, v in had.items() if k != 'if_weighed'}})
@@ -2548,7 +2543,7 @@ def _record_answer(entry, change, answer, now):
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
     if answer == 'came_off':
         event = _answered_swap(entry, change, captured, now)
-        unsure = change['where'] == 'last_pause' and _stop_since(entry, change, captured) is not None
+        unsure = _at_which_stop(entry, change, captured)
         if unsure:
             event['unplaced'] = 'stops'     # "at that pause": the one FCC asked about, or this one
         events.append(event)
@@ -2583,10 +2578,24 @@ def _record_answer(entry, change, answer, now):
             'since': _on_since(put)}
 
 
+def _at_which_stop(entry, change, captured):
+    """Whether "it came off here" leaves open at which stop: the one `change` was noted about, or one since."""
+    return change['where'] == 'last_pause' and _stop_since(entry, change, captured) is not None
+
+
+def _can_still_settle(entry, ev):
+    """Whether an answer can still settle the swap `ev` a resume found, so that the print's review needn't
+    ask: its question is open, "it came off here" says where, and nothing else on that head asks."""
+    change = _open_change(entry, print_deduct._norm_pos(ev.get('position')))
+    return (change is not None and not change.get('said') and not change.get('lost')
+            and not _at_which_stop(entry, change, _captured_change(entry, change)) and _asks_anyway(entry, change) is None)
+
+
 def _asks_anyway(entry, change):
-    """Why the print's review asks how a head's grams split whatever the answer to `change`, just
-    recorded, says (print_deduct._answers_dont_fit's reasons that don't wait for the print's end)."""
-    head, events = change['toolhead'], _head_events(entry.get('swap_log'), change['position'])
+    """Why the print's review asks how a head's grams split whatever the answer to `change` says
+    (print_deduct._answers_dont_fit's reasons that don't wait for the print's end)."""
+    mine, head = _captured_change(entry, change), change['toolhead']
+    events = [ev for ev in _head_events(entry.get('swap_log'), change['position']) if ev is not mine]
     if any(not ev.get('asked') for ev in events):
         return f"An earlier change on {head} has no answer"
     if any(ev.get('unplaced') and ev.get('key') != change['key'] for ev in events):
@@ -2723,18 +2732,15 @@ def take_back_head_change(printer_name, job_id, key):
                     _stand_for(entry, change, dict(change, **change['instead_of']))
                 else:
                     entry['pending_changes'] = [c for c in waiting if c is not change]
-                    if _captured_change(entry, change) is None and not _may_have_printed(change, now):
-                        # Its old spool never left, whatever a look at a stop since then read there.
-                        entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
-                            str(pos): {'sid': change['from_sid'], 'used': change.get('from_used'), 'at': now}})
+                    if not _may_have_printed(change, now):
+                        _never_left(entry, change, now)
             elif done is None and kept is not None:
                 # Closed with no answer by a later move, taken back by now. Once the print has
                 # gone on, it stays for the review, as a swap the resume recorded does.
                 pos, out = kept['position'], 'dropped'
                 if kept.get('back_at') is None and _head_events(entry['swap_log'], pos)[-1] is kept:
                     _keep_swaps(entry, [ev for ev in entry['swap_log'] if ev is not kept])
-                    entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
-                        str(pos): {'sid': kept['from_sid'], 'used': kept.get('from_used'), 'at': now}})
+                    _never_left(entry, kept, now)
             elif done is not None:
                 pos = done['position']
                 if _same_record(_head_record(entry, pos), done['after']):
@@ -2775,13 +2781,20 @@ def taken_back_words(outcome, toolhead, job_id):
     return []
 
 
+def _never_left(entry, change, now):
+    """Undo: the old spool of `change` never left its head, whatever a look at a stop since then
+    read there; and an answer about that spool still waits for its weighing (`if_weighed`)."""
+    pos, heads = str(change['position']), entry.get('answered_heads') or {}
+    had = heads.get(pos) or {}
+    entry['answered_heads'] = dict(heads, **{pos: dict(
+        had if str(had.get('sid')) == str(change['from_sid']) else {},
+        sid=change['from_sid'], used=change.get('from_used'), at=now)})
+
+
 def _put_head_record(entry, pos, rec):
-    """A head's record as it was (Undo), with what FCC's looks added to its swaps since."""
-    back = {ev['key']: {k: ev[k] for k in ('progress', 'back_at', 'stood_at') if ev.get(k) is not None}
-            for ev in _head_events(entry.get('swap_log'), pos) if ev.get('key')}
+    """A head's record as it was (Undo)."""
     others = [ev for ev in entry.get('swap_log') or [] if print_deduct._norm_pos(ev.get('position')) != pos]
-    mine = [dict(ev, **({} if ev.get('back_at') else back.get(ev.get('key')) or {})) for ev in rec.get('events') or []]
-    _keep_swaps(entry, others + mine)
+    _keep_swaps(entry, others + [dict(ev) for ev in rec.get('events') or []])
     _set_start(entry, pos, rec.get('start'))
     for key, was in (('answered_heads', rec.get('answered')), ('start_used', rec.get('start_used'))):
         rest = {k: v for k, v in (entry.get(key) or {}).items() if k != str(pos)}
