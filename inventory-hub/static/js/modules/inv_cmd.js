@@ -2964,7 +2964,8 @@ window.commitBulkMove = () => {
 // for any temps that DIFFER (writes them via /api/update_filament), and offers
 // to queue the spool's label. Built on mountOverlay per project convention
 // (z-index / focus-guard / escape are handled there).
-window.promptPrusamentMatched = (res) => {
+// `readAt`: when the QR it answers was read.
+window.promptPrusamentMatched = (res, readAt = Date.now()) => {
     if (typeof window.mountOverlay !== 'function') {
         showToast(`✅ Matched ${res.filament_name || 'filament'}`, 'success', 4000);
         return;
@@ -3109,13 +3110,13 @@ window.promptPrusamentMatched = (res) => {
     // It gives way to a window a scan opens, which would lie under it, and to the slot picker
     // a box's label opens (slot_picker.js), as 🧺 Loose spools does: the wizard for a new
     // Prusament spool opened behind it, and nothing seemed to happen (Group 73). Only to a scan
-    // read since: the spool window of the scan before it, slow to come, leaves its questions up.
-    const openedAt = Date.now();
+    // read after its QR (one may have waited while the QR was answered): the spool window of
+    // the scan before it, slow to come, leaves its questions up.
     const giveWay = () => {
         ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.removeEventListener(type, toAScans));
         if (ov.isConnected) close();
     };
-    const toAScans = () => { if (!ov.isConnected || state.lastScanEnterAt > openedAt) giveWay(); };
+    const toAScans = () => { if (!ov.isConnected || state.lastScanEnterAt > readAt) giveWay(); };
     ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.addEventListener(type, toAScans));
     ov.fccGiveWay = giveWay;
     // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
@@ -3568,6 +3569,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (!text) return;
     const upper = text.toUpperCase();
     const locKey = upper.trim();
+    const scanReadAt = capturedAt || Date.now();
     // The Activity Log draws its lines as HTML: a scan's text in one is escaped
     // (Group 61 review).
     const escLog = window.escHtml || ((s) => s);
@@ -4302,7 +4304,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 if (res.status === 'error') {
                     showToast(res.msg || 'Prusament temp backfill failed', 'error', 7000);
                 } else if (typeof window.promptPrusamentMatched === 'function') {
-                    window.promptPrusamentMatched(res);
+                    window.promptPrusamentMatched(res, scanReadAt);
                 } else {
                     showToast(`✅ Matched ${res.filament_name || 'filament'}`, 'success', 4000);
                 }

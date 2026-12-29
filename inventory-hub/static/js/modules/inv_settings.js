@@ -172,7 +172,7 @@
                 // Guard the (implausible) case where the user literally types the
                 // internal sentinel string.
                 if (el.value === SECRET_SENTINEL) { reservedHit = true; return; }
-                if (el.value !== '') { serverValues[key] = el.value; secrets.push(el); }
+                if (el.value !== '') { serverValues[key] = el.value; secrets.push([el, el.value]); }
                 return;
             }
             const val = (type === 'bool') ? el.checked : el.value;
@@ -208,7 +208,8 @@
             })).json();
             if (d && d.ok) {
                 sentFrom.forEach(([el, val]) => { el.dataset.initial = val; });
-                secrets.forEach((el) => { el.value = ''; el.placeholder = SECRET_IS_SET; });
+                // One typed on while the Save was out stays, still to be saved.
+                secrets.forEach(([el, sent]) => { if (el.value === sent) el.value = ''; el.placeholder = SECRET_IS_SET; });
                 const serverSaved = Array.isArray(d.saved) ? d.saved.length : 0;
                 if (clientFailed) {
                     // server part (if any) succeeded, but the browser refused to
@@ -242,13 +243,17 @@
     }
 
     let _settingsAsk = 0;      // the newest read draws: an older opening's answer put a typed value back
-    // `keepTyped`: what was typed and not saved is typed in again (an import reads the settings again).
+    let _typedKept = [];       // [[a box's id, what was typed], …]
+    // `keepTyped`: what was typed and not saved is typed in again (an import reads the settings
+    // again; one more while that read is out, or after it failed, finds no boxes to read).
     window.renderConfigSettings = async function ({ keepTyped = false } = {}) {
         const host = document.getElementById(HOST_ID);
         if (!host) return;
         const ask = ++_settingsAsk;
         const shown = (el) => (el.dataset.type === 'bool' ? el.checked : el.value);
-        const typed = !keepTyped ? [] : Array.from(host.querySelectorAll('.cfgset-input'))
+        const boxes = Array.from(host.querySelectorAll('.cfgset-input'));
+        if (!keepTyped) _typedKept = [];
+        else if (boxes.length) _typedKept = boxes
             .filter((el) => String(shown(el)) !== (el.dataset.type === 'secret' ? '' : el.dataset.initial))
             .map((el) => [el.id, shown(el)]);
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading settings…</div>`;
@@ -260,7 +265,7 @@
             return;
         }
         render(d.schema, d.values || {});
-        typed.forEach(([id, value]) => {
+        _typedKept.forEach(([id, value]) => {
             const el = document.getElementById(id);
             if (el) el[el.dataset.type === 'bool' ? 'checked' : 'value'] = value;
         });

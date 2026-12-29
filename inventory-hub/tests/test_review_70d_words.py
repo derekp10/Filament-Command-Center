@@ -56,7 +56,7 @@ def test_a_places_help_says_where_its_spools_are_and_when_it_is_live(board):
         .map((x) => (x.matches('.fcc-pl-spools') ? 'spools' : (x.matches('[data-pl-ups]') ? 'part of' : ''))).filter(Boolean)""")
     assert order == ["spools", "part of"]
     words = _help("place-labels")
-    assert words.index("Its spools") < words.index("What it is part of, at the end")
+    assert words.index("Its spools") < words.index("What it is part of lists the places above it")
     assert "A place in the print queue" in words and "Opened from" not in words
     no_errors(page)
 

@@ -173,10 +173,11 @@ def test_change_how_by_a_pointer_shields_the_next_press(wiz):  # noqa: F811
     wiz.locator("#pm-keep-change").click()
     assert wiz.evaluate("window.__shields") == 1
     _open(wiz, _res())
+    wiz.evaluate("() => { window.__shields = 0; }")     # the first window's going shields as well (Group 73)
     wiz.locator("#pm-keep-change").focus()
     wiz.keyboard.press("Enter")
     wiz.wait_for_function("() => !document.getElementById('pm-keep').hidden")
-    assert wiz.evaluate("window.__shields") == 1
+    assert wiz.evaluate("window.__shields") == 0
 
 
 def test_a_held_window_shows_no_keep(wiz):  # noqa: F811
