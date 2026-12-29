@@ -396,13 +396,13 @@ def charged_midway(rec):
                 was[str(sid)] = (used, _end_epoch(end), _end_epoch(end))
         took, left, names, unsure = [], [], {}, False
         for sid, (used, at, done) in sorted(was.items(), key=lambda kv: int(kv[0])):
-            if used is None or weigh_stamps.weighed_after(sid, done):
+            if weigh_stamps.weighed_after(sid, done):
                 continue
             grams, spool = weigh_stamps.charges_after(sid, began), _spool_read(sid)
             if spool:
                 names.update(_name_of(spool))
-                if grams <= 0.05:
-                    grams = float(spool.get('used_weight') or 0) - float(used) - weigh_stamps.charged_after(sid, at)
+            if grams <= 0.05 and spool and used is not None:
+                grams = float(spool.get('used_weight') or 0) - float(used) - weigh_stamps.charged_after(sid, at)
             elif grams <= 0.05:
                 unsure = True
             took.append(f"#{sid} was charged {grams:.1f}g") if grams > 0.05 else left.append(f"#{sid}")
