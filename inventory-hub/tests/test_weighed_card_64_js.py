@@ -852,7 +852,12 @@ def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_p
     zero = {"a row's": _shortfall_with_rows("a row's", [dict(typed(unsure), prefill=0.0, typed_g=None)], 75.32),
             "a line's": dict(_shortfall_with_rows("a line's", [], 75.32, {"0": 75.32}, {"0": dict(
                 unsure, why="weighed", sid=200, toolhead="HEAD-1")}), shortfall_prefill={"0": 0.0})}
-    res = run(tmp_path, RESPOND_JS + TYPED_JS, {"pending": pending + list(zero.values()), "spools": SPOOLS})
+    own = {"0 g": _shortfall_with_rows("0 g", [typed(known)], 75.32), "all": _shortfall_with_rows("all", [typed(unsure)], 75.32)}
+    res = run(tmp_path, RESPOND_JS + TYPED_JS, {"pending": [*pending, *zero.values(), *own.values()], "spools": SPOOLS})
+    for job, box, words in (("0 g", "0", "Apply with the 0 g filled in to leave it uncharged"),        # FCC's own figures
+                            ("all", "75.32", "Apply: the grams filled in if the change came before the print")):
+        card = res.pop(job)
+        assert card["box"] == box and words in card["banner"], card
     for job in zero:
         card = res.pop(job)
         assert card["box"] == "0" and "filled in" not in card["card"], card
