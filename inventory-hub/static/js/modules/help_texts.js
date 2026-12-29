@@ -258,7 +258,7 @@
             'FCC had it wrong: #57 was on HEAD-1 all along, and you only put FCC\'s record right. #57 gets all of HEAD-1\'s grams (from the last change on, if HEAD-1 had changed before).',
             'Not sure: nothing is recorded, and the print\'s review asks when the print ends. Enter, Esc and closing the page do the same.',
             'A finished print whose every change you answered is charged with no review, unless something doesn\'t fit: the review then says what. A cancelled print always gets its review, filled in from your answers.',
-            'While “FCC owns completed-print deduct” is off in Settings, no finished print is charged.',
+            'While “Take finished prints off their spools” is off in ⚙️ Settings, no finished print is charged.',
             'Scan the QR under a button to answer with it. Any other scan is ignored, and the question says so: scan it again once you have answered.',
             'Undo Last Move puts the spools back, and FCC forgets your answer with it.',
         ],
@@ -646,6 +646,134 @@
                 "While it is up a label's scan does nothing, and the question says so: answer it, then scan again.",
             ],
         }],
+    });
+
+    help({
+        key: 'settings',
+        title: 'Settings',
+        match: {
+            modal: 'configModal',
+            overlay: ['fcc-attr-remove-confirm', 'fcc-attr-purge-confirm', 'fcc-sweep-unused-overlay',
+                'fcc-config-import-overlay', 'fcc-lps-confirm'],
+        },
+        lines: [
+            "How FCC works, part by part (📦 Build Info at the end says which version runs). A change here counts for every browser, except 🖥️ This Browser's choices (Text size, the title bar, Printer Status, Label print buttons), which only this browser keeps.",
+            "⚙️ General: where Spoolman is, how prints are charged, when a filament counts as low, and how labels look. Save settings saves it all. This Browser's choices apply as soon as you pick them (Default weigh-in mode waits for Save settings).",
+            "🖨️ Printers & Toolheads: each toolhead's ID, its printer and its Position (its number in the slicer, from 0). + Add toolhead adds one, 🗑 takes one off (not one a box slot feeds or a spool is on), and Save toolheads saves the list.",
+            "🔌 Printer Connections, under the toolheads: each printer's IP address and API key, which FCC needs to read what it prints. A blank key keeps the saved one, and a cleared IP removes the connection. Save beside one saves it, and Save toolheads saves them all.",
+            '🏷️ Label Printers: add the printer FCC prints labels on, and set up the Windows PC it is plugged into by the steps shown. 📍 Location label defaults (which labels print by default) and 🎨 Location badge colors apply as soon as you pick.',
+            '🏷️ Filament Attributes: press Load report for the tags and how many filaments have each. Add a tag, or tick filaments and add or remove one on all of them. ✕ takes a tag off every filament and hides it; ↩ unhide offers it again.',
+            "🔢 Restore Spoolman Field Order: 👀 Preview changes lists what would move on Spoolman's own pages, and only Apply writes it. ⬇ Export config saves FCC's settings in a file (without the Amazon lookup key); ⬆ Import settings… first shows what would change.",
+            "✕, Close, Esc or a click outside closes it without asking, and changes you didn't save are lost. A scan works as on the dashboard, with the keyboard in a box here too: the box keeps its text.",
+        ],
+        sections: [{
+            title: '🏷️ Filament Attributes, once the report is loaded',
+            when: '#config-attrs-add-input',
+            lines: [
+                "＋ Add new tag makes a tag you can then give to any filament. Adding a hidden tag's name again brings it back.",
+                "🧹 Sweep unused lists the tags no filament has, to delete them from Spoolman. Hidden tags aren't in that list.",
+                'Under Hidden, ↩ unhide offers a tag again, on no filament, and 🗑 purge deletes it from Spoolman too, after asking.',
+                '📋 Per-Filament Bulk Editor: its box narrows the list, and the tick at the top takes only the rows you see. A row you ticked stays ticked, and is changed, when the box hides it. Pick a tag, then ＋ Add to selected or − Remove from selected.',
+            ],
+        }, {
+            title: 'Remove a tag',
+            when: '#fcc-attr-remove-confirm',
+            lines: [
+                'Remove tag takes the tag off every filament that has it (the question says how many) and hides it in FCC. Spoolman keeps the tag, so ↩ unhide can offer it again, but not on those filaments.',
+                "It opens on Cancel: Cancel or Esc changes nothing. When a filament can't be changed, FCC names it, and the tag isn't hidden.",
+            ],
+        }, {
+            title: 'Delete a tag from Spoolman',
+            when: '#fcc-attr-purge-confirm',
+            lines: [
+                "Spoolman can't drop one tag alone, so FCC sets its tag list up again without it and writes every tagged filament's tags back, after saving a copy on disk. Wait for its message before you go on.",
+                'Hiding the tag, already done, is enough for FCC. It opens on Cancel: Cancel or Esc deletes nothing.',
+            ],
+        }, {
+            title: '🧹 Sweep Unused Tags',
+            when: '#fcc-sweep-unused-overlay',
+            lines: [
+                'Every tag no filament has, all ticked: untick the ones to keep, then press 🧹 Sweep selected. They are deleted from Spoolman too, with no undo, but a tag can be added again by its name.',
+                "FCC sets its tag list up again and writes every filament's tags back, after saving a copy on disk: wait for its message.",
+                'It opens on Cancel: Cancel, ✕ or Esc deletes nothing.',
+            ],
+        }, {
+            title: '⬆ Import settings',
+            when: '#fcc-config-import-overlay',
+            lines: [
+                "Each setting the file would change: its value now, and the file's. Only what the ⚙️ General card holds is changed; printers, label defaults, badge colors and the rest stay as they are.",
+                'Apply … change(s) saves them for every browser. It opens on Cancel: Cancel or Esc imports nothing, and FCC says so.',
+            ],
+        }, {
+            title: 'Label printer questions',
+            when: '#fcc-lps-confirm',
+            lines: [
+                'Take it off: the printer leaves the list, its helper stops working at once, and print jobs still waiting for it are cancelled (their labels stay in the print queue). Then take the helper off its PC too, as the question says.',
+                'Make a new token: the old one stops working, and its helper prints nothing until you set its PC up again or give it the new one.',
+                'Each opens on Cancel: Cancel or Esc changes nothing.',
+            ],
+        }],
+    });
+
+    help({
+        key: 'low-stock',
+        title: 'Low stock',
+        match: { overlay: ['fcc-low-stock-overlay', 'fcc-low-stock-reason'] },
+        lines: [
+            "The filaments that are running low or have run out, counted per filament: the grams of all its spools in stock, added up. Archived and empty spools aren't stock, nor is a spool at ❓ Unknown: its row says how many are there.",
+            'Low: less in stock than the Low-stock threshold in ⚙️ Settings, fewest grams first. Out: nothing left in stock, the ones with no spool on record last. Excluded: the ones you took off both lists, each with why.',
+            'A click on a filament opens its window, and the list comes back where you left it once you close that. 🛒 Buy, on a filament with a shop link, opens its page in a new tab.',
+            "🔕 takes a filament you can't get, or won't buy again, off Low and Out: FCC asks why first, and lists it under Excluded with your reason. There, ✏️ changes the reason or includes the filament again.",
+            "The filter narrows all three lists: every word you type has to be in a filament's name, its tags, the reason or the note (lost finds the ones with spools at ❓ Unknown). A list's count then reads 4/16: 4 of its 16 match.",
+            'It reads Spoolman each time it opens and after a change you make here. If that fails it says so, with ↻ Try again, and never shows an empty list instead.',
+            "Scans work while it is open, with the keyboard in the filter too: a spool's label goes in your scan buffer, and a place's label puts your buffer there or opens the place. A window that opens takes the list's place.",
+            '✕, Esc or a click outside closes it. Opened from the search panel, it also closes with that panel.',
+        ],
+        scopes: ['Low Stock List'],
+        sections: [{
+            title: '🔕 Exclude from Low and Out',
+            when: '#fcc-low-stock-reason',
+            lines: [
+                "Pick why: Discontinued, Can't find it, One-off, Didn't like it, or Other, which needs a note. The note is for your own words.",
+                '🔕 Exclude takes the filament off Low and Out, their count and their warnings. On one that is excluded already, Save changes the reason or note, and ↩️ Include again puts it back and clears them.',
+                'Cancel, Esc or a click outside closes only this question and changes nothing. A scan never answers it: it goes on as a scan, and the question stays.',
+            ],
+        }],
+    });
+
+    help({
+        key: 'search',
+        title: 'Search',
+        match: { offcanvas: 'offcanvasSearch' },
+        lines: [
+            'Finds your spools, or your filaments (the switch at the top), as you type: by words from the name, material, brand, color name or tags, or by number (#42 or 42). Every word you type has to be in it.',
+            'A color (pick one, or type its hex code) puts the closest matches first. Narrow the list by material, and for spools by grams left, or by Deployed (on a toolhead) or not. In Stock leaves out archived and empty spools; turn it off to see those too.',
+            'A click on a spool, or its 📥, puts it in your scan buffer, as scanning it would, and the panel stays open for the next one. During an audit it counts that spool as found, with no label read.',
+            "On a spool's card: 🔍 opens it, ✏️ edits it, 🖨️ queues its label (or prints it at once, as ⚙️ Settings says), ⚖️ weighs it, 📍 opens its place (for one loaded from a box, that box), and the ✏️ beside 📍 moves it. ✅: its label is confirmed printed.",
+            'A click on a filament opens it. ⚠️ Low stock lists the filaments running low or out. Refresh 🔄 searches again, ❌ clears the color, and Reset 🗑️ clears the text and every filter.',
+            'Scans work as on the dashboard, with the keyboard in one of its boxes too: the label goes on as a scan, and the box keeps what you typed.',
+            '✕, Esc or a click beside the panel closes it, and so does opening a window from it. Your search is still there when you open it again.',
+        ],
+        sections: [{
+            title: '🔍 Advanced Search, for the wizard',
+            when: '#global-search-context',
+            lines: [
+                "Here a click picks instead: the filament you click goes into the wizard's form, and the panel closes. A spool you click gives its filament.",
+                "If FCC can't read which filament a picked spool is, nothing is picked, and it says so. Closing the panel without a click changes nothing.",
+            ],
+        }],
+    });
+
+    help({
+        key: 'multi-spool',
+        title: 'Multi-Spool Search',
+        match: { modal: 'multiSpoolModal' },
+        lines: [
+            "Finds the filaments you have two or more spools of (archived spools don't count), so you can queue a label for every one of those spools in one go. It says how many filaments and spools it found.",
+            "➕ Add All to Queue adds a label for each of those spools to the print queue, and says how many it added. One that is in the queue already isn't added again.",
+            "Nothing prints yet: in the print queue you can untick or take off the ones you don't want. Each spool added is also in the 🏷️ Label Backlog until its new label is scanned or marked printed.",
+            "Cancel, ✕, Esc or a click outside adds nothing. Either way you are back at the print queue, which stays open under this window. A scan works as on the dashboard, and doesn't answer it.",
+        ],
     });
 
     help({

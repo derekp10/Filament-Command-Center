@@ -17,7 +17,7 @@ def test_global_search_offcanvas_visibility(page: Page, reset_dom_state_js: str)
     expect(offcanvas).to_be_visible()
     
     # Check title
-    expect(offcanvas.locator('.offcanvas-title')).to_contain_text("FIND SPOOL")
+    expect(offcanvas.locator('.offcanvas-title')).to_contain_text("SEARCH")
     
     # Close it
     page.locator('#offcanvasSearch .btn-close').click()
@@ -35,7 +35,7 @@ def test_global_search_realtime_typing(page: Page, reset_dom_state_js: str):
     search_input = page.locator('#global-search-query')
     search_input.fill("Prusament")
     
-    # It should briefly show "Searching Network..."
+    # It should briefly show "Searching…"
     results_box = page.locator('#global-search-results')
     # Use relaxed locator parsing because it renders fast if running locally
     page.wait_for_timeout(1000) # Wait for debounce + API

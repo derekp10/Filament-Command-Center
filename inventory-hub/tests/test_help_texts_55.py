@@ -267,7 +267,10 @@ def test_every_question_an_entry_matches_draws_its_help_button(entries):
                      if re.search(r"fcc(?:Corner|Header)HelpHtml\(" + _named(src, oid) + r"\s*[,)]", src)
                      or re.search(r"\boverlay:\s*" + _named(src, oid), src)
                      or (re.search(r"\boverlayId:\s*" + _named(src, oid), src)
-                         and re.search(r"fcc(?:Corner|Header)HelpHtml\(overlayId\s*[,)]", src))]
+                         and re.search(r"fcc(?:Corner|Header)HelpHtml\(overlayId\s*[,)]", src))
+                     # Settings' questions (Group 73): inv_config.js draws each for its `id`.
+                     or (re.search(r"[dD]angerConfirm\(\{\s*id:\s*" + _named(src, oid), src)
+                         and "fccCornerHelpHtml(id," in js["inv_config.js"])]
             assert drawn, (
                 f"{e['key']}: the overlay {oid!r} draws no ? (pass it to confirmActivePrint as "
                 f"ids.overlay, or put window.fccCornerHelpHtml('{oid}') in its top right corner, "
@@ -324,6 +327,23 @@ SCRIPT_DRAWN = {
     # Group 72: the question after a move that changed a printing toolhead's spool:
     # confirmActivePrint's ?, for its ids.overlay (test_print_change_look_72_js.py draws it).
     "print-change-question": ("inv_core.js", "ids: { overlay: 'fcc-print-change-question' }"),
+    # Group 73, through window.fccHeaderHelpHtml (before a header's ✕, Hide or Close) or
+    # window.fccCornerHelpHtml (test_help_windows_73_js.py draws each).
+    "parent-picker": ("inv_loc_mgr.js", "fccHeaderHelpHtml('fcc-parent-tree-picker'"),
+    "loose-list": ("inv_loose.js", "fccHeaderHelpHtml(OVERLAY_ID"),
+    "old-label": ("duplicate_picker.js", "fccCornerHelpHtml('fcc-legacy-picker-overlay'"),
+    "bulk-move": ("inv_cmd.js", "fccHeaderHelpHtml('fcc-bulkmove-panel-overlay')"),
+    "audit-panel": ("inv_cmd.js", "fccHeaderHelpHtml('fcc-audit-panel-overlay')"),
+    "audit-done": ("inv_cmd.js", "const QUESTION_ID = 'fcc-audit-done-question';"),
+    "audit-report": ("inv_cmd.js", "fccHeaderHelpHtml(REPORT_ID)"),
+    "audit-find": ("inv_audit_find.js", "fccHeaderHelpHtml(OVERLAY_ID)"),
+    "prusament-match": ("inv_cmd.js", "fccCornerHelpHtml('fcc-prusament-matched-overlay'"),
+    # Its popup is a SweetAlert2's: the ? is put on it as it opens (didOpen).
+    "force-location": ("inv_details.js", "insertAdjacentHTML('beforeend', window.fccCornerHelpHtml('fcc-escape-confirm-overlay'"),
+    "merge-filament": ("inv_details.js", "fccCornerHelpHtml('fcc-merge-filament-overlay'"),
+    "delete-question": ("inv_details.js", "fccCornerHelpHtml(overlayId)"),
+    "wizard-weigh": ("inv_wizard.js", "helpKey: 'wizard-weigh'"),
+    "low-stock": ("inv_stock.js", "fccHeaderHelpHtml(OVERLAY_ID)"),
 }
 
 

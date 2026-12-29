@@ -4,20 +4,24 @@
     <div class="offcanvas-header border-bottom border-secondary d-flex flex-column align-items-stretch">
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h5 class="offcanvas-title font-monospace fw-bold mb-0" id="offcanvasSearchLabel">
-                <span class="text-info me-2">🔍</span> FIND SPOOL
+                <span class="text-info me-2">🔍</span> SEARCH
             </h5>
+            <button type="button" class="fcc-help-btn" data-fcc-help="search" title="How this window works (?)"
+                aria-label="Help: how this window works">?</button>
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas"
                 aria-label="Close"></button>
         </div>
         <div class="d-flex justify-content-between align-items-center">
             <div class="btn-group" role="group" aria-label="Target Type Toggle">
+                {# A label scanned right after a click on one of these goes on as a scan (Group 73: a
+                   radio's keys never reach the scan path, and the click leaves the keyboard on it). #}
                 <input type="radio" class="btn-check" name="global-search-type" id="searchTypeSpools" value="spool"
-                    autocomplete="off" checked onmousedown="setTimeout(()=>this.blur(), 50)">
+                    data-fcc-scan-radio autocomplete="off" checked onmousedown="setTimeout(()=>this.blur(), 50)">
                 <label class="btn btn-outline-info btn-sm text-white border-secondary"
                     for="searchTypeSpools">Spools</label>
 
                 <input type="radio" class="btn-check" name="global-search-type" id="searchTypeFilaments"
-                    value="filament" autocomplete="off" onmousedown="setTimeout(()=>this.blur(), 50)">
+                    value="filament" data-fcc-scan-radio autocomplete="off" onmousedown="setTimeout(()=>this.blur(), 50)">
                 <label class="btn btn-outline-warning btn-sm text-white border-secondary"
                     for="searchTypeFilaments">Filaments</label>
             </div>
@@ -39,7 +43,7 @@
             <div class="input-group mb-2">
                 <span class="input-group-text bg-dark border-secondary text-info">🔎</span>
                 <input type="text" id="global-search-query" class="form-control bg-dark text-white border-secondary"
-                    placeholder="Type material, brand, color..." autocomplete="off">
+                    placeholder="Type a name, material, brand, color, tag or number…" autocomplete="off">
             </div>
 
             <div class="d-flex flex-wrap gap-2 align-items-center">
@@ -48,7 +52,7 @@
                     <span class="input-group-text bg-dark border-secondary px-1 py-0">
                         <input type="color" id="global-search-color-picker"
                             class="form-control form-control-color bg-dark border-0 p-0 m-0 fcc-color-swatch-sm" value="#000000"
-                            title="Match Color Distance">
+                            title="Pick a color: the closest matches come first">
                     </span>
                     <input type="text" id="global-search-color-hex"
                         class="form-control bg-dark text-white border-secondary font-monospace" placeholder="#Hex"
@@ -86,7 +90,7 @@
                      backend when target_type=filament. -->
                 <select id="global-search-deployed"
                     class="form-select form-select-sm bg-dark text-white border-secondary"
-                    title="Filter by deployment status">
+                    title="Deployed: on a toolhead now">
                     <option value="">Any deployment</option>
                     <option value="deployed">🖨️ Deployed</option>
                     <option value="undeployed">📦 Not deployed</option>
@@ -116,7 +120,7 @@
         <div id="global-search-results" class="flex-grow-1 overflow-auto pe-2">
             <div class="text-center text-light mt-5">
                 <h1 class="opacity-25 mb-3">💬</h1>
-                <p>Type to search your Spoolman inventory.</p>
+                <p>Type to search your spools and filaments.</p>
             </div>
         </div>
 

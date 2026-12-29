@@ -1987,8 +1987,8 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     page.locator("#pm-keep-change").click()
     assert conftest.contrast_offenders(window_) == []
     _scored(window_, "When the total changes", "Keep 300 g used", "Keep the grams left",
-            "It has no total on record", "Chosen because", "Spool #9101", "Temps already current",
-            "spec differs from this spool")
+            "It has no total on record", "Chosen because", "Spool #9101",
+            "No blank temperatures to fill in", "weights for this spool differ from FCC's")
     page.locator("#pm-done").click()
     page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
     # An older FCC's answer: no keeps, so the Remaining line; and temps it filled.
@@ -1997,7 +1997,7 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     page.evaluate("(r) => window.promptPrusamentMatched(r)", older)
     page.locator("#fcc-prusament-matched-overlay #pm-weight-section").wait_for(timeout=5_000)
     assert conftest.contrast_offenders(window_) == []
-    _scored(window_, "Backfilled", "Remaining", "used 300g kept", "765g")
+    _scored(window_, "Filled in from Prusament's page", "Remaining", "used 300g kept", "765g")
     page.locator("#pm-done").click()
     apply_path = "**/api/spool/prusament_apply_weights"
     for answer, words in (

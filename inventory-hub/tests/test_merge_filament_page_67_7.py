@@ -66,7 +66,7 @@ def _merge(page, answer):
 
 def test_the_picker_names_the_source_and_its_spools(win):
     picker = _to_question(win)
-    assert "Re-parent all spools from #12 — Prusament PLA Galaxy Black (2 spools, incl. archived)" in picker, picker
+    assert "Moves every spool of #12 — Prusament PLA Galaxy Black (2 spools, incl. archived)" in picker, picker
     assert _overlay(win, "fcc-merge-filament-overlay") is None, "the picker closes for the question"
     question = _overlay(win, "fcc-merge-confirm-overlay")
     assert "2 spools (including archived) will move from" in question, question
@@ -96,7 +96,7 @@ def test_a_merge_posts_toasts_and_closes_the_windows(win):
     _to_question(win)
     _merge(win, {"success": True, "reparented_spool_ids": [57, 58]})
     assert [p["url"] for p in win.evaluate("window.__posts") if p["url"] == MERGE_URL] == [MERGE_URL]
-    assert ("Merged #12 — Prusament PLA Galaxy Black → #13 — Prusament PLA Jet Black (2 spools re-parented)"
+    assert ("Merged #12 — Prusament PLA Galaxy Black → #13 — Prusament PLA Jet Black (2 spools moved)"
             in _toasts(win)), _toasts(win)
     assert _overlay(win, "fcc-merge-confirm-overlay") is None
     assert not win.evaluate("() => document.getElementById('filamentModal').classList.contains('show')")

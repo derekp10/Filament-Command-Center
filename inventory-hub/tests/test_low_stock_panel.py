@@ -798,7 +798,9 @@ def test_a_failed_save_keeps_the_dialog_and_says_why(panel):
     assert page.locator(DIALOG + " [data-stock-dlg-save]").is_enabled()
     page.locator(DIALOG + " [data-stock-dlg-save]").click()
     page.wait_for_function("() => window.__toasts.length === 2")
-    assert _dialog_msg(page) == "FCC didn't answer, so nothing was changed. Try again in a moment."
+    # No answer: the change may have landed (Group 73; it said nothing was changed).
+    assert _dialog_msg(page) == ("FCC didn't answer, so the page can't tell whether that was saved. "
+                                 "Open the list again to check.")
     assert page.evaluate("window.__fetches.length") == 1      # nothing to read again
 
 

@@ -151,10 +151,10 @@ ${P} .fcc-stock-head, ${P} .fcc-stock-sub, ${P} .fcc-stock-tools { flex:0 0 auto
 @media (max-height: 480px) {
     ${P} .fcc-stock-sub, ${P} .fcc-stock-foot { display:none; }
 }
-${D} .fcc-stock-dlg { background:#1e1e1e; color:#fff; border:2px solid #ff8a8a; border-radius:8px; padding:14px 16px;
+${D} .fcc-stock-dlg { position:relative; background:#1e1e1e; color:#fff; border:2px solid #ff8a8a; border-radius:8px; padding:14px 16px;
     width:min(28.75rem, 92vw); max-height:90vh; overflow:auto; box-shadow:0 10px 40px rgba(0,0,0,.6);
     font-size:1rem; text-align:left; outline:none; }
-${D} .fcc-stock-dlg-title { font-weight:700; font-size:1.1em; color:#fff; }
+${D} .fcc-stock-dlg-title { font-weight:700; font-size:1.1em; color:#fff; padding-right:2rem; }
 ${D} .fcc-stock-dlg-name { color:#fff; font-weight:600; margin:2px 0 10px; overflow-wrap:anywhere; }
 ${D} .fcc-stock-dlg-was { color:#ddd; font-size:.9em; margin:-6px 0 10px; }
 ${D} fieldset { border:0; padding:0; margin:0 0 8px; min-width:0; }
@@ -355,13 +355,14 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         return `<div class="fcc-stock-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-stock-title" tabindex="-1">
             <div class="fcc-stock-head">
                 <div class="fcc-stock-title" id="fcc-stock-title">⚠️ Low stock</div>
+                ${typeof window.fccHeaderHelpHtml === 'function' ? window.fccHeaderHelpHtml(OVERLAY_ID) : ''}
                 <button type="button" class="fcc-stock-close" data-stock-close aria-label="Close">✕</button>
             </div>
             <div class="fcc-stock-sub" data-stock-sub>${esc(_subText(_count ? _count.threshold : null))}</div>
             <div class="fcc-stock-tools fcc-stock-tools-wait" data-stock-tools aria-hidden="true">
                 <div class="fcc-stock-tabs" role="tablist" aria-label="Lists">${tabs}</div>
                 <input type="search" class="fcc-stock-filter" data-stock-filter
-                       placeholder="Filter: brand, material, colour, reason… ( / )" aria-label="Filter the lists"
+                       placeholder="Filter: brand, material, color, reason… ( / )" aria-label="Filter the lists"
                        autocomplete="off" spellcheck="false">
             </div>
             <div class="fcc-stock-body" id="fcc-stock-list" role="tabpanel" data-stock-body data-stock-state="loading">
@@ -638,6 +639,7 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
               + 'Include again there undoes it.';
         return `<div class="fcc-stock-dlg" role="dialog" aria-modal="true" aria-labelledby="fcc-stock-dlg-title"
                     data-stock-dialog data-fid="${esc(row.filament_id)}" tabindex="-1">
+                ${typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml(DIALOG_ID, 'question') : ''}
                 <div class="fcc-stock-dlg-title" id="fcc-stock-dlg-title">🔕 Exclude from Low and Out</div>
                 <div class="fcc-stock-dlg-name">${esc(name)}</div>
                 ${was}
@@ -695,10 +697,10 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
             let data = null;
             try { data = await res.json(); } catch (_) { data = null; }
             if (res.ok && data && data.success === true) return { ok: true, data };
-            return { ok: false, msg: (data && data.msg) || `FCC answered HTTP ${res.status}: nothing was changed.` };
-        } catch (_) {
-            return { ok: false, msg: "FCC didn't answer, so nothing was changed. Try again in a moment." };
-        }
+            if (data && data.msg) return { ok: false, msg: data.msg };
+        } catch (_) { /* no answer: said below */ }
+        // No answer, or one that can't be read: the change may have been saved (Group 73).
+        return { ok: false, msg: "FCC didn't answer, so the page can't tell whether that was saved. Open the list again to check." };
     }
 
     // After a change made here: read the list again, keeping the tab, the
@@ -1428,7 +1430,7 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         });
         window.registerShortcut({
             id: 'low-stock-filter', scope: 'Low Stock List', keys: ['/'],
-            description: 'Filter the lists by brand, material, colour, tag, reason or note.'
+            description: 'Filter the lists by brand, material, color, tag, reason or note.'
         });
         window.registerShortcut({
             id: 'low-stock-enter', scope: 'Low Stock List', keys: ['Enter'],

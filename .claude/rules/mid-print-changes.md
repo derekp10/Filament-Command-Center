@@ -37,7 +37,7 @@ A move that puts another spool on a toolhead whose printer is mid-print notes it
 - **"FCC had it wrong" about a spool FCC has weighed since its stretch began** also puts down a swap from the spool to itself (`_record_answer`): off at this stop and straight back on, so the charge finds the weighing. One weighed only after the answer gets that swap at the next look (`_put_down_weighed`; the answer holds it till then, `if_weighed`). Whatever reads `swap_log` takes an event's "came off" before its "went on", and says nothing of a change for such a swap (`_same_spool`, `_swaps_that_split`): a card with no `changed_positions` is one where a spool was only weighed. "All along" means since that toolhead last got another spool, never since such a swap (`_on_since`).
 - The spool on the head at the end, weighed after the print ended, holds only its own share, as on any head (Decision 1); what another spool of that head couldn't take is said beside it (`to_none_g`). A spool FCC can't read at its own charge gets a row of its own on the uncharged-grams card (`unread`).
 - **A charge cut off midway** (a bug, FCC stopped) is given up, never retried, and has no card: its ❌ line names each spool it charged, with the grams, and those it didn't (`charged_midway`).
-- An answer's words promise only what this FCC does (`_asks_about`): with "FCC owns completed-print deduct" off, as on a new install, a finished print is charged nothing and gets no review.
+- An answer's words promise only what this FCC does (`_asks_about`): with "Take finished prints off their spools" off, as on a new install, a finished print is charged nothing and gets no review.
 
 ## A spool weighed during a print on a head that never changed
 

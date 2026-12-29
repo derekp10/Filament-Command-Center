@@ -21,7 +21,7 @@ WINDOWS = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div class="modal" id="wizardModal" style="z-index:1055"><div class="modal-content"><button data-fcc-help="wizard">?</button></div></div>
 <div class="modal" id="spoolModal" style="z-index:1065"></div>
 <div class="modal" id="plainModal" style="z-index:1055"></div>
-<div class="offcanvas" id="offcanvasSearch" style="z-index:1090"><div class="offcanvas-header"><button data-fcc-help="t-search">?</button></div></div>
+<div class="offcanvas" id="offcanvasSearch" style="z-index:1090"><div class="offcanvas-header"><button data-fcc-help="search">?</button></div></div>
 <div class="swal2-container" style="display:none"><div class="swal2-popup" id="popup"><button data-fcc-help="t-popup">?</button></div></div>
 </body></html>"""
 
@@ -37,7 +37,10 @@ window.__popup = (cls) => { const p = document.getElementById('popup'); p.classN
 """
 
 ENTRIES = r"""
-window.registerHelp({ key: 't-search', title: 'The search', match: { offcanvas: 'offcanvasSearch' }, lines: ['One.', 'Two.'] });
+window.registerHelp({ key: 't-window', title: 'The window', match: { overlay: ['fcc-t-window', 'fcc-t-question'] },
+    lines: ['The window, one.', 'The window, two.'],
+    sections: [{ title: 'Its part', when: '[data-t-part]', lines: ['The part, one.', 'The part, two.'] },
+               { title: 'Its question', when: '#fcc-t-question', lines: ['The question, one.', 'The question, two.'] }] });
 window.registerHelp({ key: 't-popup', title: 'The popup', match: { swal: 'fcc-t-popup' }, lines: ['One.', 'Two.'] });
 window.registerHelp({ key: 't-panel', title: 'The panel', match: { overlay: 'fcc-t-panel' }, lines: ['One.', 'Two.'] });
 """
@@ -74,12 +77,12 @@ def test_the_search_panel_has_its_help_over_the_window_under_it(pg):
     pg.evaluate("() => window.__show('wizardModal', 'modal')")
     assert _key(pg) == "wizard"
     pg.evaluate("() => window.__show('offcanvasSearch', 'offcanvas')")
-    assert _key(pg) == "t-search"
+    assert _key(pg) == "search"
     pg.evaluate("() => window.__hide('offcanvasSearch', 'offcanvas')")
     assert _key(pg) == "wizard"
 
 
-@pytest.mark.parametrize("cls, key", [("offcanvas showing", "t-search"), ("offcanvas show", "t-search"),
+@pytest.mark.parametrize("cls, key", [("offcanvas showing", "search"), ("offcanvas show", "search"),
                                       ("offcanvas show hiding", "wizard"), ("offcanvas", "wizard")])
 def test_a_panel_counts_from_its_slide_in_to_its_slide_out(pg, cls, key):
     pg.evaluate("() => window.__show('wizardModal', 'modal')")
@@ -119,8 +122,8 @@ def test_only_a_popup_with_a_class_of_its_own_has_help(pg):
 @pytest.mark.parametrize("end", ["closes", "a window opens over it"])
 def test_the_panels_help_goes_with_it(pg, end):
     pg.evaluate("() => window.__show('offcanvasSearch', 'offcanvas')")
-    pg.evaluate("() => document.querySelector('[data-fcc-help=\"t-search\"]').click()")
-    assert _up(pg) and _title(pg) == "❓ The search"
+    pg.evaluate("() => document.querySelector('[data-fcc-help=\"search\"]').click()")
+    assert _up(pg) and _title(pg) == "❓ Search"
     pg.evaluate("() => window.__hide('offcanvasSearch', 'offcanvas')" if end == "closes"
                 else "() => window.__show('spoolModal', 'modal')")
     assert not _up(pg)
@@ -145,10 +148,29 @@ def test_a_popups_help_goes_when_its_caller_says_it_closes(pg):
     assert not _up(pg)
 
 
+def test_a_questions_own_words_come_first(pg):
+    """The help of a question on top opens on the question's section, then its window's words under
+    the window's name; opened on the window itself, the window's words first and no name again."""
+    def said():
+        return pg.evaluate("() => Array.from(document.querySelectorAll('#fcc-help-view > *'))"
+                           ".map((e) => e.className === 'fcc-help-sub' ? '# ' + e.innerText : e.innerText.trim().split('\\n')[0])")
+
+    pg.evaluate("() => { window.__o = window.mountOverlay({ id: 'fcc-t-window', content: '<button>x</button><i data-t-part>p</i>' }); }")
+    pg.evaluate("() => window.openHelp('t-window')")
+    assert _title(pg) == "❓ The window"
+    assert said()[:3] == ["The window, one.", "# Its part", "The part, one."]
+    assert "# Its question" not in said() and "# The window" not in said()
+    pg.keyboard.press("Escape")
+    pg.evaluate("() => { window.__q = window.mountOverlay({ id: 'fcc-t-question', content: '<button>y</button>' }); }")
+    pg.evaluate("() => window.openHelp('t-window')")
+    assert _title(pg) == "❓ The window"
+    assert said()[:6] == ["# Its question", "The question, one.", "# The window", "The window, one.", "# Its part", "The part, one."]
+
+
 def test_a_windows_own_header_draws_a_plain_button(pg):
     """Just before its ✕, Hide or Close, where a question's ? sits in its corner."""
     html = pg.evaluate("() => ['fcc-t-panel', 'fcc-t-plain'].map((id) => window.fccHeaderHelpHtml(id))")
-    assert html[1] == "" and html[0].startswith('<button type="button" class="fcc-help-btn" data-fcc-help="t-panel"')
+    assert html[1] == "" and html[0].startswith('<button type="button" class="fcc-help-btn fcc-help-head" data-fcc-help="t-panel"')
     assert 'aria-label="Help: how this window works"' in html[0]
     corner = pg.evaluate("() => window.fccCornerHelpHtml('fcc-t-panel')")
     assert 'class="fcc-help-btn fcc-help-corner"' in corner and "how this question works" in corner

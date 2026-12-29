@@ -7,7 +7,7 @@ Multi-Spool Filaments Found", and no answer as "Search Error" (2 s). Now:
     couldn't look for filaments with several spools. Try again in a moment." (7 s
     warning, an Activity Log line);
   * no answer: "FCC didn't answer, so the search didn't run. Try again in a moment.";
-  * a good read with none: "No filament has two or more spools in stock." (4 s);
+  * a good read with none: "No filament has two or more spools that aren't archived." (4 s);
   * Add All's one summary says what it added and what was queued already (it said
     "Added 0 spools!" when every label was).
 
@@ -70,7 +70,7 @@ def test_no_answer_says_the_search_didnt_run(tmp_path):
 
 def test_a_good_read_with_none_says_so(tmp_path):
     res = _find(tmp_path, {"body": []})
-    assert res["said"] == [["No filament has two or more spools in stock.", "info", 4000]], res["said"]
+    assert res["said"] == [["No filament has two or more spools that aren't archived.", "info", 4000]], res["said"]
     assert res["logs"] == []
 
 

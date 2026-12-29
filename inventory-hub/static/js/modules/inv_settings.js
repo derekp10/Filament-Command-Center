@@ -22,6 +22,8 @@
     // Mirrors config_schema.SECRET_SENTINEL. GET returns this (not the plaintext)
     // for a set secret; sending it back on save means "leave unchanged".
     const SECRET_SENTINEL = '__secret_set__';
+    // A save whose answer never came may have landed: the page says it can't tell.
+    const NO_ANSWER = "FCC didn't answer, so the page can't tell whether that was saved. Open ⚙️ Settings again to see what it has.";
 
     function readClient(key, fallback) {
         try {
@@ -52,7 +54,7 @@
         }
         if (f.type === 'select') {
             const opts = (f.choices || []).map((c) =>
-                `<option value="${_esc(c)}" ${String(value) === String(c) ? 'selected' : ''}>${_esc(c)}</option>`).join('');
+                `<option value="${_esc(c)}" ${String(value) === String(c) ? 'selected' : ''}>${_esc((f.choice_labels || {})[c] || c)}</option>`).join('');
             return `<select class="form-select form-select-sm cfgset-input bg-dark text-white border-secondary" ${data} style="max-width:240px;">${opts}</select>`;
         }
         if (f.type === 'secret') {
@@ -213,8 +215,9 @@
                 if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
                 if (window.showToast) window.showToast(msg, 'error', 7000);
             }
-        } catch (e) {
-            const msg = 'Settings save error: ' + (e && e.message ? e.message : e);
+        } catch (_) {
+            // No answer: the save may have landed (Group 73: it said "Failed to fetch").
+            const msg = NO_ANSWER;
             if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
             if (window.showToast) window.showToast(msg, 'error', 7000);
         } finally {
@@ -245,8 +248,8 @@
         // Existing LocationIDs are read-only (renaming = remove+add, which the
         // backend guards); new rows get an editable LocationID.
         const locInput = isNew
-            ? `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" placeholder="LocationID (e.g. PRINTER-1)" autocomplete="off" style="max-width:170px;">`
-            : `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" readonly title="LocationID is fixed for existing toolheads — add or remove instead" style="max-width:170px; opacity:.7;">`;
+            ? `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" placeholder="ID (e.g. PRINTER-1)" autocomplete="off" style="max-width:170px;">`
+            : `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" readonly title="An existing toolhead's ID can't be changed: take it off and add it again." style="max-width:170px; opacity:.7;">`;
         return `<div class="d-flex align-items-center gap-2 py-1 pm-row">
             ${locInput}
             <input class="form-control form-control-sm pm-name bg-dark text-white border-secondary" type="text" value="${name}" placeholder="Printer name" autocomplete="off" style="max-width:180px;">
@@ -326,13 +329,13 @@
         const host = document.getElementById(PM_HOST_ID);
         if (!host) return;
         let html = `<div class="small mb-2" style="color:rgba(255,255,255,0.55);">
-            Toolheads keyed by LocationID. Add new ones (e.g. an MMU / indxx upgrade) or edit a name / position.
+            Your printers' toolheads. Add one, or change its printer's name or its Position, its number in the slicer.
             For an MMU, give each slot its own Position, the slicer's tool number (slot 1 = Position 0 for T0,
             slot 2 = Position 1 for T1, and so on): FCC then charges a multi-color print slot by slot. Slots that
             share one Position can't be told apart, so FCC asks which spool printed.
             A printer's toolheads share its ID prefix (PRINTER-1 … PRINTER-8 belong to printer PRINTER); each toolhead gets its
             Location Manager row automatically, and renaming the printer on one row renames it on all of them.
-            Existing LocationIDs can't be renamed; removing one a dryer-box slot or spool still uses is blocked.
+            An existing ID can't be changed, and a toolhead a box slot feeds or a spool is on can't be taken off.
         </div>`;
         html += `<div id="pm-rows">` + (entries || []).map((e) => pmRowHtml(e, false)).join('') + `</div>`;
         html += `<div class="d-flex align-items-center gap-2 mt-2">
@@ -392,8 +395,8 @@
         const pcGrid = 'display:grid;grid-template-columns:minmax(6.875rem,10rem) minmax(0,1fr) minmax(0,1fr) auto;column-gap:8px;row-gap:6px;align-items:center;';
         return `<hr class="my-3" style="border-color:rgba(255,255,255,0.15);">`
             + `<div class="small mb-2" style="color:rgba(255,255,255,0.55);">
-                🔌 <b>Printer Connections</b> — the PrusaLink IP + API key FCC uses to read each printer's
-                state and parse finished / cancelled prints (relocated off FilaBridge). Leave the key blank to keep the saved one; clear the IP to remove a connection.
+                🔌 <b>Printer Connections</b>: the IP address and API key of each printer's PrusaLink, where FCC reads
+                its state and what its finished and cancelled prints used. Leave the key blank to keep the saved one; clear the IP to remove a connection.
                 <b>Save toolheads</b> above also saves any connection you've edited here.
             </div>`
             + `<div class="small mb-2 pc-missing" style="color:#ffc107; display:none;"></div>`
@@ -527,10 +530,9 @@
                 if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = res.msg; }
                 if (window.showToast) window.showToast(res.msg, 'error', 8000);
             }
-        } catch (e) {
-            const msg = 'Save error: ' + (e && e.message ? e.message : e);
-            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
-            if (window.showToast) window.showToast(msg, 'error', 7000);
+        } catch (_) {
+            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
+            if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -563,11 +565,11 @@
             };
         }
         if (incomplete) {
-            if (window.showToast) window.showToast('A toolhead row is missing its LocationID — fill it in or clear the row.', 'error', 7000);
+            if (window.showToast) window.showToast('A toolhead row has no ID: fill it in, or take the row off with 🗑.', 'error', 7000);
             return;
         }
         if (dupe) {
-            if (window.showToast) window.showToast(`Duplicate LocationID: ${dupe}`, 'error', 7000);
+            if (window.showToast) window.showToast(`Two rows have the ID ${dupe}: each toolhead needs its own.`, 'error', 7000);
             return;
         }
         // Hotfix 2026-09-29: an edited connection with a key but no IP can't be
@@ -623,10 +625,9 @@
                 if (window.showToast) window.showToast(msg, 'error', 8000);  // long: block messages matter
                 if (credSaved) pmAnnounceChange();  // the connections above did save
             }
-        } catch (e) {
-            const msg = 'Save error: ' + (e && e.message ? e.message : e);
-            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
-            if (window.showToast) window.showToast(msg, 'error', 7000);
+        } catch (_) {
+            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
+            if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -663,13 +664,14 @@
                     <span class="text-light small">${_esc(x.label || x.key)}</span>
                     <span class="small"><span style="color:#ff8a8a;">${_esc(x.from)}</span> &rarr; <span style="color:#7CFC00;">${_esc(x.to)}</span></span>
                  </div>`).join('')
-            : `<div class="small" style="color:rgba(255,255,255,0.6);">No setting changes — incoming values match the current config.</div>`;
+            : `<div class="small" style="color:rgba(255,255,255,0.6);">Nothing would change: the file has the settings FCC has now.</div>`;
         const ignoredHtml = ignored.length
-            ? `<div class="small mt-2" style="color:rgba(255,255,255,0.5);">Ignored ${ignored.length} non-setting key(s) (printer_map / paths / etc. keep their own editors): ${_esc(ignored.join(', '))}</div>`
+            ? `<div class="small mt-2" style="color:rgba(255,255,255,0.5);" title="${_esc(ignored.join(', '))}">Left alone: ${ignored.length === 1 ? '1 thing' : `${ignored.length} things`} in the file that ${ignored.length === 1 ? "isn't" : "aren't"} in ⚙️ General.</div>`
             : '';
         const body = `
-            <div style="background:#1a1a1a; border:1px solid #333; border-radius:8px; max-width:35rem; width:92vw; max-height:80vh; display:flex; flex-direction:column;">
-                <div class="px-3 py-2 fw-bold text-info" style="background:#1f1f1f;">⬆ Import settings — review changes</div>
+            <div style="position:relative; background:#1a1a1a; border:1px solid #333; border-radius:8px; max-width:35rem; width:92vw; max-height:80vh; display:flex; flex-direction:column;">
+                ${typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-config-import-overlay', 'question') : ''}
+                <div class="px-3 py-2 fw-bold text-info" style="background:#1f1f1f; padding-right:2.5rem !important;">⬆ Import settings: what would change</div>
                 <div class="px-3 py-2" style="flex:1 1 auto; overflow-y:auto;">${rows}${ignoredHtml}</div>
                 <div class="d-flex justify-content-end gap-2 px-3 py-2" style="background:#1a1a1a; border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" id="cfgio-cancel">Cancel</button>
@@ -703,6 +705,13 @@
             onEscape: cancel,
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
+        if (typeof window.fccHoldScans === 'function') {
+            window.fccHoldScans({
+                title: 'Import settings', element: handle.element,
+                hint: 'Answer the question on screen first: Apply, or Cancel',
+                cancel: () => { if (answered) return false; cancel(); return true; },
+            });
+        }
         const root = handle.panel;
         root.querySelector('#cfgio-cancel').addEventListener('click', cancel);
         const applyBtn = root.querySelector('#cfgio-apply');
@@ -727,7 +736,7 @@
                 }
             } catch (e) {
                 handle.cleanup();
-                if (window.showToast) window.showToast('Import failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
             }
         });
     }
@@ -746,7 +755,7 @@
             try {
                 parsed = JSON.parse(await file.text());
             } catch (e) {
-                if (window.showToast) window.showToast('Not valid JSON: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast("FCC can't read that file as saved settings.", 'error', 7000);
                 return;
             }
             try {
@@ -761,7 +770,7 @@
                 }
                 showImportConfirm(parsed, d);
             } catch (e) {
-                if (window.showToast) window.showToast('Import preview failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast("FCC didn't answer, so it couldn't compare the file. Nothing was changed: try again in a moment.", 'error', 7000);
             }
         });
     };

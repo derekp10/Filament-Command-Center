@@ -127,13 +127,20 @@
 
     function _helpHtml(c) {
         const e = c.entry;
-        let html = _linesHtml(e.lines);
+        let html = '';
         const scopes = [].concat(e.scopes || []);
-        (e.sections || []).forEach((sec) => {
-            if (!_sectionShows(sec, c.el)) return;
+        const draw = (sec) => {
             html += `<div class="fcc-help-sub">${_esc(sec.title || '')}</div>` + _linesHtml(sec.lines);
             [].concat(sec.scopes || []).forEach((sc) => { if (!scopes.includes(sc)) scopes.push(sc); });
-        });
+        };
+        const sections = (e.sections || []).filter((sec) => _sectionShows(sec, c.el));
+        // Group 73: opened for a question a window raised (its section's `when` names the
+        // question itself), the question's words come first, then the window's, under its name.
+        const asked = sections.filter((sec) => !!(sec.when && c.el && c.el.id && sec.when === `#${c.el.id}`));
+        asked.forEach(draw);
+        if (asked.length) html += `<div class="fcc-help-sub">${_esc(e.title)}</div>`;
+        html += _linesHtml(e.lines);
+        sections.filter((sec) => !asked.includes(sec)).forEach(draw);
         scopes.forEach((sc) => {
             const rows = shortcuts.filter((s) => (s.scope || 'Global') === sc);
             if (rows.length) html += _scopeHtml(sc, rows);

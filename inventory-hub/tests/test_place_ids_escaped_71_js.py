@@ -698,7 +698,7 @@ def test_merges_picker_names_the_filament_whole(details):
     """RED: an element of its brand, one of its name, and "&" for the name's "&amp;"."""
     _merge_picker(details)
     got = _look(details, PICKER)
-    assert got["made"] == [] and f"Re-parent all spools from {SRC_LABEL} (1 spool" in got["text"], got
+    assert got["made"] == [] and f"Moves every spool of {SRC_LABEL} (1 spool" in got["text"], got
 
 
 def test_merges_list_offers_each_filament_by_its_whole_name(details):
