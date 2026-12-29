@@ -162,7 +162,7 @@ def test_a_word_scan_skips_a_row_it_cant_key_and_names_it(locs, logged):
     _, warnings = logged
     locs.write_text(json.dumps(ROWS[:1] + BAD_ROWS + ROWS[1:]), encoding="utf-8")
     assert logic.resolve_scan("SHELF-2") == {"type": "location", "id": "SHELF-2"}
-    assert logic.resolve_scan("nowhere") == {"type": "error", "msg": "Unknown Code (Use LOC: prefix)"}
+    assert logic.resolve_scan("nowhere") == {"type": "error", "msg": logic.UNKNOWN_CODE}
     said = [w for w in warnings if "row(s) have no LocationID" in w]
     assert said == ["locations.json: 3 row(s) have no LocationID FCC can read (row 2, 3, 4), "
                     "so FCC skips them. Fix them in the file by hand."], warnings

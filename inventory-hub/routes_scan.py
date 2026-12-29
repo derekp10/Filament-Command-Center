@@ -479,6 +479,13 @@ def _no_home_unassign_msg(spool_id):
     return f"#{spool_id} is on {loc} with no saved home. Unassign it?"
 
 
+def _not_moved_words(spool_id):
+    """An eject or an unassign that didn't go through: it couldn't be read, was refused, or its
+    answer was lost (it may have landed)."""
+    return (f"#{spool_id} may not have moved: Spoolman refused it or didn't answer. "
+            "Check where it is, then try again.")
+
+
 @app.route('/api/manage_contents', methods=['POST'])
 def api_manage_contents():
     data = request.json
@@ -699,7 +706,7 @@ def api_manage_contents():
         elif result is True:
             return jsonify({"success": True, "spool_id": spool_id, **report})
         else:
-            return jsonify({"success": False, "msg": "DB Update Failed"})
+            return jsonify({"success": False, "msg": _not_moved_words(spool_id)})
     elif action == 'force_unassign':
         result = logic.perform_force_unassign(spool_id, confirm_active_print=confirm_active_print)
         if isinstance(result, dict) and result.get('status') == 'requires_confirm':
@@ -712,7 +719,7 @@ def api_manage_contents():
             })
         if result:
             return jsonify({"success": True})
-        return jsonify({"success": False, "msg": "DB Update Failed"})
+        return jsonify({"success": False, "msg": _not_moved_words(spool_id)})
     elif action == 'add':
         origin = data.get('origin', '')
         # Group 39.1: a move confirms by head (`confirmed_toolheads`); the
@@ -830,7 +837,7 @@ def _bulk_moves_off_scan_answer():
     an armed session still answers."""
     msg = _BULK_MOVES_OFF_MSG
     if state.BULK_MOVE_SESSION.get('active'):
-        msg += " Scan CMD:CANCEL to clear the bulk move that is still armed."
+        msg += " Press ❌ Cancel on the 🔀 panel to clear the bulk move that is still armed."
     state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
     return jsonify({"type": "error", "msg": msg})
 
@@ -1287,7 +1294,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
                 blocked_fix = _pm_blocked_fix(cur_used, eff_initial, scanned_net)
             else:
                 updates['initial_weight'] = scanned_net
-                rows.append({"key": "initial_weight", "label": "Total (net)",
+                rows.append({"key": "initial_weight", "label": "Filament when full",
                              "current": eff_initial, "scanned": scanned_net,
                              "from": _pm_from(matched.get('initial_weight'), fil.get('weight'))})
 
@@ -1295,7 +1302,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
     if scanned_tare and scanned_tare > 0:
         if eff_tare is None or abs(scanned_tare - eff_tare) > _PM_WEIGHT_TOL:
             updates['spool_weight'] = scanned_tare
-            rows.append({"key": "spool_weight", "label": "Empty spool (tare)",
+            rows.append({"key": "spool_weight", "label": "Empty spool",
                          "current": eff_tare, "scanned": scanned_tare,
                          "from": _pm_from(matched.get('spool_weight'), fil.get('spool_weight'),
                                           fil_vendor.get('empty_spool_weight'))})
@@ -2010,8 +2017,8 @@ def api_identify_scan():
             # already running (they end it explicitly via CMD:CANCEL/CMD:DONE).
             state.AUDIT_SESSION['last_activity_ts'] = time.time()
             state.add_log_entry(
-                "🕵️‍♀️ Audit already in progress — scan a Location to continue, "
-                "or CMD:CANCEL to end.", "INFO", "ff00ff")
+                "🕵️‍♀️ An audit is running already: scan on, or press ❌ Cancel Audit "
+                "(or scan the QR under it) to end it.", "INFO", "ff00ff")
             return jsonify(_AUDIT_SCAN_ANSWER)
         # L298 Phase 2 — audit and bulk move are mutually exclusive scan modes
         # (they share CMD:DONE / CMD:CANCEL, and this audit gate runs FIRST, so
@@ -2107,8 +2114,8 @@ def api_identify_scan():
         if state.BULK_MOVE_SESSION.get('active'):
             state.BULK_MOVE_SESSION['last_activity_ts'] = time.time()
             state.add_log_entry(
-                "🔀 Bulk move already in progress — scan a location, "
-                "CMD:DONE to commit, or CMD:CANCEL to bail.", "INFO", "00d4ff")
+                "🔀 A bulk move is armed already: scan a place's label, or press "
+                "🔀 Commit Move or ❌ Cancel on its panel.", "INFO", "00d4ff")
             return jsonify({"type": "command", "cmd": "clear"})
         _ok, _why = logic.can_start_bulk_move()
         if not _ok:
@@ -2148,8 +2155,8 @@ def api_identify_scan():
     # for the chosen spool (helps unwind the ambiguity over time).
     if res['type'] == 'ambiguous':
         state.add_log_entry(
-            f"⚠️ Legacy ID {html.escape(str(res.get('legacy_id', '?')), quote=False)} matches "
-            f"{len(res.get('candidates') or [])} spools — pick one to continue",
+            f"⚠️ Old label {html.escape(str(res.get('legacy_id', '?')), quote=False)} stands for "
+            f"{len(res.get('candidates') or [])} spools: pick the one you have",
             "WARNING", "ffaa00",
         )
         return jsonify({

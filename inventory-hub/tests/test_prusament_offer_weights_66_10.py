@@ -53,8 +53,8 @@ APPLY_W = "/api/spool/prusament_apply_weights"
 # filament's is 186 g); Prusament's page says 1012 g and 193 g.
 DIFF = {
     "updates": {"initial_weight": 1012.0, "spool_weight": 193.0},
-    "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
-             {"key": "spool_weight", "label": "Empty spool (tare)", "current": 186.0, "scanned": 193.0,
+    "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
+             {"key": "spool_weight", "label": "Empty spool", "current": 186.0, "scanned": 193.0,
               "from": "filament"}],
     "used": 500.0,
     "remaining": {"current": 500.0, "new": 512.0},

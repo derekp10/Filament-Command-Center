@@ -146,7 +146,7 @@ const SpoolCardBuilder = {
         // at its box, so the card can't say; Group 51 review, browser-4).
         const moveBtnHTML = (from) => `<button type="button" class="btn btn-sm fcc-card-move-btn ms-1"
             onclick="event.stopPropagation(); window.moveSpoolFromCard && window.moveSpoolFromCard(${item.id}, ${jsArg(from)})"
-            title="Move this spool (Force Location)" aria-label="Move spool #${item.id}">✏️</button>`;
+            title="Move this spool" aria-label="Move spool #${item.id}">✏️</button>`;
 
 
 

@@ -242,7 +242,7 @@ def test_an_edit_to_unassigned_takes_force_locations_unassign_path(client):
                                                            "physical_source_slot": "", "container_slot": ""}}})
     body = _edit(client, sm, {"location": "", "comment": "edited"}, **DOOR)
     assert sm.spools[42]["location"] == "" and sm.spools[42]["extra"]["physical_source"] == "", sm.spools
-    assert _logs("Force Unassigned #42", {"WARNING"}), state.RECENT_LOGS
+    assert _logs("#42 was moved to Unassigned", {"WARNING"}), state.RECENT_LOGS
     assert body["success"] is True and body["location_moved"] is True, body
     assert body["location_result"] is True and body["location_where"] == "Unassigned", body
 

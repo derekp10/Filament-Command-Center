@@ -291,7 +291,7 @@ def test_import_apply_color_hex_expands_and_syncs_picker(page: Page):
 
 def test_import_apply_bad_hex_skips_with_warning(page: Page):
     """23.1 — a non-6-digit scraped color is skipped (not written) and the user
-    gets a 'Skipped color' warning instead of a silent drop."""
+    gets a warning that it was skipped instead of a silent drop."""
     _wait_ready(page)
     page.evaluate(
         """() => {
@@ -310,7 +310,7 @@ def test_import_apply_bad_hex_skips_with_warning(page: Page):
     _render_preview(page, {"color_hex": "nothex", "material": "PLA"})
     _check_and_apply(page, "color_hex")
     toasts = page.evaluate("() => window.__toasts || []")
-    assert any("Skipped color" in (t.get("msg") or "") for t in toasts), toasts
+    assert any("Skipped the color" in (t.get("msg") or "") for t in toasts), toasts
     # The junk value must NOT have been written into the hex input.
     assert "nothex" not in page.locator("#editfil-color-hex").input_value().lower()
 

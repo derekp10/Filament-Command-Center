@@ -739,7 +739,7 @@ await __settle(60);
 return { scans: scans(), active: state.auditActive, up: questionUp(), toasts: toasts() };
 """, QUESTION=asked["question"])
     assert res["scans"] == ["CMD:DONE"] and res["active"] is True and res["up"] is False
-    assert {"msg": "Ignored a second read of CMD:CANCEL", "type": "info"} in res["toasts"]
+    assert {"msg": "Ignored a second read of the Cancel QR", "type": "info"} in res["toasts"]
 
 
 def test_a_cancel_scanned_after_that_is_meant(tmp_path, asked):
@@ -940,9 +940,9 @@ return { active: state.auditActive, panel: panelUp(), notice: noticeText(), toas
          out: state.auditRequestsOut, logs: logLines() };
 """, QUESTION=asked["question"])
     assert res["active"] is True and res["panel"] is True
-    assert "may not have finished" in res["notice"] and res["processing"] is False and res["out"] == 0
-    assert res["toasts"][-1]["ms"] == 7000 and "may not have finished" in res["toasts"][-1]["msg"]
-    assert any("may not have finished" in line for line in res["logs"])
+    assert "may not all have moved" in res["notice"] and res["processing"] is False and res["out"] == 0
+    assert res["toasts"][-1]["ms"] == 7000 and "may not all have moved" in res["toasts"][-1]["msg"]
+    assert any("may not all have moved" in line for line in res["logs"])
 
 
 def test_a_yes_the_server_answered_with_an_error_page_says_the_same(tmp_path, asked):
@@ -952,7 +952,7 @@ window.fetchT = () => Promise.resolve({ json: () => Promise.reject(new SyntaxErr
 await parkThem();
 return { notice: noticeText(), processing: state.processing };
 """, QUESTION=asked["question"])
-    assert "may not have finished" in res["notice"] and res["processing"] is False
+    assert "may not all have moved" in res["notice"] and res["processing"] is False
 
 
 def test_an_exception_after_the_park_landed_doesnt_say_it_failed(tmp_path, asked):
@@ -967,7 +967,7 @@ console.error = (e) => errors.push(String(e));
 await parkThem();
 return { toasts: timed(), errors, processing: state.processing, out: state.auditRequestsOut };
 """, QUESTION=asked["question"], PARKED=asked["parked"])
-    assert not any("may not have finished" in t["msg"] for t in res["toasts"])
+    assert not any("may not all have moved" in t["msg"] for t in res["toasts"])
     assert res["errors"] and res["processing"] is False and res["out"] == 0
 
 

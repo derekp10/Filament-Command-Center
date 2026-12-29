@@ -1606,7 +1606,9 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
                 showToast(`✅ #${spoolId} → ${placement.label}`
                     + `${res.auto_deployed_to ? ` → ${res.auto_deployed_to}` : ''}${tail}`, 'success', 4000);
             } else {
-                showToast((opts && opts.doneToast) || 'Location updated via override', 'success');
+                const it = _shown.spool;
+                showToast((opts && opts.doneToast) || `✅ #${spoolId} → ${newLoc || 'Unassigned'}`, 'success', undefined,
+                    it && it.id === String(spoolId) ? { [it.id]: it } : null);
             }
             const notDeployed = (res.auto_deploy_skipped || {})[String(spoolId)];
             if (notDeployed) showToast(`⚠️ #${spoolId} was placed, but NOT deployed to ${res.auto_deploy_target || 'its toolhead'}: ${notDeployed}`, 'warning', 7000);
@@ -2484,10 +2486,10 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
                         id: String(vendorId),
                         vendor: vd.vendor || Object.assign({}, fil.vendor || {}, { empty_spool_weight: n }) } }));
                 } else {
-                    showToast(`Filament saved; ${vendorName} default failed: ${(vd && (vd.error || vd.msg)) || 'error'}`, 'warning', 7000);
+                    showToast(`Saved on the filament, but not as ${vendorName}'s default: ${(vd && (vd.error || vd.msg)) || 'Spoolman refused it.'}`, 'warning', 7000);
                 }
             } catch (e) {
-                showToast(`Filament saved; ${vendorName} default error: ${e.message || e}`, 'warning', 7000);
+                showToast(`Saved on the filament. ${window.fccNoAnswer(`it is ${vendorName}'s default now too`, 'Open the manufacturer (✏️) to see.', e)}`, 'warning', 7000);
             }
         } else {
             showToast(`Saved ${n}g as Filament #${fil.id} empty weight.`, 'success');
@@ -3339,7 +3341,7 @@ const _editfilOpenModal = (fil) => {
             const result = window.validateNewChoice(v, attrChoices);
             if (!result.ok) {
                 if (typeof showToast === 'function') {
-                    showToast(result.error || 'Invalid attribute', 'warning', 5000);
+                    showToast(result.error || "That tag can't be used.", 'warning', 5000);
                 }
                 return;
             }
@@ -3477,7 +3479,7 @@ const _editfilOpenModal = (fil) => {
             const rawHex = String(row.hex || '').trim().replace(/^#/, '');
             if (rawHex === '') continue;
             if (!/^[0-9a-fA-F]{6}$/.test(rawHex)) {
-                showErr(`Color must be a 6-digit hex (got "${rawHex}").`, 'editfil-tab-colors-btn');
+                showErr(`"${rawHex}" isn't a color code: type # and six digits or letters from a to f, like #1e90ff.`, 'editfil-tab-colors-btn');
                 return;
             }
             rawColors.push(rawHex.toLowerCase());
@@ -5200,7 +5202,7 @@ window.vendorEditSave = () => {
     if (emptyWtRaw !== '') {
         const n = Number(emptyWtRaw);
         if (!Number.isFinite(n) || n < 0) {
-            showErr('Empty Spool Weight must be a non-negative number.');
+            showErr('Empty Spool Weight is a number of grams, 0 or more.');
             return;
         }
         emptyWt = n;
@@ -5247,7 +5249,7 @@ window.vendorEditSave = () => {
         })
         .then(({ ok, body }) => {
             if (!ok || !body.success) {
-                throw new Error(body && body.msg ? body.msg : 'Spoolman rejected the request');
+                throw new Error(body && body.msg ? body.msg : 'Spoolman refused it and gave no reason.');
             }
             const v = body.vendor || null;
             if (isCreate) {
@@ -5466,11 +5468,11 @@ document.addEventListener('vendor:created', (e) => {
                 const results = d.results || [];
                 importState.results = results;
                 if (results.length === 0) {
-                    setStatus('No templates found.');
+                    setStatus('Nothing found.');
                     return;
                 }
                 if (results.length === 1) {
-                    setStatus('1 template found — preview below.');
+                    setStatus('1 match found, shown below.');
                     window.editfilExternalRenderPreview(results[0]);
                     return;
                 }
@@ -5487,7 +5489,7 @@ document.addEventListener('vendor:created', (e) => {
                     resultsEl.appendChild(opt);
                 });
                 resultsEl.classList.remove('d-none');
-                setStatus(`${results.length} templates — pick one to preview.`);
+                setStatus(`${results.length} matches: pick one to see it.`);
             })
             .catch(e => {
                 setStatus(`Error: ${e.message || e}`);
@@ -5514,7 +5516,7 @@ document.addEventListener('vendor:created', (e) => {
         const knownAttrs = (window._editfilAttrChoicesCache) || [];
 
         if (typeof window.computeFilamentBackfillDiff !== 'function') {
-            rowsHost.innerHTML = '<div class="text-warning small">Diff helper not available — wizard module may not be loaded.</div>';
+            rowsHost.innerHTML = "<div class='text-warning small'>FCC couldn't compare it with this filament: reload the page.</div>";
             previewEl.classList.remove('d-none');
             return;
         }
@@ -5606,7 +5608,7 @@ document.addEventListener('vendor:created', (e) => {
                 if (!/^[0-9a-f]{6}$/.test(hx)) {
                     // Don't silently drop a row the user explicitly checked —
                     // tell them why the parser's color couldn't be applied.
-                    if (window.showToast) window.showToast(`Skipped color: "${tpl.color_hex}" isn't a 6-digit hex.`, 'warning', 4000);
+                    if (window.showToast) window.showToast(`Skipped the color: "${tpl.color_hex}" isn't a color code.`, 'warning', 4000);
                     return;
                 }
                 inputEl.value = `#${hx}`;

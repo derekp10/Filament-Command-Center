@@ -375,7 +375,7 @@ def api_save_location():
     # DELETE ?blank_id=1 path below, not a migration.
     if not isinstance(new_entry, dict) or not str(new_entry.get('LocationID') or '').strip():
         return jsonify({"success": False,
-                        "error": "A location needs a LocationID — enter one before saving."}), 400
+                        "error": "A location needs a Location ID: type one, then save."}), 400
     # A new ID is held to what its label can carry (Group 71.2), its spaces tidied: "BOX 3 "
     # was another place than its own label's "BOX 3". The ID a place has already is its own,
     # but for spaces at its ends.
@@ -419,7 +419,7 @@ def _api_save_location_locked(old_id, new_entry):
         if _new_lid_dup and any(str(r.get('LocationID', '')).strip().upper() == _new_lid_dup
                                 for r in current_list if isinstance(r, dict)):
             return jsonify({"success": False,
-                            "error": f"LocationID '{new_entry.get('LocationID')}' already exists."}), 400
+                            "error": f"There is already a place with the ID {new_entry.get('LocationID')}."}), 400
 
     # Hotfix 2026-09-29: a printer's toolheads are grouped under it by LocationID
     # prefix and spools sit at a toolhead's id, so changing either id here left
@@ -496,7 +496,7 @@ def _api_save_location_locked(old_id, new_entry):
             _pmap = locations_db.build_parent_map(current_list + [new_entry])
             if locations_db.is_descendant(_pid_norm, _new_lid, parent_map=_pmap, strict=True):
                 return jsonify({"success": False,
-                                "error": "Can't parent a location under its own descendant (would create a cycle)."}), 400
+                                "error": "That place is inside this one, so it can't be its parent."}), 400
         # Canonicalize the stored value (review #6): None for top-level, else the
         # upper-cased id — consistent with how every other write path stores it.
         new_entry['parent_id'] = _pid_norm
@@ -604,7 +604,7 @@ def _api_save_location_locked(old_id, new_entry):
     current_list.sort(key=lambda x: str(x.get('LocationID', '')))
     if not locations_db.save_locations_list(current_list):
         state.add_log_entry(f"❌ Location save FAILED: {new_entry.get('LocationID')}", "ERROR", "ff4444")
-        return jsonify({"success": False, "error": "could not save locations.json"}), 500
+        return jsonify({"success": False, "error": "FCC couldn't write its list of places, so nothing was saved. Try again in a moment."}), 500
     if _reg_warning:
         return jsonify({"success": True, "warning": _reg_warning})
     return jsonify({"success": True})
@@ -631,8 +631,8 @@ def _delete_blank_id_rows():
         if not locations_db.save_locations_list([r for r in current if not _is_blank_id_row(r)]):
             state.add_log_entry("❌ Deleting the location row(s) with a blank LocationID FAILED — "
                                 "locations.json was not written", "ERROR", "ff4444")
-            return jsonify({"success": False, "msg": "could not save locations.json",
-                            "error": "could not save locations.json"}), 500
+            words = "FCC couldn't write its list of places, so nothing was deleted. Try again in a moment."
+            return jsonify({"success": False, "msg": words, "error": words}), 500
     names = ", ".join(repr(str(r.get('Name') or '')) for r in blank)
     state.add_log_entry(f"🗑️ Deleted {len(blank)} location row(s) with a blank LocationID ({names})", "WARNING")
     return jsonify({"success": True, "deleted": len(blank)})
@@ -970,7 +970,8 @@ def api_delete_filament(fid):
         # Spoolman will reject it anyway, and partial state is recoverable.
         return jsonify({
             "success": False,
-            "error": "Some child spools could not be deleted; filament left in place.",
+            "error": (f"Couldn't delete spool #{spool_errors[0]['spool_id']}, so the filament stays."
+                      + (f" Deleted already: {', '.join(f'#{s}' for s in deleted_spool_ids)}." if deleted_spool_ids else "")),
             "deleted_spool_ids": deleted_spool_ids,
             "spool_errors": spool_errors,
         }), 502
@@ -1134,7 +1135,7 @@ def api_merge_filament(src_fid, dst_fid):
         )
         return jsonify({
             "success": False,
-            "error": ("Spools re-parented, but source filament delete failed: "
+            "error": ("Its spools were moved, but this filament couldn't be deleted: "
                       f"{_sentence(spoolman_api.refusal_words(err))}"),
             "reparented_spool_ids": reparented_spool_ids,
         }), 502
@@ -2372,19 +2373,21 @@ def api_loose_spools():
     its own (Settings can make one): a loaded spool is as exact as a spool gets.
 
       {"read_ok": True, "read_error": None, "count": 54,
-       "places": [{"id", "name", "type", "spools": [{"id", "display", "color",
+       "places": [{"id", "name", "type", "listed", "spools": [{"id", "display", "color",
                                                       "color_direction", "remaining_weight"}]}]}
       {"read_ok": False, "read_error": "...", "count": 0, "places": []}   (200, like
-          /api/get_contents?ids=, so a blip is never an empty list)
+          /api/get_contents?ids=, so a blip is never an empty list; "unread": "places" when it
+          is FCC's own list of places that couldn't be read)
 
-    `type` is the row's Type, '' for a place with no row. Places and their spools
+    `type` is the row's Type, '' for one that has none, or a place with no row (`listed`
+    False). Places and their spools
     come sorted by id."""
     failed = {"read_ok": False, "count": 0, "places": []}
     try:
         rows = locations_db.load_locations_list()
     except locations_db.LocationsCorruptError as e:
         state.logger.warning(f"loose_spools: {e}")
-        return jsonify({**failed, "read_error": f"couldn't read locations.json ({e})"})
+        return jsonify({**failed, "unread": "places", "read_error": f"FCC couldn't read its list of places ({e})"})
     spools, why = spoolman_api.read_spool_list()
     if spools is None:
         state.logger.warning(f"loose_spools: {why}")
@@ -2417,6 +2420,7 @@ def api_loose_spools():
                 "id": place_id,
                 "name": str(row.get('Name') or place_id) if row is not None else loc,
                 "type": str(row.get('Type') or '').strip() if row is not None else '',
+                "listed": row is not None,
                 "spools": [],
             }
         info = spoolman_api.format_spool_display(s)

@@ -93,7 +93,7 @@ def test_cmd_audit_during_active_session_is_noop_preserves_state(client):
     """27.5 FIX — the CMD:AUDIT branch now checks for an active session FIRST:
     re-scanning CMD:AUDIT mid-audit no longer silently reset_audit()s and wipes
     in-progress scanned/expected/rogue state. It's a no-op that refreshes the
-    idle watchdog and logs an 'already in progress' info line; the user ends the
+    idle watchdog and logs an 'is running already' info line; the user ends the
     audit explicitly via CMD:CANCEL/CMD:DONE. process_audit_scan is NOT called
     (no delegation) and the response is AUDIT_SCAN."""
     state.AUDIT_SESSION.update({
@@ -119,7 +119,7 @@ def test_cmd_audit_during_active_session_is_noop_preserves_state(client):
     assert sess["scanned_items"] == [101]           # preserved
     assert sess["rogue_items"] == [999]             # preserved
     assert sess["last_activity_ts"] >= before       # watchdog refreshed
-    assert any("already in progress" in c[0][0] for c in log.call_args_list)
+    assert any("An audit is running already" in c[0][0] for c in log.call_args_list)
 
 
 # ---------------------------------------------------------------------------
@@ -463,16 +463,18 @@ def test_remove_true_maps_to_success_and_confirmed_flag_passthrough(client):
         55, confirmed_unassign=True, confirm_active_print=False, report={})
 
 
+NOT_MOVED = "#55 may not have moved: Spoolman refused it or didn't answer. Check where it is, then try again."
+
+
 @pytest.mark.parametrize("eject_result", [False, None])
-def test_remove_falsy_result_maps_to_db_update_failed(client, eject_result):
-    """Any falsy non-string eject result (False or None) collapses to the
-    generic 'DB Update Failed' message — the actual Spoolman error is NOT
-    surfaced on this path."""
+def test_remove_falsy_result_says_it_may_not_have_moved(client, eject_result):
+    """Any falsy non-string eject result (False or None): refused, or its answer
+    was lost, so the words claim neither. RED before: "DB Update Failed"."""
     with patch.object(app_module.logic, "perform_smart_eject",
                       return_value=eject_result):
         r = client.post("/api/manage_contents",
                         json={"action": "remove", "spool_id": "55"})
-    assert r.get_json() == {"success": False, "msg": "DB Update Failed"}
+    assert r.get_json() == {"success": False, "msg": NOT_MOVED}
 
 
 def test_remove_non_numeric_spool_input_is_spool_not_found(client):
@@ -649,12 +651,12 @@ def test_clear_location_confirm_flag_skips_active_print_probe(client):
 
 @pytest.mark.parametrize("result,expected", [
     (True, {"success": True}),
-    (False, {"success": False, "msg": "DB Update Failed"}),
-    (None, {"success": False, "msg": "DB Update Failed"}),
+    (False, {"success": False, "msg": NOT_MOVED}),
+    (None, {"success": False, "msg": NOT_MOVED}),
 ])
 def test_force_unassign_truthiness_mapping(client, result, expected):
     """force_unassign maps any truthy result to success and any falsy one to
-    the generic 'DB Update Failed' (no Spoolman error surfaced)."""
+    the words that it may not have moved (no Spoolman error surfaced)."""
     with patch.object(app_module.logic, "perform_force_unassign",
                       return_value=result) as fu:
         r = client.post("/api/manage_contents",

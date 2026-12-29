@@ -640,7 +640,7 @@ class TestMergeAgainstSpoolman:
 
         assert r.status_code == 502
         body = r.get_json()
-        assert body["error"] == ("Spools re-parented, but source filament delete failed: "
+        assert body["error"] == ("Its spools were moved, but this filament couldn't be deleted: "
                                  "Spoolman refused it: database is locked.")
         assert body["reparented_spool_ids"] == [101, 102]
         [(line, level)] = logged

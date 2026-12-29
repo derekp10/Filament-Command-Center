@@ -4264,7 +4264,7 @@ window.wizardPromptNewChoice = (entityType, key) => {
         })
             .then(r => r.json())
             .then(data => {
-                if (!data.success) throw new Error(data.msg || 'Add failed');
+                if (!data.success) throw Object.assign(new Error(data.msg || 'Spoolman refused it.'), { refused: true });
                 handle.cleanup();
                 if (typeof showToast === 'function') {
                     showToast(`"${canonical}" added to the database.`, 'success', 3000);
@@ -4313,7 +4313,8 @@ window.wizardPromptNewChoice = (entityType, key) => {
             .catch(err => {
                 buttons.forEach(b => { b.disabled = false; });
                 if (typeof showToast === 'function') {
-                    showToast(`Add failed: ${err.message || err}`, 'error', 7000);
+                    showToast(err && err.refused ? `"${canonical}" wasn't added to the list: ${err.message}`
+                        : window.fccNoAnswer(`"${canonical}" was added to the list`, 'Press it again: FCC adds it only once.', err), 'error', 7000);
                 }
             });
     };
@@ -4913,10 +4914,10 @@ const _wizCommitNewTags = async (fPayload) => {
                     body: JSON.stringify({ entity_type: 'filament', key: 'filament_attributes', new_choice: v }),
                 });
                 const d = await r.json();
-                if (!r.ok || !d || d.success === false) throw new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`);
+                if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`), { refused: true });
                 if (field && Array.isArray(field.choices) && !field.choices.includes(v)) field.choices.push(v);
             } catch (e) {
-                const msg = `Couldn't add the tag "${v}" to Spoolman's list (${(e && e.message) || e}), `
+                const msg = `Couldn't add the tag "${v}" to Spoolman's list (${e && e.refused ? e.message : window.fccAnswerLost(e)}), `
                     + 'so nothing was saved. Take its chip away, or Save again.';
                 if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
                 const status = document.getElementById('wiz-status-msg');
@@ -4947,7 +4948,7 @@ const _wizCommitProfileChoice = async (fPayload) => {
             body: JSON.stringify({ entity_type: 'filament', key: _PROFILE_KEY, new_choice: sent }),
         });
         const d = await r.json();
-        if (!r.ok || !d || d.success === false) throw new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`);
+        if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`), { refused: true });
         const field = _profileField();
         if (field && Array.isArray(field.choices) && !field.choices.includes(sent)) field.choices.push(sent);
         // A choice now: its option is an ordinary one.
@@ -4957,7 +4958,7 @@ const _wizCommitProfileChoice = async (fPayload) => {
         if (s && s.value === sent) s.isNew = false;
         return true;
     } catch (e) {
-        const msg = `Couldn't add the slicer profile "${sent}" to Spoolman's list (${(e && e.message) || e}), `
+        const msg = `Couldn't add the slicer profile "${sent}" to Spoolman's list (${e && e.refused ? e.message : window.fccAnswerLost(e)}), `
             + `so nothing was saved. Pick a profile from the list, or Save again.`;
         if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
         const status = document.getElementById('wiz-status-msg');

@@ -64,7 +64,7 @@ window.updateManageTitle = (loc, itemArray = null) => {
     // would be missing on Rooms / Shelves / Carts, the likeliest bulk-move sources.
     // Suppressed on single-occupancy locations, a head or a Printer row
     // (window.isHeadOrPrinterType), where every spool would be skipped as
-    // "loaded in a toolhead slot" (a guaranteed no-op).
+    // "loaded on a toolhead" (a guaranteed no-op).
     // The LocationID rides in a data- attribute and the handler reads it back via
     // dataset — it NEVER enters a JS string literal inside the onclick. escAttr
     // escapes for an HTML ATTRIBUTE, not for JS source, so interpolating into
@@ -1875,15 +1875,14 @@ const _doAssignFinalize = (loc, spool, slot, isFromBufferFlag = null, confirmedH
         setProcessing(true);
         _postManageAdd(payload, prior);
     };
-    // Only a request that got no answer says "failed": an exception in the
-    // success handling follows a move that landed, so it only reaches the console.
+    // Only for a request that got no answer: an exception in the success handling
+    // follows a move that landed, so it only reaches the console. The move may have landed.
     const noAnswer = (e) => {
         setProcessing(false);
         settle();
-        showToast(`❌ #${spoolIdStr} → ${loc} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-        if (window.logClientEvent) window.logClientEvent(      // the review of Group 67 (B3): escaped
-            `❌ Assign #${spoolIdStr} → ${(window.escHtml || String)(loc)} got no answer: `
-            + (window.escHtml || String)((e && e.message) || 'network error'), 'ERROR');
+        const words = window.fccNoAnswer(`#${spoolIdStr} was moved to ${loc}`, 'Check the Activity Log before you try again.', e);
+        showToast(`⚠️ ${words}`, 'error', 7000);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(words)}`, 'ERROR');
     };
     const _postManageAdd = (payload, prior) => window.fetchT('/api/manage_contents', {
         method: 'POST',

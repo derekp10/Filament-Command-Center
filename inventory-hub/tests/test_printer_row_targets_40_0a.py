@@ -143,4 +143,4 @@ def test_a_spool_filed_on_a_printer_row_itself_is_movable(logs):
     sm = FakeSpoolman({42: {"location": "XL", "extra": {}}, 7: {"location": "XL-3", "extra": {}}})
     plan = _plan(sm, "XL", "CR-CT-2-R1")
     assert plan["ok"] is True and plan["movable_ids"] == [42], plan
-    assert {"id": 7, "reason": "loaded in a toolhead slot"} in plan["skipped"], plan
+    assert {"id": 7, "reason": "loaded on a toolhead"} in plan["skipped"], plan
