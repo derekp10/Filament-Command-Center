@@ -40,6 +40,25 @@ const renderReadonlyAttributeChips = (rowId, hostId, attrs) => {
 };
 console.log("🚀 Loaded Module: DETAILS");
 
+// Group 73: what the spool's window and the filament's show now (id, name, color), so a question
+// asked from one names it as FCC names a spool everywhere: swatch, number and name.
+const _shown = { spool: null, filament: null };
+const _shownAs = (kind, id, fil) => {
+    const f = fil || {};
+    const x = f.extra || {};
+    _shown[kind] = {
+        id: String(id),
+        name: [f.vendor && f.vendor.name, f.material, f.name].filter(Boolean).join(' '),
+        color: f.multi_color_hexes || f.color_hex || x.multi_color_hexes || x.color_hex || '',
+        color_direction: f.multi_color_direction || x.multi_color_direction || 'longitudinal',
+    };
+};
+// `text` with its "#42" drawn as that, when the window still shows it.
+const _nameShown = (kind, id, text) => {
+    const it = _shown[kind];
+    return window.fccNameSpools(text, it && it.id === String(id) ? { [it.id]: it } : null, { size: 16, edge: '#bbb' });
+};
+
 // 8.3 — Hide a sibling details modal robustly. BS5's modal silently
 // ignores .hide() while the modal is in mid-fade-in transition (its
 // `_isTransitioning` flag short-circuits the call), so a single .hide()
@@ -187,6 +206,7 @@ const openSpoolDetails = (id, silent = false) => {
             document.getElementById('detail-used').innerText = window.fmtGramsPrecise(used) + "g";
             document.getElementById('detail-remaining').innerText = window.fmtGramsPrecise(rem) + "g";
 
+            _shownAs('spool', d.id, fil);
             document.getElementById('detail-color-name').innerText = fil.name || "Unknown";
             document.getElementById('detail-hex').innerText = (fil.color_hex || "").toUpperCase();
             // 30.1 — show the RGB triplet under the hex (shared window.rgbText;
@@ -319,6 +339,7 @@ const openFilamentDetails = (fid, silent = false) => {
             if (!skipInfoRender) {
                 // --- Populate Basic Details ---
             document.getElementById('fil-detail-id').innerText = d.id;
+            _shownAs('filament', d.id, d);
             // Stash vendor.id on the span's dataset so the ✏️ pencil next to
             // the brand text can read it without a re-fetch — same pattern
             // used by the slicer-profile pencil below (`dataset.value`).
@@ -1178,15 +1199,13 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 title: 'Force Location Override',
                 html: `
                     <div class="text-start">
-                        <label class="form-label text-warning small mb-1">Search New Location</label>
+                        <label class="form-label text-warning small mb-1" for="swal-override-search">Find the new place</label>
                         <input type="text" id="swal-override-search" class="form-control bg-dark text-white border-warning mb-2" placeholder="Type to filter..." autocomplete="off">
                         <input type="hidden" id="swal-override-loc" value="${esc(defaultLoc)}">
                         <div id="swal-loc-list-container" class="border border-secondary rounded" style="max-height: 200px; overflow-y: auto; background: #111;">
                             ${listHtml}
                         </div>
-                        <small class="text-light mt-2 d-block">
-                            Bypasses scanning protocols to forcefully move the spool in the database.
-                        </small>
+                        <small class="text-light mt-2 d-block" id="swal-override-where" role="status"></small>
                     </div>
                 `,
                 showCancelButton: true,
@@ -1194,6 +1213,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 background: '#1e1e1e',
                 color: '#fff',
                 confirmButtonText: 'Force Move',
+                // Its help (Group 73): the popup's own name, for the registry (help_texts.js).
+                customClass: { popup: 'fcc-force-location' },
                 allowEscapeKey: false,
                 allowOutsideClick: false,
                 didOpen: () => {
@@ -1201,6 +1222,28 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     const searchInput = popup.querySelector('#swal-override-search');
                     const hiddenInput = popup.querySelector('#swal-override-loc');
                     const items = popup.querySelectorAll('.swal-loc-item');
+                    if (window.fccCornerHelpHtml) popup.insertAdjacentHTML('beforeend', window.fccCornerHelpHtml('fcc-escape-confirm-overlay', 'window'));
+
+                    // Group 73: the picked place, drawn and said the same way whoever picks it. ↑ ↓
+                    // only highlighted a place, in the picked one's color, and Force Move sent the
+                    // spool to the place picked before (or back to the one it was in): a highlighted
+                    // place is the picked one now, and the line under the list names it.
+                    const whereLine = popup.querySelector('#swal-override-where');
+                    const sayWhere = () => {
+                        const id = hiddenInput.value;
+                        const item = Array.from(items).find((i) => i.getAttribute('data-id') === id);
+                        const name = item && item.textContent.trim();
+                        whereLine.textContent = id === defaultLoc
+                            ? (id && item ? `It is in ${name} now. Pick the place it goes to, then press Force Move.` : 'Pick the place it goes to, then press Force Move.')
+                            : (id ? `Force Move puts it in ${name}, without scanning its label.` : 'Force Move takes it out of its place, to Unassigned.');
+                    };
+                    const pick = (item) => {
+                        items.forEach(i => { i.style.background = 'transparent'; });
+                        item.style.background = '#444';
+                        hiddenInput.value = item.getAttribute('data-id');
+                        sayWhere();
+                    };
+                    sayWhere();
 
                     // Auto-focus the search input
                     searchInput.focus();
@@ -1257,9 +1300,10 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                             initialFocus: '#fcc-escape-no',
                             onEscape: hideConfirmOverlay,
                             content: `
-                                <div style="background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; text-align:center;">
-                                    <div style="font-size:1.2em; font-weight:bold; color:#fff; margin-bottom:6px;">Cancel Override?</div>
-                                    <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">Are you sure you want to close without saving?</div>
+                                <div style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; text-align:center;">
+                                    ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-escape-confirm-overlay') : ''}
+                                    <div style="font-size:1.2em; font-weight:bold; color:#fff; margin-bottom:6px; padding:0 2rem;">Cancel Override?</div>
+                                    <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">Close without moving the spool? It stays where it is.</div>
                                     <div style="display:flex; gap:10px; margin-top:8px; justify-content:center;">
                                         <button id="fcc-escape-yes" class="btn btn-danger btn-sm" style="min-width:100px;">Yes, close</button>
                                         <button id="fcc-escape-no" class="btn btn-secondary btn-sm" style="min-width:100px;">No, go back</button>
@@ -1314,9 +1358,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     items.forEach(item => {
                         item.addEventListener('click', () => {
                             clearKbHighlight();
-                            items.forEach(i => i.style.background = 'transparent');
-                            item.style.background = '#444';
-                            hiddenInput.value = item.getAttribute('data-id');
+                            pick(item);
                         });
                         // 21.5 — double-click commits the override in one gesture
                         // (mouse equivalent of arrow+Enter): select this entry,
@@ -1326,9 +1368,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         // unchanged — dblclick is purely a shortcut on top.
                         item.addEventListener('dblclick', () => {
                             clearKbHighlight();
-                            items.forEach(i => i.style.background = 'transparent');
-                            item.style.background = '#444';
-                            hiddenInput.value = item.getAttribute('data-id');
+                            pick(item);
                             if (confirmShowing()) return; // don't commit while the cancel-confirm overlay is up
                             Swal.clickConfirm();
                         });
@@ -1354,16 +1394,14 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                                 kbIndex = kbIndex - 1 < 0 ? visible.length - 1 : kbIndex - 1;
                             }
                             applyKbHighlight(visible, kbIndex);
+                            pick(visible[kbIndex]);
                             return;
                         }
 
                         if (e.key === 'Enter') {
                             e.preventDefault();
                             if (kbIndex >= 0 && kbIndex < visible.length) {
-                                const target = visible[kbIndex];
-                                items.forEach(i => i.style.background = 'transparent');
-                                target.style.background = '#444';
-                                hiddenInput.value = target.getAttribute('data-id');
+                                pick(visible[kbIndex]);
                                 clearKbHighlight();
                             }
                             return;
@@ -1416,6 +1454,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 willClose: () => {
                     // Detach the document-level Escape capture handler installed in didOpen.
                     const popup = Swal.getPopup();
+                    if (popup && window.fccCloseHelpFor) window.fccCloseHelpFor(popup);
                     if (popup && typeof popup.__fccEscCleanup === 'function') {
                         try { popup.__fccEscCleanup(); } catch (_) { /* noop */ }
                     }
@@ -3840,9 +3879,10 @@ const _editfilShowEscapeConfirm = (bsModal) => {
         initialFocus: '#editfil-esc-no',
         onEscape: keep,
         content: `
-            <div style="background:#1e1e1e; color:#fff; border:2px solid #ff8800; border-radius:8px; padding:20px 24px;
+            <div style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #ff8800; border-radius:8px; padding:20px 24px;
                         max-width:min(26.25rem, calc(100vw - 16px)); box-sizing:border-box; text-align:center;">
-                <div style="font-size:1.1em; font-weight:bold; margin-bottom:8px;">Close without saving?</div>
+                ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('editfil-esc-confirm') : ''}
+                <div style="font-size:1.1em; font-weight:bold; margin-bottom:8px; padding:0 2rem;">Close without saving?</div>
                 <div style="color:#ffc; margin-bottom:14px;">You have unsaved changes to this filament. Leave anyway?</div>
                 <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
                     <button type="button" id="editfil-esc-yes" class="btn btn-danger btn-sm" style="min-width:120px;">Close Anyway</button>
@@ -4059,7 +4099,7 @@ window.openAddFilamentForm = () => {
 // keyboard starts on Cancel at step 1 and in the typed box at step 2. Step 2 mounts on
 // the same id, which takes step 1 down.
 let _deleteBoxCapture = false;
-const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, confirmLabel, onConfirm }) => {
+const _renderDeleteOverlay = ({ overlayId, hostId, title, body, requireText, confirmLabel, onConfirm }) => {
     const inputId = `${overlayId}-input`;
     const errId = `${overlayId}-err`;
     // A scan typed into the typed box goes to the scan path, the box keeping what it
@@ -4083,10 +4123,11 @@ const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, con
     };
     const content = `
         <div class="fcc-delete-panel" role="alertdialog" aria-modal="true" aria-label="Delete"
-             style="background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px; padding:24px min(28px, 4vw);
+             style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px; padding:24px min(28px, 4vw);
                     width:min(34rem, calc(100vw - 16px)); box-sizing:border-box; display:flex; flex-direction:column;
                     align-items:center; gap:14px; text-align:center;">
-            <div style="font-size:1.3em; font-weight:bold; color:#ff8888;">${title}</div>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml(overlayId) : ''}
+            <div style="font-size:1.3em; font-weight:bold; color:#ff8888; padding:0 2rem;">${title}</div>
             <div style="color:#ddd; font-size:0.95em;">${body}</div>
             ${requireText ? `
                 <div style="display:flex; flex-direction:column; gap:6px; align-items:center;">
@@ -4176,16 +4217,18 @@ const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, con
 const _showDeleteSpoolFlow = (spoolId) => {
     if (!spoolId) return;
     // Step 1 — broad warning, no type-to-confirm.
-    _renderDeleteOverlay('fcc-spool-delete-overlay', 'spoolModal', {
+    _renderDeleteOverlay({
+        overlayId: 'fcc-spool-delete-overlay', hostId: 'spoolModal',
         title: '⚠️ Delete this spool?',
-        body: `This will permanently delete <strong>Spool #${spoolId}</strong> from Spoolman. This action cannot be undone.`,
+        body: `${_nameShown('spool', spoolId, `This deletes #${spoolId} for good.`)} There is no Undo.`,
         requireText: null,
         confirmLabel: 'Continue →',
         onConfirm: async () => {
             // Step 2 — type-the-id confirmation.
-            _renderDeleteOverlay('fcc-spool-delete-overlay', 'spoolModal', {
+            _renderDeleteOverlay({
+                overlayId: 'fcc-spool-delete-overlay', hostId: 'spoolModal',
                 title: '🗑️ Final confirmation',
-                body: `Type the spool ID to confirm permanent deletion of <strong>Spool #${spoolId}</strong>.`,
+                body: _nameShown('spool', spoolId, `Type the spool's number to delete #${spoolId} for good.`),
                 requireText: String(spoolId),
                 confirmLabel: 'Delete forever',
                 // A refusal comes back as { error }, said on the question (and in a
@@ -4289,17 +4332,18 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
     const cancelBtnId = 'fcc-merge-cancel';
 
     const pickerHtml = `
-        <div style="background:#222; color:#fff; border:1px solid #555; border-radius:8px;
+        <div style="position:relative; background:#222; color:#fff; border:1px solid #555; border-radius:8px;
                     padding:20px 22px; min-width:min(26.25rem,94vw); max-width:35rem;
                     box-shadow:0 8px 32px rgba(0,0,0,0.55);">
-            <h5 style="margin:0 0 8px; color:#5dd0ff;">🔗 Merge filament</h5>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-merge-filament-overlay', 'window') : ''}
+            <h5 style="margin:0 0 8px; color:#5dd0ff; padding-right:2rem;">🔗 Merge filament</h5>
             <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">
-                Re-parent all spools from <strong>${esc(srcLabel)}</strong>
+                Moves every spool of <strong>${esc(srcLabel)}</strong>
                 (<strong>${srcSpoolCount}</strong> spool${srcSpoolCount === 1 ? '' : 's'},
-                incl. archived) onto another filament, then delete this filament.
+                archived ones too) to another filament, then deletes this one.
             </div>
             <label for="${inputId}" style="display:block; font-size:0.85em; color:#aaa; margin-bottom:4px;">
-                Target filament (start typing brand / material / color or <code>#id</code>):
+                The filament to keep (type a brand, a material or a name, or its number):
             </label>
             <input id="${inputId}" type="text" list="${datalistId}" autocomplete="off"
                 placeholder="e.g. #42 or Hatchbox PLA"
@@ -4348,12 +4392,12 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
     continueBtn.addEventListener('click', () => {
         const tgt = resolveTarget();
         if (!tgt) {
-            errEl.textContent = 'Pick a filament from the list (or type its #id).';
+            errEl.textContent = 'Pick a filament from the list, or type its number, like #42.';
             input.focus();
             return;
         }
         if (String(tgt.id) === srcId) {
-            errEl.textContent = "Target can't be the same filament.";
+            errEl.textContent = 'That is this same filament: pick another.';
             return;
         }
         _showMergeConfirmStep(srcId, srcLabel, tgt, srcSpoolCount, filamentModalEl);
@@ -4414,10 +4458,11 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
     const goBtnId = 'fcc-merge-confirm-go';
 
     const html = `
-        <div style="background:#222; color:#fff; border:1px solid #ff9955; border-radius:8px;
+        <div style="position:relative; background:#222; color:#fff; border:1px solid #ff9955; border-radius:8px;
                     padding:20px 22px; min-width:min(26.25rem,94vw); max-width:35rem;
                     box-shadow:0 8px 32px rgba(0,0,0,0.55);">
-            <h5 style="margin:0 0 8px; color:#ffaa55;">⚠️ Confirm merge</h5>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-merge-confirm-overlay') : ''}
+            <h5 style="margin:0 0 8px; color:#ffaa55; padding-right:2rem;">⚠️ Confirm merge</h5>
             <div style="color:#ddd; font-size:0.92em; margin-bottom:10px;">
                 <strong>${spoolCount}</strong> spool${spoolCount === 1 ? '' : 's'}
                 (including archived) will move from
@@ -4505,7 +4550,7 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             }
             const n = (j.reparented_spool_ids || []).length;
             showToast(
-                `Merged ${srcLabel} → ${tgtLabel} (${n} spool${n === 1 ? '' : 's'} re-parented)`,
+                `Merged ${srcLabel} → ${tgtLabel} (${n} spool${n === 1 ? '' : 's'} moved)`,
                 'success', 4000,
             );
             handle.cleanup();
@@ -4538,18 +4583,20 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
     const cascadeNote = childSpoolCount > 0
         ? `<div style="color:#ffaa55; font-weight:bold;">⚠️ This filament has ${childSpoolCount} spool${childSpoolCount === 1 ? '' : 's'}${archivedNote}. Deleting it will also permanently delete ${childSpoolCount === 1 ? 'that spool' : 'all of them'}.</div>`
         : '';
-    _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
+    _renderDeleteOverlay({
+        overlayId: 'fcc-filament-delete-overlay', hostId: 'filamentModal',
         title: '⚠️ Delete this filament?',
-        body: `${cascadeNote}<div style="margin-top:8px;">This will permanently delete <strong>Filament #${filamentId}</strong> from Spoolman. This action cannot be undone.</div>`,
+        body: `${cascadeNote}<div style="margin-top:8px;">${_nameShown('filament', filamentId, `This deletes filament #${filamentId} for good.`)} There is no Undo.</div>`,
         requireText: null,
         confirmLabel: 'Continue →',
         onConfirm: async () => {
             const requireText = childSpoolCount > 0 ? 'CONFIRM' : String(filamentId);
-            _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
+            _renderDeleteOverlay({
+                overlayId: 'fcc-filament-delete-overlay', hostId: 'filamentModal',
                 title: '🗑️ Final confirmation',
                 body: childSpoolCount > 0
-                    ? `Cascade delete will remove <strong>Filament #${filamentId}</strong> and its <strong>${childSpoolCount}</strong> child spool${childSpoolCount === 1 ? '' : 's'}${archivedCount ? ` (${archivedCount === childSpoolCount ? (childSpoolCount === 1 ? 'archived' : 'all archived') : `${archivedCount} archived`})` : ''}.`
-                    : `Type the filament ID to confirm permanent deletion of <strong>Filament #${filamentId}</strong>.`,
+                    ? `${_nameShown('filament', filamentId, `This deletes filament #${filamentId}`)} and its <strong>${childSpoolCount}</strong> spool${childSpoolCount === 1 ? '' : 's'}${archivedCount ? ` (${archivedCount === childSpoolCount ? (childSpoolCount === 1 ? 'archived' : 'all archived') : `${archivedCount} archived`})` : ''}.`
+                    : _nameShown('filament', filamentId, `Type the filament's number to delete #${filamentId} for good.`),
                 requireText,
                 confirmLabel: 'Delete forever',
                 // A refusal comes back as { error }, said on the question (and in a
@@ -4565,7 +4612,7 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                         }
                         const cascade = (j.deleted_spool_ids || []).length;
                         const msg = cascade > 0
-                            ? `Filament #${filamentId} deleted (${cascade} child spool${cascade === 1 ? '' : 's'} too)`
+                            ? `Filament #${filamentId} deleted, and its ${cascade} spool${cascade === 1 ? '' : 's'}`
                             : `Filament #${filamentId} deleted`;
                         showToast(msg, 'success', 4000);
                         if (typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.hide();

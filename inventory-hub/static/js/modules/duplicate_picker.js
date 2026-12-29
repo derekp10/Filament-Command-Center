@@ -25,7 +25,7 @@ console.log("🚀 Loaded Module: DUPLICATE PICKER");
 // Keyboard: Enter activates focused button (defaults to "Use selected"),
 // Escape cancels, Tab stays inside it (trapTab). The list opens with no spool
 // picked, on purpose: a stray Enter finds nothing. Until one is picked, "Use
-// selected" and "Print new label" say so and the picker stays up (Group 58
+// selected" and "Queue a new label" say so and the picker stays up (Group 58
 // review: Enter closed it with no spool and no word, and an audit went on to
 // offer the spool in the person's hand for parking).
 // Scans (Group 61; Derek, 2026-10-29: "hold until answered … or if the ID
@@ -106,10 +106,11 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
     })();
 
     const panelHtml = `
-        <div style="background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; max-width:37.5rem; width:92%;">
-            <div style="font-size:1.2em; font-weight:bold; margin-bottom:8px;">⚠️ Multiple spools share Legacy ID ${escapeHtml(legacy_id || '?')}</div>
+        <div style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; max-width:37.5rem; width:92%;">
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-legacy-picker-overlay', 'picker') : ''}
+            <div style="font-size:1.2em; font-weight:bold; margin-bottom:8px; padding-right:2rem;">⚠️ Several spools share the old label ${escapeHtml(legacy_id || '?')}</div>
             <div style="color:#ffc; margin-bottom:14px;">
-                ${candidates.length} spools are attached to the filament with this legacy ID. Pick the right one to continue, queue a fresh <code style="color:#ffaa55;">ID:</code>-format label for the chosen spool, or add a new spool on this filament if none on the list is the right one.
+                ${candidates.length} spools of this filament are in stock, and its old label can't say which one you have. Pick it, queue a new label with that spool's own number, or add a new spool if yours isn't listed.
             </div>
             <div id="fcc-legacy-picker-flash" role="alert" style="color:#ffc107; min-height:1.5em; margin-bottom:8px;"></div>
             ${auditLine}<select id="fcc-legacy-picker-sel" class="form-select form-select-sm bg-dark text-white border-secondary mb-3" size="${listRows}" style="width:100%;">${optsHtml}</select>
@@ -118,7 +119,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
                 ${parentFilamentId != null
                     ? `<button id="fcc-legacy-picker-addnew" class="btn btn-outline-info btn-sm" style="min-width:140px;">➕ Add new spool</button>`
                     : ''}
-                <button id="fcc-legacy-picker-print" class="btn btn-warning btn-sm" style="min-width:160px;">🖨️ Print new label</button>
+                <button id="fcc-legacy-picker-print" class="btn btn-warning btn-sm" style="min-width:160px;">🖨️ Queue a new label</button>
                 <button id="fcc-legacy-picker-use" class="btn btn-success btn-sm" style="min-width:140px;">✓ Use selected</button>
             </div>
         </div>
@@ -207,7 +208,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
     // openNewSpoolFromFilamentWizard flow so the user lands in the wizard with
     // the parent filament pre-selected. We abort the original scan flow
     // (legacy id is still ambiguous until the new spool gets its own ID:NNN
-    // label printed + verified) — same posture as the "Print new label" path.
+    // label printed + verified) — same posture as the "Queue a new label" path.
     const onAddNewClick = () => {
         cleanup();
         if (parentFilamentId != null && typeof window.openNewSpoolFromFilamentWizard === 'function') {
@@ -218,7 +219,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
             if (window.closeAuditPanel) window.closeAuditPanel();
             window.openNewSpoolFromFilamentWizard(parentFilamentId);
         } else if (window.showToast) {
-            window.showToast('Add-new path unavailable (missing filament id)', 'error', 7000);
+            window.showToast("FCC couldn't open the wizard for this filament. Open the filament, then ➕ New Spool.", 'error', 7000);
         }
         onAbort();
     };
@@ -237,6 +238,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
         if (e.key === ' ' && window.scanIsArriving && window.scanIsArriving()) { e.preventDefault(); return; }
         if (e.key === 'Enter') {
             const active = document.activeElement;
+            // (Its ? too: Enter there opens the help, below, never "Use selected".)
             // A scan's Enter is the scan's: the accumulator sends it to
             // processScan, which brings it back here as an answer or refuses it.
             // Not keys a person typed in the list to jump to the spool it now
@@ -247,6 +249,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
             const jumped = !!(typed && shown && !(window.isScannerBurst && window.isScannerBurst())
                 && String(shown.textContent || '').trim().toLowerCase().startsWith(typed));
             if (!jumped && (window.enterIsAScan ? window.enterIsAScan() : (window.isScanInFlight && window.isScanInFlight()))) return;
+            if (window.fccEnterOnHelp && window.fccEnterOnHelp(e)) return;
             e.preventDefault(); e.stopPropagation();
             // A person's Enter: a key they left in the scan buffer goes with it.
             if (window.clearScanBuffer) window.clearScanBuffer();
@@ -270,7 +273,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
     };
     const legacyUp = String(legacy_id == null ? '' : legacy_id).trim().toUpperCase();
     question = {
-        title: `Multiple spools share Legacy ID ${legacy_id || '?'}`,
+        title: `Several spools share the old label ${legacy_id || '?'}`,
         element: ov,
         hint: 'Answer the question on screen first: pick a spool (or scan its own label), print a new label, add a new spool, or Cancel',
         cancel: () => onCancelClick(),
@@ -291,7 +294,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
             // double read): it is no spool number.
             const leg = /(?:LEGACY|LEG|OLD):(.+)$/.exec(t);
             if (legacyUp && ((leg && leg[1].trim() === legacyUp) || (!leg && t === legacyUp))) {
-                return refuse(text, `That is legacy label ${legacy_id}, which this question is about: pick one of the spools listed, print a new label, add a new spool, or Cancel`);
+                return refuse(text, `That is the old label ${legacy_id}, which this question is about: pick one of the spools listed, print a new label, add a new spool, or Cancel`);
             }
             if (!m) return false;
             return refuse(text, `#${id} isn't one of the spools listed: pick one of them, print a new label, add a new spool, or Cancel`);

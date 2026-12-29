@@ -4,12 +4,15 @@
         <div class="modal-content border-info rounded-3">
             <div class="modal-header bg-dark border-bottom border-info">
                 <h5 class="modal-title text-info fw-bold" id="locQrViewTitle">Location QR Code</h5>
+                <!-- Group 73: this window's help (help_texts.js, "location-qr"). -->
+                <button type="button" class="fcc-help-btn" data-fcc-help="location-qr"
+                    title="How this window works (?)" aria-label="Help: how this window works">?</button>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body text-center bg-dark text-white p-4">
                 <div id="loc-qr-view-container" class="bg-white p-3 rounded d-inline-block shadow-lg mx-auto mb-3"></div>
-                <div id="loc-qr-view-label" class="fs-4 fw-bold mt-2 text-pop">LOC:...</div>
-                 <div class="small text-light mt-2">Scan via Command Center or external devices</div>
+                <div id="loc-qr-view-label" class="fs-4 fw-bold mt-2 text-pop"></div>
+                 <div class="small text-light mt-2">Scan it from the screen: it works as this place's printed label does.</div>
             </div>
         </div>
     </div>
@@ -59,7 +62,11 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Edit Location</h5>
+                <!-- "Add Location" while it adds one (inv_loc_mgr.js, _locEditorTitle). -->
+                <h5 class="modal-title" id="locModalTitle">Edit Location</h5>
+                <!-- Group 73: this window's help (help_texts.js, "location-editor"). -->
+                <button type="button" class="fcc-help-btn" data-fcc-help="location-editor"
+                    title="How this window works (?)" aria-label="Help: how this window works">?</button>
                 <button type="button" class="btn-close btn-close-white" onclick="closeEdit()"></button>
             </div>
             <div class="modal-body">

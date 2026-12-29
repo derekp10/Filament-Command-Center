@@ -572,7 +572,7 @@ def test_audit_find_window_is_readable(page: Page, base_url: str, assert_contras
     expect(find.locator("[data-find-box]")).to_be_focused()
     assert_contrast(find)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(find, min_ratio=100))
-    for words in ("Find a spool", "A spool here with no label", "Type a name, colour, brand or number.", "Esc closes"):
+    for words in ("Find a spool", "A spool here with no label", "Type a name, color, brand or number.", "Esc closes"):
         assert words in scored, (words, scored)
     find.locator("[data-find-box]").fill("glow")
     expect(find.locator(".fcc-find-row")).to_have_count(len(SEARCH_ROWS))

@@ -117,8 +117,9 @@
             // directly (gross − tare) and report it via payload.derived_initial.
             allowUnknownInitial = false,
             // Group 55.3: a help key (help_texts.js) draws a ? beside the × that opens
-            // this window's help: the Quick-Weigh's 'quick-weigh'. The wizard's Weigh
-            // from Scale passes none (that help's words are the Quick-Weigh's).
+            // this window's help: the Quick-Weigh's 'quick-weigh', and the wizard's own
+            // 'wizard-weigh' for its Weigh from Scale (Group 73), which fills in the
+            // wizard's boxes and saves nothing.
             helpKey = '',
             onSubmit = null,
             onCancel = null,

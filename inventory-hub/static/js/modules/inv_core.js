@@ -683,9 +683,22 @@ window.fccCornerHelpHtml = (overlayId, what = 'question', place = ' fcc-help-cor
     return `<button type="button" class="fcc-help-btn${esc(place)}" data-fcc-help="${esc(key)}" `
         + `title="How this ${esc(what)} works (?)" aria-label="Help: how this ${esc(what)} works">?</button>`;
 };
-// The same for a window's own header (Group 73): a plain button, for the header to place just
-// before its ✕, Hide or Close.
-window.fccHeaderHelpHtml = (overlayId, what = 'window') => window.fccCornerHelpHtml(overlayId, what, '');
+// The same for a window's own header (Group 73): it goes just before the header's ✕, Hide or
+// Close, and takes the free space before it, so the two sit together at the header's end.
+window.fccHeaderHelpHtml = (overlayId, what = 'window') => window.fccCornerHelpHtml(overlayId, what, ' fcc-help-head');
+// Enter on a window's ?, for a window whose own Enter means something wherever the keyboard is
+// (a picker's "use this one"): opens the help and returns true. Ask it after the scan check: a
+// scan's Enter presses nothing.
+window.fccEnterOnHelp = (e) => {
+    const ae = document.activeElement;
+    const btn = ae && ae.closest ? ae.closest('[data-fcc-help]') : null;
+    if (!btn) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    clearScanBuffer();
+    btn.click();
+    return true;
+};
 
 window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', host = null,
                                ids = {}, onConfirm = null, onCancel = null,
@@ -702,9 +715,8 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const overlayId = ids.overlay || 'fcc-active-print-confirm-overlay';
     // Its ? button (Group 55.3): `help`, a help key ('' draws none), else the help
     // help_texts.js gives this overlay's id, so the ? shows where the ? key gives help:
-    // the move doors' two overlays and the Printer picker's toolhead question. Done's
-    // question has no help, so its markup is as it was. Top right, beside a title its
-    // padding keeps centred and clear of it.
+    // the move doors' two overlays, the Printer picker's toolhead question, an audit's
+    // Done. Top right, beside a title its padding keeps centered and clear of it.
     const helpKey = help != null ? String(help)
         : ((window.fccHelpKeyForOverlayId && window.fccHelpKeyForOverlayId(overlayId)) || '');
     const helpBtn = helpKey
@@ -4032,7 +4044,7 @@ window.showGlobalQrModal = (locId) => {
     const safeStr = String(locId).replace(/['"]/g, '');
     generateSafeQR('loc-qr-view-container', "LOC:" + safeStr, 200);
     const labelEl = document.getElementById('loc-qr-view-label');
-    if (labelEl) labelEl.innerText = "LOC:" + safeStr;
+    if (labelEl) labelEl.innerText = safeStr;      // the place's ID, never the code it is drawn from
     
     if (!modals.locQrViewModal) {
         const el = document.getElementById('locQrViewModal');

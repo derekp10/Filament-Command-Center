@@ -446,7 +446,7 @@ def test_find_opens_from_its_button_and_from_slash_with_the_box_focused(live, en
     two(env)
     begin(live, env)
     open_find(live)
-    assert "Type a name, colour, brand or number." in live.text_content(FIND_BODY)
+    assert "Type a name, color, brand or number." in live.text_content(FIND_BODY)
     assert live.evaluate("(s) => document.querySelector(s).closest('[data-overlay-mount]').dataset.overlayTier",
                          FIND_BOX) == "confirm"
     live.keyboard.press("Escape")                    # closes only Find
@@ -699,7 +699,7 @@ def test_a_search_that_matches_nothing_says_so_and_an_empty_box_shows_the_hint(l
     assert find_state(live) == "empty" and "No spool matches" in live.text_content(FIND_BODY)
     live.fill(FIND_BOX, "")
     live.wait_for_function("(s) => document.querySelector(s).dataset.findState === 'hint'", arg=FIND_BODY)
-    assert "Type a name, colour, brand or number." in live.text_content(FIND_BODY)
+    assert "Type a name, color, brand or number." in live.text_content(FIND_BODY)
 
 
 def test_each_row_says_where_fcc_has_it_and_what_the_audit_says_of_it(live, env):

@@ -2383,6 +2383,7 @@ window.wizardOpenWeightEntry = () => {
 
     window.WeightEntry.openModal({
         title: 'Weigh from Scale',
+        helpKey: 'wizard-weigh',
         spool: {
             id: wizardState.editSpoolId || '',
             initial_weight: initialKnown ? net : 0,

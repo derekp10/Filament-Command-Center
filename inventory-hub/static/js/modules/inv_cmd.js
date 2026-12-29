@@ -1016,10 +1016,10 @@ window.commitBulkMove = () => {
         const src = d.source_id ? `<b style="color:#0ff;">${_esc(d.source_id)}</b>` : '<span style="color:#888;">—</span>';
         const dst = d.dest_id ? `<b style="color:#0ff;">${_esc(d.dest_id)}</b>` : '<span style="color:#888;">—</span>';
         const prompt = stage === 'awaiting_source'
-            ? 'Scan the <b>SOURCE</b> location label.'
+            ? 'Scan the label of the place the spools <b>come from</b>.'
             : (stage === 'awaiting_dest'
-                ? 'Scan the <b>DESTINATION</b> location label.'
-                : 'Review below, then <b>Commit</b> (or scan CMD:DONE).');
+                ? 'Scan the label of the place they <b>go to</b>.'
+                : 'Review below, then press <b>🔀 Commit Move</b>, or scan the QR under it.');
 
         let previewHtml = `<div class="small" style="color:rgba(255,255,255,0.7);">${prompt}</div>`;
         if (p) {
@@ -1101,12 +1101,12 @@ window.commitBulkMove = () => {
                     <button id="fcc-bulkmove-commit" class="btn btn-success fw-bold w-100 mb-2"
                             ${canCommit ? '' : 'disabled'}>${commitLabel}</button>
                     <div id="fcc-bulkmove-qr-done" style="display:inline-block; background:#fff; padding:4px; border-radius:4px;"></div>
-                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Moves everything listed above</div>
+                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Moves the spools under Will move</div>
                 </div>
                 <div style="flex:1; text-align:center;">
                     <button id="fcc-bulkmove-cancel" class="btn btn-outline-danger fw-bold w-100 mb-2">❌ Cancel</button>
                     <div id="fcc-bulkmove-qr-cancel" style="display:inline-block; background:#fff; padding:4px; border-radius:4px;"></div>
-                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Bail without moving anything</div>
+                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Ends it: nothing moves</div>
                 </div>
             </div>`;
 
@@ -1190,8 +1190,9 @@ window.commitBulkMove = () => {
                         width:min(51.25rem,94vw); max-height:80vh; display:flex; flex-direction:column;">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <div style="font-weight:bold; font-size:1.15em; color:#7fe8ff;">🔀 Bulk Move</div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml('fcc-bulkmove-panel-overlay').replace('fcc-help-head', 'fcc-help-head me-2') : ''}
                     <button id="fcc-bulkmove-close" class="btn btn-sm btn-outline-light"
-                            title="Hide the panel — the bulk move stays armed. The BULK MOVE deck button brings it back. To bail out instead, use ❌ Cancel here or scan CMD:CANCEL.">Hide</button>
+                            title="Hide the panel: the bulk move stays armed, and the 🔀 pill brings it back. To stop it instead, press ❌ Cancel, or scan the QR under it.">Hide</button>
                 </div>
                 <div id="fcc-bulkmove-body" style="overflow-y:auto; flex:1 1 auto;">
                     <div class="small" style="color:rgba(255,255,255,0.7);">Loading…</div>
@@ -1586,11 +1587,13 @@ window.commitBulkMove = () => {
     // has had a spool in the box: Derek, "until the next find"), so a press of Needs a
     // label, or a scan of its QR, is answered by the server's "Nothing has been found yet"
     // / "No spool is selected". Its own id: #fcc-audit-last-found means a spool is in it.
+    // Before the audit has a place, each of those is refused: the place's label comes first.
     const _renderNoStrip = (data) => {
         const anyFound = (data.expected || []).some(r => r.found) || (data.rogue || []).length || (data.trail || []).length
             || (_selectedIn != null && _selectedIn === (data.audit_id != null ? data.audit_id : state.auditId));
         const words = anyFound ? 'Nothing is selected. The next spool you find shows here.'
-            : "Nothing found yet. Scan a spool's label, press its tile, or use 🔎 Find a spool.";
+            : (data.location_id ? "Nothing found yet. Scan a spool's label, press its tile, or use 🔎 Find a spool."
+                : "Nothing found yet. Scan the place's label first.");
         return `
             <div id="fcc-audit-last-none" class="fcc-audit-strip fcc-audit-strip-none">
                 <div class="fcc-audit-strip-title">Last found</div>
@@ -2102,9 +2105,10 @@ window.commitBulkMove = () => {
                     </div>
                     <div class="d-flex flex-wrap justify-content-end gap-2">
                         <button id="fcc-audit-panel-find" class="btn btn-sm btn-outline-info"
-                                title="A spool here with no label to scan: find it by its name, colour, brand or number, and pick it (/).">🔎 Find a spool</button>
+                                title="A spool here with no label to scan: find it by its name, color, brand or number, and pick it (/).">🔎 Find a spool</button>
                         <button id="fcc-audit-panel-loose" class="btn btn-sm btn-outline-info"
                                 title="Every spool filed at a room or a cart itself, with no more exact place. Read-only: it changes nothing in this audit.">🧺 Loose spools</button>
+                        ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml('fcc-audit-panel-overlay') : ''}
                         <button id="fcc-audit-panel-close" class="btn btn-sm btn-outline-light"
                                 title="Hide the panel: the audit keeps running, and scans still go to it. The 🕵️ audit pill brings it back.">Hide</button>
                     </div>
@@ -2428,7 +2432,11 @@ window.commitBulkMove = () => {
         });
         window.registerShortcut({
             id: 'audit-find', scope: 'Audit Panel', keys: ['/'],
-            description: 'Find a spool with no label to scan by its name, colour, brand or number, and pick it: it counts as found here.',
+            description: 'Find a spool with no label to scan by its name, color, brand or number, and pick it: found here, or an Extra when FCC has it somewhere else.',
+        });
+        window.registerShortcut({
+            id: 'audit-hide', scope: 'Audit Panel', keys: ['Esc'],
+            description: 'Hide the panel: the audit goes on, and the 🕵️ pill brings it back.',
         });
     }
 
@@ -2753,6 +2761,7 @@ window.commitBulkMove = () => {
             <div class="fcc-audit-report-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-audit-report-title">
                 <div class="fcc-audit-report-top">
                     <div id="fcc-audit-report-title">${_keepWhole(place ? `📝 Audit Report: ${place}` : '📝 Audit Report')}</div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(REPORT_ID) : ''}
                     <button type="button" id="fcc-audit-report-close" class="btn btn-sm btn-outline-light">Close</button>
                 </div>
                 <div class="fcc-audit-report-summary">${_escapeHtml(rep.summary || '')}</div>
@@ -2977,12 +2986,12 @@ window.promptPrusamentMatched = (res) => {
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     const filledHtml = filled.length
-        ? `<div class="text-success small mb-2">🌡️ Backfilled: ${filled.map(f => esc(LABELS[f] || f)).join(', ')}</div>`
-        : `<div class="text-muted small mb-2">Temps already current — nothing to backfill.</div>`;
+        ? `<div class="text-success small mb-2">🌡️ Filled in from Prusament's page: ${filled.map(f => esc(LABELS[f] || f)).join(', ')}</div>`
+        : `<div class="text-muted small mb-2">No blank temperatures to fill in.</div>`;
 
     const conflictHtml = conflicts.length ? `
         <div id="pm-temp-section" class="border border-warning rounded p-2 mb-2" style="background:#2a2a2a;">
-            <div class="text-warning small mb-1">⚠️ Prusament's current spec differs from your saved temps:</div>
+            <div class="text-warning small mb-1">⚠️ Prusament's page gives other temperatures than this filament's:</div>
             ${conflicts.map(c => `
                 <div class="d-flex justify-content-between small text-light">
                     <span>${esc(c.label || LABELS[c.field] || c.field)}</span>
@@ -3061,7 +3070,7 @@ window.promptPrusamentMatched = (res) => {
             ? `<button id="pm-update-weights" class="btn btn-sm btn-success w-100 mt-2">📦 Update spool weights</button>` : '';
         weightHtml = `
             <div id="pm-weight-section" class="border border-success rounded p-2 mb-2" style="background:#2a2a2a;">
-                <div class="text-success small mb-1">📦 Prusament's spec differs from this spool's weights:</div>
+                <div class="text-success small mb-1">📦 Prusament's weights for this spool differ from FCC's:</div>
                 ${rowLines}
                 ${remLine}
                 ${keepHtml}
@@ -3073,8 +3082,9 @@ window.promptPrusamentMatched = (res) => {
 
     if (editingThis && (conflicts.length || (sw && sw.rows && sw.rows.length))) showToast(heldWords, 'warning', 7000);
     const content = `
-        <div class="p-3" style="max-width:26.25rem; background:#1e1e1e; color:#fff; border:1px solid #444; border-radius:8px;">
-            <h6 class="text-info mb-1">🎯 Matched Prusament spool</h6>
+        <div class="p-3" style="position:relative; max-width:26.25rem; background:#1e1e1e; color:#fff; border:1px solid #444; border-radius:8px;">
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-prusament-matched-overlay', 'window') : ''}
+            <h6 class="text-info mb-1" style="padding-right:2rem;">🎯 Matched Prusament spool</h6>
             <div class="mb-2"><strong>${esc(name)}</strong> <span class="text-muted">— Spool #${esc(sid)}</span></div>
             ${filledHtml}
             ${conflictHtml}
@@ -4240,7 +4250,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // legacy id. Prompt the user to disambiguate. "Use selected"
                 // re-routes through processScan with explicit ID:NNN so the
                 // normal spool path runs (buffer add, etc.).
-                // "Print new label" is handled inside the picker module.
+                // "Queue a new label" is handled inside the picker module.
                 // Group 61: with the pick's own source. A pick from the list
                 // is no label scan ('keyboard'): sent as 'barcode', it marked
                 // the spool's label as printed and verified, and the spool
@@ -4264,7 +4274,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 } else {
                     // Fallback: log and bail rather than silently auto-pick.
                     console.warn("[inv_cmd] showLegacySpoolPicker missing; ambiguous scan dropped");
-                    showToast(`Multiple spools share legacy ID ${res.legacy_id} — open Backlog to print fresh labels`, "warning", 6000);
+                    showToast(`Several spools share the old label ${res.legacy_id}: print new labels from 🏷️ Label Backlog.`, "warning", 7000);
                 }
             } else if (res.type === 'filament') {
                 // L128 follow-up (2026-05-15): see spool branch — reverted

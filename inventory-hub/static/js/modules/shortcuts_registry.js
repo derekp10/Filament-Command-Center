@@ -654,7 +654,33 @@
     window.registerShortcut({
         id: 'force-loc-arrows', scope: 'Force Location',
         keys: ['↑', '↓'],
-        description: 'Navigate matching locations; Enter selects, Esc prompts before closing.'
+        description: 'Pick a place in the list. Then Tab to Force Move, and Enter. Esc asks before it closes.'
+    });
+    // Group 73: the pickers whose keys were on no list.
+    window.registerShortcut({
+        id: 'parent-picker-arrows', scope: 'Parent Picker',
+        keys: ['↑', '↓'],
+        description: 'Move through the places. Wraps at the ends.'
+    });
+    window.registerShortcut({
+        id: 'parent-picker-enter', scope: 'Parent Picker',
+        keys: ['Enter'],
+        description: 'Take the highlighted place as the parent, or press the button that has the keyboard.'
+    });
+    window.registerShortcut({
+        id: 'parent-picker-escape', scope: 'Parent Picker',
+        keys: ['Esc'],
+        description: 'Close the picker; the parent stays as it was.'
+    });
+    window.registerShortcut({
+        id: 'old-label-enter', scope: 'Old Label Picker',
+        keys: ['Enter'],
+        description: '✓ Use selected, or the button that has the keyboard.'
+    });
+    window.registerShortcut({
+        id: 'old-label-escape', scope: 'Old Label Picker',
+        keys: ['Esc'],
+        description: 'Cancel; the scan does nothing.'
     });
     window.registerShortcut({
         id: 'weigh-entry-arrows', scope: 'Weigh window',
@@ -664,7 +690,7 @@
     window.registerShortcut({
         id: 'weigh-entry-enter', scope: 'Weigh window',
         keys: ['Enter'],
-        description: 'Save the weight update.'
+        description: 'Press Save Update, or the button that has the keyboard.'
     });
     window.registerShortcut({
         id: 'weigh-entry-escape', scope: 'Weigh window',

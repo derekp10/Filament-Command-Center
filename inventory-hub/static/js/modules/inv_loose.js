@@ -114,6 +114,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         return `<div class="fcc-loose-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-loose-title" tabindex="-1">
             <div class="fcc-loose-head">
                 <div class="fcc-loose-title" id="fcc-loose-title">🧺 Loose spools</div>
+                ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(OVERLAY_ID, 'list') : ''}
                 <button type="button" class="fcc-loose-close" data-loose-close aria-label="Close">✕</button>
             </div>
             <div class="fcc-loose-sub" data-loose-sub>${esc(WHAT)}</div>
