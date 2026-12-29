@@ -51,6 +51,33 @@ def test_grams_taken_off_a_row_are_said_beside_the_card_for_the_rest(printing, m
     assert p.rest["unresolved_usage"] == {"4": 25.08} and _said(p, UNCHARGED) == [54.2]
 
 
+def _uncharged_line(p):
+    (line,) = [_shown(line) for _c, line, _h in p.log if "wasn't charged to any spool" in line]
+    return line
+
+
+@pytest.mark.parametrize("typed, words", [
+    ({243: 0}, "75.32g of '/usb/BRACKET.BGC' wasn't charged to any spool: 75.32 g on T6 · RCOI-7 left off "
+               "#243 Acme PETG (Black)'s row — weigh it to true up."),
+    ({243: 0, 231: 0}, "97.22g of '/usb/BRACKET.BGC' wasn't charged to any spool: 75.32 g on T6 · RCOI-7 left off "
+                       "#243 Acme PETG (Black)'s row; and 21.9 g more on T7 · RCOI-8 left off #231 Acme PETG (Gray)'s row "
+                       "— weigh them to true up."),
+    ({243: 0, 231: 30.0}, "67.22g of '/usb/BRACKET.BGC' wasn't charged to any spool: 75.32 g on T6 · RCOI-7 left off "
+                          "#243 Acme PETG (Black)'s row; but 8.1 g more than the card showed were typed for "
+                          "#231 Acme PETG (Gray)'s row on T7 · RCOI-8 — weigh them to true up."),
+])
+def test_a_row_cleared_at_a_second_apply_is_named(printing, monkeypatch, typed, words):
+    """The line said "weigh the spools to true up" and named neither the toolhead nor the spool, though FCC knew both."""
+    p = printing
+    _end(p.at("14:50"), "STOPPED")
+    _failing(monkeypatch, 243, 231)
+    assert _post(p.at("15:10"))["errors"]
+    _failing(monkeypatch)
+    p.log.clear()
+    _post(p.at("15:12"), typed=typed)
+    assert p.card is None and _uncharged_line(p).endswith(words), _uncharged_line(p)
+
+
 def test_what_a_spool_couldnt_take_at_a_write_that_failed_is_asked_about(printing, monkeypatch):
     printing.spool(229)["used_weight"] = 990.0
     p = _waiting(printing, monkeypatch, "a write failed", 229)

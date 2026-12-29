@@ -6966,8 +6966,7 @@ def _set_grams_left(rec, charges):
 def _lines_left_unplaced(rec, kind, charges):
     """What this Apply's picks leave on lines that are no longer on the review once
     it commits, as the ledger counts it: ({line(str): grams not placed},
-    {line(str): grams typed beyond the line}, {line(str): [the spools picked for
-    it, in order]}).
+    {line(str): [the spools picked for it, in order]}, for the lines typed short or over).
 
     The lines the ledger counts this way: every line of a no_spool card (its whole
     usage is the Apply's ask, so a line's grams no pick placed are its shortfall);
@@ -6975,8 +6974,8 @@ def _lines_left_unplaced(rec, kind, charges):
     an earlier Apply fixed (`requested_total` on the record: a retry after a failed
     write, a card kept with grams left), every line a pick names. Where the ask is
     fixed (a no_spool card, or such a review) the ledger's shortfall is a total, so
-    grams typed beyond one line make up for another's (round 2's review): they are
-    returned too. A plain line picked on any other card is charged what its pick
+    grams typed beyond one line make up for another's (round 2's review; _count_apply
+    has them). A plain line picked on any other card is charged what its pick
     says (the person's nudge, as a row's is), and a line nobody picked stays in
     `unresolved_usage` and is read there. For the log line only: the ledger's
     figures come from _set_grams_left and requested_total."""
@@ -7002,7 +7001,7 @@ def _lines_left_unplaced(rec, kind, charges):
         sets = rec.get("unresolved_sets") if isinstance(rec.get("unresolved_sets"), dict) else {}
         un = rec.get("unresolved_usage") if isinstance(rec.get("unresolved_usage"), dict) else {}
         lines = {k: v for k, v in un.items() if str(k) in placed and (fixed or str(k) in sets)}
-    under, over = {}, {}
+    under, over = {}, set()
     for line, g in lines.items():
         try:
             d = float(g) - placed.get(str(line), 0.0)
@@ -7011,8 +7010,8 @@ def _lines_left_unplaced(rec, kind, charges):
         if d > 0.005:
             under[str(line)] = round(d, 2)
         elif d < -0.005 and fixed:
-            over[str(line)] = round(-d, 2)
-    return under, over, {k: v for k, v in picked.items() if k in under or k in over}
+            over.add(str(line))
+    return under, {k: v for k, v in picked.items() if k in under or k in over}
 
 
 def _row_own(row):
@@ -7318,7 +7317,9 @@ def _say_uncharged(printer, rec, shortfall, residue_card=None, clamped=0.0):
         said = round(max(0.0, float(clamped or 0) - on_card), 2)
     except Exception as e:
         state.logger.debug(f"uncharged heads unnamed for {printer}: {e}")
-        parts = []
+        parts, row_short = [], []
+    if not parts:       # the first row left off leads the line then
+        parts, row_short = [w.replace(" g more on ", " g on ", 1) for w in row_short[:1]], row_short[1:]
     if not parts:
         state.add_log_entry(plain, "WARNING", "ffaa00")
         return
@@ -8211,7 +8212,7 @@ def api_cancel_deduct_confirm():
         # review now, kept on it so the line that names them still can after a
         # failed write's retry (_say_uncharged). Round 2's review: as the ledger
         # counts it, with the spools picked (_count_apply has what was typed beyond a line).
-        left_lines, _over, picked_for = _lines_left_unplaced(rec, kind, charges)
+        left_lines, picked_for = _lines_left_unplaced(rec, kind, charges)
         if kind == "shortfall":
             # Group 64 fix review 2 (CS3 / CX1): a pick an earlier Apply held stays on the
             # card as a row marked weighed. One no pick of this Apply names (left at its
