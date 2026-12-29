@@ -761,6 +761,17 @@ def test_the_right_spool_after_a_wrong_one_the_prompts_read_has(scanned_early, e
     assert scanned_early.swaps == ([(0, 42, 300, 0.42, answer)] if answer == "came_off" else [])
 
 
+def test_the_move_that_closes_a_label_read_as_it_prints_is_no_stop_of_that_one(printing):
+    """#300 went on by Spoolman's own page, so the next move is no slip put right, a minute after #229's label though it is."""
+    printing.load(0, 229)
+    printing.ahead += 1
+    printing.heads[0] = 300
+    printing.load(0, 88)
+    printing.tick("PRINTING", 0.42)
+    assert printing.swaps == [(0, 42, 229, 0.40, None), (0, 300, 88, 0.40, None)] and not printing.open
+    assert [ev["unplaced"] for ev in printing.latch["swap_log"]] == ["printing", "printing"]
+
+
 def test_a_spool_no_move_of_fccs_put_there_is_taken_from_the_prompts_read(printing):
     """Changed on Spoolman's page while it printed: only that read knows what fed the print then."""
     printing.heads[0] = 300

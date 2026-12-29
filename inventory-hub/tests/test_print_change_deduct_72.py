@@ -637,6 +637,36 @@ def test_one_weighed_at_that_stop_after_the_answer_is_charged_only_the_rest(told
         "print, so the scale already counted them."]
 
 
+@pytest.mark.parametrize("weighed", ["13:07:30", "13:08"], ids=["before it is undone", "after"])
+def test_a_wrong_label_undone_meanwhile_leaves_that_weighing_known(told_first, weighed):
+    """#300's label is read onto RCOI-5 by mistake at 13:07:20, and undone at 13:07:40."""
+    p = told_first
+    wrong = p.at("13:07:20").load(300)
+    if weighed < "13:07:40":
+        p.at(weighed).weigh(229, 959.92)
+    p.at("13:07:40").put(300, "CR-CT-2-R1")
+    p.put(229, "RCOI-5")
+    assert print_monitor.take_back_head_change(INDX, JOB, wrong["key"]) == "dropped"
+    if weighed > "13:07:40":
+        p.at(weighed).weigh(229, 959.92)
+    p.at("13:09").tick("PRINTING", 0.42)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (962.2, 94.28, None, None), p.card
+
+
+def test_that_weighing_is_no_other_spools(told_first):
+    """#243 took #229's place on Spoolman's own page, at the next stop. A label read after that, and undone, says nothing of #229."""
+    p = told_first.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.put(229, "CR-CT-2-R1")
+    p.put(243, "RCOI-5")
+    p.at("13:42").tick("PRINTING", 0.70).at("13:43")
+    wrong = p.load(300)
+    assert wrong["from_sid"] == 243 and print_monitor.take_back_head_change(INDX, JOB, wrong["key"]) == "dropped"
+    known = print_monitor._PRINT_TRACKER[INDX]["answered_heads"]["4"]
+    assert known["sid"] == 243 and "if_weighed" not in known
+
+
 @pytest.mark.parametrize("printer", ["stands", "prints"])
 def test_one_weighed_later_in_the_print(told_first, printer):
     """At a stop FCC saw, the scale counted what it had printed by then; else it asks."""

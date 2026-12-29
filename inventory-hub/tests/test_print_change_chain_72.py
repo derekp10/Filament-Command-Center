@@ -208,6 +208,27 @@ def test_an_undone_scan_over_an_open_change_leaves_that_one_to_the_review(desk, 
     assert {r["sid"]: r["grams"] for r in p.card["spools"] if r["position"] == 4} == {42: 56.36, 229: 27.92}
 
 
+@pytest.mark.parametrize("undone", ["13:08:50", "13:12", "13:41", "13:46"],
+                         ids=["at the stop", "once it went on", "at the next stop", "after that one"])
+def test_an_undone_answer_gives_the_one_before_its_place_back(desk, undone):
+    """#229 goes on at the run-out, answered. #42's label is read there by mistake, and answered that FCC had it wrong.
+    Undone once the print had gone on, #229's change came back as one made while it still stood, and the next stop
+    took it for its own: #42 was charged up to 70%, with no card."""
+    p = desk.p
+    desk.answer(desk.scan(229), "came_off")
+    p.at("13:08:30")
+    desk.answer(desk.scan(42), "out_of_date")
+    for clock, printer, reached in (("13:08:50", "ATTENTION", 0.42), ("13:12", "PRINTING", 0.42),
+                                    ("13:41", "PAUSED", 0.70), ("13:46", "PRINTING", 0.70)):
+        p.at(clock).tick(printer, reached)
+        if clock == undone:
+            asked = desk.post("/api/undo")
+            assert desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"],
+                             confirmed_toolheads=["RCOI-5"])["success"] and at(p)[1] == "RCOI-5"
+    desk.finish()
+    assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None), p.card
+
+
 def test_fcc_restarted_after_the_answer_still_charges_both(desk):
     p = desk.p
     desk.answer(desk.scan(229), "came_off")
