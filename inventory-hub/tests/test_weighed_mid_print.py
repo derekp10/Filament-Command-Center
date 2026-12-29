@@ -655,18 +655,20 @@ def _pick(p, sid, *lines):
 
 
 def _post(p, lines=None, typed=None):
-    """Apply the card that asks: its rows as filled in, or `typed` {sid: grams} (0 isn't sent, as from the
-    page), and `lines` {line: {sid: grams}} picked by hand."""
+    """Apply the card that asks as the page does: its rows as filled in, or `typed` {sid: grams} (0 isn't sent), and `lines`
+    {line: {sid: grams}} picked by hand. With no line picked the page sends `updates`, no `charges`."""
     card = p.card or p.rest
     left = (card["usage_map"] if card.get("kind") == "no_spool" else card.get("unresolved_usage")) or {}
     charges = [{"row": r["sid"], "sid": r["sid"], "position": r["position"],
                 "grams": (typed or {}).get(r["sid"], r.get("prefill", r["grams"]))} for r in card["spools"]]
     charges += [{"row": None, "sid": sid, "position": int(pos), "grams": g}
                 for pos, who in (lines or {}).items() for sid, g in who.items()]
+    charges = [c for c in charges if c["grams"]]
     return app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
         "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "set_totals": left,
         "set_ack": {pos: sum(who.values()) for pos, who in (lines or {}).items()},
-        "charges": [c for c in charges if c["grams"]]}).get_json()
+        **({"charges": charges} if lines or not charges and card.get("kind") == "shortfall"
+           else {"updates": {str(c["sid"]): c["grams"] for c in charges}})}).get_json()
 
 
 def _end(p, end):
@@ -856,7 +858,7 @@ def test_a_waiting_card_that_is_discarded_still_asks_about_the_rest(printing, mo
     assert (p.ledger["grams"], p.ledger["dismissed"], p.ledger["shortfall"]) == (102.22, True, 25.08)
     first, second = [_shown(m) for _c, m, _h in p.log]
     assert first == (f"🚫 Dismissed cancel-deduct review for {INDX} (job {JOB}): nothing more was deducted. An earlier "
-                     "Apply had charged 102.22g.")
+                     "Apply had charged 102.22g; 54.20g of the print stay uncharged.")
     assert second == (f"⚠️ {INDX}: 25.08g of '{FILE}' couldn't be charged to the spool(s) picked (#42 Acme PETG "
                       "(White)'s record hit 0 g on RCOI-5) — pick another in 🛑 Review, or Discard.")
 

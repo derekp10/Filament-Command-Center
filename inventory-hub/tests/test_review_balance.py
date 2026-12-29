@@ -24,6 +24,7 @@ from test_weighed_mid_print import _apply, _end, _post, _shown, _waiting, printi
 
 MAIN, REST = str(JOB), f"{JOB}#shortfall"
 LEFT, UNCHARGED = r": left (\d+\.\d+)g of ", r": (\d+\.\d+)g of .* wasn't charged to any spool"
+STAYS = r"(\d+\.\d+)g of (?:the print|'.*') stay uncharged\.$"
 
 
 def _said(p, words):
@@ -414,10 +415,26 @@ def test_and_at_once_when_that_row_waits_on_another_spool(printing, monkeypatch)
     assert (_said(p, LEFT), _said(p, UNCHARGED)) == ([], [])
 
 
+# -- what a card that waits shows --------------------------------------------
+@WAITS
+def test_a_row_that_waits_shows_what_its_spool_has_now(printing, monkeypatch, why):
+    """#243 is weighed again at 870 g, or 20 g are typed for it and its write fails. The card drawn again still said that it had
+    900 g, and that Apply would leave it 824.7."""
+    p = _end(printing.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    assert [(r["remaining_before"], r["remaining_after"]) for r in p.card["spools"] if r["sid"] == 243] == [(900.0, 824.7)]
+    if why == "held":
+        p.at("15:05").weigh(243, 870.0)
+    else:
+        _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"), typed={243: 20.0})["errors"]
+    has = 870.0 if why == "held" else 900.0
+    assert [(r["remaining_before"], r["remaining_after"]) for r in p.card["spools"]] == [(has, has - 20.0)]
+
+
 # -- what a Discard leaves ---------------------------------------------------
-def _discard(p):
+def _discard(p, job=MAIN):
     return app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={
-        "printer_name": INDX, "job_id": MAIN}).get_json()
+        "printer_name": INDX, "job_id": job}).get_json()
 
 
 def test_a_spool_that_has_filament_left_isnt_said_to_have_hit_0_g(printing, monkeypatch):
@@ -441,8 +458,41 @@ def test_and_with_no_other_spool_on_that_toolhead(printing, monkeypatch):
     assert "'s record had too little left on RCOI-7) — pick another" in _shown(p.log[-1][1])
 
 
+@pytest.mark.parametrize("left", ["of a toolhead's spools", "off a row", "a line"])
+def test_a_discard_says_all_that_stays_uncharged(printing, monkeypatch, left):
+    """What an earlier Apply left is on no line of the card any more, and the log said nothing of it."""
+    p = printing
+    if left == "of a toolhead's spools":                # 10 of RCOI-5's 84.28 g, and #229's 34.28, whose write failed
+        p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229, answer="not_sure")
+        p.at("13:14").tick("PRINTING", 0.42).at("14:50").put(229, "CR-CT-2-R1")
+        _end(p, "FINISHED")
+        _failing(monkeypatch, 229)
+        assert _post(p.at("15:10"), {"4": {42: 40.0, 229: 34.28}})["errors"]
+        charged, uncharged = 137.22, 44.28
+    elif left == "off a row":                           # #231's 21.9 g at the second Apply, and #243's 75.32
+        _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+        _failing(monkeypatch, 243, 231)
+        assert _post(p.at("15:10"))["errors"]
+        _failing(monkeypatch, 243)
+        assert _post(p.at("15:12"), typed={231: 0})["errors"]
+        charged, uncharged = 84.28, 97.22
+    else:                                               # every toolhead empty at the end: RCOI-8's 21.9 g, #243's 75.32
+        p.at("14:50")
+        for sid in (42, 243, 231):
+            p.put(sid, "CR-CT-2-R1")
+        _end(p, "STOPPED")
+        _failing(monkeypatch, 243)
+        assert _post(p.at("15:10"), {"4": {42: 84.28}, "6": {243: 75.32}})["errors"]
+        charged, uncharged = 84.28, 97.22
+    _failing(monkeypatch)
+    p.log.clear()
+    _discard(p.at("15:14"))
+    assert (p.card, p.rest, len(p.log)) == (None, None, 1)
+    assert _shown(p.log[0][1]).endswith(f"An earlier Apply had charged {charged:.2f}g; {uncharged:.2f}g of the print stay uncharged.")
+
+
 def test_a_small_rest_is_said_at_a_discard(printing, monkeypatch):
-    """Under 1 g opens no card."""
+    """Under 1 g opens no card. (With the 75.32 g of #243, whose write failed.)"""
     p = printing
     p.spool(42)["used_weight"] = 916.32
     _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
@@ -451,7 +501,7 @@ def test_a_small_rest_is_said_at_a_discard(printing, monkeypatch):
     p.log.clear()
     _discard(p.at("15:12"))
     assert p.rest is None
-    assert _shown(p.log[-1][1]).endswith("An earlier Apply had charged 105.58g, and 0.60g its spools couldn't take stay uncharged.")
+    assert _shown(p.log[-1][1]).endswith("An earlier Apply had charged 105.58g; 75.92g of the print stay uncharged.")
 
 
 # -- any order of steps ------------------------------------------------------
@@ -528,12 +578,12 @@ def _step(p, r, card, last, how):
     body = {"printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "set_totals": _lines(card),
             "set_ack": {str(c["position"]): c["grams"] for c in picks}}
     charges = [c for c in rows + picks if c["grams"]]
-    if charges:
+    if any(c["row"] != c["sid"] for c in rows + picks):         # a line picked, or a row's spool changed
         body["charges"] = charges
-    elif card.get("kind") == "shortfall":
+    elif not charges and card.get("kind") == "shortfall":
         body.update(charges=[], settle_held=True)
     else:
-        body["updates"] = {}
+        body["updates"] = {str(c["row"]): c["grams"] for c in charges}
     out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json=body).get_json()
     if out.get("msg"):
         return 0.0, 0.0, 0.0, 0.0       # refused: the card is as it was
@@ -580,7 +630,13 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             _failing(monkeypatch)
         before = copy.deepcopy(cards())
         card = r.choice(before)
-        charged, least, most, over = _step(p, r, card, n > 8, how)
+        if n and r.random() < 0.12:
+            _discard(p, card["job_id"])
+            # One that nothing was charged from is dropped as it stands: "no weight deducted".
+            fresh = card["job_id"] == MAIN and not card.get("applied_g")
+            charged, least, most, over = _missing(card) if fresh else sum(_said(p, STAYS)), 0.0, 0.0, 0.0
+        else:
+            charged, least, most, over = _step(p, r, card, n > 8, how)
         done = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED))
         found, spare = found + done, spare + over
         more = done + sum(map(_missing, cards())) - sum(map(_missing, before))

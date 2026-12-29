@@ -8259,6 +8259,7 @@ def api_cancel_deduct_confirm():
     attempts = {}
     # Group 64 full review: {sid: its new Decision 1 mark} for a row held at this Apply.
     held_rows = {}
+    has_left = {}           # {sid: the grams on its record now}, for a row that waits
     names = dict(rec.get("spool_names") or {})      # the card's, and each spool picked by its number
     eps = _WRITE_EPS
     for sid_raw, grams_raw in updates.items():
@@ -8286,6 +8287,8 @@ def api_cancel_deduct_confirm():
             # burned the ledger. An unknown capacity isn't clamped (the apply loop's
             # rule).
             capacity = spoolman_api.effective_initial_weight(spool)
+            if capacity is not None:
+                has_left[sid] = round(max(0.0, capacity - used), 1)
             # 43.5 — name the printer and the head the reviewed row was charged for.
             th = str(rec_rows[sid].get('toolhead') or '').upper()
             where = f"{printer} {th}" if th else str(printer)
@@ -8487,6 +8490,9 @@ def api_cancel_deduct_confirm():
                         row['grams'] = round(asked[sid_], 2)
                 row.pop("taken_off", None)
                 row.update(counted["waits"].get(sid_) or {})
+                if sid_ in has_left:
+                    row.update(remaining_before=has_left[sid_],
+                               remaining_after=round(max(0.0, has_left[sid_] - float(row.get("grams") or 0)), 1))
                 retry_rows.append(row)
             # Group 64 fix review 3 (TS3 / TS5) and 4 (US1 / US3 / US6): a weighed row this
             # Apply left at its 0 g was dropped with the retry card and never named. On a
@@ -8949,26 +8955,29 @@ def api_cancel_deduct_dismiss():
         return jsonify({"status": "already_handled"})
     # A retried or kept card may already have charged part of the job (43.2):
     # the entry records that, not 0.
-    before, card, small = round(float(rec.get('applied_g') or 0), 2), None, ""
+    before, card = round(float(rec.get('applied_g') or 0), 2), None
     if rec.get("kind") != "shortfall" and not print_deduct_ledger._is_blank_job(job_id):
-        rest, drained = _carried_rest(rec)
-        card = _open_rest_card(printer, job_id, rec, rest, drained)
-        if card is None and sum(rest.values()) > 0.05:
-            small = f", and {sum(rest.values()):.2f}g its spools couldn't take stay uncharged"
+        card = _open_rest_card(printer, job_id, rec, *_carried_rest(rec))
+    # All that was asked for and charged to nobody, but for the new card's grams and those left on purpose: an earlier Apply
+    # may have left some that are on no line of the card any more.
+    stays = round(float(rec.get("requested_total") or 0) - before - float(rec.get("weighed_left_g") or 0)
+                  - (card["total_grams"] if card else 0.0), 2)
     print_deduct_ledger.record_deduct(
         printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
         grams=before, dismissed=True, **_given(shortfall=card and card["total_grams"]))
     if rec.get("kind") == "shortfall":
         state.add_log_entry(
             f"🚫 Dismissed the uncharged-grams review for {printer} (job {rec.get('shortfall_of')}): "
-            f"{float(rec.get('total_grams') or 0):.2f}g of '{_esc(rec.get('filename'))}' stay uncharged.",
+            f"{float(rec.get('total_grams') or 0) if rec.get('requested_total') is None else max(0.0, stays):.2f}g "
+            f"of '{_esc(rec.get('filename'))}' stay uncharged.",
             "INFO")
     else:
         state.add_log_entry(
             f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}) — "
             f"no weight deducted." if before <= 0 else
             f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}): nothing more was deducted. An "
-            f"earlier Apply had charged {before:.2f}g{small}.", "INFO")
+            f"earlier Apply had charged {before:.2f}g{f'; {stays:.2f}g of the print stay uncharged' if stays > 0.05 else ''}.",
+            "INFO")
         if card:
             _say_rest_card(printer, rec, card)
     return jsonify({"status": "dismissed", **_given(
