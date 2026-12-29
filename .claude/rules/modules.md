@@ -55,7 +55,7 @@ Vendor CRUD (one manufacturer per name, and a vendor list FCC couldn't read answ
 
 | `routes_bindings.py` |
 
-Dryer-box bindings/slot-order, printer state/map/creds, Quick-Swap, machine toolhead_slots.
+Dryer-box bindings/slot-order, printer state/map/creds, Quick-Swap, machine toolhead_slots, and `POST /api/print_change` (Group 72: a person's answer about a spool changed mid-print; it writes only the running print's own record, `print_monitor.answer_head_change`, and a 409 says in words why nothing was recorded).
 
 ## routes_config_attrs.py
 

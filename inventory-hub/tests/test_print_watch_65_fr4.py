@@ -191,7 +191,7 @@ def test_a_run_out_spool_weighed_before_fcc_saw_the_park_is_marked_unsure(logs, 
     assert row is not None, rev
     mark = row.get("weighed") or {}
     assert mark.get("unseen") and mark.get("known_order") is False, row
-    assert "before it first saw this print, at its park" in mark.get("words", ""), mark
+    assert "before it saw this print stopped (at " in mark.get("words", ""), mark
     assert row.get("prefill") == row.get("grams"), row          # its grams filled in, marked
 
 

@@ -1759,18 +1759,24 @@ const _inWeighLine = (run) => {
 // The weigh-out list's waits before a question takes the focus (Group 63.8; the
 // review's K11 / K12 / K13): a scan being answered (`opts.settle`, a promise;
 // `opts.scanPending()`), a reading being typed (`opts.waitWhile()`, checked every
-// 250 ms), until all are clear at once. With none of them, at once.
+// 250 ms), until all are clear at once. With none of them, at once. And FCC's question about
+// a spool changed mid-print (window.fccPrintChangeWaits, Group 72): a question opened behind it
+// took the next scan unseen. The press that answered it never answers the one after it.
 const _weighPause = async (opts) => {
     const settle = opts && typeof opts.settle === 'function' ? opts.settle : null;
     const waitWhile = opts && typeof opts.waitWhile === 'function' ? opts.waitWhile : null;
     const pending = opts && typeof opts.scanPending === 'function' ? opts.scanPending : null;
+    const midPrint = () => typeof window.fccPrintChangeWaits === 'function' && window.fccPrintChangeWaits();
+    let behind = false;
     for (;;) {
         if (settle) await settle();
-        if (waitWhile) {
-            while (waitWhile()) await new Promise((r) => setTimeout(r, 250));
+        while (midPrint() || (waitWhile && waitWhile())) {
+            behind = behind || midPrint();
+            await new Promise((r) => setTimeout(r, 250));
         }
-        if (!(pending && pending()) && !(waitWhile && waitWhile())) return;
+        if (!(pending && pending()) && !(waitWhile && waitWhile()) && !midPrint()) break;
     }
+    if (behind) _weighAnsweredAt = Date.now();
 };
 
 // --- WHERE A REFILLED SPOOL GOES (Group 63.1) ---

@@ -32,6 +32,7 @@ and C), every test here fails; the failure lines are in each test's comment.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from unittest.mock import patch
 
@@ -313,7 +314,7 @@ def test_a_change_with_no_swap_recorded_is_a_set_with_nothing_pre_filled(logs, e
         "changed: split the 84.28 g between them, or put it all on one.")
     # Each spool of the set as Spoolman has it, for the card.
     first = rec["unresolved_sets"]["4"][0]
-    assert first["display"] == "#s" and first["remaining"] == pytest.approx(300.0)
+    assert first["display"] == "#42 Test PLA" and first["remaining"] == pytest.approx(300.0)
     assert (42, "start") in _offered(rec, 4)
     assert p.sm.patches == []
 
@@ -564,7 +565,9 @@ def test_a_spool_weighed_outside_its_time_off_the_head_is_no_weighing_while_off(
     """FX5's other side (passes on c1ee3e0 by design): a weighing before the swap that
     took #42 off is no reading of what it printed before that swap, and one after it
     went back on (its used weight unchanged at the print's end) isn't one made while
-    it was off: the row is filled in whole, as a spool weighed at no such moment is."""
+    it was off: the row is filled in whole, as a spool weighed at no such moment is.
+    Since Group 72 the second says so, and leaves out what it printed before it came off: the
+    scale counted those grams, and a part of the others."""
     import time as _t
     import weigh_stamps
     with Indx() as p, _measured(USAGE, {0.5: {4: 40.0, 6: 30.0, 7: 9.0}, 0.7: {4: 60.0, 6: 45.0, 7: 13.0}}):
@@ -585,7 +588,15 @@ def test_a_spool_weighed_outside_its_time_off_the_head_is_no_weighing_while_off(
         _tick("PRINTING", _job(0.90))
         _tick("STOPPED")
     row = next(r for r in _rec()["spools"] if r["sid"] == 42)
-    assert "weighed" not in row and row["grams"] == pytest.approx(64.28), row
+    assert row["grams"] == pytest.approx(64.28)
+    mark = row.get("weighed")
+    if weighed_at == -250:
+        assert mark is None and row.get("prefill", row["grams"]) == row["grams"], row
+    else:
+        assert mark["during"] and not mark["known_order"] and row["prefill"] == pytest.approx(24.28), row
+        assert re.fullmatch(r"#42 was weighed on the Quick-Weigh at \d\d:\d\d, after it went back on RCOI-5: the "
+                            r"scale counted the 40\.00 g it had printed by \d\d:\d\d, and FCC can't tell how much of "
+                            r"the other 24\.28 g, which are filled in", mark["words"]), row
 
 
 def _moved_off_and_back(p, weigh_when):

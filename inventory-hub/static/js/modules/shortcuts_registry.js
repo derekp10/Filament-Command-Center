@@ -772,7 +772,7 @@
     window.registerShortcut({
         id: 'scan-cmd-store', scope: 'Scan Commands',
         keys: ['CMD:STORE:<id>'],
-        description: '"Just store it" on the load question on screen (scan its own QR): the spool goes in the slot and the toolhead is left alone.'
+        description: '"Just store it" on the load question on screen (scan its own QR): the spool goes in the slot and the toolhead is left alone. On the question about a spool changed mid-print, "FCC had it wrong".'
     });
 
     // Group 40.3 — the load question ("Load #57 onto XL-1?"), asked when a box
@@ -792,6 +792,22 @@
         id: 'load-question-cancel', scope: 'Load / Store Question',
         keys: ['Esc'],
         description: 'Cancel: nothing moves, and the QR under Cancel does the same. The question holds off other scans until it is answered, and so does the shorter Continue Anyway question.'
+    });
+    // Group 72: the question about a spool changed on a toolhead in the middle of a print.
+    window.registerShortcut({
+        id: 'print-change-enter', scope: 'Mid-Print Change Question',
+        keys: ['Enter'],
+        description: 'The highlighted answer. The question opens on Not sure, which leaves the change for the print\'s review.'
+    });
+    window.registerShortcut({
+        id: 'print-change-move', scope: 'Mid-Print Change Question',
+        keys: ['←', '→', 'Tab'],
+        description: 'Move between the three answers.'
+    });
+    window.registerShortcut({
+        id: 'print-change-not-sure', scope: 'Mid-Print Change Question',
+        keys: ['Esc'],
+        description: 'Not sure: the print\'s review asks when the print ends, and the QR under Not sure does the same. The question holds off other scans until it is answered.'
     });
     window.registerShortcut({
         id: 'scan-cmd-slot', scope: 'Scan Commands',

@@ -10,7 +10,7 @@ What a card shows and holds, its Apply, sets of spools, a card worked out again.
 
 ## Held rows, a card's revision, what a card says
 
-**The full review's second chunk (2026-11-22):** a spool that left at a swap, was weighed on FCC while off its head and went back on later in the same print is filled in only with its stretches after it went back on, its mark saying why (`_swap_back_spans`; each split row's `segments` keep their own `grams`; FX5). Its time off ends when the print resumed with it back on (each swap's `back_at`, the resume's moment, beside `at`, the pause's: a weighing at the prompt of the pause that put it back, the natural moment, was missed; Group 64 fix review 2, CS1), and its mark has its own words (`back`: "Weighed while off its head: only its stretch after going back on is filled in", never "0 g filled in"; CX4). A no_spool card keeps `swap_left_at` and `end_at_s` too, so a set's spool that left at a swap and was weighed after is held at the Apply (FX2).
+**The full review's second chunk (2026-11-22):** a spool that left at a swap, was weighed on FCC while off its head and went back on later in the same print is filled in only with its stretches after it went back on, its mark saying why (`_swap_back_spans`; each split row's `segments` keep their own `grams`; FX5). Its time off ends when the print resumed with it back on (each swap's `back_at`, the resume's moment, beside `at`, the pause's: a weighing at the prompt of the pause that put it back, the natural moment, was missed; Group 64 fix review 2, CS1; a print FCC never saw go on from there: at the scan that put it back, since Group 72, `_went_on_at`), and its mark has its own words (`back`: "Weighed while off its head: only its stretch after going back on is filled in", never "0 g filled in"; CX4). A no_spool card keeps `swap_left_at` and `end_at_s` too, so a set's spool that left at a swap and was weighed after is held at the Apply (FX2).
 
 A hold bumps the card's `rev`, every card's (an uncharged-grams card's already did), the page sends it with every Apply, and an Apply quoting an older one is refused, nothing charged (`stale`: the card drawn again; one sending none, a page from before: `stale_page`, reload), so a view drawn before the hold can't charge the held row's old grams on top of the weighing (FX7). The Apply reads each spool's mark as the card's rows had it before the picks rebuilt them (FX1: a redirect sends the rows as picks, which carry no mark, and a change the card showed was held again), and a mark made before the full review (no `ours`) is compared as it was made (FX4).
 
@@ -29,6 +29,16 @@ A row held at an Apply keeps the grams that Apply asked of it, a box nudged from
 An uncharged-grams card of held lines heads itself "12.4g held: #200 was weighed after this print" and says why, never "went to no spool" (one with other lines too counts the two apart; WD1); the uncharged line beside a held head counts only its own lines' grams (WD5); a weighed row's preview is drawn from its box's 0 g (WD6), and Confirm's "Already handled elsewhere" is said on the panel's line too (CP3); and while another card keeps the panel up, a Confirm's or a Discard's outcome is said on the panel's own line too (`#fcc-cr-panel-notice`, cleared at the next press; the toast layer is under the panel; PI1).
 
 **A spool_changed card names its heads (Group 65's picture walk; Derek, 2026-11-24: the rows said HEAD-1 and the banner "toolhead position(s) 0"):** its banner and its Activity Log line say "on XL-1", each changed head named as the rows name it (`changedHeadsWords`, `_changed_heads_words`), else T<n>, never the 0-based Position.
+
+## A card's spools have names, and it says why FCC still asks
+
+**Names (Group 72):** a card keeps the name and color of every spool its rows, lines and words speak of (`spool_names`, `print_deduct._name_spools_on`), read when the card is made or changed, never at a read of the list. New words that name a spool go through `named(rec, text)`; an option, a tooltip or an aria-label, which can't hold a swatch, through `spoolText(rec, sid, item)`. A card from before has none: it shows the number, or the row's own display.
+
+**Why FCC still asks (72b):** a card of a print with at least one answered change opens its banner with "You answered at a change during this print, but FCC still asks: …" (`asks_because`); a print nobody answered about says nothing of it.
+
+A spool FCC couldn't read when it charged the print has a row marked "couldn't be read" (`unread`); Apply reads it again. Its grams are counted apart from the ones that went to no spool.
+
+The spool boxes take the width their line has, and on a phone a row's name has a line of its own: the grams box lay over it.
 
 ## Writes: a card's Apply
 

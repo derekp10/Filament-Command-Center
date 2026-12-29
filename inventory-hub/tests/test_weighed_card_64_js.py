@@ -24,6 +24,8 @@ two that Apply grams typed or filled in pass there by design (an ordinary pick).
 """
 from __future__ import annotations
 
+import pytest
+
 from test_cancel_review_picker_scan_js import (  # noqa: F401  (pytestmark: skip without node)
     RESPOND_JS, SPOOLS, _base, pytestmark, run)
 
@@ -73,7 +75,7 @@ def test_a_held_line_says_it_loudly_and_holds_what_fcc_filled_in(tmp_path):
     assert k["note"].startswith("⚠️ Weighed after this print ended: 0 g filled in"), k
     assert WORDS_KNOWN in k["note"] and "count the print twice" in k["note"], k
     assert float(k["box"]) == 0.0 and k["pick"] == "200", k
-    assert u["note"].startswith("⚠️ Changed weight after this print ended: check before you Apply"), u
+    assert u["note"].startswith("⚠️ Changed weight after this print ended: check its grams first"), u
     assert WORDS_UNSURE in u["note"] and "may count this print twice" in u["note"], u
     assert float(u["box"]) == 12.4, u
 
@@ -295,6 +297,17 @@ def test_a_settle_raises_one_toast_and_no_weigh_it_warning(tmp_path):
     res = _settle(tmp_path, "k", True, confirm)
     assert res["toasts"] == [{"msg": "Left 12.4g uncharged on #200: it was weighed after the print.",
                               "type": "success", "duration": 4000}], res["toasts"]
+
+
+@pytest.mark.parametrize("sids,who", [([200], "#200: the scale counted what it had printed when it was weighed"), (
+    [200, 201], "#200 and #201: the scale counted what they had printed when they were weighed")])
+def test_a_spool_weighed_after_it_came_off_is_not_said_to_be_after_the_print(tmp_path, sids, who):
+    """Group 72: the toast said "it was weighed after the print", which went on for hours."""
+    confirm = {"status": "confirmed", "applied": [], "settled_held": True, "shortfall_g": 12.4,
+               "settled_unsure": False, "left_weighed": [
+                   {"line": "0", "sid": sid, "grams": 12.4, "known_order": True, "left": True} for sid in sids]}
+    res = _settle(tmp_path, "k", True, confirm)
+    assert [t["msg"] for t in res["toasts"]] == [f"Left {12.4 * len(sids):.1f}g uncharged on {who}."], res["toasts"]
 
 
 def test_a_settle_of_a_change_fcc_cant_place_says_it_was_left_as_set(tmp_path):

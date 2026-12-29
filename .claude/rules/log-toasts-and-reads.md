@@ -13,6 +13,16 @@ Outside text in the log, in a card and in a handler; how long a toast stays; a f
 
 `tests/test_activity_log_escaped.py` holds every `add_log_entry` message in every backend module to it (Group 56.4's AST rule, which `tests/test_deduct_accuracy_56.py` now imports): outside text is a name it knows (`e`, `err`, `exc`, `why`, `cur`, `last`, `name`, `display`, `target`, `choice`, `label`, any name holding "filename"), `spoolman_api.LAST_SPOOLMAN_ERROR`, or a record's `name` / `material` / `comment`; a message held in a variable is followed when the whole message is the variable; a line that must stay raw goes in its `ALLOWED` with why, and a floor keeps a rule that stops seeing escapes from passing. Its docstring lists what it can't see (a variable placed inside a message, an exception's attribute, a place id, a helper's return value among them; following every variable inside a message flagged 63 more, a follow-up). Direct `state.logger` calls are plain text and stay unescaped; `add_log_entry` copies its (escaped) HTML into hub.log as it is.
 
+## A spool is named with its swatch, number and name
+
+**Never by its number alone (Derek, 2026-12-27: "we really should include the name and the swatch color as well instead of just only referencing the spool id, so it's easier for the user to see what is what").** `spoolman_api.spool_ref(spool)` gives what a name takes (`{id, name, display, color, …}`, `{}` with no record).
+
+- **A log line about one spool:** its color to `state.add_log_entry` (the swatch in front), its display in the words.
+- **About several:** `state.name_spools(text, {"42": ref})` draws each "#42" it knows. It escapes the text itself; with `escaped=True` the outside text is escaped already. Keep a file name out of that text: it can hold a "#42". hub.log gets the words without the swatches.
+- **On the page:** `window.fccNameSpools(text, spools)`, which escapes too, a toast's fourth argument, and `window.fccSpoolRef(item)` for a spool the page holds.
+
+A spool FCC has no name for stays a number. The mid-print question, a print's charge and the review card do it (Group 72); the older lines, toasts and questions are a buglist item.
+
 ## A value in an inline handler
 
 **A value in an inline handler is a JS string first (Group 51 review; every value since Group 71.2).** Anything put into an `onclick="…"` (a display, a name, a place's id, a slot) goes through `SpoolCardBuilder.jsArg` (ui_builder.js: `JSON.stringify`, then an HTML escape for the attribute), with no quotes round it: it writes its own. (`_jsArg` in inv_printer_status.js and `_wizJsArg` in inv_wizard.js are equal copies, for pages without that file.) The browser decodes the attribute's entities before it compiles the handler, so `escHtml` alone (`&#39;`) let an apostrophe ("Robin's Egg Blue", "O'Brien's Shelf") end the JS string, and the button did nothing. An element made by code takes `addEventListener`: `setAttribute('onclick', …)` decodes no entities. Kept by `tests/test_inline_handler_args.py`.

@@ -298,6 +298,9 @@ SCRIPT_DRAWN = {
     "label-set-kinds": ("inv_label_sets.js", "fccCornerHelpHtml('fcc-label-set-kinds'"),
     # Group 70d.2: a place's window, the same way.
     "place-labels": ("inv_place_labels.js", "fccCornerHelpHtml('fcc-place-labels'"),
+    # Group 72: the question after a move that changed a printing toolhead's spool:
+    # confirmActivePrint's ?, for its ids.overlay (test_print_change_look_72_js.py draws it).
+    "print-change-question": ("inv_core.js", "ids: { overlay: 'fcc-print-change-question' }"),
 }
 
 

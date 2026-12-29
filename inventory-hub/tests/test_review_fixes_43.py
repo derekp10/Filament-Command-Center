@@ -106,7 +106,7 @@ def test_a_redirect_onto_a_near_empty_spool_reports_what_it_could_not_take(logs)
     assert body["status"] == "confirmed", body
     assert sm.used(98) == pytest.approx(1000.0)
     assert body.get("shortfall_g") == pytest.approx(30.0), body
-    assert any("Spool #98 had only 20.0g left" in m for m in _msgs(logs)), _msgs(logs)
+    assert any("#98 Test PLA had only 20.0g left" in m for m in _msgs(logs)), _msgs(logs)
     # Group 43.2 (changed on purpose): the 30 g go to an uncharged-grams card to
     # pick again, instead of only a "weigh the spools" line.
     assert body.get("shortfall_card") == "J-1300#shortfall", body
@@ -310,7 +310,7 @@ def test_a_no_spool_picks_log_line_names_the_head_not_the_spools_shelf(logs):
     body = _confirm(sm, {"printer_name": INDX, "job_id": "J-1105",
                          "charges": [{"position": 1, "sid": 98, "grams": 20.0}]})
     assert body["status"] == "confirmed", body
-    line = next(m for m in _msgs(logs) if "Spool #98" in m and "cancel-deduct" in m)
+    line = next(m for m in _msgs(logs) if "from #98 Test PLA" in m and "cancel-deduct" in m)
     assert line.startswith(f"✔️ {INDX} RCOI-2: "), line
     assert "SHELF-A" not in line
 
@@ -320,5 +320,5 @@ def test_a_redirected_rows_log_line_names_the_head_the_print_used(logs):
     _cancel_review("J-1307", [{"sid": 97, "toolhead": "RCOI-3", "position": 2, "grams": 2.5}])
     _confirm(sm, {"printer_name": INDX, "job_id": "J-1307",
                   "charges": [{"row": 97, "sid": 98, "grams": 2.5}]})
-    line = next(m for m in _msgs(logs) if "Spool #98" in m and "cancel-deduct" in m)
+    line = next(m for m in _msgs(logs) if "from #98 Test PLA" in m and "cancel-deduct" in m)
     assert line.startswith(f"✔️ {INDX} RCOI-3: "), line

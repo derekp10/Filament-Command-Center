@@ -2192,6 +2192,35 @@ def test_the_refill_question_is_readable(page: Page, base_url: str):
     page.locator("#fcc-refill-leave").click()
 
 
+def test_the_mid_print_change_question_is_readable(page: Page, base_url: str):
+    """Group 72: the question after a spool is changed on a toolhead in the middle of a print, at a
+    pause and while it prints: its words with each spool's swatch and name, its two tiles, its
+    answers, the codes' captions and its hint, then the toast that names both spools. Made-up
+    spools; every write is answered in the browser. Each part is proved scored."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_print_change_question_72_js import _change
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.askPrintChange === 'function' && typeof state !== 'undefined'")
+    for key, over in (("a", {}), ("b", {"printing": True, "where": "printing"})):
+        page.evaluate("(c) => { window.askPrintChange({ print_changes: [c] }); }", _change(key, **over))
+        panel = page.locator("#fcc-print-change-question .fcc-apc-panel")
+        expect(panel).to_be_visible()
+        assert conftest.contrast_offenders(panel) == [], conftest.contrast_offenders(panel)
+        scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(panel, min_ratio=100))
+        for words in ("changed mid-print", "of job 1142", "This print had", "38g before this print", "came off here",
+                      "was on it all along", "Not sure", "FCC had it wrong", "leaves it for the print's review"):
+            assert words.lower() in scored.lower(), (words, scored)
+        page.keyboard.press("Escape")
+        expect(panel).to_have_count(0)
+    page.evaluate("""(spools) => ['success', 'info', 'warning', 'error'].forEach((t) => showToast(
+        '🔁 HEAD-1: #42 came off at ~42% of job 1142, and #229 prints from there.', t, 60000, spools))""", _change()["spools"])
+    toasts = page.locator("#toast-container")
+    expect(toasts.locator(".toast-msg", has_text="Acme PETG (Black)")).to_have_count(4)
+    assert conftest.contrast_offenders(toasts) == [], conftest.contrast_offenders(toasts)
+
+
 @pytest.mark.usefixtures("require_server")
 def test_the_in_app_help_is_readable(page: Page, base_url: str, assert_contrast):
     """Group 55.3: a dialog's ? button (white on FCC's dark header) and the help it opens
@@ -2685,7 +2714,7 @@ def test_the_weighed_spool_note_on_a_review_card_is_readable(page: Page, base_ur
         status=200, content_type="application/json", body="{}"))
     # (the report cuts each element's text, so each note is found by its start)
     _score(held, ["Weighed after this print ended: 0 g filled in",
-                  "Changed weight after this print ended: check before you Apply"])
+                  "Changed weight after this print ended: check its grams first"])
     _score(partial, ["Weighed after this print ended: 0 g filled in"])
 
 

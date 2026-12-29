@@ -49,7 +49,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ### Printers and what each print used
 
-**Printer Status** shows each printer's state and the spool on each toolhead. With **FCC owns completed-print deduct** turned on in the ⚙️ window's settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge.
+**Printer Status** shows each printer's state and the spool on each toolhead. With **FCC owns completed-print deduct** turned on in the ⚙️ window's settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge. Put another spool on a toolhead in the middle of a print, and FCC asks whether the old one came off there or FCC had the wrong one down, so each spool is charged what it printed.
 
 ### Audits and low stock
 

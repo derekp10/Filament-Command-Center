@@ -926,6 +926,8 @@
                     showToast(`⚡ Spool #${body.moved} → ${opts.toolhead}`, 'success', 2500);
                     // An archived spool with filament on its record was un-archived to load it.
                     if (window.noteUnarchived) window.noteUnarchived(body);
+                    // Its toolhead was in the middle of a print: what the change means for it.
+                    if (window.askPrintChange) window.askPrintChange(body);
                     _refreshAfterMove();
                 } else if (body.action === 'quickswap_requires_confirm') {
                     _reaskFromServer(body, sent, {

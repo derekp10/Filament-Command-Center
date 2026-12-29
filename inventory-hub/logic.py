@@ -1865,6 +1865,29 @@ def release_box_after_direct_write(sid, pre, post):
         return None
 
 
+def _note_print_change(head, spool, taken_off, printer_map):
+    """Group 72 (Derek, 2026-12-27): `spool` just landed on the toolhead `head`, and
+    `taken_off` came off it (Spoolman's records, read just before). While that head's
+    printer is in the middle of a print, print_monitor notes the change on the running
+    print and gives back what the page asks about right after the move (`print_changes` in
+    the answer, window.askPrintChange), or with `asks` False what only Undo needs; else None.
+    A head that shares its position with another of its printer's (an MMU's aliases) asks
+    nothing: FCC keeps one spool a position, so it can't tell which of them this one
+    replaced. Best-effort: the move is made, and nothing here fails it."""
+    try:
+        here = (printer_map or {}).get(head) or {}
+        printer, position = here.get('printer_name'), here.get('position', 0)
+        if not printer or any(k != head and v.get('printer_name') == printer and v.get('position', 0) == position
+                              for k, v in printer_map.items()):
+            return None
+        # Deferred: print_monitor imports print_deduct, which imports this module.
+        import print_monitor
+        return print_monitor.note_head_change(printer, head, position, spool, taken_off)
+    except Exception as e:
+        state.logger.warning(f"🔁 {head}: couldn't note the change on its print: {e}")
+        return None
+
+
 def _put_in_buffer(spool_ids, off_head='', filed=None):
     """Group 40, the same-slot swap: put spools a move took off `off_head` (they
     are in the user's hand) at the END of the scan buffer, behind the spools
@@ -2769,6 +2792,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     # `idents` (Group 69's review, A1 / A2): {str(sid): _undo_ident(record)} for every
     # spool of every group, from the read the move already made, so Undo can tell the
     # spool it moved from a newer one on its number, and one archived since.
+    # `print_changes` (Group 72, only when there are any): [{printer, job_id, key,
+    # toolhead, spools (the ones the move put on that head and took off it)}], the running
+    # prints this move changed a spool of, so Undo takes back what they noted and what a
+    # person answered.
     undo_record: typing.Dict[str, typing.Any] = {"target": target, "moves": {}, "extras": {}, "labels": {}, "ejections": {}, "ejection_extras": {}, "released": {}, "ejection_released": {}, "displaced": {}, "idents": {}, "summary": f"Moved {len(spools)} -> {target}", "origin": origin}
 
     # Step 6 opens with a fresh strict list of the head (review engine-2): the
@@ -2835,6 +2862,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
     still_archived: typing.List[typing.Dict[str, typing.Any]] = []
     # The stored spools a Swap (`swap_out`) took out of the slot, in order.
     displaced_out: typing.List[typing.Any] = []
+    # Group 72: the records of the spools Smart Load took off the head, as read just
+    # before, and the changes of a running print to ask about, for the answer.
+    taken_off: typing.List[typing.Dict[str, typing.Any]] = []
+    print_changes: typing.List[typing.Dict[str, typing.Any]] = []
 
     # --- SMART LOAD LOGIC (Auto-Eject Resident) ---
     if residents:
@@ -2890,6 +2921,7 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
             }
             undo_record['ejection_released'][str(rid)] = list(_eject_report.get('released_boxes') or [])
             undo_record['idents'][str(rid)] = _undo_ident(before)
+            taken_off.append(before)
             # perform_smart_eject has already logged where it went.
             if own_slot_swap:
                 # Undo takes it back out of the buffer when it puts it on the head.
@@ -3298,6 +3330,17 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     _note_unarchived()
                 if _recorded_here:
                     recorded_sources[str(sid)] = _recorded_here
+                # Group 72: a spool that wasn't on this head a moment ago may be a
+                # change in the middle of a print. A re-scan changes nothing, unless
+                # it took another spool off a head that held two.
+                if current_loc != target or taken_off:
+                    _change = _note_print_change(target, spool_data, taken_off, printer_map)
+                    if _change:
+                        if _change.get('asks', True):
+                            print_changes.append(_change)
+                        undo_record.setdefault('print_changes', []).append(dict(
+                            {k: _change.get(k) for k in ('printer', 'job_id', 'key', 'toolhead')},
+                            spools=[sid] + [r.get('id') for r in taken_off]))
                 # Group 20.2: a spool deployed FROM a single-slot dryer box
                 # attaches that box to this toolhead so the box follows its
                 # spool (Core One "missing box" aid). current_loc is where the
@@ -3518,10 +3561,14 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                     undo_record['idents'].setdefault(_k, _v)
                 if chained_undo.get('buffered'):
                     undo_record['buffered'] = list(undo_record.get('buffered') or []) + list(chained_undo['buffered'])
+                if chained_undo.get('print_changes'):
+                    undo_record.setdefault('print_changes', []).extend(chained_undo['print_changes'])
             # The slot's own spool the chain swapped out into the scan buffer.
             to_buffer = to_buffer + [i for i in (chained.get('to_buffer') or []) if isinstance(i, dict)]
             # An archived spool the chained load un-archived (step 4's rule).
             unarchived = unarchived + [u for u in (chained.get('unarchived') or []) if isinstance(u, dict)]
+            # The change of a running print the chained load noted (Group 72).
+            print_changes = print_changes + [c for c in (chained.get('print_changes') or []) if isinstance(c, dict)]
             # (U1) The fold above keeps this record's own idents, read before the chain's
             # load took the spool out of the archive: the record holds it in stock now.
             for _u in (chained.get('unarchived') or []):
@@ -3583,6 +3630,10 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
         # W2: the archived spools this move filed out of Unknown still archived,
         # [{id, place}]; every door warns about them (window.noteStillArchived).
         result["still_archived"] = still_archived
+    if print_changes:
+        # Group 72: the spools this move changed in the middle of a print, for the
+        # question every door asks right after it (window.askPrintChange).
+        result["print_changes"] = print_changes
     if auto_deploy_skipped:
         # sid(str) -> why it stayed in the box. The box placement itself stands.
         result["auto_deploy_skipped"] = auto_deploy_skipped
@@ -5414,6 +5465,50 @@ def _describe_guarded_undo(record, printer_map, guard):
     return " ".join([text] + tail)
 
 
+def _undo_forgets_words(record, going_back):
+    """Group 72: what a person told FCC about a running print's change that this Undo
+    takes back, as sentences for its question. Only for a change whose spools are among
+    `going_back`, answered, and of a print still running."""
+    ids = {str(sid) for sid in going_back}
+    words = []
+    for change in record.get('print_changes') or []:
+        if not {str(sid) for sid in change.get('spools') or []} & ids:
+            continue
+        try:
+            import print_monitor
+            told = print_monitor.head_change_answer(change.get('printer'), change.get('job_id'), change.get('key'))
+            if told and not told['whole']:
+                words += print_monitor.taken_back_words('review', told['toolhead'], told['job_id'])
+            elif told:
+                words.append(f"FCC also forgets what you told it about {told['toolhead']} for job {told['job_id']}.")
+        except Exception as e:
+            state.logger.warning(f"🔁 {change.get('toolhead')}: couldn't read what its print was told: {e}")
+    return words
+
+
+def _undo_take_back_changes(record, restored, waiting):
+    """Group 72: the running prints this Undo's move changed a spool of forget it, once the
+    spool it put on the head is off it again, or the one it took off is back on it
+    (`restored`: the spools that went back). One whose spools still wait for a retry
+    (`waiting`) waits with them. Returns (sentences for the answer, the changes that
+    wait). Never raises."""
+    back, later = {str(s) for s in restored}, {str(s) for s in waiting}
+    words, wait = [], []
+    for change in record.get('print_changes') or []:
+        pair = {str(sid) for sid in change.get('spools') or []}
+        if not pair & back:
+            if pair & later:
+                wait.append(change)
+            continue
+        try:
+            import print_monitor
+            out = print_monitor.take_back_head_change(change.get('printer'), change.get('job_id'), change.get('key'))
+            words.extend(print_monitor.taken_back_words(out, change.get('toolhead'), change.get('job_id')))
+        except Exception as e:
+            state.logger.warning(f"🔁 {change.get('toolhead')}: couldn't take back its print's change: {e}")
+    return words, wait
+
+
 def describe_undo(record, printer_map, guard=None, deleted=(), archived=(), held=()):
     """The question Undo Last Move asks: "Undo: put #57 back in LR-MDB-1 slot 2
     and #196 back on XL-2?" (Derek, 2026-10-13: it always asks first, naming
@@ -5442,10 +5537,12 @@ def describe_undo(record, printer_map, guard=None, deleted=(), archived=(), held
         tail = ([_undo_gone_words(list(deleted))] if gone else []) + (
             [_undo_archived_words(list(archived))] if kept else []) + (
             [_undo_archived_head_words(list(held))] if onhead else [])
-        return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "? " + " ".join(tail)
-    if not items:
+    elif not items:
         return f"Undo: {record.get('summary') or 'the last move'}?"
-    return "Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "?"
+    else:
+        tail = []
+    tail += _undo_forgets_words(record, [sid for sid, _place in items])
+    return " ".join(["Undo: put " + _and_list(f"#{sid} back {place}" for sid, place in items) + "?"] + tail)
 
 
 def _undo_onto_head(record, sid, printer_map):
@@ -6109,6 +6206,8 @@ def perform_undo(expected_id=None):
     # spool holds) stays out of it, or it would bury every older record.
     restored_all = restored + restored_ejections + restored_displaced
     waiting = {str(k) for k in list(retry) + list(retry_ejections) + list(retry_displaced)}
+    # Group 72: a running print this move changed a spool of has its record back.
+    change_words, changes_wait = _undo_take_back_changes(last, restored + restored_ejections, waiting)
     if waiting:
         def _only(group):
             return {k: v for k, v in (group or {}).items() if str(k) in waiting}
@@ -6119,12 +6218,15 @@ def perform_undo(expected_id=None):
                     displaced=dict(retry_displaced), idents=_only(last.get('idents')))
         if 'buffered' in last:
             copy['buffered'] = [sid for sid in (last.get('buffered') or []) if str(sid) in waiting]
+        if 'print_changes' in last:
+            copy['print_changes'] = changes_wait
         state.UNDO_STACK.insert(stack_place, copy)
     gone = [_undo_gone_words(dropped)] if dropped else []
     if archived_since:
         gone.append(_undo_archived_words([a["id"] for a in archived_since]))
     if held_back:
         gone.append(_undo_archived_head_words(held_back))
+    gone.extend(change_words)
     if failed or retry_why:
         words, retry_ids = _undo_failed_words(failed, retry_why)
         msg = " ".join(words + gone)
