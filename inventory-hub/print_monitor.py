@@ -2015,8 +2015,9 @@ def _park_as_answered(entry, park, moves=None):
     """The park's read of the heads with what FCC knows better. An answer at the prompt names the
     spool on that head now. And a spool FCC itself moved on at that very stop (`moves`: the
     `stop_moves` a resume took off the latch) is in a read made after it, though it has printed
-    nothing: there FCC's record says what fed the print, unless it holds no spool for that head.
-    (A wrong scan put right after the read was recorded as a change, and the print got a card.)"""
+    nothing, and a read made between finds the head empty: there FCC's record says what fed the
+    print, unless it holds no spool for that head. (A wrong scan put right after the read was
+    recorded as a change, and the print got a card.)"""
     answered, moves = entry.get('answered_heads') or {}, moves or entry.get('stop_moves') or {}
     if not (answered or moves) or not isinstance(park, dict) or not isinstance(park.get('heads'), list):
         return park
@@ -2027,11 +2028,11 @@ def _park_as_answered(entry, park, moves=None):
     for head in park['heads']:
         if isinstance(head, dict):
             pos = print_deduct._norm_pos(head.get('position'))
-            told, fed = answered.get(str(pos)), record.get(pos)
+            told, fed, moved = answered.get(str(pos)), record.get(pos), moves.get(str(pos))
             if told and (park.get('at_s') is None or float(told['at']) >= float(park['at_s'])):
                 head = dict(head, sid=told['sid'], sids=[told['sid']],
                             used={} if told.get('used') is None else {str(told['sid']): told['used']})
-            elif fed is not None and str(head.get('sid')) in (moves.get(str(pos)) or ()):
+            elif fed is not None and moved and all(str(s) in moved for s in print_deduct._head_sids(head)):
                 head = dict(head, sid=fed, sids=[fed], used={})
         heads.append(head)
     return dict(park, heads=heads)

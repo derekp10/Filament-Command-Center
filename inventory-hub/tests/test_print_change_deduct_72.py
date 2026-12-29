@@ -1703,6 +1703,30 @@ def test_a_cancel_at_the_prompt_after_a_spool_scanned_before_fccs_read_there(p, 
     assert (rows, asks) == (([(42, 84.28)], None) if scanned == "at the stop" else ([], {"4": 84.28}))
 
 
+@pytest.mark.parametrize("printed_after", [False, True], ids=["cancelled there", "cancelled later"])
+@pytest.mark.parametrize("then", ["scanned back", "another spool, no answer", "another spool, came off here"])
+def test_a_spool_taken_off_before_fccs_read_there_fed_the_print_all_the_same(p, then, printed_after):
+    """#42 is Returned in the seconds before FCC's look at the prompt, or its label read on another toolhead: the
+    look finds RCOI-5 empty. Cancelled there, the card asked who had printed its grams."""
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("PRINTING", 0.42)
+    p.state = "ATTENTION"
+    p.at("13:06:05").put(42, "CR-CT-2-R1")
+    p.at("13:06:10").tick("ATTENTION")
+    change = p.at("13:07").load(42 if then == "scanned back" else 229)
+    assert (change is None) is (then == "scanned back")
+    if "came off" in then:
+        p.answer(change, "came_off")
+    p.usage = AT[0.42]
+    if printed_after:
+        p.at("13:07:30").tick("PRINTING", 0.42).at("13:30").tick("PRINTING", 0.70)
+        p.usage = {4: 58.0, 6: 52.7, 7: 15.3}
+    p.at("13:40").tick("STOPPED")
+    rows = [(r["sid"], r["grams"]) for r in p.card["spools"] if r["position"] == 4]
+    want = [(42, 58.0 if printed_after else 30.08)] if then == "scanned back" else [(42, 30.08)] + [(229, 27.92)] * printed_after
+    assert (p.card.get("unresolved_usage"), [r for r in rows if r[1]]) == (None, want), p.card
+
+
 def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
     """The figure is the stop's own, so #42, zeroed there, had come off before that."""
     ran_out.weigh(42, 0.0)
