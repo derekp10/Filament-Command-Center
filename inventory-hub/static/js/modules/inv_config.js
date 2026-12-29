@@ -730,8 +730,8 @@ console.log("🚀 Loaded Module: CONFIG");
                      style="background:#1a1a1a; border-bottom:1px solid #ffc107;">
                     <h6 class="m-0 fw-bold text-warning">🧹 Sweep Unused Tags</h6>
                     ${typeof window.fccHeaderHelpHtml === 'function' ? window.fccHeaderHelpHtml('fcc-sweep-unused-overlay', 'question') : ''}
-                    <button type="button" class="btn-close btn-close-white" id="sweep-overlay-cancel-x"
-                            aria-label="Close" style="filter: invert(0);"></button>
+                    <button type="button" class="btn-close btn-close-white ms-2" id="sweep-overlay-cancel-x"
+                            aria-label="Close"></button>
                 </div>
                 <div class="px-3 py-2 small" style="color:rgba(255,255,255,0.78); border-bottom:1px solid #333;">
                     <b>No filament</b> has these tags. Untick the ones to keep: a swept tag is gone from
