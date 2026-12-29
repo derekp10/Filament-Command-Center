@@ -590,6 +590,28 @@ def test_a_discard_says_all_that_the_card_shows_of_a_weighed_spool(printing, mon
     assert (p.card, _said(p, said)) == (None, [75.32]), [_shown(m) for _c, m, _h in p.log]
 
 
+@pytest.mark.parametrize("then", ["discarded", "left at 0 g"])
+@pytest.mark.parametrize("first", [20.0, None], ids=["typed lower first", "as filled in first"])
+def test_and_what_was_left_off_the_other_spool_of_that_toolhead(printing, monkeypatch, first, then):
+    """RCOI-5's 84.28 g are #42's 30.08 and #229's 54.2, #229 weighed as it printed. #42's were typed 10 at a second Apply. With
+    #229 typed lower at the first, the 20.08 g left off #42 went for grams of #229's: they were said nowhere."""
+    p = printing
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229)
+    p.at("13:14").tick("PRINTING", 0.42).at("13:30").weigh(229, 950.0)
+    _end(p.at("13:31").tick("PRINTING", 0.45), "STOPPED")
+    _failing(monkeypatch, 42)
+    _unread(monkeypatch, 229)
+    assert len(_post(p.at("15:06"), typed={229: first} if first else None)["errors"]) == 2
+    _failing(monkeypatch)
+    assert _post(p.at("15:08"), typed={42: 10.0})["errors"]
+    _unread(monkeypatch)
+    p.log.clear()
+    _discard(p.at("15:10")) if then == "discarded" else _post(p.at("15:10"), typed={229: 0})
+    said = [_shown(m) for _c, m, _h in p.log]
+    assert (p.card, p.rest) == (None, None), said
+    assert _said(p, STAYS) == [74.28] if then == "discarded" else (_said(p, LEFT), _said(p, UNCHARGED)) == ([54.2], [20.08]), said
+
+
 def _weighed_beside(p):
     """#42 came off RCOI-5 at 42% and was weighed: its row is filled in with 0 g. RCOI-8 is empty at the end."""
     p.at("13:06").tick("PAUSED", 0.42).at("13:08").put(42, "CR-CT-2-R1")
@@ -821,7 +843,7 @@ def _missing(card):
 
 def _shown_above(card):
     """What this card's rows marked weighed show above its ask, as less was typed for them at its first Apply: a Discard says
-    that they stay uncharged too (less what an Apply left of that toolhead since, which the ask has)."""
+    that they stay uncharged too."""
     off, out = dict(card.get("typed_off") or {}), 0.0
     for row in card["spools"]:
         if row.get("weighed"):
@@ -932,8 +954,7 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             stays = _said(p, STAYS)
             assert 0.0 not in stays, p.log[-3:]
             above = 0.0 if fresh else _shown_above(card)
-            charged, least, most, over = _missing(card) if fresh else sum(stays), 0.0 if card.get("unplaced") or card.get(
-                "rows_short") else above, above, 0.0
+            charged, least, most, over = _missing(card) if fresh else sum(stays), above, above, 0.0
         else:
             charged, least, most, over = _step(p, r, card, n > 8, how)
         done = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED))

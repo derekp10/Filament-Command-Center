@@ -92,11 +92,11 @@
     // noted in the UI so its very clear" that charging may count the print twice.
     // The server writes the words (`words`: which spool, when, on which screen).
     // `row` (a card's row): its box can hold what the person typed (`typed_g`) in the place
-    // of FCC's own figure, as FCC couldn't read the spool at the last Apply. Said after the
-    // server's words; nothing else here speaks of grams filled in then.
+    // of FCC's own figure, as FCC couldn't read the spool at the last Apply, or 0 g (isTheirs).
+    // Said after the server's words; nothing else here speaks of grams filled in then.
     function weighedHtml(rec, w, row) {
         if (!w || !w.words) return '';
-        const typed = row.typed_g != null;
+        const typed = row.typed_g != null, theirs = isTheirs(w, row);
         const fills = (own) => (typed ? '' : `: ${own} filled in`);
         // Group 64 fix review 2 (CX4): a spool weighed while off its head between two
         // swaps (FX5's mark, `back`) has only its stretch after going back on filled
@@ -125,12 +125,13 @@
             ? 'Charging these grams would count the print twice: type them only if that weighing came before the print.'
             : w.during
             ? 'The scale may have counted some of these grams already: charge only what it printed after that.'
-            : `Charging ${isTheirs(w, row) ? 'them' : 'the grams filled in'} may count this print twice.`;
+            : `Charging ${theirs ? 'them' : 'the grams filled in'} may count this print twice.`;
         return `<div class="fcc-cr-weighed" role="note"
                      style="flex-basis:100%;margin:4px 0;padding:7px 10px;border:2px solid #ff7a59;border-radius:5px;
                             background:#2a1410;color:#ffd6c9;font-size:var(--fcc-fs-small);line-height:1.45;">
                     <b style="color:#ffb39e;">${esc(head)}</b><br>${named(rec, w.words)}.${
-            typed ? ` You typed <b>${fmtG(row.typed_g)} g</b> in its box instead.` : ''} ${esc(tail)}</div>`;
+            typed ? ` You typed <b>${fmtG(row.typed_g)} g</b> in its box instead.`
+                : theirs ? ' Its box is at <b>0 g</b> now.' : ''} ${esc(tail)}</div>`;
     }
 
     // ----- Scope B (hotfix 2026-11-11): a head's spools as a set -------------
@@ -1162,9 +1163,10 @@
             retry, retryG, retryWho: spoolListWords(once(retry.map((s) => s.sid))),
             retryMany: once(retry.map((s) => s.sid)).length > 1,
             who: spoolListWords(sids), many: sids.length > 1,
-            // What to Apply with, where a box no longer holds what FCC filled in.
+            // What to Apply with, where a box no longer holds what FCC filled in ("in doubt": the
+            // scale may surely have a part of its line's grams, as its words say).
             ...((theirs) => ({ theirs, zero: theirs ? '0 g' : 'the 0 g filled in',
-                all: theirs ? 'all the grams' : 'the grams filled in' }))(rows.some((s) => isTheirs(s.weighed, s))
+                all: theirs ? 'the grams in doubt' : 'the grams filled in' }))(rows.some((s) => isTheirs(s.weighed, s))
                 || lines.some((p) => isTheirs(causes[p], { prefill: (rec.shortfall_prefill || {})[p] }))),
             known: lines.every((p) => !!causes[p].known_order) && rows.every((s) => !!s.weighed.known_order),
             onlyHeld: held.length > 0 && lines.length === Object.keys(un).length && rows.length === allRows.length,

@@ -7515,7 +7515,8 @@ def _count_apply(rec, sources, off, took, tried, leave, ask):
             if g > 0.005:
                 over.append(dict(s, grams=round(g, 2)))
         ask += _lack(mine, high - taken - max(0.0, has - taken), lambda s: s["up"])
-    left = _left_rows(leave, lambda g, line: _take(g, _left_off(line) + _not_taken(line))) + left
+    # Such a row's own first: what was typed off it at the first Apply, not what was left off another spool since.
+    left = _left_rows(leave, lambda g, line: _take(g, [(off, line), *_left_off(line), *_not_taken(line)])) + left
     rest = {line: g for line, g in _add_grams(rest, lacks).items() if g > 0.05}
     return {"ask": round(ask, 2), "rest": rest, "spools": {line: spools.get(line) or [] for line in rest},
             "lines": {line: round(g, 2) for line, g in lines.items() if g > 0.05},
@@ -8946,8 +8947,9 @@ def _left_entry(row, grams, mark):
 
 def _left_rows(rows, take_rest=None):
     """Group 64 review (O4): [_left_entry] for a card's rows marked weighed that an Apply leaves at the 0 g filled in,
-    or emptied. The scale has all of such a row, and what was typed above its own while it waited too, as far as other
-    spools left that (`take_rest`, _count_apply's). Grams typed down on it before are said by the mark it had then."""
+    or emptied. The scale has all that such a row shows: its own, and what was typed off it at the first Apply, or above it
+    while it waited, as far as other spools left that (`take_rest`, _count_apply's). Grams typed down on it before are said
+    by the mark it had then."""
     out = []
     for r in rows or []:
         own, shown = _row_own(r), float(r.get("grams") or 0)

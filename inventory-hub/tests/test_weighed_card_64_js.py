@@ -835,11 +835,15 @@ def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_p
         "again": (dict(known, back=True, again=True, words=part), "Weighed during this print"),
         "during": (dict(unsure, during=True), "Its weight changed since this print began: check its grams first"),
         "unseen": (dict(unsure, unseen=True), "Weighed while FCC couldn’t see the print: check its grams first"),
+        "in part": (dict(unsure, unseen=True, seen_g=28.92, words="#200 was weighed on the Quick-Weigh at 13:40, after FCC last "
+                         "saw the print: the scale counted the 28.92 g FCC saw printed by then, and FCC can't tell whether it "
+                         "counted the other 46.40 g, which are filled in"),
+                    "Weighed while FCC couldn’t see the print: check its grams first"),
         "unsure": (unsure, "Changed weight after this print ended: check its grams first"),
     }
 
     def typed(mark, sid=200, **extra):
-        return _row(sid, 75.32, weighed=mark, remaining_after=880.0, prefill=46.4 if mark.get("back")
+        return _row(sid, 75.32, weighed=mark, remaining_after=880.0, prefill=46.4 if "46.40 g" in mark["words"]
                     else 0.0 if mark["known_order"] else 75.32, **extra)
 
     pending = [_shortfall_with_rows(job, [typed(mark, typed_g=20.0)], 75.32) for job, (mark, _head) in heads.items()]
@@ -850,6 +854,7 @@ def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_p
                                ("unread", {"unread": True}))]
     # Left at 0 g on a card that something else kept, where FCC had filled in grams.
     zero = {"a row's": _shortfall_with_rows("a row's", [dict(typed(unsure), prefill=0.0, typed_g=None)], 75.32),
+            "in part, at 0": _shortfall_with_rows("in part, at 0", [dict(typed(heads["in part"][0]), prefill=0.0)], 75.32),
             "a line's": dict(_shortfall_with_rows("a line's", [], 75.32, {"0": 75.32}, {"0": dict(
                 unsure, why="weighed", sid=200, toolhead="HEAD-1")}), shortfall_prefill={"0": 0.0})}
     own = {"0 g": _shortfall_with_rows("0 g", [typed(known)], 75.32), "all": _shortfall_with_rows("all", [typed(unsure)], 75.32)}
@@ -859,10 +864,10 @@ def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_p
         card = res.pop(job)
         assert card["box"] == box and words in card["banner"], card
     for job in zero:
-        card = res.pop(job)
-        assert card["box"] == "0" and "filled in" not in card["card"], card
-        assert "Check each line, then Apply: all the grams if the change came before the print, or 0 g" in card["banner"], card
-        assert card["note"].endswith("Charging them may count this print twice."), card
+        card, part = res.pop(job), "the other 46.40 g, which are filled in"
+        assert card["box"] == "0" and "filled in" not in card["card"].replace(part, ""), card
+        assert "Check each line, then Apply: the grams in doubt if the " in card["banner"], card
+        assert card["note"].endswith(". Its box is at 0 g now. Charging them may count this print twice."), card
     assert {(r["box"], r["after"]) for r in res.values()} == {("20", "→ 880g")}, res
     for job, (mark, head) in heads.items():
         assert res[job]["note"].startswith(f"⚠️ {head}{mark['words']}. You typed 20 g in its box instead. "), res[job]
@@ -870,9 +875,11 @@ def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_p
         assert "75.32g held" in res[job]["card"], res[job]
     for job in ("known", "seen", "left"):
         assert "Apply with 0 g to leave it uncharged" in res[job]["banner"], res[job]
-    for job, banner in (("unseen", "all the grams if the weighing came before them, or 0 g"),
-                        ("unsure", "all the grams if the change came before the print, or 0 g"),
-                        ("mixed", "all the grams where the change came before them, or 0 g")):
+    # Not "all the grams": the scale may surely have a part of them.
+    for job, banner in (("unseen", "the grams in doubt if the weighing came before them, or 0 g"),
+                        ("in part", "the grams in doubt if the weighing came before them, or 0 g"),
+                        ("unsure", "the grams in doubt if the change came before the print, or 0 g"),
+                        ("mixed", "the grams in doubt where the change came before them, or 0 g")):
         assert f"Check each line, then Apply: {banner}" in res[job]["banner"], res[job]
     assert "Set the grams to what was printed after that, or to 0 g if the scale counted all of it, then Apply" in (
         res["during"]["banner"]), res["during"]
