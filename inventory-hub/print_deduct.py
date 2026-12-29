@@ -2858,7 +2858,8 @@ def _off_and_on(swap_log):
                 # One FCC read on that head after another spool went on it is no late one.
                 off[sid] = None if went.get(sid, pos) != pos and fed.get(pos, sid) == sid else ev
             came.add((new, pos))
-            on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != new}, pos: ev}
+            # A weighing's own mark (a spool to itself) says it was on `pos`, not that it left another head.
+            on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != new or _same_spool(ev)}, pos: ev}
         went.update({str(ev.get('to_sid')): pos for pos, ev in on.items()})
         fed.update({_norm_pos(ev.get('position')): str(ev.get('to_sid')) for ev in stop})
         yield off, {str(ev.get('to_sid')): ev for ev in on.values()}
