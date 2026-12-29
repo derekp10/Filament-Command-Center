@@ -187,6 +187,52 @@ def test_a_slip_that_is_undone_opens_the_change_it_closed(desk, then, rows, read
     assert tuple(r["grams"] for sid in (42, 229) for r in p.card["spools"] if r["sid"] == sid) == rows, p.card["spools"]
 
 
+def _undo(desk):
+    asked = desk.post("/api/undo")
+    done = desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"],
+                     confirmed_toolheads=["RCOI-5"])
+    assert done["success"], done
+    return done["msg"]
+
+
+def test_undo_of_a_slip_never_speaks_of_what_fcc_was_told(desk):
+    """#229's label is read at the run-out by mistake, and #42's again: nobody was asked. #300's is read at the next stop
+    by mistake too, and all is undone as the print runs on: "FCC can't take back all you told it about it"."""
+    p = desk.p
+    desk.scan(229)
+    p.at("13:08:30")
+    desk.scan(42)
+    p.at("13:09").tick("PRINTING", 0.42).at("13:40").tick("PAUSED", 0.70).at("13:41")
+    desk.scan(300)
+    p.at("13:45").tick("PRINTING", 0.70).at("13:46")
+    said = [_undo(desk), _undo(desk)]
+    assert "you told it" not in " ".join(said), said
+    assert said[1].endswith("RCOI-5 changed again during job 1142: the print's review asks."), said
+    desk.finish()
+    assert p.card is not None and (p.used(42), p.used(300)) == (962.2, 5.0)
+
+
+def test_a_slip_undone_at_the_next_stop_leaves_the_weighing_before_it_known(desk):
+    """#300 was on RCOI-5 all along, and FCC was told. #229's label is read there by mistake and #300's again, and both
+    are undone at the next stop. #300 was weighed as it printed in between: FCC took that for a weighing at that stop, and
+    charged the rest with no card."""
+    p = desk.p
+    desk.answer(desk.scan(300), "out_of_date")
+    for clock, sid in (("13:08:20", 229), ("13:08:40", 300)):
+        p.at(clock)
+        desk.scan(sid)
+    p.at("13:09").tick("PRINTING", 0.42).at("13:30").tick("PRINTING", 0.60)
+    p.weigh(300, 900.0)
+    p.at("13:40").tick("PAUSED", 0.70).at("13:41")
+    _undo(desk)
+    _undo(desk)
+    p.at("13:45").tick("PRINTING", 0.70)
+    desk.finish()
+    (row,) = [r for r in p.card["spools"] if r["position"] == 4]
+    assert (row["sid"], row["grams"], row["prefill"], p.used(300)) == (300, 84.28, 54.2, 100.0), row
+    assert "the scale counted the 30.08 g it had printed by 13:0" in row["weighed"]["words"], row
+
+
 @pytest.mark.parametrize("told", ["came_off", None])
 def test_an_undone_scan_over_an_open_change_leaves_that_one_to_the_review(desk, told):
     """#229 goes on at the run-out, its question closed; #300's label is read at that stop by mistake, and undone

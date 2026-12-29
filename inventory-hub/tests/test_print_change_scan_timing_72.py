@@ -378,6 +378,30 @@ def test_told_after_another_stop_fcc_asks_at_which_one(two_pauses, scanned, told
     assert p.card["unresolved_usage"] == {"6": 75.32} and (p.used(243), p.used(300)) == (100.0, 5.0)
 
 
+@pytest.mark.parametrize("told", ["13:43", "13:47"], ids=["out of sight", "back in sight"])
+@pytest.mark.parametrize("scanned, asks", [("13:10", False), ("13:30", True)])
+def test_told_after_a_stretch_fcc_missed_it_may_have_stopped_there(two_pauses, scanned, asks, told):
+    """The stop at 70%, which the label was read for, came while the printer didn't answer FCC. A yes given after it
+    said 42%, and #42 was charged 28 g too little, with no card. A label read just after the first stop is that one's."""
+    p = two_pauses
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42).at("13:09").tick("PRINTING", 0.42)
+    change = p.at(scanned).load(229)
+    assert (change["where"], change["progress"]) == ("last_pause", 0.42)
+    _blind(p, "13:40", "13:41", "13:42")
+    if told == "13:47":
+        p.at("13:46").tick("PRINTING", 0.70)
+    said = p.at(told).answer(change)["msg"]
+    assert ("FCC lost sight of the print since it asked, so it can't tell at which stop: the print's review asks how to split "
+            "RCOI-5's grams." in said) is asks, said
+    p.at("13:48").tick("PRINTING", 0.70)
+    _finish(p)
+    if asks:
+        assert p.card["asks_because"] == "FCC can't tell at which stop RCOI-5's spool changed"
+        assert p.card["unresolved_usage"] == {"4": 84.28} and (p.used(42), p.used(229)) == (0.0, 10.0)
+    else:
+        assert p.card is None and p.rest is None and (p.used(42), p.used(229)) == (30.08, 64.2), p.card
+
+
 @pytest.mark.parametrize("scanned, told", [("after_42", "after_70"), ("after_42", "at_70"), ("before_70", None)])
 def test_told_in_time_or_of_a_scan_just_after_the_stop_it_is_that_one(two_pauses, scanned, told):
     p, asked = two_pauses, []
