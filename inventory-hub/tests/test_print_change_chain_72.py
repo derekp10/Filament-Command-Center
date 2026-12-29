@@ -254,25 +254,73 @@ def test_an_undone_scan_over_an_open_change_leaves_that_one_to_the_review(desk, 
     assert {r["sid"]: r["grams"] for r in p.card["spools"] if r["position"] == 4} == {42: 56.36, 229: 27.92}
 
 
+@pytest.mark.parametrize("stop", ["PAUSED", "ATTENTION"])
 @pytest.mark.parametrize("undone", ["13:08:50", "13:12", "13:41", "13:46"],
                          ids=["at the stop", "once it went on", "at the next stop", "after that one"])
-def test_an_undone_answer_gives_the_one_before_its_place_back(desk, undone):
+def test_an_undone_answer_gives_the_one_before_its_place_back(desk, undone, stop):
     """#229 goes on at the run-out, answered. #42's label is read there by mistake, and answered that FCC had it wrong.
     Undone once the print had gone on, #229's change came back as one made while it still stood, and the next stop
-    took it for its own: #42 was charged up to 70%, with no card."""
+    took it for its own: #42 was charged up to 70%, with no card. Undone at the next run-out's prompt, where FCC had
+    read #42 on RCOI-5, the whole print waited on a card: "#42 to #229 at ~42%, then #42 to #229 at ~70%"."""
     p = desk.p
     desk.answer(desk.scan(229), "came_off")
     p.at("13:08:30")
     desk.answer(desk.scan(42), "out_of_date")
     for clock, printer, reached in (("13:08:50", "ATTENTION", 0.42), ("13:12", "PRINTING", 0.42),
-                                    ("13:41", "PAUSED", 0.70), ("13:46", "PRINTING", 0.70)):
+                                    ("13:41", stop, 0.70), ("13:46", "PRINTING", 0.70)):
         p.at(clock).tick(printer, reached)
         if clock == undone:
-            asked = desk.post("/api/undo")
-            assert desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"],
-                             confirmed_toolheads=["RCOI-5"])["success"] and at(p)[1] == "RCOI-5"
+            _undo(desk)
+            assert at(p)[1] == "RCOI-5"
     desk.finish()
     assert (p.used(42), p.used(229), p.card, p.rest) == (992.28, 64.2, None, None), p.card
+
+
+@pytest.mark.parametrize("then", ["it goes on", "it is cancelled there"])
+@pytest.mark.parametrize("told", [None, "came_off", "out_of_date"])
+def test_a_wrong_label_undone_at_the_next_run_outs_prompt_leaves_no_trace(desk, told, then):
+    """#300's label is read onto RCOI-5 as the print runs, two minutes before RCOI-7 runs out, and undone at that
+    prompt. FCC had read #300 on RCOI-5 there: once answered, a card asked how to split its grams."""
+    p = desk.p
+    p.spool(42)["used_weight"] = 900.0
+    print_monitor._PRINT_TRACKER[INDX]["start_used"]["4"]["used"] = 900.0
+    p.at("13:09").tick("PRINTING", 0.42).at("13:39").tick("PRINTING", 0.68)
+    scanned = desk.scan(300, confirmed_toolheads=["RCOI-5"])
+    if told:
+        desk.answer(scanned, told)
+    p.at("13:40").tick("PRINTING", 0.69).at("13:41").tick("ATTENTION", 0.70).at("13:42")
+    _undo(desk)
+    p.at("13:45")
+    if then == "it goes on":
+        p.tick("PRINTING", 0.70)
+        desk.finish()
+        assert (p.used(42), p.used(300), p.card, p.rest) == (984.28, 5.0, None, None), p.card
+    else:
+        p.tick("STOPPED", 0.70)
+        assert [r["sid"] for r in p.card["spools"] if r["position"] == 4] == [42], p.card
+        assert not p.card.get("unresolved_usage"), p.card
+
+
+@pytest.mark.parametrize("read, rows", [(("13:38", "13:39"), {42: 58.0, 229: 26.28}), (("13:28", "13:30"), {42: 30.08, 229: 54.2})],
+                         ids=["just before it", "long before it"])
+@pytest.mark.parametrize("told", [None, "came_off", "out_of_date"])
+def test_a_second_label_undone_at_a_run_outs_prompt_leaves_the_first_to_the_review(desk, told, read, rows):
+    """The same, with #229's label read just before #300's, its question closed: that change is open again, and #300, which
+    FCC read on RCOI-5 at the prompt, is no part of it."""
+    p = desk.p
+    p.at("13:09").tick("PRINTING", 0.42).at(read[0]).tick("PRINTING", 0.60)
+    desk.scan(229, confirmed_toolheads=["RCOI-5"])
+    p.at(read[1]).tick("PRINTING", 0.61)
+    scanned = desk.scan(300, confirmed_toolheads=["RCOI-5"])
+    if told:
+        desk.answer(scanned, told)
+    p.at("13:40").tick("PRINTING", 0.69).at("13:41").tick("ATTENTION", 0.70).at("13:42")
+    _undo(desk)
+    p.at("13:45").tick("PRINTING", 0.70)
+    desk.finish()
+    assert (p.used(42), p.used(229), p.used(300), p.ledger) == (962.2, 10.0, 5.0, None)
+    # Read just before that run-out: cut at it, with the 1.64 g from the sensor to the nozzle.
+    assert {r["sid"]: r["grams"] for r in p.card["spools"] if r["position"] == 4} == rows, p.card
 
 
 def test_fcc_restarted_after_the_answer_still_charges_both(desk):
