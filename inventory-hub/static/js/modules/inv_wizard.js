@@ -1319,6 +1319,38 @@ const _wizKnownFilament = (id) => {
     return null;
 };
 
+// The record of the filament picked in Existing Filament, or null (another mode, none picked, a
+// list FCC couldn't read): the one the pick brought (New Spool, Clone, Advanced Search, a scan),
+// else the list's.
+const _wizPickedFilament = () => {
+    const id = wizardState.selectedFilamentId;
+    if (wizardState.mode !== 'existing' || id == null || String(id) === '') return null;
+    const brought = wizardState.pickedFilament;
+    return brought && String(brought.id) === String(id) ? brought : _wizKnownFilament(id);
+};
+
+// The net weight Save will go by, NaN when none is known: the spool's own box, else its
+// filament's. An existing filament's is its record's, which no box of the form shows. Each weigh
+// box read the form's box instead, so a part-used spool of a 1000 g filament weighed at 400 g was
+// recorded as a full 400 g spool (Group 73's review).
+const _wizNetWeight = () => {
+    const own = parseFloat(_wizBoxValue('wiz-spool-initial_weight'));
+    if (!isNaN(own)) return own;
+    if (wizardState.mode !== 'existing') return parseFloat(_wizBoxValue('wiz-fil-weight'));
+    const fil = _wizPickedFilament();
+    const net = fil ? Number(fil.weight) : NaN;
+    return net > 0 ? net : NaN;
+};
+
+// A filament was picked, so the net weight may be known now, or be another: a weight typed
+// before the pick is worked out again, the reading first, then what is left. Total Used stayed
+// at 0 beside a Remaining of 400, and Create recorded a full spool.
+const _wizRecountWeights = () => {
+    if (_wizBoxValue('wiz-spool-scale').trim() !== '') window.wizardCalcUsedWeight();
+    else if (_wizBoxValue('wiz-spool-remaining').trim() !== '') window.wizardCalcUsedFromRemaining();
+    else if (parseFloat(_wizBoxValue('wiz-spool-used')) > 0) window.wizardCalcRemainingFromUsed();
+};
+
 // The wizard's filament may have changed: the boxes that follow it show what the
 // filament Save will use gives. In Existing Filament mode that is the selected
 // filament (`record` when the caller has it, else the lists the wizard read, else
@@ -1430,6 +1462,7 @@ const wizardReset = () => {
     // shows what the spool inherits).
     wizardState.tareShown = null;
     wizardState.selectedFilamentId = null;
+    wizardState.pickedFilament = null;
     wizardState.externalMetaData = null;
     wizardState.lockedAfterSuccess = false;
     // Group 48.4: the last session's profile suggestion (its note, its pending
@@ -2249,10 +2282,7 @@ window.wizardCalcUsedWeight = () => {
     }
     say('');
 
-    let netWt = parseFloat(document.getElementById('wiz-spool-initial_weight').value);
-    if (isNaN(netWt)) {
-        netWt = parseFloat(document.getElementById('wiz-fil-weight').value);
-    }
+    const netWt = _wizNetWeight();
     // 24.K — don't silently assume 1kg when no net weight is known anywhere.
     // Abort the derivation so the user supplies a real net weight first (a
     // defaulted-weight Prusament scan now leaves wiz-fil-weight blank).
@@ -2283,11 +2313,8 @@ window.wizardCalcUsedWeight = () => {
 window.wizardCalcUsedFromRemaining = () => {
     const remaining = parseFloat(document.getElementById('wiz-spool-remaining').value);
     if (isNaN(remaining)) return;
-    
-    let netWt = parseFloat(document.getElementById('wiz-spool-initial_weight').value);
-    if (isNaN(netWt)) {
-        netWt = parseFloat(document.getElementById('wiz-fil-weight').value);
-    }
+
+    const netWt = _wizNetWeight();
     if (isNaN(netWt)) return;  // 24.K — no known net weight; don't assume 1kg
 
     let used = netWt - remaining;
@@ -2303,11 +2330,8 @@ window.wizardCalcUsedFromRemaining = () => {
 window.wizardCalcRemainingFromUsed = () => {
     const used = parseFloat(document.getElementById('wiz-spool-used').value);
     if (isNaN(used)) return;
-    
-    let netWt = parseFloat(document.getElementById('wiz-spool-initial_weight').value);
-    if (isNaN(netWt)) {
-        netWt = parseFloat(document.getElementById('wiz-fil-weight').value);
-    }
+
+    const netWt = _wizNetWeight();
     if (isNaN(netWt)) return;  // 24.K — no known net weight; don't assume 1kg
 
     let remaining = netWt - used;
@@ -2361,24 +2385,27 @@ window.wizardOpenWeightEntry = () => {
     let tare = num('wiz-spool-empty_weight');
     if (tare === null) tare = num('wiz-fil-empty_weight');
     // Net (initial): spool override, else the filament net weight. May be unknown.
-    let net = num('wiz-spool-initial_weight');
-    if (net === null) net = num('wiz-fil-weight');
+    const net = _wizNetWeight();
     const currentUsed = num('wiz-spool-used') || 0;
     // FP2 / FP3: what an Additive reading adds to. The box shows the record's used
     // weight to 0.1 g; while it is untouched, the record's own figure is the base.
     const usedBox = document.getElementById('wiz-spool-used');
     const usedBase = (usedBox && wizardState.usedShown != null && usedBox.value === wizardState.usedShown)
         ? (wizardState.original_used_weight || 0) : currentUsed;
-    const initialKnown = net !== null && net > 0;
+    const initialKnown = net > 0;
 
     // Context for the header + missing-tare prompt. The human-readable vendor
     // name lives in the visible search box; `wiz-fil-vendor-sel` is a hidden
-    // <input> holding only the numeric id (no selectedIndex).
-    const vendorName = (document.getElementById('wiz-fil-vendor-search')?.value || '').trim();
-    const material = document.getElementById('wiz-fil-material')?.value || '';
-    const color = document.getElementById('wiz-fil-color_name')?.value || '';
+    // <input> holding only the numeric id (no selectedIndex). An existing filament's
+    // names are its record's: its form isn't filled.
+    const fil = _wizPickedFilament();
+    const vendorName = fil ? String((fil.vendor && fil.vendor.name) || '')
+        : (document.getElementById('wiz-fil-vendor-search')?.value || '').trim();
+    const material = fil ? String(fil.material || '') : (document.getElementById('wiz-fil-material')?.value || '');
+    const color = fil ? String(fil.name || '') : (document.getElementById('wiz-fil-color_name')?.value || '');
     const colorHexEl = document.querySelector('input[id^="wiz-fil-color_hex_"]');
-    const colorHex = colorHexEl ? colorHexEl.value.replace('#', '') : null;
+    const colorHex = fil ? String(fil.color_hex || '').replace('#', '') || null
+        : (colorHexEl ? colorHexEl.value.replace('#', '') : null);
     const display = [vendorName, material, color].filter(Boolean).join(' - ') || 'New Spool';
 
     window.WeightEntry.openModal({
@@ -2493,7 +2520,7 @@ window.WIZ_SCAN_STATE_SKIPS = ['mode', 'session', 'saving', 'prefilling', 'typed
     'editLoadFailed', 'externalMetaData', 'returnToSpoolId', 'returnToFilamentId', 'forceClose',
     'spoolBoxesFollowFilament', 'filamentLockedFromScan', 'original_used_weight', 'usedShown',
     '_dupPicker', '_mismatches', 'linkShown', 'vendorUnsure', 'vendorMerges', 'filShown', 'weightFilled',
-    'weightBoxesUnsure', 'totalShown', 'tareShown'];
+    'weightBoxesUnsure', 'totalShown', 'tareShown', 'pickedFilament'];
 window.wizardScanUntracked = [];
 const _wizScanFields = () => {
     const wizEl = document.getElementById('wizardModal');
@@ -4342,15 +4369,17 @@ window.wizardSearchExisting = () => {
 };
 
 // `filament`: the picked filament's record when the caller has it (a scan that
-// recognised one); the list's own pick passes none.
+// recognised one, New Spool, Clone); the list's own pick passes none.
 window.wizardExistingSelected = (filament = null) => {
     const sel = document.getElementById('wiz-existing-results');
     if (sel.value) {
         wizardState.selectedFilamentId = sel.value;
+        if (filament) wizardState.pickedFilament = filament;
         document.getElementById('wiz-status-msg').innerHTML = `Selected Existing Filament ID: <strong>${sel.value}</strong>`;
         wizardValidateSubmit();
         // Group 54 review (R2-1, R2-3): the spool's boxes follow the pick.
         window.wizardFollowFilament(filament);
+        _wizRecountWeights();
     }
 };
 
@@ -4390,6 +4419,7 @@ window.wizardOpenGlobalSearch = () => {
             };
             const processFilament = (filId, filData = null) => {
                 wizardState.selectedFilamentId = filId;
+                if (filData) wizardState.pickedFilament = filData;
                 let text = `Filament #${filId}`;
                 if (filData) {
                     const vendor = filData.vendor ? filData.vendor.name : 'Generic';
@@ -4405,6 +4435,7 @@ window.wizardOpenGlobalSearch = () => {
                 wizardValidateSubmit();
                 // Group 54 review (R2-1, R2-3): the spool's boxes follow the pick.
                 window.wizardFollowFilament(filData);
+                _wizRecountWeights();
             };
             if (type === 'spool') {
                 const refused = () => say(`Couldn't read spool #${id}'s filament from Spoolman, so nothing was picked. `
@@ -7044,7 +7075,7 @@ window.openCloneWizard = async (spoolId) => {
             const name = `${f.vendor?.name || 'Generic'} ${f.material} - ${f.name || 'Unknown'}`;
             const sel = document.getElementById('wiz-existing-results');
             sel.innerHTML = `<option value="${f.id}" selected>${_wizEscape(name)} (ID: ${f.id})</option>`;
-            wizardExistingSelected();
+            wizardExistingSelected(f);
 
             // Pre-fill Spool parameters that usually carry over when cloning.
             // Group 40.7 (Claude's call 28): not the Location of a spool loaded on a
@@ -7141,7 +7172,7 @@ window.openNewSpoolFromFilamentWizard = async (filamentId) => {
             const name = `${d.vendor?.name || 'Generic'} ${d.material} - ${d.name || 'Unknown'}`;
             const sel = document.getElementById('wiz-existing-results');
             sel.innerHTML = `<option value="${d.id}" selected>${_wizEscape(name)} (ID: ${d.id})</option>`;
-            wizardExistingSelected();
+            wizardExistingSelected(d);
 
             // Smart defaults for fresh spool
             document.getElementById('wiz-spool-used').value = 0;
