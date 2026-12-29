@@ -69,6 +69,7 @@ Any window FCC draws over another: how it is mounted, who answers a key, and wha
 ## No nested Swal; outside libraries are pinned
 
 - **No nested `Swal.fire()`** — the original prohibition stands. Nested Swals don't stack and dismiss each other; route confirmation dialogs through `mountOverlay` instead.
+- **A popup another `Swal.fire` replaces hears no `willClose` (Group 73).** A key listener it put on the page asks whether the popup is still there (`popup.isConnected`), else ↑ ↓ and Escape are dead until a reload. The ✏️ popups of a spool's and a filament's window (inv_details.js): the newest press opens (`_popupAsk`), an older one's list or error that comes late does nothing, and a popup goes with its window, also when that shows another record (`_popupHoldsScans`, `_popupGoesWith`).
 
 - **SweetAlert2 is pinned (Group 68.10; Derek, 2026-12-08, Call 3 (a)).**
 

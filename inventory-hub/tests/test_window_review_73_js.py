@@ -5,6 +5,8 @@ test_window_fixes_73_js.py, the wizard's weights in test_wizard_net_weight_73.py
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import config_schema
@@ -193,9 +195,9 @@ def test_a_scan_after_a_popup_is_a_scan_again(pg):
 @pytest.mark.parametrize("which", ["Swatch Printed", "Slicer Profile"])
 @pytest.mark.parametrize("path, fail, title, said", [
     ("update_filament", "lost", "Couldn't tell whether it saved",
-     "FCC didn't answer, so the page can't tell whether {} was saved. Open this filament again to see."),
+     "FCC didn't answer, so the page can't tell whether {} was saved. Open filament #12 again to see."),
     ("update_filament", "an error page", "Couldn't tell whether it saved",
-     "FCC's answer couldn't be read, so the page can't tell whether {} was saved. Open this filament again to see."),
+     "FCC's answer couldn't be read, so the page can't tell whether {} was saved. Open filament #12 again to see."),
     ("filaments/12", "lost", "Nothing was saved", "Couldn't read filament #12. Try again in a moment."),
 ], ids=["no answer", "an error page", "the read before it"])
 def test_a_popup_says_what_became_of_its_save(pg, which, path, fail, title, said):
@@ -394,3 +396,199 @@ def test_a_slow_window_of_an_earlier_scan_leaves_the_questions_up(pg):
     pg.evaluate("() => { bootstrap.Modal.getOrCreateInstance(document.getElementById('spoolModal')).show(); }")
     pg.wait_for_timeout(100)
     assert pg.locator("#fcc-prusament-matched-overlay").count() == 1
+
+
+# --- A popup another takes the place of, and one whose window goes (the last reader, 2026-12-29) ---
+
+def _spool_window(page, sid="57"):
+    page.evaluate(SHOW, ["spoolModal", "detail-id", sid])
+
+
+def _force(page):
+    _spool_window(page)
+    page.evaluate("() => { window.promptEditLocation('57', 'SHELF-1'); }")
+    page.wait_for_selector(".swal2-popup")
+
+
+OPENERS = {"Swatch Printed": lambda p: _popup(p, "Swatch Printed"), "Slicer Profile": lambda p: _popup(p, "Slicer Profile"),
+           "Force Location": _force}
+POPUPS = pytest.mark.parametrize("which", list(OPENERS))
+
+
+def _caret(page):
+    """Where ↓ puts the caret in a text box of the page: 0 while something eats the key."""
+    page.evaluate("""() => { const t = document.createElement('textarea'); t.value = 'a\\nb\\nc'; t.style.cssText = 'position:fixed;z-index:99999;top:0';
+        document.body.appendChild(t); t.focus(); t.setSelectionRange(0, 0); }""")
+    page.keyboard.press("ArrowDown")
+    return page.evaluate("() => { const t = document.activeElement, at = t.selectionStart; t.remove(); return at; }")
+
+
+def test_the_newest_pencil_opens_its_popup(pg):
+    """✏️ on the slicer profile, its list slow, then ✏️ on the swatch: the profile's popup came up in
+    the swatch's place, the pick there was lost, and ↑ ↓ did nothing on the whole page from then on."""
+    pg.fcc_answers["/api/external/fields"] = FIELDS
+    pg.evaluate(SHOW, ["filamentModal", "fil-detail-id", "12"])
+    pg.evaluate(SLOW, ["/api/external/fields", 500])
+    pg.evaluate("() => { window.promptEditSlicerProfile(12, 'PETG'); window.promptEditSampleStatus(12, 'true'); }")
+    pg.wait_for_timeout(900)
+    assert pg.locator(".swal2-title").all_inner_texts() == ["🎨 Swatch Printed?"]
+    pg.locator(".swal2-cancel").click()
+    assert _caret(pg) == 2
+
+
+@pytest.mark.parametrize("which", ["Swatch Printed", "Force Location"])
+def test_a_popup_another_took_the_place_of_leaves_the_keyboard(pg, which):
+    """A save's late error in its place: its key listener stayed, for good."""
+    OPENERS[which](pg)
+    pg.evaluate("() => { Swal.fire({ title: 'Save failed' }); }")
+    pg.locator(".swal2-confirm").click()
+    assert _caret(pg) == 2
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(100)
+    assert pg.locator("#fcc-escape-confirm-overlay").count() == 0
+
+
+@POPUPS
+def test_a_popup_goes_with_its_window(pg, which):
+    """A label read just before the popup came up opens another window, which closes this one: the popup
+    stayed in it, out of sight, and held every scan."""
+    OPENERS[which](pg)
+    pg.evaluate("""() => { const m = document.querySelector('.swal2-popup').closest('.modal');
+        bootstrap.Modal.getInstance(m).hide(); }""")
+    pg.wait_for_function("() => !document.querySelector('.swal2-popup')")
+    pg.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    scan(pg, "ID:42")
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:42"]
+
+
+@POPUPS
+def test_a_popup_goes_when_its_window_shows_another(pg, which):
+    """Its Save changed the one before, over the window of the next."""
+    OPENERS[which](pg)
+    pg.evaluate("(n) => { _shownAs(n, n === 'spool' ? 57 : 12, {}); }", "spool" if which == "Force Location" else "filament")
+    assert pg.locator(".swal2-popup").count() == 1
+    # (Only now: the page reads the open window's record again by itself, and had the next one's answer.)
+    pg.fcc_answers["/api/spool_details"] = {"id": 60, "location": "", "extra": {}, "filament": {"id": 12, "name": "Blue", "extra": {}}}
+    pg.fcc_answers["/api/filament_details"] = {"id": 42, "name": "Blue", "extra": {}}
+    pg.evaluate("() => { %s; }" % ("openSpoolDetails(60)" if which == "Force Location" else "openFilamentDetails(42)"))
+    pg.wait_for_function("() => !document.querySelector('.swal2-popup')")
+
+
+def test_a_late_error_is_drawn_in_the_window_that_is_up(pg):
+    """The save of #12's swatch gets no answer, and the window has gone on to #42: the error lay on the
+    page behind it, where the window's focus trap kept the keyboard, and named no filament."""
+    _popup(pg, "Swatch Printed")
+    _pick(pg, "Swatch Printed")
+    pg.route("**/api/update_filament", lambda r: r.abort())
+    pg.evaluate(SLOW, ["/api/filaments/12", 300])
+    pg.locator(".swal2-confirm").click()
+    pg.evaluate("() => { document.getElementById('fil-detail-id').innerText = '42'; }")
+    pg.wait_for_selector(".swal2-popup")
+    assert pg.evaluate("() => { const m = document.querySelector('.swal2-popup').closest('.modal'); return m && m.id; }") == "filamentModal"
+    said = pg.locator(".swal2-html-container").inner_text()
+    assert said.startswith("Filament #12: ") and "Open filament #12 again" in said, said
+
+
+def test_the_newest_cards_pencil_opens(pg):
+    """✏️ on one card, its record slow, then on another: the first one's came up in the second's place,
+    and Force Move moved the first spool."""
+    pg.fcc_answers["/api/spool_details"] = lambda _m, path: {"id": int(path.split("id=")[1]), "location": "SHELF-1", "filament": {}, "extra": {}}
+    pg.evaluate(SLOW, ["/api/spool_details?id=57", 500])
+    pg.evaluate("() => { window.moveSpoolFromCard(57, 'buffer'); window.moveSpoolFromCard(60, 'buffer'); }")
+    pg.wait_for_selector(".swal2-popup")
+    pg.wait_for_timeout(800)
+    assert pg.locator(".swal2-popup").count() == 1
+    pg.keyboard.press("ArrowDown")
+    n = len(pg.fcc_posts)
+    pg.locator(".swal2-confirm").click()
+    pg.wait_for_timeout(300)
+    sent = [b for _m, p, b in pg.fcc_posts[n:] if p.startswith(("/api/manage_contents", "/api/spool", "/api/force"))]
+    assert sent and all('60' in b and '57' not in b for b in sent), sent
+
+
+def test_cancel_scanned_again_closes_force_location(pg):
+    """CMD:CANCEL asks, as the button does. Scanned again it did nothing, and said nothing; a scanner's
+    second read of the first one still answers nothing."""
+    window(pg, "Force Location")
+    pg.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    scan(pg, "CMD:CANCEL")
+    pg.wait_for_selector("#fcc-escape-confirm-overlay")
+    scan(pg, "CMD:CANCEL")
+    pg.wait_for_timeout(300)
+    assert pg.locator("#fcc-escape-confirm-overlay").count() == 1
+    pg.wait_for_timeout(1500)
+    scan(pg, "CMD:CANCEL")
+    pg.wait_for_function("() => !document.querySelector('.fcc-force-location') && !document.getElementById('fcc-escape-confirm-overlay')")
+
+
+def test_a_key_typed_on_while_its_save_is_out_is_still_to_be_saved(pg):
+    """The answer emptied its box: FCC kept the half of it that had gone out, and Save found nothing left."""
+    pg.fcc_answers["/api/config"] = lambda method, path: (
+        {"ok": True, "saved": ["SCRAPER_API_KEY"]} if method == "PUT" else {"schema": config_schema.schema_for_ui(), "values": {}})
+    _settings(pg)
+    key, save = pg.locator('.cfgset-input[data-key="SCRAPER_API_KEY"]'), pg.locator("#cfgset-save")
+    pg.evaluate("""() => { const real = window.fetch.bind(window); window.fetch = (u, o) => ((o || {}).method === 'PUT'
+        ? new Promise((r) => setTimeout(() => r(real(u, o)), 400)) : real(u, o)); }""")
+    key.fill("made-up")
+    save.click()
+    pg.wait_for_timeout(50)
+    key.fill("made-up-key")
+    _status(pg, "✓ Saved")
+    assert key.input_value() == "made-up-key"
+    pg.wait_for_timeout(ARM_MS)
+    save.click()
+    _status(pg, "Saving")
+    _status(pg, "✓ Saved")
+    assert key.input_value() == ""
+    assert [json.loads(b)["values"] for m, p, b in pg.fcc_posts if m == "PUT" and p.startswith("/api/config")] == [
+        {"SCRAPER_API_KEY": "made-up"}, {"SCRAPER_API_KEY": "made-up-key"}]
+
+
+def test_the_prusament_window_gives_way_to_a_scan_that_waited(pg):
+    """A label read while FCC still answered the QR goes out once this window is up: its window opened
+    behind it, with the keyboard, and nothing seemed to happen."""
+    pg.fcc_answers["/api/identify_scan"] = {"type": "prusament_matched", "status": "success", "spool_id": 57, "filament_id": 12,
+                                            "filament_name": "Galaxy Black", "filled": ["settings_bed_temp"], "conflicts": [], "spool_weight": None}
+    pg.fcc_answers["/api/filament_details"] = {"id": 12, "name": "Galaxy Black", "extra": {}}
+    pg.evaluate(SLOW, ["/api/identify_scan", 500])
+    scan(pg, QR)
+    pg.wait_for_timeout(100)
+    scan(pg, "FIL:12")
+    assert pg.evaluate("() => state.scanQueue.length") == 1
+    pg.wait_for_selector("#fcc-prusament-matched-overlay")
+    pg.fcc_answers["/api/identify_scan"] = {"type": "filament", "id": 12, "display": "#12"}
+    pg.wait_for_function("() => document.getElementById('filamentModal').classList.contains('show')")
+    pg.wait_for_function("() => !document.getElementById('fcc-prusament-matched-overlay')", timeout=2000)
+
+
+def test_two_imports_in_a_row_keep_what_was_typed(pg):
+    """The second reads the settings while the first still does: there were no boxes to keep from."""
+    box, _save = _config(pg, {"low_stock_g": 250})
+    box.fill("300")
+    pg.evaluate(SLOW, ["/api/config", 200])
+    pg.evaluate("() => { window.renderConfigSettings({ keepTyped: true }); setTimeout(() => window.renderConfigSettings({ keepTyped: true }), 50); }")
+    pg.wait_for_timeout(700)
+    assert box.input_value() == "300"
+    pg.evaluate("() => { window.renderConfigSettings(); }")           # the window opened afresh keeps nothing
+    pg.wait_for_timeout(500)
+    assert box.input_value() == "250"
+
+
+def test_an_older_pencils_failed_list_says_nothing(pg):
+    """It said the spool "wasn't moved" over the popup of the one pressed since."""
+    _spool_window(pg)
+    n = []
+
+    def places(route):
+        n.append(1)
+        if len(n) > 1:
+            route.fulfill(status=200, content_type="application/json", body="[]")
+        else:
+            pg.wait_for_timeout(300)
+            route.abort()
+    pg.route("**/api/locations", places)
+    pg.evaluate("() => { window.promptEditLocation('57', 'SHELF-1'); window.promptEditLocation('57', 'SHELF-1'); }")
+    pg.wait_for_selector(".swal2-popup")
+    pg.wait_for_timeout(500)
+    assert "wasn't moved" not in toasts(pg)

@@ -73,6 +73,8 @@ SWAL_JS = r"""
 window.Swal = {
     fire(o) {
         const opts = o || {};
+        // As the real one: a popup fired over another takes its place, whose willClose never runs.
+        if (this._popup) { this._popup.parentNode.remove(); this._popup = null; this._replaced({ isConfirmed: false, isDismissed: true }); }
         return new Promise((resolve) => {
             const box = document.createElement('div');
             box.className = 'swal2-container';
@@ -93,7 +95,7 @@ window.Swal = {
                 if (opts.willClose) opts.willClose(popup);
                 box.remove(); window.Swal._popup = null; resolve(answer);
             };
-            Object.assign(window.Swal, { _popup: popup, _done: done, _opts: opts });
+            Object.assign(window.Swal, { _popup: popup, _done: done, _opts: opts, _replaced: resolve });
             popup.querySelector('.swal2-confirm').onclick = async () => {
                 const value = opts.preConfirm ? await opts.preConfirm() : true;
                 if (value !== false) done({ isConfirmed: true, value });

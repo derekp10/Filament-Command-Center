@@ -46,6 +46,7 @@ const _shown = { spool: null, filament: null };
 const _shownAs = (kind, id, fil) => {
     const f = fil || {};
     const x = f.extra || {};
+    if (_shown[kind] && _shown[kind].id !== String(id)) _popupGoesWith(kind);
     _shown[kind] = {
         id: String(id),
         name: [f.vendor && f.vendor.name, f.material, f.name].filter(Boolean).join(' '),
@@ -770,6 +771,8 @@ document.addEventListener('inventory:sync-pulse', () => {
 // A window's ✏️ opens its popup once FCC has read what it lists: by then the window may be closed, or
 // show another record, and nothing opens. Drawn in the closed window the popup was out of sight, and
 // still held the scans. Returns gone(): whether the window that showed `id` at the press does no more.
+// The newest press of any ✏️ opens its popup (_popupAsk): an older one's list, come late, opens nothing.
+let _popupAsk = 0;
 const _windowShows = (modalId, idElement, id) => {
     const win = document.getElementById(modalId);
     const shown = document.getElementById(idElement);
@@ -780,33 +783,50 @@ const _windowGone = (...which) => {
     return () => was && !_windowShows(...which);
 };
 
+// A popup is its window's record's: it goes when the window shows another (the answer of a scan
+// read before the popup came up).
+const _popupGoesWith = (kind) => {
+    const win = document.getElementById(kind === 'spool' ? 'spoolModal' : 'filamentModal');
+    const popup = window.Swal && Swal.getPopup && Swal.getPopup();
+    if (win && popup && popup.hasAttribute('data-fcc-scan-keys') && win.contains(popup)) Swal.close();
+};
+
 // A scan answers no popup: with the keyboard on its button the scan's Enter pressed it (a label
 // scanned over "Swatch Printed?" saved the line it opened on), and in a box the label was typed in.
 // SweetAlert2 stops the popup's keys, so the popup is marked for the scan path, which it holds; a
-// line of its own says so. `boxes`: the ids of its boxes. Returns the release.
+// line of its own says so. `boxes`: the ids of its boxes. And it goes with the window it is drawn in,
+// `win`: left in a closed one it was out of sight, and held every scan. Returns the release. (A popup
+// another takes the place of hears no willClose: its key listeners look whether it is still there.)
 const _popupBoxes = new Set();
 let _popupCapture = false;
-const _popupHoldsScans = (popup, title, { hint, cancel, boxes }) => {
+const _popupHoldsScans = (popup, title, { win, hint, cancel, boxes }) => {
     popup.setAttribute('data-fcc-scan-keys', '');
+    const withWindow = () => { if (popup.isConnected !== false) Swal.close(); };
+    if (win) win.addEventListener('hidden.bs.modal', withWindow);
     boxes.forEach((id) => _popupBoxes.add(id));
     if (!_popupCapture && window.installFieldScanCapture) {
         _popupCapture = true;
         window.installFieldScanCapture({ labels: true, match: (el) => _popupBoxes.has(el.id) });
     }
-    if (!window.fccHoldScans) return () => {};
+    const leaveWindow = () => { if (win) win.removeEventListener('hidden.bs.modal', withWindow); };
+    if (!window.fccHoldScans) return leaveWindow;
     const line = document.createElement('div');
     line.className = 'small mt-2 text-warning text-start';
     line.setAttribute('role', 'status');
     (popup.querySelector('.swal2-html-container') || popup).appendChild(line);
-    return window.fccHoldScans({ title, element: popup, hint, cancel, flash: (msg) => { line.textContent = msg; } });
+    const release = window.fccHoldScans({ title, element: popup, hint, cancel, flash: (msg) => { line.textContent = msg; } });
+    return () => { leaveWindow(); release(); };
 };
 
 // Saves the one field a popup of the filament window changed (`field`: its name there). The
-// record's other extras go along, as read just before. `saved()`: once it is.
+// record's other extras go along, as read just before. `saved()`: once it is. An error is drawn in the
+// window that is up then (on the page behind it, that window's focus trap kept the keyboard), and names
+// the filament when that shows another.
 const _saveFilamentField = (filamentId, key, value, field, saved) => {
     const failed = (title, text) => Swal.fire({
-        target: _windowShows('filamentModal', 'fil-detail-id', filamentId) ? document.getElementById('filamentModal') : document.body,
-        icon: 'error', title, text, background: '#1e1e1e', color: '#fff',
+        target: Array.from(document.querySelectorAll('.modal.show')).pop() || document.body,
+        icon: 'error', title, background: '#1e1e1e', color: '#fff',
+        text: _windowShows('filamentModal', 'fil-detail-id', filamentId) ? text : `Filament #${filamentId}: ${text}`,
     });
     let sent = false;
     return fetch(`/api/filaments/${filamentId}`)
@@ -834,7 +854,7 @@ const _saveFilamentField = (filamentId, key, value, field, saved) => {
         })
         .catch((e) => {
             console.error(e);
-            if (sent) failed("Couldn't tell whether it saved", window.fccNoAnswer(`${field} was saved`, 'Open this filament again to see.', e));
+            if (sent) failed("Couldn't tell whether it saved", window.fccNoAnswer(`${field} was saved`, `Open filament #${filamentId} again to see.`, e));
             else failed('Nothing was saved', `Couldn't read filament #${filamentId}. Try again in a moment.`);
         });
 };
@@ -844,18 +864,17 @@ const _saveFilamentField = (filamentId, key, value, field, saved) => {
 // change the slicer_profile without leaving the fact-card view. Stacks
 // inside #filamentModal via Swal `target` (same trick promptEditLocation
 // uses for spoolModal).
-let _slicerAsk = 0;      // the newest press opens it
 window.promptEditSlicerProfile = (filamentId, currentProfile) => {
     const escHtml = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const ask = ++_slicerAsk;
+    const ask = ++_popupAsk;
     const gone = _windowGone('filamentModal', 'fil-detail-id', filamentId);
     let letScansGo = () => {};
     fetch('/api/external/fields')
         .then(r => r.json())
         .catch(() => null)
         .then(d => {
-            if (ask !== _slicerAsk || gone()) return;
+            if (ask !== _popupAsk || gone()) return;
             if (!d || !d.success) {
                 Swal.fire({
                     target: document.getElementById('filamentModal') || document.body,
@@ -908,6 +927,7 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                     const newInp = popup.querySelector('#swal-slicer-new');
                     const list   = popup.querySelector('#swal-slicer-list');
                     letScansGo = _popupHoldsScans(popup, 'Change Slicer Profile', {
+                        win: document.getElementById('filamentModal'),
                         hint: 'Pick the profile and press Save, or press Cancel and then scan',
                         cancel: () => Swal.close(), boxes: ['swal-slicer-search', 'swal-slicer-new'],
                     });
@@ -995,6 +1015,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
 
     let docKeyHandler = null;  // document-level arrow-nav handler; removed on close
     let letScansGo = () => {};
+    _popupAsk += 1;
 
     Swal.fire({
         target: document.getElementById('filamentModal') || document.body,
@@ -1022,7 +1043,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             const list = popup.querySelector('#swal-sample-list');
             const items = list ? Array.from(list.querySelectorAll('.swal-sample-item')) : [];
             letScansGo = _popupHoldsScans(popup, 'Swatch Printed?', {
-                hint: 'Pick one and press Save, or press Cancel and then scan', cancel: () => Swal.close(), boxes: [],
+                win: document.getElementById('filamentModal'), boxes: [],
+                hint: 'Pick one and press Save, or press Cancel and then scan', cancel: () => Swal.close(),
             });
             let idx = Math.max(0, items.findIndex(el => el.dataset.id === cur));
             const paint = () => {
@@ -1036,6 +1058,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             // popup — Swal parks focus outside our list, so a popup-scoped listener
             // never receives the keydown. Removed in willClose.
             docKeyHandler = (e) => {
+                // Another popup took its place, with no willClose: the arrows were dead on the whole page.
+                if (popup.isConnected === false) { document.removeEventListener('keydown', docKeyHandler, true); return; }
                 if (!items.length) return;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     // Capture phase + stopImmediatePropagation so we beat Swal's own
@@ -1088,6 +1112,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
 // read that fails opens nothing.
 window.moveSpoolFromCard = (spoolId, from) => {
     const sid = String(spoolId);
+    const ask = ++_popupAsk;       // this card's, unless another's ✏️ is pressed while it is read
     const unread = (why) => {
         const msg = `Couldn't read #${sid} from Spoolman, so FCC can't show where it is: nothing was opened. `
             + `Try again in a few seconds`;
@@ -1107,6 +1132,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
                 return;
             }
             if (!d || String(d.id) !== sid) { unread(); return; }
+            if (ask !== _popupAsk) return;
             if (from === 'search' && window.SearchEngine && window.SearchEngine.offcanvas) {
                 try { window.SearchEngine.offcanvas.hide(); } catch (_) { /* noop */ }
             }
@@ -1138,10 +1164,9 @@ window.moveSpoolFromCard = (spoolId, from) => {
 // weight box). Its questions are hosted there too. `opts.onSettled(outcome, words)`:
 // once, however it ends ('moved', 'failed' with why, 'cancelled', 'error'), from
 // fccForceMove, or here when its place list can't be read ('failed').
-let _forceAsk = 0;      // the newest press opens it (a second one's popup took the first's place, its Escape left behind)
 window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     const fromCard = !!(opts && opts.fromCard);
-    const ask = ++_forceAsk;
+    const ask = ++_popupAsk;
     const gone = fromCard ? () => false : _windowGone('spoolModal', 'detail-id', spoolId);
     // Where it is drawn is decided as it opens, after the place list's read (review
     // round 2: a window closed during that read got the list drawn inside it, out of
@@ -1170,15 +1195,15 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     (window.fetchT || fetch)('/api/locations')
         .then(r => r.json())
         .then(locs => {
+            if (ask !== _popupAsk || gone()) {
+                settled('cancelled');
+                return;
+            }
             // An answer that isn't a list is no place list (review round 4: FCC's own
             // answer for a locations.json it can't read, a 500 with a JSON error, drew
             // a list holding only "-- Unassigned --", and said nothing), as
             // fccForceMove reads one: the catch below says so and asks again.
             if (!Array.isArray(locs)) throw new Error((locs && locs.error) || 'the place list is not a list');
-            if (ask !== _forceAsk || gone()) {
-                settled('cancelled');
-                return;
-            }
             const hostEl = fromCard ? shownHost() : null;
             if (fromCard) {
                 const panel = document.querySelector('.offcanvas.show');
@@ -1250,8 +1275,16 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // place is the picked one now, and the line under the list names it.
                     const whereLine = popup.querySelector('#swal-override-where');
                     const letScansGo = _popupHoldsScans(popup, 'Force Location Override', {
+                        win: fromCard ? hostEl : document.getElementById('spoolModal'),
                         hint: 'Pick the place in the list, or press Cancel and then scan',
-                        cancel: () => { showConfirmOverlay(); return false; },     // it asks, as its button does
+                        // It asks, as its button does; the label scanned again answers that yes (a
+                        // scanner's double read, inside 1.5 s, doesn't).
+                        cancel: () => {
+                            if (!confirmShowing()) { showConfirmOverlay(); return false; }
+                            if (Date.now() - askedAt < 1500) return false;
+                            Swal.close();
+                            return true;
+                        },
                         boxes: ['swal-override-search'],
                     });
                     const sayWhere = () => {
@@ -1308,7 +1341,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // handle.cleanup(). Same #fcc-escape-confirm-overlay /
                     // #fcc-escape-yes / #fcc-escape-no IDs are preserved for
                     // existing tests + selectors.
-                    let confirmHandle = null;
+                    let confirmHandle = null, askedAt = 0;
                     const hideConfirmOverlay = () => {
                         if (confirmHandle) {
                             try { confirmHandle.cleanup(); } catch (_) { /* noop */ }
@@ -1318,6 +1351,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     };
                     const showConfirmOverlay = () => {
                         if (confirmHandle) return;
+                        askedAt = Date.now();
                         confirmHandle = window.mountOverlay({
                             id: 'fcc-escape-confirm-overlay',
                             tier: 'confirm',
@@ -1449,6 +1483,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // its own onEscape (document-capture) handles the close; we let
                     // the event through by returning early so mountOverlay sees it.
                     const escKeyHandler = (e) => {
+                        // Another popup took its place, with no willClose.
+                        if (popup.isConnected === false) { popup.__fccEscCleanup(); return; }
                         if (e.key !== 'Escape') return;
                         // If the confirm overlay is already up, let mountOverlay's
                         // onEscape take it (it uses stopImmediatePropagation).
@@ -1461,14 +1497,11 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         showConfirmOverlay();
                     };
                     window.addEventListener('keydown', escKeyHandler, true);
-                    // Drawn inside a window: it goes with that window (a Cancel, heard
-                    // as one), never left inside a closed window (review round 2).
-                    const onHostHidden = () => { try { Swal.close(); } catch (_) { /* noop */ } };
-                    if (hostEl) hostEl.addEventListener('hidden.bs.modal', onHostHidden);
+                    // Drawn inside a window, it goes with that window (a Cancel, heard as one):
+                    // _popupHoldsScans.
                     popup.__fccEscCleanup = () => {
                         letScansGo();
                         window.removeEventListener('keydown', escKeyHandler, true);
-                        if (hostEl) hostEl.removeEventListener('hidden.bs.modal', onHostHidden);
                         if (confirmHandle) {
                             try { confirmHandle.cleanup(); } catch (_) { /* noop */ }
                             confirmHandle = null;
@@ -1506,6 +1539,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
             });
         })
         .catch((e) => {
+            // Another ✏️ was pressed since, or the window is gone: nothing waits for this list.
+            if (ask !== _popupAsk || gone()) { settled('cancelled'); return; }
             // The place list didn't come: nothing opened, and nothing moved (it said nothing before).
             const words = `Couldn't read the list of places, so #${spoolId} wasn't moved. Try again in a moment.`;
             showToast(words, 'warning', 7000);
