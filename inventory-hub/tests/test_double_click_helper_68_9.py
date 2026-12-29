@@ -70,6 +70,15 @@ PAGE = """<!doctype html><html><body style="margin:0">
 </script></body></html>"""
 
 
+@pytest.fixture(autouse=True)
+def put_away(monkeypatch):
+    """A case that skips puts away what its late press opened on FCC's page. The pages here are made up and
+    have nothing of FCC's, so that step only says it was taken. RED in Group 73's run: it failed the case."""
+    took = []
+    monkeypatch.setattr(Board, "_put_away", lambda self: took.append(True))
+    return took
+
+
 def _board(page, bring_after_ms):
     page.set_content(PAGE)
     page.evaluate("(ms) => { window.__bringAfter = ms; }", bring_after_ms)
@@ -102,7 +111,7 @@ def test_a_page_that_never_brings_it_fails(isolated_page):
 
 
 @pytest.mark.parametrize("how", ["double_click", "double_click_over"])
-def test_a_second_press_the_page_saw_late_skips_the_case_saying_how_late(isolated_page, monkeypatch, how):
+def test_a_second_press_the_page_saw_late_skips_the_case_saying_how_late(isolated_page, monkeypatch, put_away, how):
     """The run slows down between the two presses, and the page sees the second 900 ms
     after the first: a person's next press to it, so no double click was tested. RED on
     1db45021: the case went on, and failed on what that next press did (Group 68's full
@@ -124,6 +133,7 @@ def test_a_second_press_the_page_saw_late_skips_the_case_saying_how_late(isolate
             board.double_click_over([100, 50], "#brought", "the second button")
     words = str(caught.value)
     assert "longer than a double click: no real double click could be staged" in words, words
+    assert put_away == [True]
     apart = int(re.search(r"the page saw the second press (\d+) ms after the first", words).group(1))
     assert 850 <= apart < 5000, words
     own = int(re.search(r"the page's own handling of the first press, (\d+) ms", words).group(1))
