@@ -1126,6 +1126,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
 // weight box). Its questions are hosted there too. `opts.onSettled(outcome, words)`:
 // once, however it ends ('moved', 'failed' with why, 'cancelled', 'error'), from
 // fccForceMove, or here when its place list can't be read ('failed').
+let _forceFindCapture = false;      // the scan capture on its filter, installed once
 window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     const fromCard = !!(opts && opts.fromCard);
     // Where it is drawn is decided as it opens, after the place list's read (review
@@ -1229,6 +1230,20 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // spool to the place picked before (or back to the one it was in): a highlighted
                     // place is the picked one now, and the line under the list names it.
                     const whereLine = popup.querySelector('#swal-override-where');
+                    // A scan answers nothing here (Group 73): with the keyboard on Force Move its
+                    // Enter pressed it, and in the filter the label was typed in. It goes to the
+                    // scan path, which this window holds, and the line under the list says so.
+                    popup.setAttribute('data-fcc-scan-keys', '');
+                    if (!_forceFindCapture && window.installFieldScanCapture) {
+                        _forceFindCapture = true;
+                        window.installFieldScanCapture({ labels: true, match: (el) => el.id === 'swal-override-search' });
+                    }
+                    const letScansGo = window.fccHoldScans ? window.fccHoldScans({
+                        title: 'Force Location Override', element: popup,
+                        hint: 'Pick the place in the list, or press Cancel and then scan',
+                        cancel: () => { showConfirmOverlay(); return false; },     // it asks, as its button does
+                        flash: (msg) => { whereLine.textContent = msg; },
+                    }) : () => {};
                     const sayWhere = () => {
                         const id = hiddenInput.value;
                         const item = Array.from(items).find((i) => i.getAttribute('data-id') === id);
@@ -1441,6 +1456,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     const onHostHidden = () => { try { Swal.close(); } catch (_) { /* noop */ } };
                     if (hostEl) hostEl.addEventListener('hidden.bs.modal', onHostHidden);
                     popup.__fccEscCleanup = () => {
+                        letScansGo();
                         window.removeEventListener('keydown', escKeyHandler, true);
                         if (hostEl) hostEl.removeEventListener('hidden.bs.modal', onHostHidden);
                         if (confirmHandle) {

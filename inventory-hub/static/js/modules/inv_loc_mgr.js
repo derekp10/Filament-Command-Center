@@ -2426,7 +2426,18 @@ const _syncParentBreadcrumb = () => {
     const v = sel.value;
     if (v === _LOC_PARENT_NONE) { el.textContent = '↳ Top level (no parent)'; return; }
     if (v === _LOC_PARENT_AUTO) {
-        const chain = _locBreadcrumbChain(_locAutoDeriveParent(document.getElementById('edit-id').value || ''));
+        // Auto with the ID as it was leaves the parent as it is (the server's rule, in
+        // routes_locations.py): the line said the one its ID would give, and Save did
+        // nothing of the kind (Group 73).
+        const id = document.getElementById('edit-id').value;
+        const row = (state.allLocations || []).find((r) => String(r.LocationID) === document.getElementById('edit-original-id').value);
+        if (row && String(row.LocationID) === id && 'parent_id' in row) {
+            const kept = _locUC(row.parent_id);
+            el.textContent = kept ? `↳ Auto: stays in ${_locBreadcrumbChain(kept) || kept} (the ID is as it was)`
+                : '↳ Auto: stays at the top level (the ID is as it was)';
+            return;
+        }
+        const chain = _locBreadcrumbChain(_locAutoDeriveParent(id || ''));
         el.textContent = chain ? `↳ Auto: ${chain}` : '↳ Auto: top level (from its ID)';
         return;
     }

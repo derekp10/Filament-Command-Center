@@ -783,15 +783,27 @@ console.log("🚀 Loaded Module: CONFIG");
             // record, so a stray or held Enter must not start it.
             initialFocus: '#sweep-overlay-cancel',
             occlude: ['select'],
+            onEscape: () => { if (!sweeping) handle.cleanup(); },
         });
         const root = handle.panel;
+        // A sweep on its way can't be called off: until its answer the window stays, with
+        // its buttons and boxes off (Group 73: Cancel closed it, and the tags went anyway).
+        let sweeping = false;
+        const setSweeping = (on) => {
+            sweeping = on;
+            root.querySelectorAll('button:not(.fcc-help-btn), input').forEach((el) => { el.disabled = on; });
+            root.querySelector('#sweep-overlay-commit').innerHTML = on
+                ? '<span class="spinner-border spinner-border-sm me-1"></span>Sweeping…' : '🧹 Sweep selected';
+        };
         if (typeof window.fccHoldScans === 'function') {
             window.fccHoldScans({
                 title: 'Sweep Unused Tags', element: handle.element,
-                hint: 'Answer the question on screen first: Sweep selected, or Cancel',
+                get hint() {
+                    return sweeping ? 'FCC is sweeping the tags: scan again once it is done'
+                        : 'Answer the question on screen first: Sweep selected, or Cancel';
+                },
                 cancel: () => {
-                    // Its sweep is on its way: only its answer closes it.
-                    if (root.querySelector('#sweep-overlay-commit .spinner-border')) return false;
+                    if (sweeping) return false;     // only its answer closes it
                     handle.cleanup();
                     return true;
                 },
@@ -824,9 +836,7 @@ console.log("🚀 Loaded Module: CONFIG");
             const chosen = Array.from(root.querySelectorAll('.sweep-overlay-cb:checked'))
                 .map(cb => cb.dataset.choice);
             if (!chosen.length) return;
-            const commit = root.querySelector('#sweep-overlay-commit');
-            commit.disabled = true;
-            commit.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sweeping…';
+            setSweeping(true);
             try {
                 const r2 = await fetch('/api/filament_attributes/sweep_unused', {
                     method: 'POST',
@@ -853,8 +863,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 }
                 if (!d2.success) {
                     window.showToast && window.showToast(`Sweep failed: ${d2.msg || 'unknown'}`, 'error', 7000);
-                    commit.disabled = false;
-                    commit.innerHTML = '🧹 Sweep selected';
+                    setSweeping(false);
                     return;
                 }
                 const removed = d2.removed || [];
@@ -867,8 +876,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 window.configAttrsScan();
             } catch (e) {
                 window.showToast && window.showToast(_noAnswer, 'error', 7000);
-                commit.disabled = false;
-                commit.innerHTML = '🧹 Sweep selected';
+                setSweeping(false);
             }
         });
     };

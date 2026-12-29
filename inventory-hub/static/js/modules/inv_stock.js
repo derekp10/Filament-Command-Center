@@ -842,6 +842,7 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
             },
             onEscape: () => { if (!handle._dialog || !handle._dialog.busy) _closeDialog(handle); },
         });
+        overlay.element.fccGiveWay = handle.element.fccGiveWay;
         const d = { overlay, fid: String(row.filament_id), name: String(row.display || ''), busy: false };
         d.keys = (e) => _dialogKey(handle, e);
         handle._dialog = d;
@@ -1296,6 +1297,8 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         handle._filter = '';
         handle._threshold = 250;
         handle._dialog = null;
+        // To the slot picker a box's label opens (slot_picker.js), with the question over it.
+        handle.element.fccGiveWay = () => _close(handle, { keepFocus: true });
         handle.panel.addEventListener('click', (e) => {
             if (e.target.closest('[data-stock-close]')) { _close(handle); return; }
             if (e.target.closest('[data-stock-retry]')) { _load(handle, handle._lastRestore || null); return; }

@@ -23,8 +23,8 @@ console.log("🚀 Loaded Module: LOOSE SPOOLS");
 // During an audit a row opens nothing, by Enter or a click: the place would open
 // behind the audit panel. A scan's Enter is left to the scan accumulator
 // (scripts.html), and a scan passes on as ever: this list answers none. A window a
-// scan opens meanwhile closes the list, which would otherwise sit over it (the Low
-// stock list's rule). The legacy picker a scan can open mounts over it instead (same
+// scan opens meanwhile closes the list, which would otherwise sit over it, and so does
+// the slot picker a box's label opens (the Low stock list's rule). The legacy picker a scan can open mounts over it instead (same
 // tier, last mounted), and the list's keys stand down while it is up.
 
 (function () {
@@ -401,6 +401,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         // A window opened meanwhile (by a scan, say) sits under this panel, where
         // nobody can see it: the list gives way.
         handle._looseShows = () => _close(handle, { keepFocus: true });
+        handle.element.fccGiveWay = handle._looseShows;     // to the slot picker too (slot_picker.js)
         document.addEventListener('show.bs.modal', handle._looseShows);
         document.addEventListener('show.bs.offcanvas', handle._looseShows);
         _load(handle);

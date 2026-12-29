@@ -2441,11 +2441,15 @@ window.fccPrusaKeepWords = (keep, grams) => {
 // own, or after one key typed 500 ms or more before it, is a person's). A Space while the
 // keys typed hold a ':' or '/' is the label's (a place id may hold a Space); a key a person
 // moves with, any other Space, a click, and a pause over 2 s start afresh.
+// A window whose keys never reach the page (SweetAlert2 stops them at its popup) marks its
+// popup `data-fcc-scan-keys`, and a scan typed on one of its buttons is read the same way
+// (Group 73: its Enter pressed Force Move, and the spool went to the place picked there).
 (() => {
     const keys = { buf: '', first: 0, last: 0 };
     const PERSON = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
-    const onRadio = (t) => !!(t && t.matches && t.matches('input[type="radio"][data-fcc-scan-radio]'));
+    const inPopup = (t) => !!t.closest('[data-fcc-scan-keys]') && !t.matches('input, textarea, select');
+    const onRadio = (t) => !!(t && t.matches && (t.matches('input[type="radio"][data-fcc-scan-radio]') || inPopup(t)));
     document.addEventListener('keydown', (e) => {
         if (!onRadio(e.target)) { keys.buf = ''; return; }
         if (e.ctrlKey || e.altKey || e.metaKey) return;

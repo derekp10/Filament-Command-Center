@@ -85,6 +85,8 @@ window.Swal = {
                 + `<button type="button" class="swal2-confirm">${opts.confirmButtonText || 'OK'}</button>`
                 + (opts.showCancelButton ? `<button type="button" class="swal2-cancel">${opts.cancelButtonText || 'Cancel'}</button>` : '');
             box.appendChild(popup);
+            // As the real one's default (stopKeydownPropagation): the page never hears the popup's keys.
+            if (opts.stopKeydownPropagation !== false) popup.addEventListener('keydown', (e) => e.stopPropagation());
             (typeof opts.target === 'string' ? document.querySelector(opts.target) : opts.target || document.body).appendChild(box);
             const done = (answer) => {
                 if (window.Swal._popup !== popup) return;

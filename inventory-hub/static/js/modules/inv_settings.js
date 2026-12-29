@@ -132,6 +132,12 @@
             <span class="small" id="cfgset-status" style="color:rgba(255,255,255,0.6);"></span>
         </div>`;
         host.innerHTML = html;
+        // What Save compares with is what the control shows: a select or a switch can show
+        // something else than the value it was drawn from (none stored, or a choice it
+        // doesn't offer).
+        host.querySelectorAll('.cfgset-input').forEach((el) => {
+            if (el.dataset.type !== 'secret') el.dataset.initial = String(el.dataset.type === 'bool' ? el.checked : el.value);
+        });
         const saveBtn = document.getElementById('cfgset-save');
         if (saveBtn) saveBtn.addEventListener('click', save);
         host.querySelectorAll('.cfgset-eye').forEach((btn) => {
@@ -153,31 +159,35 @@
         const btn = document.getElementById('cfgset-save');
         const serverValues = {};
         let reservedHit = false;
+        const sentFrom = [];
         let clientAttempted = false, clientFailed = false;
         host.querySelectorAll('.cfgset-input').forEach((el) => {
             const key = el.dataset.key;
             const type = el.dataset.type;
             const scope = el.dataset.scope;
             if (type === 'secret') {
-                // Blank = keep the existing secret (send the sentinel); anything
-                // typed = the new value. Guard the (implausible) case where the
-                // user literally types the internal sentinel string.
-                if (el.value !== '' && el.value === SECRET_SENTINEL) { reservedHit = true; return; }
-                serverValues[key] = (el.value === '' ? SECRET_SENTINEL : el.value);
+                // Blank = keep the existing secret; anything typed = the new value.
+                // Guard the (implausible) case where the user literally types the
+                // internal sentinel string.
+                if (el.value === SECRET_SENTINEL) { reservedHit = true; return; }
+                if (el.value !== '') serverValues[key] = el.value;
                 return;
             }
             const val = (type === 'bool') ? el.checked : el.value;
+            if (String(val) === el.dataset.initial) return;     // as it was
             if (scope === 'client') {
                 // Only persist a client pref the user actually CHANGED. Writing
                 // the displayed default unconditionally would pin it into
                 // localStorage and override any caller that passes a different
                 // defaultMode (weight_entry.js treats "unset" as "caller wins").
-                if (String(val) !== el.dataset.initial) {
-                    clientAttempted = true;
-                    if (!writeClient(key, val)) clientFailed = true;
-                }
+                clientAttempted = true;
+                if (writeClient(key, val)) el.dataset.initial = String(val);
+                else clientFailed = true;
             } else {
+                // Only what was changed goes out (Group 73): sent whole, a value another
+                // browser had changed since this window opened went back to the one shown.
                 serverValues[key] = val;
+                sentFrom.push([el, String(val)]);
             }
         });
         if (reservedHit) {
@@ -188,13 +198,14 @@
         if (btn) btn.disabled = true;
         if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'Saving…'; }
         try {
-            const r = await fetch('/api/config', {
+            // Nothing of FCC's own changed: nothing to send.
+            const d = !Object.keys(serverValues).length ? { ok: true, saved: [] } : await (await fetch('/api/config', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ values: serverValues }),
-            });
-            const d = await r.json();
+            })).json();
             if (d && d.ok) {
+                sentFrom.forEach(([el, val]) => { el.dataset.initial = val; });
                 const serverSaved = Array.isArray(d.saved) ? d.saved.length : 0;
                 if (clientFailed) {
                     // server part (if any) succeeded, but the browser refused to
@@ -575,6 +586,13 @@
         // Hotfix 2026-09-29: an edited connection with a key but no IP can't be
         // saved — say so before writing anything, so what was typed stays put.
         const credRows = Array.from(host.querySelectorAll('.pc-row')).filter(pcIsDirty);
+        // An empty list changes nothing on the server, which keeps the one it has: the page
+        // said "Toolheads saved", and the toolhead was back (Group 73).
+        if (!Object.keys(map).length) {
+            if (window.showToast) window.showToast('There is no toolhead in the list, so nothing was saved: FCC keeps at least one toolhead.', 'warning', 7000);
+            if (!credRows.length) window.renderPrinterMap();
+            return;
+        }
         const keyNoIp = credRows.find((row) => !(row.querySelector('.pc-ip').value || '').trim()
             && row.querySelector('.pc-key').value !== '');
         if (keyNoIp) {
@@ -615,6 +633,8 @@
                 const made = (d.created_toolhead_rows || []).length;
                 const parts = ['Toolheads saved'];
                 if (made) parts.push(`${made} toolhead location${made === 1 ? '' : 's'} created`);
+                const gone = d.removed_toolhead_rows || [];
+                if (gone.length) parts.push(`${gone.join(', ')} taken off the location list too`);
                 if (credSaved) parts.push(`${credSaved} connection${credSaved === 1 ? '' : 's'} saved`);
                 if (window.showToast) window.showToast(parts.join(' · '), 'success', 4000);
                 window.renderPrinterMap({ focusMissing: true });  // reload canonical from server

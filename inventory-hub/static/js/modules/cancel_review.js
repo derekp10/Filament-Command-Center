@@ -1855,7 +1855,7 @@
                         title="Close — every review stays pending for later">×</button>
                 </div>
                 <div style="padding:8px 18px 4px;color:#bbb;font-size:0.95rem;">
-                    Nudge the grams or pick the spools on each card, then press its green button. <b>Closing keeps everything for later</b> — only <b>Discard</b> drops a review.
+                    Nudge the grams or pick the spools on each card, then press its green button. <b>Closing keeps every card for later</b>, not what you typed or picked on one. Only <b>Discard</b> drops a review.
                 </div>
                 <div id="fcc-cr-panel-notice" role="status" aria-live="polite"
                      style="display:none;margin:4px 18px 0;color:#e6c074;font-size:var(--fcc-fs-small);line-height:1.4;

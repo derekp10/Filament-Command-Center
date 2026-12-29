@@ -373,11 +373,74 @@ def test_a_save_with_no_answer_says_the_page_cant_tell(pg):
     """It said "Settings save error: Failed to fetch", as if nothing was saved."""
     _settings(pg)
     pg.route("**/api/config", lambda r: r.abort() if r.request.method == "PUT" else r.fallback())
+    pg.locator('.cfgset-input[data-key="low_stock_g"]').fill("300")
     pg.locator("#cfgset-save").click()
     pg.wait_for_function("() => !/Saving/.test(document.getElementById('cfgset-status').textContent)")
     for words in (toasts(pg), pg.locator("#cfgset-status").inner_text()):
         assert "can't tell whether that was saved" in words, words
         assert "fetch" not in words
+
+
+def _saved(page):
+    return [p["values"] for p in posts(page, "/api/config")]
+
+
+def test_settings_save_only_what_was_changed(pg):
+    """Every value the window showed went out, so one another browser had changed since came back."""
+    pg.fcc_answers["/api/config"] = lambda method, path: ({"ok": True, "saved": ["low_stock_g"]} if method == "PUT" else {
+        "schema": config_schema.schema_for_ui(), "values": {"low_stock_g": 250, "server_ip": "10.0.0.9"}})
+    _settings(pg)
+    save, box = pg.locator("#cfgset-save"), pg.locator('.cfgset-input[data-key="low_stock_g"]')
+    save.click()
+    pg.wait_for_timeout(200)
+    assert _saved(pg) == [] and "No changes to save" in toasts(pg)
+    for grams in ("300", "250"):            # and back again: the second save counts from the first
+        box.fill(grams)
+        save.click()
+        pg.wait_for_function("() => document.getElementById('cfgset-status').textContent === '✓ Saved'")
+        pg.evaluate("() => { document.getElementById('cfgset-status').textContent = ''; }")
+    assert _saved(pg) == [{"low_stock_g": "300"}, {"low_stock_g": "250"}]
+
+
+def test_a_browsers_own_setting_can_be_set_back(pg):
+    """Saved once, then set back to what it was: that Save stored nothing."""
+    pg.fcc_answers["/api/config"] = lambda method, path: ({"ok": True, "saved": []} if method == "PUT" else {
+        "schema": config_schema.schema_for_ui(), "values": {}})
+    _settings(pg)
+    box = pg.locator('.cfgset-input[data-key="fcc.weighEntry.defaultMode"]')
+    was = box.input_value()
+    for mode in ("net" if was != "net" else "gross", was):
+        box.select_option(mode)
+        pg.locator("#cfgset-save").click()
+        pg.wait_for_timeout(200)
+        assert pg.evaluate("() => localStorage.getItem('fcc.weighEntry.defaultMode')") == mode
+    assert _saved(pg) == []
+
+
+TOOLHEADS = {"ok": True, "entries": [{"location_id": "PRINTER-1", "printer_name": "Printer one", "position": 0}],
+             "printer_creds": {}, "printer_rows": []}
+
+
+def test_the_last_toolhead_isnt_said_to_be_taken_off(pg):
+    """The list went out empty, the server kept it as it was, and the page said "Toolheads saved"."""
+    pg.fcc_answers["/api/printer_map"] = lambda method, path: ({"ok": True} if method == "PUT" else TOOLHEADS)
+    pg.evaluate("() => { window.openConfigModal(); }")
+    pg.locator(".pm-row .pm-remove").click()
+    pg.locator("#pm-save").click()
+    pg.wait_for_selector(".pm-row .pm-loc")            # its row is back
+    assert posts(pg, "/api/printer_map") == []
+    assert "FCC keeps at least one toolhead" in toasts(pg) and "Toolheads saved" not in toasts(pg)
+
+
+def test_a_toolhead_taken_off_says_its_location_went_too(pg):
+    two = dict(TOOLHEADS, entries=TOOLHEADS["entries"] + [{"location_id": "PRINTER-2", "printer_name": "Two", "position": 0}])
+    pg.fcc_answers["/api/printer_map"] = lambda method, path: (
+        {"ok": True, "removed_toolhead_rows": ["PRINTER-2"]} if method == "PUT" else two)
+    pg.evaluate("() => { window.openConfigModal(); }")
+    pg.locator(".pm-row .pm-remove").nth(1).click()
+    pg.locator("#pm-save").click()
+    pg.wait_for_function("() => /Toolheads saved/.test((document.getElementById('toast-container') || {}).innerText || '')")
+    assert "PRINTER-2 taken off the location list too" in toasts(pg)
 
 
 @pytest.mark.parametrize("do, path", [("configAttrsAddChoice('Silk')", "add_choice"),
@@ -582,3 +645,161 @@ def test_a_review_with_no_answer_says_the_page_cant_tell(pg, button, path, said)
     pg.wait_for_function("() => /answer/.test(document.querySelector('#fcc-cancel-review-overlay .fcc-cr-card').innerText)")
     text = " ".join(pg.locator("#fcc-cancel-review-overlay .fcc-cr-card").first.inner_text().split())
     assert "FCC didn't answer, so the page " + said in text and "failed." not in text
+
+# --- A dryer box's label with a list open --------------------------------------------------------
+
+HELD = """() => { state.heldSpools = [{ id: 42, display: '#42 Acme PLA (Black)', color: '000000', location: 'Unassigned' }]; }"""
+
+
+def picker(page):
+    return page.evaluate("() => window.isSlotPickerOpen()")
+
+
+@pytest.mark.parametrize("name, gone", [
+    ("Loose spools", "#fcc-loose-list"), ("Low stock", "#fcc-low-stock-overlay"),
+    ("Exclude from Low and Out", "#fcc-low-stock-reason"), ("Matched Prusament spool", "#fcc-prusament-matched-overlay")])
+def test_a_list_gives_way_to_the_question_a_boxs_label_asks(pg, name, gone):
+    """Nothing seemed to happen: the slot picker opens over no other window, and the toast that
+    said so lay under the list. The buffer stayed as it was."""
+    window(pg, name)
+    pg.evaluate(HELD)
+    pg.fcc_answers["/api/identify_scan"] = {"type": "location", "id": "DRYBOX-1", "contents": []}
+    assert pg.locator(gone).count() == 1
+    pg.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    scan(pg, "LOC:DRYBOX-1")
+    pg.wait_for_function("() => window.isSlotPickerOpen()", timeout=5000)
+    assert pg.locator(gone).count() == 0 and pg.locator("#fcc-low-stock-overlay").count() == 0
+
+
+def test_a_window_with_something_to_finish_keeps_the_picker_out(pg):
+    """A weight being typed: the picker doesn't open over it, and says why."""
+    window(pg, "the wizard's Weigh from Scale")
+    pg.evaluate(HELD)
+    pg.fcc_answers["/api/identify_scan"] = {"type": "location", "id": "DRYBOX-1", "contents": []}
+    scan(pg, "LOC:DRYBOX-1")
+    pg.wait_for_timeout(600)
+    assert not picker(pg) and pg.locator("#fcc-weight-entry-overlay").count() == 1
+    assert "won't open over it" in pg.evaluate("() => document.getElementById('toast-container').innerText")
+
+
+# --- Matched Prusament ---------------------------------------------------------------------------
+
+def test_a_new_prusament_spools_wizard_opens_in_front(pg):
+    """The QR of a spool FCC doesn't have, scanned while the window about another one is up: the
+    wizard opened behind it, and on the screen nothing happened."""
+    window(pg, "Matched Prusament spool")
+    pg.fcc_answers["/api/identify_scan"] = {
+        "type": "prusament_new", "url": "https://prusament.com/spool/17706/aaaa/", "template": {
+            "name": "Prusament PLA Galaxy Black", "material": "PLA", "weight": 1000, "spool_weight": 200,
+            "color_hex": "111111", "extra": {}, "vendor": {"name": "Prusament"}}}
+    scan(pg, "https://prusament.com/spool/17706/aaaa/")
+    pg.wait_for_function("() => document.getElementById('wizardModal').classList.contains('show')", timeout=8000)
+    assert pg.locator("#fcc-prusament-matched-overlay").count() == 0
+
+
+# --- Print Reviews ------------------------------------------------------------------------------
+
+def test_print_reviews_dont_say_that_closing_keeps_what_was_typed(pg):
+    """The cards wait; a weight typed on one doesn't (typed, closed, opened again: gone)."""
+    window(pg, "Print Reviews")
+    said = pg.locator("#fcc-cancel-review-overlay").inner_text()
+    assert "keeps everything" not in said
+    assert "keeps every card" in said
+
+
+# --- Sweep ---------------------------------------------------------------------------------------
+
+HOLD = """(path) => { const real = window.fetch;
+    window.fetch = (u, o) => (String(u).startsWith(path) ? new Promise((resolve) => {
+        window.__answer = (body) => resolve(new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } }));
+    }) : real(u, o)); }"""
+
+
+def test_a_sweep_on_its_way_isnt_called_off(pg):
+    """Cancel, ✕ and Escape closed the window while the sweep went on: it looked called off. And a
+    box ticked meanwhile gave its button back, for a second sweep."""
+    window(pg, "Sweep Unused Tags")
+    pg.evaluate(HOLD, "/api/filament_attributes/sweep_unused")
+    q = pg.locator("#fcc-sweep-unused-overlay")
+    q.locator("#sweep-overlay-commit").click()
+    pg.wait_for_function("() => typeof window.__answer === 'function'")
+    for sel in ("#sweep-overlay-cancel", "#sweep-overlay-cancel-x", "#sweep-overlay-all", "#sweep-overlay-none",
+                "#sweep-overlay-commit", ".sweep-overlay-cb"):
+        assert q.locator(sel).first.is_disabled(), sel
+    pg.keyboard.press("Escape")
+    scan(pg, "CMD:CANCEL")
+    pg.wait_for_timeout(300)
+    assert q.count() == 1, "the window closed over a sweep that goes on"
+    pg.evaluate("() => window.__answer({ success: true, removed: ['Matte'] })")
+    pg.wait_for_function("() => !document.getElementById('fcc-sweep-unused-overlay')", timeout=5000)
+
+
+def test_a_sweep_that_failed_gives_its_buttons_back(pg):
+    window(pg, "Sweep Unused Tags")
+    pg.evaluate(HOLD, "/api/filament_attributes/sweep_unused")
+    q = pg.locator("#fcc-sweep-unused-overlay")
+    q.locator("#sweep-overlay-commit").click()
+    pg.wait_for_function("() => typeof window.__answer === 'function'")
+    pg.evaluate("() => window.__answer({ success: false, msg: 'Spoolman refused it.' })")
+    pg.wait_for_function("() => !document.querySelector('#sweep-overlay-commit').disabled", timeout=5000)
+    assert q.locator("#sweep-overlay-cancel").is_enabled() and q.locator("#sweep-overlay-commit").inner_text().strip() == "🧹 Sweep selected"
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("() => !document.getElementById('fcc-sweep-unused-overlay')", timeout=5000)
+
+
+# --- Force Location, a scan ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("delay", [8, 40], ids=["a fast scanner", "a slow one"])
+@pytest.mark.parametrize("at", [".swal2-confirm", "#swal-override-search"], ids=["Force Move", "the filter"])
+@pytest.mark.parametrize("label", ["LOC:SHELF-1", "ID:42"])
+def test_a_scan_over_force_location_presses_nothing(pg, at, label, delay):
+    """With the keyboard on Force Move its Enter pressed it: the spool went to the place picked in
+    the list, and the label was lost. In the filter it was typed in, and the list went empty."""
+    window(pg, "Force Location")
+    find = pg.locator("#swal-override-search")
+    find.fill("s")
+    pg.keyboard.press("ArrowDown")
+    pg.locator(at).focus()
+    picked = pg.locator("#swal-override-loc").input_value()
+    scan(pg, label, delay)
+    pg.wait_for_timeout(400)
+    assert posts(pg, "/api/manage_contents") == [] and scanned(pg) == []
+    assert pg.locator(".fcc-force-location").count() == 1
+    assert (find.input_value(), pg.locator("#swal-override-loc").input_value()) == ("s", picked)
+    assert label in pg.locator("#swal-override-where").inner_text(), "nothing on the window says it was ignored"
+    # A person's own keys still work there.
+    pg.locator(".swal2-confirm").focus()
+    pg.wait_for_timeout(2100)
+    pg.keyboard.press("Enter")
+    pg.wait_for_function("() => !document.querySelector('.fcc-force-location')", timeout=5000)
+
+
+def test_a_scan_after_force_location_is_a_scan_again(pg):
+    window(pg, "Force Location")
+    pg.locator(".swal2-cancel").click()
+    pg.wait_for_timeout(ARM_MS + 100)
+    pg.locator("#fcc-escape-yes").click()
+    pg.wait_for_function("() => !document.querySelector('.fcc-force-location')", timeout=5000)
+    pg.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+    scan(pg, "ID:42")
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:42"]
+
+
+# --- Edit Location, Auto ------------------------------------------------------------------------
+
+def test_the_auto_line_says_what_save_does(pg):
+    """Auto with the ID as it was: the server keeps the parent, and the line said "top level"."""
+    window(pg, "Edit Location")
+    line, parent, new_id = (pg.locator(s) for s in ("#edit-parent-breadcrumb", "#edit-parent", "#edit-id"))
+    pg.evaluate("() => { const s = document.getElementById('edit-parent'); s.value = '__auto__'; s.dispatchEvent(new Event('change', { bubbles: true })); }")
+    if parent.input_value() == "":
+        pg.evaluate("""() => { const s = document.getElementById('edit-parent');
+            s.value = Array.from(s.options).find((o) => /auto/i.test(o.textContent)).value;
+            s.dispatchEvent(new Event('change', { bubbles: true })); }""")
+    assert "stays in Room one" in line.inner_text(), line.inner_text()
+    new_id.fill("DRYBOX-1-A")
+    assert "Dry box" in line.inner_text() and "stays" not in line.inner_text(), line.inner_text()
+    new_id.fill("SHELF-1")
+    assert "stays in Room one" in line.inner_text(), line.inner_text()
+

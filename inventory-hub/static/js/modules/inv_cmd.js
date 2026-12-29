@@ -3107,6 +3107,15 @@ window.promptPrusamentMatched = (res) => {
     });
     const ov = handle.element;
     const close = () => { try { handle.cleanup(); } catch (_) { /* noop */ } };
+    // It gives way to a window a scan opens, which would lie under it, and to the slot picker
+    // a box's label opens (slot_picker.js), as 🧺 Loose spools does: the wizard for a new
+    // Prusament spool opened behind it, and nothing seemed to happen (Group 73).
+    const giveWay = () => {
+        ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.removeEventListener(type, giveWay));
+        if (ov.isConnected) close();
+    };
+    ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.addEventListener(type, giveWay));
+    ov.fccGiveWay = giveWay;
     // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
     // takes a section away from under the pointer, shields the next press, so the second
     // press of a double click reaches nothing behind it (Group 62.3's rule). Only while the
@@ -4321,6 +4330,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 //     keeping them adds nothing, said in a toast and the Activity Log.
                 const escWords = window.escHtml || ((x) => x);
                 const url = res.url || '';
+                // The window about the last spool, which may lie over an open wizard.
+                const matched = document.getElementById('fcc-prusament-matched-overlay');
+                if (matched && typeof matched.fccGiveWay === 'function') matched.fccGiveWay();
                 const startAdd = () => {
                     if (typeof window.openWizardModal !== 'function') return;
                     const editing = window.wizardEditingSpool ? window.wizardEditingSpool() : null;
