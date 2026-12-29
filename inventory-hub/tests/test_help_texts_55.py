@@ -327,6 +327,7 @@ SCRIPT_DRAWN = {
     # Group 72: the question after a move that changed a printing toolhead's spool:
     # confirmActivePrint's ?, for its ids.overlay (test_print_change_look_72_js.py draws it).
     "print-change-question": ("inv_core.js", "ids: { overlay: 'fcc-print-change-question' }"),
+    "print-review": ("cancel_review.js", "fccHeaderHelpHtml(OVERLAY_ID)"),
     # Group 73, through window.fccHeaderHelpHtml (before a header's ✕, Hide or Close) or
     # window.fccCornerHelpHtml (test_help_windows_73_js.py draws each).
     "parent-picker": ("inv_loc_mgr.js", "fccHeaderHelpHtml('fcc-parent-tree-picker'"),
@@ -407,6 +408,24 @@ def test_no_pipe_in_the_help_words(entries):
     for e in entries:
         for line in _all_words(e):
             assert "|" not in line, f"{e['key']}: a '|' in {line!r} (the toolhead-Type canary's rule)"
+
+
+# The page is in US English (CLAUDE.md, US "color"). A stored name a program reads (a config
+# key, a class) isn't words.
+BRITISH = re.compile(r"\b\w*(?:colour|grey|labell|centred|favourite|behaviour|recognis|organis)\w*", re.I)
+
+
+@needs_node
+def test_the_words_are_us_english(entries):
+    import config_schema
+    said = [(e["key"], line) for e in entries for line in _all_words(e)]
+    said += [("the README", line) for line in (REPO / "README.md").read_text(encoding="utf-8").splitlines()]
+    schema = config_schema.schema_for_ui()
+    for part in schema["sections"] + schema["fields"]:
+        said += [("Settings: " + part["key"], str(w)) for w in
+                 (part["label"], part["help"], *(part.get("choices") or []), *(part.get("choice_labels") or {}).values())]
+    wrong = [(where, BRITISH.findall(line)) for where, line in said if BRITISH.search(line)]
+    assert not wrong, wrong
 
 
 # ---------------------------------------------------------------------------

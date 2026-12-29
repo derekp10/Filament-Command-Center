@@ -1848,6 +1848,7 @@
                     <div id="fcc-cr-title" style="font-weight:bold;font-size:1.18rem;">
                         🛑 Print Reviews <span id="fcc-cr-count" style="color:#9aa;font-weight:normal;font-size:0.95rem;"></span>
                     </div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(OVERLAY_ID) : ''}
                     <button type="button" id="fcc-cr-close"
                         style="background:none;border:none;color:#aaa;font-size:1.4rem;line-height:1;cursor:pointer;"
                         aria-label="Close — reviews stay pending"
@@ -3163,7 +3164,8 @@
                     }
                 } catch (err) {
                     e.target.disabled = false;
-                    tell(card, 'Confirm failed.', 'error');
+                    // No answer: it may have been charged (Group 73).
+                    tell(card, "FCC didn't answer, so the page can't tell whether that was charged. Close the reviews and open them again to see what is left.", 'error');
                 } finally {
                     delete card.dataset.applying;
                     basisBtns.forEach((b) => { b.disabled = false; });
@@ -3218,7 +3220,7 @@
                     }
                 } catch (err) {
                     btn.disabled = false; disarmDiscard(btn);
-                    tell(card, 'Discard failed.', 'error');
+                    tell(card, "FCC didn't answer, so the page can't tell whether this card is gone. Close the reviews and open them again to see.", 'error');
                 }
             }
         });

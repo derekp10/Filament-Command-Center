@@ -302,3 +302,22 @@ def test_a_double_click_that_closes_multi_spool_presses_nothing_under_it(pg, but
     pg.wait_for_timeout(ARM_MS)
     pg.mouse.click(x, y)
     assert pg.evaluate("() => window.__clicks") == before + 1, "a later press is its own"
+
+
+# --- Print Reviews -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("button, path, said", [
+    (".fcc-cr-confirm", "confirm", "can't tell whether that was charged"),
+    (".fcc-cr-discard", "dismiss", "can't tell whether this card is gone")])
+def test_a_review_with_no_answer_says_the_page_cant_tell(pg, button, path, said):
+    """It said "Confirm failed.", and the grams may have been charged."""
+    pg.route(f"**/api/cancel_deduct/{path}", lambda r: r.abort())
+    pg.evaluate("() => window.openCancelReview()")
+    press = pg.locator(f"#fcc-cancel-review-overlay {button}").first
+    press.click()
+    if path == "dismiss":
+        pg.wait_for_timeout(ARM_MS + 50)
+        press.click()
+    pg.wait_for_function("() => /answer/.test(document.querySelector('#fcc-cancel-review-overlay .fcc-cr-card').innerText)")
+    text = " ".join(pg.locator("#fcc-cancel-review-overlay .fcc-cr-card").first.inner_text().split())
+    assert "FCC didn't answer, so the page " + said in text and "failed." not in text

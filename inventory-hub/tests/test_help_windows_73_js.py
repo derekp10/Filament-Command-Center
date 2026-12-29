@@ -15,7 +15,7 @@ SHOWN = "(b) => b.getClientRects().length > 0"
 # The windows Group 73's task file names, by the key of their help.
 KEYS = {"location-editor", "parent-picker", "location-qr", "loose-list", "old-label", "force-location", "audit-panel",
         "audit-done", "audit-report", "audit-find", "bulk-move", "edit-filament", "vendor-editor", "merge-filament",
-        "delete-question", "prusament-match", "wizard-weigh", "settings", "low-stock", "search", "multi-spool"}
+        "delete-question", "prusament-match", "wizard-weigh", "settings", "print-review", "low-stock", "search", "multi-spool"}
 
 
 @pytest.fixture

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from test_audit_find_and_tiles_58_js import SEARCH_ROWS
 from test_audit_report_window_58_js import FULL
-from test_text_size_guard import SAMPLE_AUDIT, SAMPLE_BULK, SAMPLE_LOOSE, SAMPLE_QUESTION
+from test_text_size_guard import SAMPLE_AUDIT, SAMPLE_BULK, SAMPLE_LOOSE, SAMPLE_QUESTION, SAMPLE_REVIEW
 
 ROWS = [{"LocationID": "ROOM-1", "Name": "Room one", "Type": "Room", "Max Spools": "0"},
         {"LocationID": "SHELF-1", "Name": "Top shelf", "Type": "Shelf", "Max Spools": "0", "parent_id": "ROOM-1"},
@@ -32,6 +32,7 @@ ANSWERS = {
     "/api/locations": ROWS,
     "/api/loose_spools": SAMPLE_LOOSE,
     "/api/audit_session": SAMPLE_AUDIT,
+    "/api/cancel_deduct/pending": SAMPLE_REVIEW,
     "/api/bulk_move_session": SAMPLE_BULK,
     "/api/search": {"success": True, "results": SEARCH_ROWS},
     "/api/materials": {"success": True, "materials": ["PLA", "PETG"]},
@@ -122,6 +123,7 @@ WINDOWS = [
      "() => { window.openConfigModal(); window.settingsDangerConfirm({ id: 'fcc-lps-confirm', title: 'Take “Labels” off the list?',"
      " lines: ['Its waiting print jobs are cancelled.'], yesLabel: 'Take it off' }); }", "#fcc-lps-confirm", [],
      "Label printer questions"),
+    ("Print Reviews", "print-review", "() => { window.openCancelReview(); }", "#fcc-cancel-review-overlay", [], None),
     ("Low stock", "low-stock", "() => { window.openLowStockPanel(); }", "#fcc-low-stock-overlay", [], None),
     ("Exclude from Low and Out", "low-stock", "() => { window.openLowStockPanel(); }", "#fcc-low-stock-reason",
      ["#fcc-low-stock-overlay [data-stock-exclude]"], "🔕 Exclude from Low and Out"),

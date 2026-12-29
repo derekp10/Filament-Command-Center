@@ -126,7 +126,7 @@
         title: 'Filament Definition (Swatch)',
         match: { modal: 'filamentModal' },
         lines: [
-            'One filament, the brand, material and colour its spools share: its temperatures, weights, swatch and label status, and its spools.',
+            'One filament, the brand, material and color its spools share: its temperatures, weights, swatch and label status, and its spools.',
             'Associated Spools lists its spools and where each one is: 🔍 opens one, ✏️ edits it, 📥 puts it in your buffer, 🖨️ queues its label. Show Inactive adds the archived ones.',
             '➕ New Spool starts a spool of this filament, ✏️ Edit Filament changes the filament itself, and ➕ Queue Label adds its swatch label to the print queue.',
             'With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), that button reads 🖨️ Print Label and prints the swatch label straight away.',
@@ -148,7 +148,7 @@
             'CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool\'s label. Anything that would lose unsaved changes asks first: Cancel, ✕, Esc, or starting over.',
             'When adding spools, scan a Prusament spool\'s QR into its Spool box under 📷 Per-spool Prusament scan in Step 3: that spool is created with the weights and date it reads.',
             "When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool, unless another spool has that QR or it's another product. A QR scanned outside that box asks first: link it, start an Add, or keep editing.",
-            "Under it, Prusament's values that differ: the filament's colour, temperatures, tags, Purchase Link and Original Color, and this spool's total (keep the grams used or the grams left) and empty weight. Tick them, Put ticked values in the form, then Save.",
+            "Under it, Prusament's values that differ: the filament's color, temperatures, tags, Purchase Link and Original Color, and this spool's total (keep the grams used or the grams left) and empty weight. Tick them, Put ticked values in the form, then Save.",
         ],
         scopes: ['Wizard'],
     });
@@ -208,7 +208,7 @@
         match: { overlay: 'fcc-refill-place' },
         lines: [
             "FCC asks this when you weigh a spool back above 0 g, or untick Archived, after it was archived off a toolhead: a spool on the scale is in your hand, so FCC doesn't put it back on the toolhead by itself.",
-            'Back on HEAD-1 (or the QR under it) puts it back on the toolhead it came off. It is greyed out, its QR dimmed, when another spool is on HEAD-1 now.',
+            'Back on HEAD-1 (or the QR under it) puts it back on the toolhead it came off. It is grayed out, its QR dimmed, when another spool is on HEAD-1 now.',
             "In ROOM-1 for now (or its QR) puts it loose in the room that toolhead stands in. Pick a place… opens Force Location's list of places.",
             "Leave it Unassigned (or its QR), or Esc, moves nothing: scan it to where you put it later. Scanning a place's label while this is open puts the spool there.",
             'A spool that came off a box, cart or shelf goes back there by itself, with no question.',
@@ -224,7 +224,7 @@
             'Two manufacturers that are one maker (say Acme #3 and Acme #12) become one: every filament of the one merged moves to the one kept, its spools with it, and the merged one is deleted.',
             'Possible duplicates come first: the same name (ignoring capitals, spaces and punctuation), then names that look alike. Each shows its filaments and its empty spool weight.',
             'Below them is every manufacturer: type a name or #number in the box to find one, and pick it to merge it with the one open in the editor.',
-            'The question says which one is kept (by default the one with more filaments, then the one with an empty weight, then the older; ⇄ keeps the other one instead) and lists every filament that moves, each in its colour, so one that shouldn’t move stands out.',
+            'The question says which one is kept (by default the one with more filaments, then the one with an empty weight, then the older; ⇄ keeps the other one instead) and lists every filament that moves, each in its color, so one that shouldn’t move stands out.',
             "Where the one kept has a field blank (its empty weight, External ID, notes or website), it takes the merged one's; a field it has keeps its own.",
             'When the two names are written differently, the moved filaments’ labels go on the 🏷️ Backlog for a reprint, since the Brand they print changed.',
             "Nothing changes until you press Merge into … in the question, and a merge can't be undone. Cancel or Esc keeps both.",
@@ -266,12 +266,28 @@
     });
 
     help({
+        key: 'print-review',
+        title: 'Print Reviews',
+        match: { overlay: 'fcc-cancel-review-overlay' },
+        lines: [
+            "Prints FCC didn't charge by itself, or not all of: one that was cancelled, one it couldn't tell had finished, one whose spool changed or was weighed during it, or grams no spool could take. The words at the top of a card say which, and what to do.",
+            "Each spool has a box with the grams FCC worked out, and beside it what the spool has left after them. Put them right if you know better, then press the card's green button: nothing is charged before that.",
+            'A line that names no spool has a list to pick one from: the spools that toolhead had, the ones in your scan buffer, or Another spool by #ID…, whose box takes a number like #42 or a scanned label.',
+            "⚠️ under a spool: it was weighed, or its weight changed, since it printed. When FCC is sure the scale had counted these grams, they are left out of its box. When it can't tell, the box has them: check them.",
+            "On a card FCC lost sight of, Charge the whole print, or How far it got with Work it out, works the grams out again. They still wait for the green button.",
+            "If the grams you typed don't add up to what a toolhead used, the green button turns orange and says how many it would leave out or add. Press it again to go ahead.",
+            "🗑️ Discard, then ⚠️ Confirm discard, drops a card and charges nothing more: for spools you have weighed since. A card with no green button is a print FCC couldn't measure: weigh its spools, then discard it.",
+            '×, Close and Esc keep every card. The 🛑 count on Live Activity, or by a printer in Printer Status, opens them again. A label scanned here works as anywhere: a spool joins your scan buffer, so it is in every list.',
+        ],
+    });
+
+    help({
         key: 'slot-picker',
         title: 'Slot picker',
         match: { overlayHas: '[data-fcc-picker-mode="box"], [data-fcc-picker-mode="return"]' },
         lines: [
             'Pick the slot of a box a spool goes in. Each tile shows the spool in that slot (or EMPTY), the toolhead the slot feeds, and what that toolhead runs now.',
-            '⭐ marks the slot FCC would choose itself. A greyed-out slot says why it can\'t take the spool.',
+            '⭐ marks the slot FCC would choose itself. A grayed-out slot says why it can\'t take the spool.',
             'Picking a slot that feeds a toolhead loads the spool onto it too: FCC asks first when that toolhead runs a spool from elsewhere or its printer is printing. A tile that says the spool is stored there doesn\'t load it.',
             'A slot that holds a spool asks first: Swap sends that spool to your scan buffer and files it back where it sat before; Overwrite leaves it in the box with no slot.',
             'Scan a slot\'s label, or the QR on its tile, to pick it; the 📷 CANCEL QR beside Cancel cancels. Any other scan does nothing and says so: scan it again once the picker has closed.',
@@ -423,7 +439,7 @@
         lines: [
             'The spools and filaments that still need a printed label.',
             'Tick rows (or Select All), then 🖨️ Queue Selected adds their labels to the Print Queue. They stay here until each new label is scanned or marked printed.',
-            '✔️ Mark Printed takes a row off by hand. Click a row\'s colour, number or name to open it.',
+            '✔️ Mark Printed takes a row off by hand. Click a row\'s color, number or name to open it.',
             'Scan a new label to confirm it: its row leaves the list within a few seconds. A spool\'s label also puts that spool in your scan buffer, so a place\'s label scanned next files them all there.',
             'Keep this window open while you label a batch, and scan each label as it goes on.',
             'Outside an audit, a label scanned anywhere confirms it, and the Activity Log says what a new label reads. If you scanned an old label by mistake, the 🏷️ Flag … again button on its line (it names the spool or filament) puts it back on this list.',
