@@ -1744,6 +1744,54 @@ def test_a_toolhead_emptied_before_the_read_with_nothing_put_on_since_is_asked_a
     assert [r["grams"] for r in p.card["spools"] if r["position"] == 4] == [], p.card
 
 
+def test_a_spool_weighed_on_its_way_to_another_toolhead_is_filled_in_for_what_it_printed_there(p):
+    """#42 and #243 change places at one stop. A wrong label read on RCOI-5 is put right after RCOI-7's change
+    ("#42 was on it all along"), and #42 is weighed: the card had it gone from both, and filled in 0 g."""
+    p.spool(42)["used_weight"] = 100.0
+    p.at("13:00").tick("PRINTING", 0.10)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(229, 4)
+    p.swap(42, 6)
+    p.swap(42, 4, "out_of_date")
+    change = p.load(243, 4)
+    p.at("13:08:30").weigh(42, 900.0 - 30.08)
+    p.at("13:09").tick()
+    p.answer(change)
+    p.at("13:12").tick("PRINTING", 0.42)
+    assert p.load(42, 6) is None        # on the toolhead it is on by the answers
+    row = next(r for r in _finish(p).card["spools"] if r["sid"] == 42)
+    assert (row["grams"], row["prefill"]) == (73.8, 43.72), row
+    assert "already counted its 30.08 g before that swap" in row["weighed"]["words"]
+
+
+@pytest.mark.parametrize("stop", ["at the first stop", "at a later one"])
+@pytest.mark.parametrize("weighed", [None, 300, 243])
+def test_had_it_wrong_means_all_along_whatever_was_weighed_meanwhile(p, stop, weighed):
+    """#300's label is read on RCOI-7 by mistake, "on it all along" with it, then #243's. Weighed before that is
+    answered, #300 left a mark of its own there, and FCC had #243 on it since ~42% only: 31.6 g nobody was charged.
+    A mark of #243's own, from a stop before, is no change either: "since ~20%", the question said."""
+    p.spool(42)["used_weight"], p.spool(243)["used_weight"] = 100.0, 300.0
+    p.figures[0.20] = {4: 14.3, 6: 10.0, 7: 4.4}
+    p.at("13:00").tick("PRINTING", 0.10)
+    if stop == "at a later one":            # #243 has a weighing's mark of its own from before
+        p.at("13:02").tick("ATTENTION", 0.20)
+        p.swap(300, 6, "out_of_date")
+        p.at("13:02:20").swap(243, 6, "out_of_date")
+        p.at("13:02:40").weigh(243, 690.0)
+        p.at("13:03").tick().tick("PRINTING", 0.20)
+    p.at("13:06").tick("ATTENTION", 0.42)
+    p.at("13:08").swap(300, 6, "out_of_date" if stop == "at the first stop" else "came_off")
+    change = p.at("13:08:20").load(243, 6)
+    assert change["since"] is None
+    if weighed:
+        p.at("13:09").weigh(weighed, 995.0 if weighed == 300 else 700.0 - 31.6)
+    p.at("13:10").tick()
+    assert p.answer(change, "out_of_date")["short"] == "RCOI-7: #243 was on it all along in job 1142 (FCC had #300)."
+    p.at("13:12").tick("PRINTING", 0.42)
+    _finish(p)
+    assert (p.used(243), p.used(300), p.card, p.rest) == (375.32, 5.0, None, None)
+
+
 def test_a_look_or_two_missed_at_one_stop_leave_it_one(ran_out):
     """The figure is the stop's own, so #42, zeroed there, had come off before that."""
     ran_out.weigh(42, 0.0)

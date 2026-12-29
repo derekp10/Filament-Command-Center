@@ -2477,7 +2477,10 @@ def _put_on_by(ev, change):
 
 def _put_right(here, change):
     """A head's swaps once FCC learns that its spool of now, the change's new one, was on it
-    since the last of them: that swap put it on, or never happened."""
+    since the last of them: that swap put it on, or never happened. A weighing's own mark since
+    then is the spool's FCC had there by mistake, and goes with it."""
+    while here and print_deduct._same_spool(here[-1]):
+        here = here[:-1]
     if not here or str(here[-1].get('from_sid')) == str(change['to_sid']):
         return here[:-1]
     return here[:-1] + [_put_on_by(here[-1], change)]
@@ -2487,9 +2490,13 @@ def _wrong_since(entry, change):
     """From where "FCC had it wrong" would have the change's new spool down for its head: the
     point of the last swap that stays, None for the start of the print."""
     captured = _captured_change(entry, change)
-    here = _put_right([ev for ev in _head_events(entry.get('swap_log'), change['position']) if ev is not captured],
-                      change)
-    return print_deduct._swap_point(here[-1]) if here else None
+    return _on_since(_put_right([ev for ev in _head_events(entry.get('swap_log'), change['position'])
+                                 if ev is not captured], change))
+
+
+def _on_since(here):
+    """The point of the last of a head's swaps that put another spool on it, None when none did."""
+    return next((print_deduct._swap_point(ev) for ev in reversed(here) if not print_deduct._same_spool(ev)), None)
 
 
 def _stand_for(entry, old, new):
@@ -2611,7 +2618,7 @@ def _record_answer(entry, change, answer, now):
     captured = _captured_change(entry, change)
     if not _has_old_spool(entry, change):
         return None
-    before, last, weighed, held, unsure = _head_record(entry, pos), None, None, {}, False
+    before, put, weighed, held, unsure = _head_record(entry, pos), [], None, {}, False
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
     if answer == 'came_off':
         event = _answered_swap(entry, change, captured, now)
@@ -2626,9 +2633,8 @@ def _record_answer(entry, change, answer, now):
             # "On it since ~42%": the spool before it came off there.
             put[-1] = {k: v for k, v in dict(put[-1], asked='came_off', asked_at=now).items()
                        if (k, v) != ('unplaced', 'printing')}
-        if here:
-            events = [ev for ev in events if not any(ev is h for h in here)] + put
-        else:
+        events = [ev for ev in events if not any(ev is h for h in here)] + put
+        if all(print_deduct._same_spool(ev) for ev in here):
             _set_start(entry, pos, to_sid)
             entry['start_used'] = dict(entry.get('start_used') or {}, **_start_used(
                 {pos: (to_sid, change.get('to_used'))}, change['noted_at']))
@@ -2648,7 +2654,7 @@ def _record_answer(entry, change, answer, now):
     entry['answered_heads'] = dict(entry.get('answered_heads') or {}, **{
         str(pos): dict(held, sid=to_sid, used=change.get('to_used'), at=now)})
     return {'before': before, 'after': _head_record(entry, pos), 'weighed': weighed, 'unsure': unsure,
-            'since': print_deduct._swap_point(last) if last else None}
+            'since': _on_since(put)}
 
 
 def _answer_words(change, answer, since=None, open_before=False, weighed=None, unsure=False):
