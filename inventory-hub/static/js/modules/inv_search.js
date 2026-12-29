@@ -256,7 +256,12 @@ const SearchEngine = {
 
         this.offcanvas.show();
         // Auto-focus search box
-        setTimeout(() => document.getElementById('global-search-query').focus(), 400);
+        // Not when a window opened over the panel meanwhile (its help, ⚠️ Low stock): the keys are that one's.
+        setTimeout(() => {
+            const on = document.activeElement;
+            if (on && on.closest('#fcc-shortcuts-overlay, [data-overlay-mount="1"]')) return;
+            document.getElementById('global-search-query').focus();
+        }, 400);
     },
 
     // Select mode's words for the type checked: the caller's (`prompts`), else the

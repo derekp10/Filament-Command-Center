@@ -58,3 +58,27 @@ def test_a_window_draws_its_question_mark_and_opens_its_own_help(pg, window):
     pg.keyboard.press("Escape")
     assert not _up(pg) and pg.evaluate("(s) => !!document.querySelector(s)", sel), "Esc closes the help alone"
     assert pg.fcc_errors == []
+
+
+# Every key a window of FCC's has as its own (shortcuts_registry.js's rows): Enter and Escape are the help's.
+KEYS_OF_WINDOWS = ["n", "q", "d", "a", "m", "1", "2", "/", "Delete", "Shift+Delete", "Shift+B", "ArrowDown", "ArrowUp",
+                   "ArrowRight", "ArrowLeft", "Home", "End"]
+LOOK = """(s) => { const w = document.querySelector(s); return w && {
+    html: w.outerHTML, typed: Array.from(w.querySelectorAll('input, select, textarea')).map((e) => [e.value, e.checked]),
+    open: Array.from(document.querySelectorAll('.modal.show, .offcanvas.show, [data-overlay-mount="1"]')).map((e) => e.id) }; }"""
+
+
+@pytest.mark.parametrize("window", WINDOWS, ids=IDS)
+def test_a_windows_own_keys_rest_while_its_help_is_open(pg, window):
+    sel = window[3]
+    win = open_window(pg, window)
+    mark = next(b for b in win.locator("[data-fcc-help]").element_handles() if b.evaluate(SHOWN))
+    mark.evaluate("(b) => b.click()")
+    assert _up(pg)
+    before, sent = pg.evaluate(LOOK, sel), list(pg.fcc_posts)
+    for key in KEYS_OF_WINDOWS:
+        pg.keyboard.press(key)
+        pg.wait_for_timeout(45)         # a person's pace: faster is a scanner's
+    assert _up(pg), "the help stays"
+    assert pg.evaluate(LOOK, sel) == before
+    assert pg.fcc_posts == sent

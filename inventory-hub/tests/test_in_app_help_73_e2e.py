@@ -1,6 +1,6 @@
 """Group 73's windows on dev's page, with the real Bootstrap and SweetAlert2: each ? is on top and
-clear of the window's words, on a desktop and on a phone; a press opens that window's help over it,
-and Escape closes the help alone. What FCC answers them is made up here (help_windows_73.py), and
+clear of the window's words, on a desktop and on a phone, and readable, plain and hovered; a press
+opens that window's help over it, and Escape closes the help alone. What FCC answers them is made up here (help_windows_73.py), and
 every write is answered in the browser. Offline, on the whole page: test_help_windows_73_js.py.
 """
 from __future__ import annotations
@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlparse
 
+import conftest
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -33,6 +34,13 @@ PLACE_JS = """(sel) => {
     return { on: at === q || q.contains(at), under, in: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
         size: Math.round(r.width) + 'x' + Math.round(r.height) };
 }"""
+
+
+def _mark_is_readable(win):
+    scored = [o.get("text") for o in conftest.contrast_offenders(win, min_ratio=100)]
+    assert "?" in scored, f"the ? was not scored: {scored[:12]}"
+    low = [o for o in conftest.contrast_offenders(win) if (o.get("text") or "").strip() == "?"]
+    assert not low, low
 
 
 def _serve(page: Page):
@@ -71,7 +79,12 @@ def test_a_windows_help_on_the_real_page(page: Page, base_url: str, window):
         assert at["on"] and at["in"] and not at["under"], f"at {width}: {at}"
     page.set_viewport_size({"width": 1600, "height": 1300})
     page.wait_for_timeout(150)
-    page.locator(f"{sel} [data-fcc-help='{key}']").first.click()
+    mark = page.locator(f"{sel} [data-fcc-help='{key}']").first
+    _mark_is_readable(page.locator(sel).first)
+    mark.hover()
+    page.wait_for_timeout(200)
+    _mark_is_readable(page.locator(sel).first)
+    mark.click()
     expect(page.locator(LIST)).to_be_visible()
     expect(page.locator("#fcc-shortcuts-title")).to_have_text("❓ " + page.evaluate("(k) => window.fccHelpFor(k).title", key))
     box = page.locator("#fcc-help-view").bounding_box()

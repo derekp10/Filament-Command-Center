@@ -49,6 +49,7 @@
 ## Tests (per build)
 
 - 59.2: `tests/test_qr_under_buttons_js.py` / `_e2e.py` extended to the slot picker's panel (each QR under its button, in QR order); the picker's keyboard idiom (←/→, Enter, Esc) and its scan handling unchanged (`window.enterIsAScan()`).
+- 59.3 and 59.10: Settings and the manufacturer's window have in-app help since Group 73 (`help_texts.js`, `settings` and `vendor-editor`; their ? in their headers): a build that moves or renames a part changes its lines too, and `tests/help_windows_73.py` opens both.
 - 59.1 / 59.3 / 59.5: their existing E2E and visual baselines, recaptured after the look is approved; `tests/test_contrast_guard.py` and `tests/test_text_size_guard.py` on the new surfaces.
 - The full sweep before each merge (frontend).
 
