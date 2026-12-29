@@ -28,8 +28,10 @@
     // One dialog's help (Group 55.3; the words live in help_texts.js):
     //   {key, title, match, lines, scopes, sections}
     //   match: what the dialog is on screen. {modal: 'id'} a Bootstrap modal,
+    //     {offcanvas: 'id'} a Bootstrap side panel (the global search),
     //     {overlay: 'id' or ['id', ...]} a mountOverlay root, {overlayHas: 'selector'}
-    //     a mountOverlay whose root is or holds a match; an entry may name several.
+    //     a mountOverlay whose root is or holds a match, {swal: 'class'} a SweetAlert2
+    //     popup with that class (its customClass.popup); an entry may name several.
     //   lines: plain sentences. scopes: shortcut scopes whose keys are listed under them.
     //   sections: [{title, lines, scopes, when: 'selector'}], each shown only while
     //     an element matching `when` is on screen in the dialog (the Quick-Swap grid in
@@ -318,8 +320,10 @@
     };
 
     // The dialog that is on top and has help, or null (then ? opens the full list).
-    // A mountOverlay sits above every Bootstrap modal, so the top one decides when one
-    // is mounted: one without help (the audit panel, the log list) gets the full list.
+    // A mountOverlay sits above every Bootstrap modal and every SweetAlert2 popup, so the
+    // top one decides when one is mounted: one without help (the log list) gets the full
+    // list. Then a popup on screen: one whose class no entry names gets the full list.
+    // Then the Bootstrap windows, the global search (an offcanvas) among them.
     const _shownOrder = [];
     function _entryForOverlay(root) {
         for (const entry of helps.values()) {
@@ -333,31 +337,45 @@
         }
         return null;
     }
-    function _entryForModal(modal) {
+    function _entryForWindow(win) {
         for (const entry of helps.values()) {
-            if ((entry.match || {}).modal === modal.id) return entry;
+            const m = entry.match || {};
+            if (win.id && (m.modal === win.id || m.offcanvas === win.id)) return entry;
         }
         return null;
     }
-    function _topModal() {
-        const shown = Array.from(document.querySelectorAll('.modal.show'));
+    function _entryForPopup(popup) {
+        for (const entry of helps.values()) {
+            const cls = (entry.match || {}).swal;
+            if (cls && popup.classList.contains(cls)) return entry;
+        }
+        return null;
+    }
+    function _topWindow() {
+        // An offcanvas counts from the first frame of its slide-in until its slide-out
+        // starts, as for Escape (inv_loc_mgr.js).
+        const shown = Array.from(document.querySelectorAll('.modal.show, .offcanvas.showing, .offcanvas.show:not(.hiding)'));
         if (!shown.length) return null;
         const z = (el) => parseInt(getComputedStyle(el).zIndex, 10) || 0;
         shown.sort((a, b) => (z(a) - z(b)) || (_shownOrder.indexOf(a) - _shownOrder.indexOf(b)));
         return shown[shown.length - 1];
     }
     function _helpContext() {
-        if (window.Swal && typeof window.Swal.isVisible === 'function' && window.Swal.isVisible()) return null;
         const roots = Array.from(document.querySelectorAll('[data-overlay-mount="1"]'));
         if (roots.length) {
             const top = roots.find((el) => window.isTopOverlay && window.isTopOverlay(el)) || roots[roots.length - 1];
             const entry = _entryForOverlay(top);
             return entry ? { entry, el: top } : null;
         }
-        const modal = _topModal();
-        if (!modal) return null;
-        const entry = _entryForModal(modal);
-        return entry ? { entry, el: modal } : null;
+        if (window.Swal && typeof window.Swal.isVisible === 'function' && window.Swal.isVisible()) {
+            const popup = typeof window.Swal.getPopup === 'function' ? window.Swal.getPopup() : null;
+            const entry = popup ? _entryForPopup(popup) : null;
+            return entry ? { entry, el: popup } : null;
+        }
+        const win = _topWindow();
+        if (!win) return null;
+        const entry = _entryForWindow(win);
+        return entry ? { entry, el: win } : null;
     }
     // Read by tests: the help ? would open now (its key), or null for the full list.
     window.fccHelpContextKey = () => { const c = _helpContext(); return c ? c.entry.key : null; };
@@ -385,18 +403,20 @@
         else _open('all', null);
     }
 
-    // The order Bootstrap modals were shown in (two shown at once: the later is on top),
-    // and the help closing with the dialog it was opened for.
-    document.addEventListener('show.bs.modal', (e) => {
+    // The order Bootstrap windows were shown in (two shown at once: the later is on top),
+    // and the help closing with the dialog it was opened for. A SweetAlert2 popup says
+    // nothing on the document: its caller tells us (window.fccCloseHelpFor in willClose).
+    const BS_KINDS = ['modal', 'offcanvas'];
+    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => {
         const i = _shownOrder.indexOf(e.target);
         if (i !== -1) _shownOrder.splice(i, 1);
         _shownOrder.push(e.target);
-    });
-    document.addEventListener('hidden.bs.modal', (e) => {
+    }));
+    BS_KINDS.forEach((kind) => document.addEventListener(`hidden.bs.${kind}`, (e) => {
         const i = _shownOrder.indexOf(e.target);
         if (i !== -1) _shownOrder.splice(i, 1);
         if (_isUp() && ctx && ctx.el === e.target) _close(null, true);
-    });
+    }));
     // overlay_mount.js says when a mountOverlay is cleaned up (Group 55.3).
     document.addEventListener('fcc:overlay-closed', (e) => {
         const gone = e && e.detail && e.detail.element;
@@ -405,9 +425,9 @@
     // A dialog's help goes when another dialog opens over that dialog (a scan goes on
     // under the help, and a window or question it opened was drawn under the help,
     // unseen). The full list from the title bar stays up as it always has.
-    document.addEventListener('show.bs.modal', (e) => {
+    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => {
         if (_isUp() && ctx && ctx.el !== e.target) _close(null, true);
-    });
+    }));
     document.addEventListener('fcc:overlay-opened', (e) => {
         const el = e && e.detail && e.detail.element;
         if (_isUp() && ctx && el && ctx.el !== el) _close(null, true);
@@ -482,7 +502,7 @@
         const btn = t.closest('[data-fcc-help]');
         if (!btn) return;
         e.preventDefault();
-        const el = btn.closest('[data-overlay-mount="1"]') || btn.closest('.modal');
+        const el = btn.closest('[data-overlay-mount="1"]') || btn.closest('.modal, .offcanvas, .swal2-popup');
         window.openHelp(btn.getAttribute('data-fcc-help'), { el, event: e });
     });
 

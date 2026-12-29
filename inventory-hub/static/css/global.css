@@ -1009,8 +1009,10 @@ body {
 /* A help button in a Bootstrap header sits beside the ✕ however the title is laid out:
    it takes the free space before it (the ✕'s own auto margin would split that space
    with it and float the button mid-header), and the ✕ keeps a small gap. */
-.modal-header .fcc-help-btn { margin-left: auto; }
-.modal-header .fcc-help-btn + .btn-close { margin-left: 0.5rem; }
+.modal-header .fcc-help-btn,
+.offcanvas-header .fcc-help-btn { margin-left: auto; }
+.modal-header .fcc-help-btn + .btn-close,
+.offcanvas-header .fcc-help-btn + .btn-close { margin-left: 0.5rem; }
 /* A question's ? (inv_core.js's confirmActivePrint, and window.fccCornerHelpHtml for the
    Quick-Swap question and "Record it as coming from…") has no ✕ to sit beside: it takes
    the top right corner, and the title's own padding keeps it clear of it. */

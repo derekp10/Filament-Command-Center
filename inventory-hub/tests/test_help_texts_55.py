@@ -6,10 +6,10 @@ dialog's ? button names its key (data-fcc-help="<key>"). The help is drawn in th
 shortcut window by shortcuts_registry.js. This file checks, offline:
 
   1. every entry is well formed: a key, a title, plain lines, a `match` naming its dialog;
-  2. each entry's dialog exists (a modal id in a template, an overlay id or an
-     overlayHas selector's id or attribute in the page's own scripts, help_texts.js left
-     out), and every scope it lists has keys registered under it, so a keys table can't
-     come out empty unseen;
+  2. each entry's dialog exists (a modal's or side panel's id in a template, an overlay
+     id, a SweetAlert2 popup's class or an overlayHas selector's id or attribute in the
+     page's own scripts, help_texts.js left out), and every scope it lists has keys
+     registered under it, so a keys table can't come out empty unseen;
   3. every ? button names an entry and is a real button with a name, every entry has a
      ? button somewhere (a template, or a script that draws its header: those found only
      as text here, SCRIPT_DRAWN, are drawn for real by test_help_buttons_55_js.py), and
@@ -136,6 +136,13 @@ def _overlay_ids(entry) -> list:
     return [m["overlay"]] if isinstance(m.get("overlay"), str) else list(m.get("overlay") or [])
 
 
+def _named(src: str, oid: str) -> str:
+    """The pattern of an overlay id as `src` writes it: in quotes, or by a constant of that
+    script which holds it (const OVERLAY_ID = 'fcc-audit-find')."""
+    consts = re.findall(r"\bconst (\w+)\s*=\s*'" + re.escape(oid) + "'", src)
+    return "(?:" + "|".join(["'" + re.escape(oid) + "'"] + [c + r"\b" for c in consts]) + ")"
+
+
 def _dataset_name(attr: str):
     """data-fcc-picker-mode -> fccPickerMode: the attribute as a script sets it."""
     if not attr.startswith("data-"):
@@ -185,8 +192,9 @@ def test_every_entry_is_well_formed(entries):
             assert "<" not in line and ">" not in line, (
                 f"{key}: help lines are plain text (they are escaped when drawn): {line!r}")
         match = e.get("match") or {}
-        assert match.get("modal") or match.get("overlay") or match.get("overlayHas"), (
-            f"{key}: `match` names no dialog (modal, overlay or overlayHas)")
+        kinds = {"modal", "offcanvas", "overlay", "overlayHas", "swal"}
+        assert match and set(match) <= kinds and all(match.values()), (
+            f"{key}: `match` names no dialog ({', '.join(sorted(kinds))}): {match}")
 
 
 @needs_node
@@ -201,22 +209,32 @@ def test_the_first_dialogs_all_have_help(entries):
 
 @needs_node
 def test_each_entrys_dialog_exists(entries):
-    """Every modal id, overlay id, and id or attribute in an `overlayHas` selector that an
-    entry matches on is in the page's own templates and scripts. help_texts.js is left out:
-    it names them all itself, so reading it too passed every rename and typo (Group 55
-    review, R3-3), and the ? key then opened the full list over that dialog."""
-    text = _page_text(exclude={HELP_JS.name})
+    """Every modal, side panel and overlay id, popup class, and id or attribute in an
+    `overlayHas` selector that an entry matches on is in the page's own templates and
+    scripts. help_texts.js is left out: it names them all itself, so reading it too passed
+    every rename and typo (Group 55 review, R3-3), and the ? key then opened the full list
+    over that dialog."""
+    text, js = _page_text(exclude={HELP_JS.name}), _page_scripts()
+    pages = "\n".join(p.read_text(encoding="utf-8") for p in sorted(TEMPLATES.rglob("*.html")))
     for e in entries:
         m = e.get("match") or {}
-        if m.get("modal"):
-            assert f'id="{m["modal"]}"' in text, f"{e['key']}: no element with id {m['modal']!r} in the templates"
+        for kind in ("modal", "offcanvas"):
+            if m.get(kind):
+                tag = re.search(r'<[^>]*\bid="' + re.escape(m[kind]) + r'"[^>]*>', pages)
+                assert tag and re.search(r'\bclass="[^"]*\b' + kind + r'\b', tag.group(0)), (
+                    f"{e['key']}: no {kind} with the id {m[kind]!r} in the templates")
+        if m.get("swal"):
+            assert re.search(r"\bpopup:\s*'[^']*\b" + re.escape(m["swal"]) + r"\b", text), (
+                f"{e['key']}: no Swal.fire gives its popup the class {m['swal']!r} (customClass: {{ popup }})")
         for oid in _overlay_ids(e):
-            # Mounted with that id: mountOverlay's `id`, a question's `ids.overlay`, or
-            # confirmActivePrint's own default. A name alone isn't enough: the Quick-Swap
-            # question's ? names its id too, so a renamed mount still passed.
-            mounted = re.search(r"\b(?:id|overlay):\s*'" + re.escape(oid) + "'", text) or f"|| '{oid}'" in text
-            assert mounted, (f"{e['key']}: no script mounts an overlay with the id {oid!r} "
-                             f"(mountOverlay's id, or a question's ids.overlay)")
+            # Mounted with that id: mountOverlay's `id`, a question's `ids.overlay`, the
+            # `overlayId` a caller gives, or confirmActivePrint's own default. A name alone
+            # isn't enough: the Quick-Swap question's ? names its id too, so a renamed mount
+            # still passed.
+            mounted = any(re.search(r"\b(?:id|overlay|overlayId):\s*" + _named(src, oid), src) for src in js.values())
+            assert mounted or f"|| '{oid}'" in text, (
+                f"{e['key']}: no script mounts an overlay with the id {oid!r} "
+                f"(mountOverlay's id, or a question's ids.overlay)")
         for sel in ([m["overlayHas"]] if m.get("overlayHas") else []):
             for eid in re.findall(r"#([A-Za-z][\w-]*)", sel):
                 assert f'id="{eid}"' in text or f"'{eid}'" in text or f'"{eid}"' in text, (
@@ -232,8 +250,9 @@ def test_every_question_an_entry_matches_draws_its_help_button(entries):
     """Group 55 review, R4-3: the ? key gave help over the Quick-Swap question and "Record it
     as coming from…", which drew no ?, so a person with no keyboard couldn't reach it. Every
     overlay an entry's `match` lists is drawn with its ?: by confirmActivePrint (its own
-    overlay, or one a caller names in `ids.overlay`: its `help` defaults to that overlay's)
-    or with window.fccCornerHelpHtml('<id>'). The browser tests see each one drawn."""
+    overlay, or one a caller names in `ids.overlay`: its `help` defaults to that overlay's),
+    with window.fccCornerHelpHtml('<id>') in its corner, or with window.fccHeaderHelpHtml('<id>')
+    in its own header. The browser tests see each one drawn."""
     js = _page_scripts()
     assert "ids.overlay || 'fcc-active-print-confirm-overlay'" in js["inv_core.js"]
     assert "window.fccHelpKeyForOverlayId(overlayId)" in js["inv_core.js"]
@@ -241,14 +260,18 @@ def test_every_question_an_entry_matches_draws_its_help_button(entries):
         for oid in _overlay_ids(e):
             if oid == "fcc-active-print-confirm-overlay":       # confirmActivePrint's own
                 continue
-            # fccCornerHelpHtml's optional second argument names what the ? explains
-            # ('window': Group 66.9's merge window), so it counts as drawn either way.
+            # Their optional second argument names what the ? explains ('window': Group
+            # 66.9's merge window), so it counts as drawn either way. A caller's `overlayId`
+            # (the delete question) is drawn by the function it is given to.
             drawn = [name for name, src in js.items()
-                     if re.search(r"fccCornerHelpHtml\('" + re.escape(oid) + r"'\s*[,)]", src)
-                     or re.search(r"\boverlay:\s*'" + re.escape(oid) + "'", src)]
+                     if re.search(r"fcc(?:Corner|Header)HelpHtml\(" + _named(src, oid) + r"\s*[,)]", src)
+                     or re.search(r"\boverlay:\s*" + _named(src, oid), src)
+                     or (re.search(r"\boverlayId:\s*" + _named(src, oid), src)
+                         and re.search(r"fcc(?:Corner|Header)HelpHtml\(overlayId\s*[,)]", src))]
             assert drawn, (
                 f"{e['key']}: the overlay {oid!r} draws no ? (pass it to confirmActivePrint as "
-                f"ids.overlay, or put window.fccCornerHelpHtml('{oid}') in its top right corner)")
+                f"ids.overlay, or put window.fccCornerHelpHtml('{oid}') in its top right corner, "
+                f"or window.fccHeaderHelpHtml('{oid}') before the ✕ of its header)")
 
 
 @needs_node
