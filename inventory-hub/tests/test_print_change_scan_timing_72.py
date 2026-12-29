@@ -518,8 +518,10 @@ def _at_the_stop_before(p):
 
 
 @pytest.mark.parametrize("before, can", [(_while_out_of_sight, False), (_left_for_the_review, False), (_two_labels, False),
-                                         (_at_the_stop_before, False), (lambda p: (p.at("13:06").tick("PAUSED", 0.42), p.load(229)), True)],
-                         ids=["not seen", "Not sure", "an earlier change has no answer", "at which stop", "still open"])
+                                         (_at_the_stop_before, False), (lambda p: _begun_out_of_sight(p).load(229), False),
+                                         (lambda p: (p.at("13:06").tick("PAUSED", 0.42), p.load(229)), True)],
+                         ids=["not seen", "Not sure", "an earlier change has no answer", "at which stop",
+                              "the print's start", "still open"])
 def test_the_resume_says_so_only_where_an_answer_can_still_settle_it(p, before, can):
     """It said that the review asks "if nobody answers first" where the question was gone, or the review asks anyway."""
     p.at("13:00").tick("PRINTING", 0.10)

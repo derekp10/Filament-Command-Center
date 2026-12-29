@@ -1797,7 +1797,8 @@ def _track_print_edge(printer_name, state_info, fb_url):
 #   print_answers    {key: the head's record before and after its answer}, for Undo;
 #   head_changed     {position: when FCC last moved a spool onto it, or took back an answer
 #                    about it}: a heads read begun before that may hold either spool;
-#   stop_moves       {position: the spools FCC itself moved onto it since the print stopped}: one the
+#   stop_moves       {position: the spools FCC itself moved onto it since the print stopped, or
+#                    took off again then, as an Undo of a move it was told about}: one the
 #                    park's read names has fed none of the print. A look that finds it printing, or
 #                    stopped after a silence it may have printed in, drops them;
 #   answered_heads   {position: the spool an answer or a kept change put on it, and when (and for
@@ -1901,8 +1902,8 @@ def _open_change(entry, pos):
 
 
 def _touch_head(entry, pos, now, sid=None):
-    """FCC changed what is on a head (`sid`: the spool it moved there), or took back what it was
-    told about it: a read of the heads that began before now can't be trusted there. An answer
+    """FCC changed what is on a head (`sid`: the spool it moved there, or an Undo took off again), or took
+    back what it was told about it: a read of the heads that began before now can't be trusted there. An answer
     touches none: a move on its way while another page answered the question before it was
     dropped, never asked about."""
     entry['head_changed'] = dict(entry.get('head_changed') or {}, **{str(pos): now})
@@ -2261,8 +2262,8 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
                 _stand_for(entry, waiting, change if asked else None)
                 if not asked:       # settled as if an answer had said so: its Undo opens it again
                     entry['print_answers'] = dict(entry.get('print_answers') or {}, **{here['key']: {
-                        'answer': 'slip', 'position': pos, 'toolhead': change['toolhead'], 'before': before,
-                        'after': _head_record(entry, pos), 'change': change}})
+                        'answer': 'slip', 'position': pos, 'toolhead': change['toolhead'], 'to_sid': to_sid,
+                        'before': before, 'after': _head_record(entry, pos), 'change': change}})
             else:
                 if waiting is not None:
                     entry['pending_changes'] = [c for c in entry['pending_changes'] if c['key'] != waiting['key']]
@@ -2600,7 +2601,7 @@ def _can_still_settle(entry, ev):
     """Whether an answer can still settle the swap `ev` a resume found, so that the print's review needn't
     ask: its question is open, "it came off here" says where, and nothing else on that head asks."""
     change = _open_change(entry, print_deduct._norm_pos(ev.get('position')))
-    return (change is not None and not change.get('said') and not change.get('lost')
+    return (change is not None and not any(change.get(k) for k in ('said', 'lost', 'print_unseen'))
             and not _at_which_stop(entry, change, _captured_change(entry, change)) and _asks_anyway(entry, change) is None)
 
 
@@ -2713,7 +2714,7 @@ def answer_head_change(printer_name, job_id, key, answer, toolhead=None):
             entry['pending_changes'] = [c for c in waiting if c.get('key') != key]
             entry['print_answers'] = dict(entry.get('print_answers') or {}, **{key: {
                 'answer': answer, 'position': change['position'], 'toolhead': change['toolhead'],
-                'before': done['before'], 'after': done['after'], 'words': msg, 'short': short,
+                'to_sid': change['to_sid'], 'before': done['before'], 'after': done['after'], 'words': msg, 'short': short,
                 'spools': change['spools'], 'change': change if change.get('instead_of') else None}})
     _save_latch()
     state.add_log_entry("🔁 " + state.name_spools(msg, change['spools']), "INFO")
@@ -2740,10 +2741,12 @@ def take_back_head_change(printer_name, job_id, key):
             done = (entry.get('print_answers') or {}).get(key)
             kept = next((ev for ev in entry.get('swap_log') or []
                          if ev.get('key') == key and not ev.get('asked')), None)
+            gone = None         # the spool it had put there: nothing says any more that it fed the print
             if change is not None:
                 pos, out = change['position'], 'dropped'
                 if change.get('instead_of'):
                     _stand_for(entry, change, dict(change, **change['instead_of']))
+                    gone = change['to_sid']
                 else:
                     entry['pending_changes'] = [c for c in waiting if c is not change]
                     if not _may_have_printed(change, now):
@@ -2758,7 +2761,7 @@ def take_back_head_change(printer_name, job_id, key):
             elif done is not None:
                 pos = done['position']
                 if _same_record(_head_record(entry, pos), done['after']):
-                    out = 'open_again' if done['answer'] == 'slip' else 'taken_back'
+                    out, gone = 'open_again' if done['answer'] == 'slip' else 'taken_back', done.get('to_sid')
                     _put_head_record(entry, pos, done['before'])
                     stood = done.get('change')
                     if stood and _open_change(entry, pos) is None:
@@ -2770,7 +2773,7 @@ def take_back_head_change(printer_name, job_id, key):
                 entry['print_answers'] = {k: v for k, v in entry['print_answers'].items() if k != key}
             else:
                 return None
-            _touch_head(entry, pos, now)
+            _touch_head(entry, pos, now, gone)
         _save_latch()
         return out
     except Exception as e:
