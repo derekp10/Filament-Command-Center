@@ -569,6 +569,13 @@ def pytest_collection_modifyitems(config, items):
             if names & CONTAINER_FIXTURES:
                 item.add_marker(offline_skip)
 
+    import own_desktop
+    if sys.platform == "win32" and own_desktop.THERE not in os.environ \
+            and any(os.path.basename(str(getattr(item, "path", ""))) in own_desktop.NEEDED_BY for item in items):
+        warnings.warn(pytest.PytestWarning(
+            "This run starts the real label helper on your own desktop, where it takes the keyboard for a moment each "
+            "time. Run it through tests/own_desktop.py instead: python tests/own_desktop.py -m pytest <the same>"))
+
     opted_in = config.getoption("--run-integration") or os.environ.get(
         "RUN_INTEGRATION", ""
     ).lower() in ("1", "true", "yes")
