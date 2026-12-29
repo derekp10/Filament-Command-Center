@@ -1523,7 +1523,7 @@
             .catch(e => {
                 // Only its plan was asked for.
                 console.error(e);
-                const words = `${e instanceof SyntaxError ? "FCC's answer couldn't be read" : "FCC didn't answer"}, so nothing was returned. Try again in a moment.`;
+                const words = `${window.fccAnswerLost(e)}, so nothing was returned. Try again in a moment.`;
                 showToast(`⚠️ ${words}`, 'error', 7000);
                 if (window.logClientEvent) window.logClientEvent(`⚠️ ${_escapeHtml(words)}`, 'ERROR');
             });
