@@ -2015,7 +2015,7 @@
                     'warning', 7000);
                 return;
             }
-            toast('No pending cancel reviews.', 'info');
+            toast('No print is waiting for a review.', 'info');
             applyBadges(pending);
             return;
         }

@@ -595,10 +595,9 @@ console.log("🚀 Loaded Module: CONFIG");
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading filament attributes report…</div>`;
         if (btn) btn.disabled = true;
         try {
-            const r = await fetch('/api/filament_attributes/report');
-            const d = await r.json();
-            if (!d.success) {
-                host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Load failed: ${_esc(d.msg)}</div>`;
+            const { body: d, why } = await window.fccRead('/api/filament_attributes/report', "the tags can't be listed");
+            if (why || !d.success) {
+                host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why || d.msg || "FCC couldn't read the tags. Try again in a moment.")}</div>`;
                 return;
             }
             _attrs.report = d;

@@ -239,6 +239,23 @@ def test_a_tag_change_with_no_answer_says_the_page_cant_tell(pg, do, path):
     assert "can't tell whether that was done" in toasts(pg), toasts(pg)
 
 
+@pytest.mark.parametrize("path, host, do, what", [
+    ("/api/config", "#config-generated-settings", "renderConfigSettings()", "the settings can't be shown"),
+    ("/api/printer_map", "#config-printer-map", "renderPrinterMap()", "the toolheads can't be listed"),
+    ("/api/filament_attributes/report", "#config-attrs-results", "configAttrsScan()", "the tags can't be listed"),
+])
+def test_a_part_of_settings_that_couldnt_be_read_says_so_in_plain_words(pg, path, host, do, what):
+    """It said "Failed to load settings: Failed to fetch", "Load error: Failed to fetch"."""
+    pg.evaluate("() => { window.openConfigModal(); }")
+    for fail, said in ((lambda r: r.abort(), "FCC didn't answer"),
+                       (lambda r: r.fulfill(status=500, content_type="text/html", body="<h1>no</h1>"), "FCC answered HTTP 500")):
+        pg.route(f"**{path}", fail)
+        pg.evaluate(f"async () => {{ await window.{do}; }}")
+        words = pg.locator(host).inner_text().strip()
+        assert words == f"{said}, so {what}. Try again in a moment.", words
+        pg.unroute(f"**{path}")
+
+
 # --- The search panel ----------------------------------------------------------------------------
 
 def _search(page):

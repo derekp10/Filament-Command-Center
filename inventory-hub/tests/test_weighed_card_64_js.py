@@ -1335,7 +1335,7 @@ return { good, failed, opened, back: look(), toasts: __rec.toasts.map((t) => [t.
 
 def test_a_review_list_fcc_couldnt_read_is_never_no_reviews(tmp_path):
     """UP7, red on 5af23516 (a failed read hid the 🛑 pill and every printer's count, and
-    🛑 Review said "No pending cancel reviews."): the counts stay, the pill's tooltip says
+    🛑 Review said there were none): the counts stay, the pill's tooltip says
     why, and the review says it couldn't read the list."""
     recs = [_base(j, "partial", total_grams=3.6, spools=[_row(300, 3.6, toolhead="HEAD-2", position=1)],
                   heads_at_end=[{"toolhead": "HEAD-2", "position": 1, "sid": 300, "sids": [300]}]) for j in ("1", "2")]

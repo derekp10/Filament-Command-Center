@@ -229,13 +229,13 @@
         const host = document.getElementById(HOST_ID);
         if (!host) return;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading settings…</div>`;
-        try {
-            const r = await fetch('/api/config');
-            const d = await r.json();
-            render(d.schema, d.values || {});
-        } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Failed to load settings: ${_esc(e && e.message ? e.message : e)}</div>`;
+        const { body: d, why } = await window.fccRead('/api/config', "the settings can't be shown");
+        if (why || !d.schema) {
+            const words = why || "FCC's answer couldn't be read, so the settings can't be shown. Try again in a moment.";
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(words)}</div>`;
+            return;
         }
+        render(d.schema, d.values || {});
     };
 
     // ---- L18 Phase 3: printer_map (toolhead) editor ----
@@ -639,19 +639,18 @@
         const host = document.getElementById(PM_HOST_ID);
         if (!host) return;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading toolheads…</div>`;
-        try {
-            const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
-            if (why) throw new Error(why);
-            pmRender(d.entries || [], d.printer_creds || {}, d.printer_rows);
-            if (opts && opts.focusMissing) {
-                const ip = Array.from(host.querySelectorAll('.pc-row .pc-ip')).find((el) => !el.value.trim());
-                if (ip) {
-                    ip.classList.add('border-warning');
-                    ip.focus();
-                }
+        const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
+        if (why) {
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why)}</div>`;
+            return;
+        }
+        pmRender(d.entries || [], d.printer_creds || {}, d.printer_rows);
+        if (opts && opts.focusMissing) {
+            const ip = Array.from(host.querySelectorAll('.pc-row .pc-ip')).find((el) => !el.value.trim());
+            if (ip) {
+                ip.classList.add('border-warning');
+                ip.focus();
             }
-        } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Failed to load toolheads: ${_esc(e && e.message ? e.message : e)}</div>`;
         }
     };
 

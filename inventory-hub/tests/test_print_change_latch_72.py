@@ -1635,7 +1635,7 @@ def test_with_downloads_off_no_split_or_charge_is_promised(run_out):
 
 
 def test_with_finished_prints_left_alone_only_a_cancelled_one_is_promised(run_out, monkeypatch):
-    """A new install starts with "FCC owns completed-print deduct" off: FCC charges no finished
+    """A new install starts with "Take finished prints off their spools" off: FCC charges no finished
     print and opens no review for one, and every answer promised both."""
     monkeypatch.setattr(print_monitor, "_fcc_owns_completion_deduct", lambda: False)
     change = run_out.load(0, 229)
