@@ -323,6 +323,30 @@ def test_a_second_label_undone_at_a_run_outs_prompt_leaves_the_first_to_the_revi
     assert {r["sid"]: r["grams"] for r in p.card["spools"] if r["position"] == 4} == rows, p.card
 
 
+@pytest.mark.parametrize("stop", ["PAUSED", "ATTENTION"])
+@pytest.mark.parametrize("then", ["it goes on", "it is cancelled there"])
+def test_a_slip_undone_at_the_next_stop_opens_its_change_as_it_was(desk, then, stop):
+    """#229's label is read onto RCOI-5 as it prints, and #42's right after: a slip. Undone at the next stop, #229 is on RCOI-5
+    again and that change is open. #42, which FCC read there as a run-out's prompt began, says nothing: a print cancelled
+    there was filled in with #42 alone."""
+    p = desk.p
+    p.at("13:09").tick("PRINTING", 0.42).at("13:28").tick("PRINTING", 0.60)
+    desk.scan(229, confirmed_toolheads=["RCOI-5"])
+    p.at("13:30").tick("PRINTING", 0.61)
+    assert "print_changes" not in desk.scan(42, confirmed_toolheads=["RCOI-5"])["smart_move"] and p.said("as a slip")
+    p.at("13:40").tick("PRINTING", 0.69).at("13:41").tick(stop, 0.70).at("13:42")
+    _undo(desk)
+    p.at("13:45").tick("PRINTING" if then == "it goes on" else "STOPPED", 0.70)
+    if then == "it goes on":
+        desk.finish()
+    assert (p.used(42), p.used(229), p.ledger) == (962.2, 10.0, None)
+    rows = {r["sid"]: r["grams"] for r in p.card["spools"] if r["position"] == 4}
+    if then == "it goes on":
+        assert rows == {42: 30.08, 229: 54.2}, p.card
+    else:
+        assert not rows and [s["sid"] for s in p.card["unresolved_sets"]["4"]] == [42, 229], p.card
+
+
 def test_fcc_restarted_after_the_answer_still_charges_both(desk):
     p = desk.p
     desk.answer(desk.scan(229), "came_off")
