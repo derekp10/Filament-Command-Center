@@ -573,6 +573,23 @@ def test_a_discard_names_what_waits_whatever_was_typed_over_beside_it(printing, 
     assert _said(p, STAYS) == [75.32], _shown(p.log[-1][1])
 
 
+@pytest.mark.parametrize("then, said", [("discarded", STAYS), ("left at 0 g", LEFT)])
+def test_a_discard_says_all_that_the_card_shows_of_a_weighed_spool(printing, monkeypatch, then, said):
+    """#243's line shows its 75.32 g, as it was weighed while it printed. 20 were typed for it, and FCC couldn't read it. The
+    Discard said that 20 g stay uncharged, and an Apply that left it at 0 g said 75.32."""
+    p = printing
+    p.at("13:06").tick("PRINTING", 0.42).at("13:30").weigh(243, 850.0)
+    _end(p.at("13:31").tick("PRINTING", 0.45), "STOPPED")
+    _unread(monkeypatch, 243)
+    assert _post(p.at("15:06"), typed={243: 20.0})["errors"]
+    (row,) = p.card["spools"]
+    assert (row["grams"], _own(row), _box(row)) == (75.32, 20.0, 20.0), row
+    _unread(monkeypatch)
+    p.log.clear()
+    _discard(p.at("15:08")) if then == "discarded" else _post(p.at("15:08"), typed={243: 0})
+    assert (p.card, _said(p, said)) == (None, [75.32]), [_shown(m) for _c, m, _h in p.log]
+
+
 def _weighed_beside(p):
     """#42 came off RCOI-5 at 42% and was weighed: its row is filled in with 0 g. RCOI-8 is empty at the end."""
     p.at("13:06").tick("PAUSED", 0.42).at("13:08").put(42, "CR-CT-2-R1")
@@ -706,18 +723,19 @@ def test_a_figure_typed_leaves_the_box_as_fcc_fills_it_in_anew(printing, monkeyp
     assert _box(p.card["spools"][0]) == 0.0, p.card["spools"]
 
 
-@pytest.mark.parametrize("how", ["weighed in FCC", "on Spoolman's own page"])
+@pytest.mark.parametrize("how", ["weighed in FCC", "weighed in FCC, as it was", "on Spoolman's own page"])
 def test_a_spool_that_changed_since_a_write_that_failed_is_said_alike(printing, monkeypatch, how):
     """The card said that the scale had counted the print, 0 g filled in, and the log that FCC can't tell: "Apply again to
-    charge it". Where FCC can't, the card named the scale alone, and its own earlier try may have landed."""
+    charge it". Where FCC can't, the card named the scale alone, and its own earlier try may have landed. Weighed to the very
+    figure FCC had, the spool was charged the print on top of the scale, with no word."""
     p = printing
     _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
     _failing(monkeypatch, 243)
     assert _post(p.at("15:10"))["errors"]
     _failing(monkeypatch)
     p.at("15:11")
-    if how == "weighed in FCC":
-        p.weigh(243, 820.0)
+    if how.startswith("weighed in FCC"):
+        p.weigh(243, 900.0 if how.endswith("as it was") else 820.0)
     else:
         p.spool(243)["used_weight"] = 130.0
     p.log.clear()
@@ -725,7 +743,7 @@ def test_a_spool_that_changed_since_a_write_that_failed_is_said_alike(printing, 
     (row,), (held,), (error,) = p.card["spools"], out["held"], out["errors"]
     words = row["weighed"]["words"]
     assert words == held["words"] and error["error"] == f"{words}. Nothing was charged to it: check its line and Apply again."
-    assert words.endswith("so the scale already counted its 75.32 g" if how == "weighed in FCC" else
+    assert words.endswith("so the scale already counted its 75.32 g" if how.startswith("weighed in FCC") else
                           "FCC can't tell whether the scale counted this print's 75.32 g, or whether its own earlier try "
                           "already charged them")
     line, waits = [_shown(m) for _c, m, _h in p.log]
@@ -801,6 +819,18 @@ def _missing(card):
     return missing
 
 
+def _shown_above(card):
+    """What this card's rows marked weighed show above its ask, as less was typed for them at its first Apply: a Discard says
+    that they stay uncharged too (less what an Apply left of that toolhead since, which the ask has)."""
+    off, out = dict(card.get("typed_off") or {}), 0.0
+    for row in card["spools"]:
+        if row.get("weighed"):
+            line = str(row["position"])
+            g = max(0.0, min(row["grams"] - _own(row), off.get(line, 0.0)))
+            off[line], out = off.get(line, 0.0) - g, out + g
+    return out
+
+
 def _asks_more(p, card):
     """(the least, the most) that a later Apply added to what this card asks for: on a card that settled, no more than
     what its first Apply was typed below its figures, and no less than what it was typed above them."""
@@ -846,7 +876,9 @@ def _step(p, r, card, last, how):
         return 0.0, 0.0, 0.0, 0.0       # refused: the card is as it was
     waits = {r["sid"]: r for c in (p.card, p.rest) if c and c["job_id"] == card["job_id"] for r in c["spools"]}
     for c in rows:
-        if c["row"] == c["sid"] in waits and (not c["grams"] or c["sid"] in print_deduct._spool_read.sids):
+        typed = [o["grams"] for o in rows + picks if o["sid"] == c["sid"]]
+        if c["row"] == c["sid"] in waits and typed == [c["grams"]] and (
+                not c["grams"] or c["sid"] in print_deduct._spool_read.sids):
             assert _box(waits[c["sid"]]) == c["grams"], (c, waits[c["sid"]])        # a box keeps what the person left in it
     return (sum(a["grams"] for a in out["applied"]), *((nudged, nudged) if first else _asks_more(p, card)),
             0.0 if first else max(0.0, over - sum(rest.values())))
@@ -899,7 +931,9 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             fresh = card["job_id"] == MAIN and not card.get("applied_g")
             stays = _said(p, STAYS)
             assert 0.0 not in stays, p.log[-3:]
-            charged, least, most, over = _missing(card) if fresh else sum(stays), 0.0, 0.0, 0.0
+            above = 0.0 if fresh else _shown_above(card)
+            charged, least, most, over = _missing(card) if fresh else sum(stays), 0.0 if card.get("unplaced") or card.get(
+                "rows_short") else above, above, 0.0
         else:
             charged, least, most, over = _step(p, r, card, n > 8, how)
         done = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED))

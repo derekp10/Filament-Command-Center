@@ -8402,7 +8402,8 @@ def api_cancel_deduct_confirm():
                                     "remaining": None if remaining is None else round(remaining, 1),
                                     "was_archived": bool(spool.get('archived') if was is None else was)})
                     continue
-                if abs(used - float(before)) > eps:
+                if abs(used - float(before)) > eps or weigh_stamps.weighed_after(
+                        sid, rec_rows[sid].get('attempt_sent_at')):     # to the very same figure: the scale has the print
                     attempts[sid] = None   # the next Apply is a deliberate, fresh charge
                     # ... so its row shows the change now, as a hold's does: that Apply asked about it once more.
                     late = _held_at_apply(rec, rec_rows[sid], sid, used, shown=shown_marks.get(str(sid)),
@@ -9040,9 +9041,12 @@ def api_cancel_deduct_dismiss():
         card = _open_rest_card(printer, job_id, rec, *_carried_rest(rec))
     # All that was asked for and charged to nobody, but for the new card's grams and those left on purpose: an earlier Apply
     # may have left some that are on no line of the card any more. What was typed above the card's figures makes up for none.
+    # A row marked weighed counts as if an Apply left it at 0 g: with all the grams it shows, whatever was typed for it.
     over = sum(e["grams"] for e in _join_row_grams(rec.get("rows_over"))) + sum(_add_grams(rec.get("overplaced")).values())
-    stays = round(float(rec.get("requested_total") or 0) - (before - over) - float(rec.get("weighed_left_g") or 0)
-                  - (card["total_grams"] if card else 0.0), 2)
+    ask = _count_apply(rec, [], _add_grams(rec.get("typed_off")), {}, {}, [
+        r for r in rec.get("spools") or [] if isinstance(r, dict) and r.get("weighed")],
+        float(rec.get("requested_total") or 0))["ask"]
+    stays = round(ask - (before - over) - float(rec.get("weighed_left_g") or 0) - (card["total_grams"] if card else 0.0), 2)
     print_deduct_ledger.record_deduct(
         printer, job_id, filename=rec.get('filename'), scale=rec.get('progress'),
         grams=before, dismissed=True, **_given(shortfall=card and card["total_grams"]))
