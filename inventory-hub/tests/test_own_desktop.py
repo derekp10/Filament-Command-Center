@@ -1,9 +1,10 @@
 """tests/own_desktop.py: a program run on a Windows desktop of its own, so that what it opens never shows on the screen
-nor takes the keyboard. conftest.py runs the tests that start the real label helper through it."""
+nor takes the keyboard; and what such a program starts, which ends with it."""
 from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -101,3 +102,55 @@ def test_ending_the_launcher_ends_the_program():
         p.wait()
         p.stdout.close()
     assert _gone(pid)
+
+
+STARTS_TWO = '''
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import own_desktop
+own_desktop.end_with_this()
+one = "import subprocess, sys, time; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid, flush=True); time.sleep(60)"
+p = subprocess.Popen([sys.executable, "-c", one], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+print(p.pid, p.stdout.readline(), flush=True)
+exec(sys.argv[2])'''
+
+
+@pytest.mark.parametrize("end,code", [("os._exit(8)", 8), ("sys.exit(3)", 3), ("1 / 0", 1), ("pass", 0)])
+def test_what_a_process_starts_ends_with_it_however_it_ends(end, code):
+    """And its own exit code stays: a test run's says whether it passed."""
+    r = subprocess.run([sys.executable, "-c", STARTS_TWO, str(TESTS), end], capture_output=True, text=True, timeout=60)
+    assert r.returncode == code, r.stderr
+    first, second = map(int, r.stdout.split())
+    assert _gone(first) and _gone(second), "a program it started, or one of that one's, outlived it"
+
+
+CUT_OFF = '''
+import os, subprocess, sys, time
+base, ask = sys.argv[1:]
+def helpers():
+    return subprocess.run(["powershell", "-NoProfile", "-Command", ask], env={**os.environ, "BASE": base},
+                          capture_output=True, text=True).stdout.split()
+def until(what, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what():
+            return True
+    return False
+run = subprocess.Popen([sys.executable, "-m", "pytest", "tests/test_review_70e_pc.py", "-k", "damaged_while_it_ran", "--basetemp", base,
+                        "-p", "no:cacheprovider", "-q", "--offline"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+opened = until(helpers, 90)
+run.kill()
+run.wait()
+print("opened", opened, "gone", until(lambda: not helpers(), 15))'''
+
+
+def test_a_run_cut_off_in_the_middle_leaves_no_helper_open(tmp_path):
+    """The person's PC was short of memory, so the run ended on the spot: its tests' own clean-up never ran, and the helper their
+    set-up had started stayed open, one more each time ("several FCC Print helpers sitting in taskmanager", Derek, 2026-12-29)."""
+    if not shutil.which("powershell"):
+        pytest.skip("Windows PowerShell isn't on this machine")
+    ask = ("Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -and "
+           "$_.CommandLine.Contains($env:BASE) -and $_.CommandLine.Contains('fcc-label-helper.ps1') } | ForEach-Object { $_.ProcessId }")
+    r = subprocess.run([sys.executable, LAUNCHER, "-c", CUT_OFF, str(tmp_path / "cut off"), ask], cwd=TESTS.parent, capture_output=True,
+                       text=True, timeout=240)
+    assert r.stdout.strip() == "opened True gone True", r.stdout + r.stderr

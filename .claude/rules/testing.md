@@ -41,7 +41,9 @@ How the tests run, what they may touch, and how a test keeps intercepting what i
 
 `"C:/Python314/python.exe" tests/own_desktop.py -m pytest tests/test_label_tray_70e.py -p no:cacheprovider -q --offline`
 
-It runs the same command on a Windows desktop nobody sees, and whatever the run started ends with it. A run that has them on the person's own desktop says so in its warnings. A new test file that starts PowerShell joins `own_desktop.NEEDED_BY` (`tests/test_own_desktop.py` holds it to that).
+It runs the same command on a Windows desktop nobody sees. A run that has them on the person's own desktop says so in its warnings.
+
+However it was started, and however it ends, the helpers such a run opened end with it (conftest.py puts the run in a Windows job, `own_desktop.end_with_this()`): one cut off in the middle, killed or short of memory, never reaches its tests' own clean-up, and left them open (Derek, 2026-12-29: *"several FCC Print helpers sitting in taskmanager"*). A new test file that starts PowerShell joins `own_desktop.NEEDED_BY` (`tests/test_own_desktop.py` holds it to that).
 
 ## The stand-ins for Spoolman
 
