@@ -587,7 +587,7 @@ def test_a_total_used_worked_out_by_the_recent_usage_box_is_sent(wiz):
     """The wizard's own weigh boxes change Total Used too (here "recent usage",
     added to the used weight): that is a change, and is sent."""
     _open_edit_used(wiz, 100.37)
-    wiz.locator("#wiz-spool-recent-usage").press_sequentially("20")      # its keyup works it out
+    wiz.locator("#wiz-spool-recent-usage").press_sequentially("20")
     assert _value(wiz, "#wiz-spool-used") != "100.4"
     body = _save(wiz, EDIT)
     assert body["spool_data"]["used_weight"] == pytest.approx(120.4, abs=0.05), body["spool_data"]

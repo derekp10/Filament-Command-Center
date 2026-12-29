@@ -432,13 +432,12 @@
     // A dialog's help goes when another dialog opens over that dialog (a scan goes on
     // under the help, and a window or question it opened was drawn under the help,
     // unseen). The full list from the title bar stays up as it always has.
-    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => {
-        if (_isUp() && ctx && ctx.el !== e.target) _close(null, true);
-    }));
-    document.addEventListener('fcc:overlay-opened', (e) => {
-        const el = e && e.detail && e.detail.element;
-        if (_isUp() && ctx && el && ctx.el !== el) _close(null, true);
-    });
+    // A SweetAlert2 popup's didOpen says so itself: Force Location, opened once its places were
+    // read, came up under the spool window's help, the keyboard in its filter (Group 73).
+    const _givesWay = (el) => { if (_isUp() && ctx && el && ctx.el !== el) _close(null, true); };
+    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => _givesWay(e.target)));
+    document.addEventListener('fcc:overlay-opened', (e) => _givesWay(e && e.detail && e.detail.element));
+    window.fccHelpGivesWay = _givesWay;
     // The help keeps the keyboard while it is up: a focus moving into it is no
     // Bootstrap window's business (its focus trap pulled the focus back to the window
     // under the help, and after a close a person's Enter pressed that window's first
@@ -537,9 +536,10 @@
         if (!ov) return;
         const t = e.target;
         const tag = (t && t.tagName) || '';
-        // A field keeps its typing, a '?' included. A checkbox holds no text: a ? on
-        // it is a person's (it opened nothing, and the '?' waited in the scan buffer).
-        const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && String(t.type).toLowerCase() !== 'checkbox')
+        // A field keeps its typing, a '?' included. A checkbox, a radio or a color box holds
+        // no text: a ? on it is a person's (it opened nothing, on the reason Low stock's
+        // Exclude opens on too, and the '?' waited in the scan buffer).
+        const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && !['checkbox', 'radio', 'color'].includes(String(t.type).toLowerCase()))
             || !!(t && t.isContentEditable);
 
         // If a deferred help-open is pending and ANY printable char (other

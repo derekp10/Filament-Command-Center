@@ -2732,7 +2732,8 @@ window.saveLocation = () => {
             if (_isPrinterTopologyType(new_data.Type) || (_oldRow && _isPrinterTopologyType(_oldRow.Type))) _announcePrinterMapChange();
         })
         .catch(e => {
-            const msg = 'Save failed: ' + (e && e.message ? e.message : e);
+            console.error(e);
+            const msg = window.fccNoAnswer(`${new_data.LocationID} was saved`, 'Look in the Location List before you save it again.');
             if (typeof showToast === 'function') showToast(msg, 'error', 7000); else alert(msg);
         })
         .finally(() => { _locSaveInFlight = false; });
@@ -3235,7 +3236,7 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
             const node = nodes().find(n => n.dataset.tpVal !== _LOC_PARENT_NONE && n.dataset.tpVal !== _LOC_PARENT_AUTO
                 && _locUC(n.dataset.tpVal) === id);
             if (!node) {
-                const why = `${id} isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or Cancel`;
+                const why = `${id} isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or close the picker with ✕`;
                 flash(why);
                 if (window.showToast) window.showToast(why, 'warning', 7000);
                 // The Activity Log draws its lines as HTML: the scan's text is escaped.
@@ -3343,7 +3344,8 @@ window.deleteLoc = (id) => {
             if (_row && _isPrinterTopologyType(_row.Type)) _announcePrinterMapChange();
         })
         .catch((e) => {
-            if (typeof showToast === 'function') showToast('Delete failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+            console.error(e);
+            if (typeof showToast === 'function') showToast(window.fccNoAnswer(`${id} was deleted`, 'The Location List shows what FCC has.'), 'error', 7000);
         })
         .then(fetchLocations);
     return _deletePromptFor(id, req).then((prompt) => requestConfirmation(prompt, () => run(req.url)));

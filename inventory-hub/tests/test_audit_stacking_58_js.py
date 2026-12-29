@@ -825,6 +825,7 @@ def test_the_pickers_print_is_said_on_the_panels_notice_line(live, env):
     assert live.evaluate("window.__queued") == [57]
     assert live.is_visible(NOTICE) and live.text_content(NOTICE) == "Added Spool #57 to Print Queue"
     assert _on_top(live, NOTICE)
+    live.wait_for_timeout(720)      # Group 73: a press there within 0.7 s is a double click's second
     print_from_the_picker(live, 57)
     assert live.text_content(NOTICE) == "Label already in queue"
 

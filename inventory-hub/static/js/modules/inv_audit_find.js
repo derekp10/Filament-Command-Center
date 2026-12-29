@@ -319,7 +319,7 @@ ${P} .fcc-find-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px;
         const name = _name(r);
         const where = _whereWords(r);
         return `<button type="button" class="fcc-find-row" tabindex="-1" data-find-id="${esc(Number(r.id))}"
-                    title="${esc(`${name} · ${where}. Pick it: found here, no label read`)}">
+                    title="${esc(`${name} · ${where}. Pick it: found here, or an Extra, with no label read`)}">
                 ${_swatch(r)}
                 <span class="fcc-find-main"><span class="fcc-find-name">${esc(name)}</span><span class="fcc-find-where">${esc(where)}</span></span>
                 <span data-find-tag>${_tagHtml(_tagOf(handle, r.id))}</span>

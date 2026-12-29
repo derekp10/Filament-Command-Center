@@ -290,7 +290,9 @@ def test_the_question_holds_scans_and_a_cancel_keeps_editing(ef, assert_contrast
     ef.wait_for_timeout(50)
     assert not asked(ef) and shown(ef)
     assert ef.evaluate("() => window._fccOpenMoveQuestion") is None
-    # Asked again and closed by Close Anyway: freed too.
+    # Asked again and closed by Close Anyway: freed too. (Group 73: a press on Cancel within
+    # 0.7 s of the first is its double click's second.)
+    ef.wait_for_timeout(720)
     _cancel(ef)
     ef.wait_for_selector("#editfil-esc-yes")
     ef.locator("#editfil-esc-yes").click()

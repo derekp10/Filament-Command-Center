@@ -275,7 +275,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
     question = {
         title: `Several spools share the old label ${legacy_id || '?'}`,
         element: ov,
-        hint: 'Answer the question on screen first: pick a spool (or scan its own label), print a new label, add a new spool, or Cancel',
+        hint: 'Answer the question on screen first: pick a spool (or scan its own label), queue a new label, add a new spool, or Cancel',
         cancel: () => onCancelClick(),
         flash,
         route: (text, source) => {
@@ -294,10 +294,10 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
             // double read): it is no spool number.
             const leg = /(?:LEGACY|LEG|OLD):(.+)$/.exec(t);
             if (legacyUp && ((leg && leg[1].trim() === legacyUp) || (!leg && t === legacyUp))) {
-                return refuse(text, `That is the old label ${legacy_id}, which this question is about: pick one of the spools listed, print a new label, add a new spool, or Cancel`);
+                return refuse(text, `That is the old label ${legacy_id}, which this question is about: pick one of the spools listed, queue a new label, add a new spool, or Cancel`);
             }
             if (!m) return false;
-            return refuse(text, `#${id} isn't one of the spools listed: pick one of them, print a new label, add a new spool, or Cancel`);
+            return refuse(text, `#${id} isn't one of the spools listed: pick one of them, queue a new label, add a new spool, or Cancel`);
         },
     };
     window._fccOpenMoveQuestions = (window._fccOpenMoveQuestions || []).concat([question]);

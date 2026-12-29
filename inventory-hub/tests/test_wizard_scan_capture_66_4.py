@@ -163,8 +163,7 @@ def test_a_label_in_total_used_keeps_the_scale_reading(scanning):
     _tab_in(scanning, "#wiz-spool-scale")
     scanning.keyboard.type("1100", delay=120)
     used = _value(scanning, "#wiz-spool-used")
-    # The keyboard goes to Total Used with no key (a click): any key's keyup there works
-    # the sums out again and empties Scale Gross (the weight grid's own rule), a Tab's too.
+    scanning.keyboard.press("Tab")
     scanning.focus("#wiz-spool-used")
     scanning.keyboard.type("ID:57", delay=8)
     scanning.keyboard.press("Enter")

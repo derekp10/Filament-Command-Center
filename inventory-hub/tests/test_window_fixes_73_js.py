@@ -33,6 +33,13 @@ def posts(page, path):
     return [json.loads(body or "{}") for _m, p, body in page.fcc_posts if p.split("?")[0] == path]
 
 
+def second_press(page):
+    """The second press of a double click, where the pointer is: one press, its `detail` 2
+    (Playwright's click(click_count=2) is two presses)."""
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+
+
 def scanned(page):
     return [p.get("text") for p in posts(page, "/api/identify_scan")]
 
@@ -139,6 +146,21 @@ def test_force_location_says_where_the_spool_goes(pg):
     assert line.inner_text().startswith("Force Move puts it in ") and "Room one" in line.inner_text()
     pg.locator('.swal-loc-item[data-id=""]').click()
     assert "Unassigned" in line.inner_text()
+
+
+def test_force_location_opened_late_closes_the_help_over_it(pg):
+    """It opens once its places are read. The spool window's help, opened meanwhile, lay over it, and
+    the keyboard was in the filter nobody could see: the next scan was typed there."""
+    window(pg, "Force Location")
+    pg.locator(".swal2-cancel").click()
+    pg.locator("#fcc-escape-confirm-overlay button", has_text="Yes").click()
+    pg.wait_for_function("() => !window.Swal.isVisible()")
+    pg.evaluate("() => { bootstrap.Modal.getOrCreateInstance(document.getElementById('spoolModal')).show(); window.openHelp('spool-window'); }")
+    assert help_up(pg)
+    pg.evaluate("() => { window.promptEditLocation('57', 'SHELF-1', { fromCard: true }); }")
+    pg.wait_for_selector("#swal-override-search")
+    pg.wait_for_timeout(100)
+    assert not help_up(pg)
 
 
 def test_the_help_leaves_force_locations_filter_as_it_was(pg):
@@ -336,7 +358,7 @@ def test_a_double_click_that_closes_the_sweep_presses_nothing_under_it(pg):
         pg.mouse.click(*spot)
         before = pg.evaluate("() => window.__clicks")
         pg.wait_for_timeout(100)
-        pg.mouse.click(*spot, click_count=2)
+        second_press(pg)
         assert pg.locator("#fcc-sweep-unused-overlay").count() == 0
         assert pg.evaluate("() => window.__clicks") == before, sel
         pg.wait_for_timeout(ARM_MS)
@@ -507,7 +529,7 @@ def test_a_double_click_takes_one_toolhead_off(pg):
     left = lambda: pg.locator(".pm-row .pm-loc").evaluate_all("(n) => n.map((x) => x.value.slice(-1)).join('')")  # noqa: E731
     pg.mouse.click(*spot)
     pg.wait_for_timeout(150)
-    pg.mouse.click(*spot, click_count=2)
+    second_press(pg)
     pg.wait_for_timeout(50)
     assert left() == "023"
     pg.wait_for_timeout(ARM_MS)
@@ -763,7 +785,7 @@ def test_the_second_press_on_exclude_opens_no_filament(pg):
     pg.evaluate("() => { window.__heard = 0; document.addEventListener('click', (e) => { if (e.isTrusted) window.__heard += 1; }, true); }")
     pg.mouse.click(*spot)
     pg.wait_for_function("() => !document.getElementById('fcc-low-stock-reason')", timeout=5000)
-    pg.mouse.click(*spot, click_count=2)
+    second_press(pg)
     pg.wait_for_timeout(50)
     assert pg.evaluate("() => window.__heard") == 1
 
@@ -860,7 +882,7 @@ def test_a_double_click_that_closes_multi_spool_presses_nothing_under_it(pg, but
     assert not _shown(pg, "multiSpoolModal")
     before = pg.evaluate("() => window.__clicks")
     pg.wait_for_timeout(120)
-    pg.mouse.click(x, y, click_count=2)
+    second_press(pg)
     assert pg.evaluate("() => window.__clicks") == before
     pg.wait_for_timeout(ARM_MS)
     pg.mouse.click(x, y)
@@ -1027,6 +1049,98 @@ def test_a_scan_after_force_location_is_a_scan_again(pg):
     assert scanned(pg) == ["ID:42"]
 
 
+def test_a_scan_under_force_locations_help_moves_nothing(pg):
+    """With its help open a place's label went on as a scan, and the whole buffer moved to it
+    behind the help, which said a scan picks no place here."""
+    pg.evaluate("() => { state.heldSpools = [{ id: 57, display: '#57' }, { id: 58, display: '#58' }]; }")
+    window(pg, "Force Location")
+    pg.evaluate("() => { window.openHelp('force-location'); }")
+    assert help_up(pg)
+    scan(pg, "LOC:SHELF-1")
+    pg.wait_for_timeout(400)
+    assert posts(pg, "/api/manage_contents") == [] and scanned(pg) == []
+    assert pg.evaluate("() => state.heldSpools.length") == 2
+
+
+# --- A change whose answer never came -----------------------------------------------------------
+
+def _force_move(page):
+    window(page, "Force Location")
+    page.locator("#swal-override-search").fill("s")
+    page.keyboard.press("ArrowDown")
+    return ".swal2-confirm"
+
+
+def _edit(page):
+    window(page, "Edit Filament")
+    page.locator("#editfil-name").fill("Galaxy Blue")
+    return "#editfil-save"
+
+
+def _delete(page, name, overlay):
+    window(page, name)
+    if name == "Delete a filament":
+        page.wait_for_timeout(ARM_MS)
+        page.locator(f"#{overlay} [data-fcc-delete-confirm]").click()
+    page.locator(f"#{overlay}-input").fill(page.locator(f"#{overlay} label code").inner_text())
+    page.wait_for_timeout(ARM_MS)
+    return f"#{overlay} [data-fcc-delete-confirm]"
+
+
+def _merge(page):
+    window(page, "Merge forever")
+    page.locator("#fcc-merge-confirm-input").fill("MERGE")
+    page.wait_for_timeout(ARM_MS)
+    return "#fcc-merge-confirm-go"
+
+
+def _location(page):
+    window(page, "Edit Location")
+    return "#locModal .modal-footer .btn-success, #locModal .modal-footer .btn-primary"
+
+
+def _location_gone(page):
+    page.evaluate("() => { window.deleteLoc('SHELF-1'); }")
+    page.locator("#confirmModal").wait_for()
+    page.wait_for_timeout(ARM_MS)
+    return "#confirmModal button:has-text('YES')"
+
+
+def _maker(page):
+    window(page, "Edit Manufacturer")
+    return "#vendoredit-save"
+
+
+@pytest.mark.parametrize("prepare, path, whether", [
+    (_force_move, "/api/manage_contents", "#57 was moved"),
+    (_edit, "/api/update_filament", "your changes were saved"),
+    (lambda p: _delete(p, "Delete a spool, its last step", "fcc-spool-delete-overlay"), "/api/spool/57", "#57 was deleted"),
+    (lambda p: _delete(p, "Delete a filament", "fcc-filament-delete-overlay"), "/api/filament/12", "filament #12 was deleted"),
+    (_merge, "/api/filament/12/merge_into/42", "they were merged"),
+    (_location, "/api/locations", "SHELF-1 was saved"),
+    (_location_gone, "/api/locations*", "SHELF-1 was deleted"),
+    (_maker, "/api/vendors/35", "your changes were saved"),
+], ids=["Force Move", "Edit Filament", "a spool's delete", "a filament's delete", "a merge", "a location", "a location's delete",
+        "a manufacturer"])
+def test_a_change_with_no_answer_is_never_called_failed(pg, prepare, path, whether):
+    """It may have landed: "Delete failed: Failed to fetch" was said of a spool that was gone."""
+    button = prepare(pg)
+    lost = []
+    pg.route(f"**{path}", lambda r: (lost.append(r.request.method), r.abort()) if r.request.method != "GET" else r.fallback())
+    pg.locator(button).first.click()
+    pg.wait_for_function("() => document.body.innerText.includes(\"FCC didn't answer\")")
+    assert len(lost) == 1
+    said = pg.evaluate("() => document.body.innerText")
+    assert f"so the page can't tell whether {whether}." in said and "ailed" not in said, said
+
+
+def test_a_filament_merged_into_itself_is_said_so(pg):
+    window(pg, "Merge filament")
+    pg.locator("#fcc-merge-target-input").fill("#12")
+    pg.locator("#fcc-merge-continue").click()
+    assert pg.locator("#fcc-merge-target-err").inner_text() == "That is this same filament: pick another."
+
+
 # --- Edit Location, Auto ------------------------------------------------------------------------
 
 def test_the_auto_line_says_what_save_does(pg):
@@ -1080,7 +1194,7 @@ def test_the_second_press_on_a_closing_button_reaches_nothing(pg, entry):
         pg.wait_for_timeout(150)
         gone = pg.evaluate("(s) => { const el = document.querySelector(s); return !el || !el.getClientRects().length; }", sel)
         first = pg.evaluate("() => window.__heard.length")
-        pg.mouse.click(*spot, click_count=2)
+        second_press(pg)
         pg.wait_for_timeout(50)
         if gone and pg.evaluate("() => window.__heard.length") > first:
             seen.append(name)
@@ -1090,3 +1204,72 @@ def test_the_second_press_on_a_closing_button_reaches_nothing(pg, entry):
         pg.evaluate("() => { delete window.fccQuestionArmMs; }")
     assert closers, "no closing button found"
     assert seen == [], "the second press went through"
+
+
+@pytest.mark.parametrize("name, at", [
+    ("Exclude from Low and Out", None),                 # as it opens: on its first reason
+    ("Search", "#searchTypeSpools"),
+    ("Search", "#offcanvasSearch input[type='color']"),
+], ids=["the reason it opens on", "Spools or Filaments", "the color box"])
+def test_the_help_key_works_on_a_control_that_holds_no_text(pg, name, at):
+    """The ? key opened nothing with the keyboard on a radio or a color box."""
+    window(pg, name)
+    pg.wait_for_timeout(500)                             # the search panel takes the keyboard as it opens
+    if at:
+        pg.locator(at).first.focus()
+    assert pg.evaluate("() => ['radio', 'color'].includes(document.activeElement.type)"), "the keyboard is elsewhere"
+    pg.keyboard.press("?")
+    pg.wait_for_timeout(250)
+    assert help_up(pg)
+
+
+LATE_TIMERS = """() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...rest) => real(fn, ms ? ms : 3000, ...rest);    // a busy page
+}"""
+
+
+def test_a_key_after_a_click_shields_nothing_on_a_busy_page(pg):
+    """A click on a window's words, then Escape: the next click at that spot is a new one, and
+    reaches the page. On a busy PC the click's own timer hadn't run yet, and the Escape took
+    the words' click for a double click's first press (the wide test run, 2026-12-29)."""
+    pg.evaluate(LATE_TIMERS)
+    pg.evaluate("""() => {
+        const w = window.mountOverlay({ id: 'fcc-t-words', onEscape: () => w.cleanup(),
+            content: '<div id="fcc-t-said" style="width:300px; height:200px; background:#111">Words</div>' });
+    }""")
+    at = _middle(pg, "#fcc-t-said")
+    pg.mouse.click(*at)
+    pg.keyboard.press("Escape")
+    assert pg.locator("#fcc-t-words").count() == 0
+    pg.evaluate("() => { window.__reached = 0; document.addEventListener('click', () => { window.__reached++; }); }")
+    pg.mouse.click(*at)
+    assert pg.evaluate("() => window.__reached") == 1
+
+
+@pytest.mark.parametrize("opener,sel,button", [
+    ("requestConfirmation('Empty the buffer?', () => {})", "#confirmModal", "NO"),
+    ("requestConfirmation('Empty the buffer?', () => {})", "#confirmModal", "YES"),
+    ("promptSafety('A printer is printing.', () => {})", "#safetyModal", "CANCEL"),
+    ("promptSafety('A printer is printing.', () => {})", "#safetyModal", "FORCE EXECUTE"),
+    ("promptAction('Slot taken', 'Slot 2 holds #42.', [{ label: 'Swap', action: () => {} }])", "#actionModal", "Cancel"),
+    ("promptMissingEmptyWeight({ vendor: 'Acme', material: 'PLA', color: 'Black' })", "#fcc-missing-empty-weight-overlay", "Cancel"),
+    ("showLegacySpoolPicker({ legacy_id: '135', candidates: [{ id: 42, display: '#42 Acme PLA (Black)', remaining_weight: 640,"
+     " location: 'SHELF-1' }] }, { onSelect() {}, onAbort() {} })", "#fcc-legacy-picker-overlay", "Use selected"),
+])
+def test_the_second_press_on_a_plain_questions_answer_reaches_nothing(pg, opener, sel, button):
+    """The questions with no help of their own (the buglist's list of 2026-12-27)."""
+    pg.evaluate("() => { %s; }" % opener)
+    b = pg.locator(f"{sel} button", has_text=button)
+    b.wait_for()
+    pg.wait_for_timeout(ARM_MS)
+    box = b.bounding_box()
+    spot = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    pg.evaluate("""() => { window.__heard = 0;
+        document.addEventListener('click', (e) => { if (e.isTrusted) window.__heard += 1; }, true); }""")
+    pg.mouse.click(*spot)
+    pg.wait_for_timeout(400)            # past the window's fade
+    assert pg.evaluate("(s) => { const el = document.querySelector(s); return !el || !el.getClientRects().length; }", sel)
+    second_press(pg)
+    pg.wait_for_timeout(50)
+    assert pg.evaluate("() => window.__heard") == 1, "the second press went through"

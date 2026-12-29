@@ -81,6 +81,11 @@ if (typeof window.addEventListener === 'function') {
 window.fccHearFirst = (type, fn) => (typeof window.addEventListener === 'function' ? window : document)
     .addEventListener(type, fn, true);
 
+// A change whose answer never came, or couldn't be read, may have landed: never "failed", which a
+// delete whose answer was lost said of a spool that was gone (Group 73's review). `whether`:
+// "#42 was deleted"; `check`, a sentence: how to find out.
+window.fccNoAnswer = (whether, check) => `FCC didn't answer, so the page can't tell whether ${whether}. ${check}`;
+
 // --- SCAN-IN-FLIGHT (the one canonical definition) ---
 // "Is a barcode scanner mid-payload right now?" A scanner types its payload as
 // ordinary keydowns, so ANY key handler that fires on a bare letter, or that
@@ -405,6 +410,9 @@ window.armedClick = armedClick;
     // through (Print Reviews' Close started an audit, Edit Manufacturer's Cancel put Eject mode on).
     let clicking = false;
     window.fccClosedByPress = () => { if (clicking) window.fccShieldNextPress(); };
+    // A busy page's timer comes late: a click on a window's words, then an Enter on its Done,
+    // shielded the words' click. A key pressed since is what closes the window.
+    window.fccHearFirst('keydown', (e) => { if (e.isTrusted) clicking = false; });
     window.fccHearFirst('click', (e) => {
         if (!e.detail) return;             // a key's click
         clicking = true;
@@ -1551,8 +1559,8 @@ window.askMoveConfirm = (answer, ctx = {}) => {
 //                         listeners with an `input` (the location editor's rely on
 //                         it); false for a caller that puts its state back itself.
 // The Enter a scan used, and a CR LF scanner's second, are the scan's: their
-// keyup never reaches the box either (66.4: the wizard's weight boxes work out
-// their sums on keyup, and blanked the Scale box after the put-back). A caller
+// keyup never reaches the box either (66.4: the wizard's weight boxes worked out
+// their sums on it then, and blanked the Scale box after the put-back). A caller
 // with no isScanPayload gets the page's rule (looksLikeScanPayload), and one
 // with no match matches nothing (the cross-check's C10: a burst threw inside
 // the listener, the scan was lost and its Enter reached the box).

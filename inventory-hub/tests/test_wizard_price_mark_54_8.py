@@ -710,9 +710,10 @@ def test_the_weight_summary_leaves_the_spools_own_empty_weight_plain(wiz):
 
 
 def test_the_weight_summary_marks_a_new_spools_empty_weight_too(wiz):
-    """RED before L1: "tare 200g"."""
+    """RED before L1: "tare 200g". (What is left is said since Group 73, which reads the picked
+    filament's net weight.)"""
     _open_new_spool(wiz)
-    assert _weight_summary(wiz) == "tare 200g ↩ from filament"
+    assert _weight_summary(wiz) == "1000g left · tare 200g ↩ from filament"
 
 
 def test_typing_takes_the_weight_summarys_mark_away(wiz):
@@ -722,7 +723,7 @@ def test_typing_takes_the_weight_summarys_mark_away(wiz):
     _open_new_spool(wiz)
     wiz.locator(EMPTY).fill("190")
     assert _badge(wiz, EMPTY_BADGE) is False
-    assert _shown_summary(wiz, WEIGHT_SUMMARY) == "tare 190g"
+    assert _shown_summary(wiz, WEIGHT_SUMMARY) == "1000g left · tare 190g"
 
 
 def test_the_weight_summary_follows_a_picked_filament(wiz):
@@ -731,7 +732,7 @@ def test_the_weight_summary_follows_a_picked_filament(wiz):
     _list(wiz, FIL_A, FIL_D)
     _open_new_spool(wiz)
     _pick(wiz, 10)
-    assert _shown_summary(wiz, WEIGHT_SUMMARY) == "tare 170g ↩ from vendor"
+    assert _shown_summary(wiz, WEIGHT_SUMMARY) == "1000g left · tare 170g ↩ from vendor"
     _open_edit(wiz, over_changes=True, spool_wt=None, vendor_wt=180.0)
     wiz.locator("#wiz-fil-empty_weight").fill("")
     _blur(wiz)

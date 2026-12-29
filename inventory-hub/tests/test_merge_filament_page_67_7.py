@@ -66,7 +66,7 @@ def _merge(page, answer):
 
 def test_the_picker_names_the_source_and_its_spools(win):
     picker = _to_question(win)
-    assert "Moves every spool of #12 — Prusament PLA Galaxy Black (2 spools, incl. archived)" in picker, picker
+    assert "Moves every spool of #12 — Prusament PLA Galaxy Black (2 spools, archived ones too)" in picker, picker
     assert _overlay(win, "fcc-merge-filament-overlay") is None, "the picker closes for the question"
     question = _overlay(win, "fcc-merge-confirm-overlay")
     assert "2 spools (including archived) will move from" in question, question
@@ -80,7 +80,7 @@ def test_a_target_that_isnt_listed_is_said_on_the_picker(win):
     win.wait_for_function("() => !!(window.getOverlay && window.getOverlay('fcc-merge-filament-overlay'))")
     win.locator("#fcc-merge-target-input").fill("#99")
     win.locator("#fcc-merge-continue").click()
-    assert win.locator("#fcc-merge-target-err").inner_text() == "Pick a filament from the list (or type its #id)."
+    assert win.locator("#fcc-merge-target-err").inner_text() == "Pick a filament from the list, or type its number, like #42."
     assert _overlay(win, "fcc-merge-confirm-overlay") is None
 
 

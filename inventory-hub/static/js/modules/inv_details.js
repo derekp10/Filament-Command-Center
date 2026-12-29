@@ -825,6 +825,7 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                 allowOutsideClick: false,
                 didOpen: () => {
                     const popup = Swal.getPopup();
+                    if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
                     const search = popup.querySelector('#swal-slicer-search');
                     const hidden = popup.querySelector('#swal-slicer-value');
                     const newInp = popup.querySelector('#swal-slicer-new');
@@ -971,6 +972,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
         allowOutsideClick: false,
         didOpen: () => {
             const popup = Swal.getPopup();
+            if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
             const hidden = popup.querySelector('#swal-sample-value');
             const list = popup.querySelector('#swal-sample-list');
             const items = list ? Array.from(list.querySelectorAll('.swal-sample-item')) : [];
@@ -1220,6 +1222,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 allowOutsideClick: false,
                 didOpen: () => {
                     const popup = Swal.getPopup();
+                    if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
                     const searchInput = popup.querySelector('#swal-override-search');
                     const hiddenInput = popup.querySelector('#swal-override-loc');
                     const items = popup.querySelectorAll('.swal-loc-item');
@@ -1630,12 +1633,12 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         })
-        // Only a request that got no answer says "failed": an
-        // exception after a move landed only reaches the console.
+        // Only a request that got no answer says so: an exception after a
+        // move landed only reaches the console.
         .then(r => r.json())
         .then(x => x, (e) => {
             if (typeof setProcessing === 'function') setProcessing(false);
-            failWords = `Override failed: ${(e && e.message) || 'network error'}`;
+            failWords = window.fccNoAnswer(`#${spoolId} was moved`, 'Open the spool again to see where it is.');
             showToast(failWords, 'error', 7000);
             if (typeof onFail === 'function') { try { onFail(); } catch (e2) { console.error(e2); } }
             settle('failed');
@@ -2452,7 +2455,7 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
             if (!filOk) showToast(d && d.may_have_saved && d.msg ? d.msg
                 : `Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
         } catch (e) {
-            showToast(`Save error: ${e.message || e}`, 'error', 7000);
+            showToast(window.fccNoAnswer('that weight was saved', 'Press Save weight again: it sends it again.'), 'error', 7000);
         }
         if (!filOk) { saving = false; if (saveBtn) { saveBtn.disabled = false; saveBtn.innerText = 'Save weight'; } return; }
 
@@ -3809,7 +3812,10 @@ const _editfilOpenModal = (fil) => {
                     : `${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
             }
         } catch (e) {
-            showErr(`${isCreate ? 'Create' : 'Update'} error: ${e.message || e}`);
+            console.error(e);
+            showErr(isCreate
+                ? window.fccNoAnswer('the filament was created', 'Search for it before you press Save again.')
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.'));
         } finally {
             session.saving = false;
             saveBtn.disabled = false;
@@ -4289,7 +4295,8 @@ const _showDeleteSpoolFlow = (spoolId) => {
                         if (typeof modals !== 'undefined' && modals.spoolModal) modals.spoolModal.hide();
                         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
                     } catch (e) {
-                        const err = `Delete failed: ${e.message || e}`;
+                        console.error(e);
+                        const err = window.fccNoAnswer(`#${spoolId} was deleted`, 'Close this and look for it before you try again.');
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -4433,14 +4440,12 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
 
     cancelBtn.addEventListener('click', () => handle.cleanup());
     continueBtn.addEventListener('click', () => {
+        const own = (input.value || '').trim().match(/^#?(\d+)\b/);
         const tgt = resolveTarget();
         if (!tgt) {
-            errEl.textContent = 'Pick a filament from the list, or type its number, like #42.';
+            errEl.textContent = own && own[1] === String(srcId) ? 'That is this same filament: pick another.'
+                : 'Pick a filament from the list, or type its number, like #42.';
             input.focus();
-            return;
-        }
-        if (String(tgt.id) === srcId) {
-            errEl.textContent = 'That is this same filament: pick another.';
             return;
         }
         _showMergeConfirmStep(srcId, srcLabel, tgt, srcSpoolCount, filamentModalEl);
@@ -4600,8 +4605,10 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             if (typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.hide();
             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
         } catch (err) {
-            showToast(`Merge failed: ${err.message || err}`, 'error', 7000);
-            refused(err.message || err);
+            console.error(err);
+            const words = window.fccNoAnswer('they were merged', `Close this and look for filament #${srcId} before you try again.`);
+            showToast(words, 'error', 7000);
+            refused(words, true);
         }
     });
     input.addEventListener('keydown', (e) => {
@@ -4661,7 +4668,9 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                         if (typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.hide();
                         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
                     } catch (e) {
-                        const err = `Delete failed: ${e.message || e}`;
+                        console.error(e);
+                        const err = window.fccNoAnswer(`filament #${filamentId} was deleted`,
+                            'Close this and look for it before you try again.');
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -5218,6 +5227,11 @@ window.vendorEditSave = () => {
         body: JSON.stringify({ data }),
     })
         .then(r => r.json().then(j => ({ ok: r.ok, body: j })))
+        .catch(() => {
+            throw Object.assign(new Error(isCreate
+                ? window.fccNoAnswer(`${name} was added`, 'Look for it in a Manufacturer list before you press Save again.')
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.')), { unsure: true });
+        })
         .then(({ ok, body }) => {
             if (!ok || !body.success) {
                 throw new Error(body && body.msg ? body.msg : 'Spoolman rejected the request');
@@ -5248,7 +5262,7 @@ window.vendorEditSave = () => {
             // A hold set while the Save was out keeps its words: the Save's own failure
             // goes after them (review round 5, R5P1).
             if (_vendorEditHeld && errEl && !errEl.classList.contains('d-none') && errEl.innerText) {
-                errEl.innerText = `${errEl.innerText} The Save didn't go through either: ${msg}`;
+                errEl.innerText = `${errEl.innerText} ${e.unsure ? '' : "The Save didn't go through either: "}${msg}`;
                 showToast(msg, 'error', 7000);
             } else {
                 showErr(msg);

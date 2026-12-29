@@ -1495,7 +1495,7 @@ def test_scan_holding_pickers_notice_lines_are_readable(page: Page, base_url: st
     page.goto(base_url)
     page.wait_for_function("() => typeof window.showLegacySpoolPicker === 'function'"
                            " && typeof _renderParentTreePicker === 'function'")
-    note = "#999 isn't one of the spools listed: pick one of them, print a new label, add a new spool, or Cancel"
+    note = "#999 isn't one of the spools listed: pick one of them, queue a new label, add a new spool, or Cancel"
     page.evaluate("""(note) => {
         const spool = (id) => ({ id, remaining_weight: 800, location: 'ZZ-CONTRAST-1', archived: false, filament_id: 7,
             filament_name: 'Contrast Black', material: 'PLA', vendor_name: 'FCC Test', display: '#' + id });
@@ -1517,7 +1517,7 @@ def test_scan_holding_pickers_notice_lines_are_readable(page: Page, base_url: st
     tree = page.locator("#fcc-parent-tree-picker")
     expect(tree).to_be_visible(timeout=5000)
     page.evaluate("""() => { document.querySelector('#fcc-parent-tree-picker .fcc-tp-flash').textContent =
-        "ZZ-CONTRAST-BOX isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or Cancel"; }""")
+        "ZZ-CONTRAST-BOX isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or close the picker with ✕"; }""")
     assert_contrast(tree)
     assert any("fcc-tp-flash" in (o.get("className") or "")
                for o in conftest.contrast_offenders(tree, min_ratio=100)), "the tree picker's notice line was never scored"
@@ -1692,13 +1692,13 @@ def test_the_wizards_tare_from_the_filament_is_readable(page: Page, base_url: st
                            " && document.getElementById('wiz-spool-empty_weight').value === '200'", timeout=15_000)
     conftest.wait_modal_settled(page, "wizardModal")
     toggle = page.locator('button.fcc-wiz-section-toggle[data-bs-target="#wiz-spool-weight-panel"]')
-    expect(toggle.locator(".fcc-wiz-section-summary")).to_have_text("tare 200g ↩ from filament")
+    expect(toggle.locator(".fcc-wiz-section-summary")).to_have_text("1000g left · tare 200g ↩ from filament")
     # The toggle's ▾ is left out, as in the price case: a state glyph, older than 54.
     offenders = [o for o in conftest.contrast_offenders(toggle)
                  if "fcc-wiz-section-chevron" not in (o.get("className") or "")]
     assert offenders == [], offenders
     scored = [o.get("text") for o in conftest.contrast_offenders(toggle, min_ratio=100)]
-    assert "↩ from filament" in scored and any(t.startswith("tare 200g") for t in scored), scored
+    assert "↩ from filament" in scored and any("tare 200g" in t for t in scored), scored
     conftest.close_wizard(page)
 
 

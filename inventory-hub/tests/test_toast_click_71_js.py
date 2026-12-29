@@ -450,7 +450,8 @@ def test_a_quick_run_of_presses_a_toast_comes_up_over_never_clears_it_unread(boa
 
 
 def test_the_double_click_that_closed_a_question_over_a_toast_never_clears_it_unread(board):
-    """The toast lay under it, out of sight. RED on 81aeaf0a: the second press cleared it."""
+    """The toast lay under it, out of sight. RED on 81aeaf0a: the second press cleared it. Since
+    Group 73 the window that closed under the press keeps the second one from everything."""
     toast(board, "Couldn't move #57")
     board.evaluate("""() => { const q = window.mountOverlay({ id: 'q', content: '<button id="yes" style="width:70vw;height:70vh">Yes</button>' });
         document.getElementById('yes').onclick = () => q.cleanup(); }""")
@@ -459,7 +460,7 @@ def test_the_double_click_that_closed_a_question_over_a_toast_never_clears_it_un
     heard(board)
     later(board, 300)
     press(board, MIDDLE, count=2)
-    assert (up(board), heard(board)) == (["Couldn't move #57"], TOLD)
+    assert (up(board), heard(board)) == (["Couldn't move #57"], [])
     later(board, 700)
     press(board, MIDDLE)
     assert (up(board), heard(board)) == ([], TOLD)

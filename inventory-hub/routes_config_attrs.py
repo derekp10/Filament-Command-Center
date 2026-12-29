@@ -77,9 +77,11 @@ def api_put_config():
     if result.get('ok'):
         saved = result.get('saved') or []
         if saved:
-            state.add_log_entry(f"⚙️ Config updated: {', '.join(saved)}", "INFO")
+            fields = [(key, config_schema.get_field(key)) for key in saved]
+            names = ', '.join(f.label if f else key for key, f in fields)
+            state.add_log_entry(f"⚙️ Settings saved: {state.esc(names)}", "INFO")
         return jsonify(result)
-    state.add_log_entry(f"⚙️ Config save failed: {state.esc(result.get('error'))}", "ERROR", "ff4444")
+    state.add_log_entry(f"⚙️ Settings not saved: {state.esc(result.get('error'))}", "ERROR", "ff4444")
     return jsonify(result), 400
 
 
@@ -163,10 +165,10 @@ def api_config_import():
         # a genuine write/IO fault -> 500.
         err = result.get('error') or ''
         code = 409 if err.startswith('refusing to save') else 500
-        state.add_log_entry(f"⚙️ Config import failed: {state.esc(err)}", "ERROR", "ff4444")
+        state.add_log_entry(f"⚙️ Settings not imported: {state.esc(err)}", "ERROR", "ff4444")
         return jsonify({"ok": False, "error": err, "ignored": ignored}), code
     state.add_log_entry(
-        f"⚙️ Config imported ({len(result.get('saved') or [])} settings, {len(ignored)} ignored)", "INFO")
+        f"⚙️ Settings imported: {len(result.get('saved') or [])} saved, {len(ignored)} ignored", "INFO")
     return jsonify({"ok": True, "saved": result.get('saved'), "ignored": ignored, "diff": diff})
 
 

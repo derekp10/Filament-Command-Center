@@ -48,6 +48,7 @@ def test_a_late_read_of_an_earlier_open_draws_nothing_in_the_next(ef):
     ef.evaluate("(f) => window.__held['/api/external/fields'](f)", FIELDS)    # the first open's read
     ef.wait_for_timeout(60)
     assert ef.locator("#editfil-slicer-profile").input_value() == ""
+    ef.wait_for_timeout(720)        # past a double click: a press this soon after the first Cancel, there, is its second
     _cancel(ef)
     assert not asked(ef) and not shown(ef)
     assert errors(ef) == []
@@ -70,6 +71,7 @@ def test_a_late_vendor_read_of_an_earlier_open_draws_nothing(ef):
         window.__held['/api/materials']({ success: true, materials: ['PETG'] }); }""")
     ef.wait_for_timeout(60)
     assert ef.evaluate("() => document.getElementById('editfil-vendor-id').value") == "2"
+    ef.wait_for_timeout(720)        # past a double click: a press this soon after the first Cancel, there, is its second
     _cancel(ef)
     assert not asked(ef) and not shown(ef)
 

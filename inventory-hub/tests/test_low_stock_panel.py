@@ -796,6 +796,7 @@ def test_a_failed_save_keeps_the_dialog_and_says_why(panel):
     assert page.evaluate("window.__toasts") == [
         {"msg": "Spoolman didn't save it: HTTP 400: Unknown extra field fcc_stock_excluded", "type": "error", "ms": 7000}]
     assert page.locator(DIALOG + " [data-stock-dlg-save]").is_enabled()
+    page.wait_for_timeout(720)      # Group 73: a second press within 0.7 s is a double click's
     page.locator(DIALOG + " [data-stock-dlg-save]").click()
     page.wait_for_function("() => window.__toasts.length === 2")
     # No answer: the change may have landed (Group 73; it said nothing was changed).

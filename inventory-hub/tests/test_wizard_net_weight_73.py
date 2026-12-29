@@ -173,3 +173,182 @@ def test_another_filament_picked_counts_from_its_own_net_weight(pg):
 def test_a_pick_alone_works_nothing_out(pg):
     pick(pg, 12)
     assert (val(pg, "#wiz-spool-used"), val(pg, "#wiz-spool-remaining")) == ("0", "")
+
+
+# --- The box the person gave stands, whatever net weight counts next -----------------------------
+
+def new_spool(page, fid):
+    page.fcc_answers["/api/filament_details"] = next(f for f in FILS if f["id"] == fid)
+    page.evaluate(f"() => {{ window.openNewSpoolFromFilamentWizard({fid}); }}")
+    page.wait_for_function("() => document.getElementById('wiz-status-msg').innerText.includes('pre-filled')")
+    weights(page)
+
+
+def repick(page, fid):
+    """Another filament, from the list."""
+    page.evaluate("() => { window.wizardSearchExisting(); }")
+    page.locator(f"#wiz-existing-results option[value='{fid}']").wait_for(state="attached")
+    page.locator("#wiz-existing-results").select_option(str(fid))
+
+
+def figures(page):
+    """Total Used, Remaining, Spool Net Wt."""
+    return val(page, "#wiz-spool-used"), val(page, "#wiz-spool-remaining"), val(page, "#wiz-spool-initial_weight")
+
+
+def test_a_new_spool_moved_to_another_filament_is_still_full(pg):
+    """New Spool filled Remaining in (750 of a 750 g filament); another filament picked took it
+    for typed: 250 g used of a spool nobody had printed with."""
+    new_spool(pg, 42)
+    assert figures(pg) == ("0", "750", "")
+    repick(pg, 12)
+    assert figures(pg) == ("0", "1000", "")
+    repick(pg, 43)                                              # no net weight known: nothing says what is left
+    assert figures(pg) == ("0", "", "")
+
+
+def test_a_used_weight_typed_stands_for_another_filament(pg):
+    pick(pg, 12)
+    typed(pg, "#wiz-spool-used", "300")
+    assert figures(pg) == ("300", "700", "")
+    repick(pg, 42)
+    assert figures(pg) == ("300", "450", "")
+
+
+@pytest.mark.parametrize("cleared", [False, True], ids=["in the box", "emptied since"])
+def test_a_scale_reading_stands_for_another_filament(pg, cleared):
+    pick(pg, 42)
+    typed(pg, "#wiz-spool-empty_weight", "200")
+    typed(pg, "#wiz-spool-scale", "450")
+    assert figures(pg) == ("500", "250", "")
+    if cleared:
+        pg.locator("#wiz-spool-scale").press("Control+a")
+        pg.locator("#wiz-spool-scale").press("Delete")
+    repick(pg, 12)
+    assert figures(pg) == ("750", "250", "")
+
+
+def test_what_the_weigh_window_read_stands_for_another_filament(pg):
+    pick(pg, 12)
+    typed(pg, "#wiz-spool-empty_weight", "245")
+    weigh(pg, "645")
+    repick(pg, 42)
+    assert figures(pg) == ("350", "400", "")
+
+
+def test_a_spool_weighed_before_its_filament_is_picked_isnt_a_full_one(pg):
+    """With no net weight known the weigh window makes what it read the spool's total. The pick
+    left it: a full 400 g spool of a 1000 g filament."""
+    pg.evaluate("() => { window.openWizardModal(); }")
+    pg.locator("#btn-type-existing").click()
+    pg.locator("#wiz-existing-results option[value='12']").wait_for(state="attached")
+    weights(pg)
+    typed(pg, "#wiz-spool-empty_weight", "245")
+    weigh(pg, "645")
+    assert figures(pg) == ("0", "400", "400")
+    pg.locator("#wiz-existing-results").select_option("43")     # it knows no net weight either
+    assert figures(pg) == ("0", "400", "400")
+    pg.locator("#wiz-existing-results").select_option("12")
+    assert figures(pg) == ("600", "400", "")
+
+
+@pytest.mark.parametrize("box,first,after", [
+    ("#wiz-spool-initial_weight", ("600", "400"), ("350", "400", "750")),
+    ("#wiz-fil-weight", ("600", "400"), ("350", "400", "")),
+], ids=["Spool Net Wt", "New Manual Form's Net Weight"])
+def test_a_net_weight_typed_last_counts_too(pg, box, first, after):
+    """Remaining first, then the net weight: Total Used kept what the net weight before gave."""
+    if box == "#wiz-fil-weight":
+        pg.evaluate("() => { window.openWizardModal(); }")
+        pg.locator("#btn-type-manual").click()
+        weights(pg)
+    else:
+        pick(pg, 12)
+    typed(pg, "#wiz-spool-remaining", "400")
+    assert figures(pg)[:2] == first
+    typed(pg, box, "750")
+    assert figures(pg) == after
+
+
+def test_a_manual_form_with_no_net_weight_yet_counts_once_it_has_one(pg):
+    pg.evaluate("() => { window.openWizardModal(); }")
+    pg.locator("#btn-type-manual").click()
+    weights(pg)
+    pg.locator("#wiz-fil-weight").fill("")
+    typed(pg, "#wiz-spool-remaining", "400")
+    assert figures(pg) == ("0", "400", "")
+    typed(pg, "#wiz-fil-weight", "1000")
+    assert figures(pg) == ("600", "400", "")
+
+
+def test_remaining_follows_a_smaller_spool(pg):
+    """A new spool of a 1000 g filament that holds 750: it read 1000 g left beside net 750."""
+    new_spool(pg, 12)
+    typed(pg, "#wiz-spool-initial_weight", "750")
+    assert figures(pg) == ("0", "750", "750")
+
+
+def test_a_reading_over_the_total_stands_when_the_total_is_put_right(pg):
+    """Edit Spool: the scale read 1050 g on a 1000 g spool, so nothing was used, and FCC keeps
+    what it read. The total typed after it, 1100: 50 g used, still a reading of the scale."""
+    pg.evaluate("() => { window.openEditWizard(57); }")
+    pg.wait_for_function("() => wizardState.mode === 'edit_spool' && wizardState.totalShown != null"
+                         " && document.getElementById('wiz-spool-remaining').value === '1000'")
+    weights(pg)
+    typed(pg, "#wiz-spool-empty_weight", "245")
+    weigh(pg, "1295")
+    assert figures(pg) == ("0", "1000", "")
+    typed(pg, "#wiz-spool-initial_weight", "1100")
+    assert figures(pg) == ("50", "1050", "1100")
+    assert pg.evaluate("() => ({ shown: wizardState.usedRead.shown, scale: wizardState.usedRead.scale })") == {
+        "shown": "50", "scale": True}
+
+
+# --- Only a changed number is a figure ------------------------------------------------------------
+
+def edit_spool(page):
+    """Edit Spool of #57: 100 g used of 1000, an empty spool of 200 g."""
+    page.fcc_answers["/api/spool_details"] = {**SPOOL, "initial_weight": 1000, "used_weight": 100,
+                                              "remaining_weight": 900, "spool_weight": 200}
+    page.evaluate("() => { window.openEditWizard(57); }")
+    page.wait_for_function("() => wizardState.mode === 'edit_spool' && wizardState.totalShown != null"
+                           " && document.getElementById('wiz-spool-remaining').value === '900'")
+    weights(page)
+
+
+def test_a_scale_reading_stays_when_tab_goes_on(pg):
+    """The next box is Add Printed Wt: the Tab's release there worked out its empty box, so Total
+    Used and Remaining went back to what they were, and Scale Gross was blank."""
+    edit_spool(pg)
+    typed(pg, "#wiz-spool-scale", "700")
+    assert figures(pg) == ("500", "500", "1000")
+    stops = []
+    for _ in range(3):
+        pg.keyboard.press("Tab")
+        stops.append(pg.evaluate("() => document.activeElement.id"))
+        assert (figures(pg), val(pg, "#wiz-spool-scale")) == (("500", "500", "1000"), "700"), stops
+    assert stops == ["wiz-spool-recent-usage", "wiz-spool-remaining", "wiz-spool-used"]
+
+
+def test_a_tab_over_remaining_makes_it_no_figure_of_the_persons(pg):
+    """New Spool filled Remaining in; a key that only passed it made it the box the person gave,
+    and a bigger filament picked after that made 250 g used of it."""
+    new_spool(pg, 42)
+    pg.locator("#wiz-spool-scale").focus()
+    pg.keyboard.press("Tab")
+    assert pg.evaluate("() => document.activeElement.id") == "wiz-spool-remaining"
+    repick(pg, 12)
+    assert figures(pg) == ("0", "1000", "")
+
+
+@pytest.mark.parametrize("box,text,after", [
+    ("#wiz-spool-remaining", "400", ("600", "400", "1000")),
+    ("#wiz-spool-used", "300", ("300", "700", "1000")),
+    ("#wiz-spool-scale", "450", ("750", "250", "1000")),
+    ("#wiz-spool-recent-usage", "50", ("150", "850", "1000")),
+], ids=["Remaining", "Total Used", "Scale Gross", "Add Printed Wt"])
+def test_a_weight_put_in_with_no_key_counts_too(pg, box, text, after):
+    """A paste, or a press on the box's own arrows: the other boxes stayed as they were."""
+    edit_spool(pg)
+    pg.locator(box).fill(text)
+    assert figures(pg) == after

@@ -557,6 +557,8 @@ def test_put_config_good_value_logs_info(client, monkeypatch):
     assert r.status_code == 200
     assert r.get_json()["ok"] is True
     assert any("INFO" in str(a) for a in logs)
+    # The window's name and the setting's, as the person reads them (Group 73: "Config updated: sync_delay").
+    assert [a[0] for a in logs] == ["⚙️ Settings saved: Sync delay (seconds)"]
 
 
 def test_put_config_bad_value_400_logs_error(client, monkeypatch):
