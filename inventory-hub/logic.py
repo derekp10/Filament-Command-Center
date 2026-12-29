@@ -1870,10 +1870,10 @@ def _note_print_change(head, spool, taken_off, printer_map):
     `taken_off` came off it (Spoolman's records, read just before). While that head's
     printer is in the middle of a print, print_monitor notes the change on the running
     print and gives back what the page asks about right after the move (`print_changes` in
-    the answer, window.askPrintChange); else None. A head that shares its position with
-    another of its printer's (an MMU's aliases) asks nothing: FCC keeps one spool a
-    position, so it can't tell which of them this one replaced. Best-effort: the move is
-    made, and nothing here fails it."""
+    the answer, window.askPrintChange), or with `asks` False what only Undo needs; else None.
+    A head that shares its position with another of its printer's (an MMU's aliases) asks
+    nothing: FCC keeps one spool a position, so it can't tell which of them this one
+    replaced. Best-effort: the move is made, and nothing here fails it."""
     try:
         here = (printer_map or {}).get(head) or {}
         printer, position = here.get('printer_name'), here.get('position', 0)
@@ -3336,7 +3336,8 @@ def _perform_smart_move_impl(target, raw_spools, target_slot=None, origin='', au
                 if current_loc != target or taken_off:
                     _change = _note_print_change(target, spool_data, taken_off, printer_map)
                     if _change:
-                        print_changes.append(_change)
+                        if _change.get('asks', True):
+                            print_changes.append(_change)
                         undo_record.setdefault('print_changes', []).append(dict(
                             {k: _change.get(k) for k in ('printer', 'job_id', 'key', 'toolhead')},
                             spools=[sid] + [r.get('id') for r in taken_off]))
